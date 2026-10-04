@@ -86,7 +86,11 @@
       ".gfbc-dow { display:grid; grid-template-columns:repeat(7,1fr); gap:4px; margin-bottom:4px; }",
       ".gfbc-dow span { text-align:center; font-size:0.68rem; color:var(--text-gray); font-weight:600;",
       "  text-transform:uppercase; letter-spacing:0.04em; }",
-      ".gfbc-grid { display:grid; grid-template-columns:repeat(7,1fr); gap:4px; }",
+      /* minmax(0,1fr), not 1fr: a grid item's default min-width is auto, so a
+         long band name on the BOOKED tag widened its column and stretched the
+         whole calendar instead of truncating. */
+      ".gfbc-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr));",
+      "  gap:4px; }",
       // Square cells ballooned to ~140px tall in a full-width panel. A fixed
       // height keeps a month scannable in one screen, which is the whole point
       // of showing the band a grid.
@@ -111,7 +115,21 @@
          not what it is, and on the personal calendar there is nothing else on
          the cell to carry the meaning. */
       ".gfbc-cell.gfbc-mine { background:rgba(239,68,68,0.18); border-color:rgba(239,68,68,0.6); }",
-      ".gfbc-dots { display:flex; flex-wrap:wrap; gap:2px; margin-top:auto; }",
+      ".gfbc-dots { display:flex; flex-wrap:wrap; gap:2px; margin-top:auto;",
+      "  min-width:0; max-width:100%; }",
+      /* Centred in the whole square on the personal calendar, where the row
+         carries the BOOKED bubble and reads as a label for the day rather than
+         a list of members. The band calendar keeps its member squares
+         left-aligned so they line up down a column.
+         Taken out of flow to do it: as a flex item in a column cell with
+         align-items:flex-start it was only as wide and tall as its content, so
+         justify-content had nothing to centre within and `margin:auto` only
+         centred it in the space left under the day number. inset:0 makes the
+         row the square, so both axes centre against the square itself. The day
+         number stays in flow above it. */
+      ".gfbc-dots-mid { position:absolute; inset:0; box-sizing:border-box;",
+      "  padding:3px 4px; margin:0; justify-content:center; align-items:center;",
+      "  align-content:center; }",
       /* One small square per member, carrying their initials in their own
          colour, so a day's line-up reads at a glance. */
       ".gfbc-dot { width:16px; height:16px; border-radius:4px; font-size:0.52rem; font-weight:700;",
@@ -123,6 +141,9 @@
       "  background:rgba(52,211,153,0.14); border:1px solid rgba(52,211,153,0.33);",
       "  border-radius:3px; padding:0 3px; max-width:100%; overflow:hidden;",
       "  text-overflow:ellipsis; white-space:nowrap; }",
+      /* The label never truncates — the band name does. Losing "BOOKED" to an
+         ellipsis would leave exactly the ambiguous bare name this replaced. */
+      ".gfbc-gig-tag b { color:#a7f3d0; letter-spacing:0.04em; }",
       ".gfbc-who span.gfbc-gigchip { background:rgba(52,211,153,0.13); color:#6ee7b7;",
       "  border-color:rgba(52,211,153,0.33); }",
       ".gfbc-detail { margin-top:12px; padding:11px 13px; border:1px solid var(--border); border-radius:8px;",
@@ -228,6 +249,8 @@
         gigs: j.gigs || {},
         // Band calendar: the viewer's own bands, for the scope choice.
         myBands: j.my_bands || [],
+        // Band calendar: the viewer's own scope per day, across every band.
+        myScope: j.my_scope || {},
         artistId: j.artist_id || (this.o && this.o.artistId)
       };
     } catch (e) {
@@ -308,16 +331,21 @@
         if (booked.length) {
           // Band A's calendar shows only its gig, band B's only the absence.
           // This is the one screen where both halves meet.
-          dots += '<span class="gfbc-gig-tag" title="Playing with ' +
-                  esc(booked.map(function (g) { return g.artist_name; }).join(", ")) +
-                  '">' + esc(booked[0].artist_name) +
+          // "BOOKED — <band>", not the band name alone. A bare name next to a
+          // red absence marker gave no clue which was which.
+          dots += '<span class="gfbc-gig-tag" title="Booked with ' +
+                  esc(booked.map(function (g) {
+                    return g.artist_name + (g.venue_name ? " at " + g.venue_name : "");
+                  }).join(", ")) +
+                  '"><b>BOOKED</b> \u2013 ' + esc(booked[0].artist_name) +
                   (booked.length > 1 ? " +" + (booked.length - 1) : "") + "</span>";
         }
       }
 
       cells += '<button type="button" class="' + cls + '" data-day="' + day + '">' +
                  '<span class="gfbc-num">' + d + "</span>" +
-                 '<span class="gfbc-dots">' + dots + "</span>" +
+                 '<span class="gfbc-dots' +
+                   (self.o.mode === "band" ? "" : " gfbc-dots-mid") + '">' + dots + "</span>" +
                "</button>";
     }
 
@@ -440,7 +468,10 @@
         return;
       }
       var j = await res.json();
-      this.applyLocal(day, j.off);
+      // j.scope, not an assumption: the server marks a fresh day for EVERY
+      // band, and guessing "band" here made the day panel say "Just <band>"
+      // on a day that was in fact stored for all of them.
+      this.applyLocal(day, j.off, j.scope);
       this.selected = day;
       this.status(j.off ? "Marked off" : "Marked available", "ok");
     } catch (e) {
@@ -452,7 +483,7 @@
 
   // Update in place rather than refetching: the grid should flip the instant
   // it is clicked, and someone marking a whole month off clicks ~12 times.
-  Cal.prototype.applyLocal = function (day, isOff) {
+  Cal.prototype.applyLocal = function (day, isOff, scope) {
     var list = this.data.days[day] || [];
     if (this.o.mode === "band") {
       // A gig with another band is derived from a booking, not from a click,
@@ -462,14 +493,18 @@
       var gig = list.filter(function (m) { return m.is_self && m.locked; })[0];
       if (isOff) {
         if (!list.some(function (m) { return m.is_self; })) {
-          list.push({ user_id: this.meId(), name: this.meName(), scope: "band", is_self: true });
+          // Default "all", matching what the server stores when it is not told
+          // otherwise. Hardcoding "band" here is what made the scope radio come
+          // up on "Just <band>" straight after a click that marked every band.
+          list.push({ user_id: this.meId(), name: this.meName(),
+                      scope: scope || "all", is_self: true });
         }
       } else {
         list = list.filter(function (m) { return !m.is_self; });
         if (gig) list.push(gig);
       }
     } else {
-      list = isOff ? [{ artist_id: 0, artist_name: null, scope: "all" }] : [];
+      list = isOff ? [{ artist_id: 0, artist_name: null, scope: scope || "all" }] : [];
     }
     if (list.length) this.data.days[day] = list; else delete this.data.days[day];
   };
@@ -574,18 +609,34 @@
       var myBands = this.data.myBands || [];
       var scopePick = "";
       if (meEntry && !meEntry.locked && myBands.length > 1) {
-        var thisBand = myBands.filter(function (b) {
-          return Number(b.id) === Number(self3.data.artistId);
-        })[0];
-        var isAll = meEntry.scope === "all";
+        // The same per-band checkboxes as the profile calendar, reported as
+        // the thing missing here: the two radios could only say "just this
+        // band" or "all of them", so a member in three bands had no way to
+        // pick two, and the control read as a different feature on each
+        // screen. Same markup, same class, same endpoint.
+        //
+        // State comes from my_scope, which carries the viewer's rows across
+        // ALL their bands — this grid only ever loads this band's, so ticking
+        // from it would have dropped the others.
+        var mineScope = (this.data.myScope || {})[day];
+        var isAll = mineScope === "all" ||
+                    (mineScope === undefined && meEntry.scope === "all");
+        var pickedIds = {};
+        if (Array.isArray(mineScope)) {
+          mineScope.forEach(function (id) { pickedIds[Number(id)] = true; });
+        } else if (!isAll) {
+          pickedIds[Number(self3.data.artistId)] = true;
+        }
         scopePick =
           '<div class="gfbc-scope gfbc-scope-band">' +
-            '<label><input type="radio" name="gfbcMine" value="band"' +
-              (isAll ? "" : " checked") + "> Just " +
-              esc(thisBand ? thisBand.name : "this band") + "</label>" +
-            '<label><input type="radio" name="gfbcMine" value="all"' +
-              (isAll ? " checked" : "") + "> All " + myBands.length + " of my bands</label>" +
-          "</div>";
+            myBands.map(function (b) {
+              return '<label><input type="checkbox" class="gfbc-band" value="' + b.id + '"' +
+                     ((isAll || pickedIds[Number(b.id)]) ? " checked" : "") + "> " +
+                     esc(b.name) + "</label>";
+            }).join("") +
+          "</div>" +
+          '<p style="margin:6px 0 0;color:var(--text-gray);font-size:0.74rem;">' +
+          "All ticked means every band. Untick them all to clear the day.</p>";
       }
 
       who = '<div class="gfbc-unavail">Unavailable:</div>' +
@@ -603,15 +654,9 @@
     box.innerHTML = "<h4>" + esc(pretty) + "</h4>" + who + act;
 
     var self2 = this;
-    box.querySelectorAll('input[name="gfbcMine"]').forEach(function (el) {
-      el.addEventListener("change", function () {
-        // "All my bands" is the same global row the profile calendar writes;
-        // "just this band" is the single-band row. Both go through the one
-        // endpoint so the two calendars cannot disagree about what a scope is.
-        self2.saveScope(day, el.value === "all" ? "all" : [self2.data.artistId]);
-      });
-    });
-
+    // One handler for both calendars: the band panel and the profile panel
+    // render the same `.gfbc-band` checkboxes and post to the same endpoint,
+    // so the two screens cannot disagree about what a scope is.
     box.querySelectorAll(".gfbc-band").forEach(function (el) {
       el.addEventListener("change", function () {
         var picks = Array.prototype.slice

@@ -209,6 +209,31 @@ def db():
             FOREIGN KEY (user_id) REFERENCES users(id)
         )
     """))
+    # Member availability. The UNIQUE index matters: _toggle_day relies on
+    # INSERT OR IGNORE, and without it the "mark every band twice" paths
+    # would quietly pass here and duplicate in production.
+    session.execute(text("""
+        CREATE TABLE member_days_off (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            artist_id INTEGER NOT NULL DEFAULT 0,
+            day DATE NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (user_id) REFERENCES users(id)
+        )
+    """))
+    session.execute(text(
+        "CREATE UNIQUE INDEX idx_member_days_off_unique "
+        "ON member_days_off(user_id, artist_id, day)"))
+    session.execute(text("""
+        CREATE TABLE availability_reminders (
+            user_id INTEGER PRIMARY KEY,
+            last_sent_at DATETIME,
+            last_ack_at DATETIME,
+            send_count INTEGER NOT NULL DEFAULT 0,
+            FOREIGN KEY (user_id) REFERENCES users(id)
+        )
+    """))
     # Tables touched by gig_cleanup.delete_gig_completely / cleanup_gig_records.
     # Minimal schemas (only the columns the cleanup queries actually reference);
     # production schemas are richer but the tests don't exercise the extras.

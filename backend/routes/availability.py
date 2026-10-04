@@ -70,6 +70,30 @@ def _other_band_commitments(db, artist_id: int, start: str, end: str):
         JOIN gig_slots gs ON gs.artist_id = a2.id AND gs.status IN {_COMMITTED}
         JOIN gigs g ON g.id = gs.gig_id
         WHERE date(g.date) BETWEEN date(:s) AND date(:e)
+
+        UNION
+
+        -- Gigs booked outside GigsFill block the night just as firmly.
+        SELECT date(x.date) AS day,
+               eu.user_id AS user_id,
+               COALESCE(NULLIF(TRIM(u.first_name || ' ' || u.last_name), ''), u.email) AS name
+        FROM (
+            SELECT user_id FROM artists WHERE id = :aid AND user_id IS NOT NULL
+            UNION
+            SELECT user_id FROM entity_users
+            WHERE entity_type = 'artist' AND entity_id = :aid
+        ) eu
+        JOIN users u ON u.id = eu.user_id
+        JOIN (
+            SELECT id, user_id AS member_id FROM artists
+            WHERE user_id IS NOT NULL AND deleted_at IS NULL
+            UNION
+            SELECT a.id, e.user_id FROM artists a
+            JOIN entity_users e ON e.entity_type = 'artist' AND e.entity_id = a.id
+            WHERE a.deleted_at IS NULL
+        ) a3 ON a3.member_id = eu.user_id AND a3.id <> :aid
+        JOIN artist_external_gigs x ON x.artist_id = a3.id
+        WHERE date(x.date) BETWEEN date(:s) AND date(:e)
     """), {"aid": artist_id, "s": start, "e": end}).mappings().all()
 
     out = {}
@@ -265,6 +289,23 @@ def get_band_calendar(artist_id: int, start: str = None, end: str = None,
                 "is_self": p["user_id"] == user.id,
             })
 
+    # The viewer's OWN rows across every band they play in, not just this one.
+    # The grid above is deliberately scoped to this band — it is this band's
+    # calendar — but the day panel offers the same per-band choice as their
+    # profile calendar, and ticking boxes from a view that cannot see the other
+    # bands' rows would silently drop them. "all" is the global row; a list is
+    # the exact set of bands holding that day.
+    my_scope = {}
+    for r in db.execute(text("""
+        SELECT date(day) AS d, artist_id FROM member_days_off
+        WHERE user_id = :u AND date(day) BETWEEN date(:s) AND date(:e)
+    """), {"u": user.id, "s": s.isoformat(), "e": e.isoformat()}).mappings().all():
+        k = str(r["d"])[:10]
+        if not r["artist_id"]:
+            my_scope[k] = "all"
+        elif my_scope.get(k) != "all":
+            my_scope.setdefault(k, []).append(r["artist_id"])
+
     # (2026-10-05) Artist-level blackouts are gone; nothing reports or sets
     # band-wide blocks any more. What a band is unavailable for is derived
     # from its members — see services/member_availability.py.
@@ -293,38 +334,31 @@ def get_band_calendar(artist_id: int, start: str = None, end: str = None,
         "members": [{"user_id": r["id"], "name": r["name"],
                      "is_self": r["id"] == user.id} for r in roster],
         "my_bands": [{"id": b["id"], "name": b["name"]} for b in my_bands],
+        "my_scope": my_scope,
         "artist_id": artist_id,
     }
-
-
-def _other_artist_ids(db, user_id: int, exclude_artist_id: int):
-    """Every band this user plays in except one."""
-    rows = db.execute(text("""
-        SELECT a.id FROM artists a
-        WHERE a.user_id = :u AND a.deleted_at IS NULL
-        UNION
-        SELECT a.id FROM artists a
-        JOIN entity_users e ON e.entity_id = a.id AND e.entity_type = 'artist'
-        WHERE e.user_id = :u AND a.deleted_at IS NULL
-    """), {"u": user_id}).fetchall()
-    return [r[0] for r in rows if r[0] != exclude_artist_id]
 
 
 def _toggle_day(db, user_id: int, artist_id: int, day: str, mark_scope=None):
     """Toggle a day, acting on whatever is actually making it unavailable.
 
     The subtlety is scope. A day marked from someone's profile is stored once
-    with artist_id 0 and shows on every band's calendar. Clicking it on a band
-    calendar used to create or delete only a band-scoped row, leaving the
-    global one untouched — so the day never cleared, and the first click made
-    it *more* unavailable rather than less. From the user's side it simply did
-    not save.
+    with artist_id 0 and shows on every band's calendar, while a day narrowed
+    to particular bands is stored one row per band.
 
-    A click now always does what it looks like it does. Clearing a globally
-    marked day from one band's calendar converts it: the global row is dropped
-    and band rows are written for the user's OTHER bands, so this band becomes
-    available while the rest keep exactly what they had. Silently un-marking
-    every band from one band's screen would be the other way to lose data.
+    A click does what it looks like it does, in one click. Because a fresh mark
+    covers every band, clearing one covers every band too: the day goes away
+    wherever it was showing. Converting the global row into rows for the
+    member's other bands was the earlier behaviour, and it is what left days
+    held by a global row AND a band row at once — so the screen still said
+    "off" after the click meant to clear it, which read as having to click
+    twice. Narrowing a day to some bands is now only ever a deliberate choice
+    in the day panel (`set_day_scope`), never a side effect of clearing.
+
+    Invariant, shared with `set_day_scope`: a day is held by EITHER one global
+    row OR some band rows, never both. A global row already covers every band,
+    so a band row beside it says nothing and only creates a second thing to
+    clear.
     """
     d = _parse_date(day).isoformat()
 
@@ -334,29 +368,37 @@ def _toggle_day(db, user_id: int, artist_id: int, day: str, mark_scope=None):
             WHERE user_id = :u AND artist_id = :a AND date(day) = date(:d)
         """), {"u": user_id, "a": scope, "d": d}).first()
 
+    def _any_row():
+        return db.execute(text("""
+            SELECT id FROM member_days_off
+            WHERE user_id = :u AND date(day) = date(:d)
+        """), {"u": user_id, "d": d}).first()
+
+    def _clear_day():
+        """Every row for the day, whatever its scope.
+
+        One statement rather than deleting the rows we happened to look at, so
+        a day left in the old mixed state still clears on a single click.
+        """
+        db.execute(text("""
+            DELETE FROM member_days_off
+            WHERE user_id = :u AND date(day) = date(:d)
+        """), {"u": user_id, "d": d})
+
     def _touch_reminder():
         db.execute(text("""
             INSERT INTO availability_reminders (user_id, send_count) VALUES (:u, 0)
             ON CONFLICT(user_id) DO UPDATE SET send_count = 0
         """), {"u": user_id})
 
-    own = _row(artist_id)
-    glob = _row(0) if artist_id != 0 else None
+    # "Already off" means off on the screen that was clicked. A band calendar
+    # shows this band's rows and the global one; the member's own calendar
+    # shows every band's, so there any row at all counts — otherwise clicking
+    # a day that reads as off would mark it harder instead of clearing it.
+    marked = _any_row() if artist_id == 0 else (_row(artist_id) or _row(0))
 
-    # Unavailable here for any reason -> this click makes them available here,
-    # in one click. Both rows can exist at once: the earlier bug added a band
-    # row every time someone tried to clear a globally-marked day, so handling
-    # only one of them would still take two clicks to clear.
-    if own or glob:
-        if own:
-            db.execute(text("DELETE FROM member_days_off WHERE id = :i"), {"i": own[0]})
-        if glob:
-            db.execute(text("DELETE FROM member_days_off WHERE id = :i"), {"i": glob[0]})
-            for other in _other_artist_ids(db, user_id, artist_id):
-                db.execute(text("""
-                    INSERT OR IGNORE INTO member_days_off (user_id, artist_id, day)
-                    VALUES (:u, :a, :d)
-                """), {"u": user_id, "a": other, "d": d})
+    if marked:
+        _clear_day()
         _touch_reminder()
         db.commit()
         return False
@@ -369,6 +411,11 @@ def _toggle_day(db, user_id: int, artist_id: int, day: str, mark_scope=None):
     # `artist_id`, which still says which calendar the click came from and so
     # which band a *clear* should free up.
     _scope = artist_id if mark_scope is None else mark_scope
+    if _scope == 0:
+        # Holds the invariant in the docstring. Marking "every band" over a day
+        # already narrowed to one band must not leave that band's row behind,
+        # or clearing it later takes two clicks again.
+        _clear_day()
     db.execute(text("""
         INSERT INTO member_days_off (user_id, artist_id, day) VALUES (:u, :a, :d)
     """), {"u": user_id, "a": _scope, "d": d})
@@ -383,8 +430,13 @@ def _toggle_day(db, user_id: int, artist_id: int, day: str, mark_scope=None):
 @router.post("/api/artists/{artist_id}/days-off/toggle")
 def toggle_band_day_off(artist_id: int, payload: dict,
                         user=Depends(get_current_user), db=Depends(get_db)):
-    """Mark yourself off for this band only. Any member of the band may do
-    this for themselves — it is a soft signal, not a block."""
+    """Mark yourself off. Any member of the band may do this for themselves —
+    it is a soft signal, not a block.
+
+    Despite the endpoint being per-artist, a fresh mark covers EVERY band the
+    member plays in (`mark_scope=0`), the same as a click on their own profile
+    calendar. `artist_id` says which calendar the click came from, not what the
+    mark is limited to. Narrowing is done from the day panel."""
     if user.id not in _member_ids_for_artist(db, artist_id):
         raise HTTPException(403, "You are not a member of this artist")
     # mark_scope=0: a new mark covers every band this member plays in, the
@@ -434,6 +486,9 @@ def get_my_days_off(start: str = None, end: str = None,
     # Their own calendar is the only place both halves of the picture meet:
     # band A's calendar shows the gig, band B's shows them as unavailable, and
     # neither says why. Here it reads "booked with A, out for B".
+    # Both kinds of commitment. A gig booked outside GigsFill blocks the night
+    # exactly as firmly as one booked through it, and artists do record them —
+    # leaving them out would show a member as free on a night they are playing.
     gig_rows = db.execute(text(f"""
         SELECT date(g.date) AS day, a.id AS artist_id, a.name AS artist_name,
                v.venue_name AS venue_name
@@ -449,7 +504,21 @@ def get_my_days_off(start: str = None, end: str = None,
             SELECT e.entity_id FROM entity_users e
             WHERE e.entity_type = 'artist' AND e.user_id = :u
           )
-        ORDER BY g.date
+
+        UNION ALL
+
+        SELECT date(x.date) AS day, a.id AS artist_id, a.name AS artist_name,
+               x.venue_name AS venue_name
+        FROM artist_external_gigs x
+        JOIN artists a ON a.id = x.artist_id AND a.deleted_at IS NULL
+        WHERE date(x.date) BETWEEN date(:s) AND date(:e)
+          AND a.id IN (
+            SELECT id FROM artists WHERE user_id = :u AND deleted_at IS NULL
+            UNION
+            SELECT e.entity_id FROM entity_users e
+            WHERE e.entity_type = 'artist' AND e.user_id = :u
+          )
+        ORDER BY 1
     """), {"u": user.id, "s": s.isoformat(), "e": e.isoformat()}).mappings().all()
     gigs = {}
     for r in gig_rows:

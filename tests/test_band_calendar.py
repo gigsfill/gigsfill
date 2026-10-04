@@ -10,6 +10,8 @@ band-wide mark hard-blocks.
 import re
 from pathlib import Path
 
+from sqlalchemy import text
+
 ROOT = Path(__file__).resolve().parents[1]
 DB = ROOT / "backend" / "db.py"
 ROUTES = ROOT / "backend" / "routes" / "availability.py"
@@ -514,31 +516,17 @@ def test_clearing_a_globally_marked_day_from_a_band_calendar_works():
     src = ROUTES.read_text()
     fn = _func(src, "_toggle_day")
     assert "_row(0)" in fn, "a band click still ignores the global row"
-    assert "_other_artist_ids" in fn, "clearing would silently un-mark every band"
-    # Both rows can exist at once — the old bug added a band row on every
-    # failed attempt — so one click has to clear whichever are present.
-    assert "if own or glob:" in fn, "a day with both rows still needs two clicks"
 
 
-def test_clearing_one_band_preserves_the_others():
-    """Dropping the global row alone would make the member available
-    everywhere from one band's screen — the opposite data loss."""
+def test_the_profile_calendar_counts_a_day_off_in_any_scope():
+    """The member's own calendar shows every band's marks, so a day held only
+    by a band row still reads as off there. Looking for a global row alone
+    meant the click on such a day inserted one instead of clearing — marking
+    it harder, which is the bug in reverse."""
     src = ROUTES.read_text()
     fn = _func(src, "_toggle_day")
-    blk = fn[fn.index("if own or glob:"):fn.index("return False")]
-    assert "for other in _other_artist_ids" in blk
-    assert "INSERT OR IGNORE INTO member_days_off" in blk
-
-
-def test_the_profile_calendar_toggle_stays_simple():
-    """artist_id 0 has no second scope to fall back to; it must not try to
-    convert anything."""
-    src = ROUTES.read_text()
-    fn = _func(src, "_toggle_day")
-    # artist_id 0 has no second scope to fall back to, so `glob` must be None
-    # there and the conversion branch must not run.
-    assert "_row(0) if artist_id != 0 else None" in fn, \
-        "the conversion is not gated to band calendars"
+    assert "_any_row() if artist_id == 0" in fn, \
+        "the profile calendar is back to checking one scope"
 
 
 # ── Choosing which bands a day applies to ───────────────────────────────────
@@ -637,12 +625,11 @@ def test_the_band_calendar_states_what_a_click_covers():
 
 def test_a_multi_band_member_can_widen_a_day_from_the_band_calendar():
     js = JS.read_text()
-    assert 'name="gfbcMine"' in js
-    fn = js[js.index('input[name="gfbcMine"]'):][:600]
+    fn = js[js.index('querySelectorAll(".gfbc-band")'):][:600]
     assert "saveScope" in fn
-    # Both choices go through the one endpoint, so the two calendars cannot
+    # The ticked set is sent as the whole answer, so the two calendars cannot
     # disagree about what a scope is.
-    assert '"all" : [self2.data.artistId]' in fn
+    assert ".gfbc-band:checked" in fn
 
 
 def test_the_choice_is_hidden_when_it_cannot_matter():
@@ -673,10 +660,20 @@ def test_a_fresh_mark_covers_every_band_wherever_it_was_made():
     assert "_scope = artist_id if mark_scope is None else mark_scope" in tog
 
 
-def test_clearing_still_frees_only_the_band_you_clicked_from():
+def test_one_click_clears_a_day_however_it_was_marked():
+    """Reported 2026-10-04: "I click a day to say unavailable, it defaults all
+    bands, good. But I have to click twice to clear."
+
+    Clearing used to convert the global row into band rows for the member's
+    OTHER bands, which left the day held by a band row — so it still showed as
+    off on the member's own calendar and on the other band's, reading as a
+    click that did nothing. A mark covers every band, so a clear does too."""
     src = ROUTES.read_text()
     tog = _func(src, "_toggle_day")
-    assert "_other_artist_ids" in tog
+    assert "_other_artist_ids" not in tog, \
+        "clearing is demoting to band rows again"
+    blk = tog[tog.index("if marked:"):tog.index("return False")]
+    assert "_clear_day()" in blk
 
 
 def test_the_members_own_page_shows_both_halves():
@@ -695,7 +692,10 @@ def test_an_absence_and_a_booking_can_share_a_day():
     """Two independent facts: an earlier version assigned `dots` twice and the
     second silently won, so a booked day hid the absence or vice versa."""
     js = JS.read_text()
-    blk = js[js.index("Personal view. Two independent facts"):][:900]
+    # Bound by the end of the else-branch, not a character count: comments
+    # between the two appends silently shortened a fixed window.
+    blk = js[js.index("Personal view. Two independent facts"):]
+    blk = blk[:blk.index("cells += ")]
     assert blk.count("dots +=") == 2, "one of them still overwrites"
     assert "dots =" not in blk.replace("dots +=", "")
 
@@ -705,3 +705,217 @@ def test_a_booking_is_not_drawn_as_an_absence():
     js = JS.read_text()
     rule = _css_rule(js, '".gfbc-gig-tag {')
     assert "239,68,68" not in rule
+
+
+def test_the_booking_bubble_says_what_it_is():
+    """A bare band name sitting next to a red absence marker gave no clue
+    which was which."""
+    js = JS.read_text()
+    assert "<b>BOOKED</b>" in js
+    # The label leads, so an ellipsis eats the band name and not the word that
+    # gives the bubble its meaning.
+    tag = js[js.index("<b>BOOKED</b>"):][:200]
+    assert tag.index("BOOKED") < tag.index("artist_name")
+
+
+def test_a_long_band_name_cannot_stretch_the_calendar():
+    """A grid item's default min-width is auto, so a long name on the BOOKED
+    tag widened its column and stretched the whole grid instead of
+    truncating — measured at 241px against a normal 151px cell."""
+    js = JS.read_text()
+    assert "repeat(7,minmax(0,1fr))" in js
+    dots = _css_rule(js, '".gfbc-dots {')
+    assert "min-width:0" in dots
+
+
+def test_the_full_booking_detail_stays_in_the_tooltip():
+    """Truncation must not be the only copy of the band name."""
+    js = JS.read_text()
+    assert 'title="Booked with ' in js
+    blk = js[js.index('title="Booked with '):][:300]
+    assert "venue_name" in blk
+
+
+# ── The toggle as a state machine ───────────────────────────────────────────
+#
+# Everything above reads the source. That is how this file is built and it is
+# cheap, but it is also how the two-click bug survived: every assertion about
+# the clear path passed while the path itself left a row behind. These drive
+# the real function against a real table instead.
+
+def _toggle_fixture(db):
+    """One member in two bands, the shape every scope bug has needed."""
+    db.execute(text("""
+        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        VALUES (41, 'Dave', 'Drums', 'dave@test.com', 'h')
+    """))
+    db.execute(text("""
+        INSERT INTO artists (id, user_id, name, city, state) VALUES
+            (51, 41, 'Fridays Past', 'Nashville', 'TN'),
+            (52, 41, 'Fifty Proof',  'Nashville', 'TN')
+    """))
+    db.commit()
+    return {"user": 41, "band_a": 51, "band_b": 52}
+
+
+def _rows(db, user_id, day):
+    return sorted(r[0] for r in db.execute(text(
+        "SELECT artist_id FROM member_days_off "
+        "WHERE user_id = :u AND date(day) = date(:d)"
+    ), {"u": user_id, "d": day}).fetchall())
+
+
+def test_a_band_click_marks_every_band_then_clears_in_one_click(db):
+    """The reported bug, end to end. Marking from one band's calendar covers
+    both bands; the next click on the same day leaves nothing behind."""
+    from backend.routes.availability import _toggle_day
+    f = _toggle_fixture(db)
+    day = "2027-03-14"
+
+    assert _toggle_day(db, f["user"], f["band_a"], day, mark_scope=0) is True
+    assert _rows(db, f["user"], day) == [0], "a fresh mark is not global"
+
+    assert _toggle_day(db, f["user"], f["band_a"], day, mark_scope=0) is False
+    assert _rows(db, f["user"], day) == [], \
+        "one click did not clear the day — this is the two-click bug"
+
+
+def test_clearing_is_idempotent_across_repeated_clicks(db):
+    """The old code oscillated: clear left a band row, the next mark added a
+    global one beside it, and the day could never reach empty again."""
+    from backend.routes.availability import _toggle_day
+    f = _toggle_fixture(db)
+    day = "2027-03-15"
+    for _ in range(4):
+        assert _toggle_day(db, f["user"], f["band_a"], day, mark_scope=0) is True
+        assert _rows(db, f["user"], day) == [0]
+        assert _toggle_day(db, f["user"], f["band_a"], day, mark_scope=0) is False
+        assert _rows(db, f["user"], day) == []
+
+
+def test_a_day_is_never_held_by_a_global_row_and_a_band_row_at_once(db):
+    """The invariant. Marking "every band" over a day already narrowed to one
+    band must absorb it, or clearing needs two clicks again."""
+    from backend.routes.availability import _toggle_day
+    f = _toggle_fixture(db)
+    day = "2027-03-16"
+    db.execute(text(
+        "INSERT INTO member_days_off (user_id, artist_id, day) "
+        "VALUES (:u, :a, :d)"), {"u": f["user"], "a": f["band_b"], "d": day})
+    db.commit()
+
+    _toggle_day(db, f["user"], f["band_a"], day, mark_scope=0)
+    assert _rows(db, f["user"], day) == [0], "the band row survived the mark"
+    _toggle_day(db, f["user"], f["band_a"], day, mark_scope=0)
+    assert _rows(db, f["user"], day) == []
+
+
+def test_the_profile_calendar_clears_a_band_scoped_day_in_one_click(db):
+    """A day narrowed to Fifty Proof shows as off on the member's own page, so
+    clicking it there has to clear it — not add a global row on top."""
+    from backend.routes.availability import _toggle_day
+    f = _toggle_fixture(db)
+    day = "2027-03-17"
+    db.execute(text(
+        "INSERT INTO member_days_off (user_id, artist_id, day) "
+        "VALUES (:u, :a, :d)"), {"u": f["user"], "a": f["band_b"], "d": day})
+    db.commit()
+
+    assert _toggle_day(db, f["user"], 0, day) is False, \
+        "the profile calendar marked an already-off day harder"
+    assert _rows(db, f["user"], day) == []
+
+
+def test_a_mixed_day_left_by_the_old_code_clears_in_one_click(db):
+    """Production carried days holding both rows, written by the behaviour
+    this replaces. They have to clear like any other day."""
+    from backend.routes.availability import _toggle_day
+    f = _toggle_fixture(db)
+    day = "2027-03-18"
+    for scope in (0, f["band_a"]):
+        db.execute(text(
+            "INSERT INTO member_days_off (user_id, artist_id, day) "
+            "VALUES (:u, :a, :d)"), {"u": f["user"], "a": scope, "d": day})
+    db.commit()
+    assert _rows(db, f["user"], day) == [0, f["band_a"]]
+
+    assert _toggle_day(db, f["user"], f["band_a"], day, mark_scope=0) is False
+    assert _rows(db, f["user"], day) == []
+
+
+def test_the_booking_bubble_is_centred_in_the_day_square():
+    """Measured: left/right 5px and top/bottom 25px inside a 96.6x62 cell.
+
+    The row holding the bubble is a flex item in a column cell with
+    align-items:flex-start, so while it stayed in flow it was only as wide and
+    tall as its content — justify-content had nothing to centre within, and
+    `margin:auto` only centred it in the space left under the day number."""
+    js = JS.read_text()
+    rule = _css_rule(js, '".gfbc-dots-mid {')
+    assert "position:absolute" in rule and "inset:0" in rule, \
+        "the row is back in flow, so it can only centre against its own content"
+    assert "justify-content:center" in rule and "align-items:center" in rule
+    # Two chips can share a day; without this the pair aligns to the top of
+    # the square instead of centring as a group.
+    assert "align-content:center" in rule
+    # The square is 62px of which the padding is part, so the box has to be
+    # measured the same way or the chips sit 7px low.
+    assert "box-sizing:border-box" in rule
+
+
+def test_the_band_calendar_keeps_its_squares_left_aligned():
+    """Centring is for the personal calendar only — the band calendar's member
+    squares line up down a column and reading across days depends on it."""
+    js = JS.read_text()
+    assert 'self.o.mode === "band" ? "" : " gfbc-dots-mid"' in js
+
+
+# ── Scope on the band calendar ──────────────────────────────────────────────
+
+def test_the_optimistic_update_uses_the_scope_the_server_returned():
+    """Reported 2026-10-04: "clicking a day on the artist availability page
+    still only marks the member out for that artist".
+
+    It did not — the row was written for every band — but `applyLocal` pushed
+    a hardcoded `scope: "band"`, so the day panel came up on "just this band"
+    immediately after a click that had marked all of them. The UI contradicted
+    the row it had just created."""
+    js = JS.read_text()
+    assert "this.applyLocal(day, j.off, j.scope)" in js, \
+        "the toggle response's scope is being thrown away again"
+    assert 'scope: "band", is_self: true' not in js, "the scope is hardcoded again"
+    assert "scope: scope ||" in js
+
+
+def test_both_calendars_offer_the_same_per_band_choice():
+    """The band panel had two radios — "just this band" / "all of them" — so a
+    member in three bands could not pick two, and the control read as a
+    different feature from the checkboxes on their profile. Same markup, same
+    class, same endpoint."""
+    js = JS.read_text()
+    assert "gfbcMine" not in js, "the band panel is back on radios"
+    # One handler serves both panels; a second would be free to drift.
+    assert js.count('querySelectorAll(".gfbc-band")') == 1
+
+
+def test_the_band_panel_knows_the_viewers_other_bands_rows():
+    """The grid only loads THIS band's rows, so ticking boxes from it would
+    silently drop a day's rows for the member's other bands. `my_scope` carries
+    the viewer's own rows across every band they play in."""
+    src = ROUTES.read_text()
+    fn = _func(src, "get_band_calendar")
+    assert '"my_scope": my_scope' in fn
+    # Not filtered to this artist — that is the whole point of it.
+    blk = fn[fn.index("my_scope = {}"):fn.index('"my_scope": my_scope')]
+    assert "WHERE user_id = :u" in blk and ":aid" not in blk
+    js = JS.read_text()
+    assert "myScope: j.my_scope" in js
+
+
+def test_a_band_click_is_not_limited_to_that_band():
+    """The endpoint is per-artist but the mark is not, and the docstring said
+    otherwise for long enough to be quoted back as the intended behaviour."""
+    src = ROUTES.read_text()
+    fn = _func(src, "toggle_band_day_off")
+    assert "mark_scope=0" in fn
+    assert "for this band only" not in fn

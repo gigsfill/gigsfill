@@ -2,11 +2,39 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** August 21, 2026.
+**Last updated:** October 4, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-10-04 (One click clears a day off, whatever marked it):** Reported: *"If I click a day to say unavailable, it defaults all bands, good. But I have to click twice to clear."*
+
+  **Cause.** `_toggle_day` cleared a globally marked day by **converting** it: it dropped the `artist_id = 0` row and wrote band rows for the member's *other* bands, so un-marking on band A would leave band B as it was. The day therefore stayed marked — on the member's own calendar, which shows every band's rows, and on the other band's. The click looked like it had done nothing, so people clicked again.
+
+  It also left days held by a **global row AND a band row at once**, which nothing else in the system produces. Two such days were in production (user 1, Oct 16 and Oct 17).
+
+  **Fix.** A mark covers every band, so a clear does too: `_clear_day()` deletes every row for that member and day in one statement. `_other_artist_ids` is gone — narrowing a day to particular bands is now only ever a deliberate choice in the day panel (`set_day_scope`), never a side effect of clearing.
+
+  **New invariant, shared with `set_day_scope`:** a day is held by *either* one global row *or* some band rows, never both. A global row already covers every band, so a band row beside it says nothing and only creates a second thing to clear. Marking "every band" over a day already narrowed to one band now absorbs that row.
+
+  **The profile calendar counts any scope.** It shows every band's marks, so a day held only by a band row reads as off there. Checking just the global row meant clicking such a day *inserted* one — marking it harder, the same bug in reverse.
+
+  **Data cleanup** (authorised, "keep what's there active"): the two redundant band rows were deleted. Both days stay marked by their global row; the only visible change is a duplicate entry disappearing from the member's own page. Verified by diffing both band calendars and the profile calendar before and after — the band calendars are identical. DB backed up to the session scratchpad first.
+
+  **Tests.** This file was entirely source-text assertions, and that is how the bug survived: every assertion about the clear path passed while the path itself left a row behind. Added five tests that drive `_toggle_day` against a real table (`member_days_off` and `availability_reminders` added to `tests/conftest.py`), covering mark-then-clear, repeated clicks, the invariant, the profile path, and a mixed day left by the old code.
+
+- **2026-10-04c (The band calendar told the truth about scope, and offers the same choice):** Reported: *"Member on artist availability page, clicking day still only marks member out for that artist — need choice like on member profile page."*
+
+  **The row was always right; the UI contradicted it.** `toggle_band_day_off` passes `mark_scope=0`, so a click there marks **every** band. But `applyLocal` pushed a hardcoded `scope: "band"` into the optimistic entry, so the day panel came up on "Just &lt;band&gt;" straight after a click that had marked all of them. It now uses `j.scope` from the response. Its docstring also still read "Mark yourself off for this band only", which is how the old behaviour kept getting quoted back as intended.
+
+  **Same control on both screens.** The band panel's two radios ("Just this band" / "All N of my bands") are gone, replaced by the per-band checkboxes the profile calendar uses — a member in three bands could not pick two, and the control read as a different feature on each screen. One handler, one endpoint, one markup class (`.gfbc-band`).
+
+  **`GET /api/artists/{id}/calendar` now returns `my_scope`:** the viewer's own rows across **every** band they play in, as `"all"` or a list of artist ids. The grid is deliberately limited to this band's rows — it is this band's calendar — so ticking boxes from it would have silently dropped a day's rows for the member's other bands.
+
+  Verified by driving the real JS against the real route handlers on a copy of the production DB: click → `rows=[0]`, both boxes ticked; untick one → `rows=[1]`; re-tick → `rows=[0]`; untick both → cleared; and one click to mark, one to clear throughout.
+
+- **2026-10-04b (BOOKED bubble centred in the day square):** On the member's own calendar the bubble sat hard left and slightly low. `.gfbc-dots` is a flex item in a column cell with `align-items:flex-start`, so it was only as wide and tall as its content — `justify-content:center` had nothing to centre within, and `margin:auto` only centred it in the space left *under* the day number. `.gfbc-dots-mid` is now `position:absolute; inset:0`, making the row the square itself, so both axes centre against it; `align-content:center` keeps a label and a bubble centred as a group when they share a day. Measured in headless Chromium against the real rendered grid: 5/5px horizontally, 25/25px vertically in a 96.6×62 cell, the day number clear of it, and all seven columns still 96.6px. The band calendar is untouched — its member squares stay left-aligned so they line up down a column.
 
 - **2026-10-09d (Availability scope made consistent; the member's own page shows both halves):** Reported as confusing: the two calendars meant different things for the same click and nothing said so.
 
@@ -3189,13 +3217,22 @@ The full payment plumbing.
 - `artist_payout_cents = max(0, amount_cents - artist_fee_share)` — never negative.
 
 ### `routes/availability.py` (6 endpoints)
-Artist blackout dates (date ranges the artist is unavailable).
-- `GET /api/artists/{artist_id}/availability` — list blackouts
-- `GET /api/artists/{artist_id}/available?date=YYYY-MM-DD` — single-date check
-- `POST /api/artists/{artist_id}/availability` — add blackout
-- `DELETE /api/artists/{artist_id}/availability/{blackout_id}`
-- `PUT /api/artists/{artist_id}/availability/{blackout_id}`
-- `POST /api/artists/{artist_id}/availability/check-bulk` — bulk-check many dates (used by the calendar)
+Member days off, as a clickable band calendar. Artist-level blackouts were removed — see Changelog 2026-10-06. A day off **never hard-blocks a booking**; it warns and names who is away.
+
+- `GET  /api/artists/{artist_id}/calendar?start=&end=` — a band's month: `days` (iso → members off), `members` (roster), `my_bands`, `artist_id`. Also feeds the red marks on the artist booking calendar.
+- `POST /api/artists/{artist_id}/days-off/toggle` — toggle the caller's day from a band calendar
+- `POST /api/me/days-off/toggle` — same, from the member's own profile calendar
+- `GET  /api/me/days-off?start=&end=` — the member's own month: `days`, plus `gigs` (their committed bookings across every band, including `artist_external_gigs`) and `bands`
+- `POST /api/me/days-off/scope` — narrow a day to chosen bands (`bands` is `"all"` or a list of artist ids; `[]` clears the day)
+- `GET  /api/availability/all-clear` — signed one-click link from the weekly reminder email
+
+**Storage.** One row per member per day in `member_days_off`, with `artist_id = 0` meaning "every band". A fresh mark always writes `artist_id = 0`, wherever it was made.
+
+**Invariant:** a day is held by *either* one global row *or* some band rows, **never both** — a global row already covers every band, so a band row beside it says nothing and only creates a second thing to clear. `_toggle_day` and `set_day_scope` both maintain it; breaking it is what caused the two-click clear bug (Changelog 2026-10-04). Clearing a day deletes **every** row for that member and day. Narrowing is only ever a deliberate choice via `/api/me/days-off/scope`.
+
+**Cross-band conflicts are derived, not stored.** If a member is booked with band A, band B's calendar shows them unavailable — computed at read time from the bookings, so the three cancellation endpoints in `gigs.py` cannot leave a stale row behind.
+
+`_member_blackouts_for_gig` is imported by `gigs.py` inside a `try/except` for the booking warning, so deleting it fails silently. `tests/test_band_calendar.py` drives `_toggle_day` against a real table — the source-text assertions there did not catch a clear path that left a row behind.
 
 ### `routes/notifications.py` (5 endpoints)
 - `GET /api/notifications?limit=` — list
