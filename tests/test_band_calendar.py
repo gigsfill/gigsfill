@@ -880,11 +880,13 @@ def test_the_booking_bubble_is_centred_in_the_day_square():
     assert "box-sizing:border-box" in rule
 
 
-def test_the_band_calendar_keeps_its_squares_left_aligned():
-    """Centring is for the personal calendar only — the band calendar's member
-    squares line up down a column and reading across days depends on it."""
+def test_both_calendars_centre_their_cell_content():
+    """The band grid kept its squares hard left so they lined up down a
+    column; that left the BOOKED badge pinned to a corner, and the two
+    calendars laid out the same content differently. Asked for directly."""
     js = JS.read_text()
-    assert 'self.o.mode === "band" ? "" : " gfbc-dots-mid"' in js
+    assert 'self.o.mode === "band" ? "" : " gfbc-dots-mid"' not in js
+    assert js.count('class="gfbc-dots gfbc-dots-mid"') == 1
 
 
 # ── Scope on the band calendar ──────────────────────────────────────────────

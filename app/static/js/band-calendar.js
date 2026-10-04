@@ -356,8 +356,11 @@
 
       cells += '<button type="button" class="' + cls + '" data-day="' + day + '">' +
                  '<span class="gfbc-num">' + d + "</span>" +
-                 '<span class="gfbc-dots' +
-                   (self.o.mode === "band" ? "" : " gfbc-dots-mid") + '">' + dots + "</span>" +
+                 // Centred on both calendars. The band grid used to keep its
+                 // member squares hard left so they lined up down a column,
+                 // but that left the BOOKED badge pinned to a corner and the
+                 // two screens laid out differently for the same content.
+                 '<span class="gfbc-dots gfbc-dots-mid">' + dots + "</span>" +
                "</button>";
     }
 
