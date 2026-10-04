@@ -34,6 +34,18 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified by driving the real JS against the real route handlers on a copy of the production DB: click → `rows=[0]`, both boxes ticked; untick one → `rows=[1]`; re-tick → `rows=[0]`; untick both → cleared; and one click to mark, one to clear throughout.
 
+- **2026-10-04h (Gig bubbles got a border, on both main calendars):** Started as "replace the gig bubbles with the new BOOKED badge style". Measuring it at the width people actually get is what changed the answer.
+
+  **Why the badge wording did not ship.** The calendar is `repeat(7, 1fr)` with an 8px gap inside `--container-max: min(1600px, 100vw - 32px)`, so a cell is ~205px at 1512, ~171px at 1280, ~135px at 1024 — leaving **179 / 145 / 109px** of text room. The current wording needs 149px; prefixing a state word needs **193px**. So at every real width the word evicts the venue name: `8:00 PM · Venue Demo` becomes `BOOKED · 8:00 PM · Venue D…`, and by 1024 the venue is gone entirely. The ten hues already encode the state; the venue name is the one thing on the bubble that nothing else carries. The badge earns its keep on the availability calendars because there is one bubble in an empty cell and no colour vocabulary to lean on.
+
+  **What did ship: a border.** Each state's own colour two steps brighter, declared as `--gig-edge` per state and applied in one rule. Mixing the hue with white was tried first and desaturates towards grey — every edge came out looking the same white, which the owner spotted immediately.
+
+  A border is also the only treatment that survives the blinking states: `waitlisted-mine`, `waitlist-pending` and held offers repaint `background: … !important` from inline `cssText` in `artist.book-gigs.js`, and that leaves the border alone. It needs `!important` all the same, because of the blanket `.calendar > * *` reset — the same rule that made the availability chips invisible earlier the same day.
+
+  Two details worth keeping: a held gig the viewer is being offered keeps the `started` class and is repainted purple inline, so it now also gets a `hold-offer` class or it would wear the grey `started` edge on a purple bubble. And the venue calendar's `.cancelled` is excluded via `:not(.cancelled)` — it already draws its own red ring with `inset 0 0 0 1.5px`, and a second border outside that reads as a double rule on the one bubble meant to look struck out.
+
+  Verified by computing the border colour of all 13 artist states and all 8 venue states against each page's real stylesheet. Preview page at `app/gig-bubble-preview.html` (temporary, unlinked).
+
 - **2026-10-04g (Badge centred, member squares back in the corner):** Centring the band grid's cell content had dragged the member squares to the middle with the badge, because both lived in one flex row.
 
   They are two layers now. `.gfbc-marks` is `position:absolute; left:4px; bottom:3px` — the same corner, offsets and 16px size `artist-availability-marks.js` uses on the booking calendar, so one member reads as one mark across the app — at `z-index:3` so the per-member hover titles stay reachable above the centred layer. The badge keeps the centred layer to itself and now measures **5.0/5.0 horizontally and 25.0/25.0 vertically, identical to the member profile calendar**. A test pins the two corner offsets against the booking calendar's own CSS, so moving one without the other fails.

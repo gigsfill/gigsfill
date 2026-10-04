@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gig bubbles — real width</title>
+<!--
+  Temporary design preview. Not linked from anywhere; delete when the call is made.
+
+  Everything here is at the width a user actually gets. The real calendar is
+  `grid-template-columns: repeat(7, 1fr)` with an 8px gap inside
+  --container-max: min(1600px, 100vw - 32px), so a cell is:
+
+      (container - 6*8) / 7       minus 8px cell padding and 2px border
+
+  which is ~205px on a 1512 laptop, ~171px at 1280 and ~135px at 1024. The
+  rows below are pinned to those column widths so they read the same whatever
+  screen this page is open on.
+
+  The .gig CSS is copied verbatim out of artist-book-gigs.html, including the
+  `.calendar > * * { background: transparent !important }` reset.
+-->
+<style>
+  :root{--bg:#0b0f17;--panel:#0e1320;--border:rgba(255,255,255,0.10);
+        --text:#e8edf7;--muted:#94a3b8}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+       padding:26px 18px 70px}
+  .wrap{max-width:1400px;margin:0 auto}
+  h1{font-size:1.4rem;margin:0 0 4px;letter-spacing:-0.01em}
+  .sub{color:var(--muted);font-size:0.9rem;margin:0 0 8px}
+  h2{font-size:1rem;margin:40px 0 6px}
+  h3{font-size:0.78rem;text-transform:uppercase;letter-spacing:0.08em;
+     color:var(--muted);margin:22px 0 8px}
+  .note{color:var(--muted);font-size:0.84rem;margin:0 0 16px;max-width:82ch}
+  .screen{font-size:0.72rem;color:var(--muted);margin:0 0 6px;letter-spacing:0.04em}
+  .screen b{color:var(--text)}
+  .readout{font-size:0.74rem;color:#fbbf24;margin:4px 0 0}
+
+  /* ===== REAL CALENDAR CSS, copied from artist-book-gigs.html ===== */
+  .calendar{display:grid;gap:8px;background:transparent !important;margin-bottom:6px}
+  .calendar > *{background:rgba(8,11,22,0.97) !important;
+    border:1px solid rgba(255,255,255,0.08) !important;border-radius:10px !important;
+    color:#fff !important;min-height:140px;padding:8px 4px;position:relative}
+  .calendar .day-number{color:rgba(255,255,255,0.88) !important;
+    position:absolute;top:6px;left:8px;font-size:0.74rem}
+  .calendar > * *,.calendar > * *::before,.calendar > * *::after{
+    background:transparent !important;box-shadow:none !important;color:inherit !important}
+  .gigs-container{margin-top:24px;display:flex;flex-direction:column;gap:3px}
+
+  .calendar .gig{background-color:transparent !important;color:#fff !important;
+    border-radius:6px !important;padding:2px 8px !important;font-weight:600 !important;
+    font-size:0.65rem !important;white-space:nowrap !important;overflow:hidden !important;
+    text-overflow:ellipsis !important;cursor:pointer}
+  .calendar .gig:hover{transform:translateY(-1px);filter:brightness(1.05)}
+
+  .calendar .gig.open{background:linear-gradient(135deg,#10b981,#059669) !important;
+    box-shadow:0 4px 12px rgba(16,185,129,0.35) !important;color:#000 !important}
+  .calendar .gig.booked,.calendar .gig.booked-other{
+    background:linear-gradient(135deg,#ef4444,#b91c1c) !important;
+    box-shadow:0 4px 12px rgba(239,68,68,0.35) !important}
+  .calendar .gig.booked-mine{background:linear-gradient(135deg,#00d9ff,#00a8cc) !important;
+    box-shadow:0 4px 12px rgba(0,217,255,0.35) !important;color:#000 !important}
+  .calendar .gig.pending-contract{background:linear-gradient(135deg,#ef4444,#b91c1c) !important;
+    box-shadow:0 4px 12px rgba(239,68,68,0.25) !important;opacity:0.85}
+  @keyframes gig-pulse{0%,100%{opacity:1;box-shadow:0 4px 12px rgba(59,130,246,0.4)}
+    50%{opacity:0.55;box-shadow:0 4px 18px rgba(59,130,246,0.7)}}
+  @keyframes gig-approval-pulse{0%,100%{opacity:1;box-shadow:0 4px 14px rgba(0,217,255,0.5)}
+    50%{opacity:0.65;box-shadow:0 4px 22px rgba(0,217,255,0.9)}}
+  @keyframes gig-blast-pulse{0%,100%{opacity:1;box-shadow:0 4px 14px rgba(245,158,11,0.5)}
+    50%{opacity:0.6;box-shadow:0 4px 22px rgba(245,158,11,0.9)}}
+  .calendar .gig.pending-venue-approval{background:linear-gradient(135deg,#00d9ff,#00a8cc) !important;
+    animation:gig-approval-pulse 1.5s ease-in-out infinite !important;color:#000 !important}
+  .calendar .gig.pending-contract-mine{background:linear-gradient(135deg,#3b82f6,#2563eb) !important;
+    animation:gig-pulse 1.8s ease-in-out infinite !important;color:#000 !important}
+  .calendar .gig.blast-open{background:linear-gradient(135deg,#f59e0b,#d97706) !important;
+    color:#000 !important}
+  .calendar .gig.started{background:linear-gradient(135deg,#1f2937,#111827) !important;
+    box-shadow:0 2px 6px rgba(0,0,0,0.3) !important;opacity:0.6;
+    text-decoration:line-through;text-decoration-color:rgba(255,255,255,0.3)}
+  .calendar .gig.waitlisted-mine{background:linear-gradient(135deg,#3b82f6,#2563eb) !important;
+    animation:gig-blast-pulse 1.2s ease-in-out infinite !important;color:#fff !important}
+  .calendar .gig.waitlist-pending{background:linear-gradient(135deg,#ef4444,#dc2626) !important;
+    animation:gig-blast-pulse 1.2s ease-in-out infinite !important;color:#fff !important}
+  .calendar .gig.hold-offer{background:linear-gradient(135deg,#7c6bff,#6052e0) !important;
+    animation:gig-blast-pulse 1.2s ease-in-out infinite !important;color:#fff !important}
+
+  /* ===== BORDERS: the bubble's own colour, brighter =====
+     Three steps up the same hue, declared outright. `hsl(from var(--c) …)` would
+     express this as one formula but does not resolve in every engine here, and a
+     border that silently computes to black is worse than three hex values.
+     Mixing with white — what the last version did — desaturates towards grey,
+     which is why every edge read as white. */
+  .calendar .gig.open            {--c1:#34d399;--c2:#6ee7b7;--c3:#a7f3d0}
+  .calendar .gig.booked,
+  .calendar .gig.booked-other,
+  .calendar .gig.pending-contract,
+  .calendar .gig.waitlist-pending{--c1:#f87171;--c2:#fca5a5;--c3:#fecaca}
+  .calendar .gig.booked-mine,
+  .calendar .gig.pending-venue-approval{--c1:#5ee7ff;--c2:#a5f3fc;--c3:#cffafe}
+  .calendar .gig.pending-contract-mine,
+  .calendar .gig.waitlisted-mine {--c1:#60a5fa;--c2:#93c5fd;--c3:#bfdbfe}
+  .calendar .gig.blast-open      {--c1:#fbbf24;--c2:#fcd34d;--c3:#fde68a}
+  .calendar .gig.hold-offer      {--c1:#a5b4fc;--c2:#c4b5fd;--c3:#ddd6fe}
+  .calendar .gig.started         {--c1:#64748b;--c2:#94a3b8;--c3:#cbd5e1}
+
+  .calendar .gig.b1{border:1px solid var(--c1) !important}
+  .calendar .gig.b2{border:1px solid var(--c2) !important}
+  .calendar .gig.b3{border:1px solid var(--c3) !important}
+
+  .lab{display:flex;gap:10px;align-items:baseline;margin:0 0 4px}
+  .lab b{font-size:0.8rem}
+  .lab span{font-size:0.74rem;color:var(--muted)}
+  .foot{margin-top:46px;padding-top:18px;border-top:1px solid var(--border);
+        color:var(--muted);font-size:0.83rem;max-width:84ch}
+  code{background:rgba(255,255,255,0.07);padding:1px 5px;border-radius:4px;font-size:0.86em}
+  table{border-collapse:collapse;margin:6px 0 0}
+  td{padding:4px 10px 4px 0;font-size:0.76rem;color:var(--muted);vertical-align:middle}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>Gig bubbles at the width people actually get</h1>
+  <p class="sub">Wednesday 21 October 2026. Columns pinned to real calendar widths, blinking live.</p>
+  <p class="readout" id="readout">measuring…</p>
+
+  <!-- ================= HOW MUCH TEXT SURVIVES ================= -->
+  <h2>1 · How much of “BOOKED · 8:00 PM · Venue Demo” can you see?</h2>
+  <p class="note">This is the question that decides whether the state word is worth it.
+     Each block below is a real cell at a real screen width. Top row is what you have
+     now, bottom row is the badge wording — same cell, same font size.</p>
+
+  <div id="widthDemo"></div>
+
+  <!-- ================= BORDERS ON CURRENT BUBBLES ================= -->
+  <h2>2 · Your current bubbles with a brighter edge of their own colour</h2>
+  <p class="note">No white this time. Each border is the bubble’s own hue with the
+     lightness turned up, so the green gets a brighter green edge and the amber a
+     brighter amber. Three strengths, at a real 1512-laptop cell width.</p>
+
+  <div id="borderDemo"></div>
+
+  <div class="foot">
+    <p><strong>Shipping the border.</strong> One rule plus the seven
+    <code>--c:</code> lines above it. No gradient changes, and nothing to do about the
+    blinking states' inline <code>cssText</code> — a border survives them untouched,
+    which is what makes this a small job on both calendars.</p>
+    <p><strong>Temporary page.</strong> Not linked from anywhere. Say the word and I'll delete it.</p>
+  </div>
+</div>
+
+<script>
+// Real geometry, computed rather than guessed: container = min(1600, vw - 32),
+// seven columns, 8px gaps.
+var SCREENS = [1512, 1280, 1024];
+function cellWidth(vw) {
+  var container = Math.min(1600, vw - 32);
+  return (container - 6 * 8) / 7;
+}
+
+var CUR = [
+  ['booked-mine',          '\u{1F3B8} 8:00 PM · Venue Demo'],
+  ['open',                 '\u{1F3A7} 9:00 PM · The Deck'],
+  ['pending-contract-mine','\u{1F3A4} 7:30 PM · Harbor Room'],
+  ['blast-open',           '\u{1F3B5} 10:00 PM · Lantern Hall'],
+  ['booked-other',         '\u{1F3B6} 11:00 PM · Harbor Room']
+];
+var BADGE = [
+  ['booked-mine',          '<b>BOOKED</b> · 8:00 PM · Venue Demo'],
+  ['open',                 '<b>OPEN</b> · 9:00 PM · The Deck'],
+  ['pending-contract-mine','<b>CONTRACT</b> · 7:30 PM · Harbor Room'],
+  ['blast-open',           '<b>BLAST</b> · 10:00 PM · Lantern Hall'],
+  ['booked-other',         '<b>TAKEN</b> · 11:00 PM · Harbor Room']
+];
+
+function cell(rows, extra) {
+  return '<div><span class="day-number">21</span><div class="gigs-container">' +
+    rows.map(function (r) {
+      return '<div class="gig ' + r[0] + (extra ? ' ' + extra : '') + '">' + r[1] + '</div>';
+    }).join('') + '</div></div>';
+}
+
+function grid(w, inner) {
+  return '<div class="calendar" style="grid-template-columns:' + w.toFixed(1) + 'px">' +
+         inner + '</div>';
+}
+
+var host = document.getElementById('widthDemo');
+host.innerHTML = SCREENS.map(function (vw) {
+  var w = cellWidth(vw);
+  return '<h3>' + vw + 'px screen &mdash; ' + w.toFixed(0) + 'px cell</h3>' +
+    '<div style="display:flex;gap:16px;flex-wrap:wrap">' +
+      '<div><p class="screen">NOW</p>' + grid(w, cell(CUR)) + '</div>' +
+      '<div><p class="screen">BADGE WORDING</p>' + grid(w, cell(BADGE)) + '</div>' +
+    '</div>';
+}).join('');
+
+document.getElementById('borderDemo').innerHTML = (function () {
+  var w = cellWidth(1512);
+  var variants = [
+    ['',   'Now',            'no border'],
+    ['b1', 'B1 \u00b7 one step',    'same hue, a little brighter'],
+    ['b2', 'B2 \u00b7 two steps',   'same hue, clearly brighter'],
+    ['b3', 'B3 \u00b7 three steps', 'same hue, brightest']
+  ];
+  return '<div style="display:flex;gap:16px;flex-wrap:wrap">' +
+    variants.map(function (v) {
+      return '<div><div class="lab"><b>' + v[1] + '</b><span>' + v[2] + '</span></div>' +
+             grid(w, cell(CUR, v[0])) + '</div>';
+    }).join('') + '</div>';
+})();
+
+// Report the real numbers, including how much text actually fits.
+requestAnimationFrame(function () {
+  var b = document.querySelector('.gig');
+  var probe = document.createElement('span');
+  probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;' +
+    'font-weight:600;font-size:0.65rem;font-family:inherit';
+  probe.textContent = 'BOOKED · 8:00 PM · Venue Demo';
+  document.body.appendChild(probe);
+  var needed = probe.getBoundingClientRect().width;
+  probe.textContent = '\u{1F3B8} 8:00 PM · Venue Demo';
+  var neededNow = probe.getBoundingClientRect().width;
+  probe.remove();
+  var room = SCREENS.map(function (vw) {
+    return vw + 'px → ' + (cellWidth(vw) - 8 - 2 - 16).toFixed(0) + 'px of text';
+  }).join('   ·   ');
+  document.getElementById('readout').textContent =
+    'Text room per bubble: ' + room +
+    '   |   needs ' + needed.toFixed(0) + 'px for the badge wording, ' +
+    neededNow.toFixed(0) + 'px for what you have now.';
+});
+</script>
+</body>
+</html>

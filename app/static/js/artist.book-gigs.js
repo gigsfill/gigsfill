@@ -1124,6 +1124,10 @@ document.addEventListener("DOMContentLoaded", async () => {
           // bubble looked locked-and-done to the very artist who needs
           // to act.
           if (gigClass === 'started' && holdOfferGigIds.has(g.id)) {
+            // Keeps the `started` class for every other purpose, but needs its
+            // own so the bubble border matches the purple it is repainted with
+            // instead of inheriting the grey `started` edge.
+            div.classList.add('hold-offer');
             div.style.cssText = 'background: linear-gradient(135deg, #7c6bff, #6052e0) !important; animation: gig-blast-pulse 1.2s ease-in-out infinite !important; color: #fff !important; cursor: pointer;';
             div.title = '🎯 You\'re up — open to accept or decline this offer';
             div.onmouseenter = function() { this.style.animationPlayState = 'paused'; };

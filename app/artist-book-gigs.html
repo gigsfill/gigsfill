@@ -785,6 +785,47 @@
       text-decoration-color: rgba(255,255,255,0.3);
     }
 
+    /* =========================================
+       BUBBLE BORDERS (2026-10-04)
+       =========================================
+       Each state's own colour, two steps brighter, so the edge reads as the
+       bubble catching light rather than as a new colour. Mixing the hue with
+       white was tried first and desaturates towards grey — every edge came out
+       looking the same white, which is the opposite of the point.
+
+       Declared as --gig-edge per state and applied once, so a new state is one
+       line instead of another border rule. `!important` because the calendar
+       carries a blanket `.calendar > * * { ... }` reset a few hundred lines
+       above, which is the same thing that made the availability chips
+       invisible earlier.
+
+       A border is also the one treatment that survives the blinking states:
+       waitlisted / waitlist-pending / hold offers set `background: ...
+       !important` from inline cssText in artist.book-gigs.js, and that leaves
+       the border untouched. */
+    .calendar .gig.open                  { --gig-edge:#6ee7b7 }
+    .calendar .gig.booked,
+    .calendar .gig.booked-other,
+    .calendar .gig.pending-contract      { --gig-edge:#fca5a5 }
+    .calendar .gig.booked-mine,
+    .calendar .gig.pending-venue-approval{ --gig-edge:#a5f3fc }
+    .calendar .gig.pending-contract-mine,
+    .calendar .gig.waitlisted-mine       { --gig-edge:#93c5fd }
+    .calendar .gig.waitlist-pending      { --gig-edge:#fca5a5 }
+    .calendar .gig.blast-open            { --gig-edge:#fcd34d }
+    /* Dimmed states: a muted edge, or the border out-reads the bubble it is
+       drawn on — these are at 0.6 opacity and struck through on purpose. */
+    .calendar .gig.started,
+    .calendar .gig.blocked               { --gig-edge:#6b7280 }
+    /* A held gig the viewer is being offered keeps the `started` class and is
+       repainted purple inline, so it needs its own edge or it gets the grey
+       one over a purple bubble. */
+    .calendar .gig.hold-offer            { --gig-edge:#c4b5fd }
+
+    .calendar .gig {
+      border: 1px solid var(--gig-edge, rgba(255,255,255,0.22)) !important;
+    }
+
     /* Hover lift (subtle, dusk-style) */
     .calendar .gig:hover {
       transform: translateY(-1px);
@@ -1328,7 +1369,7 @@
     }
   })();
 </script>
-    <script src="/app/static/js/artist.book-gigs.js?v=182" type="module"></script>
+    <script src="/app/static/js/artist.book-gigs.js?v=183" type="module"></script>
     <style>
       /* My Venues rows: on portrait phones, collapse the 3-col grid
          (name | pay-chip | actions) to a stack so the pay chip and

@@ -666,6 +666,28 @@
       cursor: pointer;
     }
 
+    /* =========================================
+       BUBBLE BORDERS (2026-10-04)
+       =========================================
+       Matches the artist calendar: each state's own colour, two steps
+       brighter. See the longer note on that page — mixing the hue with white
+       desaturates towards grey and every edge ends up looking the same.
+
+       `.cancelled` is left out deliberately. It already draws its own red ring
+       with `inset 0 0 0 1.5px`, and a second border outside that reads as a
+       double rule on the one bubble that is meant to look struck out. */
+    .calendar .gig.open                   { --gig-edge:#6ee7b7 }
+    .calendar .gig.booked,
+    .calendar .gig.pending-contract-venue,
+    .calendar .gig.pending-venue-approval { --gig-edge:#fca5a5 }
+    .calendar .gig.waitlist-pending       { --gig-edge:#ef4444 }
+    .calendar .gig.blast-open             { --gig-edge:#fcd34d }
+    .calendar .gig.started                { --gig-edge:#6b7280 }
+
+    .calendar .gig:not(.cancelled) {
+      border: 1px solid var(--gig-edge, rgba(255,255,255,0.22)) !important;
+    }
+
     /* Hover lift (subtle, dusk-style) */
     .calendar .gig:hover {
       transform: translateY(-1px);
