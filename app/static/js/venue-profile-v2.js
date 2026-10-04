@@ -522,9 +522,11 @@
         // differently from nights already filled.
         var isOpen = (g.status === "open");
         // Time and who is playing, the way the venue's own calendar reads. An
-        // open night has nobody to name, so it says so instead.
-        var label = isOpen ? (calLabel(g, "") || "Open")
-                           : calLabel(g, bookedArtists(g));
+        // open night has nobody to name, so it names the state instead — a
+        // bare time said a night had something on it without saying that the
+        // something is a slot an artist can still take, which is the only
+        // thing on this calendar a visitor can act on.
+        var label = isOpen ? calLabel(g, "Open") : calLabel(g, bookedArtists(g));
         // Same resolution as the label, or the tooltip reads "Booked — " with
         // nothing after it on every multi-slot night.
         html += '<div class="v2-cal-gig' + (isOpen ? " ext" : "") + '" title="' +

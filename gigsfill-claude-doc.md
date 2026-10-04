@@ -34,6 +34,10 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified by driving the real JS against the real route handlers on a copy of the production DB: click → `rows=[0]`, both boxes ticked; untick one → `rows=[1]`; re-tick → `rows=[0]`; untick both → cleared; and one click to mark, one to clear throughout.
 
+- **2026-10-04l (Open nights say so on the venue profile):** An open night rendered as a bare time, which said a night had *something* on it without saying that the something is a slot an artist can still take — the only thing on that calendar a visitor can act on. It reads `7:00 PM · Open` now.
+
+  **The legend was wrong too, and had been.** `venue-profile.html` still carried the artist page's wording: "Other dates the artist has listed". On the venue calendar that key is an **open night** — `.ext` is shared between the two pages and means a different thing on each. Now "Booked — click for details" and "Open night — an artist can still take it", with a comment on the CSS rule recording that the class is overloaded, since the next person to read it will be on one page or the other and not both.
+
 - **2026-10-04k (Venue address in the artist calendar's day detail):** Clicking a date on the artist profile gave the venue, the city and the state. City and state answer "roughly where" — enough to decide whether to care, not enough to go — and the day detail is what someone opens once they have decided to.
 
   The full street address now has its own line between the venue and the format/line-up row, linked to Google Maps with the canonical `maps/search/?api=1&query=` URL the rest of the app uses, so it opens web Maps on a desktop and hands off to the native app on a phone. City and state moved out of the meta row into the address, which is where they belong; `.v2-day-meta:empty` hides that row entirely when a gig has neither format nor line-up to show.

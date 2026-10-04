@@ -558,8 +558,10 @@ try {
        grey border: it is a different kind of entry, not a brighter one. */
     border: 1px solid #c4b5fd;
   }
-  /* Self-reported dates the artist plays elsewhere. Muted and greyed so
-     they read as "unavailable" without implying a GigsFill booking. */
+  /* On THIS page `.ext` is an open night, not an external gig — the class is
+     shared with the artist profile, where it means a date the artist listed
+     elsewhere. Muted and greyed either way: it is a night with no booking
+     behind it, so it has no detail view to open. */
   .v2-cal-gig.ext {
     background: rgba(148,163,184,0.22); color: var(--v2-dim);
     border: 1px dashed rgba(148,163,184,0.35);
@@ -773,8 +775,8 @@ try {
     <div class="v2-cal-dow"><div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div></div>
     <div class="v2-cal-grid" id="v2CalGrid"></div>
     <div class="v2-cal-legend">
-      <span><span class="v2-cal-key"></span>Booked on GigsFill — click for details</span>
-      <span><span class="v2-cal-key ext"></span>Other dates the artist has listed</span>
+      <span><span class="v2-cal-key"></span>Booked — click for details</span>
+      <span><span class="v2-cal-key ext"></span>Open night — an artist can still take it</span>
     </div>
   </div>
   <!-- Day detail replaces the grid in place. Stacking a second modal on
@@ -863,7 +865,7 @@ try {
      renderVenueReviews; one module serves both profile types. -->
 <script src="/app/static/js/artist-reviews.js?v=2"></script>
 <script src="/app/static/js/public-gigs-list-modal.js?v=12"></script>
-<script src="/app/static/js/venue-profile-v2.js?v=18"></script>
+<script src="/app/static/js/venue-profile-v2.js?v=19"></script>
 <script src="/app/static/js/gf-analytics.js?v=1"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/gf-logo-link.js?v=1"></script>
