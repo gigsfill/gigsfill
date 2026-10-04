@@ -60,6 +60,24 @@
   // Stable per-person colour so the same member reads the same across months.
   function hueFor(id) { return (Number(id) * 47) % 360; }
 
+  // The BOOKED badge, built once for both calendars. The member page labels it
+  // with the band ("BOOKED – Fridays Past"), because the question there is
+  // which of their bands; the band page labels it with the venue, because the
+  // band is a given and the venue is the useful half. Whichever the payload
+  // carries is what gets drawn — the band calendar is never sent another
+  // band's name, so there is nothing here to leak.
+  function gigTag(booked) {
+    if (!booked || !booked.length) return "";
+    var label = booked[0].artist_name || booked[0].venue_name || "";
+    var title = booked.map(function (g) {
+      return (g.artist_name ? "Booked with " + g.artist_name : "Booked") +
+             (g.venue_name ? " at " + g.venue_name : "");
+    }).join(", ");
+    return '<span class="gfbc-gig-tag" title="' + esc(title) + '"><b>BOOKED</b>' +
+           (label ? " \u2013 " + esc(label) : "") +
+           (booked.length > 1 ? " +" + (booked.length - 1) : "") + "</span>";
+  }
+
   function injectStyles() {
     if (document.getElementById("gfBandCalStyles")) return;
     var css = document.createElement("style");
@@ -315,6 +333,10 @@
         if (off.length > shown.length) {
           dots += '<span class="gfbc-more">+' + (off.length - shown.length) + "</span>";
         }
+        // This band's own gigs, after the member squares so the squares keep
+        // lining up down a column. Only ever this band's — see the comment on
+        // the query that fills it.
+        dots += gigTag((this.data.gigs || {})[day] || []);
       } else {
         // Personal view. Two independent facts can sit on one day — "out for
         // every band" and "booked with Fridays Past" — so they append rather
@@ -327,19 +349,9 @@
                     : off.length + " bands";
           dots += '<span class="gfbc-more">' + esc(label) + "</span>";
         }
-        var booked = (this.data.gigs || {})[day] || [];
-        if (booked.length) {
-          // Band A's calendar shows only its gig, band B's only the absence.
-          // This is the one screen where both halves meet.
-          // "BOOKED — <band>", not the band name alone. A bare name next to a
-          // red absence marker gave no clue which was which.
-          dots += '<span class="gfbc-gig-tag" title="Booked with ' +
-                  esc(booked.map(function (g) {
-                    return g.artist_name + (g.venue_name ? " at " + g.venue_name : "");
-                  }).join(", ")) +
-                  '"><b>BOOKED</b> \u2013 ' + esc(booked[0].artist_name) +
-                  (booked.length > 1 ? " +" + (booked.length - 1) : "") + "</span>";
-        }
+        // Band A's calendar shows only its gig, band B's only the absence.
+        // This is the one screen where both halves meet.
+        dots += gigTag((this.data.gigs || {})[day] || []);
       }
 
       cells += '<button type="button" class="' + cls + '" data-day="' + day + '">' +

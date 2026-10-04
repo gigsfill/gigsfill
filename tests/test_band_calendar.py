@@ -727,10 +727,10 @@ def test_the_booking_bubble_says_what_it_is():
     which was which."""
     js = JS.read_text()
     assert "<b>BOOKED</b>" in js
-    # The label leads, so an ellipsis eats the band name and not the word that
-    # gives the bubble its meaning.
+    # The label leads, so an ellipsis eats the name and not the word that gives
+    # the bubble its meaning.
     tag = js[js.index("<b>BOOKED</b>"):][:200]
-    assert tag.index("BOOKED") < tag.index("artist_name")
+    assert tag.index("BOOKED") < tag.index("label")
 
 
 def test_a_long_band_name_cannot_stretch_the_calendar():
@@ -746,9 +746,11 @@ def test_a_long_band_name_cannot_stretch_the_calendar():
 def test_the_full_booking_detail_stays_in_the_tooltip():
     """Truncation must not be the only copy of the band name."""
     js = JS.read_text()
-    assert 'title="Booked with ' in js
-    blk = js[js.index('title="Booked with '):][:300]
+    blk = js[js.index("function gigTag("):js.index("function injectStyles(")]
+    assert '"Booked with " + g.artist_name' in blk
     assert "venue_name" in blk
+    # Every gig on the day, not only the one the badge is labelled with.
+    assert "booked.map(" in blk
 
 
 # ── The toggle as a state machine ───────────────────────────────────────────
@@ -954,3 +956,48 @@ def test_the_choice_defaults_to_every_band_ticked():
     js = JS.read_text()
     blk = js[js.index("Cal.prototype.scopeBlock ="):js.index("Cal.prototype.showDetail =")]
     assert "isAll || (pickedIds" in blk
+
+
+def test_the_band_calendar_shows_its_own_booked_gigs():
+    """Asked for 2026-10-04. The band's availability grid knew who could not
+    play but not that the band itself was already playing that night."""
+    src = ROUTES.read_text()
+    fn = _func(src, "get_band_calendar")
+    assert '"gigs": gigs' in fn
+    js = JS.read_text()
+    band = js[js.index('if (this.o.mode === "band") {'):js.index("} else {")]
+    assert "gigTag(" in band
+
+
+def test_the_band_calendar_badge_never_names_another_band():
+    """A cross-band commitment reaches this calendar as a bare `locked` with
+    no cause — a badge that named the other band's gig would hand over exactly
+    what that is there to withhold."""
+    src = ROUTES.read_text()
+    fn = _func(src, "get_band_calendar")
+    blk = fn[fn.index("gigs = {}"):fn.index('.mappings().all():', fn.index("gigs = {}"))]
+    # Scoped to this artist on both halves of the UNION — the GigsFill slots
+    # and the external gigs — and no artist name is selected at all, which is
+    # the surest way not to leak one.
+    assert "gs.artist_id = :aid" in blk and "x.artist_id = :aid" in blk
+    # The SQL only — the comment above it says the word "artist_name" while
+    # explaining why the column is absent.
+    sql = blk[blk.index("SELECT date(g.date)"):]
+    assert "a.name" not in sql and "artist_name" not in sql
+    assert "JOIN artists" not in sql, "another band could join its way in here"
+
+
+def test_one_builder_draws_the_badge_on_both_calendars():
+    """Same lesson as the scope control: two copies drift."""
+    js = JS.read_text()
+    assert js.count("function gigTag(") == 1
+    assert js.count('class="gfbc-gig-tag"') == 1
+    assert js.count("gigTag((this.data.gigs") == 2
+
+
+def test_the_badge_labels_itself_with_whatever_it_was_given():
+    """Band name on the member page, where the question is which of their
+    bands; venue on the band page, where the band is a given."""
+    js = JS.read_text()
+    blk = js[js.index("function gigTag("):js.index("function injectStyles(")]
+    assert "booked[0].artist_name || booked[0].venue_name" in blk

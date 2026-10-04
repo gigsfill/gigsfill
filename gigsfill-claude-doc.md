@@ -34,6 +34,12 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified by driving the real JS against the real route handlers on a copy of the production DB: click → `rows=[0]`, both boxes ticked; untick one → `rows=[1]`; re-tick → `rows=[0]`; untick both → cleared; and one click to mark, one to clear throughout.
 
+- **2026-10-04f (BOOKED badges on the band availability calendar):** The band's grid knew who could not play but not that the band itself was already playing that night.
+
+  `GET /api/artists/{id}/calendar` now returns `gigs` for **this artist only** — GigsFill slots and `artist_external_gigs` both, since a gig booked outside the platform fills the night just as firmly. `gigTag()` draws the badge for both calendars: the member page labels it with the band ("BOOKED – Fridays Past"), because the question there is which of their bands; the band page labels it with the venue, because the band is a given. Whichever the payload carries is what gets drawn.
+
+  **The leak this had to avoid.** A cross-band commitment reaches the band calendar as a bare `locked` with no cause — a badge naming another band's gig would hand over exactly what that withholds. The query is scoped to `:aid` on both halves of the UNION and selects **no** artist name at all; a test asserts the SQL contains no `JOIN artists` and no name column.
+
 - **2026-10-04e (The two day panels are now one panel):** Reported three times, the last one bluntly: clicking a blank day gave different content on the band availability page and the member profile page.
 
   The band panel carried two things the member's own panel did not — the band's "Unavailable:" name chips, and a paragraph explaining that bookings still go through — so the same click produced visibly different screens and read as two different features. Both are gone from that panel. Both branches of `showDetail` now end at `scopeBlock`, and an equivalent day renders a **byte-identical** body on each; that is asserted as rendered markup, not just as source text.

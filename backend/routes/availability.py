@@ -289,6 +289,37 @@ def get_band_calendar(artist_id: int, start: str = None, end: str = None,
                 "is_self": p["user_id"] == user.id,
             })
 
+    # This band's own bookings, for the BOOKED badges on the grid. Scoped to
+    # :aid and nothing else — the member page shows a member every band they
+    # are committed to, but this calendar must never name another band's gig,
+    # which is the whole reason cross-band conflicts arrive here as a bare
+    # `locked` with no cause attached.
+    #
+    # No artist_name in the payload: it would be this band on every row, and
+    # the useful half on this screen is the venue. The grid labels a badge with
+    # whichever of the two it is given.
+    #
+    # Gigs booked outside GigsFill count the same — artists do record them, and
+    # a night the band is playing should not read as free here either.
+    gigs = {}
+    for r in db.execute(text(f"""
+        SELECT date(g.date) AS day, v.venue_name AS venue_name
+        FROM gig_slots gs
+        JOIN gigs g ON g.id = gs.gig_id
+        LEFT JOIN venues v ON v.id = g.venue_id
+        WHERE gs.artist_id = :aid AND gs.status IN {_COMMITTED}
+          AND date(g.date) BETWEEN date(:s) AND date(:e)
+
+        UNION
+
+        SELECT date(x.date) AS day, x.venue_name AS venue_name
+        FROM artist_external_gigs x
+        WHERE x.artist_id = :aid
+          AND date(x.date) BETWEEN date(:s) AND date(:e)
+        ORDER BY 1
+    """), {"aid": artist_id, "s": s.isoformat(), "e": e.isoformat()}).mappings().all():
+        gigs.setdefault(str(r["day"])[:10], []).append({"venue_name": r["venue_name"]})
+
     # The viewer's OWN rows across every band they play in, not just this one.
     # The grid above is deliberately scoped to this band — it is this band's
     # calendar — but the day panel offers the same per-band choice as their
@@ -335,6 +366,7 @@ def get_band_calendar(artist_id: int, start: str = None, end: str = None,
                      "is_self": r["id"] == user.id} for r in roster],
         "my_bands": [{"id": b["id"], "name": b["name"]} for b in my_bands],
         "my_scope": my_scope,
+        "gigs": gigs,
         "artist_id": artist_id,
     }
 
