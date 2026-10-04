@@ -34,6 +34,15 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified by driving the real JS against the real route handlers on a copy of the production DB: click → `rows=[0]`, both boxes ticked; untick one → `rows=[1]`; re-tick → `rows=[0]`; untick both → cleared; and one click to mark, one to clear throughout.
 
+- **2026-10-04m (Artist-type icons on the profile calendars):** The city calendar led every bubble with the act's icon and the two profiles did not, so the same night looked like two different kinds of entry depending on how someone reached it. Both profiles now use the same `CAL_ICONS` map, inside the shared `calLabel()`:
+
+  - artist profile → `🎸 7:00 PM · Venue Demo`
+  - venue profile → `🎸 7:00 PM · Fridays Past`, open nights `🎸 7:00 PM · Open`
+
+  An unknown type falls back to the generic note rather than nothing, so a bubble never sits a character out of line with the ones above it.
+
+  **Still inconsistent, and worth deciding on separately:** the colour vocabulary. The city calendar is green for open and red for booked, matching the artist and venue apps; the profiles use violet for booked and muted grey-dashed for open, which exists nowhere else. The violet is currently doing a job on the artist page — it separates a real GigsFill booking from the self-reported external dates — so moving booked to red means finding external dates a treatment that still reads as "not ours" next to red.
+
 - **2026-10-04l (Open nights say so on the venue profile):** An open night rendered as a bare time, which said a night had *something* on it without saying that the something is a slot an artist can still take — the only thing on that calendar a visitor can act on. It reads `7:00 PM · Open` now.
 
   **The legend was wrong too, and had been.** `venue-profile.html` still carried the artist page's wording: "Other dates the artist has listed". On the venue calendar that key is an **open night** — `.ext` is shared between the two pages and means a different thing on each. Now "Booked — click for details" and "Open night — an artist can still take it", with a comment on the CSS rule recording that the class is overloaded, since the next person to read it will be on one page or the other and not both.

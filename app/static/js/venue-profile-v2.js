@@ -491,12 +491,27 @@
     return names.length > 1 ? names[0] + " +" + (names.length - 1) : names[0];
   }
 
+  // Same map the city calendar uses, so one kind of act is one icon wherever
+  // it shows up. A type we do not have an icon for still gets the generic
+  // note rather than nothing, which would make that bubble sit a character
+  // out of line with every other.
+  var CAL_ICONS = {
+    "Live Band": "\ud83c\udfb8", "DJ": "\ud83c\udfa7", "Comedian": "\ud83c\udfa4",
+    "Trivia Host": "\ud83e\udde0", "Open Mic MC": "\ud83c\udf99\ufe0f",
+    "Karaoke MC": "\ud83c\udfb6"
+  };
+
+  // "🎧 7:00 PM · Fridays Past". Either half can be missing — a gig with no
+  // start time still belongs on the grid, and so does one whose artist has
+  // not resolved — so the separator only appears when there are two sides to
+  // separate. The cell ellipsises what will not fit; the tooltip keeps it all.
   function calLabel(g, name) {
     var t = g.start_time && window.formatTime12Hour
               ? window.formatTime12Hour(g.start_time) : "";
     var who = (name || "").trim();
-    if (t && who) return t + " \u00b7 " + who;
-    return t || who || "Booked";
+    var icon = (CAL_ICONS[g.artist_type] || "\ud83c\udfb5") + " ";
+    if (t && who) return icon + t + " \u00b7 " + who;
+    return icon + (t || who || "Booked");
   }
 
   function renderCal() {
