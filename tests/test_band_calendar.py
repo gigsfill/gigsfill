@@ -554,7 +554,11 @@ def test_the_scope_control_cannot_trap_the_user():
     way to narrow the day."""
     js = JS.read_text()
     assert 'name="gfbcScope"' not in js, "the dead-end radio is back"
-    assert "disabled" not in js[js.index("var opts = bands.length > 1"):][:700]
+    # Bounded by the renderer itself, not a character window — the markup moved
+    # into a shared function and a fixed window silently stopped covering it.
+    blk = js[js.index("Cal.prototype.scopeBlock ="):js.index("Cal.prototype.showDetail =")]
+    assert "disabled" not in blk
+    assert 'type="radio"' not in blk
 
 
 def test_every_band_ticked_is_stored_as_all_bands():
@@ -919,3 +923,23 @@ def test_a_band_click_is_not_limited_to_that_band():
     fn = _func(src, "toggle_band_day_off")
     assert "mark_scope=0" in fn
     assert "for this band only" not in fn
+
+
+def test_one_renderer_draws_the_choice_on_both_screens():
+    """Asked for twice: "make it look exactly like the members page". It had
+    been written out separately on each panel, and the two drifted into reading
+    as different features — checkboxes on the profile, a pair of radios on the
+    band calendar. A shared function is what makes "the same control" hold."""
+    js = JS.read_text()
+    assert js.count("Cal.prototype.scopeBlock") == 1
+    assert js.count("this.scopeBlock(") == 2, "a panel is drawing its own again"
+    # The markup itself lives in exactly one place.
+    assert js.count('type="checkbox" class="gfbc-band"') == 1
+
+
+def test_the_choice_defaults_to_every_band_ticked():
+    """A fresh mark covers every band, so that is the state the panel opens
+    in — anything else would contradict the row that was just written."""
+    js = JS.read_text()
+    blk = js[js.index("Cal.prototype.scopeBlock ="):js.index("Cal.prototype.showDetail =")]
+    assert "isAll || (pickedIds" in blk

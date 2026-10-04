@@ -34,6 +34,12 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified by driving the real JS against the real route handlers on a copy of the production DB: click → `rows=[0]`, both boxes ticked; untick one → `rows=[1]`; re-tick → `rows=[0]`; untick both → cleared; and one click to mark, one to clear throughout.
 
+- **2026-10-04d (One renderer draws the band-scope choice on both calendars):** Follow-up to the above: *"Make it look exactly like the members page — list all bands with checkbox etc, default to all bands checked."*
+
+  The control had been written out separately in each panel, which is how it drifted into reading as two different features. `Cal.prototype.scopeBlock(bands, isAll, pickedIds, headClass)` now renders it once, and both panels call it — the markup for a band checkbox exists in exactly one place, pinned by a test. Both open with every band ticked, matching the row a fresh mark writes.
+
+  The band panel keeps its own surrounding context — the roster's "Unavailable:" list above and the "bookings still go through" note below — with a rule between the names and the checkboxes, because the names are the whole band's and the boxes are only the viewer's own day. Without it the two run together and the checkboxes read as applying to everyone listed. Compared as rendered screenshots of both panels.
+
 - **2026-10-04b (BOOKED bubble centred in the day square):** On the member's own calendar the bubble sat hard left and slightly low. `.gfbc-dots` is a flex item in a column cell with `align-items:flex-start`, so it was only as wide and tall as its content — `justify-content:center` had nothing to centre within, and `margin:auto` only centred it in the space left *under* the day number. `.gfbc-dots-mid` is now `position:absolute; inset:0`, making the row the square itself, so both axes centre against it; `align-content:center` keeps a label and a bubble centred as a group when they share a day. Measured in headless Chromium against the real rendered grid: 5/5px horizontally, 25/25px vertically in a 96.6×62 cell, the day number clear of it, and all seven columns still 96.6px. The band calendar is untouched — its member squares stay left-aligned so they line up down a column.
 
 - **2026-10-09d (Availability scope made consistent; the member's own page shows both halves):** Reported as confusing: the two calendars meant different things for the same click and nothing said so.

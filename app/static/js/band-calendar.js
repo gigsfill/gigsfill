@@ -544,6 +544,38 @@
     this.showDetail(day);
   };
 
+  // The "which bands?" control, rendered once for both panels. It used to be
+  // written out separately on each — checkboxes on the profile, a pair of
+  // radios on the band calendar — and they drifted into reading as two
+  // different features. One function means "the same choice on both screens"
+  // cannot quietly stop being true.
+  //
+  // `isAll` ticks everything: a fresh mark covers every band, so that is the
+  // state someone sees first, and every box ticked IS "all bands" — the server
+  // stores it that way, so it stays right if they join another band later. An
+  // "All bands" radio was tried and was a dead end: with it selected the
+  // per-band boxes were disabled, and a lone radio cannot be unticked, so
+  // there was no way to narrow the day.
+  Cal.prototype.scopeBlock = function (bands, isAll, pickedIds, headClass) {
+    var head = '<div class="gfbc-unavail' + (headClass ? " " + headClass : "") +
+               '">Can&rsquo;t play &mdash; which bands?</div>';
+    if (!bands || bands.length < 2) {
+      return head + '<div class="gfbc-free" style="color:var(--text-gray)">' +
+             "Applies to every band you play in.</div>";
+    }
+    return head +
+      '<div class="gfbc-scope">' +
+        bands.map(function (b) {
+          return '<label><input type="checkbox" class="gfbc-band" value="' + b.id + '"' +
+                 ((isAll || (pickedIds && pickedIds[Number(b.id)])) ? " checked" : "") +
+                 "> " + esc(b.name) + "</label>";
+        }).join("") +
+      "</div>" +
+      '<p style="margin:8px 0 0;color:var(--text-gray);font-size:0.74rem;">' +
+        "All ticked means every band. Untick them all to clear the day." +
+      "</p>";
+  };
+
   Cal.prototype.showDetail = function (day) {
     var box = this.root.querySelector(".gfbc-detail");
     if (!box) return;
@@ -573,26 +605,8 @@
         var bands = this.data.bands || [];
         var isAll = off.some(function (x) { return x.scope === "all"; });
         var picked = {};
-        off.forEach(function (x) { if (x.artist_id) picked[x.artist_id] = true; });
-        // Just the bands, all ticked by default. An "All bands" radio was
-        // tried first and was a dead end: with it selected the per-band boxes
-        // were disabled, and a lone radio cannot be unticked, so there was no
-        // way to narrow the day. Every band ticked IS "all bands" — the server
-        // stores it that way, so it stays right if they join another later.
-        var opts = bands.length > 1
-          ? '<div class="gfbc-scope">' +
-              bands.map(function (b) {
-                return '<label><input type="checkbox" class="gfbc-band" value="' + b.id + '"' +
-                       ((isAll || picked[b.id]) ? " checked" : "") + "> " + esc(b.name) + "</label>";
-              }).join("") +
-            "</div>"
-          : "";
-        who = '<div class="gfbc-unavail">Can&rsquo;t play &mdash; which bands?</div>' +
-              (opts || '<div class="gfbc-free" style="color:var(--text-gray)">' +
-                       "Applies to every band you play in.</div>") +
-              (opts ? '<p style="margin:8px 0 0;color:var(--text-gray);font-size:0.74rem;">' +
-                      "All ticked means every band. Untick them all to clear the day." +
-                      "</p>" : "") + gigLine;
+        off.forEach(function (x) { if (x.artist_id) picked[Number(x.artist_id)] = true; });
+        who = this.scopeBlock(bands, isAll, picked) + gigLine;
       }
     } else if (!off.length) {
       who = '<div class="gfbc-free">Everyone is available.</div>';
@@ -627,16 +641,11 @@
         } else if (!isAll) {
           pickedIds[Number(self3.data.artistId)] = true;
         }
-        scopePick =
-          '<div class="gfbc-scope gfbc-scope-band">' +
-            myBands.map(function (b) {
-              return '<label><input type="checkbox" class="gfbc-band" value="' + b.id + '"' +
-                     ((isAll || pickedIds[Number(b.id)]) ? " checked" : "") + "> " +
-                     esc(b.name) + "</label>";
-            }).join("") +
-          "</div>" +
-          '<p style="margin:6px 0 0;color:var(--text-gray);font-size:0.74rem;">' +
-          "All ticked means every band. Untick them all to clear the day.</p>";
+        // The heading carries the rule above it: the names listed above are the
+        // whole band's, and these boxes are only the viewer's own day. Without
+        // the separator the two run together and the checkboxes read as though
+        // they applied to everyone on the list.
+        scopePick = this.scopeBlock(myBands, isAll, pickedIds, "gfbc-scope-band");
       }
 
       who = '<div class="gfbc-unavail">Unavailable:</div>' +
