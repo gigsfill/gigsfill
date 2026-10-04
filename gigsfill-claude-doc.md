@@ -34,6 +34,16 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified by driving the real JS against the real route handlers on a copy of the production DB: click → `rows=[0]`, both boxes ticked; untick one → `rows=[1]`; re-tick → `rows=[0]`; untick both → cleared; and one click to mark, one to clear throughout.
 
+- **2026-10-04e (The two day panels are now one panel):** Reported three times, the last one bluntly: clicking a blank day gave different content on the band availability page and the member profile page.
+
+  The band panel carried two things the member's own panel did not — the band's "Unavailable:" name chips, and a paragraph explaining that bookings still go through — so the same click produced visibly different screens and read as two different features. Both are gone from that panel. Both branches of `showDetail` now end at `scopeBlock`, and an equivalent day renders a **byte-identical** body on each; that is asserted as rendered markup, not just as source text.
+
+  **Who else is out did not get lost with it.** It is on the grid itself — one coloured square per member with their initials and their name on hover — which is where it is readable while scanning a month rather than one day at a time. Pinned by a test, since dropping the panel list is exactly the sort of change that quietly removes the reason the band calendar exists.
+
+  Two band-only states remain, and neither is a difference in the control: a day where the viewer is not off reads "You are available", and a day they are committed to with another band reads "You are committed elsewhere this day" — derived from a booking, so there is no row to re-scope and nothing there can clear it. Naming the other band is still what this calendar does not tell this one.
+
+  **A note on the hour that preceded this.** Several "it's still broken" reports were measured against stale code. nginx serves `/app/` with `Cache-Control: public, max-age=86400`, which covers the HTML as well as the JS — so a `?v=` bump only takes effect once the browser re-reads the HTML holding it. The access log showed the band page last fetching `band-calendar.js?v=17` while the profile page was on `v=26`: the two screens genuinely were running code an hour apart. Same mechanism as Changelog 2026-10-05b. **Proposed, not yet applied:** a `location ~* \.html$` block setting `Cache-Control: no-cache` so HTML revalidates (a cheap 304 via ETag) while JS/CSS keep the 24-hour cache and the existing `?v=` busting.
+
 - **2026-10-04d (One renderer draws the band-scope choice on both calendars):** Follow-up to the above: *"Make it look exactly like the members page — list all bands with checkbox etc, default to all bands checked."*
 
   The control had been written out separately in each panel, which is how it drifted into reading as two different features. `Cal.prototype.scopeBlock(bands, isAll, pickedIds, headClass)` now renders it once, and both panels call it — the markup for a band checkbox exists in exactly one place, pinned by a test. Both open with every band ticked, matching the row a fresh mark writes.

@@ -608,31 +608,32 @@
         off.forEach(function (x) { if (x.artist_id) picked[Number(x.artist_id)] = true; });
         who = this.scopeBlock(bands, isAll, picked) + gigLine;
       }
-    } else if (!off.length) {
-      who = '<div class="gfbc-free">Everyone is available.</div>';
     } else {
+      // Identical to the member profile panel, by instruction: the two screens
+      // showed different things for the same click and that read as two
+      // different features. Same renderer, same wording, same state.
+      //
+      // What used to be here as well — the band's "Unavailable:" name chips
+      // and the "bookings still go through" note — is gone from this panel.
+      // Who else is out is still on the grid itself, one coloured square per
+      // member with their name on hover, which is where it is readable while
+      // scanning a month rather than one day at a time.
       var self3 = this;
-      // Current member first. In a list of their own band, the one name
-      // someone scans for is their own, and alphabetical order buries it.
-      var ordered = off.slice().sort(function (a, b) {
-        return (b.is_self ? 1 : 0) - (a.is_self ? 1 : 0);
-      });
-      // The scope control, shown only when it could actually matter: the
-      // viewer is one of the people off, and plays in more than one band.
       var meEntry = off.filter(function (m) { return m.is_self; })[0];
       var myBands = this.data.myBands || [];
-      var scopePick = "";
-      if (meEntry && !meEntry.locked && myBands.length > 1) {
-        // The same per-band checkboxes as the profile calendar, reported as
-        // the thing missing here: the two radios could only say "just this
-        // band" or "all of them", so a member in three bands had no way to
-        // pick two, and the control read as a different feature on each
-        // screen. Same markup, same class, same endpoint.
-        //
+      var mineScope = (this.data.myScope || {})[day];
+
+      if (!meEntry) {
+        who = '<div class="gfbc-free">You are available.</div>';
+      } else if (meEntry.locked && mineScope === undefined) {
+        // Committed elsewhere that night. Derived from a booking, so there is
+        // no row to re-scope and nothing here can clear it — and naming the
+        // other band is exactly what this calendar does not tell this one.
+        who = '<div class="gfbc-free">You are committed elsewhere this day.</div>';
+      } else {
         // State comes from my_scope, which carries the viewer's rows across
         // ALL their bands — this grid only ever loads this band's, so ticking
         // from it would have dropped the others.
-        var mineScope = (this.data.myScope || {})[day];
         var isAll = mineScope === "all" ||
                     (mineScope === undefined && meEntry.scope === "all");
         var pickedIds = {};
@@ -641,20 +642,8 @@
         } else if (!isAll) {
           pickedIds[Number(self3.data.artistId)] = true;
         }
-        // The heading carries the rule above it: the names listed above are the
-        // whole band's, and these boxes are only the viewer's own day. Without
-        // the separator the two run together and the checkboxes read as though
-        // they applied to everyone on the list.
-        scopePick = this.scopeBlock(myBands, isAll, pickedIds, "gfbc-scope-band");
+        who = this.scopeBlock(myBands, isAll, pickedIds);
       }
-
-      who = '<div class="gfbc-unavail">Unavailable:</div>' +
-            '<div class="gfbc-who">' + ordered.map(function (m) {
-        return "<span>" + esc(m.name) + "</span>";
-      }).join("") + "</div>" + scopePick +
-      '<p style="margin:8px 0 0;color:var(--text-gray);font-size:0.76rem;">' +
-      "Bookings on this date still go through \u2014 you'll see a warning naming " +
-      "whoever is away, and can book anyway if the line-up still works." + "</p>";
     }
 
     var act = "";

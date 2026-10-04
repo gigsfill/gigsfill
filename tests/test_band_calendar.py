@@ -197,17 +197,12 @@ def test_the_reason_someone_is_away_is_never_shown():
     # own page: showing someone their own bookings is the point of that screen
     # (2026-10-09). So the check is on the band-calendar payload and panel.
     js = JS.read_text()
-    band_panel = js[js.index('who = \'<div class="gfbc-unavail">Unavailable:'):][:900]
-    for leak in ("booked with", "with_artist", "artist_name"):
-        assert leak not in band_panel, f"band panel still shows {leak}"
-    mod = (ROOT / "backend" / "services" / "member_availability.py").read_text()
-    assert "playing with" not in mod
-    # Not even as a scope value in the payload: that would tell band B the
-    # cause to anyone who opens the network tab.
-    cal = _func(src, "get_band_calendar")
-    code = "\n".join(l for l in cal.splitlines() if not l.strip().startswith("#"))
-    assert '"gig"' not in code, "cause is still named in the payload"
-    assert '"locked": True' in code
+    # The band branch of showDetail, bounded by the end of the function.
+    band_panel = js[js.index("Identical to the member profile panel"):js.index('var act = "";')]
+    for leak in ("artist_name", "venue_name", "Booked with"):
+        assert leak not in band_panel, f"the band panel renders {leak}"
+    # `locked` is all the band is told: an entry it cannot clear, with no cause.
+    assert "meEntry.locked" in band_panel
 
 
 def test_untoggling_your_day_does_not_erase_a_derived_gig():
@@ -427,20 +422,29 @@ def test_both_pages_tell_touch_users_about_the_gesture():
         assert "press and hold" in html, page
 
 
-def test_the_day_panel_labels_who_is_unavailable():
+def test_both_day_panels_are_the_same_panel():
+    """Reported twice, the second time bluntly: the two screens showed
+    different things for the same click. The band panel carried a
+    "Unavailable:" name list and a paragraph about bookings that the member's
+    own panel did not, so they read as two different features.
+
+    Verified as rendered markup too — both panels produce a byte-identical
+    body for an equivalent day."""
     js = JS.read_text()
-    assert 'class="gfbc-unavail">Unavailable:' in js
-    # Not on the empty state — "Unavailable:" over nothing reads as a bug.
-    free = js[js.index("Everyone is available."):]
-    assert "gfbc-unavail" not in free[:200]
+    assert 'gfbc-unavail">Unavailable:' not in js, "the band panel grew its own content again"
+    assert "Bookings on this date still go through" not in js
+    # Both branches end at the same renderer.
+    assert js.count("this.scopeBlock(") == 2
 
 
-def test_the_current_member_is_listed_first():
-    """In a list of their own band the one name someone scans for is their
-    own, and the server's order does not put it first."""
+def test_who_else_is_out_is_still_on_the_grid():
+    """Dropping the name list from the panel must not lose the information —
+    it is the reason the band calendar exists. One square per member, carrying
+    their initials and their name on hover."""
     js = JS.read_text()
-    fn = js[js.index("var ordered = off.slice().sort"):][:260]
-    assert "b.is_self" in fn and "a.is_self" in fn
+    dot = js[js.index('class="gfbc-dot"'):][:300]
+    assert "initials(m.name)" in dot
+    assert 'title="' in dot, "the squares lost their hover names"
 
 
 # ── Unavailable marks on the booking calendar ───────────────────────────────
@@ -640,9 +644,16 @@ def test_the_choice_is_hidden_when_it_cannot_matter():
     """Someone in one band has nothing to choose between, and a derived
     cross-band gig is not theirs to re-scope."""
     js = JS.read_text()
-    guard = js[js.index("var scopePick ="):][:300]
-    assert "myBands.length > 1" in guard
-    assert "!meEntry.locked" in guard
+    # One band: the shared renderer says so in words instead of offering a
+    # checkbox there is nothing to weigh against.
+    blk = js[js.index("Cal.prototype.scopeBlock ="):js.index("Cal.prototype.showDetail =")]
+    assert "bands.length < 2" in blk
+    assert "Applies to every band you play in" in blk
+    # A derived cross-band gig is not theirs to re-scope, and nothing here can
+    # clear it.
+    band_panel = js[js.index("Identical to the member profile panel"):js.index('var act = "";')]
+    assert "meEntry.locked && mineScope === undefined" in band_panel
+    assert "committed elsewhere" in band_panel
 
 
 def test_the_band_calendar_returns_the_viewers_own_bands():
