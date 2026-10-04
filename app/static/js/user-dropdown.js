@@ -443,7 +443,7 @@ function injectGlobalModals() {
           <button class="gf-modal-close" onclick="closeRecommendModal()">&times;</button>
         </div>
         <div class="gf-modal-body">
-          <p style="color:#9ca3af;font-size:0.85rem;margin:0 0 10px;line-height:1.5;">Know an artist or venue that would love GigsFill? Send them an invite!</p>
+          <p style="color:#9ca3af;font-size:0.85rem;margin:0 0 10px;line-height:1.5;">Know a venue that books live music? Send them an invite &mdash; the email explains what GigsFill is, so they don&rsquo;t need to know us already.</p>
           <div style="background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.30);border-radius:8px;padding:10px 14px;margin:0 0 20px;color:#a7f3d0;font-size:0.78rem;line-height:1.5;">
             <strong style="color:#10b981;">💰 Affiliate Perk:</strong> If a recommended <strong>venue</strong> signs up using your link, they're automatically attached to your affiliate account and you'll earn a commission on <strong>every gig they book</strong>. Track your referrals and earnings on the Affiliate tab of your profile.
             <div style="color:#6b7280;margin-top:4px;font-size:0.72rem;">(Artist signups don't trigger affiliate credit — see <a href="/app/legal.html#affiliate" style="color:#06b6d4;" target="_blank">Terms</a>.)</div>
@@ -668,13 +668,26 @@ async function submitFeedback() {
 }
 
 // ===== RECOMMEND MODAL =====
+// Suggested note for the Recommend GigsFill modal. Deliberately short and in
+// the first person: it reads as something a person wrote, and it is the one
+// part of the email that is not marketing copy.
+var RECOMMEND_DEFAULT_NOTE =
+  "We use GigsFill to book live music at our venue \u2014 posting open nights, " +
+  "signing contracts and paying artists all happen in one place. It has saved " +
+  "us a lot of back-and-forth, so I thought it was worth passing on.";
+
 function openRecommendModal(event) {
   if (event) event.preventDefault();
   document.querySelector('.user-dropdown')?.classList.remove('open');
   document.getElementById('recommendModal').classList.add('open');
   document.getElementById('recName').value = '';
   document.getElementById('recEmail').value = '';
-  document.getElementById('recMessage').value = '';
+  // Prefilled, not blank. An empty box asks the sender to write an advert for
+  // a product they are not selling, which is why most of them sent nothing at
+  // all — and a personal line is the only part of the email the recipient
+  // cannot get from the website. Fully editable; clearing it just drops the
+  // quoted note from the email.
+  document.getElementById('recMessage').value = RECOMMEND_DEFAULT_NOTE;
   document.getElementById('recStatus').textContent = '';
   document.getElementById('recSubmitBtn').disabled = false;
   document.getElementById('recSubmitBtn').textContent = 'Send Recommendation';

@@ -34,6 +34,18 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified by driving the real JS against the real route handlers on a copy of the production DB: click → `rows=[0]`, both boxes ticked; untick one → `rows=[1]`; re-tick → `rows=[0]`; untick both → cleared; and one click to mark, one to clear throughout.
 
+- **2026-10-04n (Recommend GigsFill email rewritten for a cold reader):** The recommend email assumed the recipient already knew what GigsFill was, and pitched both sides of the marketplace — a venue box and an artist box.
+
+  **Venue-first, because that is where the money is.** Affiliate credit only ever comes from venue-side fees (`legal.html#affiliate`), so copy that says "know an artist or venue?" is inviting people to earn nothing. The modal now asks about venues, and the email is written entirely for one.
+
+  **It opens by saying what GigsFill is**, in one sentence, before anything tries to sell it: post the nights you want filled, local artists apply or get invited, contract and payment in one place. Then five features — real applicants, hear them before booking, contracts signed in-app, pay once with automatic artist payout the day after, and a calendar that fills itself via preferred artists and recurring nights. One CTA, plus a demo link.
+
+  **`#demo` is a new deep link.** The "Request a Live Demo" button called `showDemoRequestModal()` and had no URL, so an email could not point at it. `demo-request-modal.js` now opens the modal when the hash is `#demo`, on load and on `hashchange`, and strips the hash so a reload does not retrigger. `index.html` carries `id="demo"` on the panel.
+
+  **The personal note is prefilled** rather than blank. An empty box asks the sender to write an advert for a product they do not sell, and the personal line is the only part of the email a recipient cannot get off the website. Fully editable; clearing it drops the quoted block.
+
+  **Two notes for the next person sending a test.** `_send_raw_email` swallows failures and returns without raising, so "it printed sent" means nothing — check the return value. And this shell does not load `/opt/gigsfill/.env`, so `zoho_mail.is_configured()` is False and the send falls through to SMTP, which times out; `load_dotenv('/opt/gigsfill/.env')` then `zoho_mail.reset()` fixes it. A preview should also be sent by rendering the template directly, **not** through `/api/affiliate/recommend` — that endpoint logs an `affiliate_recommend_emails` row, which permanently claims the recipient address against any future recommend.
+
 - **2026-10-04m (Artist-type icons on the profile calendars):** The city calendar led every bubble with the act's icon and the two profiles did not, so the same night looked like two different kinds of entry depending on how someone reached it. Both profiles now use the same `CAL_ICONS` map, inside the shared `calLabel()`:
 
   - artist profile → `🎸 7:00 PM · Venue Demo`

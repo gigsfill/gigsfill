@@ -869,6 +869,23 @@
       // GfDatePicker can be reused by the decline modal — the auto-open
       // path must not run there.
       if (!document.getElementById('requestDemoBtn')) return;
+
+      // #demo opens the request form straight from a link (2026-10-04). The
+      // button is the only way in otherwise, which is fine on the page and
+      // useless in an email — a recommendation that says "book a demo" has to
+      // be able to point at one. Also handles a later hash change, so the
+      // link works when the page is already open.
+      function _openFromHash() {
+        if (window.location.hash !== '#demo') return;
+        try {
+          window.history.replaceState({}, '',
+            window.location.pathname + window.location.search);
+        } catch (_) {}
+        window.showDemoRequestModal();
+      }
+      _openFromHash();
+      window.addEventListener('hashchange', _openFromHash);
+
       var params = new URLSearchParams(window.location.search);
       var tok = params.get('reschedule');
       if (!tok) return;
