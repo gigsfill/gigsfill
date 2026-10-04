@@ -34,6 +34,19 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified by driving the real JS against the real route handlers on a copy of the production DB: click → `rows=[0]`, both boxes ticked; untick one → `rows=[1]`; re-tick → `rows=[0]`; untick both → cleared; and one click to mark, one to clear throughout.
 
+- **2026-10-04j (Artist calendar collapsed by default; names back in the public bubbles):**
+
+  **Collapsed on the artist page.** `#sec-calendar` starts with a `shut` class — set in the markup, not by JS, so it never flashes open on load — leaving the heading and a "Show calendar" toggle. The month stepper and "Show All Booked Dates" are hidden while it is shut, since both act on something nobody can see yet. The nav link is an ordinary anchor, so a delegated click handler opens the section on the way there, and `#sec-calendar` in the URL opens it on load; otherwise the link would scroll to a heading with nothing under it. This is the compromise on the "empty diary" problem: the section says it exists without spending a screen of empty cells to say "mostly free". The venue page stays open — a venue's calendar is the point of its profile.
+
+  **Names back in the bubbles**, via a shared `calLabel(g, name)` on both profiles:
+  - artist profile → `7:00 PM · Venue Demo`
+  - venue profile → `7:00 PM · Fridays Past`, open nights → `7:00 PM` (nobody to name yet)
+  - `public-gigs.html` already read `time · venue_name` and needed nothing.
+
+  Either half can be missing, so the separator only appears when there are two sides to it; a gig with no start time still belongs on the grid.
+
+  **The multi-slot trap, hit as predicted.** The venue bubbles came back as a bare time: a single-slot gig carries the artist on the gig row, but a multi-slot one leaves `artist_name` null and keeps the artists in `slots` — so reading the gig row alone showed nothing on exactly the nights a venue has filled. `bookedArtists(g)` resolves both shapes and renders "First +N" when several slots are booked. The tooltip had the same hole and read "Booked — " with nothing after it.
+
 - **2026-10-04i (Public profile calendars moved out of the modal, onto the page):** The artist and venue public profiles opened their month grid in a modal. It now sits in the page as `#sec-calendar`, the first section under the nav, at full width with 132px cells — the same scale the artist and venue see in the app.
 
   **This reverses a deliberate decision, with the reason on the record.** The header comment in `artist-profile.html` argues the opposite: a month grid with one booking "advertises an empty diary", and the old layout spent ~65% of the page on empty cells before a venue saw any media. The owner's call is that a visitor should read the diary the same way its owner does. Media still comes first on the page; the calendar is the first *section* under the nav, not above the hero.

@@ -474,6 +474,18 @@
            "-" + String(d.getDate()).padStart(2, "0");
   }
 
+  // "7:00 PM · Venue Demo". Either half can be missing — a gig with no start
+  // time still belongs on the grid, and so does one whose venue or artist has
+  // not resolved — so the separator only appears when there are two sides to
+  // separate. The cell ellipsises what will not fit; the tooltip keeps it all.
+  function calLabel(g, name) {
+    var t = g.start_time && window.formatTime12Hour
+              ? window.formatTime12Hour(g.start_time) : "";
+    var who = (name || "").trim();
+    if (t && who) return t + " \u00b7 " + who;
+    return t || who || "Booked";
+  }
+
   function renderCal() {
     var y = calCursor.getFullYear(), m = calCursor.getMonth();
     $("v2CalMonth").textContent = CAL_MONTHS[m] + " " + y;
@@ -500,15 +512,18 @@
       // self-reported and have no gig record behind them.
       var click = onDay.length ? ' onclick="v2OpenDay(\'' + ds + '\')"' : "";
       html += '<div class="' + cls + '"' + click + '><div class="v2-cal-num">' + d + "</div>";
+      // Time and venue, the way the artist's own calendar reads. A bare time
+      // in a cell says a night is taken but not where, which is the one thing
+      // a visitor reading someone's diary actually wants off the grid. The
+      // full text stays in the tooltip for when the cell truncates.
       onDay.forEach(function (g) {
-        var t = g.start_time && window.formatTime12Hour ? window.formatTime12Hour(g.start_time) : "";
-        html += '<div class="v2-cal-gig" title="' + esc((g.venue_name || "") + " " + t) + '">' +
-                esc(t || "Booked") + "</div>";
+        html += '<div class="v2-cal-gig" title="' + esc(calLabel(g, g.venue_name)) + '">' +
+                esc(calLabel(g, g.venue_name)) + "</div>";
       });
       extDay.forEach(function (g) {
-        var t = g.start_time && window.formatTime12Hour ? window.formatTime12Hour(g.start_time) : "";
-        html += '<div class="v2-cal-gig ext" title="' + esc((g.venue_name || "") + " (not booked through GigsFill)") + '">' +
-                esc(t || "Booked") + "</div>";
+        html += '<div class="v2-cal-gig ext" title="' +
+                esc(calLabel(g, g.venue_name) + " (not booked through GigsFill)") + '">' +
+                esc(calLabel(g, g.venue_name)) + "</div>";
       });
       html += "</div>";
     }
@@ -646,9 +661,26 @@
   // Kept for any caller that still asks for the calendar by name. There is
   // nothing to open now, so it puts the section back on the month grid and
   // scrolls there.
+  // Collapsed by default on this page. The nav link is an ordinary anchor, so
+  // it would otherwise scroll to a heading with nothing under it — opening on
+  // the way there is what makes the link mean what it says.
+  window.v2ToggleCal = function (force) {
+    var sec = $("sec-calendar");
+    if (!sec) return;
+    var open = (force === true) ? true
+             : (force === false) ? false
+             : sec.classList.contains("shut");
+    sec.classList.toggle("shut", !open);
+    var btn = $("v2CalToggle");
+    if (btn) {
+      btn.innerHTML = (open ? "&#128197; Hide calendar" : "&#128197; Show calendar");
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+    }
+    if (open) { window.v2BackToCal(); renderCal(); }
+  };
+
   window.v2OpenCal = function () {
-    window.v2BackToCal();
-    renderCal();
+    window.v2ToggleCal(true);
     var sec = $("sec-calendar");
     if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
   };
@@ -877,6 +909,12 @@
     present["sec-calendar"] = true;
     renderCal();
     renderNav();
+    // Both ways in: the nav link, and a shared or bookmarked #sec-calendar.
+    document.addEventListener("click", function (e) {
+      var a = e.target.closest ? e.target.closest('a[href="#sec-calendar"]') : null;
+      if (a) window.v2ToggleCal(true);
+    });
+    if (location.hash === "#sec-calendar") window.v2ToggleCal(true);
     await renderReviewsSection();
     await renderVenuesSection();
     renderNav();          // re-run: reviews/venues resolve after the first pass

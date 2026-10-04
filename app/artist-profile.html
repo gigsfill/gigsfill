@@ -473,6 +473,14 @@ try {
   .v2-cal-head .v2-allbtn { margin-left: auto; }
   .v2-cal-head.day #v2CalHeading { display: none; }
   #v2CalBackBtn { display: none; }
+  /* Collapsed: the heading and the one control that opens it. The month
+     stepper and "all booked dates" would both act on something nobody can
+     see yet. */
+  #sec-calendar.shut .v2-cal-body,
+  #sec-calendar.shut .v2-cal-nav,
+  #sec-calendar.shut #v2AllDatesBtn { display: none; }
+  #sec-calendar.shut .v2-cal-head { border-bottom: 0; margin-bottom: 0; padding-bottom: 0; }
+  #sec-calendar.shut #v2CalToggle { margin-left: auto; }
   .v2-cal-head.day #v2CalBackBtn { display: inline-flex; }
   /* The grid body was padded for a modal; the section wrapper owns that now. */
   #sec-calendar .v2-cal-body { padding: 0; }
@@ -713,7 +721,7 @@ try {
        and venue see theirs, so it lives on the page under the nav at full
        width. Same ids and the same JS as the modal version — only the
        container and the sizing changed. -->
-  <section class="v2-sec" id="sec-calendar">
+  <section class="v2-sec shut" id="sec-calendar">
     <div class="v2-wrap">
       <div class="v2-cal-head" id="v2ModalHead">
         <h2 id="v2CalHeading">Calendar</h2>
@@ -725,6 +733,15 @@ try {
           &#8592; Back to calendar
         </button>
         <h3 id="v2ModalTitle" style="display:none;"></h3>
+        <!-- Collapsed by default on the artist page (2026-10-04). A month
+             grid with one booking advertises an empty diary, which is why
+             this was a modal to begin with; the compromise is that the
+             section announces itself and opens on a click, rather than
+             spending a screen of empty cells to say "mostly free". -->
+        <button type="button" class="v2-allbtn" id="v2CalToggle" onclick="v2ToggleCal()"
+                aria-expanded="false" aria-controls="v2CalMain">
+          &#128197; Show calendar
+        </button>
         <button type="button" class="v2-allbtn" id="v2AllDatesBtn" onclick="v2ShowAllBooked()">
           &#128197; Show All Booked Dates
         </button>
@@ -841,7 +858,7 @@ try {
 <script src="/app/static/js/public-gigs-list-modal.js?v=12"></script>
 <script src="/app/static/js/artist-reviews.js?v=2"></script>
 <script src="/app/static/js/artist-venues-played.js?v=2"></script>
-<script src="/app/static/js/artist-profile-v2.js?v=33"></script>
+<script src="/app/static/js/artist-profile-v2.js?v=34"></script>
 <script src="/app/static/js/gf-analytics.js?v=1"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/gf-logo-link.js?v=1"></script>

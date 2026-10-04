@@ -472,6 +472,33 @@
            "-" + String(d.getDate()).padStart(2, "0");
   }
 
+  // "7:00 PM · Venue Demo". Either half can be missing — a gig with no start
+  // time still belongs on the grid, and so does one whose venue or artist has
+  // not resolved — so the separator only appears when there are two sides to
+  // separate. The cell ellipsises what will not fit; the tooltip keeps it all.
+  // Who is actually playing. A single-slot gig carries the artist on the gig
+  // row; a multi-slot one leaves `artist_name` null and keeps every artist in
+  // `slots` — the split this codebase branches on in ~70 places. Reading only
+  // the gig row showed a bare time on exactly the nights a venue has filled.
+  function bookedArtists(g) {
+    var slots = Array.isArray(g.slots) ? g.slots : [];
+    var names = slots.filter(function (sl) {
+      return sl.status === "booked" && sl.artist_name;
+    }).map(function (sl) { return sl.artist_name; });
+    if (!names.length) return g.artist_name || "";
+    // One name plus a count: a four-slot night would otherwise fill the cell
+    // with a list nothing can read at this size.
+    return names.length > 1 ? names[0] + " +" + (names.length - 1) : names[0];
+  }
+
+  function calLabel(g, name) {
+    var t = g.start_time && window.formatTime12Hour
+              ? window.formatTime12Hour(g.start_time) : "";
+    var who = (name || "").trim();
+    if (t && who) return t + " \u00b7 " + who;
+    return t || who || "Booked";
+  }
+
   function renderCal() {
     var y = calCursor.getFullYear(), m = calCursor.getMonth();
     $("v2CalMonth").textContent = CAL_MONTHS[m] + " " + y;
@@ -491,13 +518,18 @@
       var click = onDay.length ? ' onclick="v2OpenDay(\'' + ds + '\')"' : "";
       html += '<div class="' + cls + '"' + click + '><div class="v2-cal-num">' + d + "</div>";
       onDay.forEach(function (g) {
-        var t = g.start_time && window.formatTime12Hour ? window.formatTime12Hour(g.start_time) : "";
         // Open nights are the ones an artist can act on, so they read
         // differently from nights already filled.
         var isOpen = (g.status === "open");
+        // Time and who is playing, the way the venue's own calendar reads. An
+        // open night has nobody to name, so it says so instead.
+        var label = isOpen ? (calLabel(g, "") || "Open")
+                           : calLabel(g, bookedArtists(g));
+        // Same resolution as the label, or the tooltip reads "Booked — " with
+        // nothing after it on every multi-slot night.
         html += '<div class="v2-cal-gig' + (isOpen ? " ext" : "") + '" title="' +
-                esc((isOpen ? "Open — " : "Booked — ") + (g.artist_name || "")) + '">' +
-                esc(t || (isOpen ? "Open" : "Booked")) + "</div>";
+                esc(isOpen ? "Open" : ("Booked — " + (bookedArtists(g) || "artist TBC"))) + '">' +
+                esc(label) + "</div>";
       });
       html += "</div>";
     }
