@@ -34,6 +34,19 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified by driving the real JS against the real route handlers on a copy of the production DB: click → `rows=[0]`, both boxes ticked; untick one → `rows=[1]`; re-tick → `rows=[0]`; untick both → cleared; and one click to mark, one to clear throughout.
 
+- **2026-10-04i (Public profile calendars moved out of the modal, onto the page):** The artist and venue public profiles opened their month grid in a modal. It now sits in the page as `#sec-calendar`, the first section under the nav, at full width with 132px cells — the same scale the artist and venue see in the app.
+
+  **This reverses a deliberate decision, with the reason on the record.** The header comment in `artist-profile.html` argues the opposite: a month grid with one booking "advertises an empty diary", and the old layout spent ~65% of the page on empty cells before a venue saw any media. The owner's call is that a visitor should read the diary the same way its owner does. Media still comes first on the page; the calendar is the first *section* under the nav, not above the hero.
+
+  Same ids and the same JS throughout — only the container and the sizing changed, so `v2OpenDay`, `v2ShowAllBooked` and the month stepping are untouched. What did change:
+  - the nav entry stopped being an action (`v2OpenCal()`) and became an ordinary anchor;
+  - `renderCal()` runs on load, and `present["sec-calendar"]` is always true — an empty month is the honest answer to "when are they free", and gating it would hide the link for exactly the artists a venue is most able to book;
+  - `v2OpenCal()` now renders and scrolls, for any caller that still asks for it by name; `v2CloseCal()` returns to the month grid, which is all `v2ShowAllBooked` ever wanted from it.
+
+  **A regression caught by testing the round trip, not the render.** Clicking a date swaps the grid for that day's detail in place. In the modal, the X dismissed it and reopening Calendar reset to the grid. Inline there is no X, and the nav link is now a plain anchor — so a visitor who clicked a date was stuck on it. Added a "← Back to calendar" control, shown by CSS on the header's `.day` state alone.
+
+  `public-gigs.html` (the city calendar) was already inline and only needed the bubble borders — `open`, `booked` and `partial`.
+
 - **2026-10-04h (Gig bubbles got a border, on both main calendars):** Started as "replace the gig bubbles with the new BOOKED badge style". Measuring it at the width people actually get is what changed the answer.
 
   **Why the badge wording did not ship.** The calendar is `repeat(7, 1fr)` with an 8px gap inside `--container-max: min(1600px, 100vw - 32px)`, so a cell is ~205px at 1512, ~171px at 1280, ~135px at 1024 — leaving **179 / 145 / 109px** of text room. The current wording needs 149px; prefixing a state word needs **193px**. So at every real width the word evicts the venue name: `8:00 PM · Venue Demo` becomes `BOOKED · 8:00 PM · Venue D…`, and by 1024 the venue is gone entirely. The ten hues already encode the state; the venue name is the one thing on the bubble that nothing else carries. The badge earns its keep on the availability calendars because there is one bubble in an empty cell and no colour vocabulary to lean on.

@@ -480,6 +480,33 @@ try {
     display: flex; align-items: center; justify-content: space-between;
     padding: 16px 20px; border-bottom: 1px solid var(--v2-line); gap: 12px;
   }
+
+  /* The calendar's own header, now that it is a section rather than a modal
+     box. Same shape as .v2-sec-head so it sits with the other sections, and
+     it keeps the id the JS toggles between month and day states. */
+  .v2-cal-head {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    padding-bottom: 12px; margin-bottom: 16px;
+    border-bottom: 1px solid var(--v2-line);
+  }
+  .v2-cal-head h2 {
+    margin: 0; font-family: 'Oswald', sans-serif; font-size: 1.35rem;
+    letter-spacing: 0.06em; text-transform: uppercase;
+  }
+  .v2-cal-head h3 {
+    margin: 0; font-size: 1rem; font-family: 'Oswald', sans-serif;
+    letter-spacing: 0.08em; text-transform: uppercase;
+  }
+  /* Push the controls to the right of whichever title is showing. */
+  .v2-cal-head .v2-allbtn { margin-left: auto; }
+  .v2-cal-head.day #v2CalHeading { display: none; }
+  #v2CalBackBtn { display: none; }
+  .v2-cal-head.day #v2CalBackBtn { display: inline-flex; }
+  /* The grid body was padded for a modal; the section wrapper owns that now. */
+  #sec-calendar .v2-cal-body { padding: 0; }
+  @media (max-width: 760px) {
+    .v2-cal-head .v2-allbtn { margin-left: 0; }
+  }
   .v2-modal-head h3 { margin: 0; font-size: 1rem; font-family: 'Oswald', sans-serif;
                       letter-spacing: 0.08em; text-transform: uppercase; }
   .v2-allbtn {
@@ -507,11 +534,15 @@ try {
     text-align: center; font-size: 0.66rem; letter-spacing: 0.1em; text-transform: uppercase;
     color: var(--v2-dimmer); padding-bottom: 7px; font-family: 'Oswald', sans-serif;
   }
+  /* Full height, matching the calendar the artist and venue see in the app
+     (2026-10-04). 74px was sized for a modal; on the page the grid has the
+     room, and a visitor should be reading the same diary at the same scale. */
   .v2-cal-cell {
-    min-height: 74px; border-radius: 8px; padding: 6px;
+    min-height: 132px; border-radius: 8px; padding: 7px;
     background: var(--v2-raise-2); border: 1px solid var(--v2-line-soft);
     font-size: 0.74rem;
   }
+  @media (max-width: 760px) { .v2-cal-cell { min-height: 76px; padding: 5px; } }
   .v2-cal-cell.other { opacity: 0.32; }
   .v2-cal-cell.today { border-color: var(--cyan); }
   .v2-cal-num { color: var(--v2-dim); font-variant-numeric: tabular-nums; margin-bottom: 4px; }
@@ -708,6 +739,52 @@ try {
        now GigsFill collected all of it and showed none of it here. It stays
        behind the existing artist-only gate in /api/venues/{id}/public —
        that gate is a deliberate audit fix, not an oversight. -->
+  <!-- Calendar, inline rather than in a modal (2026-10-04). It opened on
+       demand because a month grid with one booking advertises an empty
+       diary, and the grid was taking two thirds of the page. The owner's
+       call is that a visitor should see the diary the same way the artist
+       and venue see theirs, so it lives on the page under the nav at full
+       width. Same ids and the same JS as the modal version — only the
+       container and the sizing changed. -->
+  <section class="v2-sec" id="sec-calendar">
+    <div class="v2-wrap">
+      <div class="v2-cal-head" id="v2ModalHead">
+        <h2 id="v2CalHeading">Calendar</h2>
+        <!-- The way back out of a day. In the modal the X did this job and
+             reopening Calendar reset to the grid; inline there is no X, and
+             the nav link is a plain anchor now, so without this a visitor who
+             clicked a date was stuck on it. Shown by CSS on .day alone. -->
+        <button type="button" class="v2-allbtn" id="v2CalBackBtn" onclick="v2BackToCal()">
+          &#8592; Back to calendar
+        </button>
+        <h3 id="v2ModalTitle" style="display:none;"></h3>
+        <button type="button" class="v2-allbtn" id="v2AllDatesBtn" onclick="v2ShowAllBooked()">
+          &#128197; Show All Booked Dates
+        </button>
+        <div class="v2-cal-nav">
+          <span id="v2CalNavGroup" style="display:inline-flex;align-items:center;gap:10px;">
+            <button type="button" onclick="v2CalStep(-1)" aria-label="Previous month">&#9664;</button>
+            <span class="v2-cal-month" id="v2CalMonth"></span>
+            <button type="button" onclick="v2CalStep(1)" aria-label="Next month">&#9654;</button>
+          </span>
+        </div>
+      </div>
+<div class="v2-cal-body" id="v2CalMain">
+    <div class="v2-cal-dow"><div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div></div>
+    <div class="v2-cal-grid" id="v2CalGrid"></div>
+    <div class="v2-cal-legend">
+      <span><span class="v2-cal-key"></span>Booked on GigsFill — click for details</span>
+      <span><span class="v2-cal-key ext"></span>Other dates the artist has listed</span>
+    </div>
+  </div>
+  <!-- Day detail replaces the grid in place. Stacking a second modal on
+       the first gives two close buttons and an unclear back path. -->
+  <div class="v2-cal-body" id="v2CalDay" style="display:none;">
+    <div id="v2CalDayBody"></div>
+  </div>
+    </div>
+  </section>
+
   <section class="v2-sec" id="sec-specs">
     <div class="v2-wrap">
       <div class="v2-sec-head"><h2>The Room</h2><span class="count" id="v2SpecNote"></span></div>
@@ -769,41 +846,6 @@ try {
   </section>
 </main>
 
-<div class="v2-modal" id="v2CalModal">
-  <div class="v2-modal-box">
-    <!-- One header, two states. Month navigation belongs to the grid; once
-         you've clicked into a specific date it's noise, and "Availability"
-         is the wrong title for "here is one night's booking". -->
-    <div class="v2-modal-head" id="v2ModalHead">
-      <h3 id="v2ModalTitle" style="display:none;"></h3>
-      <button type="button" class="v2-allbtn" id="v2AllDatesBtn" onclick="v2ShowAllBooked()">
-        &#128197; Show All Booked Dates
-      </button>
-      <div class="v2-cal-nav">
-        <span id="v2CalNavGroup" style="display:inline-flex;align-items:center;gap:10px;">
-          <button type="button" onclick="v2CalStep(-1)" aria-label="Previous month">&#9664;</button>
-          <span class="v2-cal-month" id="v2CalMonth"></span>
-          <button type="button" onclick="v2CalStep(1)" aria-label="Next month">&#9654;</button>
-        </span>
-        <button type="button" onclick="v2CloseCal()" style="margin-left:6px;" aria-label="Close">&times;</button>
-      </div>
-    </div>
-    <div class="v2-cal-body" id="v2CalMain">
-      <div class="v2-cal-dow"><div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div></div>
-      <div class="v2-cal-grid" id="v2CalGrid"></div>
-      <div class="v2-cal-legend">
-        <span><span class="v2-cal-key"></span>Booked on GigsFill — click for details</span>
-        <span><span class="v2-cal-key ext"></span>Other dates the artist has listed</span>
-      </div>
-    </div>
-    <!-- Day detail replaces the grid in place. Stacking a second modal on
-         the first gives two close buttons and an unclear back path. -->
-    <div class="v2-cal-body" id="v2CalDay" style="display:none;">
-      <div id="v2CalDayBody"></div>
-    </div>
-  </div>
-</div>
-
 <div class="v2-lb" id="v2Lb">
   <button class="v2-lb-close" onclick="v2CloseLb()" aria-label="Close">&times;</button>
   <img id="v2LbImg" src="" alt="">
@@ -821,7 +863,7 @@ try {
      renderVenueReviews; one module serves both profile types. -->
 <script src="/app/static/js/artist-reviews.js?v=2"></script>
 <script src="/app/static/js/public-gigs-list-modal.js?v=12"></script>
-<script src="/app/static/js/venue-profile-v2.js?v=14"></script>
+<script src="/app/static/js/venue-profile-v2.js?v=15"></script>
 <script src="/app/static/js/gf-analytics.js?v=1"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/gf-logo-link.js?v=1"></script>

@@ -45,7 +45,9 @@
   // Nav is built from what actually rendered, so a band with no setlist
   // doesn't get a "What They Play" link that scrolls to an empty block.
   var SECTIONS = [
-    { id: "__cal",       label: "Calendar", action: "v2OpenCal()" },
+    // An anchor like the rest. It was an action because the calendar lived
+    // in a modal; it is on the page now (2026-10-04).
+    { id: "sec-calendar", label: "Calendar" },
     { id: "sec-listen",  label: "Listen" },
     { id: "sec-watch",   label: "Watch" },
     { id: "sec-photos",  label: "Photos" },
@@ -641,12 +643,20 @@
     });
   };
 
+  // Kept for any caller that still asks for the calendar by name. There is
+  // nothing to open now, so it puts the section back on the month grid and
+  // scrolls there.
   window.v2OpenCal = function () {
     window.v2BackToCal();
     renderCal();
-    $("v2CalModal").classList.add("open");
+    var sec = $("sec-calendar");
+    if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
   };
-  window.v2CloseCal = function () { $("v2CalModal").classList.remove("open"); };
+  // v2ShowAllBooked calls this before handing off to the list modal, so that
+  // closing the list did not reveal a calendar modal the user had finished
+  // with. Inline, there is nothing to dismiss — but the day detail should not
+  // be what they come back to, so it returns to the month grid.
+  window.v2CloseCal = function () { window.v2BackToCal(); };
   window.v2CalStep = function (n) {
     calCursor = new Date(calCursor.getFullYear(), calCursor.getMonth() + n, 1);
     renderCal();
@@ -859,6 +869,14 @@
     renderNav();
 
     calGigs = gigs;
+    // The calendar is on the page now, so it has to be drawn on load rather
+    // than when a modal opens. It is always present — an empty month is the
+    // honest answer to "when are they free", which is the point of showing
+    // the grid at all, and the nav link would otherwise disappear for exactly
+    // the artists a venue is most likely to be able to book.
+    present["sec-calendar"] = true;
+    renderCal();
+    renderNav();
     await renderReviewsSection();
     await renderVenuesSection();
     renderNav();          // re-run: reviews/venues resolve after the first pass

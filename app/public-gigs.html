@@ -474,6 +474,20 @@
       color: #000000 !important;
     }
 
+    /* =========================================
+       BUBBLE BORDERS (2026-10-04)
+       =========================================
+       Same treatment as the artist, venue and public profile calendars: each
+       state's own colour two steps brighter. `!important` because of the
+       blanket calendar reset this page copies from artist-book-gigs. */
+    .calendar .gig.open    { --gig-edge:#6ee7b7 }
+    .calendar .gig.booked  { --gig-edge:#fca5a5 }
+    .calendar .gig.partial { --gig-edge:#fcd34d }
+
+    .calendar .gig {
+      border: 1px solid var(--gig-edge, rgba(255,255,255,0.22)) !important;
+    }
+
     /* Hover lift (subtle, dusk-style) */
     .calendar .gig:hover {
       transform: translateY(-1px);
