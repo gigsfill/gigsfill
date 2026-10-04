@@ -145,7 +145,13 @@
          centred it in the space left under the day number. inset:0 makes the
          row the square, so both axes centre against the square itself. The day
          number stays in flow above it. */
-      ".gfbc-dots-mid { position:absolute; inset:0; box-sizing:border-box;",
+      /* Bottom-left, matching artist-availability-marks.js on the booking
+         calendar exactly — same corner, same 4px/3px offsets, same 16px
+         square — so one member is one mark across the whole app. Above the
+         centred layer so the per-member hover titles stay reachable. */
+      ".gfbc-marks { position:absolute; left:4px; bottom:3px; display:flex;",
+      "  gap:2px; align-items:center; z-index:3; max-width:calc(100% - 8px); }",
+      ".gfbc-dots-mid { position:absolute; inset:0; box-sizing:border-box; z-index:1;",
       "  padding:3px 4px; margin:0; justify-content:center; align-items:center;",
       "  align-content:center; }",
       /* One small square per member, carrying their initials in their own
@@ -321,9 +327,17 @@
       if (this.iAmOff(day)) cls += " gfbc-mine";
 
       var dots = "";
+
+      var marks = "";   // band view only: the corner squares
       if (this.o.mode === "band") {
         var shown = off.slice(0, 3);
-        dots = shown.map(function (m) {
+        // Two separate layers, not one row. The member squares belong in the
+        // bottom-left corner, the same place and size the booking calendar
+        // puts them, so a member reads as the same mark wherever they appear;
+        // the BOOKED badge is centred like the member's own calendar. Sharing
+        // one flex row meant centring the badge dragged the squares off the
+        // corner with it.
+        marks = shown.map(function (m) {
           // One look for "cannot play". A day off and a gig with another band
           // are the same fact to this band, and the second is not ours to
           // broadcast.
@@ -331,12 +345,10 @@
                  ',70%,62%)" title="' + esc(m.name) + '">' + esc(initials(m.name)) + "</span>";
         }).join("");
         if (off.length > shown.length) {
-          dots += '<span class="gfbc-more">+' + (off.length - shown.length) + "</span>";
+          marks += '<span class="gfbc-more">+' + (off.length - shown.length) + "</span>";
         }
-        // This band's own gigs, after the member squares so the squares keep
-        // lining up down a column. Only ever this band's — see the comment on
-        // the query that fills it.
-        dots += gigTag((this.data.gigs || {})[day] || []);
+        // Only ever this band's — see the comment on the query that fills it.
+        dots = gigTag((this.data.gigs || {})[day] || []);
       } else {
         // Personal view. Two independent facts can sit on one day — "out for
         // every band" and "booked with Fridays Past" — so they append rather
@@ -361,6 +373,7 @@
                  // but that left the BOOKED badge pinned to a corner and the
                  // two screens laid out differently for the same content.
                  '<span class="gfbc-dots gfbc-dots-mid">' + dots + "</span>" +
+                 (marks ? '<span class="gfbc-marks">' + marks + "</span>" : "") +
                "</button>";
     }
 

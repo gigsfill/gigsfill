@@ -34,6 +34,10 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified by driving the real JS against the real route handlers on a copy of the production DB: click → `rows=[0]`, both boxes ticked; untick one → `rows=[1]`; re-tick → `rows=[0]`; untick both → cleared; and one click to mark, one to clear throughout.
 
+- **2026-10-04g (Badge centred, member squares back in the corner):** Centring the band grid's cell content had dragged the member squares to the middle with the badge, because both lived in one flex row.
+
+  They are two layers now. `.gfbc-marks` is `position:absolute; left:4px; bottom:3px` — the same corner, offsets and 16px size `artist-availability-marks.js` uses on the booking calendar, so one member reads as one mark across the app — at `z-index:3` so the per-member hover titles stay reachable above the centred layer. The badge keeps the centred layer to itself and now measures **5.0/5.0 horizontally and 25.0/25.0 vertically, identical to the member profile calendar**. A test pins the two corner offsets against the booking calendar's own CSS, so moving one without the other fails.
+
 - **2026-10-04f (BOOKED badges on the band availability calendar):** The band's grid knew who could not play but not that the band itself was already playing that night.
 
   `GET /api/artists/{id}/calendar` now returns `gigs` for **this artist only** — GigsFill slots and `artist_external_gigs` both, since a gig booked outside the platform fills the night just as firmly. `gigTag()` draws the badge for both calendars: the member page labels it with the band ("BOOKED – Fridays Past"), because the question there is which of their bands; the band page labels it with the venue, because the band is a given. Whichever the payload carries is what gets drawn.

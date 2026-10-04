@@ -1003,3 +1003,27 @@ def test_the_badge_labels_itself_with_whatever_it_was_given():
     js = JS.read_text()
     blk = js[js.index("function gigTag("):js.index("function injectStyles(")]
     assert "booked[0].artist_name || booked[0].venue_name" in blk
+
+
+def test_member_squares_sit_in_the_corner_the_booking_calendar_uses():
+    """Centring the badge had dragged the member squares off the corner with
+    it, because both shared one flex row. They are separate layers now: the
+    squares in the bottom-left, the same place, offsets and size the booking
+    calendar puts them, so one member is one mark across the app."""
+    js = JS.read_text()
+    rule = _css_rule(js, '".gfbc-marks {')
+    assert "position:absolute" in rule and "left:4px" in rule and "bottom:3px" in rule
+    marks_js = MARKS.read_text()
+    booking = _css_rule(marks_js, 'MARK + " { position:absolute;')
+    for prop in ("left:4px", "bottom:3px"):
+        assert prop in booking, "the booking calendar moved; these must stay matched"
+    # Above the centred layer, or the per-member hover titles are unreachable.
+    assert "z-index:3" in rule
+    assert "z-index:1" in _css_rule(js, '".gfbc-dots-mid {')
+
+
+def test_the_badge_and_the_squares_are_not_in_the_same_row():
+    js = JS.read_text()
+    assert 'class="gfbc-marks"' in js
+    band = js[js.index('if (this.o.mode === "band") {'):js.index("} else {")]
+    assert "marks =" in band and "dots = gigTag(" in band
