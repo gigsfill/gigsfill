@@ -559,6 +559,20 @@
       var t = g.start_time && window.formatTime12Hour ? window.formatTime12Hour(g.start_time) : "";
       if (g.end_time && window.formatTime12Hour) t += " – " + window.formatTime12Hour(g.end_time);
       var where = [g.city, g.state].filter(Boolean).join(", ");
+      // Full street address on its own line. City and state alone answer
+      // "roughly where", which is enough to decide whether to care but not
+      // enough to go — and this detail view is what someone opens once they
+      // have decided to. Linked to Maps with the canonical universal search
+      // URL the rest of the app uses, so it opens web Maps on desktop and
+      // hands off to the native app on a phone.
+      var addr = [g.address_line_1, g.address_line_2, where,
+                  (g.postal_code && g.postal_code !== "null") ? g.postal_code : ""]
+                 .filter(Boolean).join(", ");
+      var addrLine = addr
+        ? '<div class="v2-day-addr"><a href="https://www.google.com/maps/search/?api=1&query=' +
+          encodeURIComponent(addr) + '" target="_blank" rel="noopener noreferrer" ' +
+          'title="Open in Google Maps">' + esc(addr) + "</a></div>"
+        : "";
       var venue = g.venue_id
         ? '<a href="/app/venue-profile.html?venue_id=' + Number(g.venue_id) +
           '" target="_blank" rel="noopener">' + esc(g.venue_name || "") + "</a>"
@@ -573,9 +587,10 @@
         '<div class="v2-day-time">' + esc(t || "Time TBC") + "</div>" +
         '<div class="v2-day-main">' +
           '<div class="v2-day-venue">' + venue + "</div>" +
-          '<div class="v2-day-meta">' + esc(where) +
-            (fmt ? '<span class="v2-day-sep">·</span>' + esc(fmt) : "") +
-            (who.length ? '<span class="v2-day-sep">·</span>' + who.join(", ") : "") +
+          addrLine +
+          '<div class="v2-day-meta">' +
+            (fmt ? esc(fmt) : "") +
+            (who.length ? (fmt ? '<span class="v2-day-sep">·</span>' : "") + who.join(", ") : "") +
           "</div>" +
         "</div></div>";
     }).join("");

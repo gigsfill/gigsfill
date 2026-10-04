@@ -34,6 +34,10 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified by driving the real JS against the real route handlers on a copy of the production DB: click → `rows=[0]`, both boxes ticked; untick one → `rows=[1]`; re-tick → `rows=[0]`; untick both → cleared; and one click to mark, one to clear throughout.
 
+- **2026-10-04k (Venue address in the artist calendar's day detail):** Clicking a date on the artist profile gave the venue, the city and the state. City and state answer "roughly where" — enough to decide whether to care, not enough to go — and the day detail is what someone opens once they have decided to.
+
+  The full street address now has its own line between the venue and the format/line-up row, linked to Google Maps with the canonical `maps/search/?api=1&query=` URL the rest of the app uses, so it opens web Maps on a desktop and hands off to the native app on a phone. City and state moved out of the meta row into the address, which is where they belong; `.v2-day-meta:empty` hides that row entirely when a gig has neither format nor line-up to show.
+
 - **2026-10-04j (Artist calendar collapsed by default; names back in the public bubbles):**
 
   **Collapsed on the artist page.** `#sec-calendar` starts with a `shut` class — set in the markup, not by JS, so it never flashes open on load — leaving the heading and a "Show calendar" toggle. The month stepper and "Show All Booked Dates" are hidden while it is shut, since both act on something nobody can see yet. The nav link is an ordinary anchor, so a delegated click handler opens the section on the way there, and `#sec-calendar` in the URL opens it on load; otherwise the link would scroll to a heading with nothing under it. This is the compromise on the "empty diary" problem: the section says it exists without spending a screen of empty cells to say "mostly free". The venue page stays open — a venue's calendar is the point of its profile.
