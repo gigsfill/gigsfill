@@ -46,6 +46,10 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified by computing the border colour of all 13 artist states and all 8 venue states against each page's real stylesheet. Preview page at `app/gig-bubble-preview.html` (temporary, unlinked).
 
+  **The public profile calendars got it too.** `.v2-cal-gig` on `artist-profile.html` and `venue-profile.html` is a translucent violet with no edge; it now carries `#c4b5fd`, the same fill two steps brighter. `.v2-cal-gig.ext` was left alone — it already draws a dashed grey border, and that dash is what distinguishes it, not a lack of brightness. Confirmed on the live page at `gigsfill.com/fridayspast`.
+
+  **Worth knowing:** `.ext` means two different things. On the artist profile it is a gig booked outside GigsFill; on the venue profile `venue-profile-v2.js` reuses it for an **open night**. The CSS comment in `venue-profile.html` still describes it as "self-reported dates the artist plays elsewhere", which is wrong for that page — and open nights read muted grey there while open is green everywhere else in the app. Not touched, since recolouring a state is not a border change.
+
 - **2026-10-04g (Badge centred, member squares back in the corner):** Centring the band grid's cell content had dragged the member squares to the middle with the badge, because both lived in one flex row.
 
   They are two layers now. `.gfbc-marks` is `position:absolute; left:4px; bottom:3px` — the same corner, offsets and 16px size `artist-availability-marks.js` uses on the booking calendar, so one member reads as one mark across the app — at `z-index:3` so the per-member hover titles stay reachable above the centred layer. The badge keeps the centred layer to itself and now measures **5.0/5.0 horizontally and 25.0/25.0 vertically, identical to the member profile calendar**. A test pins the two corner offsets against the booking calendar's own CSS, so moving one without the other fails.

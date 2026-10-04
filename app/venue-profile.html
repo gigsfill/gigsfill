@@ -520,6 +520,12 @@ try {
     background: rgba(139,92,246,0.35); border-radius: 4px; padding: 2px 5px;
     font-size: 0.66rem; line-height: 1.3; margin-bottom: 3px;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    /* The fill's own violet, two steps brighter — the same treatment the
+       artist and venue booking calendars use (2026-10-04). Lifting the hue
+       towards white instead desaturates it towards grey, which made every
+       edge in the app read as the same white. `.ext` below keeps its dashed
+       grey border: it is a different kind of entry, not a brighter one. */
+    border: 1px solid #c4b5fd;
   }
   /* Self-reported dates the artist plays elsewhere. Muted and greyed so
      they read as "unavailable" without implying a GigsFill booking. */
