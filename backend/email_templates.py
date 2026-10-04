@@ -2217,10 +2217,21 @@ TEMPLATES = {
     },
 
     # Written for a cold reader: the recipient has never heard of GigsFill, so
-    # the first line says what it is before anything tries to sell it. Venue-
-    # first throughout — affiliate credit only ever comes from venue-side fees
-    # (legal.html#affiliate), so recommending "a venue or an artist" would be
-    # inviting people to earn nothing. Five features, a demo link, one CTA.
+    # the first lines say what it is before anything tries to sell it.
+    #
+    # Venue-first throughout — affiliate credit only ever comes from venue-side
+    # fees (legal.html#affiliate), so recommending "a venue or an artist" would
+    # be inviting people to earn nothing.
+    #
+    # The pitch is the roster, not the marketplace. A venue owner being sent
+    # this by someone they know already has acts they trust and does not want
+    # applications from strangers; what they want is those acts filling the
+    # calendar without a month of texts. Discovery is mentioned once, as
+    # something available when they choose it, never as the opening offer.
+    #
+    # No affiliate disclosure block: this goes to people the sender knows, and
+    # a legal footer on a personal recommendation reads like a chain letter.
+    # The terms are still linked from every signup page.
     "recommend_gigsfill": {
         "subject": '{{user_name}} recommended GigsFill for your venue',
         "body": '''<!DOCTYPE html>
@@ -2238,41 +2249,39 @@ TEMPLATES = {
 </tr>
 <tr>
 <td style="padding: 32px 40px;">
-<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Booking live music, without the back-and-forth</h1>
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Let the bands you already trust fill your calendar</h1>
 <p style="margin: 0 0 18px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi{{recipient_greeting}} &mdash; <strong>{{user_name}}</strong> thought GigsFill would be useful to you.</p>
-<p style="margin: 0 0 22px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">GigsFill is a booking platform for venues that host live music. You post the nights you want filled, local artists apply or get invited, and the contract and payment are handled in one place &mdash; instead of a month of texts, voicemails and chasing invoices.</p>
+<p style="margin: 0 0 22px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">GigsFill is a booking platform for venues that host live music. Bring over the artists you already use, mark them as your preferred acts, and put your open nights up. They book the dates themselves &mdash; inside the rules you set &mdash; and the contract and payment are handled in one place.</p>
 {{personal_note}}
-<p style="margin: 0 0 12px 0; font-size: 13px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #065f46;">What you get</p>
+<p style="margin: 0 0 12px 0; font-size: 13px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #065f46;">How it works for you</p>
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin: 0 0 24px 0;">
 <tr><td style="padding: 0 0 12px 0;" valign="top">
-<div style="font-weight:600;color:#111827;font-size:14px;">1. Post a date, get real applicants</div>
-<div style="font-size:14px;color:#4b5563;line-height:1.55;">Say what you want and when. Local artists who fit apply &mdash; you are not cold-calling anyone.</div>
+<div style="font-weight:600;color:#111827;font-size:14px;">1. Bring your own roster</div>
+<div style="font-size:14px;color:#4b5563;line-height:1.55;">Invite the acts you already book and mark them preferred. Nothing changes about who plays your room &mdash; it just stops living in your text messages.</div>
 </td></tr>
 <tr><td style="padding: 0 0 12px 0;" valign="top">
-<div style="font-weight:600;color:#111827;font-size:14px;">2. Hear them before you book</div>
-<div style="font-size:14px;color:#4b5563;line-height:1.55;">Every artist has a profile with music, video, photos and reviews from other venues.</div>
+<div style="font-weight:600;color:#111827;font-size:14px;">2. Your calendar fills itself</div>
+<div style="font-size:14px;color:#4b5563;line-height:1.55;">Put up the nights you need covered, one-off or recurring. Your preferred acts can claim them directly, so dates get filled without you chasing anyone.</div>
 </td></tr>
 <tr><td style="padding: 0 0 12px 0;" valign="top">
-<div style="font-weight:600;color:#111827;font-size:14px;">3. Contracts signed in the app</div>
-<div style="font-size:14px;color:#4b5563;line-height:1.55;">Both sides sign online. Everyone has the same terms in writing, with nothing to print.</div>
+<div style="font-weight:600;color:#111827;font-size:14px;">3. You set the rules</div>
+<div style="font-size:14px;color:#4b5563;line-height:1.55;">Set the pay, and set how many days must pass before the same act plays again &mdash; so one band can&rsquo;t take every Friday. Anyone outside your roster still needs your approval.</div>
 </td></tr>
 <tr><td style="padding: 0 0 12px 0;" valign="top">
-<div style="font-weight:600;color:#111827;font-size:14px;">4. Pay once, we handle the rest</div>
-<div style="font-size:14px;color:#4b5563;line-height:1.55;">Card or bank transfer. The artist is paid automatically the day after the show &mdash; no checks, no 1099 shoebox.</div>
+<div style="font-weight:600;color:#111827;font-size:14px;">4. Contracts signed in the app</div>
+<div style="font-size:14px;color:#4b5563;line-height:1.55;">Both sides sign online, so every booking has the same terms in writing. Nothing to print, nothing to find later.</div>
 </td></tr>
 <tr><td style="padding: 0;" valign="top">
-<div style="font-weight:600;color:#111827;font-size:14px;">5. A calendar that fills itself</div>
-<div style="font-size:14px;color:#4b5563;line-height:1.55;">Save your regulars as preferred artists, set up recurring nights, and let reminders chase the open dates for you.</div>
+<div style="font-weight:600;color:#111827;font-size:14px;">5. Pay once, we handle the rest</div>
+<div style="font-size:14px;color:#4b5563;line-height:1.55;">Card or bank transfer. The artist is paid automatically the day after the show &mdash; no envelopes, no checks to write.</div>
 </td></tr>
 </table>
+<p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #4b5563;">And when you do want someone new, there are local artists on GigsFill with music, video and reviews from other venues &mdash; on the nights you choose to open up.</p>
 <div style="text-align: center; margin: 0 0 14px 0;">
 <a href="{{aff_url}}" style="display: inline-block; background: #06b6d4; color: #ffffff; padding: 14px 32px; text-decoration: none; border-radius: 6px; font-size: 15px; font-weight: 600;">Create a free venue account</a>
 </div>
 <p style="margin: 0 0 22px 0; font-size: 14px; color: #4b5563; text-align: center; line-height:1.6;">Rather be walked through it first?<br><a href="https://gigsfill.com/#demo" style="color:#06b6d4;font-weight:600;">Request a live demo</a> &mdash; 20 minutes, pick a time that suits you.</p>
 <p style="margin: 0; font-size: 13px; color: #9ca3af; text-align: center;">Free to sign up &middot; No monthly fee &middot; Nothing charged until you book a gig</p>
-<p style="margin: 20px 0 0 0; font-size: 12px; color: #9ca3af; line-height:1.55; padding-top:14px; border-top:1px solid #f3f4f6;">
-<em>A note from GigsFill:</em> This invitation carries <strong>{{user_name}}</strong>&rsquo;s affiliate link. If you open a venue account, GigsFill thanks them with a small commission on the gig fees your venue pays &mdash; at no extra cost to you, ever. Full details in our <a href="https://gigsfill.com/app/legal.html#affiliate" style="color:#06b6d4;">Affiliate Program Terms</a>.
-</p>
 </td>
 </tr>
 <tr>

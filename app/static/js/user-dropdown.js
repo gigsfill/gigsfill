@@ -456,7 +456,7 @@ function injectGlobalModals() {
           <input type="email" id="recEmail" placeholder="friend@email.com">
           
           <label for="recMessage">Personal Message <span style="font-weight:400;text-transform:none;color:#6b7280;">(optional)</span></label>
-          <textarea id="recMessage" rows="3" placeholder="Hey, you should check this out..." maxlength="1000"></textarea>
+          <textarea id="recMessage" rows="3" placeholder="A line in your own words — how you know them, why you think it fits their room." maxlength="1000"></textarea>
           
           <div class="gf-modal-actions">
             <button class="gf-btn gf-btn-ghost" onclick="closeRecommendModal()">Cancel</button>
@@ -668,26 +668,16 @@ async function submitFeedback() {
 }
 
 // ===== RECOMMEND MODAL =====
-// Suggested note for the Recommend GigsFill modal. Deliberately short and in
-// the first person: it reads as something a person wrote, and it is the one
-// part of the email that is not marketing copy.
-var RECOMMEND_DEFAULT_NOTE =
-  "We use GigsFill to book live music at our venue \u2014 posting open nights, " +
-  "signing contracts and paying artists all happen in one place. It has saved " +
-  "us a lot of back-and-forth, so I thought it was worth passing on.";
-
 function openRecommendModal(event) {
   if (event) event.preventDefault();
   document.querySelector('.user-dropdown')?.classList.remove('open');
   document.getElementById('recommendModal').classList.add('open');
   document.getElementById('recName').value = '';
   document.getElementById('recEmail').value = '';
-  // Prefilled, not blank. An empty box asks the sender to write an advert for
-  // a product they are not selling, which is why most of them sent nothing at
-  // all — and a personal line is the only part of the email the recipient
-  // cannot get from the website. Fully editable; clearing it just drops the
-  // quoted note from the email.
-  document.getElementById('recMessage').value = RECOMMEND_DEFAULT_NOTE;
+  // Left blank on purpose. A prefilled note was tried and dropped: it put
+  // words in the sender's mouth about their own venue, which is the one part
+  // of this email that has to be genuine or it is worth nothing.
+  document.getElementById('recMessage').value = '';
   document.getElementById('recStatus').textContent = '';
   document.getElementById('recSubmitBtn').disabled = false;
   document.getElementById('recSubmitBtn').textContent = 'Send Recommendation';
