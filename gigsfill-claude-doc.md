@@ -34,6 +34,14 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified by driving the real JS against the real route handlers on a copy of the production DB: click → `rows=[0]`, both boxes ticked; untick one → `rows=[1]`; re-tick → `rows=[0]`; untick both → cleared; and one click to mark, one to clear throughout.
 
+- **2026-10-05 (Every GigsFill email now has a plain-text part):** `_send_raw_email` and `send_notification_email` both built a `multipart/alternative` carrying **only** an HTML part — an alternative with nothing to alternate with. Mail that offers no text version is a mild spam signal on its own, and it is the version shown by watches, screen readers, and anyone with HTML off.
+
+  `_html_to_text()` in `email_service.py` generates it: drops `script`/`style`/`head` and anything hidden with `display:none` or `mso-hide:all` (the preheader, which was otherwise arriving as the text version's opening line), turns links into `text (url)` so the CTA survives, breaks on block tags, unescapes entities and collapses the whitespace a table-based email leaves behind. Hand-rolled rather than a dependency: the input is our own templates, and **every caller treats a failure as "skip the text part", never as an error** — no send may fail because text generation did. The text part is attached **first**, because `multipart/alternative` is ordered least- to most-preferred.
+
+  Also on the recommend email: the banner reads "the **acts** you already trust" (the opening now promises DJs, trivia and comedy, so "bands" was narrower than the product), at 20px since "automatically" pushes it to two lines. A hidden preheader sets the line inboxes show beside the subject — previously whatever text came first, which was the greeting by accident. And `.gf-pad` drops side padding from 40px to 22px under 480px, where 40px each way was taking a quarter of the screen.
+
+  **Not done, and left with the owner:** no GigsFill email carries a postal address, and the recommend email has no opt-out. `send_notification_email` sets `List-Unsubscribe` + `List-Unsubscribe-Post`; the raw path does not. Transactional mail is exempt, but this one's purpose is promotional, which under CAN-SPAM needs a physical address and an opt-out. It is a business decision about which address to publish, and it affects every marketing email sent later.
+
 - **2026-10-04n (Recommend GigsFill email rewritten for a cold reader):** The recommend email assumed the recipient already knew what GigsFill was, and pitched both sides of the marketplace — a venue box and an artist box.
 
   **Venue-first, because that is where the money is.** Affiliate credit only ever comes from venue-side fees (`legal.html#affiliate`), so copy that says "know an artist or venue?" is inviting people to earn nothing. The modal now asks about venues, and the email is written entirely for one.

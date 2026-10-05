@@ -29,6 +29,57 @@ BLAST_OFF_DEFAULTS = frozenset({
     'venue_open_gig_2w',
 })
 
+def _html_to_text(html: str) -> str:
+    """A plain-text alternative for an HTML email.
+
+    Every message here was multipart/alternative carrying only an HTML part —
+    an alternative with nothing to alternate with. Mail that offers no text
+    version is a mild spam signal on its own, and it is the version shown by
+    watches, screen readers and anyone who has images and HTML turned off.
+
+    Deliberately a small hand-rolled converter rather than a dependency: the
+    input is our own templates, not arbitrary web pages, and a send must never
+    fail because text generation did. Every caller treats a failure here as
+    "skip the text part", not as an error.
+    """
+    import re
+    from html import unescape
+
+    if not html:
+        return ""
+    t = html
+    # Drop anything that is not content. style/script bodies would otherwise
+    # land in the text version as CSS.
+    t = re.sub(r"(?is)<(script|style|head)[^>]*>.*?</\1>", " ", t)
+    # Hidden elements too — chiefly the preheader, the line clients show beside
+    # the subject. It is hidden for a reason; in the text version it just
+    # repeats the headline, and it was arriving as the opening line.
+    t = re.sub(r"(?is)<div[^>]*style=[\"\'][^\"\']*(?:display\s*:\s*none|mso-hide\s*:\s*all)"
+               r"[^\"\']*[\"\'][^>]*>.*?</div>", " ", t)
+    # Links become "text (url)" so the text version is actually usable — the
+    # CTA is the whole point of some of these emails.
+    def _link(m):
+        href, inner = m.group(1).strip(), re.sub(r"(?s)<[^>]+>", "", m.group(2)).strip()
+        if not inner:
+            return href
+        if href.startswith("mailto:") or href.rstrip("/") in inner:
+            return inner
+        return f"{inner} ({href})"
+    t = re.sub(r"(?is)<a[^>]*href=[\"\']([^\"\']+)[\"\'][^>]*>(.*?)</a>", _link, t)
+    # Block-level tags become line breaks before the rest are stripped.
+    t = re.sub(r"(?i)<(br|/p|/div|/tr|/h[1-6]|/li)[^>]*>", "\n", t)
+    t = re.sub(r"(?i)<li[^>]*>", "- ", t)
+    t = re.sub(r"(?s)<[^>]+>", "", t)
+    t = unescape(t)
+    t = t.replace("\u00a0", " ")
+    # Collapse the whitespace a table-based email leaves behind: runs of
+    # spaces, and runs of blank lines down to one.
+    t = re.sub(r"[ \t]+", " ", t)
+    t = re.sub(r" *\n *", "\n", t)
+    t = re.sub(r"\n{3,}", "\n\n", t)
+    return t.strip()
+
+
 def _smtp_send(server_host, port, username, password, msg):
     """Single chokepoint for outbound mail.
 
@@ -464,6 +515,12 @@ class EmailService:
                 # entirely.
                 msg['List-Unsubscribe'] = f'<mailto:{self.from_email}?subject=unsubscribe>'
                 msg['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click'
+            try:
+                _text = _html_to_text(body)
+                if _text:
+                    msg.attach(MIMEText(_text, 'plain'))
+            except Exception:
+                pass
             msg.attach(MIMEText(body, 'html'))
             
             logger.info(f"Sending to {user_email} via {self.smtp_server}:{self.smtp_port} from {self.from_email}")
@@ -571,6 +628,14 @@ class EmailService:
         else:
             msg['From'] = self.from_email
         msg['To'] = to_email
+        # Text first: multipart/alternative is ordered least- to most-preferred,
+        # so the HTML part has to come last or clients show the plain text.
+        try:
+            _text = _html_to_text(html_body)
+            if _text:
+                msg.attach(MIMEText(_text, 'plain'))
+        except Exception:
+            pass                       # a send must not fail over the text part
         msg.attach(MIMEText(html_body, 'html'))
         
         try:

@@ -2236,14 +2236,17 @@ TEMPLATES = {
         "subject": '{{user_name}} recommended GigsFill for your venue',
         "body": '''<!DOCTYPE html>
 <html>
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>@media only screen and (max-width:480px){.gf-pad{padding-left:22px !important;padding-right:22px !important;}}</style>
+</head>
 <body style="margin: 0; padding: 0; background-color: #f8f9fa; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;">
+<div style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;color:#f8f9fa;">Your regulars book their own dates. You approve everyone else.&#8203;&nbsp;&#8203;&nbsp;&#8203;&nbsp;&#8203;&nbsp;&#8203;&nbsp;&#8203;&nbsp;&#8203;&nbsp;&#8203;&nbsp;</div>
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
 <tr>
 <td style="padding: 40px 20px;">
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
 <tr>
-<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;">
+<td class="gf-pad" style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;">
 <img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height:40px;width:160px;max-width:160px;display:block;border:0;outline:none;">
 </td>
 </tr>
@@ -2251,12 +2254,12 @@ TEMPLATES = {
 <!-- Banner band. background-color first so Outlook, which drops
      background-image, still gets a dark band with legible white type
      rather than white-on-white. -->
-<td style="background-color: #0f172a; background-image: linear-gradient(135deg, #7c3aed 0%, #06b6d4 100%); padding: 26px 40px;">
-<h1 style="margin: 0; font-size: 23px; line-height: 1.3; font-weight: 700; color: #ffffff;">Let the bands you already trust fill your calendar automatically</h1>
+<td class="gf-pad" style="background-color: #0f172a; background-image: linear-gradient(135deg, #7c3aed 0%, #06b6d4 100%); padding: 26px 40px;">
+<h1 style="margin: 0; font-size: 20px; line-height: 1.35; font-weight: 700; color: #ffffff;">Let the acts you already trust fill your calendar automatically</h1>
 </td>
 </tr>
 <tr>
-<td style="padding: 32px 40px;">
+<td class="gf-pad" style="padding: 32px 40px;">
 <p style="margin: 0 0 18px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi{{recipient_greeting}} &mdash; <strong>{{user_name}}</strong> thought GigsFill would be useful to you.</p>
 <p style="margin: 0 0 22px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">GigsFill is a booking platform for venues that host live music, DJs, trivia nights, comedians, or other entertainment. Post your gigs, invite the artists you already use, and let them book when they are available.</p>
 {{personal_note}}
@@ -2296,7 +2299,7 @@ TEMPLATES = {
 </td>
 </tr>
 <tr>
-<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<td class="gf-pad" style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
 <p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
 </td>
 </tr>
