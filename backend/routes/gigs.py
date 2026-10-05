@@ -8546,17 +8546,58 @@ def _ical_fold(line: str) -> str:
     return "\r\n ".join(result)
 
 
-def _build_dt(date_str: str, time_str: str) -> str:
-    """Build iCal DTSTART/DTEND value: YYYYMMDDTHHMMSS (local, no TZ suffix = floating)."""
+def _ical_tz(timezone_col, state) -> str:
+    """IANA zone for an event: the venue's own column, else its state.
+
+    Returns "" when neither resolves, which makes the event floating rather
+    than guessing — a wrong zone is worse than no zone, because the calendar
+    shows a confidently incorrect time instead of the one that was typed.
+    """
+    if timezone_col:
+        return str(timezone_col)
+    from backend.utils import US_STATE_TIMEZONES
+    return US_STATE_TIMEZONES.get(str(state or "").strip().upper(), "")
+
+
+def _build_dt(date_str: str, time_str: str, tz: str = "") -> str:
+    """Build an iCal DTSTART/DTEND value.
+
+    With a zone, the local wall time is converted to UTC and returned with a
+    `Z` suffix. That is the only form every calendar client renders correctly
+    for a viewer in a different timezone: a 7pm gig in Los Angeles has to show
+    as 10pm to someone subscribed in New York.
+
+    Previously these were emitted floating (no suffix) under a hardcoded
+    `X-WR-TIMEZONE:America/New_York`, so Google read every gig in the country
+    as Eastern and a Pacific gig landed three hours early.
+
+    Without a zone it stays floating, which is what the stored wall time
+    actually means when we cannot place it.
+    """
     try:
         d = str(date_str)[:10].replace("-", "")
         if time_str:
             t = str(time_str)[:5].replace(":", "") + "00"
         else:
             t = "000000"
-        return f"{d}T{t}"
+        if not tz:
+            return f"{d}T{t}"
+        from zoneinfo import ZoneInfo
+        from datetime import datetime as _datetime, timezone as _timezone
+        naive = _datetime.strptime(f"{d}T{t}", "%Y%m%dT%H%M%S")
+        # ZoneInfo resolves DST for the actual date, so a gig either side of
+        # a changeover converts with the offset in force that night.
+        aware = naive.replace(tzinfo=ZoneInfo(tz))
+        return aware.astimezone(_timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     except Exception:
-        return ""
+        # Unknown zone name, bad date — fall back to floating rather than
+        # dropping the event.
+        try:
+            d = str(date_str)[:10].replace("-", "")
+            t = (str(time_str)[:5].replace(":", "") + "00") if time_str else "000000"
+            return f"{d}T{t}"
+        except Exception:
+            return ""
 
 
 def _make_uid(gig_id: int, suffix: str = "") -> str:
@@ -8570,14 +8611,18 @@ def _build_ical(events: list[dict], calendar_name: str) -> str:
         "VERSION:2.0",
         f"PRODID:-//GigsFill//GigsFill Calendar//EN",
         f"X-WR-CALNAME:{_ical_escape(calendar_name)}",
-        "X-WR-TIMEZONE:America/New_York",
+        # No X-WR-TIMEZONE. It declared the whole calendar Eastern, which is
+        # what made Google show a Los Angeles gig at the wrong hour and give
+        # the subscriber no way to correct it. Events now carry UTC instants,
+        # so each client renders them in the viewer's own zone.
         "CALSCALE:GREGORIAN",
         "METHOD:PUBLISH",
     ]
     now_str = _dt.utcnow().strftime("%Y%m%dT%H%M%SZ")
     for ev in events:
-        dtstart = _build_dt(ev.get("date"), ev.get("start_time"))
-        dtend   = _build_dt(ev.get("date"), ev.get("end_time")) or dtstart
+        ev_tz   = ev.get("tz") or ""
+        dtstart = _build_dt(ev.get("date"), ev.get("start_time"), ev_tz)
+        dtend   = _build_dt(ev.get("date"), ev.get("end_time"), ev_tz) or dtstart
         if not dtstart:
             continue
         summary  = _ical_escape(ev.get("summary", "Gig"))
@@ -8723,7 +8768,8 @@ def artist_ical_public(artist_id: int, request: Request, db=Depends(get_db)):
         text("""
             SELECT DISTINCT
                 g.id, g.date, g.start_time, g.end_time, g.title,
-                v.venue_name, v.address_line_1, v.city, v.state, v.postal_code
+                v.venue_name, v.address_line_1, v.city, v.state, v.postal_code,
+                v.timezone AS venue_timezone
             FROM gigs g
             JOIN venues v ON v.id = g.venue_id
             LEFT JOIN gig_slots gs ON gs.gig_id = g.id AND gs.artist_id = :aid
@@ -8750,6 +8796,9 @@ def artist_ical_public(artist_id: int, request: Request, db=Depends(get_db)):
             "location": ", ".join(filter(None, [
                 r["address_line_1"], r["city"], r["state"], r["postal_code"]
             ])),
+            # The gig happens in the venue's timezone, not the artist's and
+            # not the subscriber's.
+            "tz": _ical_tz(r["venue_timezone"], r["state"]),
             "description": f"{artist_name} at {r['venue_name']}" if r["venue_name"] else artist_name,
         })
 
@@ -8779,6 +8828,8 @@ def artist_ical_public(artist_id: int, request: Request, db=Depends(get_db)):
             "location": ", ".join(filter(None, [
                 r["venue_address"], r["venue_city"], r["venue_state"]
             ])),
+            # No venue record behind these, so the state is all we have.
+            "tz": _ical_tz(None, r["venue_state"]),
             "description": f"{artist_name} at {r['venue_name']}" if r["venue_name"] else artist_name,
         })
 
@@ -8847,7 +8898,8 @@ def artist_ical(artist_id: int, token: str = None,
                 gs.deal_type        as slot_deal_type,
                 gs.door_pct         as slot_door_pct,
                 gs.guarantee_cents  as slot_guarantee_cents,
-                v.venue_name, v.address_line_1, v.city, v.state, v.postal_code
+                v.venue_name, v.address_line_1, v.city, v.state, v.postal_code,
+                v.timezone AS venue_timezone
             FROM gigs g
             JOIN venues v ON v.id = g.venue_id
             LEFT JOIN gig_slots gs ON gs.gig_id = g.id AND gs.artist_id = :aid
@@ -8891,6 +8943,9 @@ def artist_ical(artist_id: int, token: str = None,
             "location": ", ".join(filter(None, [
                 r["address_line_1"], r["city"], r["state"], r["postal_code"]
             ])),
+            # The gig happens in the venue's timezone, not the artist's and
+            # not the subscriber's.
+            "tz": _ical_tz(r["venue_timezone"], r["state"]),
             "description": "\n".join(parts),
         })
 
@@ -8927,6 +8982,8 @@ def artist_ical(artist_id: int, token: str = None,
             "location": ", ".join(filter(None, [
                 r["venue_address"], r["venue_city"], r["venue_state"]
             ])),
+            # No venue record behind these, so the state is all we have.
+            "tz": _ical_tz(None, r["venue_state"]),
             "description": "\n".join(parts),
         })
 
@@ -8959,10 +9016,13 @@ def venue_ical(venue_id: int, token: str = None,
         check_venue_access(db, venue_id, user.id)
 
     venue = db.execute(
-        text("SELECT venue_name, address_line_1, city, state, postal_code FROM venues WHERE id = :vid"),
+        text("SELECT venue_name, address_line_1, city, state, postal_code, timezone "
+             "FROM venues WHERE id = :vid"),
         {"vid": venue_id}
     ).mappings().first()
     venue_name = venue["venue_name"] if venue else "Venue"
+    venue_tz = _ical_tz(venue.get("timezone") if venue else None,
+                        venue.get("state") if venue else None)
     venue_addr = ", ".join(filter(None, [
         venue["address_line_1"], venue["city"], venue["state"], venue["postal_code"]
     ])) if venue else ""
@@ -9052,6 +9112,8 @@ def venue_ical(venue_id: int, token: str = None,
             "summary": summary,
             "location": venue_addr,
             "description": "\n".join(parts),
+            # One venue, so one zone for every event in this calendar.
+            "tz": venue_tz,
         })
 
     ics = _build_ical(events, f"{venue_name} – GigsFill Calendar")

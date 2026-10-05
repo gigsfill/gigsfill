@@ -8,6 +8,14 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-05z (iCal times were Eastern for everyone):** Reported: *"timezone is wrong on google calendar, set to eastern time, can't change it."*
+
+  **Cause.** `_build_ical` emitted `X-WR-TIMEZONE:America/New_York` for every calendar, and `_build_dt` emitted **floating** wall times (`DTSTART:20261031T190000`, no suffix). A floating time means "whatever local is", so Google applied the calendar-wide Eastern declaration to all of them: a 7pm Los Angeles gig showed three hours early, and because the zone came from the feed the subscriber could not override it.
+
+  **Fix.** Events now carry **UTC instants** (`DTSTART:20261101T020000Z`) and `X-WR-TIMEZONE` is gone. That is the only form every client renders correctly for a viewer in another zone, and it needs no `VTIMEZONE` blocks. The zone is the **venue's**, not the artist's and not the subscriber's — `_ical_tz()` prefers `venues.timezone`, falls back to `US_STATE_TIMEZONES[state]`, and returns `""` when neither resolves, which leaves the event floating rather than guessing; a confidently wrong time is worse than an unanchored one. Self-reported dates have no venue row, so they resolve from `venue_state`. All three feeds (artist private, artist public, venue) pass a per-event `tz`.
+
+  **DST is per-date**, via `zoneinfo` — verified against the real feed across the 2026-11-01 changeover: an Oct 31 Los Angeles gig converts at UTC−7 and a Nov 7 one at UTC−8. Tests pin exact instants for Pacific and Eastern, assert the two zones do not collapse to one, cover the DST boundary, and assert no `DTSTART`/`DTEND` is left floating.
+
 - **2026-10-05p (Public calendar feed on the artist profile):** `GET /api/artists/{id}/calendar/public.ics` — **no token**, rate-limited 30/min. Everything in it is already on the artist's public profile (same bookings, same venue and address the day view shows), so a credential would protect nothing while stopping fans subscribing, which is the whole point.
 
   **What it must not carry.** The private feed puts **pay** — including door-split terms — and gig **notes** (load-in details, contact numbers) in the DESCRIPTION. The public query therefore lists public columns explicitly rather than reusing the private one: a `SELECT *` would leak money the first time somebody added a column. There is a test that plants a gig with `pay=450` and load-in notes and asserts neither reaches the output; it was validated by planting the leak and watching it fail.

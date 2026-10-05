@@ -185,7 +185,7 @@ def public_feed_db(feed_db):
     # conftest's venues table is narrower than production's, and it has no
     # artist_external_gigs at all. Add exactly what the public feed reads.
     for col in ("address_line_1 VARCHAR", "city VARCHAR", "state VARCHAR",
-                "postal_code VARCHAR", "deleted_at TIMESTAMP"):
+                "postal_code VARCHAR", "deleted_at TIMESTAMP", "timezone VARCHAR"):
         try:
             feed_db.execute(text(f"ALTER TABLE venues ADD COLUMN {col}"))
         except Exception:
@@ -276,3 +276,56 @@ def test_the_private_feed_still_shows_the_artist_their_own_pay(public_feed_db):
         70, token=calendar_feed.make_token("artist", 70, 0),
         user=None, db=public_feed_db).body.decode()
     assert "450" in body, "the artist's own feed should still show their pay"
+
+
+# ------------------------------------------------------------- timezones
+# Events used to be emitted as floating wall times under a hardcoded
+# X-WR-TIMEZONE:America/New_York, so Google read a 7pm Los Angeles gig as 7pm
+# Eastern and showed it three hours early, with no way for the subscriber to
+# correct it. Events now carry UTC instants.
+
+from backend.routes.gigs import _build_dt, _ical_tz
+
+
+def test_a_pacific_gig_converts_to_the_right_utc_instant():
+    # 7pm PDT on 31 Oct 2026 is 02:00 UTC the next day.
+    assert _build_dt("2026-10-31", "19:00", "America/Los_Angeles") == "20261101T020000Z"
+
+
+def test_an_eastern_gig_converts_differently_from_a_pacific_one():
+    east = _build_dt("2026-10-31", "19:00", "America/New_York")
+    west = _build_dt("2026-10-31", "19:00", "America/Los_Angeles")
+    assert east != west, "every zone collapsing to one instant is the old bug"
+    assert east == "20261031T230000Z"
+
+
+def test_dst_is_resolved_for_the_actual_date():
+    """Nov 1 2026 is the US changeover, so these two differ by four hours in
+    UTC despite being the same wall time a day apart."""
+    before = _build_dt("2026-10-31", "19:00", "America/New_York")  # EDT, UTC-4
+    after = _build_dt("2026-11-02", "19:00", "America/New_York")   # EST, UTC-5
+    assert before == "20261031T230000Z"
+    assert after == "20261103T000000Z"
+
+
+def test_an_unknown_zone_stays_floating_rather_than_guessing():
+    """A confidently wrong time is worse than an unanchored one."""
+    assert _build_dt("2026-10-31", "19:00", "Mars/Olympus") == "20261031T190000"
+    assert _build_dt("2026-10-31", "19:00", "") == "20261031T190000"
+
+
+def test_zone_resolution_prefers_the_venues_own_column():
+    assert _ical_tz("America/Chicago", "CA") == "America/Chicago"
+    assert _ical_tz(None, "CA") == "America/Los_Angeles"
+    assert _ical_tz(None, "ca") == "America/Los_Angeles"
+    assert _ical_tz(None, "ZZ") == ""
+
+
+def test_the_feed_no_longer_hardcodes_eastern(public_feed_db):
+    body = _public_feed(70, request=None, db=public_feed_db).body.decode()
+    assert "X-WR-TIMEZONE" not in body, "a calendar-wide zone overrides the events"
+    assert "DTSTART:" in body
+    # Every DTSTART must be a UTC instant now, not a floating wall time.
+    for line in body.splitlines():
+        if line.startswith("DTSTART:") or line.startswith("DTEND:"):
+            assert line.rstrip().endswith("Z"), f"not an instant: {line}"
