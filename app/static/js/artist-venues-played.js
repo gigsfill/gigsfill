@@ -93,8 +93,8 @@
 
     if (!data.venues.length) {
       root.innerHTML = `
-        <div style="text-align:center;padding:40px 20px;color:var(--text-gray);">
-          <div style="font-size:2rem;margin-bottom:8px;">🎤</div>
+        <div style="padding:28px 0;color:var(--text-gray);display:flex;align-items:center;gap:12px;">
+          <div style="font-size:1.6rem;">🎤</div>
           <div>No past gigs on GigsFill yet.</div>
         </div>`;
       return;
@@ -107,13 +107,14 @@
         </div>
         <div style="font-size:0.72rem;color:var(--text-muted);">Most recent first</div>
       </div>
-      <!-- Flex-wrap + justify-content:center fills the row from the
-           middle outward: 1 venue lands centered, 2 sit side-by-side
-           centered, 3 form a centered triple, etc. Cards have a fixed
-           200px width so alignment is predictable at all counts —
-           doing this with grid auto-fill instead would left-anchor
-           the row and small counts would look off-center. -->
-      <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:12px;">
+      <!-- 2026-10-05: left-aligned, not centred. Centring filled the row
+           from the middle outward, which looked deliberate on its own but
+           made this the one section on the profile whose content did not
+           start at the same left edge as every heading above it — an artist
+           with two past venues got a floating pair in the middle of the
+           page. Cards keep their fixed 200px width, so a part-full last row
+           simply runs out rather than re-centring under the one above. -->
+      <div style="display:flex;flex-wrap:wrap;justify-content:flex-start;gap:12px;">
         ${data.venues.map(_card).join('')}
       </div>
     `;
@@ -129,13 +130,13 @@
     const root = document.getElementById(rootId);
     if (!root) return;
     if (!_cache[artistId]) {
-      root.innerHTML = '<div style="text-align:center;padding:32px;color:var(--text-gray);font-size:0.85rem;">Loading venues…</div>';
+      root.innerHTML = '<div style="padding:24px 0;color:var(--text-gray);font-size:0.85rem;">Loading venues…</div>';
       try {
         const data = await _fetch(artistId);
         _cache[artistId] = data;
         _updateBadge(artistId, data.total);
       } catch (e) {
-        root.innerHTML = '<div style="text-align:center;padding:32px;color:#ef4444;">Couldn\'t load venues.</div>';
+        root.innerHTML = '<div style="padding:24px 0;color:#ef4444;">Couldn\'t load venues.</div>';
         return;
       }
     }
