@@ -66,10 +66,30 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   }
 
+  function rowFor(artistId) {
+    return related.find(r => Number(r.artist_id) === Number(artistId)) || null;
+  }
   function statusFor(artistId) {
-    const row = related.find(r => Number(r.artist_id) === Number(artistId));
+    const row = rowFor(artistId);
     return row ? row.preferred_status : null;
   }
+
+  // Approve and deny straight from this list, the same PUTs the venue's
+  // Artists tab issues. This used to be a "Review" button that only
+  // navigated there, which meant finding the artist again in a second list.
+  window.prefDecide = async (preferredId, decision, artistName) => {
+    try {
+      await apiPut(`/api/preferred-artists/${preferredId}/${decision}`, {});
+      related = await apiGet(`/api/venues/${venueId}/preferred-artists-with-gigs`);
+      updateStats();
+      renderArtists();
+    } catch (e) {
+      console.error("prefDecide failed", e);
+      window.showErrorModal
+        ? window.showErrorModal("Could not save", `Could not ${decision} ${artistName}. Please try again.`)
+        : alert(`Could not ${decision} ${artistName}.`);
+    }
+  };
 
   function updateStats() {
     document.getElementById("totalArtists").textContent = allArtists.length;
@@ -209,20 +229,34 @@ document.addEventListener("DOMContentLoaded", async () => {
       let statusBadge = "";
       let actionButton = "";
 
+      // Wording matches the venue's Artists tab (my-artists.js) exactly —
+      // Preferred / Pending / Denied / Preferred Status Revoked. This page
+      // had invented "They Requested" and "Review", which named the same
+      // two things a second way.
+      const nameArg = `${Number(artist.id)}, '${esc(artist.name).replace(/'/g, "\\'")}'`;
+      const row = rowFor(artist.id);
       if (status === "approved") {
-        statusBadge = `<span class="status-badge status-approved">✓ Preferred</span>`;
-        actionButton = `<button class="btn ghost small" disabled>Preferred</button>`;
+        statusBadge = `<span class="status-badge status-approved">Preferred</span>`;
+        actionButton = "";
       } else if (status === "invited") {
-        statusBadge = `<span class="status-badge status-invited">✉ Invited</span>`;
-        actionButton = `<button class="btn ghost small" disabled>Awaiting</button>`;
-      } else if (status === "pending") {
-        // Artist asked first — send the venue to the existing approve flow
-        // rather than inviting someone who already applied.
-        statusBadge = `<span class="status-badge status-pending">⏳ They Requested</span>`;
-        actionButton = `<button class="btn primary small" onclick="window.location.href='/app/venue-create-gigs.html?venue_id=${encodeURIComponent(venueId)}&tab=artists'">Review</button>`;
+        statusBadge = `<span class="status-badge status-invited">Invited</span>`;
+        actionButton = `<button class="btn ghost small" disabled>Awaiting Artist</button>`;
+      } else if (status === "pending" && row) {
+        // The artist asked first, so the venue decides here rather than
+        // being sent somewhere else to find them again.
+        statusBadge = `<span class="status-badge status-pending">Pending</span>`;
+        actionButton =
+          `<button class="btn primary small" onclick="prefDecide(${Number(row.preferred_id)}, 'approve', '${esc(artist.name).replace(/'/g, "\\'")}')">Approve</button>` +
+          `<button class="btn ghost small" onclick="prefDecide(${Number(row.preferred_id)}, 'deny', '${esc(artist.name).replace(/'/g, "\\'")}')">Deny</button>`;
+      } else if (status === "denied") {
+        statusBadge = `<span class="status-badge status-denied">Denied</span>`;
+        actionButton = `<button class="btn primary small" onclick="invitePreferred(${nameArg})">Invite</button>`;
+      } else if (status === "revoked") {
+        statusBadge = `<span class="status-badge status-revoked">Preferred Status Revoked</span>`;
+        actionButton = `<button class="btn primary small" onclick="invitePreferred(${nameArg})">Invite</button>`;
       } else {
-        statusBadge = `<span class="status-badge status-none">${status === "denied" || status === "revoked" ? esc(status) : "Not Invited"}</span>`;
-        actionButton = `<button class="btn primary small" onclick="invitePreferred(${Number(artist.id)}, '${esc(artist.name).replace(/'/g, "\\'")}')">Invite</button>`;
+        statusBadge = `<span class="status-badge status-none">Not Invited</span>`;
+        actionButton = `<button class="btn primary small" onclick="invitePreferred(${nameArg})">Invite</button>`;
       }
 
       // Attributes as badges rather than a bordered grid of icon+text. The
@@ -232,17 +266,23 @@ document.addEventListener("DOMContentLoaded", async () => {
         `<span class="ac-tag ${cls}">${esc(text)}</span>`;
       const split = v => (v || "").split(",").map(x => x.trim()).filter(Boolean);
 
-      const tags = [];
-      if (artist.artist_type) tags.push(tag("type", artist.artist_type));
-      split(artist.band_formats).forEach(f => tags.push(tag("fmt", f)));
+      // Two lines, fixed order: what they are and how many of them on the
+      // first, what they play underneath. Mixed into one wrapping row the
+      // break landed wherever the name length put it, so no two cards agreed
+      // on where styles began.
+      const line1 = [];
+      if (artist.artist_type) line1.push(tag("type", artist.artist_type));
+      split(artist.band_formats).forEach(f => line1.push(tag("fmt", f)));
 
       // Styles are the long tail — a band can carry six. Three plus a count
-      // keeps every row the same height, and the full list is on the title.
+      // fits the column; four pushed the counter onto a third line, which is
+      // the one thing the two fixed lines exist to prevent. The rest are on
+      // the counter's title.
       const styles = split(artist.styles);
-      styles.slice(0, 3).forEach(st => tags.push(tag("style", st)));
+      const line2 = styles.slice(0, 3).map(st => tag("style", st));
       if (styles.length > 3) {
-        tags.push(`<span class="ac-tag more" title="${esc(styles.slice(3).join(", "))}">` +
-                  `+${styles.length - 3}</span>`);
+        line2.push(`<span class="ac-tag more" title="${esc(styles.slice(3).join(", "))}">` +
+                   `+${styles.length - 3}</span>`);
       }
 
       return `
@@ -252,7 +292,10 @@ document.addEventListener("DOMContentLoaded", async () => {
                target="_blank" rel="noopener">${esc(artist.name)}</a>
             <span class="ac-loc">${esc(location)}</span>
           </div>
-          <div class="ac-tags">${tags.join("")}</div>
+          <div class="ac-tags">
+            <div class="ac-tagrow">${line1.join("")}</div>
+            ${line2.length ? `<div class="ac-tagrow">${line2.join("")}</div>` : ""}
+          </div>
           <div class="ac-actions">${statusBadge}${actionButton}</div>
         </div>
       `;

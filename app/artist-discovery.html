@@ -42,11 +42,17 @@
        values. At that height four artists filled a laptop screen. One row
        per artist now, with the attributes as badges, so the list can be
        scanned rather than scrolled. */
+    /* A grid, not a flex row: the badge block has to start at the same x on
+       every card, and with flex it started wherever the band name ended. */
     .artist-card {
-      display: flex;
+      display: grid;
+      /* Fixed, not fr. Each card is its own grid container, so `1fr` is
+         resolved against that card's own content and every row started its
+         badges at a different x — measured at 562px to 645px across five
+         cards. Fixed tracks are shared by definition. */
+      grid-template-columns: 250px minmax(150px, 1fr) auto;
       align-items: center;
       gap: 12px;
-      flex-wrap: wrap;
       background: rgba(255, 255, 255, 0.03);
       border: 1px solid var(--glass-border);
       border-radius: 8px;
@@ -66,7 +72,7 @@
        is the quieter half. min-width keeps a long band name from squeezing
        the badges to nothing before the row wraps. */
     .ac-main { display: flex; align-items: baseline; gap: 8px;
-               min-width: 210px; flex-wrap: wrap; }
+               min-width: 0; flex-wrap: wrap; }
     .ac-name { font-size: 0.95rem; font-weight: 650; color: var(--text-primary);
                text-decoration: none; }
     .ac-name:hover { color: var(--accent-cyan); }
@@ -74,7 +80,11 @@
 
     /* Badges take the middle and absorb the slack, so the actions stay put
        on the right however many an artist has. */
-    .ac-tags { display: flex; flex-wrap: wrap; gap: 4px; flex: 1; min-width: 0; }
+    /* Two fixed lines rather than one wrapping row — type and line-up above,
+       styles below — so the eye can run down a column instead of hunting
+       for where each card happened to break. */
+    .ac-tags { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+    .ac-tagrow { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
     .ac-tag {
       font-size: 0.68rem; line-height: 1.6; padding: 0 7px; border-radius: 10px;
       white-space: nowrap; border: 1px solid transparent;
@@ -90,7 +100,11 @@
                     border-color: rgba(255,255,255,0.12); }
     .ac-tag.more  { background: none; color: var(--text-muted); border: 0; padding: 0 2px; }
 
-    .ac-actions { display: flex; gap: 8px; align-items: center; margin-left: auto; }
+    /* justify-content keeps the badge+button pair hard right whatever the
+       badge says, so "Preferred Status Revoked" does not shift the buttons
+       of its own row out of line with the others. */
+    .ac-actions { display: flex; gap: 8px; align-items: center;
+                  justify-content: flex-end; }
     .ac-actions .btn { padding: 5px 11px; font-size: 0.78rem; }
 
     .status-badge {
@@ -106,7 +120,16 @@
     .status-approved { background: rgba(16, 185, 129, 0.18); color: #34d399; }
     .status-invited  { background: rgba(139, 92, 246, 0.18); color: #a78bfa; }
     .status-pending  { background: rgba(245, 158, 11, 0.18); color: #fbbf24; }
+    .status-denied   { background: rgba(239, 68, 68, 0.18); color: #f87171; }
+    .status-revoked  { background: rgba(245, 158, 11, 0.18); color: #fbbf24; }
     .status-none     { background: rgba(255, 255, 255, 0.08); color: var(--text-muted); }
+
+    /* One card per row collapses to stacked blocks on a phone, where three
+       columns would each be too narrow to read. */
+    @media (max-width: 760px) {
+      .artist-card { grid-template-columns: 1fr; gap: 6px; }
+      .ac-actions { justify-content: flex-start; }
+    }
 
     .no-results {
       text-align: center;
@@ -416,7 +439,7 @@
 <script src="/app/static/js/modals.preview.js?v=2"></script>
 <script src="/app/static/js/us-states.js"></script>
 <script src="/app/static/js/city-autocomplete.js?v=3"></script>
-<script src="/app/static/js/artist.discovery.js?v=6" type="module"></script>
+<script src="/app/static/js/artist.discovery.js?v=10" type="module"></script>
 
 <footer style="text-align: center; padding: 30px 20px; color: var(--text-gray); font-size: 0.8125rem;">
   © 2026 GigsFill. Built for the music community. · <a href="/app/legal.html" style="color: var(--text-gray); text-decoration: none; border-bottom: 1px solid rgba(148,163,184,0.3);">Terms &amp; Legal</a>
