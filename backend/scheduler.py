@@ -1824,7 +1824,24 @@ def run_scheduled_emails():
             except Exception as e:
                 logger.warning(f"[SCHED] availability_reminder tz load failed: {e}")
                 return
-            if local.weekday() != 0 or local.hour != 10:
+            # Monday 10:00 Pacific is when this is meant to go, but the job
+            # only runs when a scheduler tick lands inside the window — and
+            # ticks are hourly, so exactly ONE tick per week fell inside
+            # `hour == 10`. Miss it (a restart, or an exception in an earlier
+            # job in the same run) and the whole week was skipped with nothing
+            # logged anywhere. (2026-10-05)
+            #
+            # Widened to any tick from 10:00 onward, Monday through Wednesday.
+            # Repeats are impossible regardless: members_needing_reminder
+            # excludes anyone whose last_sent_at is within MIN_GAP_DAYS (7),
+            # so the first tick that gets through sends, and every later tick
+            # that week finds nobody due.
+            #
+            # Tue/Wed are the catch-up tail for a Monday lost entirely, and it
+            # stops there on purpose — a weekly nudge arriving on Friday is
+            # not the weekly nudge. 10:00 applies to those days too, so a
+            # catch-up never lands at 1am.
+            if local.hour < 10 or local.weekday() > 2:
                 return
             from backend.services.availability_reminder import send_availability_reminders
             send_availability_reminders(cursor, smtp_config)

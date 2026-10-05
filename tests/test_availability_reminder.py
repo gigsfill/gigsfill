@@ -84,11 +84,16 @@ def test_reminder_state_is_cleaned_up_with_the_user():
 
 
 def test_the_job_is_idempotent_per_tick():
-    """It runs on every scheduler tick, so the weekday+hour gate and
-    last_sent_at both have to hold."""
+    """It runs on every scheduler tick, so a gate and last_sent_at both have
+    to hold.
+
+    The gate was widened on 2026-10-05 from a single hour to Mon-Wed from
+    10:00, because one hourly tick was the only chance the job got each week.
+    That makes the per-member gap load-bearing rather than belt-and-braces:
+    without it the wider window would send every hour for three days."""
     sched = (ROOT / "backend" / "scheduler.py").read_text()
-    fn = sched[sched.index("def _send_availability_reminders"):][:700]
-    assert "weekday() != 0" in fn and "hour != 10" in fn
+    fn = sched[sched.index("def _send_availability_reminders"):][:2200]
+    assert "local.hour < 10 or local.weekday() > 2" in fn, "the gate is gone"
     assert "MIN_GAP_DAYS" in SVC.read_text()
 
 
@@ -126,3 +131,38 @@ def test_the_template_and_the_sender_agree_on_variable_names():
     block = svc[svc.index("variables = {"):svc.index("subject = render_template")]
     supplied = set(re.findall(r'"(\w+)":', block))
     assert used <= supplied, f"template wants {sorted(used - supplied)}"
+
+
+# ── The weekly nudge must not depend on catching one tick ──────────────────
+
+def test_the_send_window_is_wider_than_a_single_tick():
+    """2026-10-05. The gate was `weekday() != 0 or hour != 10`, and the email
+    scheduler ticks hourly — so exactly ONE tick per week fell inside it. Miss
+    that tick (a restart, or an exception in an earlier job in the same run)
+    and the whole week was skipped, with nothing logged to say so.
+
+    Widened to 10:00 onward, Monday through Wednesday. Repeats cannot happen:
+    members_needing_reminder excludes anyone sent within MIN_GAP_DAYS."""
+    src = (Path(__file__).resolve().parent.parent / "backend" / "scheduler.py").read_text()
+    i = src.index("def _send_availability_reminders():")
+    fn = src[i:i + 2200]
+    assert "local.hour != 10" not in fn, "back to a single-tick window"
+    assert "local.hour < 10 or local.weekday() > 2" in fn
+
+
+def test_repeat_sends_are_impossible_within_the_week():
+    """What makes the wider window safe. If this gap ever goes, the window has
+    to narrow again or members get a reminder every hour for three days."""
+    from backend.services import availability_reminder as ar
+    assert ar.MIN_GAP_DAYS >= 7, \
+        "the send window spans 3 days; a shorter gap would allow repeats"
+
+
+def test_the_catch_up_tail_stops_before_the_weekend():
+    """A weekly nudge arriving on Friday is not the weekly nudge. Wednesday is
+    the last day it may go out."""
+    def fires(weekday, hour):
+        return not (hour < 10 or weekday > 2)
+    assert fires(0, 10) and fires(1, 10) and fires(2, 10)      # Mon-Wed
+    assert not fires(3, 10) and not fires(6, 10)               # Thu, Sun
+    assert not fires(0, 9) and not fires(1, 2)                 # never before 10

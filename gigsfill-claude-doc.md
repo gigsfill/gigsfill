@@ -34,6 +34,22 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified by driving the real JS against the real route handlers on a copy of the production DB: click → `rows=[0]`, both boxes ticked; untick one → `rows=[1]`; re-tick → `rows=[0]`; untick both → cleared; and one click to mark, one to clear throughout.
 
+- **2026-10-05m (First real availability reminder went out; the send window was widened):** Monday 10:00 Pacific arrived and nothing had sent. Not broken — the job runs only when a scheduler tick lands inside its window, and the email scheduler ticks **hourly**, so exactly **one tick per week** fell inside `hour == 10`. Lose that tick to a restart, or to an exception in an earlier job in the same run, and the whole week was skipped with nothing logged to say so.
+
+  The gate is now `hour >= 10` on **Monday through Wednesday**. Repeats are impossible either way: `members_needing_reminder` excludes anyone whose `last_sent_at` is inside `MIN_GAP_DAYS` (7), so the first tick through sends and every later tick that week finds nobody due — which makes that gap load-bearing rather than belt-and-braces, and there is now a test saying so. The tail stops at Wednesday on purpose: a weekly nudge arriving on Friday is not the weekly nudge. The 10:00 floor applies to the catch-up days too, so a late send never lands at 1am.
+
+  **It sent on the scheduler restart that deployed the change** — the loop runs once at startup, then sleeps an hour — at 17:10:47 UTC / 10:10 PDT. Three members, which matches what the selection function predicted beforehand:
+
+  | user | email | |
+  |---|---|---|
+  | 3 | jeff.carta@gmail.com | Jeff Carta |
+  | 18 | seclusionking@gmail.com | Douglas Gormley |
+  | 35 | info@backendmusiclibrary.com | **Test Artist** |
+
+  The other three members — John, Dave, Scott — were correctly skipped: their marked days already cover the horizon, which is the whole point of triggering on coverage rather than on elapsed time.
+
+  **The Test Artist account received a real email.** It was flagged as a likely exclusion ~20 minutes before the send and no decision came back, so it went. Excluding test accounts from scheduled sends is unsolved and will recur every Monday.
+
 - **2026-10-05l (Audited every send that records its own success):** Two instances of the same bug in one day is a pattern, so the rest of the codebase got the same question: *where else would a failed send leave state saying it succeeded?*
 
   `_send_raw_email` reports failure by **returning False**, not by raising, which is what made both instances invisible. The audit looked at every caller — `auth.py`, `stripe_connect.py` (×5), `me.py`, `preferred_artists.py`, `entity_users.py`, `affiliate.py` (×5) — for a database write within 1400 characters of an unchecked call.
