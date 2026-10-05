@@ -554,11 +554,40 @@ async def resend_recommend_email(request: Request, email_id: int, user=Depends(g
             }
             subject = es.render_template(template["subject"], variables)
             body    = es.render_template(template["body"], variables)
-            es._send_raw_email(to_email=recipient_email, subject=subject, html_body=body)
+            # Same trap as the initial send: the bool return is the only sign
+            # of an SMTP failure, and discarding it meant a resend that never
+            # left counted against the 3-resend cap and refreshed `sent_at`,
+            # so the row read as freshly sent. (2026-10-05)
+            sent_ok = bool(es._send_raw_email(
+                to_email=recipient_email, subject=subject, html_body=body))
+            send_error = getattr(es, "last_error", None)
+            hard_bounce = bool(getattr(es, "last_error_permanent", False))
         else:
             raise Exception("recommend_gigsfill template not found")
     except Exception as e:
         raise HTTPException(500, f"Email send failed: {e}")
+
+    if not sent_ok:
+        # A refusal is worth keeping on the row; a bad moment is not, and must
+        # not spend one of the three resends this recipient is allowed.
+        if hard_bounce:
+            db.execute(text("""
+                UPDATE affiliate_recommend_emails
+                SET bounce_reason = :reason, bounced_at = CURRENT_TIMESTAMP
+                WHERE id = :id
+            """), {"id": email_id, "reason": f"SMTP refused: {send_error}"})
+            db.commit()
+            logger.warning(f"Recommend resend bounce for {recipient_email}: {send_error}")
+            return JSONResponse(
+                {"ok": False, "bounced": True,
+                 "message": "That address was refused by the receiving mail server. "
+                            "It is listed as Bounced."}, status_code=502)
+        logger.error(f"Recommend resend NOT sent to {recipient_email}; counters untouched")
+        return JSONResponse(
+            {"ok": False, "send_failed": True,
+             "message": "The invitation could not be resent just now. Nothing was "
+                        "changed, so your remaining resends are intact."},
+            status_code=502)
 
     # Update resend tracking
     db.execute(text("""
