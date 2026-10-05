@@ -34,6 +34,14 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified by driving the real JS against the real route handlers on a copy of the production DB: click → `rows=[0]`, both boxes ticked; untick one → `rows=[1]`; re-tick → `rows=[0]`; untick both → cleared; and one click to mark, one to clear throughout.
 
+- **2026-10-05g (The Search Artists page is gone):** Asked while tightening it: why does this exist? It did not survive the question, and the work done on it that day went with it.
+
+  There were **three** surfaces for two jobs. The calendar's Search Artists panel filters artists and offers Approve Preferred / Ban / Remove Ban. The Artists tab (`my-artists.js`) offers Approve / Deny / Revoke / Ban / Remove Ban / Rate. `artist-discovery.html` sat between them and duplicated both — which is why tightening it kept turning up the same faults the rest of the day had: a second filter UI, a second vocabulary for one status ("They Requested"), and a "Review" button that existed only because the real action lived on another screen.
+
+  Deleted: `app/artist-discovery.html`, `app/static/js/artist.discovery.js`, and the dropdown entry. Finding an artist happens on the calendar, where a venue already is when a date needs filling; managing a relationship happens on the Artists tab. Removing it also retires the dead-end navigation problem, by retiring the page that was stranded.
+
+  **One real difference was lost, and it is worth knowing.** The page's Invite as Preferred opened a modal with an optional note and called `POST /api/venues/{id}/artists/{aid}/make-preferred`, which emails the artist and waits for them to accept. The calendar's Approve Preferred calls `POST /api/venues/{id}/preferred-artists/{aid}/approve`, which makes them preferred outright. Those are different flows, not the same one twice — if a venue should be able to *ask* rather than *assign*, that modal needs lifting onto the calendar panel. The endpoint is untouched and still live.
+
 - **2026-10-05f (Search Artists page: same panel as the calendar, and a way out):** `artist-discovery.html` had its own search UI — a name box, a city box and a state dropdown, each `min-width:200px` in a flex row, above chips. The venue calendar's Search Artists panel is richer and far denser, and a venue should learn one filter UI rather than two.
 
   **The calendar's panel is now literally the markup on this page**, lifted from `venue-create-gigs.html`: artist name, city, mile radius, artist-type pills, and the Lineup and Styles rows that appear only when Live Band is picked. Both pages read `/api/artists/search`, which returns `lat`/`lon` — that is what lets the mile radius work here without another request. Two deliberate differences: no collapse toggle, because here the search *is* the page, and results render into this page's own list.

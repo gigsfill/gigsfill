@@ -145,15 +145,12 @@ async function initUserDropdown() {
       ? '<a href="#" onclick="openInviteArtistsModal(event)">Invite Artists</a>\n'
       : '';
 
-    // 2026-09-29: venue-side counterpart to the artist's "Find Venues"
-    // page. Discovery used to run one way only — artists could browse
-    // venues and ask for preferred status, venues had no browse surface
-    // at all. Gated the same way as Invite Artists: venue users, and not
-    // while they're on an artist page. Deep-links the first venue; a
-    // multi-venue user can switch from inside the page.
-    const findArtistsLink = (userVenues.length > 0 && !isArtistPage && userVenues[0] && userVenues[0].id)
-      ? `<a href="/app/artist-discovery.html?venue_id=${encodeURIComponent(userVenues[0].id)}">Search Artists</a>\n`
-      : '';
+    // 2026-10-05: the Search Artists page is gone. It was a third place to
+    // do a job the venue calendar already does — the same filter panel, the
+    // same badges, and actions that overlapped both that panel and the
+    // Artists tab. Finding an artist happens on the calendar, where the
+    // venue already is when a date needs filling; managing an existing
+    // relationship happens on the Artists tab.
 
     // Create dropdown HTML
     const dropdown = document.createElement('div');
@@ -169,7 +166,7 @@ async function initUserDropdown() {
         <a href="#" onclick="openHelpModal(event)">Help</a>
         <a href="#" onclick="openFeedbackModal(event)">Feedback</a>
         <a href="#" onclick="openRecommendModal(event)">Recommend GigsFill</a>
-        ${inviteLink}${findArtistsLink}        <div class="divider"></div>
+        ${inviteLink}        <div class="divider"></div>
         <a href="#" onclick="userDropdownSignOut(event)">Sign Out</a>
       </div>
     `;
