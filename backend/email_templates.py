@@ -2252,13 +2252,13 @@ TEMPLATES = {
      background-image, still gets a dark band with legible white type
      rather than white-on-white. -->
 <td style="background-color: #0f172a; background-image: linear-gradient(135deg, #7c3aed 0%, #06b6d4 100%); padding: 26px 40px;">
-<h1 style="margin: 0; font-size: 23px; line-height: 1.3; font-weight: 700; color: #ffffff;">Let the bands you already trust fill your calendar</h1>
+<h1 style="margin: 0; font-size: 23px; line-height: 1.3; font-weight: 700; color: #ffffff;">Let the bands you already trust fill your calendar automatically</h1>
 </td>
 </tr>
 <tr>
 <td style="padding: 32px 40px;">
 <p style="margin: 0 0 18px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi{{recipient_greeting}} &mdash; <strong>{{user_name}}</strong> thought GigsFill would be useful to you.</p>
-<p style="margin: 0 0 22px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">GigsFill is a booking platform for venues that host live music. Post your gigs, invite the artists you already use, and let them book when they are available.</p>
+<p style="margin: 0 0 22px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">GigsFill is a booking platform for venues that host live music, DJs, trivia nights, comedians, or other entertainment. Post your gigs, invite the artists you already use, and let them book when they are available.</p>
 {{personal_note}}
 <p style="margin: 0 0 12px 0; font-size: 13px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #065f46;">How it works for you</p>
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin: 0 0 24px 0;">
