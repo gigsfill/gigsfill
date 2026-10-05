@@ -34,6 +34,18 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified by driving the real JS against the real route handlers on a copy of the production DB: click → `rows=[0]`, both boxes ticked; untick one → `rows=[1]`; re-tick → `rows=[0]`; untick both → cleared; and one click to mark, one to clear throughout.
 
+- **2026-10-05e (HTML stopped being cached for a day):** nginx served `/app/` with `Cache-Control: public, max-age=86400` for **everything**, HTML included. A `?v=` cache-buster on a script only takes effect once the browser re-reads the HTML that names it, so after a deploy a page could stay stale for 24 hours. Several "it's still broken" reports today traced to exactly that, including one where the band availability page and the member profile page were running code an hour apart.
+
+  A `map $uri $gf_cache_control` sends `.html` to `no-cache` and leaves everything else on the day-long cache; `location = /` is set outright because `$uri` is `/` there and would otherwise take the asset default. Verified after reload: HTML and `/` return `no-cache`, JS/CSS/images still return `max-age=86400`, CSP and the other security headers are untouched, and a request carrying `If-None-Match` gets a **304 with 0 bytes** — the cost is a round trip, not a re-download.
+
+  **Two things found while doing it, and worth knowing.**
+
+  `/etc/nginx/sites-enabled/gigsfill` is a **regular file, not a symlink** to `sites-available`. The two had drifted badly: the `sites-available` copy predates the CSP block, the security headers and the whole rate-limiting section. The first edit went into that stale copy and changed nothing. They are identical again now, but **`sites-enabled/gigsfill` is the live one** — edit that.
+
+  `/etc/nginx/sites-enabled/gigsfill.bak.pre-ratelimit` has been sitting in the **enabled** directory since July, and nginx parses it — that is the source of the "conflicting server name" warnings on every `nginx -t`. Its server blocks lose to the real file so it does nothing today, but if the main file is ever renamed or removed, production silently falls back to a July config with **no rate limiting and no CSP**. Left in place, since removing it was outside what was asked.
+
+  Live config backed up to `/root/nginx-backups/` first.
+
 - **2026-10-05d (The sender's note: quoted at the end, and prefilled again):** Two changes to how a sender's own words reach the recipient.
 
   **Neither modal ever let a sender edit the body** — both only take a note — and that stays. The labels now say so: "Add a personal note", with a line beneath explaining that the rest is written for them and the note appears quoted with their name under it.
