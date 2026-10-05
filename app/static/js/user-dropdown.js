@@ -455,7 +455,8 @@ function injectGlobalModals() {
           <label for="recEmail">Their Email</label>
           <input type="email" id="recEmail" placeholder="friend@email.com">
           
-          <label for="recMessage">Personal Message <span style="font-weight:400;text-transform:none;color:#6b7280;">(optional)</span></label>
+          <label for="recMessage">Add a personal note <span style="font-weight:400;text-transform:none;color:#6b7280;">(optional)</span></label>
+          <div style="color:#6b7280;font-size:0.74rem;margin:-4px 0 6px;line-height:1.45;">The rest of the email is written for you. This appears near the end, quoted, with your name under it.</div>
           <textarea id="recMessage" rows="3" placeholder="A line in your own words — how you know them, why you think it fits their room." maxlength="1000"></textarea>
           
           <div class="gf-modal-actions">
@@ -492,8 +493,9 @@ function injectGlobalModals() {
           <textarea id="invEmails" rows="4" placeholder="Enter email addresses separated by commas, spaces, or one per line&#10;&#10;artist1@email.com, artist2@email.com&#10;artist3@email.com" style="font-size:0.85rem;"></textarea>
           <div style="color:#6b7280;font-size:0.75rem;margin-top:4px;" id="invEmailCount">0 emails entered</div>
 
-          <label for="invMessage" style="margin-top:12px;">Personal Message <span style="font-weight:400;text-transform:none;color:#6b7280;">(optional)</span></label>
-          <textarea id="invMessage" rows="3" placeholder="Enter a personal message to your artists here..." maxlength="1000" style="font-size:0.85rem;"></textarea>
+          <label for="invMessage" style="margin-top:12px;">Add a personal note to your artists <span style="font-weight:400;text-transform:none;color:#6b7280;">(optional)</span></label>
+          <div style="color:#6b7280;font-size:0.74rem;margin:-4px 0 6px;line-height:1.45;">The rest of the email is written for you. This appears near the end, quoted, with your name under it.</div>
+          <textarea id="invMessage" rows="3" placeholder="A line in your own words — why you moved your bookings here, what it means for them." maxlength="1000" style="font-size:0.85rem;"></textarea>
 
           <div class="gf-modal-actions">
             <button class="gf-btn gf-btn-ghost" onclick="closeInviteArtistsModal()">Cancel</button>

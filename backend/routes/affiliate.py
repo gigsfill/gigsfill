@@ -300,10 +300,18 @@ async def send_recommend_email(request: Request, user=Depends(get_current_user),
     safe_note      = _h(personal_note)
     safe_sender    = _h(sender_name)
     greeting  = f", {safe_recipient}" if safe_recipient else ""
+    # Rendered as a quote with the sender's name under it, and placed low in
+    # the email rather than high: coming after the case has been made, a line
+    # from someone the reader knows reads as a reference. Up top it was just
+    # another paragraph before the real content.
     note_html = (
-        f'<p style="margin:0 0 20px 0;font-size:15px;line-height:1.6;color:#4b5563;'
-        f'padding:16px;background:#f0fdf4;border-left:4px solid #10b981;'
-        f'border-radius:4px;">{safe_note}</p>'
+        f'<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" '
+        f'style="margin:0 0 24px 0;"><tr><td style="padding:16px 18px;background:#f0f9ff;'
+        f'border:1px solid #bae6fd;border-radius:8px;">'
+        f'<div style="font-size:14px;line-height:1.6;color:#374151;font-style:italic;">'
+        f'&ldquo;{safe_note}&rdquo;</div>'
+        f'<div style="margin-top:8px;font-size:13px;font-weight:600;color:#0369a1;">'
+        f'&mdash; {safe_sender}</div></td></tr></table>'
         if safe_note else ""
     )
 

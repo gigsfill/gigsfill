@@ -2267,7 +2267,6 @@ TEMPLATES = {
 <td class="gf-pad" style="padding: 32px 40px;">
 <p style="margin: 0 0 18px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi{{recipient_greeting}} &mdash; <strong>{{user_name}}</strong> thought GigsFill would be useful to you.</p>
 <p style="margin: 0 0 22px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">GigsFill is a booking platform for venues that host live music, DJs, trivia nights, comedians, or other entertainment. Post your gigs, invite the artists you already use, and let them book when they are available.</p>
-{{personal_note}}
 <p style="margin: 0 0 12px 0; font-size: 13px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #065f46;">How it works for you</p>
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin: 0 0 24px 0;">
 <tr><td style="padding: 0 0 12px 0;" valign="top">
@@ -2296,6 +2295,7 @@ TEMPLATES = {
 </td></tr>
 </table>
 <p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #4b5563;">And when any artist asks about playing, simply send them to your GigsFill page. They see your open dates, your room and what the gig pays, and can ask to join your list. You see their music, video and set list &mdash; and decide in your own time.</p>
+{{personal_note}}
 <div style="text-align: center; margin: 0 0 14px 0;">
 <a href="{{aff_url}}" style="display: inline-block; background: #06b6d4; color: #ffffff; padding: 14px 32px; text-decoration: none; border-radius: 6px; font-size: 15px; font-weight: 600;">Create a free venue account</a>
 </div>
