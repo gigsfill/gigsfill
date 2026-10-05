@@ -677,14 +677,14 @@ async function submitFeedback() {
 // about one thing the sender actually did, so it stays true if they keep it,
 // and the box can be cleared entirely, which drops the quote from the email.
 var RECOMMEND_DEFAULT_NOTE =
-  "We moved our bookings to GigsFill last month. It has made filling the " +
-  "calendar a lot less work, so I wanted you on it too.";
+  "We moved our bookings to GigsFill last month. It will make the entire " +
+  "booking process much easier for everyone involved.";
 
 // Aimed at the artists, not at another venue: what changes for them.
 var INVITE_DEFAULT_NOTE =
   "We have moved our bookings over to GigsFill. It will make it easier for " +
-  "you to see our open dates and grab the ones you want \u2014 and you will be " +
-  "paid right after you play.";
+  "you to see our open dates and grab the ones you want, streamlining the " +
+  "entire booking process.";
 
 function openRecommendModal(event) {
   if (event) event.preventDefault();
