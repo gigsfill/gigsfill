@@ -34,6 +34,16 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified by driving the real JS against the real route handlers on a copy of the production DB: click → `rows=[0]`, both boxes ticked; untick one → `rows=[1]`; re-tick → `rows=[0]`; untick both → cleared; and one click to mark, one to clear throughout.
 
+- **2026-10-05i (Recommendation tracking shows the click it was already recording):** Asked whether there is a page showing whether an invite was opened or converted. There is — **user profile → Affiliate → Sent Recommendations** — and it was throwing away a signal it already had.
+
+  `/api/affiliate/track/{code}` has set `clicked` and `clicked_at` on the row since the May audit, and `/api/affiliate/my-emails` returned both. But the status ladder never consulted them, so a recipient who read the email and followed the link was indistinguishable from one who ignored it — both read **Sent**. That is the difference between worth following up and not worth bothering.
+
+  `clicked` now sits in the ladder between sent and signed up, below the two signup states so a conversion still wins, and renders as **Opened link**. Verified against the rows already on record: one shows `converted` (signed up and attributed), the other moved from `Sent` to `clicked` on data recorded weeks ago.
+
+  Full ladder: **Sent → Opened link → Signed up → ✓ Converted**, plus **Claimed by other**.
+
+  **There is no open tracking and nothing here adds any.** Knowing an email was opened needs a tracking pixel, which is a decision about recipients rather than a feature; the link click is a stronger signal anyway and it is already free. The artist-invitation equivalent lives in the venue Email Center and tracks pending / signed up / declined / bounced.
+
 - **2026-10-05h (The last silent "make preferred" path is gone):** Asked where "Make Preferred Now" was used besides the calendar. The answer was **nowhere** — and it should not have been used there either.
 
   Three call sites looked alike and were not. The Artists tab and the Activity Centre call `/api/preferred-artists/{row_id}/approve`, which approves an artist's **own request** — the artist asked, the venue says yes. Only the calendar's Search Artists panel called `/api/venues/{vid}/preferred-artists/{aid}/approve`, which sets `status='approved'` outright and sends **nothing**.

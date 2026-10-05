@@ -391,6 +391,12 @@ def get_my_recommend_emails(user=Depends(get_current_user), db=Depends(get_db)):
 
     result = []
     for r in rows:
+        # Ladder, most-progressed first. `clicked` sits between sent and
+        # signed up: it was already recorded by the tracking redirect and
+        # returned in this payload, but no status ever used it, so a sender
+        # could not tell "ignored" from "read it and thought about it" —
+        # which is the difference between following up and not bothering.
+        # (2026-10-05)
         status = "sent"
         if r["prior_sender_count"] > 0:
             status = "claimed_by_other"
@@ -398,6 +404,8 @@ def get_my_recommend_emails(user=Depends(get_current_user), db=Depends(get_db)):
             status = "converted"
         elif r["signed_up_venue_id"]:
             status = "signed_up_no_link"
+        elif r["clicked"]:
+            status = "clicked"
         result.append({
             "id": r["id"],
             "recipient_email": r["recipient_email"],
