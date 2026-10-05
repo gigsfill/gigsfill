@@ -34,6 +34,23 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified by driving the real JS against the real route handlers on a copy of the production DB: click → `rows=[0]`, both boxes ticked; untick one → `rows=[1]`; re-tick → `rows=[0]`; untick both → cleared; and one click to mark, one to clear throughout.
 
+- **2026-10-05k (Recommendations track bounces now):** A dead venue address looked exactly like a live one that ignored the email. The artist-invitation table had tracked this since it was built (`bounce_reason`, `status='bounced'`); recommendations had nothing.
+
+  **`EmailService._send_raw_email` now says why it failed.** It sets `last_error` and `last_error_permanent` and still returns the same bool, so nothing that ignores them changes. The split is the one the artist-invite path already uses: `SMTPRecipientsRefused` / `SMTPDataError` / `SMTPSenderRefused` mean the **address** is wrong; anything else — timeout, auth, network — means the **moment** is wrong and is worth retrying.
+
+  Those two failures are now handled differently, which is the point:
+
+  | Failure | Row written | Sender sees |
+  |---|---|---|
+  | Transient | **none** | "could not be sent just now… you can try this address again" |
+  | Refused | one, with `bounce_reason` + `bounced_at` | "that address was refused… listed as **Bounced**" |
+
+  **A bounced row never claims the address.** The already-recommended check skips rows with a `bounce_reason`, so an undeliverable attempt cannot lock a venue away from another affiliate — it earned nothing and must not block anyone.
+
+  `bounced` sits at the top of the status ladder (nothing else can be true of an email that never arrived) and renders as a red **Bounced** badge whose tooltip carries the server's own refusal text. Schema mirrored in `models.py`, which was also missing `recipient_name`, `resend_count` and `last_resent_at` — `PRAGMA` and the ORM now agree exactly.
+
+  Verified by stubbing both failure kinds: transient left the table at 2 rows, a refusal wrote one and listed as `bounced` with the reason attached, the claim check ignored it, and the test row was removed afterwards.
+
 - **2026-10-05j (A recommendation that failed to send was recorded as sent):** Found while answering "what data do we actually collect about the emails I send", with a batch of venue invitations about to go out.
 
   `_send_raw_email` **returns False on failure rather than raising** — the same behaviour noted earlier the same day, when a send timed out and printed nothing. `send_recommend_email` discarded that return, so its `except` only ever caught template errors, and a send that genuinely failed fell straight through to the `INSERT`.

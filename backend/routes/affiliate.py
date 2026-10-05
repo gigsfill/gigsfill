@@ -274,6 +274,7 @@ async def send_recommend_email(request: Request, user=Depends(get_current_user),
     earlier = db.execute(text("""
         SELECT sender_user_id FROM affiliate_recommend_emails
         WHERE LOWER(recipient_email) = :email AND sender_user_id != :uid
+          AND bounce_reason IS NULL
         ORDER BY sent_at ASC LIMIT 1
     """), {"email": recipient_email, "uid": user.id}).first()
 
@@ -348,14 +349,37 @@ async def send_recommend_email(request: Request, user=Depends(get_current_user),
         # to the INSERT. (2026-10-05)
         sent_ok = bool(es._send_raw_email(
             to_email=recipient_email, subject=subject, html_body=body))
+        send_error = getattr(es, "last_error", None)
+        hard_bounce = bool(getattr(es, "last_error_permanent", False))
     except Exception as e:
         logger.error(f"Recommend email send failed: {e}")
-        sent_ok = False
+        sent_ok, send_error, hard_bounce = False, str(e)[:240], False
 
     # Nothing is recorded unless it went. Writing the row on a failed send
     # claimed the address permanently — the next person to recommend them is
     # refused as "already recommended", the sender sees "Sent", and no email
     # ever arrived. A batch would lose recipients one at a time, silently.
+    if not sent_ok and hard_bounce:
+        # The address was refused, so it is worth remembering: the sender
+        # should see that it is dead rather than assume it was ignored. The
+        # row is written with bounce_reason set, which keeps it out of the
+        # already-recommended check below — a bounce earns nothing and must
+        # not lock the address away from anyone else.
+        db.execute(text("""
+            INSERT INTO affiliate_recommend_emails
+                (sender_user_id, recipient_email, recipient_name, affiliate_code,
+                 bounce_reason, bounced_at)
+            VALUES (:uid, :email, :rname, :code, :reason, CURRENT_TIMESTAMP)
+        """), {"uid": user.id, "email": recipient_email, "rname": recipient_name or None,
+               "code": aff_code, "reason": f"SMTP refused: {send_error}"})
+        db.commit()
+        logger.warning(f"Recommend bounce for {recipient_email}: {send_error}")
+        return JSONResponse(
+            {"ok": False, "bounced": True,
+             "message": "That address was refused by the receiving mail server, so the "
+                        "invitation could not be delivered. It is listed as Bounced."},
+            status_code=502)
+
     if not sent_ok:
         logger.error(f"Recommend email NOT sent to {recipient_email}; no row written")
         return JSONResponse(
@@ -382,6 +406,7 @@ def get_my_recommend_emails(user=Depends(get_current_user), db=Depends(get_db)):
     rows = db.execute(text("""
         SELECT
             are.id, are.recipient_email, are.recipient_name, are.sent_at, are.clicked, are.clicked_at,
+            are.bounce_reason, are.bounced_at,
             -- Check if someone else sent a rec to this email BEFORE this send
             (SELECT COUNT(*) FROM affiliate_recommend_emails are2
              WHERE LOWER(are2.recipient_email) = LOWER(are.recipient_email)
@@ -416,7 +441,11 @@ def get_my_recommend_emails(user=Depends(get_current_user), db=Depends(get_db)):
         # which is the difference between following up and not bothering.
         # (2026-10-05)
         status = "sent"
-        if r["prior_sender_count"] > 0:
+        if r["bounce_reason"]:
+            # Top of the ladder: nothing else can be true of an email that was
+            # never delivered, and it is the one state the sender must act on.
+            status = "bounced"
+        elif r["prior_sender_count"] > 0:
             status = "claimed_by_other"
         elif r["signed_up_venue_id"] and r["referral_id"]:
             status = "converted"
@@ -433,6 +462,8 @@ def get_my_recommend_emails(user=Depends(get_current_user), db=Depends(get_db)):
             "sent_at": r["sent_at"],
             "clicked": bool(r["clicked"]),
             "clicked_at": r["clicked_at"],
+            "bounce_reason": r["bounce_reason"],
+            "bounced_at": r["bounced_at"],
             "status": status,
         })
     return result

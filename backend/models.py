@@ -818,6 +818,13 @@ class AffiliateRecommendEmail(Base):
     sent_at = Column(DateTime, default=datetime.utcnow)
     clicked = Column(Integer, default=0)
     clicked_at = Column(DateTime)
+    # Mirrored by hand from db.py, as the rest of this file is. recipient_name
+    # and the resend pair were already live in the schema and missing here.
+    recipient_name = Column(Text)
+    resend_count = Column(Integer, default=0)
+    last_resent_at = Column(DateTime)
+    bounce_reason = Column(Text)
+    bounced_at = Column(DateTime)
 
     sender = relationship("User")
 

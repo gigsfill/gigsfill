@@ -348,6 +348,7 @@ function _renderAffEmails() {
     converted:         '<span style="font-size:0.65rem;padding:2px 7px;border-radius:10px;background:rgba(16,185,129,0.15);color:#10b981;font-weight:700;">✓ Converted</span>',
     claimed_by_other:  '<span style="font-size:0.65rem;padding:2px 7px;border-radius:10px;background:rgba(245,158,11,0.12);color:#f59e0b;">Claimed by other</span>',
     signed_up_no_link: '<span style="font-size:0.65rem;padding:2px 7px;border-radius:10px;background:rgba(59,130,246,0.12);color:#60a5fa;">Signed up</span>',
+    bounced:           '<span style="font-size:0.65rem;padding:2px 7px;border-radius:10px;background:rgba(239,68,68,0.15);color:#f87171;font-weight:700;">Bounced</span>',
     clicked:           '<span style="font-size:0.65rem;padding:2px 7px;border-radius:10px;background:rgba(139,92,246,0.15);color:#a78bfa;">Opened link</span>',
     sent:              '<span style="font-size:0.65rem;padding:2px 7px;border-radius:10px;background:rgba(107,114,128,0.15);color:#9ca3af;">Sent</span>',
   }[s] || '');
@@ -440,7 +441,7 @@ function _renderAffEmails() {
           <td style="padding:6px 8px;text-align:left;color:var(--text-gray);font-size:0.72rem;white-space:nowrap;">
             ${new Date(e.sent_at).toLocaleDateString()}
           </td>
-          <td style="padding:6px 8px;text-align:left;">${badge(e.status)}</td>
+          <td style="padding:6px 8px;text-align:left;"${e.bounce_reason ? ` title="${esc(e.bounce_reason)}"` : ''}>${badge(e.status)}</td>
           <td style="padding:6px 8px;text-align:left;">
             <button onclick="window.resendAffRecommend(${e.id}, this)"
               style="padding:3px 10px;background:rgba(6,182,212,0.12);border:1px solid rgba(6,182,212,0.3);border-radius:4px;color:var(--cyan);font-size:0.68rem;cursor:pointer;white-space:nowrap;">

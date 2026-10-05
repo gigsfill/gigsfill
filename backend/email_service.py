@@ -638,10 +638,22 @@ class EmailService:
             pass                       # a send must not fail over the text part
         msg.attach(MIMEText(html_body, 'html'))
         
+        # Why the last send failed, for callers that need to tell a dead
+        # address from a bad moment. The bool return is unchanged, so nothing
+        # that ignores this is affected. (2026-10-05)
+        self.last_error = None
+        self.last_error_permanent = False
         try:
             _smtp_send(self.smtp_server, self.smtp_port, self.smtp_username, self.smtp_password, msg)
             logger.info(f"Raw email sent to {to_email}: {subject}")
             return True
         except Exception as e:
+            import smtplib as _smtp
+            # A refused recipient is the address being wrong; everything else
+            # — timeouts, auth, the network — is this moment being wrong, and
+            # is worth retrying. Same split the artist-invite path uses.
+            self.last_error_permanent = isinstance(
+                e, (_smtp.SMTPRecipientsRefused, _smtp.SMTPDataError, _smtp.SMTPSenderRefused))
+            self.last_error = str(e)[:240]
             logger.error(f"Raw email FAILED to {to_email}: {e}")
             return False

@@ -3182,6 +3182,12 @@ def setup_database():
         # so an affiliate can't spam the same person every 6 seconds.
         "resend_count INTEGER DEFAULT 0",
         "last_resent_at DATETIME",
+        # 2026-10-05: a refused recipient is recorded rather than discarded,
+        # so a dead address is distinguishable from one that simply ignored
+        # the email. A bounced row never claims the address — see the
+        # already-recommended check in routes/affiliate.py.
+        "bounce_reason TEXT",
+        "bounced_at DATETIME",
     ])
     _add_columns(c_aff, "entity_payment_settings", [
         "affiliate_stripe_connect_account_id TEXT",

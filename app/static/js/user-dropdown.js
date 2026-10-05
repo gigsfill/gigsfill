@@ -781,6 +781,14 @@ async function submitRecommendation() {
       }
     };
 
+    if (data && data.bounced) {
+      halted('Address refused',
+        'The receiving mail server refused that address, so the invitation could not be ' +
+        'delivered. It is listed as <strong>Bounced</strong> on your Affiliate tab, and the ' +
+        'address is not claimed \u2014 anyone can still recommend them at a working address.');
+      return;
+    }
+
     if (data && data.send_failed) {
       halted('Not sent',
         'The invitation could not be sent just now. <strong>Nothing was recorded</strong>, ' +
