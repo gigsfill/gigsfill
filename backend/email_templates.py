@@ -1165,14 +1165,13 @@ TEMPLATES = {
 <p style="margin: 0 0 20px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{member_name}} &mdash; {{horizon_sentence}}</p>
 <p style="margin: 0 0 20px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Your bandmates in <strong>{{band_names}}</strong> see these days on the band calendar, so marking them keeps everyone from booking a date you can&rsquo;t play.</p>
 {{marked_days_html}}
-<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 8px 0 20px 0;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 8px 0 28px 0;">
 <tbody>
 <tr>
 <td style="border-radius: 6px; background-color: #1d4ed8;"><a href="{{calendar_url}}" style="display: inline-block; padding: 12px 24px; font-size: 15px; font-weight: 600; color: #ffffff; text-decoration: none;">Update my availability</a></td>
 </tr>
 </tbody>
 </table>
-<p style="margin: 0 0 6px 0; font-size: 14px; line-height: 1.6; color: #4b5563;">Nothing to add &mdash; free for everything right now?</p>
 <p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6;"><a href="{{all_clear_url}}" style="color: #1d4ed8;">I&rsquo;m all clear &mdash; don&rsquo;t remind me for a month</a></p>
 <p style="margin: 0; font-size: 13px; line-height: 1.6; color: #9ca3af;">You&rsquo;re getting this because you play in a band on GigsFill. <a href="{{prefs_url}}" style="color: #9ca3af;">Email settings</a></p>
 </td>
