@@ -34,6 +34,16 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified by driving the real JS against the real route handlers on a copy of the production DB: click → `rows=[0]`, both boxes ticked; untick one → `rows=[1]`; re-tick → `rows=[0]`; untick both → cleared; and one click to mark, one to clear throughout.
 
+- **2026-10-05l (Audited every send that records its own success):** Two instances of the same bug in one day is a pattern, so the rest of the codebase got the same question: *where else would a failed send leave state saying it succeeded?*
+
+  `_send_raw_email` reports failure by **returning False**, not by raising, which is what made both instances invisible. The audit looked at every caller — `auth.py`, `stripe_connect.py` (×5), `me.py`, `preferred_artists.py`, `entity_users.py`, `affiliate.py` (×5) — for a database write within 1400 characters of an unchecked call.
+
+  **The result is clean: zero outside the two already fixed.** The detector was validated against the pre-fix file first, where it found exactly those two and nothing else, so the zero means "none left" rather than "detector broken".
+
+  The schedulers were audited separately, because there the stake is different: a row recording a send is what *suppresses the retry*, so writing it after a failure loses that notification permanently. Both the availability reminder (`if send_email(...): mark_sent(...)`) and the gig-confirmation reminder (`_sent_any` gating the `gig_email_log` insert) only record what actually went. Both initially showed as unguarded and were false positives — the guard was shaped differently from what the pattern expected, which is worth knowing before trusting a hit from this kind of sweep.
+
+  `tests/test_email_send_guards.py` pins all of it. One test sweeps every route module; one rebuilds the original bug in a temp file and asserts the detector still fires, so the sweep cannot quietly stop matching and pass forever; one pins both schedulers' success branches. Verified by planting a silent-recording route and watching the sweep fail by file and line, then restoring.
+
 - **2026-10-05k (Recommendations track bounces now):** A dead venue address looked exactly like a live one that ignored the email. The artist-invitation table had tracked this since it was built (`bounce_reason`, `status='bounced'`); recommendations had nothing.
 
   **`EmailService._send_raw_email` now says why it failed.** It sets `last_error` and `last_error_permanent` and still returns the same bool, so nothing that ignores them changes. The split is the one the artist-invite path already uses: `SMTPRecipientsRefused` / `SMTPDataError` / `SMTPSenderRefused` mean the **address** is wrong; anything else — timeout, auth, network — means the **moment** is wrong and is worth retrying.
