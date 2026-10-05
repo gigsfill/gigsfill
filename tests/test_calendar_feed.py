@@ -166,3 +166,77 @@ def test_a_token_for_another_artist_is_a_403(feed_db):
     with pytest.raises(HTTPException) as e:
         artist_ical(71, token=token, user=None, db=feed_db)
     assert _status(e) == 403
+
+
+# ------------------------------------------------------- public artist feed
+# The one invariant that matters: this feed is handed to fans, and the
+# private feed puts pay and door-split terms in the DESCRIPTION line.
+
+from backend.routes.gigs import artist_ical_public
+
+
+# The route is wrapped by slowapi's rate limiter, which wants a real Request.
+# Unwrapping tests the handler itself; the limit is configuration, not logic.
+_public_feed = artist_ical_public.__wrapped__
+
+
+@pytest.fixture
+def public_feed_db(feed_db):
+    # conftest's venues table is narrower than production's, and it has no
+    # artist_external_gigs at all. Add exactly what the public feed reads.
+    for col in ("address_line_1 VARCHAR", "city VARCHAR", "state VARCHAR",
+                "postal_code VARCHAR", "deleted_at TIMESTAMP"):
+        try:
+            feed_db.execute(text(f"ALTER TABLE venues ADD COLUMN {col}"))
+        except Exception:
+            feed_db.rollback()   # already present in this schema
+    feed_db.execute(text("""
+        CREATE TABLE IF NOT EXISTS artist_external_gigs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            artist_id INTEGER, venue_name VARCHAR, venue_address VARCHAR,
+            venue_city VARCHAR, venue_state VARCHAR,
+            date VARCHAR, start_time VARCHAR, end_time VARCHAR
+        )"""))
+    feed_db.execute(text(
+        "UPDATE venues SET address_line_1 = '9 Stage Rd', city = 'Nashville', "
+        "state = 'TN', postal_code = '37201' WHERE id = 80"))
+    feed_db.execute(text("""
+        INSERT INTO artist_external_gigs
+            (id, artist_id, venue_name, venue_address, venue_city, venue_state,
+             date, start_time, end_time)
+        VALUES (5, 70, 'The Deck', '101 Pier Ave', 'Hermosa Beach', 'CA',
+                date('now', '+9 days'), '20:00', '22:00')"""))
+    feed_db.execute(text("""
+        INSERT INTO gigs (id, venue_id, artist_id, date, start_time, end_time,
+                          status, pay, notes)
+        VALUES (900, 80, 70, date('now', '+7 days'), '19:00', '21:00',
+                'booked', 450, 'Load in via alley door, ask for Dave 555-1234')
+    """))
+    feed_db.commit()
+    return feed_db
+
+
+def test_the_public_feed_never_carries_pay_or_notes(public_feed_db):
+    res = _public_feed(70, request=None, db=public_feed_db)
+    body = res.body.decode()
+    assert "BEGIN:VEVENT" in body, "no events rendered; test would pass vacuously"
+    assert "450" not in body, "pay leaked into the public feed"
+    for word in ("Pay:", "door", "guarantee", "Load in", "555-1234", "Notes:"):
+        assert word.lower() not in body.lower(), f"{word!r} leaked into the public feed"
+
+
+def test_the_public_feed_still_carries_what_fans_need(public_feed_db):
+    body = _public_feed(70, request=None, db=public_feed_db).body.decode()
+    assert "Test Venue" in body        # venue name
+    assert "DTSTART" in body           # date + time
+    assert "9 Stage Rd" in body        # venue address, not just the city
+    # Self-reported dates are on the public profile, so they are in the feed
+    # the profile offers -- otherwise the two disagree.
+    assert "The Deck" in body
+    assert "101 Pier Ave" in body
+
+
+def test_a_missing_artist_is_404_not_an_empty_calendar(public_feed_db):
+    with pytest.raises(HTTPException) as e:
+        _public_feed(4242, request=None, db=public_feed_db)
+    assert e.value.status_code == 404

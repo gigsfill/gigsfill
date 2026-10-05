@@ -66,13 +66,26 @@
           'font-weight:700;padding:9px 14px;border-radius:7px;cursor:pointer;' +
           'background:#7c3aed;border:1px solid #7c3aed;color:#fff;">Copy</button>' +
       "</div>" +
-      '<div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:18px;">' +
-        '<a href="https://calendar.google.com/calendar/r?cid=' +
-          encodeURIComponent(data.url) + '" target="_blank" rel="noopener noreferrer" ' +
-          'style="font-size:0.78rem;color:#38bdf8;">Add to Google Calendar</a>' +
+      // Google's ?cid= shortcut is only dependable for calendars Google
+      // itself hosts; pointed at an arbitrary .ics it tends to answer with a
+      // flat "check URL". The reliable path is their add-by-URL settings
+      // page with the link pasted in, so the button copies first and then
+      // opens exactly that page. webcal:// is genuine one-click on Apple and
+      // Outlook, which do register the scheme.
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px;">' +
+        '<button id="gfCalSubGoogle" type="button" style="font-size:0.78rem;' +
+          'font-weight:600;padding:8px 12px;border-radius:7px;cursor:pointer;' +
+          'background:rgba(56,189,248,0.1);border:1px solid rgba(56,189,248,0.35);' +
+          'color:#38bdf8;">Copy &amp; open Google Calendar</button>' +
         '<a href="' + esc(data.webcal) + '" ' +
-          'style="font-size:0.78rem;color:#38bdf8;">Add to Apple / Outlook</a>' +
+          'style="font-size:0.78rem;font-weight:600;padding:8px 12px;border-radius:7px;' +
+          'background:rgba(56,189,248,0.1);border:1px solid rgba(56,189,248,0.35);' +
+          'color:#38bdf8;text-decoration:none;">Add to Apple / Outlook</a>' +
       "</div>" +
+      '<p style="margin:0 0 16px;font-size:0.72rem;color:#94a3b8;line-height:1.5;">' +
+        "In Google Calendar, paste it into <em>Other calendars → From URL</em>. " +
+        "It can take Google a few hours to show the first events." +
+      "</p>" +
       '<p style="margin:0 0 10px;font-size:0.75rem;color:#94a3b8;line-height:1.55;">' +
         "<strong style=\"color:#cbd5e1;\">Keep this link private.</strong> " +
         "Anyone who has it can see your schedule and pay, without logging in." +
@@ -94,6 +107,14 @@
       this.textContent = "Copied";
       var btn = this;
       setTimeout(function () { btn.textContent = "Copy"; }, 1600);
+    });
+
+    var g = el("gfCalSubGoogle");
+    if (g) g.addEventListener("click", async function () {
+      var input = el("gfCalSubUrl");
+      try { await navigator.clipboard.writeText(input.value); } catch (_) { input.select(); }
+      window.open("https://calendar.google.com/calendar/u/0/r/settings/addbyurl",
+                  "_blank", "noopener");
     });
 
     el("gfCalSubReset").addEventListener("click", async function () {

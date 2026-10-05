@@ -8604,12 +8604,30 @@ def _build_ical(events: list[dict], calendar_name: str) -> str:
 # ---------------------------------------------------------------------------
 # Subscribable calendar feeds
 # ---------------------------------------------------------------------------
-def _feed_payload(request, kind, entity_id, rev):
-    """The same link in the three forms people need to use it."""
+def _feed_payload(request, kind, entity_id, rev, db=None):
+    """The same link in the three forms people need to use it.
+
+    The host comes from the `site_url` platform setting, the way every other
+    absolute link in the app is built (see email_service). `request.base_url`
+    is derived from proxy headers, so a misconfigured deploy would hand out a
+    127.0.0.1 URL that the user's calendar app silently cannot reach -- and
+    the only symptom would be a vague "check URL" from Google.
+    """
     from backend.services import calendar_feed
     token = calendar_feed.make_token(kind, entity_id, rev)
     path = f"/api/{'artists' if kind == 'artist' else 'venues'}/{entity_id}/calendar.ics?token={token}"
-    base = str(request.base_url).rstrip("/")
+    base = ""
+    if db is not None:
+        try:
+            row = db.execute(text(
+                "SELECT setting_value FROM platform_settings WHERE setting_key='site_url'"
+            )).scalar()
+            if row:
+                base = str(row).rstrip("/")
+        except Exception:
+            base = ""
+    if not base:
+        base = str(request.base_url).rstrip("/")
     url = base + path
     return {
         "url": url,
@@ -8630,7 +8648,7 @@ def artist_calendar_feed(artist_id: int, request: Request,
     rev = calendar_feed.current_rev(db, "artist", artist_id)
     if rev is None:
         raise HTTPException(404, "Artist not found")
-    return _feed_payload(request, "artist", artist_id, rev)
+    return _feed_payload(request, "artist", artist_id, rev, db)
 
 
 @router.post("/api/artists/{artist_id}/calendar-feed/reset")
@@ -8645,7 +8663,7 @@ def artist_calendar_feed_reset(artist_id: int, request: Request,
         "WHERE id = :id"), {"id": artist_id})
     db.commit()
     return _feed_payload(request, "artist", artist_id,
-                         calendar_feed.current_rev(db, "artist", artist_id))
+                         calendar_feed.current_rev(db, "artist", artist_id), db)
 
 
 @router.get("/api/venues/{venue_id}/calendar-feed")
@@ -8657,7 +8675,7 @@ def venue_calendar_feed(venue_id: int, request: Request,
     rev = calendar_feed.current_rev(db, "venue", venue_id)
     if rev is None:
         raise HTTPException(404, "Venue not found")
-    return _feed_payload(request, "venue", venue_id, rev)
+    return _feed_payload(request, "venue", venue_id, rev, db)
 
 
 @router.post("/api/venues/{venue_id}/calendar-feed/reset")
@@ -8671,7 +8689,111 @@ def venue_calendar_feed_reset(venue_id: int, request: Request,
         "WHERE id = :id"), {"id": venue_id})
     db.commit()
     return _feed_payload(request, "venue", venue_id,
-                         calendar_feed.current_rev(db, "venue", venue_id))
+                         calendar_feed.current_rev(db, "venue", venue_id), db)
+
+
+@router.get("/api/artists/{artist_id}/calendar/public.ics")
+@limiter.limit("30/minute")
+def artist_ical_public(artist_id: int, request: Request, db=Depends(get_db)):
+    """The artist's public date list, as a subscribable calendar.
+
+    No token. Everything in here is already on their public profile — the
+    same bookings, the same venue and address the day view shows — so a
+    credential would protect nothing while stopping fans subscribing, which
+    is the entire point.
+
+    What it must NOT carry is anything the public profile withholds:
+    **no pay** (the private feed puts pay and door-split terms in the
+    description) and no gig notes, which carry load-in and contact details.
+    The SELECT therefore lists public columns explicitly rather than
+    reusing the private query -- a `SELECT *` here would leak money the
+    first time someone added a column.
+    """
+    artist = db.execute(
+        text("SELECT name FROM artists WHERE id = :aid AND deleted_at IS NULL"),
+        {"aid": artist_id}
+    ).mappings().first()
+    if not artist:
+        raise HTTPException(404, "Artist not found")
+    artist_name = artist["name"] or "Artist"
+
+    _BOOKED = ('booked', 'pending_contract', 'awaiting_venue_contract',
+               'pending_venue_approval')
+    rows = db.execute(
+        text("""
+            SELECT DISTINCT
+                g.id, g.date, g.start_time, g.end_time, g.title,
+                v.venue_name, v.address_line_1, v.city, v.state, v.postal_code
+            FROM gigs g
+            JOIN venues v ON v.id = g.venue_id
+            LEFT JOIN gig_slots gs ON gs.gig_id = g.id AND gs.artist_id = :aid
+            WHERE (
+                (g.artist_id = :aid AND g.status IN :booked)
+                OR (gs.artist_id = :aid AND gs.status IN :booked)
+            )
+              AND v.deleted_at IS NULL
+              AND g.date >= date('now', '-1 day')
+            ORDER BY g.date ASC
+        """).bindparams(bindparam("booked", expanding=True)),
+        {"aid": artist_id, "booked": list(_BOOKED)}
+    ).mappings().all()
+
+    events = []
+    for r in rows:
+        events.append({
+            "id": r["id"],
+            "uid": _make_uid(r["id"], f"-pub-{artist_id}"),
+            "date": r["date"],
+            "start_time": r["start_time"],
+            "end_time": r["end_time"],
+            "summary": r["venue_name"] or r["title"] or "Gig",
+            "location": ", ".join(filter(None, [
+                r["address_line_1"], r["city"], r["state"], r["postal_code"]
+            ])),
+            "description": f"{artist_name} at {r['venue_name']}" if r["venue_name"] else artist_name,
+        })
+
+    # Dates the artist entered themselves. They show on the public profile
+    # exactly like GigsFill bookings (Changelog 2026-10-05e), so a feed that
+    # left them out would disagree with the page it is offered from.
+    ext = db.execute(
+        text("""
+            SELECT id, venue_name, venue_address, venue_city, venue_state,
+                   date, start_time, end_time
+            FROM artist_external_gigs
+            WHERE artist_id = :aid AND date >= date('now', '-1 day')
+            ORDER BY date ASC
+        """),
+        {"aid": artist_id}
+    ).mappings().all()
+    for r in ext:
+        events.append({
+            "id": r["id"],
+            # Namespaced so a self-reported row can never collide with a gig
+            # id and silently replace it in someone's calendar.
+            "uid": f"extgig-{r['id']}-pub-{artist_id}@gigsfill.com",
+            "date": r["date"],
+            "start_time": r["start_time"],
+            "end_time": r["end_time"],
+            "summary": r["venue_name"] or "Gig",
+            "location": ", ".join(filter(None, [
+                r["venue_address"], r["venue_city"], r["venue_state"]
+            ])),
+            "description": f"{artist_name} at {r['venue_name']}" if r["venue_name"] else artist_name,
+        })
+
+    events.sort(key=lambda e: (str(e["date"]), str(e["start_time"] or "")))
+    ics = _build_ical(events, f"{artist_name} – Live Dates")
+    return _Response(
+        content=ics,
+        media_type="text/calendar; charset=utf-8",
+        headers={
+            "Content-Disposition": 'inline; filename="gigsfill-dates.ics"',
+            # Fans' calendar apps poll this; an hour is plenty fresh for a
+            # date list and keeps a popular artist from hammering the DB.
+            "Cache-Control": "public, max-age=3600",
+        },
+    )
 
 
 @router.get("/api/artists/{artist_id}/calendar.ics")

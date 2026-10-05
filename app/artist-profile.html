@@ -783,6 +783,11 @@ try {
     <div class="v2-cal-grid" id="v2CalGrid"></div>
     <div class="v2-cal-legend">
       <span><span class="v2-cal-key"></span>Dates the artist is playing</span>
+      <!-- 2026-10-05: public feed. Everything in it is already on this page,
+           so it needs no token — the point is that a fan can follow the band
+           without checking back. It carries no pay; see artist_ical_public. -->
+      <a id="v2CalSubscribe" href="#" style="margin-left:auto;color:var(--cyan);
+         text-decoration:none;font-weight:600;">&#128197; Subscribe to Calendar Feed</a>
     </div>
   </div>
   <!-- Day detail replaces the grid in place. Stacking a second modal on
@@ -891,7 +896,7 @@ try {
 <script src="/app/static/js/public-gigs-list-modal.js?v=12"></script>
 <script src="/app/static/js/artist-reviews.js?v=2"></script>
 <script src="/app/static/js/artist-venues-played.js?v=3"></script>
-<script src="/app/static/js/artist-profile-v2.js?v=43"></script>
+<script src="/app/static/js/artist-profile-v2.js?v=44"></script>
 <script src="/app/static/js/gf-analytics.js?v=1"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/gf-logo-link.js?v=1"></script>

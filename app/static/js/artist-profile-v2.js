@@ -499,6 +499,40 @@
     return icon + (t || who || "Booked");
   }
 
+  // The public feed needs no credential -- it carries exactly what this page
+  // already shows, minus pay. So the "subscribe" affordance is just the URL,
+  // offered the two ways calendars actually take one.
+  function wireCalendarSubscribe() {
+    var a = $("v2CalSubscribe");
+    if (!a || a._wired) return;
+    a._wired = true;
+    var url = location.origin + "/api/artists/" + artistId + "/calendar/public.ics";
+    a.addEventListener("click", function (e) {
+      e.preventDefault();
+      var webcal = url.replace(/^https?:/, "webcal:");
+      // Apple and Outlook register webcal://, so that is genuinely one click.
+      // Google does not, and its ?cid= shortcut answers "check URL" for
+      // arbitrary .ics feeds, so Google users get the link to paste.
+      if (window.confirm(
+            "Subscribe to " + (window.__v2ArtistName || "this artist") + "'s dates?\n\n" +
+            "OK — open in Apple Calendar or Outlook.\n" +
+            "Cancel — copy the link for Google Calendar " +
+            "(paste into Other calendars \u2192 From URL).")) {
+        window.location.href = webcal;
+      } else {
+        try {
+          navigator.clipboard.writeText(url);
+          a.textContent = "\u2713 Link copied";
+          setTimeout(function () {
+            a.innerHTML = "\uD83D\uDCC5 Subscribe to Calendar Feed";
+          }, 2200);
+        } catch (_) {
+          window.prompt("Copy this calendar link:", url);
+        }
+      }
+    });
+  }
+
   function renderCal() {
     var y = calCursor.getFullYear(), m = calCursor.getMonth();
     $("v2CalMonth").textContent = CAL_MONTHS[m] + " " + y;
@@ -552,6 +586,7 @@
       html += '<div class="v2-cal-cell other"><div class="v2-cal-num">' + k + "</div></div>";
     }
     $("v2CalGrid").innerHTML = html;
+    wireCalendarSubscribe();
   }
 
 
