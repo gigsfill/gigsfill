@@ -2280,7 +2280,7 @@ TEMPLATES = {
 </td></tr>
 <tr><td style="padding: 0 0 12px 0;" valign="top">
 <div style="font-weight:600;color:#111827;font-size:14px;">3. You set the rules</div>
-<div style="font-size:14px;color:#4b5563;line-height:1.55;">Set the pay, and set how many days must pass before the same act plays again &mdash; so one band can&rsquo;t take every Friday. Anyone outside your roster still needs your approval to become a preferred artist.</div>
+<div style="font-size:14px;color:#4b5563;line-height:1.55;">Set the pay, and set how many days must pass before the same act plays again &mdash; so one act can&rsquo;t take every Friday. Anyone outside your roster still needs your approval to become a preferred artist.</div>
 </td></tr>
 <tr><td style="padding: 0 0 12px 0;" valign="top">
 <div style="font-weight:600;color:#111827;font-size:14px;">4. Answer the questions once</div>
@@ -2295,7 +2295,7 @@ TEMPLATES = {
 <div style="font-size:14px;color:#4b5563;line-height:1.55;">Both sides sign online, so every booking has the same terms in writing. Nothing to print, nothing to find later. Paper contracts are also available.</div>
 </td></tr>
 </table>
-<p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #4b5563;">And when a band you don&rsquo;t know asks about playing, send them your GigsFill page instead of writing a reply. They see your open dates, your room and what the night pays, and can ask to join your list. You see their music, video and set list &mdash; and decide in your own time.</p>
+<p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #4b5563;">And when an artist you don&rsquo;t know asks about playing, send them to your GigsFill page instead of writing a reply. They see your open dates, your room and what the night pays, and can ask to join your list. You see their music, video and set list &mdash; and decide in your own time.</p>
 <div style="text-align: center; margin: 0 0 14px 0;">
 <a href="{{aff_url}}" style="display: inline-block; background: #06b6d4; color: #ffffff; padding: 14px 32px; text-decoration: none; border-radius: 6px; font-size: 15px; font-weight: 600;">Create a free venue account</a>
 </div>
