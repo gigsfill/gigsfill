@@ -371,6 +371,19 @@ def get_band_calendar(artist_id: int, start: str = None, end: str = None,
     }
 
 
+def _reject_past(day_iso: str):
+    """A day that has gone cannot be marked or cleared.
+
+    The grid stopped offering past days on 2026-10-05, but the endpoints are
+    the actual rule: nothing reads a past row — every query filters
+    `>= today` — so writing one is work that disappears, and clearing one
+    changes nothing. Keeping the check here means the UI is a convenience
+    rather than the enforcement.
+    """
+    if _parse_date(day_iso) < date.today():
+        raise HTTPException(400, "That day has already passed.")
+
+
 def _toggle_day(db, user_id: int, artist_id: int, day: str, mark_scope=None):
     """Toggle a day, acting on whatever is actually making it unavailable.
 
@@ -392,6 +405,7 @@ def _toggle_day(db, user_id: int, artist_id: int, day: str, mark_scope=None):
     so a band row beside it says nothing and only creates a second thing to
     clear.
     """
+    _reject_past(day)
     d = _parse_date(day).isoformat()
 
     def _row(scope):
@@ -634,6 +648,87 @@ def availability_all_clear(token: str = "", db=Depends(get_db)):
 </div></body></html>""")
 
 
+# How far a "repeat weekly" reaches. The calendar itself runs 13 months, and
+# the weekly reminder already nudges a member when their marked days stop
+# covering the horizon — so there is no need for a job that extends recurring
+# rules forward. The rows run out, the reminder notices, the member repeats
+# again. (2026-10-05)
+REPEAT_MONTHS = 12
+
+
+@router.post("/api/me/days-off/repeat")
+def repeat_day_weekly(payload: dict, user=Depends(get_current_user), db=Depends(get_db)):
+    """Mark or clear every same-weekday date from `day` for the next year.
+
+    Stored as ordinary `member_days_off` rows rather than a recurrence rule.
+    A rule would have to be unioned into every read — the band calendar, the
+    booking warning, the digest, the reminder horizon — and each of those is a
+    place to forget it. Rows are understood by all of them already, and
+    un-repeating is a delete rather than a special case.
+
+    `action` is "mark" or "clear". Scope follows the day it was launched from:
+    a day marked for every band repeats for every band, a day narrowed to two
+    bands repeats for those two. A day with nothing on it repeats as "every
+    band", the same default a fresh click uses.
+    """
+    day = (payload or {}).get("day")
+    action = (payload or {}).get("action") or "mark"
+    if not day:
+        raise HTTPException(400, "day required")
+    if action not in ("mark", "clear"):
+        raise HTTPException(400, "action must be mark or clear")
+
+    _reject_past(day)
+    start = _parse_date(day)
+    # Same weekday, weekly, to a year out. Counted in weeks rather than by
+    # walking every date so a DST change cannot shift the weekday.
+    weeks = int(REPEAT_MONTHS * 4.345)
+    dates = [(start + timedelta(weeks=w)).isoformat() for w in range(weeks + 1)]
+
+    if action == "clear":
+        # Every scope, like clearing a single day — a repeat the member is
+        # undoing should leave nothing behind on any band.
+        for d in dates:
+            db.execute(text("""
+                DELETE FROM member_days_off
+                WHERE user_id = :u AND date(day) = date(:d)
+            """), {"u": user.id, "d": d})
+        db.commit()
+        return {"ok": True, "action": "clear", "days": len(dates),
+                "weekday": start.strftime("%A")}
+
+    # Which scope to copy: whatever the launching day already carries.
+    rows = db.execute(text("""
+        SELECT artist_id FROM member_days_off
+        WHERE user_id = :u AND date(day) = date(:d)
+    """), {"u": user.id, "d": start.isoformat()}).fetchall()
+    scopes = [r[0] for r in rows] or [0]
+    if 0 in scopes:
+        scopes = [0]
+
+    for d in dates:
+        if 0 in scopes:
+            # Holds the invariant the toggle keeps: a day is held by either
+            # one global row or some band rows, never both.
+            db.execute(text("""
+                DELETE FROM member_days_off
+                WHERE user_id = :u AND date(day) = date(:d)
+            """), {"u": user.id, "d": d})
+        for sc in scopes:
+            db.execute(text("""
+                INSERT OR IGNORE INTO member_days_off (user_id, artist_id, day)
+                VALUES (:u, :a, :d)
+            """), {"u": user.id, "a": sc, "d": d})
+
+    db.execute(text("""
+        INSERT INTO availability_reminders (user_id, send_count) VALUES (:u, 0)
+        ON CONFLICT(user_id) DO UPDATE SET send_count = 0
+    """), {"u": user.id})
+    db.commit()
+    return {"ok": True, "action": "mark", "days": len(dates),
+            "weekday": start.strftime("%A")}
+
+
 @router.post("/api/me/days-off/scope")
 def set_day_scope(payload: dict, user=Depends(get_current_user), db=Depends(get_db)):
     """Choose which bands a day off applies to.
@@ -654,6 +749,7 @@ def set_day_scope(payload: dict, user=Depends(get_current_user), db=Depends(get_
     day = (payload or {}).get("day")
     if not day:
         raise HTTPException(400, "day required")
+    _reject_past(day)
     d = _parse_date(day).isoformat()
     bands = (payload or {}).get("bands")
 

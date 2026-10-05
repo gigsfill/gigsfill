@@ -34,6 +34,20 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified by driving the real JS against the real route handlers on a copy of the production DB: click → `rows=[0]`, both boxes ticked; untick one → `rows=[1]`; re-tick → `rows=[0]`; untick both → cleared; and one click to mark, one to clear throughout.
 
+- **2026-10-05o (Recurring availability, and past days are read-only):** Two changes to the availability calendars, both landing on **both** pages because the day panel is one shared renderer.
+
+  **"Every Monday" repeats.** The panel gained one row — *Every Monday · Mark all · Clear all* — reaching 12 months out.
+
+  **Stored as rows, not as a rule.** A recurrence rule would have to be unioned into every read: the band calendar, the member's own calendar, `_other_band_commitments`, the booking warning, the digest, the reminder horizon. Each of those is a place to forget it. Expanding to ordinary `member_days_off` rows means everything that already understands a marked day understands a repeat, and un-repeating is a delete rather than a special case. The rows run out after a year, the weekly reminder notices the horizon is short, and the member repeats again — so no job is needed to roll recurrences forward.
+
+  **Two buttons, not a checkbox.** The grid only ever holds a month or two, so the page genuinely cannot tell whether a weekday is marked a year out. A checkbox would have to guess, and guessing wrong is worse than a button that says what it does.
+
+  Scope follows the day it was launched from: a day marked for every band repeats for every band, a day narrowed to two bands repeats for those two, and a day with nothing on it repeats as "every band" — the same default a fresh click uses. The global-row-or-band-rows invariant is held throughout.
+
+  **Past days are no longer markable.** They were, and nothing ever read them: every availability query filters `>= today`, so the click wrote a row no bandmate, booking warning or email would ever see. The grid now refuses the click with "That day has passed" while still opening the panel — a past night's line-up is worth reading — and `_reject_past` guards `_toggle_day`, the repeat endpoint and `set_day_scope`, so the UI is a convenience rather than the enforcement. Today is still markable: the boundary is "has passed", not "is not in the future".
+
+  Verified by driving both calendars against the real routes on a copy of the database: the repeat control appears on each, Mark all takes 16 rows to 68, Clear all removes all 53 including the source day, and a past cell leaves the count untouched.
+
 - **2026-10-05n (Reminder copy: the greeting and the dates):** Two fixes on the first real send.
 
   **The greeting no longer falls back to an email address.** `name` is `COALESCE(full name, email)`, which is right everywhere it is used as an identifier and wrong in a greeting — "Hi jeff.carta@gmail.com" is worse than no name. A separate `first_name` is selected, falling back to "there". *(The "Hi &mdash;" seen in a preview earlier was an artifact of that preview substituting the wrong variable, not a template fault — the real sends read "Hi Jeff Carta".)*

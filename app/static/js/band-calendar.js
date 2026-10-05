@@ -99,6 +99,17 @@
       ".gfbc-subnote { margin:-4px 0 8px; font-size:0.74rem; color:var(--text-gray);",
       "  text-align:center; }",
       ".gfbc-subnote b { color:var(--text); }",
+      /* The repeat row sits under the band choice and is quieter than it:
+         marking one day is the common act, repeating it is the occasional
+         one, and the buttons reach a year of the calendar at a time. */
+      ".gfbc-repeat { display:flex; align-items:center; gap:8px; flex-wrap:wrap;",
+      "  margin-top:10px; padding-top:9px;",
+      "  border-top:1px solid rgba(148,163,184,0.16); }",
+      ".gfbc-repeat-lbl { font-size:0.74rem; color:var(--text-gray); }",
+      ".gfbc-rep { background:rgba(255,255,255,0.05); border:1px solid var(--border);",
+      "  color:var(--text-gray); border-radius:11px; padding:2px 10px;",
+      "  font-size:0.72rem; cursor:pointer; }",
+      ".gfbc-rep:hover { border-color:var(--cyan); color:var(--cyan); }",
       ".gfbc-scope-band { margin-top:8px; padding-top:8px;",
       "  border-top:1px solid rgba(148,163,184,0.16); }",
       ".gfbc-dow { display:grid; grid-template-columns:repeat(7,1fr); gap:4px; margin-bottom:4px; }",
@@ -124,7 +135,8 @@
       "@media (prefers-reduced-motion: reduce) { .gfbc-cell.gfbc-pressing { transform:none; } }",
       ".gfbc-cell[disabled] { cursor:default; opacity:0.35; }",
       ".gfbc-cell.gfbc-pad { visibility:hidden; }",
-      ".gfbc-cell.gfbc-past { opacity:0.4; }",
+      ".gfbc-cell.gfbc-past { opacity:0.4; cursor:default; }",
+      ".gfbc-cell.gfbc-past:hover { border-color:var(--border); background:rgba(255,255,255,0.02); }",
       ".gfbc-num { font-size:0.74rem; color:var(--text-gray); font-variant-numeric:tabular-nums; line-height:1; }",
       ".gfbc-cell.gfbc-today-cell .gfbc-num { color:var(--cyan); font-weight:800; }",
       /* Your own day reads as a filled state, not a dot among others: it is the
@@ -436,6 +448,17 @@
         // arrives (the finger lifts off the grid, or the page scrolls away),
         // a sticky flag would silently eat the next genuine tap.
         if (Date.now() - (self._lpAt || 0) < 700) return;
+        // A past day cannot be marked: saying you were unavailable last
+        // Tuesday changes nothing for anyone, and a click that silently
+        // wrote a row nobody would ever read was the previous behaviour.
+        // Still selectable, so the panel can be read for a night that has
+        // already happened. (2026-10-05)
+        if (c.dataset.day < iso(new Date())) {
+          self.selected = c.dataset.day;
+          self.showDetail(c.dataset.day);
+          self.status("That day has passed.", "err");
+          return;
+        }
         self.onDay(c.dataset.day);
       });
       c.addEventListener("mouseenter", function () { self.peek(c.dataset.day); });
@@ -584,24 +607,48 @@
   // "All bands" radio was tried and was a dead end: with it selected the
   // per-band boxes were disabled, and a lone radio cannot be unticked, so
   // there was no way to narrow the day.
-  Cal.prototype.scopeBlock = function (bands, isAll, pickedIds, headClass) {
+  // "Every Monday" for a day already marked. Two explicit actions rather than
+  // a checkbox whose state has to be inferred: the grid only ever holds a
+  // month or two, so the page cannot actually tell whether a weekday is
+  // marked a year out, and a checkbox that guesses wrong is worse than a
+  // button that says what it does. (2026-10-05)
+  Cal.prototype.repeatBlock = function (day) {
+    var d = new Date(day + "T12:00:00");
+    var wd = ["Sunday", "Monday", "Tuesday", "Wednesday",
+              "Thursday", "Friday", "Saturday"][d.getDay()];
+    return '<div class="gfbc-repeat">' +
+      '<span class="gfbc-repeat-lbl">Every ' + esc(wd) + '</span>' +
+      '<button type="button" class="gfbc-rep" data-rep="mark" data-day="' + day +
+        '" title="Mark every ' + esc(wd) + ' for the next year">Mark all</button>' +
+      '<button type="button" class="gfbc-rep" data-rep="clear" data-day="' + day +
+        '" title="Clear every ' + esc(wd) + ' for the next year">Clear all</button>' +
+      "</div>";
+  };
+
+  Cal.prototype.scopeBlock = function (bands, isAll, pickedIds, headClass, day) {
     var head = '<div class="gfbc-unavail' + (headClass ? " " + headClass : "") +
                '">Can&rsquo;t play &mdash; which bands?</div>';
+    // The repeat control lives here so both calendars get it from one place,
+    // the same way the band checkboxes do.
+    // Nothing in this block can act on a day that has gone.
+    var past = day && day < iso(new Date());
+    var rep = (day && !past) ? this.repeatBlock(day) : "";
     if (!bands || bands.length < 2) {
       return head + '<div class="gfbc-free" style="color:var(--text-gray)">' +
-             "Applies to every band you play in.</div>";
+             "Applies to every band you play in.</div>" + rep;
     }
     return head +
       '<div class="gfbc-scope">' +
         bands.map(function (b) {
           return '<label><input type="checkbox" class="gfbc-band" value="' + b.id + '"' +
                  ((isAll || (pickedIds && pickedIds[Number(b.id)])) ? " checked" : "") +
+                 (past ? " disabled" : "") +
                  "> " + esc(b.name) + "</label>";
         }).join("") +
       "</div>" +
       '<p style="margin:8px 0 0;color:var(--text-gray);font-size:0.74rem;">' +
         "All ticked means every band. Untick them all to clear the day." +
-      "</p>";
+      "</p>" + rep;
   };
 
   Cal.prototype.showDetail = function (day) {
@@ -634,7 +681,7 @@
         var isAll = off.some(function (x) { return x.scope === "all"; });
         var picked = {};
         off.forEach(function (x) { if (x.artist_id) picked[Number(x.artist_id)] = true; });
-        who = this.scopeBlock(bands, isAll, picked) + gigLine;
+        who = this.scopeBlock(bands, isAll, picked, null, day) + gigLine;
       }
     } else {
       // Identical to the member profile panel, by instruction: the two screens
@@ -670,7 +717,7 @@
         } else if (!isAll) {
           pickedIds[Number(self3.data.artistId)] = true;
         }
-        who = this.scopeBlock(myBands, isAll, pickedIds);
+        who = this.scopeBlock(myBands, isAll, pickedIds, null, day);
       }
     }
 
@@ -683,7 +730,32 @@
     // One handler for both calendars: the band panel and the profile panel
     // render the same `.gfbc-band` checkboxes and post to the same endpoint,
     // so the two screens cannot disagree about what a scope is.
-    box.querySelectorAll(".gfbc-band").forEach(function (el) {
+    // One handler for both calendars, like the scope checkboxes above it.
+  box.querySelectorAll(".gfbc-rep").forEach(function (el) {
+    el.addEventListener("click", async function () {
+      var action = el.dataset.rep, d = el.dataset.day;
+      self2.status("Saving\u2026");
+      try {
+        var r = await fetch("/api/me/days-off/repeat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ day: d, action: action })
+        });
+        if (!r.ok) { self2.status("Could not save that.", "err"); return; }
+        var j = await r.json();
+        self2.status(
+          (action === "mark" ? "Marked every " : "Cleared every ") + j.weekday, "ok");
+        self2.selected = d;
+        self2._loadedKey = "";        // the whole grid changed, not one cell
+        await self2.load();
+      } catch (e) {
+        self2.status("Could not save that.", "err");
+      }
+    });
+  });
+
+  box.querySelectorAll(".gfbc-band").forEach(function (el) {
       el.addEventListener("change", function () {
         var picks = Array.prototype.slice
           .call(box.querySelectorAll(".gfbc-band:checked"))

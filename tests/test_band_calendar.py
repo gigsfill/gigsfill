@@ -561,8 +561,15 @@ def test_the_scope_control_cannot_trap_the_user():
     # Bounded by the renderer itself, not a character window — the markup moved
     # into a shared function and a fixed window silently stopped covering it.
     blk = js[js.index("Cal.prototype.scopeBlock ="):js.index("Cal.prototype.showDetail =")]
-    assert "disabled" not in blk
     assert 'type="radio"' not in blk
+    # `disabled` is allowed for exactly one reason: a day that has already
+    # passed cannot be marked at all, so there is nothing to trap the user
+    # into. It must not come back as a mode within an editable day, which is
+    # what the radio did — selecting it disabled the boxes and left no way to
+    # narrow the day.
+    for m in re.finditer(r"disabled", blk):
+        ctx = blk[max(0, m.start() - 120):m.start() + 40]
+        assert "past" in ctx, f"scope boxes disabled for something other than a past day: {ctx[-90:]}"
 
 
 def test_every_band_ticked_is_stored_as_all_bands():
@@ -1027,3 +1034,55 @@ def test_the_badge_and_the_squares_are_not_in_the_same_row():
     assert 'class="gfbc-marks"' in js
     band = js[js.index('if (this.o.mode === "band") {'):js.index("} else {")]
     assert "marks =" in band and "dots = gigTag(" in band
+
+
+# ── Past days ──────────────────────────────────────────────────────────────
+
+def test_a_past_day_cannot_be_marked(db):
+    """Reported 2026-10-05: the grid let you mark days that had already gone.
+    Nothing reads them — every availability query filters `>= today` — so the
+    click wrote a row that would never be seen by a bandmate, a booking
+    warning or an email."""
+    from backend.routes.availability import _toggle_day, repeat_day_weekly, set_day_scope
+    from fastapi import HTTPException
+    import datetime
+
+    f = _toggle_fixture(db)
+    yesterday = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
+
+    for call, what in (
+        (lambda: _toggle_day(db, f["user"], f["band_a"], yesterday, mark_scope=0), "toggle"),
+        (lambda: repeat_day_weekly({"day": yesterday, "action": "mark"},
+                                   user=type("U", (), {"id": f["user"]})(), db=db), "repeat"),
+        (lambda: set_day_scope({"day": yesterday, "bands": "all"},
+                               user=type("U", (), {"id": f["user"]})(), db=db), "scope"),
+    ):
+        try:
+            call()
+            raise AssertionError(f"{what} accepted a past day")
+        except HTTPException as e:
+            assert e.status_code == 400
+
+    assert _rows(db, f["user"], yesterday) == [], "a past day was written anyway"
+
+
+def test_today_is_still_markable(db):
+    """The boundary is "has passed", not "is not in the future" — someone
+    marking themselves out this morning for tonight is the normal case."""
+    from backend.routes.availability import _toggle_day
+    import datetime
+    f = _toggle_fixture(db)
+    today = datetime.date.today().isoformat()
+    assert _toggle_day(db, f["user"], f["band_a"], today, mark_scope=0) is True
+    assert _rows(db, f["user"], today) == [0]
+
+
+def test_the_grid_refuses_a_past_cell_before_asking_the_server():
+    """The endpoint is the rule, but a click that silently did nothing would
+    read as the calendar being broken."""
+    js = JS.read_text()
+    blk = js[js.index("if (Date.now() - (self._lpAt || 0) < 700) return;"):][:700]
+    assert "< iso(new Date())" in blk
+    assert "That day has passed." in blk
+    # Still selectable — a past night's line-up is worth reading.
+    assert "showDetail" in blk
