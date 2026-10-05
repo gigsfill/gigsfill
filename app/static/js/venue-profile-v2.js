@@ -153,11 +153,27 @@
     if (pics[0]) $("v2Logo").src = pics[0].file_path;
     else $("v2Logo").style.display = "none";
 
-    var where = [v.city, v.state].filter(Boolean).join(", ");
-    var bits = [];
-    if (where) bits.push(esc(where));
-    if (v.venue_size) bits.push("Capacity " + esc(v.venue_size));
-    $("v2Sub").innerHTML = bits.join('<span class="dot">•</span>');
+    // 2026-10-05: the hero carries the full street address, not just city and
+    // state. An artist deciding whether to take a gig wants to know where
+    // they are actually driving, and this is the first line they read.
+    // Capacity came out of here at the same time -- it is a detail for the
+    // facts list, not an identifier for the top of the page.
+    // Venues that never entered a street still get city/state rather than a
+    // blank line.
+    var cityState = [v.city, v.state].filter(Boolean).join(", ");
+    var street = [v.address_line_1, v.address_line_2].filter(Boolean).join(", ");
+    var where = [street, cityState].filter(Boolean).join(", ");
+    if (where && v.postal_code) where += " " + v.postal_code;
+    // Tappable through to maps. The universal Google Maps URL opens the app
+    // on a phone when it is installed and the web map otherwise, which is
+    // what someone works out how to get there on. Searching the formatted
+    // address rather than lat/lng keeps it right for a venue whose pin has
+    // not been geocoded.
+    $("v2Sub").innerHTML = where
+      ? '<a class="v2-sub-link" href="https://www.google.com/maps/search/?api=1&query=' +
+        encodeURIComponent(where) + '" target="_blank" rel="noopener noreferrer">' +
+        esc(where) + "</a>"
+      : "";
 
     var chips = "";
     // 2026-10-05: the "★ PRO Certified" chip is gone. It was the loudest
@@ -173,10 +189,15 @@
     var rating = Number(v.avg_rating || 0), count = Number(v.review_count || 0);
     if (rating > 0 && count > 0) {
       var full = Math.round(rating);
-      cta += '<span class="v2-rating"><span class="v2-stars">' +
+      // The stars are the most-clicked-looking thing in the hero, so make
+      // them actually go somewhere: the Reviews section further down, the
+      // same target as the nav link. It only renders when there are reviews,
+      // and the rating only shows when count > 0, so the anchor is never dead.
+      cta += '<a class="v2-rating v2-rating-link" href="#sec-reviews" ' +
+             'title="Read the reviews"><span class="v2-stars">' +
              "★".repeat(full) + "☆".repeat(Math.max(0, 5 - full)) +
              "</span><strong>" + rating.toFixed(1) + "</strong>" +
-             '<span style="color:var(--v2-dim);">(' + count + ")</span></span>";
+             '<span style="color:var(--v2-dim);">(' + count + ")</span></a>";
     }
     $("v2Cta").innerHTML = cta;
   }

@@ -239,6 +239,18 @@ try {
 
   .v2-rating { display: inline-flex; align-items: center; gap: 7px; font-size: 0.9rem; }
   .v2-stars { color: #fbbf24; letter-spacing: 1px; }
+  /* 2026-10-05: the rating jumps to the Reviews section and the address
+     opens maps. Both keep the colour they had -- underlining only on hover
+     so the hero does not turn into a wall of blue -- but they take a real
+     focus ring, because they are now the two things in the hero a keyboard
+     user can reach. */
+  .v2-rating-link { text-decoration: none; color: inherit; border-radius: 4px; }
+  .v2-rating-link:hover strong { text-decoration: underline; }
+  .v2-sub-link { color: inherit; text-decoration: none; border-radius: 4px; }
+  .v2-sub-link:hover { text-decoration: underline; color: #fff; }
+  .v2-rating-link:focus-visible, .v2-sub-link:focus-visible {
+    outline: 2px solid var(--cyan); outline-offset: 3px;
+  }
 
   /* ── section nav ────────────────────────────────────────────────────
      Replaces the tab bar. Anchors scroll rather than hide, so nothing is
@@ -865,7 +877,7 @@ try {
      renderVenueReviews; one module serves both profile types. -->
 <script src="/app/static/js/artist-reviews.js?v=2"></script>
 <script src="/app/static/js/public-gigs-list-modal.js?v=12"></script>
-<script src="/app/static/js/venue-profile-v2.js?v=22"></script>
+<script src="/app/static/js/venue-profile-v2.js?v=24"></script>
 <script src="/app/static/js/gf-analytics.js?v=1"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/gf-logo-link.js?v=1"></script>
