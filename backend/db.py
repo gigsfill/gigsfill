@@ -551,13 +551,6 @@ def setup_database():
     # a provider changing its link format.
     "venmo_handle TEXT",
     "paypal_handle TEXT",
-    # 2026-10-05: optionally an artist uploads the QR image Venmo/PayPal
-    # generated for them, instead of letting us draw one from the handle.
-    # When set, this wins over the generated code -- their own image may
-    # carry branding or a preset amount we can't reproduce. Clearing it
-    # falls back to the generated QR, so the two are never both shown.
-    "venmo_qr_path TEXT",
-    "paypal_qr_path TEXT",
     # Defaults ON: an artist who bothers to enter a Venmo handle wants fans
     # to be able to use it, so making them tick a second box to publish it
     # just loses tips. Still a real toggle -- someone saving a handle only

@@ -85,9 +85,6 @@ class Artist(Base):
     # they appear on the public profile.
     venmo_handle = Column(Text)
     paypal_handle = Column(Text)
-    # Uploaded QR images; when present they win over the generated code.
-    venmo_qr_path = Column(Text)
-    paypal_qr_path = Column(Text)
     tips_public = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 

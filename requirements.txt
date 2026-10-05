@@ -22,5 +22,3 @@ alembic>=1.13.0        # DB migrations (future use)
 Pillow>=10.0.0         # Image resize on upload (flyer/media)
 sentry-sdk>=2.0.0      # Error tracking (gated on SENTRY_DSN env var; no-op when unset)
 segno>=1.6.0          # Pure-python QR for artist tip jars (no C deps)
-pyzbar>=0.1.9          # OPTIONAL: reads an uploaded tip QR to auto-fill the
-                       # handle. Needs libzbar0. Absent = uploads still work.

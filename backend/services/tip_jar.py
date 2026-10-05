@@ -102,38 +102,6 @@ def tip_url(provider, handle):
     return spec["template"].format(handle=handle)
 
 
-def read_uploaded_qr(path):
-    """Best-effort: read an uploaded QR image back to (provider, handle).
-
-    Used to auto-fill the username when an artist uploads the code Venmo or
-    PayPal generated for them, and to catch a PayPal code dropped in the
-    Venmo row. Strictly an assist — decoding needs the zbar shared library,
-    which not every deploy target has, so a missing decoder, an unreadable
-    image, or a link shape we don't recognise all return None and the upload
-    is accepted anyway. Never let this block an artist from uploading.
-    """
-    try:
-        from PIL import Image
-        from pyzbar import pyzbar
-    except Exception:
-        return None
-    try:
-        results = pyzbar.decode(Image.open(path))
-    except Exception:
-        return None
-    for result in results:
-        try:
-            payload = result.data.decode("utf-8", "replace")
-        except Exception:
-            continue
-        for provider, spec in PROVIDERS.items():
-            for pattern in spec["url_patterns"]:
-                m = re.match(pattern, payload, re.IGNORECASE)
-                if m and re.match(spec["charset"], m.group(1)):
-                    return provider, m.group(1)
-    return None
-
-
 def qr_svg(url):
     """Vector QR for a payment link.
 

@@ -219,11 +219,24 @@
       padding: 6px 0;
       border-radius: 4px;
     }
-    /* 2026-10-05: tip rows carry a 4th column for the QR upload control, so
-       "enter a username" and "or upload the code your app made" sit side by
-       side rather than reading as two separate features. */
-    .tip-row { grid-template-columns: 22px 100px 1fr auto; }
-    .tip-upload { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+    .tip-row { grid-template-columns: 22px 100px 1fr; }
+    /* The @ is chrome, not content: it sits inside the field's border so the
+       pair reads as one control, but outside the input so it is never part of
+       the value the artist edits or has to type. */
+    .tip-field {
+      display: flex; align-items: center;
+      background: rgba(255,255,255,0.02);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding-left: 12px;
+    }
+    .tip-field:focus-within { border-color: var(--purple); }
+    .tip-at { color: var(--text-gray); font-size: 0.95rem; user-select: none; }
+    .tip-field input {
+      border: none; background: transparent; padding-left: 2px;
+      border-radius: 0;
+    }
+    .tip-field input:focus { outline: none; border: none; box-shadow: none; }
     /* Matches the dark checkbox used across the site (modals-legacy.css).
        The tick is grid-centred rather than absolutely offset -- a rotated L
        has its visual centre off its box centre, and hand-tuned top/left
@@ -246,28 +259,6 @@
       transform: rotate(45deg);
     }
     input.tip-check:focus-visible { outline: none; box-shadow: 0 0 0 2px rgba(37,99,235,0.4); }
-    .tip-upload-btn, .tip-remove-btn {
-      background: rgba(255,255,255,0.05);
-      border: 1px solid rgba(255,255,255,0.14);
-      color: var(--text-gray);
-      font-size: 0.74rem;
-      font-weight: 600;
-      padding: 7px 11px;
-      border-radius: 6px;
-      cursor: pointer;
-      transition: background 0.15s, color 0.15s, border-color 0.15s;
-    }
-    .tip-upload-btn:hover, .tip-remove-btn:hover {
-      background: rgba(255,255,255,0.1); color: var(--text); border-color: rgba(255,255,255,0.3);
-    }
-    .tip-upload-btn[disabled] { opacity: 0.5; cursor: default; }
-    .tip-remove-btn:hover { color: #fca5a5; border-color: rgba(248,113,113,0.5); }
-    @media (max-width: 720px) {
-      /* The 4th column has nowhere to go at this width; let it wrap under
-         the input rather than squeezing the username field to nothing. */
-      .tip-row { grid-template-columns: 22px 100px 1fr; }
-      .tip-upload { grid-column: 3; justify-content: flex-start; }
-    }
     .social-row .drag-handle:hover { background: rgba(255,255,255,0.06); color: var(--text); }
     .social-row .drag-handle:active { cursor: grabbing; }
     .social-row.dragging { opacity: 0.4; background: rgba(124,107,255,0.08); }
@@ -662,7 +653,7 @@
   <script src="/app/static/js/gf-modals.js?v=10"></script>
   <script src="/app/static/js/time-format.js"></script>
   <script src="/app/static/js/city-autocomplete.js?v=3"></script>
-  <script defer src="/app/static/js/artist.edit.js?v=35"></script>
+  <script defer src="/app/static/js/artist.edit.js?v=36"></script>
   
 <style>
   /* The global --border is rgba(148,163,184,0.1), which all but disappears
@@ -1093,22 +1084,14 @@
         <div class="social-row tip-row" data-brand="venmo">
           <span></span>
           <label>Venmo</label>
-          <input id="venmo_handle" type="text" placeholder="@band_name" autocapitalize="off" autocorrect="off" spellcheck="false" />
-          <span class="tip-upload">
-            <button type="button" class="tip-upload-btn" data-provider="venmo">Upload QR</button>
-            <button type="button" class="tip-remove-btn" data-provider="venmo" hidden>Remove</button>
-            <input type="file" accept="image/*" data-provider="venmo" hidden />
-          </span>
+          <!-- The @ sits outside the field so nobody has to type it. The
+               server strips a leading @ anyway, so pasting one still works. -->
+          <span class="tip-field"><span class="tip-at">@</span><input id="venmo_handle" type="text" placeholder="band_name" autocapitalize="off" autocorrect="off" spellcheck="false" /></span>
         </div>
         <div class="social-row tip-row" data-brand="paypal">
           <span></span>
           <label>PayPal.Me</label>
           <input id="paypal_handle" type="text" placeholder="bandname" autocapitalize="off" autocorrect="off" spellcheck="false" />
-          <span class="tip-upload">
-            <button type="button" class="tip-upload-btn" data-provider="paypal">Upload QR</button>
-            <button type="button" class="tip-remove-btn" data-provider="paypal" hidden>Remove</button>
-            <input type="file" accept="image/*" data-provider="paypal" hidden />
-          </span>
         </div>
         <div class="social-row" style="padding-top:0;padding-bottom:2px;">
           <span></span>

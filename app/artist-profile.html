@@ -609,6 +609,36 @@ try {
     border-color: var(--brand, var(--cyan)); color: var(--brand, var(--cyan));
     transform: translateY(-2px);
   }
+  /* 2026-10-05: tip cards. Same tokens and hover language as the social
+     tiles above, scaled up because the QR has to be big enough to scan from
+     a few feet away. Fixed width so a Venmo card and a PayPal card are the
+     same size side by side regardless of handle length. */
+  .v2-tip-card {
+    display: flex; flex-direction: column; align-items: center; gap: 12px;
+    width: 196px; padding: 18px 16px; border-radius: 14px;
+    background: var(--v2-raise-2); border: 1px solid var(--v2-line);
+    text-decoration: none;
+    transition: border-color .15s ease, transform .15s ease;
+  }
+  .v2-tip-card:hover {
+    border-color: var(--tip-brand, var(--cyan)); transform: translateY(-2px);
+  }
+  .v2-tip-brand {
+    color: var(--tip-brand, #9ca3af); font-size: 0.78rem; font-weight: 800;
+    text-transform: uppercase; letter-spacing: 0.08em;
+  }
+  .v2-tip-plate { background: #fff; padding: 10px; border-radius: 10px; line-height: 0; }
+  .v2-tip-plate img { display: block; width: 136px; height: 136px; }
+  .v2-tip-handle {
+    color: var(--v2-dimmer); font-size: 0.78rem; word-break: break-all;
+    text-align: center; line-height: 1.35;
+  }
+  @media (max-width: 420px) {
+    /* One per row on a narrow phone, filling the width so the code is as
+       large as it can be for someone scanning it across a room. */
+    .v2-tip-card { width: 100%; }
+    .v2-tip-plate img { width: 168px; height: 168px; }
+  }
   .v2-social-ico { display: inline-flex; color: var(--brand, #9ca3af); }
   .v2-social-ico svg { width: 19px; height: 19px; display: block; }
   .v2-social-tile:hover .v2-social-ico { color: var(--brand, var(--cyan)); }
@@ -870,7 +900,7 @@ try {
 <script src="/app/static/js/public-gigs-list-modal.js?v=12"></script>
 <script src="/app/static/js/artist-reviews.js?v=2"></script>
 <script src="/app/static/js/artist-venues-played.js?v=2"></script>
-<script src="/app/static/js/artist-profile-v2.js?v=37"></script>
+<script src="/app/static/js/artist-profile-v2.js?v=39"></script>
 <script src="/app/static/js/gf-analytics.js?v=1"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/gf-logo-link.js?v=1"></script>

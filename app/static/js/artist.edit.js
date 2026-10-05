@@ -272,10 +272,6 @@ async function loadArtist() {
       (artist.tips_public === undefined || artist.tips_public === null)
         ? true : !!Number(artist.tips_public);
   }
-  window._tipQrPaths = {
-    venmo: artist.venmo_qr_path || null,
-    paypal: artist.paypal_qr_path || null
-  };
   renderTipPreview();
 
   // AUTOSAVE
@@ -357,73 +353,6 @@ async function loadArtist() {
     };
     input.addEventListener("blur", save);
     input.addEventListener("change", save);
-  });
-
-  // 2026-10-05: QR upload. An artist can generate a code in the Venmo or
-  // PayPal app and upload it instead of letting us draw one -- theirs may
-  // carry branding or a preset amount. The upload wins over the generated
-  // code; removing it falls back.
-  document.querySelectorAll(".tip-upload-btn").forEach(function (btn) {
-    const provider = btn.dataset.provider;
-    const picker = document.querySelector('.tip-upload input[type="file"][data-provider="' + provider + '"]');
-    if (!picker) return;
-    btn.addEventListener("click", () => picker.click());
-    picker.addEventListener("change", async () => {
-      const f = picker.files && picker.files[0];
-      if (!f) return;
-      const label = btn.textContent;
-      btn.disabled = true; btn.textContent = "Uploading…";
-      try {
-        const fd = new FormData();
-        fd.append("file", f);
-        const res = await fetch(`/api/artists/${artistId}/tip-qr/${provider}`, {
-          method: "POST", credentials: "include", body: fd
-        });
-        if (!res.ok) {
-          let detail = "";
-          try { const j = await res.json(); detail = (j && j.detail) || ""; } catch (_) {}
-          if (window.showErrorModal) {
-            window.showErrorModal("Upload failed", detail || `Couldn't upload (HTTP ${res.status}).`);
-          }
-          return;
-        }
-        const j = await res.json().catch(() => ({}));
-        window._tipQrPaths = window._tipQrPaths || {};
-        window._tipQrPaths[provider] = j.qr_path || null;
-        // The server reads the username back out of the code when it can,
-        // which saves the artist typing it twice.
-        if (j.handle && qs(provider + "_handle")) qs(provider + "_handle").value = j.handle;
-        renderTipPreview();
-      } catch (_) {
-        if (window.showErrorModal) window.showErrorModal("Upload failed", "Couldn't reach the server. Try again.");
-      } finally {
-        btn.disabled = false; btn.textContent = label;
-        picker.value = "";   // re-picking the same file must still fire change
-      }
-    });
-  });
-
-  document.querySelectorAll(".tip-remove-btn").forEach(function (btn) {
-    const provider = btn.dataset.provider;
-    btn.addEventListener("click", async () => {
-      btn.disabled = true;
-      try {
-        const res = await fetch(`/api/artists/${artistId}/tip-qr/${provider}`, {
-          method: "DELETE", credentials: "include"
-        });
-        if (!res.ok) {
-          if (window.showErrorModal) window.showErrorModal("Couldn't remove", `HTTP ${res.status}.`);
-          return;
-        }
-        window._tipQrPaths = window._tipQrPaths || {};
-        window._tipQrPaths[provider] = null;
-        renderTipPreview();
-      } catch (_) {
-        if (window.showErrorModal) window.showErrorModal("Couldn't remove", "Couldn't reach the server.");
-      } finally {
-        btn.disabled = false;
-      }
-    });
   });
 
   (function _bindTipsPublic() {
@@ -1631,47 +1560,27 @@ function renderTipPreview() {
     { key: "venmo", label: "Venmo", color: "#008CFF" },
     { key: "paypal", label: "PayPal", color: "#003087" }
   ];
-  const paths = window._tipQrPaths || {};
-
-  // Keep the Remove button in step with whether an upload exists.
-  PROVIDERS.forEach(p => {
-    const btn = document.querySelector('.tip-remove-btn[data-provider="' + p.key + '"]');
-    const up = document.querySelector('.tip-upload-btn[data-provider="' + p.key + '"]');
-    if (btn) btn.hidden = !paths[p.key];
-    if (up) up.textContent = paths[p.key] ? "Replace QR" : "Upload QR";
-  });
-
-  // A row is live if it has either a handle to draw from or an uploaded image.
   const live = PROVIDERS.filter(p => {
     const el = document.getElementById(p.key + "_handle");
-    return (el && el.value.trim()) || paths[p.key];
+    return el && el.value.trim();
   });
   if (!live.length) { wrap.style.display = "none"; wrap.innerHTML = ""; return; }
 
   const isPublic = (document.getElementById("tips_public") || {}).checked;
   wrap.style.display = "flex";
   wrap.innerHTML = live.map(p => {
-    const handle = (document.getElementById(p.key + "_handle") || {}).value;
-    const trimmed = (handle || "").trim();
-    // The artist's own upload wins -- it may carry branding or a preset
-    // amount we can't reproduce from a handle.
-    const uploaded = !!paths[p.key];
-    const src = uploaded
-      ? paths[p.key]
-      : "/api/tip-qr.svg?provider=" + encodeURIComponent(p.key) +
-        "&handle=" + encodeURIComponent(trimmed);
+    const handle = document.getElementById(p.key + "_handle").value.trim();
+    const src = "/api/tip-qr.svg?provider=" + encodeURIComponent(p.key) +
+                "&handle=" + encodeURIComponent(handle);
     return `
       <div style="text-align:center;">
         <div style="background:#fff;padding:10px;border-radius:10px;display:inline-block;line-height:0;">
           <img src="${src}" alt="${p.label} tip QR code"
-               style="display:block;width:132px;height:132px;object-fit:contain;" />
+               style="display:block;width:132px;height:132px;" />
         </div>
         <div style="margin-top:7px;font-size:0.78rem;font-weight:700;color:${p.color};">${p.label}</div>
         <div style="font-size:0.72rem;color:var(--text-gray);word-break:break-all;max-width:150px;">
-          ${trimmed || "&nbsp;"}
-        </div>
-        <div style="font-size:0.68rem;color:var(--text-gray);opacity:0.75;margin-top:2px;">
-          ${uploaded ? "your upload" : "generated"}
+          ${p.key === "venmo" ? "@" : ""}${handle}
         </div>
       </div>`;
   }).join("") + `
