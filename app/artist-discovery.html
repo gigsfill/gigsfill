@@ -37,92 +37,76 @@
 
     
 
+    /* Compact rows, 2026-10-05. Each card was ~200px: a 1.25rem name, a
+       location line, then a bordered three-column grid for three short
+       values. At that height four artists filled a laptop screen. One row
+       per artist now, with the attributes as badges, so the list can be
+       scanned rather than scrolled. */
     .artist-card {
-      background: rgba(255, 255, 255, 0.03);
-      border: 1px solid var(--glass-border);
-      border-radius: 12px;
-      padding: 20px;
-      margin-bottom: 16px;
-      transition: all 0.2s;
-    }
-
-    .artist-card:hover {
-      background: rgba(255, 255, 255, 0.05);
-      border-color: var(--accent-cyan);
-      transform: translateY(-2px);
-    }
-
-    .artist-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: start;
-      margin-bottom: 12px;
-      gap: 12px;
-      flex-wrap: wrap;
-    }
-
-    .artist-name {
-      font-size: 1.25rem;
-      font-weight: 600;
-      color: var(--text-primary);
-      margin-bottom: 4px;
-    }
-
-    .artist-location {
-      color: var(--text-muted);
-      font-size: 0.875rem;
-    }
-
-    .artist-details {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-      gap: 12px;
-      margin-top: 16px;
-      padding-top: 16px;
-      border-top: 1px solid var(--glass-border);
-    }
-
-    .detail-item {
       display: flex;
       align-items: center;
-      gap: 8px;
-      font-size: 0.875rem;
-      color: var(--text-secondary);
+      gap: 12px;
+      flex-wrap: wrap;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--glass-border);
+      border-radius: 8px;
+      padding: 9px 12px;
+      margin-bottom: 6px;
+      transition: background 0.15s, border-color 0.15s;
     }
 
-    .detail-icon {
-      color: var(--accent-cyan);
+    /* No lift on hover: at this height a 2px translate on a dense list makes
+       the whole page feel loose when the cursor crosses it. */
+    .artist-card:hover {
+      background: rgba(255, 255, 255, 0.06);
+      border-color: rgba(34, 211, 238, 0.45);
     }
+
+    /* Name and place read as one phrase, so they share a line and the place
+       is the quieter half. min-width keeps a long band name from squeezing
+       the badges to nothing before the row wraps. */
+    .ac-main { display: flex; align-items: baseline; gap: 8px;
+               min-width: 210px; flex-wrap: wrap; }
+    .ac-name { font-size: 0.95rem; font-weight: 650; color: var(--text-primary);
+               text-decoration: none; }
+    .ac-name:hover { color: var(--accent-cyan); }
+    .ac-loc  { font-size: 0.78rem; color: var(--text-muted); }
+
+    /* Badges take the middle and absorb the slack, so the actions stay put
+       on the right however many an artist has. */
+    .ac-tags { display: flex; flex-wrap: wrap; gap: 4px; flex: 1; min-width: 0; }
+    .ac-tag {
+      font-size: 0.68rem; line-height: 1.6; padding: 0 7px; border-radius: 10px;
+      white-space: nowrap; border: 1px solid transparent;
+    }
+    /* Three categories, three weights: what they are, how many of them,
+       what they play. Colour carries the category so the labels do not
+       have to repeat it. */
+    .ac-tag.type  { background: rgba(34,211,238,0.14); color: #67e8f9;
+                    border-color: rgba(34,211,238,0.30); }
+    .ac-tag.fmt   { background: rgba(167,139,250,0.14); color: #c4b5fd;
+                    border-color: rgba(167,139,250,0.30); }
+    .ac-tag.style { background: rgba(255,255,255,0.06); color: var(--text-muted);
+                    border-color: rgba(255,255,255,0.12); }
+    .ac-tag.more  { background: none; color: var(--text-muted); border: 0; padding: 0 2px; }
+
+    .ac-actions { display: flex; gap: 8px; align-items: center; margin-left: auto; }
+    .ac-actions .btn { padding: 5px 11px; font-size: 0.78rem; }
 
     .status-badge {
-      padding: 4px 12px;
-      border-radius: 12px;
-      font-size: 0.75rem;
-      font-weight: 600;
+      padding: 2px 9px;
+      border-radius: 10px;
+      font-size: 0.66rem;
+      font-weight: 700;
       text-transform: uppercase;
-      letter-spacing: 0.05em;
+      letter-spacing: 0.04em;
       white-space: nowrap;
     }
 
-    .status-approved {
-      background: rgba(16, 185, 129, 0.2);
-      color: #10b981;
-    }
-
-    .status-invited {
-      background: rgba(139, 92, 246, 0.2);
-      color: #a78bfa;
-    }
-
-    .status-pending {
-      background: rgba(245, 158, 11, 0.2);
-      color: #f59e0b;
-    }
-
-    .status-none {
-      background: rgba(255, 255, 255, 0.1);
-      color: var(--text-muted);
-    }
+    .status-approved { background: rgba(16, 185, 129, 0.18); color: #34d399; }
+    .status-invited  { background: rgba(139, 92, 246, 0.18); color: #a78bfa; }
+    .status-pending  { background: rgba(245, 158, 11, 0.18); color: #fbbf24; }
+    .status-none     { background: rgba(255, 255, 255, 0.08); color: var(--text-muted); }
 
     .no-results {
       text-align: center;
@@ -432,7 +416,7 @@
 <script src="/app/static/js/modals.preview.js?v=2"></script>
 <script src="/app/static/js/us-states.js"></script>
 <script src="/app/static/js/city-autocomplete.js?v=3"></script>
-<script src="/app/static/js/artist.discovery.js?v=5" type="module"></script>
+<script src="/app/static/js/artist.discovery.js?v=6" type="module"></script>
 
 <footer style="text-align: center; padding: 30px 20px; color: var(--text-gray); font-size: 0.8125rem;">
   © 2026 GigsFill. Built for the music community. · <a href="/app/legal.html" style="color: var(--text-gray); text-decoration: none; border-bottom: 1px solid rgba(148,163,184,0.3);">Terms &amp; Legal</a>

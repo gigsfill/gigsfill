@@ -204,49 +204,56 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     container.innerHTML = filtered.map(artist => {
       const status = statusFor(artist.id);
-      const location = [artist.city, artist.state].filter(Boolean).join(", ") || "Location not set";
+      const location = [artist.city, artist.state].filter(Boolean).join(", ") || "No location";
 
       let statusBadge = "";
       let actionButton = "";
 
       if (status === "approved") {
         statusBadge = `<span class="status-badge status-approved">✓ Preferred</span>`;
-        actionButton = `<button class="btn ghost small" disabled>Already Preferred</button>`;
+        actionButton = `<button class="btn ghost small" disabled>Preferred</button>`;
       } else if (status === "invited") {
         statusBadge = `<span class="status-badge status-invited">✉ Invited</span>`;
-        actionButton = `<button class="btn ghost small" disabled>Awaiting Response</button>`;
+        actionButton = `<button class="btn ghost small" disabled>Awaiting</button>`;
       } else if (status === "pending") {
         // Artist asked first — send the venue to the existing approve flow
         // rather than inviting someone who already applied.
         statusBadge = `<span class="status-badge status-pending">⏳ They Requested</span>`;
-        actionButton = `<button class="btn primary small" onclick="window.location.href='/app/venue-create-gigs.html?venue_id=${encodeURIComponent(venueId)}&tab=artists'">Review Request</button>`;
+        actionButton = `<button class="btn primary small" onclick="window.location.href='/app/venue-create-gigs.html?venue_id=${encodeURIComponent(venueId)}&tab=artists'">Review</button>`;
       } else {
         statusBadge = `<span class="status-badge status-none">${status === "denied" || status === "revoked" ? esc(status) : "Not Invited"}</span>`;
-        actionButton = `<button class="btn primary small" onclick="invitePreferred(${Number(artist.id)}, '${esc(artist.name).replace(/'/g, "\\'")}')">Invite as Preferred</button>`;
+        actionButton = `<button class="btn primary small" onclick="invitePreferred(${Number(artist.id)}, '${esc(artist.name).replace(/'/g, "\\'")}')">Invite</button>`;
       }
 
-      const bits = [];
-      if (artist.artist_type)  bits.push(`<span class="detail-item"><span class="detail-icon">🎤</span> ${esc(artist.artist_type)}</span>`);
-      if (artist.band_formats) bits.push(`<span class="detail-item"><span class="detail-icon">👥</span> ${esc(artist.band_formats)}</span>`);
-      if (artist.styles)       bits.push(`<span class="detail-item"><span class="detail-icon">🎵</span> ${esc(artist.styles)}</span>`);
+      // Attributes as badges rather than a bordered grid of icon+text. The
+      // emoji were doing the work of a label on a value that is already
+      // self-describing — "🎤 Live Band" says nothing "Live Band" does not.
+      const tag = (cls, text) =>
+        `<span class="ac-tag ${cls}">${esc(text)}</span>`;
+      const split = v => (v || "").split(",").map(x => x.trim()).filter(Boolean);
+
+      const tags = [];
+      if (artist.artist_type) tags.push(tag("type", artist.artist_type));
+      split(artist.band_formats).forEach(f => tags.push(tag("fmt", f)));
+
+      // Styles are the long tail — a band can carry six. Three plus a count
+      // keeps every row the same height, and the full list is on the title.
+      const styles = split(artist.styles);
+      styles.slice(0, 3).forEach(st => tags.push(tag("style", st)));
+      if (styles.length > 3) {
+        tags.push(`<span class="ac-tag more" title="${esc(styles.slice(3).join(", "))}">` +
+                  `+${styles.length - 3}</span>`);
+      }
 
       return `
         <div class="artist-card">
-          <div class="artist-header">
-            <div>
-              <div class="artist-name">
-                <a href="/app/artist-profile.html?artist_id=${Number(artist.id)}" target="_blank" style="color: inherit; text-decoration: none;">
-                  ${esc(artist.name)}
-                </a>
-              </div>
-              <div class="artist-location">📍 ${esc(location)}</div>
-            </div>
-            <div style="display: flex; gap: 12px; align-items: center;">
-              ${statusBadge}
-              ${actionButton}
-            </div>
+          <div class="ac-main">
+            <a class="ac-name" href="/app/artist-profile.html?artist_id=${Number(artist.id)}"
+               target="_blank" rel="noopener">${esc(artist.name)}</a>
+            <span class="ac-loc">${esc(location)}</span>
           </div>
-          ${bits.length ? `<div class="artist-details">${bits.join("")}</div>` : ""}
+          <div class="ac-tags">${tags.join("")}</div>
+          <div class="ac-actions">${statusBadge}${actionButton}</div>
         </div>
       `;
     }).join("");
