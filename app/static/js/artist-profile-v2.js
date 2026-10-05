@@ -783,7 +783,11 @@
     // Both can be set, and plenty of artists will set both -- one card each,
     // same size, side by side. They wrap to a column on a phone, which is
     // where this gets used: someone standing in the room, pointing a camera.
-    var html = '<p style="color:var(--v2-dimmer);font-size:0.92rem;margin:0 0 22px;line-height:1.6;max-width:62ch;">' +
+    // No max-width here. A 62ch measure is right for a paragraph, but this
+    // is a single sentence of instruction and capping it broke the line
+    // roughly in half on a desktop. It still wraps on narrower screens --
+    // the section container is the limit.
+    var html = '<p style="color:var(--v2-dimmer);font-size:0.92rem;margin:0 0 22px;line-height:1.6;">' +
       'Scan with your phone camera, or tap a card, to send ' + esc(a.name || "them") +
       ' a tip. It goes straight to them — GigsFill takes nothing.</p>' +
       '<div style="display:flex;gap:18px;flex-wrap:wrap;">';

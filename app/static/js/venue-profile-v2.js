@@ -160,7 +160,10 @@
     $("v2Sub").innerHTML = bits.join('<span class="dot">•</span>');
 
     var chips = "";
-    if (v.pro_certified) chips += '<span class="v2-chip accent">★ PRO Certified</span>';
+    // 2026-10-05: the "★ PRO Certified" chip is gone. It was the loudest
+    // thing in the hero on every venue that ticked a self-declared box, which
+    // read as a GigsFill endorsement we don't actually verify. The claim
+    // still appears as a Status row in the facts list.
     // Free-trial venues pay artists directly, which changes what the artist
     // should expect — worth saying up front, not at payment time.
     if (v.is_free_trial) chips += '<span class="v2-chip">Pays artists directly</span>';
