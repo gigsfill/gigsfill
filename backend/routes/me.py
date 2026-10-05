@@ -909,14 +909,14 @@ def _invite_render_email(invitee_email, inviter_first_name, venues, message, sig
                'and what the gig pays, before you commit.</div></td></tr>'
         + _pt + _h + '4. Everything in writing</div>'
         + _b + 'If a venue requires contracts, both sides sign online, so the terms you agreed are '
-               'the terms on the night. Paper contracts are also available.</div></td></tr>'
+               'the terms on the gig.</div></td></tr>'
         + _pt + _h + '5. Paid the day after the show</div>'
         + _b + 'The payment goes out automatically the day after you play. No invoicing, no '
                'waiting on a check.</div></td></tr>'
         + '<tr><td style="padding:0;" valign="top">' + _h + '6. One profile, one calendar</div>'
-        + _b + 'Your public profile page showcases your music, videos and set list. Every group '
-               'member can mark the days they cannot play, so you do not get booked into a '
-               'gig half the line-up is away.'
+        + _b + 'Your public profile page showcases your music, videos and set list. An availability '
+               'tracker lets every group member mark the days they cannot play, making it '
+               'easy to know when you are available to play.'
                '</div></td></tr>'
         '</table>'
     )
@@ -958,7 +958,7 @@ def _invite_render_email(invitee_email, inviter_first_name, venues, message, sig
     # anyone at all.
     _who = inviter_first_name or "A venue"
     _where = names[0] if len(names) == 1 else f"{len(names)} venues"
-    subject = f"{_who} from {_where} is booking through GigsFill"
+    subject = f"{_who} from {_where} is now booking through GigsFill"
     return subject, body_html
 
 
