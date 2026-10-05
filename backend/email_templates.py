@@ -2295,7 +2295,7 @@ TEMPLATES = {
 <div style="font-size:14px;color:#4b5563;line-height:1.55;">Both sides sign online, so every booking has the same terms in writing. Nothing to print, nothing to find later. Paper contracts are also available.</div>
 </td></tr>
 </table>
-<p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #4b5563;">And when you do want someone new, there are local artists on GigsFill with music, video and reviews from other venues &mdash; on the nights you choose to open up.</p>
+<p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #4b5563;">Looking for someone new? Search local artists by type, line-up and style &mdash; listen to them, watch them, see their set list, and read what other venues thought of them &mdash; all before you book.</p>
 <div style="text-align: center; margin: 0 0 14px 0;">
 <a href="{{aff_url}}" style="display: inline-block; background: #06b6d4; color: #ffffff; padding: 14px 32px; text-decoration: none; border-radius: 6px; font-size: 15px; font-weight: 600;">Create a free venue account</a>
 </div>
