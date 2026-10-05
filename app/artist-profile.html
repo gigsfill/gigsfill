@@ -534,17 +534,9 @@ try {
     /* The fill's own violet, two steps brighter — the same treatment the
        artist and venue booking calendars use (2026-10-04). Lifting the hue
        towards white instead desaturates it towards grey, which made every
-       edge in the app read as the same white. `.ext` below keeps its dashed
-       grey border: it is a different kind of entry, not a brighter one. */
+       edge in the app read as the same white. */
     border: 1px solid #c4b5fd;
   }
-  /* Self-reported dates the artist plays elsewhere. Muted and greyed so
-     they read as "unavailable" without implying a GigsFill booking. */
-  .v2-cal-gig.ext {
-    background: rgba(148,163,184,0.22); color: var(--v2-dim);
-    border: 1px dashed rgba(148,163,184,0.35);
-  }
-  .v2-cal-key.ext { background: rgba(148,163,184,0.3); border: 1px dashed rgba(148,163,184,0.5); }
   .v2-cal-legend { display: flex; gap: 16px; margin-top: 14px; font-size: 0.74rem; color: var(--v2-dim); }
   .v2-cal-key { display: inline-block; width: 11px; height: 11px; border-radius: 3px;
                 background: rgba(139,92,246,0.45); margin-right: 6px; vertical-align: -1px; }
@@ -790,8 +782,7 @@ try {
     <div class="v2-cal-dow"><div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div></div>
     <div class="v2-cal-grid" id="v2CalGrid"></div>
     <div class="v2-cal-legend">
-      <span><span class="v2-cal-key"></span>Booked on GigsFill — click for details</span>
-      <span><span class="v2-cal-key ext"></span>Other dates the artist has listed</span>
+      <span><span class="v2-cal-key"></span>Dates the artist is playing</span>
     </div>
   </div>
   <!-- Day detail replaces the grid in place. Stacking a second modal on
@@ -900,7 +891,7 @@ try {
 <script src="/app/static/js/public-gigs-list-modal.js?v=12"></script>
 <script src="/app/static/js/artist-reviews.js?v=2"></script>
 <script src="/app/static/js/artist-venues-played.js?v=3"></script>
-<script src="/app/static/js/artist-profile-v2.js?v=40"></script>
+<script src="/app/static/js/artist-profile-v2.js?v=41"></script>
 <script src="/app/static/js/gf-analytics.js?v=1"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/gf-logo-link.js?v=1"></script>

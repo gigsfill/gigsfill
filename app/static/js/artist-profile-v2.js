@@ -533,9 +533,13 @@
         html += '<div class="v2-cal-gig" title="' + esc(calLabel(g, g.venue_name)) + '">' +
                 esc(calLabel(g, g.venue_name)) + "</div>";
       });
+      // 2026-10-05: these render identically to GigsFill bookings. They were
+      // greyed with a dashed border to avoid implying a booking we brokered,
+      // but to a visitor reading the calendar the distinction is noise -- a
+      // date the band is playing is a date the band is playing, and two
+      // visual languages in one grid just read as a rendering bug.
       extDay.forEach(function (g) {
-        html += '<div class="v2-cal-gig ext" title="' +
-                esc(calLabel(g, g.venue_name) + " (not booked through GigsFill)") + '">' +
+        html += '<div class="v2-cal-gig" title="' + esc(calLabel(g, g.venue_name)) + '">' +
                 esc(calLabel(g, g.venue_name)) + "</div>";
       });
       html += "</div>";
