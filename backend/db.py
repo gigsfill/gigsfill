@@ -557,6 +557,11 @@ def setup_database():
     # for a flyer can untick it. (Safe to default 1: the column had not
     # reached any database before this changed.)
     "tips_public INTEGER DEFAULT 1",
+    # 2026-10-05: bumping this invalidates every calendar-feed URL handed
+    # out so far. The feed is credential-in-the-URL (a calendar app sends no
+    # cookies) and its event descriptions carry pay, so "reset my link" has
+    # to be a real revocation. See backend/services/calendar_feed.py.
+    "calendar_feed_rev INTEGER DEFAULT 0",
 ])
     
     # ==========================================
@@ -674,6 +679,11 @@ def setup_database():
     # better off to one side of whatever the photo's subject is.
     "hero_logo_x REAL",
     "hero_logo_y REAL",
+    # 2026-10-05: bumping this invalidates every calendar-feed URL handed
+    # out so far. The feed is credential-in-the-URL (a calendar app sends no
+    # cookies) and its event descriptions carry pay, so "reset my link" has
+    # to be a real revocation. See backend/services/calendar_feed.py.
+    "calendar_feed_rev INTEGER DEFAULT 0",
 ])
     
     # ==========================================

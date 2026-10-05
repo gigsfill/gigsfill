@@ -128,6 +128,37 @@
     return out;
   }
 
+  // 2026-10-05: self-reported dates belong in this list too. Without them it
+  // disagreed with the calendar behind it about which nights are taken, and
+  // the CSV/PDF an artist exports for their own records was missing the gigs
+  // they play off-platform. Mapped into the same row shape so sorting, the
+  // past/future split and both exports need no special case.
+  function expandExternal(extGigs) {
+    return (extGigs || []).map(x => ({
+      gig_id: null,
+      external_id: x.id,
+      is_external: true,
+      slot_id: null,
+      slot_number: null,
+      date: x.date,
+      // No GigsFill venue record behind it, so nothing to link to.
+      venue_id: null,
+      venue_name: x.venue_name || '',
+      city: x.venue_city || '',
+      state: x.venue_state || '',
+      city_state: [x.venue_city, x.venue_state].filter(Boolean).join(', '),
+      start_time: x.start_time,
+      end_time: x.end_time,
+      // Pay is not recorded for these -- the artist arranged them off
+      // platform -- so the column stays blank rather than showing $0.
+      pay: null,
+      pay_summary: '',
+      is_door_deal: false,
+      title: '',
+      is_multi_slot: false,
+    }));
+  }
+
   function sortRows() {
     const { sortCol, sortDir } = STATE;
     // Special case: the date column does a split sort — future gigs come
@@ -438,9 +469,14 @@
 
   async function reload() {
     try {
-      const res = await fetch(`/api/my/gigs?artist_id=${STATE.artistId}`, { credentials: 'include' });
+      const [res, extRes] = await Promise.all([
+        fetch(`/api/my/gigs?artist_id=${STATE.artistId}`, { credentials: 'include' }),
+        fetch(`/api/artists/${STATE.artistId}/external-gigs`, { credentials: 'include' })
+      ]);
       const data = res.ok ? await res.json() : [];
-      STATE.rows = expandRows(data, STATE.artistId);
+      // A failure here must not cost the artist their GigsFill gigs too.
+      const ext = extRes.ok ? await extRes.json() : [];
+      STATE.rows = expandRows(data, STATE.artistId).concat(expandExternal(ext));
       render();
     } catch (e) {
       STATE.rows = [];

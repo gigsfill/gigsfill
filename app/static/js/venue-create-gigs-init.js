@@ -34,6 +34,13 @@
   if (venueIcalBtn) {
     venueIcalBtn.href = `/api/venues/${venueId}/calendar.ics`;
   }
+
+  // Subscribe: see artist-book-gigs-init.js.
+  const venueSubBtn = document.getElementById("venueSubscribeBtn");
+  if (venueSubBtn) {
+    venueSubBtn.addEventListener("click", () =>
+      window.openCalendarSubscribe && window.openCalendarSubscribe("venue", venueId));
+  }
   
   // Fetch venue name + free trial status for header
   Promise.all([

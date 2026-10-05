@@ -86,6 +86,8 @@ class Artist(Base):
     venmo_handle = Column(Text)
     paypal_handle = Column(Text)
     tips_public = Column(Boolean, default=True)
+    # Bumped to revoke calendar-feed URLs (see services/calendar_feed.py).
+    calendar_feed_rev = Column(Integer, default=0)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     user = relationship("User")
@@ -166,6 +168,9 @@ class Venue(Base):
     payment_status = Column(String, default='active')
     payment_suspended_at = Column(DateTime)
     payment_suspension_reason = Column(Text)
+
+    # Bumped to revoke calendar-feed URLs (see services/calendar_feed.py).
+    calendar_feed_rev = Column(Integer, default=0)
 
     user = relationship("User")
 

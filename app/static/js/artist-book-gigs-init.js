@@ -45,6 +45,14 @@ document.addEventListener('DOMContentLoaded', () => {
     icalBtn.href = `/api/artists/${artistId}/calendar.ics`;
   }
 
+  // Subscribe: a link the calendar app re-reads, rather than a file that
+  // stops changing the moment it is downloaded.
+  const subBtn = document.getElementById("artistSubscribeBtn");
+  if (subBtn) {
+    subBtn.addEventListener("click", () =>
+      window.openCalendarSubscribe && window.openCalendarSubscribe("artist", artistId));
+  }
+
   // Wire "Show All Booked Gigs" button — opens the sortable modal next
   // to the iCal export link. The modal lives in artist-booked-gigs-modal.js
   // and exposes window.openArtistBookedGigsModal(artistId).

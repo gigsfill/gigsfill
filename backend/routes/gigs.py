@@ -8601,11 +8601,100 @@ def _build_ical(events: list[dict], calendar_name: str) -> str:
     return "\r\n".join(lines) + "\r\n"
 
 
-@router.get("/api/artists/{artist_id}/calendar.ics")
-def artist_ical(artist_id: int, user=Depends(get_current_user), db=Depends(get_db)):
-    """Download an iCal file of all booked/pending gigs for an artist."""
+# ---------------------------------------------------------------------------
+# Subscribable calendar feeds
+# ---------------------------------------------------------------------------
+def _feed_payload(request, kind, entity_id, rev):
+    """The same link in the three forms people need to use it."""
+    from backend.services import calendar_feed
+    token = calendar_feed.make_token(kind, entity_id, rev)
+    path = f"/api/{'artists' if kind == 'artist' else 'venues'}/{entity_id}/calendar.ics?token={token}"
+    base = str(request.base_url).rstrip("/")
+    url = base + path
+    return {
+        "url": url,
+        # Google Calendar takes an https URL; Apple and Outlook take webcal://
+        # and will open their own app from a click.
+        "webcal": url.replace("https://", "webcal://").replace("http://", "webcal://"),
+        "rev": rev,
+    }
+
+
+@router.get("/api/artists/{artist_id}/calendar-feed")
+def artist_calendar_feed(artist_id: int, request: Request,
+                         user=Depends(get_current_user), db=Depends(get_db)):
+    """The artist's private subscribe link. Owner only — it is a credential."""
     from backend.utils import check_artist_access
+    from backend.services import calendar_feed
     check_artist_access(db, artist_id, user.id)
+    rev = calendar_feed.current_rev(db, "artist", artist_id)
+    if rev is None:
+        raise HTTPException(404, "Artist not found")
+    return _feed_payload(request, "artist", artist_id, rev)
+
+
+@router.post("/api/artists/{artist_id}/calendar-feed/reset")
+def artist_calendar_feed_reset(artist_id: int, request: Request,
+                               user=Depends(get_current_user), db=Depends(get_db)):
+    """Revoke every link issued so far and return a fresh one."""
+    from backend.utils import check_artist_access
+    from backend.services import calendar_feed
+    check_artist_access(db, artist_id, user.id)
+    db.execute(text(
+        "UPDATE artists SET calendar_feed_rev = COALESCE(calendar_feed_rev, 0) + 1 "
+        "WHERE id = :id"), {"id": artist_id})
+    db.commit()
+    return _feed_payload(request, "artist", artist_id,
+                         calendar_feed.current_rev(db, "artist", artist_id))
+
+
+@router.get("/api/venues/{venue_id}/calendar-feed")
+def venue_calendar_feed(venue_id: int, request: Request,
+                        user=Depends(get_current_user), db=Depends(get_db)):
+    from backend.utils import check_venue_access
+    from backend.services import calendar_feed
+    check_venue_access(db, venue_id, user.id)
+    rev = calendar_feed.current_rev(db, "venue", venue_id)
+    if rev is None:
+        raise HTTPException(404, "Venue not found")
+    return _feed_payload(request, "venue", venue_id, rev)
+
+
+@router.post("/api/venues/{venue_id}/calendar-feed/reset")
+def venue_calendar_feed_reset(venue_id: int, request: Request,
+                              user=Depends(get_current_user), db=Depends(get_db)):
+    from backend.utils import check_venue_access
+    from backend.services import calendar_feed
+    check_venue_access(db, venue_id, user.id)
+    db.execute(text(
+        "UPDATE venues SET calendar_feed_rev = COALESCE(calendar_feed_rev, 0) + 1 "
+        "WHERE id = :id"), {"id": venue_id})
+    db.commit()
+    return _feed_payload(request, "venue", venue_id,
+                         calendar_feed.current_rev(db, "venue", venue_id))
+
+
+@router.get("/api/artists/{artist_id}/calendar.ics")
+def artist_ical(artist_id: int, token: str = None,
+                user=Depends(get_optional_user), db=Depends(get_db)):
+    """iCal of an artist's booked/pending gigs.
+
+    Two ways in. A logged-in owner gets it as a download, which is the
+    original behaviour. A signed `token` gets it without a session, which
+    is what makes it subscribable: a calendar app polls this URL on its own
+    schedule and sends no cookies.
+    """
+    from backend.services import calendar_feed
+    subscribed = bool(token) and calendar_feed.authorize(db, "artist", artist_id, token)
+    if not subscribed:
+        if token:
+            # A token that was presented and rejected is revoked or forged.
+            # Saying "log in" would be misleading to a calendar app.
+            raise HTTPException(403, "This calendar link is no longer valid")
+        if user is None:
+            raise HTTPException(401, "Not logged in")
+        from backend.utils import check_artist_access
+        check_artist_access(db, artist_id, user.id)
 
     artist = db.execute(
         text("SELECT name FROM artists WHERE id = :aid"),
@@ -8688,15 +8777,27 @@ def artist_ical(artist_id: int, user=Depends(get_current_user), db=Depends(get_d
     return _Response(
         content=ics,
         media_type="text/calendar; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'}
+        # A subscription is fetched by a calendar app, not saved by a person,
+        # so it is served inline. The download button still gets `attachment`.
+        headers={"Content-Disposition": (
+            f'inline; filename="{filename}"' if subscribed
+            else f'attachment; filename="{filename}"')}
     )
 
 
 @router.get("/api/venues/{venue_id}/calendar.ics")
-def venue_ical(venue_id: int, user=Depends(get_current_user), db=Depends(get_db)):
-    """Download an iCal file of all upcoming gigs for a venue."""
-    from backend.utils import check_venue_access
-    check_venue_access(db, venue_id, user.id)
+def venue_ical(venue_id: int, token: str = None,
+               user=Depends(get_optional_user), db=Depends(get_db)):
+    """iCal of a venue's upcoming gigs. Session or signed token (see artist_ical)."""
+    from backend.services import calendar_feed
+    subscribed = bool(token) and calendar_feed.authorize(db, "venue", venue_id, token)
+    if not subscribed:
+        if token:
+            raise HTTPException(403, "This calendar link is no longer valid")
+        if user is None:
+            raise HTTPException(401, "Not logged in")
+        from backend.utils import check_venue_access
+        check_venue_access(db, venue_id, user.id)
 
     venue = db.execute(
         text("SELECT venue_name, address_line_1, city, state, postal_code FROM venues WHERE id = :vid"),
@@ -8799,7 +8900,11 @@ def venue_ical(venue_id: int, user=Depends(get_current_user), db=Depends(get_db)
     return _Response(
         content=ics,
         media_type="text/calendar; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'}
+        # A subscription is fetched by a calendar app, not saved by a person,
+        # so it is served inline. The download button still gets `attachment`.
+        headers={"Content-Disposition": (
+            f'inline; filename="{filename}"' if subscribed
+            else f'attachment; filename="{filename}"')}
     )
 
 

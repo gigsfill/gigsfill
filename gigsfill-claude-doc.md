@@ -8,6 +8,20 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-05f (Subscribable calendar feeds):** The `.ics` endpoints existed but only as an authenticated one-time **download** — add it to Google or Apple and it never changes again, so a gig booked tomorrow never appears. They now also accept a signed `token` query parameter, which is what makes them subscribable: a calendar app polls the URL on its own schedule and sends no cookies.
+
+  **The URL is the credential**, and the event descriptions carry pay (including door-split terms), so this is treated as a secret. `backend/services/calendar_feed.py` signs `{kind, id, rev}` with `URLSafeSerializer` — **untimed on purpose**: a subscription that silently expires is worse than none, because the calendar quietly stops updating while the artist keeps trusting it. There is a test asserting `URLSafeTimedSerializer` does not appear in that file, so nobody "fixes" it later.
+
+  **Revocation is explicit.** `artists.calendar_feed_rev` / `venues.calendar_feed_rev` (both mirrored in `models.py`) are embedded in the token; `POST /api/{artists|venues}/{id}/calendar-feed/reset` bumps the counter, which invalidates every link handed out before it and returns a fresh one. Verification accepts the previous signing key via `signing_keys()`, so a key rotation does not silently break live subscriptions.
+
+  **Endpoints:** `GET /api/{artists|venues}/{id}/calendar-feed` (owner only) returns `{url, webcal, rev}`; the `.ics` routes moved from `get_current_user` to `get_optional_user` and authorise by session **or** token. A presented-but-rejected token is a **403, not a 401** — a calendar app cannot log in, so prompting it would be the wrong answer. A subscribed fetch is served `Content-Disposition: inline`; the download button still gets `attachment`.
+
+  **UI:** a "🔗 Subscribe" button beside the existing export link on `artist-book-gigs.html` and `venue-create-gigs.html`, opening a shared dialog (`app/static/js/calendar-subscribe.js`) with the link, a copy button, Google and webcal:// shortcuts, a plain warning that anyone holding the link sees the schedule and pay, and Reset.
+
+  **Tests** (`tests/test_calendar_feed.py`, 16): token round-trip, forged and wrong-key tokens, previous-key acceptance, the untimed guard, and — the ones that matter — a token for artist 70 refusing to open artist 71, an artist token refusing to open a venue, and reset actually revoking. Both the cross-entity check and the route's token path were validated by planting the bug and confirming the test fails.
+
+- **2026-10-05x (Self-reported dates in the artist's own gig list):** `artist-booked-gigs-modal.js` built its rows from `/api/my/gigs` only, so the logged-in "Show All Booked Gigs" list disagreed with the calendar behind it, and the CSV/PDF an artist exported for their own records omitted every gig they play off-platform. It now also fetches `/api/artists/{id}/external-gigs` and maps those into the same row shape, so sorting, the past/future split and both exports need no special case. A failure fetching them leaves the GigsFill gigs intact. Pay is left blank rather than `$0` — these are arranged off-platform and GigsFill does not know the money. Matches the public-profile fix in 2026-10-05e.
+
 - **2026-10-05t (Artist tip jar — Venmo and PayPal QR codes):** Artists can publish a tip jar on their public profile. Both providers can be set, and both render.
 
   **Why GigsFill doesn't process tips.** Running a $5 tip through Stripe costs 2.9% + $0.30 — **8.9%** — against a fee model built for large transactions (`platform_min_fee` is $20), plus ~$2/month per active Connect account, so a tip-only artist is a loss on the account fee alone. Worse, tips come from the public: a disputed $10 tip costs the $10 **plus a ~$15 dispute fee**. Taking a cut of tips instead is not something a live-music platform gets forgiven for. So GigsFill is the **surface, not the processor** — zero fees, zero chargebacks, no money-transmission exposure, and tips stay off the artist's 1099-K. Note the earlier Venmo/PayPal deferral does **not** apply: that was about charging venues *off-session* (needs PayPal Reference Transactions); a tip is on-session and one-off.
@@ -3412,6 +3426,8 @@ The "me" endpoints — what's relevant to the current user.
 - `GET /api/artists/{artist_id}` — full artist data (auth required)
 - `GET /api/artists/{artist_id}/access-check` — used by `artist.book-gigs.js` on page load to gate the page
 - `GET /api/tip-qr.svg?provider=&handle=` — public, stateless tip-jar QR as SVG (see Changelog 2026-10-05t)
+- `GET /api/artists/{artist_id}/calendar-feed` — owner-only; the private subscribe URL (see Changelog 2026-10-05f)
+- `POST /api/artists/{artist_id}/calendar-feed/reset` — revoke every issued link, return a new one
 - `PUT /artists/{artist_id}` — update artist (auth + access check)
 - `GET /api/artists/{artist_id}/venues` — list of venues this artist has any relationship with (preferred status + booked gigs)
 - `GET /api/artists/{artist_id}/venues/{venue_id}/gigs` — past + upcoming gigs at one venue
