@@ -2295,7 +2295,7 @@ TEMPLATES = {
 <div style="font-size:14px;color:#4b5563;line-height:1.55;">Both sides sign online, so every booking has the same terms in writing. Nothing to print, nothing to find later. Paper contracts are also available.</div>
 </td></tr>
 </table>
-<p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #4b5563;">And when any artist asks about playing, simply send them to your GigsFill page. They see your open dates, your room and what the night pays, and can ask to join your list. You see their music, video and set list &mdash; and decide in your own time.</p>
+<p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #4b5563;">And when any artist asks about playing, simply send them to your GigsFill page. They see your open dates, your room and what the gig pays, and can ask to join your list. You see their music, video and set list &mdash; and decide in your own time.</p>
 <div style="text-align: center; margin: 0 0 14px 0;">
 <a href="{{aff_url}}" style="display: inline-block; background: #06b6d4; color: #ffffff; padding: 14px 32px; text-decoration: none; border-radius: 6px; font-size: 15px; font-weight: 600;">Create a free venue account</a>
 </div>
