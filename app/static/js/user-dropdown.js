@@ -682,7 +682,7 @@ var RECOMMEND_DEFAULT_NOTE =
 
 // Aimed at the artists, not at another venue: what changes for them.
 var INVITE_DEFAULT_NOTE =
-  "We have moved our bookings over to GigsFill. It should make it easier for " +
+  "We have moved our bookings over to GigsFill. It will make it easier for " +
   "you to see our open dates and grab the ones you want \u2014 and you will be " +
   "paid right after you play.";
 
