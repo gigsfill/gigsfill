@@ -2251,15 +2251,13 @@ TEMPLATES = {
 </td>
 </tr>
 <tr>
-<!-- Banner band. background-color first so Outlook, which drops
-     background-image, still gets a dark band with legible white type
-     rather than white-on-white. -->
-<td class="gf-pad" style="background-color: #0f172a; background-image: linear-gradient(135deg, #7c3aed 0%, #06b6d4 100%); padding: 26px 40px;">
-<h1 style="margin: 0; font-size: 20px; line-height: 1.35; font-weight: 700; color: #ffffff;">Let the acts you already trust fill your calendar automatically</h1>
-</td>
-</tr>
-<tr>
 <td class="gf-pad" style="padding: 32px 40px;">
+<!-- Plain heading, not a banner band. A coloured band was tried and
+     reverted: the gradient is a background-image, several mobile clients
+     drop it, and what they render instead is the solid fallback colour —
+     a black bar across the top of the message. A heading cannot fail that
+     way. -->
+<h1 style="margin: 0 0 18px 0; font-size: 21px; line-height: 1.35; font-weight: 600; color: #111827;">Let the acts you already trust fill your calendar automatically</h1>
 <p style="margin: 0 0 18px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi{{recipient_greeting}} &mdash; <strong>{{user_name}}</strong> thought GigsFill would be useful to you.</p>
 <p style="margin: 0 0 22px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">GigsFill is a booking platform for venues that host live music, DJs, trivia nights, comedians, or other entertainment. Post your gigs, invite the artists you already use, and let them book when they are available.</p>
 {{personal_note}}
