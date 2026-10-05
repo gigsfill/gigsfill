@@ -521,9 +521,10 @@
       var extDay = calExternal.filter(function (g) { return String(g.date) === ds; });
       var busy = onDay.length || extDay.length;
       var cls = "v2-cal-cell" + (busy ? " booked" : "") + (ds === todayStr ? " today" : "");
-      // Only GigsFill bookings open a detail view; external gigs are
-      // self-reported and have no gig record behind them.
-      var click = onDay.length ? ' onclick="v2OpenDay(\'' + ds + '\')"' : "";
+      // Every date with something on it opens the detail view, including
+      // self-reported ones. They have no gig record behind them, so the
+      // detail is built from what the artist typed in (see extAsGig).
+      var click = busy ? ' onclick="v2OpenDay(\'' + ds + '\')"' : "";
       html += '<div class="' + cls + '"' + click + '><div class="v2-cal-num">' + d + "</div>";
       // Time and venue, the way the artist's own calendar reads. A bare time
       // in a cell says a night is taken but not where, which is the one thing
@@ -557,9 +558,42 @@
   // Clicking a booked day swaps the modal body for that day's detail rather
   // than stacking a second modal on top of the first — one layer, with a way
   // back. Slots are fetched per gig so multi-slot nights list every artist.
+  // A self-reported date, in the shape the day renderer already reads, so
+  // there is one rendering path rather than two that drift apart. Everything
+  // here is what the artist typed when they added the date: one address
+  // string rather than the venue table's split fields, and a lineup array
+  // rather than a comma string.
+  function extAsGig(x) {
+    return {
+      _external: true,
+      id: "ext-" + x.id,
+      date: x.date,
+      start_time: x.start_time,
+      end_time: x.end_time,
+      venue_name: x.venue_name,
+      // No GigsFill venue behind it, so the name renders as plain text —
+      // linking to a venue profile that does not exist would 404.
+      venue_id: null,
+      address_line_1: x.venue_address || "",
+      address_line_2: "",
+      city: x.venue_city,
+      state: x.venue_state,
+      postal_code: "",
+      band_formats: (x.lineup || []).join(","),
+      // Nothing to fetch: the artist whose page this is, is the act.
+      _slots: []
+    };
+  }
+
   window.v2OpenDay = async function (ds) {
-    var dayGigs = calGigs.filter(function (g) { return String(g.date) === ds; });
+    var dayGigs = calGigs.filter(function (g) { return String(g.date) === ds; })
+      .concat(calExternal.filter(function (g) { return String(g.date) === ds; })
+                         .map(extAsGig));
     if (!dayGigs.length) return;
+    // A night with both kinds reads in clock order, not source order.
+    dayGigs.sort(function (a, b) {
+      return String(a.start_time || "").localeCompare(String(b.start_time || ""));
+    });
 
     await Promise.all(dayGigs.map(async function (g) {
       if (g._slots) return;
