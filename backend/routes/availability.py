@@ -648,56 +648,91 @@ def availability_all_clear(token: str = "", db=Depends(get_db)):
 </div></body></html>""")
 
 
-# How far a "repeat weekly" reaches. The calendar itself runs 13 months, and
-# the weekly reminder already nudges a member when their marked days stop
-# covering the horizon — so there is no need for a job that extends recurring
-# rules forward. The rows run out, the reminder notices, the member repeats
-# again. (2026-10-05)
-REPEAT_MONTHS = 12
+# How far a "repeat weekly" reaches, in months. The member chooses; this is
+# the default and the ceiling.
+#
+# Three rather than twelve, because a year of one weekday is ~53 marks and a
+# member who cannot play weeknights would carpet every calendar they are on
+# with something their bandmates already know. Three months is still worth
+# having for the case this is actually for — a standing commitment the band
+# cannot infer, like teaching every Tuesday — and the weekly reminder already
+# nudges a member when their coverage runs short, which is the machinery for
+# rolling it forward. (2026-10-05)
+REPEAT_MONTHS_DEFAULT = 3
+REPEAT_MONTHS_MAX = 12
 
 
-@router.post("/api/me/days-off/repeat")
-def repeat_day_weekly(payload: dict, user=Depends(get_current_user), db=Depends(get_db)):
-    """Mark or clear every same-weekday date from `day` for the next year.
+def _repeat_window(start, months):
+    """Same-weekday dates from `start`, for `months` months.
 
-    Stored as ordinary `member_days_off` rows rather than a recurrence rule.
-    A rule would have to be unioned into every read — the band calendar, the
-    booking warning, the digest, the reminder horizon — and each of those is a
-    place to forget it. Rows are understood by all of them already, and
-    un-repeating is a delete rather than a special case.
-
-    `action` is "mark" or "clear". Scope follows the day it was launched from:
-    a day marked for every band repeats for every band, a day narrowed to two
-    bands repeats for those two. A day with nothing on it repeats as "every
-    band", the same default a fresh click uses.
+    Counted in whole weeks rather than by walking dates, so a daylight-saving
+    change cannot shift the weekday out from under it.
     """
-    day = (payload or {}).get("day")
-    action = (payload or {}).get("action") or "mark"
-    if not day:
-        raise HTTPException(400, "day required")
-    if action not in ("mark", "clear"):
-        raise HTTPException(400, "action must be mark or clear")
+    try:
+        m = int(months)
+    except (TypeError, ValueError):
+        m = REPEAT_MONTHS_DEFAULT
+    m = max(1, min(REPEAT_MONTHS_MAX, m))
+    weeks = int(m * 4.345)
+    return [(start + timedelta(weeks=w)).isoformat() for w in range(weeks + 1)], m
 
+
+@router.get("/api/me/days-off/weekday")
+def list_weekday_occurrences(day: str, months: int = REPEAT_MONTHS_DEFAULT,
+                             user=Depends(get_current_user), db=Depends(get_db)):
+    """Every same-weekday date for the next year, each with its current state.
+
+    The grid only ever holds a month or two, so the page cannot see whether a
+    given Wednesday a year out is marked. Without that, a "repeat weekly"
+    control has to act blind — which is how the first version of this could
+    clear a Wednesday the member had deliberately marked months ago for an
+    unrelated reason. (2026-10-05)
+    """
     _reject_past(day)
     start = _parse_date(day)
-    # Same weekday, weekly, to a year out. Counted in weeks rather than by
-    # walking every date so a DST change cannot shift the weekday.
-    weeks = int(REPEAT_MONTHS * 4.345)
-    dates = [(start + timedelta(weeks=w)).isoformat() for w in range(weeks + 1)]
+    dates, months = _repeat_window(start, months)
 
-    if action == "clear":
-        # Every scope, like clearing a single day — a repeat the member is
-        # undoing should leave nothing behind on any band.
-        for d in dates:
-            db.execute(text("""
-                DELETE FROM member_days_off
-                WHERE user_id = :u AND date(day) = date(:d)
-            """), {"u": user.id, "d": d})
-        db.commit()
-        return {"ok": True, "action": "clear", "days": len(dates),
-                "weekday": start.strftime("%A")}
+    marked = {str(r[0])[:10] for r in db.execute(text("""
+        SELECT DISTINCT date(day) FROM member_days_off
+        WHERE user_id = :u AND date(day) BETWEEN date(:a) AND date(:b)
+    """), {"u": user.id, "a": dates[0], "b": dates[-1]}).fetchall()}
 
-    # Which scope to copy: whatever the launching day already carries.
+    return {
+        "weekday": start.strftime("%A"),
+        "months": months,
+        "max_months": REPEAT_MONTHS_MAX,
+        "dates": [{"date": d, "marked": d in marked} for d in dates],
+    }
+
+
+@router.post("/api/me/days-off/weekday")
+def set_weekday_occurrences(payload: dict, user=Depends(get_current_user), db=Depends(get_db)):
+    """Apply an exact set of same-weekday dates.
+
+    `dates` is the complete list that should end up marked, out of the ones
+    this weekday offers in the window. Anything of that weekday inside the
+    window and not in the list is cleared; **nothing outside that weekday or
+    that window is touched**, which is the whole point — a blanket "clear
+    every Wednesday" took days the member had chosen one at a time.
+    """
+    day = (payload or {}).get("day")
+    if not day:
+        raise HTTPException(400, "day required")
+    _reject_past(day)
+    start = _parse_date(day)
+    # The window has to be the one the member was looking at, or saving would
+    # clear dates they were never shown.
+    window, _months = _repeat_window(start, (payload or {}).get("months"))
+    window_set = set(window)
+
+    wanted = {str(d)[:10] for d in (payload or {}).get("dates") or []}
+    # Only dates this call is entitled to touch, so a crafted payload cannot
+    # reach a Tuesday or next decade.
+    wanted &= window_set
+    today = date.today().isoformat()
+    wanted = {d for d in wanted if d >= today}
+
+    # Scope follows the launching day, as a single click does.
     rows = db.execute(text("""
         SELECT artist_id FROM member_days_off
         WHERE user_id = :u AND date(day) = date(:d)
@@ -706,27 +741,35 @@ def repeat_day_weekly(payload: dict, user=Depends(get_current_user), db=Depends(
     if 0 in scopes:
         scopes = [0]
 
-    for d in dates:
-        if 0 in scopes:
-            # Holds the invariant the toggle keeps: a day is held by either
-            # one global row or some band rows, never both.
+    added = removed = 0
+    for d in window:
+        if d < today:
+            continue
+        present = db.execute(text("""
+            SELECT 1 FROM member_days_off
+            WHERE user_id = :u AND date(day) = date(:d) LIMIT 1
+        """), {"u": user.id, "d": d}).first() is not None
+        if d in wanted and not present:
+            for sc in scopes:
+                db.execute(text("""
+                    INSERT OR IGNORE INTO member_days_off (user_id, artist_id, day)
+                    VALUES (:u, :a, :d)
+                """), {"u": user.id, "a": sc, "d": d})
+            added += 1
+        elif d not in wanted and present:
             db.execute(text("""
                 DELETE FROM member_days_off
                 WHERE user_id = :u AND date(day) = date(:d)
             """), {"u": user.id, "d": d})
-        for sc in scopes:
-            db.execute(text("""
-                INSERT OR IGNORE INTO member_days_off (user_id, artist_id, day)
-                VALUES (:u, :a, :d)
-            """), {"u": user.id, "a": sc, "d": d})
+            removed += 1
 
     db.execute(text("""
         INSERT INTO availability_reminders (user_id, send_count) VALUES (:u, 0)
         ON CONFLICT(user_id) DO UPDATE SET send_count = 0
     """), {"u": user.id})
     db.commit()
-    return {"ok": True, "action": "mark", "days": len(dates),
-            "weekday": start.strftime("%A")}
+    return {"ok": True, "weekday": start.strftime("%A"),
+            "added": added, "removed": removed, "marked": len(wanted)}
 
 
 @router.post("/api/me/days-off/scope")

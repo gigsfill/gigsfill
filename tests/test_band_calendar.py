@@ -1043,7 +1043,8 @@ def test_a_past_day_cannot_be_marked(db):
     Nothing reads them — every availability query filters `>= today` — so the
     click wrote a row that would never be seen by a bandmate, a booking
     warning or an email."""
-    from backend.routes.availability import _toggle_day, repeat_day_weekly, set_day_scope
+    from backend.routes.availability import (_toggle_day, set_weekday_occurrences,
+                                             list_weekday_occurrences, set_day_scope)
     from fastapi import HTTPException
     import datetime
 
@@ -1052,8 +1053,10 @@ def test_a_past_day_cannot_be_marked(db):
 
     for call, what in (
         (lambda: _toggle_day(db, f["user"], f["band_a"], yesterday, mark_scope=0), "toggle"),
-        (lambda: repeat_day_weekly({"day": yesterday, "action": "mark"},
-                                   user=type("U", (), {"id": f["user"]})(), db=db), "repeat"),
+        (lambda: set_weekday_occurrences({"day": yesterday, "dates": [yesterday]},
+                                         user=type("U", (), {"id": f["user"]})(), db=db), "weekday set"),
+        (lambda: list_weekday_occurrences(yesterday,
+                                          user=type("U", (), {"id": f["user"]})(), db=db), "weekday list"),
         (lambda: set_day_scope({"day": yesterday, "bands": "all"},
                                user=type("U", (), {"id": f["user"]})(), db=db), "scope"),
     ):

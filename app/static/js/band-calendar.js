@@ -110,6 +110,53 @@
       "  color:var(--text-gray); border-radius:11px; padding:2px 10px;",
       "  font-size:0.72rem; cursor:pointer; }",
       ".gfbc-rep:hover { border-color:var(--cyan); color:var(--cyan); }",
+      /* The weekday picker. Scrollable rather than paged: a year of one
+         weekday is ~53 rows, which is long but not so long that paging it
+         would be kinder than a scroll. */
+      /* nowrap so "Repeat for the Next" cannot break across two lines, and
+         the select sizes to its content rather than filling the row. */
+      ".gfbc-pick-range { display:flex; align-items:center; gap:8px; margin:0 0 10px;",
+      "  font-size:0.8rem; color:var(--text); white-space:nowrap; }",
+      ".gfbc-pick-range > span { white-space:nowrap; }",
+      ".gfbc-pick-months { background:#0f1116; border:1px solid var(--border);",
+      "  color:var(--text); border-radius:6px; padding:4px 8px; font-size:0.8rem;",
+      "  width:auto; min-width:0; flex:0 0 auto; }",
+      ".gfbc-pick-note { margin:0 0 10px; font-size:0.76rem; color:var(--text-gray);",
+      "  line-height:1.5; }",
+      ".gfbc-pick-tools { display:flex; gap:8px; margin-bottom:8px; }",
+      ".gfbc-pick-tools button { background:rgba(255,255,255,0.05);",
+      "  border:1px solid var(--border); color:var(--text-gray); border-radius:11px;",
+      "  padding:2px 10px; font-size:0.72rem; cursor:pointer; }",
+      ".gfbc-pick-tools button:hover { border-color:var(--cyan); color:var(--cyan); }",
+      ".gfbc-pick-list { max-height:44vh; overflow-y:auto; border:1px solid var(--border);",
+      "  border-radius:8px; padding:4px 6px; }",
+      ".gfbc-pick { display:flex; align-items:center; gap:9px; padding:5px 6px;",
+      "  font-size:0.82rem; color:var(--text); border-radius:5px; cursor:pointer; }",
+      ".gfbc-pick:hover { background:rgba(255,255,255,0.04); }",
+      /* The dark checkbox the rest of the site uses (modals-legacy.css). The
+         browser default renders a light box, which on this panel reads as a
+         hole punched in it. Drawn here rather than borrowed, because the
+         sheet mounts on <body>, outside any .modal-clean ancestor. */
+      ".gfbc-pick input[type=\"checkbox\"] { appearance:none; -webkit-appearance:none;",
+      "  width:16px; height:16px; box-sizing:border-box; border:1px solid #555;",
+      "  border-radius:4px; background:#0f1116; cursor:pointer; flex-shrink:0;",
+      /* Grid rather than absolute offsets. The tick is a rotated L, so its
+         visual centre is not its box centre — hand-tuned top/left values
+         looked fine at one size and sat high-left here. place-content does
+         the centring and the small nudge corrects for the rotation. */
+      "  display:inline-grid; place-content:center; margin:0; }",
+      ".gfbc-pick input[type=\"checkbox\"]:checked { background:#2563eb;",
+      "  border-color:#2563eb; }",
+      ".gfbc-pick input[type=\"checkbox\"]:checked::after { content:\"\";",
+      "  width:4px; height:8px; margin-top:-2px;",
+      "  border:solid #ffffff; border-width:0 2px 2px 0; transform:rotate(45deg); }",
+      ".gfbc-pick-foot { display:flex; justify-content:flex-end; gap:8px; margin-top:12px; }",
+      ".gfbc-pick-foot button { border-radius:6px; padding:7px 15px; font-size:0.8rem;",
+      "  cursor:pointer; }",
+      ".gfbc-pick-cancel { background:rgba(255,255,255,0.06); border:1px solid var(--border);",
+      "  color:var(--text); }",
+      ".gfbc-pick-save { background:var(--cyan); border:none; color:#06121a; font-weight:700; }",
+      ".gfbc-pick-save[disabled] { opacity:0.6; cursor:default; }",
       ".gfbc-scope-band { margin-top:8px; padding-top:8px;",
       "  border-top:1px solid rgba(148,163,184,0.16); }",
       ".gfbc-dow { display:grid; grid-template-columns:repeat(7,1fr); gap:4px; margin-bottom:4px; }",
@@ -495,6 +542,17 @@
       });
     });
 
+    // Open on today rather than on nothing. The panel is the only place the
+    // calendar explains itself, and an empty one on arrival reads as broken —
+    // worse, a stale `selected` from a previous render made it look like the
+    // calendar had chosen a day at random. Only ever a default: once someone
+    // clicks or hovers, that wins. (2026-10-05)
+    if (!this.selected) {
+      var todayIso_ = iso(new Date());
+      if (this.root.querySelector('.gfbc-cell[data-day="' + todayIso_ + '"]')) {
+        this.selected = todayIso_;
+      }
+    }
     if (this.selected) this.showDetail(this.selected);
   };
 
@@ -612,17 +670,145 @@
   // month or two, so the page cannot actually tell whether a weekday is
   // marked a year out, and a checkbox that guesses wrong is worse than a
   // button that says what it does. (2026-10-05)
+  function weekdayName(day) {
+    return ["Sunday", "Monday", "Tuesday", "Wednesday",
+            "Thursday", "Friday", "Saturday"][new Date(day + "T12:00:00").getDay()];
+  }
+
   Cal.prototype.repeatBlock = function (day) {
-    var d = new Date(day + "T12:00:00");
-    var wd = ["Sunday", "Monday", "Tuesday", "Wednesday",
-              "Thursday", "Friday", "Saturday"][d.getDay()];
+    var wd = weekdayName(day);
     return '<div class="gfbc-repeat">' +
-      '<span class="gfbc-repeat-lbl">Every ' + esc(wd) + '</span>' +
-      '<button type="button" class="gfbc-rep" data-rep="mark" data-day="' + day +
-        '" title="Mark every ' + esc(wd) + ' for the next year">Mark all</button>' +
-      '<button type="button" class="gfbc-rep" data-rep="clear" data-day="' + day +
-        '" title="Clear every ' + esc(wd) + ' for the next year">Clear all</button>' +
+      '<span class="gfbc-repeat-lbl">Repeat Weekly?</span>' +
+      '<button type="button" class="gfbc-rep" data-day="' + day +
+        '" title="Choose which ' + esc(wd) + 's you are unavailable">' +
+        "Pick Which " + esc(wd) + "s..." + "</button>" +
       "</div>";
+  };
+
+  // The weekday picker. "Mark all / Clear all" was the first attempt and it
+  // was destructive: clearing every Wednesday also took a Wednesday the
+  // member had marked months ago for something unrelated, which the page
+  // could not even see — the grid holds a month or two, the repeat reaches a
+  // year. So the dates are fetched with their current state and shown as a
+  // list to tick, and saving applies exactly that set. Nothing implicit.
+  // (2026-10-05)
+  Cal.prototype.openWeekdayPicker = async function (day, months) {
+    var self = this;
+    var wd = weekdayName(day);
+    // Remembered per calendar for the session, so someone setting up several
+    // weekdays at six months does not reset the box each time.
+    months = months || this._repeatMonths || 3;
+    this._repeatMonths = months;
+    if (!this._pickId) {
+      this._pickId = "gfbcPick_" + (this.root.id || Math.random().toString(36).slice(2));
+    }
+    var host = document.getElementById(this._pickId);
+    if (!host) {
+      host = document.createElement("div");
+      host.className = "gfbc-modal";
+      host.id = this._pickId;
+      document.body.appendChild(host);
+      // Same dismissal as the all-dates sheet, and on <body> for the same
+      // reason: render() rewrites root.innerHTML and would tear this out.
+      host.addEventListener("click", function (e) {
+        if (e.target === host || (e.target.closest && e.target.closest("[data-close]"))) {
+          host.classList.remove("open");
+        }
+      });
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") host.classList.remove("open");
+      });
+    }
+    host.innerHTML = '<div class="gfbc-sheet"><div class="gfbc-sheet-head">' +
+      "<h4>" + esc(wd) + "s</h4>" +
+      '<button type="button" data-close="1" aria-label="Close">\u00D7</button>' +
+      '</div><div class="gfbc-sheet-body"><p class="gfbc-empty">Loading\u2026</p></div></div>';
+    host.classList.add("open");
+
+    var data;
+    try {
+      var r = await fetch("/api/me/days-off/weekday?day=" + encodeURIComponent(day) +
+                          "&months=" + encodeURIComponent(months),
+                          { credentials: "include" });
+      if (!r.ok) throw new Error("load");
+      data = await r.json();
+    } catch (e) {
+      host.querySelector(".gfbc-sheet-body").innerHTML =
+        '<p class="gfbc-empty">Could not load those dates.</p>';
+      return;
+    }
+
+    var rows = data.dates.map(function (x) {
+      var d = new Date(x.date + "T12:00:00");
+      var label = d.toLocaleDateString(undefined,
+        { month: "short", day: "numeric", year: "numeric" });
+      return '<label class="gfbc-pick"><input type="checkbox" value="' + x.date + '"' +
+             (x.marked ? " checked" : "") + "> <span>" + esc(label) + "</span></label>";
+    }).join("");
+
+    var opts = "";
+    for (var mo = 1; mo <= (data.max_months || 12); mo++) {
+      opts += '<option value="' + mo + '"' + (mo === data.months ? " selected" : "") +
+              ">" + mo + (mo === 1 ? " month" : " months") + "</option>";
+    }
+
+    host.querySelector(".gfbc-sheet-body").innerHTML =
+      '<div class="gfbc-pick-range">' +
+        '<span>Repeat for the Next</span>' +
+        '<select class="gfbc-pick-months">' + opts + "</select>" +
+      "</div>" +
+      '<p class="gfbc-pick-note">Ticked days are ones you cannot play. ' +
+      "Unticking one clears it; the rest of your calendar is untouched.</p>" +
+      '<div class="gfbc-pick-tools">' +
+        '<button type="button" data-all="1">Tick all</button>' +
+        '<button type="button" data-none="1">Untick all</button>' +
+      "</div>" +
+      '<div class="gfbc-pick-list">' + rows + "</div>" +
+      '<div class="gfbc-pick-foot">' +
+        '<button type="button" data-close="1" class="gfbc-pick-cancel">Cancel</button>' +
+        '<button type="button" data-save="1" class="gfbc-pick-save">Save</button>' +
+      "</div>";
+
+    var body = host.querySelector(".gfbc-sheet-body");
+    var boxes = function () { return body.querySelectorAll('input[type="checkbox"]'); };
+
+    // Changing the range redraws from the server rather than trimming the
+    // list here: a longer window has dates whose current state this page has
+    // never seen, and guessing them is what the picker exists to avoid.
+    body.querySelector(".gfbc-pick-months").addEventListener("change", function () {
+      self.openWeekdayPicker(day, parseInt(this.value, 10));
+    });
+    body.querySelector("[data-all]").addEventListener("click", function () {
+      boxes().forEach(function (b) { b.checked = true; });
+    });
+    body.querySelector("[data-none]").addEventListener("click", function () {
+      boxes().forEach(function (b) { b.checked = false; });
+    });
+    body.querySelector("[data-save]").addEventListener("click", async function () {
+      var btn = this;
+      btn.disabled = true; btn.textContent = "Saving\u2026";
+      var picked = Array.prototype.slice.call(boxes())
+        .filter(function (b) { return b.checked; })
+        .map(function (b) { return b.value; });
+      try {
+        var r = await fetch("/api/me/days-off/weekday", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ day: day, dates: picked, months: months })
+        });
+        if (!r.ok) throw new Error("save");
+        var j = await r.json();
+        host.classList.remove("open");
+        self.status(j.weekday + "s updated \u2014 " + j.added + " added, " +
+                    j.removed + " cleared", "ok");
+        self._loadedKey = "";
+        await self.load();
+      } catch (e) {
+        btn.disabled = false; btn.textContent = "Save";
+        self.status("Could not save those dates.", "err");
+      }
+    });
   };
 
   Cal.prototype.scopeBlock = function (bands, isAll, pickedIds, headClass, day) {
@@ -732,27 +918,7 @@
     // so the two screens cannot disagree about what a scope is.
     // One handler for both calendars, like the scope checkboxes above it.
   box.querySelectorAll(".gfbc-rep").forEach(function (el) {
-    el.addEventListener("click", async function () {
-      var action = el.dataset.rep, d = el.dataset.day;
-      self2.status("Saving\u2026");
-      try {
-        var r = await fetch("/api/me/days-off/repeat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "include",
-          body: JSON.stringify({ day: d, action: action })
-        });
-        if (!r.ok) { self2.status("Could not save that.", "err"); return; }
-        var j = await r.json();
-        self2.status(
-          (action === "mark" ? "Marked every " : "Cleared every ") + j.weekday, "ok");
-        self2.selected = d;
-        self2._loadedKey = "";        // the whole grid changed, not one cell
-        await self2.load();
-      } catch (e) {
-        self2.status("Could not save that.", "err");
-      }
-    });
+    el.addEventListener("click", function () { self2.openWeekdayPicker(el.dataset.day); });
   });
 
   box.querySelectorAll(".gfbc-band").forEach(function (el) {
