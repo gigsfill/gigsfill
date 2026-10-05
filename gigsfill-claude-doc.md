@@ -14,6 +14,8 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Self-reported dates are included, because they render identically on the profile (Changelog 2026-10-05e) and a feed that omitted them would disagree with the page offering it. Their UIDs are namespaced `extgig-` so an external row can never collide with a gig id and silently replace it in someone's calendar.
 
+  **The private feed had the same gap, and it mattered more.** `artist_ical` only ever queried `gigs`, so an artist who subscribed to their own calendar saw themselves **free on nights they were playing** — the one thing a calendar must never get wrong. Both feeds now carry self-reported dates, and the test is parametrised across both: fixing one and missing the other is exactly what happened. The private feed keeps the artist's own notes and pay; the public one carries neither.
+
   **UI:** a "📅 Subscribe to Calendar Feed" link in the public calendar legend. `webcal://` for Apple/Outlook, copy-the-link for Google — see the note below on why Google gets no one-click.
 
 - **2026-10-05f (Subscribable calendar feeds):** The `.ics` endpoints existed but only as an authenticated one-time **download** — add it to Google or Apple and it never changes again, so a gig booked tomorrow never appears. They now also accept a signed `token` query parameter, which is what makes them subscribable: a calendar app polls the URL on its own schedule and sends no cookies.

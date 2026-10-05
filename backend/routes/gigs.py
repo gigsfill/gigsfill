@@ -8894,6 +8894,43 @@ def artist_ical(artist_id: int, token: str = None,
             "description": "\n".join(parts),
         })
 
+    # 2026-10-05: the artist's own self-reported dates. This is their diary,
+    # so a feed that showed only the gigs GigsFill brokered told them they
+    # were free on nights they are playing -- the one thing a calendar must
+    # never get wrong. Same rows the public feed carries, plus the notes they
+    # wrote, which are theirs to see.
+    ext_rows = db.execute(
+        text("""
+            SELECT id, venue_name, venue_address, venue_city, venue_state,
+                   date, start_time, end_time, notes
+            FROM artist_external_gigs
+            WHERE artist_id = :aid AND date >= date('now', '-1 day')
+            ORDER BY date ASC
+        """),
+        {"aid": artist_id}
+    ).mappings().all()
+    for r in ext_rows:
+        parts = []
+        if r["venue_name"]:
+            parts.append(f"Venue: {r['venue_name']}")
+        if r["notes"]:
+            parts.append(f"Notes: {r['notes']}")
+        events.append({
+            "id": r["id"],
+            # Namespaced so a self-reported row can never collide with a gig
+            # id and silently replace it in the subscriber's calendar.
+            "uid": f"extgig-{r['id']}-{artist_id}@gigsfill.com",
+            "date": r["date"],
+            "start_time": r["start_time"],
+            "end_time": r["end_time"],
+            "summary": r["venue_name"] or "Gig",
+            "location": ", ".join(filter(None, [
+                r["venue_address"], r["venue_city"], r["venue_state"]
+            ])),
+            "description": "\n".join(parts),
+        })
+
+    events.sort(key=lambda e: (str(e["date"]), str(e["start_time"] or "")))
     ics = _build_ical(events, f"{artist_name} – GigsFill Calendar")
     filename = f"gigsfill-{artist_name.lower().replace(' ', '-')}.ics"
     return _Response(

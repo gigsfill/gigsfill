@@ -195,7 +195,7 @@ def public_feed_db(feed_db):
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             artist_id INTEGER, venue_name VARCHAR, venue_address VARCHAR,
             venue_city VARCHAR, venue_state VARCHAR,
-            date VARCHAR, start_time VARCHAR, end_time VARCHAR
+            date VARCHAR, start_time VARCHAR, end_time VARCHAR, notes TEXT
         )"""))
     feed_db.execute(text(
         "UPDATE venues SET address_line_1 = '9 Stage Rd', city = 'Nashville', "
@@ -203,9 +203,10 @@ def public_feed_db(feed_db):
     feed_db.execute(text("""
         INSERT INTO artist_external_gigs
             (id, artist_id, venue_name, venue_address, venue_city, venue_state,
-             date, start_time, end_time)
+             date, start_time, end_time, notes)
         VALUES (5, 70, 'The Deck', '101 Pier Ave', 'Hermosa Beach', 'CA',
-                date('now', '+9 days'), '20:00', '22:00')"""))
+                date('now', '+9 days'), '20:00', '22:00',
+                'Bring the small PA')"""))
     feed_db.execute(text("""
         INSERT INTO gigs (id, venue_id, artist_id, date, start_time, end_time,
                           status, pay, notes)
@@ -221,7 +222,8 @@ def test_the_public_feed_never_carries_pay_or_notes(public_feed_db):
     body = res.body.decode()
     assert "BEGIN:VEVENT" in body, "no events rendered; test would pass vacuously"
     assert "450" not in body, "pay leaked into the public feed"
-    for word in ("Pay:", "door", "guarantee", "Load in", "555-1234", "Notes:"):
+    for word in ("Pay:", "door", "guarantee", "Load in", "555-1234", "Notes:",
+                 "Bring the small PA"):
         assert word.lower() not in body.lower(), f"{word!r} leaked into the public feed"
 
 
@@ -240,3 +242,37 @@ def test_a_missing_artist_is_404_not_an_empty_calendar(public_feed_db):
     with pytest.raises(HTTPException) as e:
         _public_feed(4242, request=None, db=public_feed_db)
     assert e.value.status_code == 404
+
+
+# ------------------------------------------- self-reported dates, both feeds
+# These were in the public feed but not the private one, so an artist who
+# subscribed saw themselves free on nights they were playing. A calendar that
+# under-reports is worse than no calendar, so both feeds are asserted here
+# together — fixing one and missing the other is exactly what happened.
+
+_private_feed = artist_ical
+
+
+@pytest.mark.parametrize("feed", ["private", "public"])
+def test_both_feeds_carry_self_reported_dates(public_feed_db, feed):
+    if feed == "private":
+        body = _private_feed(
+            70, token=calendar_feed.make_token("artist", 70, 0),
+            user=None, db=public_feed_db).body.decode()
+    else:
+        body = _public_feed(70, request=None, db=public_feed_db).body.decode()
+
+    assert "Test Venue" in body, "GigsFill booking missing"
+    assert "The Deck" in body, f"self-reported date missing from the {feed} feed"
+    assert "101 Pier Ave" in body, "self-reported address missing"
+    # Namespaced UID: a self-reported row must never collide with a gig id.
+    assert "extgig-5-" in body
+
+
+def test_the_private_feed_still_shows_the_artist_their_own_pay(public_feed_db):
+    """Guards the opposite mistake: stripping pay from the artist's own feed
+    while making the public one safe."""
+    body = _private_feed(
+        70, token=calendar_feed.make_token("artist", 70, 0),
+        user=None, db=public_feed_db).body.decode()
+    assert "450" in body, "the artist's own feed should still show their pay"
