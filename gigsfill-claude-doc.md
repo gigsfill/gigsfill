@@ -34,6 +34,14 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified by driving the real JS against the real route handlers on a copy of the production DB: click → `rows=[0]`, both boxes ticked; untick one → `rows=[1]`; re-tick → `rows=[0]`; untick both → cleared; and one click to mark, one to clear throughout.
 
+- **2026-10-05d (The sender's note: quoted at the end, and prefilled again):** Two changes to how a sender's own words reach the recipient.
+
+  **Neither modal ever let a sender edit the body** — both only take a note — and that stays. The labels now say so: "Add a personal note", with a line beneath explaining that the rest is written for them and the note appears quoted with their name under it.
+
+  **Placement.** The recommend email put the note in a green block high up, before the reader knew what GigsFill was, which made it read as another paragraph of preamble. It now renders as a quote with "&mdash; &lt;sender&gt;" beneath, after the six points and immediately before the CTA: the email makes its case, then someone the reader knows vouches, then the button. The invite email already did this.
+
+  **Prefilled, on the owner's call** — reversing the removal earlier the same day. The objection then was to the wording, which read as marketing copy in the first person; the defaults now describe one thing the sender actually did, so they stay true if left alone. The venue-facing one is about the calendar being less work; the artist-facing one is about what changes for the artist. Clearing the box drops the quote from the email entirely.
+
 - **2026-10-05c (Artist invitation email rewritten; recommend email locked in):** The "Invite Artists" email was a headline, one sentence and a button — it never said what GigsFill does for the artist. Rewritten on the same principles as the recommend email.
 
   **The hook is the venue, not the platform.** Subject and headline both lead with the venue's name — "Venue Demo is booking through GigsFill" — because that is the one fact in the email an artist can check for themselves. Then six things it does *for them*: their open dates in one place, booking without waiting on a reply, the room known before saying yes, everything in writing, paid the day after the show, and one profile plus the availability calendar so a band is not booked into a night half the line-up is away.

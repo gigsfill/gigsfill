@@ -670,16 +670,29 @@ async function submitFeedback() {
 }
 
 // ===== RECOMMEND MODAL =====
+// Starting points for the two "personal note" boxes. A blank box was tried and
+// dropped: it asks someone to write an advert for a product they do not sell,
+// and most sent nothing. These are deliberately plain and first-person — the
+// job is to give them something to edit, not something to send unread. Each is
+// about one thing the sender actually did, so it stays true if they keep it,
+// and the box can be cleared entirely, which drops the quote from the email.
+var RECOMMEND_DEFAULT_NOTE =
+  "We moved our bookings to GigsFill last month. It has made filling the " +
+  "calendar a lot less work, so I wanted you on it too.";
+
+// Aimed at the artists, not at another venue: what changes for them.
+var INVITE_DEFAULT_NOTE =
+  "We have moved our bookings over to GigsFill. It should make it easier for " +
+  "you to see our open dates and grab the ones you want \u2014 and you will be " +
+  "paid right after you play.";
+
 function openRecommendModal(event) {
   if (event) event.preventDefault();
   document.querySelector('.user-dropdown')?.classList.remove('open');
   document.getElementById('recommendModal').classList.add('open');
   document.getElementById('recName').value = '';
   document.getElementById('recEmail').value = '';
-  // Left blank on purpose. A prefilled note was tried and dropped: it put
-  // words in the sender's mouth about their own venue, which is the one part
-  // of this email that has to be genuine or it is worth nothing.
-  document.getElementById('recMessage').value = '';
+  document.getElementById('recMessage').value = RECOMMEND_DEFAULT_NOTE;
   document.getElementById('recStatus').textContent = '';
   document.getElementById('recSubmitBtn').disabled = false;
   document.getElementById('recSubmitBtn').textContent = 'Send Recommendation';
@@ -825,7 +838,7 @@ function openInviteArtistsModal(event) {
 
   // Reset rest of the form
   document.getElementById('invEmails').value = '';
-  document.getElementById('invMessage').value = '';
+  document.getElementById('invMessage').value = INVITE_DEFAULT_NOTE;
   document.getElementById('invStatus').textContent = '';
   document.getElementById('invSubmitBtn').disabled = false;
   document.getElementById('invSubmitBtn').textContent = 'Send Invitations';
