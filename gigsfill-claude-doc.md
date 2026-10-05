@@ -34,6 +34,16 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified by driving the real JS against the real route handlers on a copy of the production DB: click → `rows=[0]`, both boxes ticked; untick one → `rows=[1]`; re-tick → `rows=[0]`; untick both → cleared; and one click to mark, one to clear throughout.
 
+- **2026-10-05j (A recommendation that failed to send was recorded as sent):** Found while answering "what data do we actually collect about the emails I send", with a batch of venue invitations about to go out.
+
+  `_send_raw_email` **returns False on failure rather than raising** — the same behaviour noted earlier the same day, when a send timed out and printed nothing. `send_recommend_email` discarded that return, so its `except` only ever caught template errors, and a send that genuinely failed fell straight through to the `INSERT`.
+
+  The consequence is worse than a missing email. The row **claims the address**: the next person to recommend that venue is refused as "already recommended", the sender sees it listed as Sent, and nothing ever arrived. Across a batch that loses recipients one at a time, silently, with no way to tell which.
+
+  Now the return value is checked, nothing is written unless the send succeeded, and the endpoint answers `502 {ok:false, send_failed:true}` so the sender is told the address is still free to retry. Proved by stubbing the mailer to fail: response correct, and `affiliate_recommend_emails` unchanged at 2 rows.
+
+  **What is actually recorded per recommendation**, for reference: sender, recipient email and name, affiliate code, `sent_at`, `clicked` + `clicked_at`, `resend_count` + `last_resent_at`; signup and conversion are derived at read time. **Not** recorded: delivery, bounces, or opens. The artist-invitation table does track bounces (`bounce_reason`, `status='bounced'`) — recommendations have no equivalent, which is the next gap if that matters.
+
 - **2026-10-05i (Recommendation tracking shows the click it was already recording):** Asked whether there is a page showing whether an invite was opened or converted. There is — **user profile → Affiliate → Sent Recommendations** — and it was throwing away a signal it already had.
 
   `/api/affiliate/track/{code}` has set `clicked` and `clicked_at` on the row since the May audit, and `/api/affiliate/my-emails` returned both. But the status ladder never consulted them, so a recipient who read the email and followed the link was indistinguishable from one who ignored it — both read **Sent**. That is the difference between worth following up and not worth bothering.

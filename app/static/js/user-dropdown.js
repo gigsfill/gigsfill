@@ -781,6 +781,13 @@ async function submitRecommendation() {
       }
     };
 
+    if (data && data.send_failed) {
+      halted('Not sent',
+        'The invitation could not be sent just now. <strong>Nothing was recorded</strong>, ' +
+        'so this address is still free to try again in a moment.');
+      return;
+    }
+
     if (data && data.already_member) {
       halted('Already on GigsFill',
         'That email address already has a GigsFill account, so no invitation was sent. ' +

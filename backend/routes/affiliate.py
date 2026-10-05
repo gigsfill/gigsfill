@@ -342,9 +342,27 @@ async def send_recommend_email(request: Request, user=Depends(get_current_user),
         }
         subject = es.render_template(template["subject"], variables)
         body    = es.render_template(template["body"], variables)
-        es._send_raw_email(to_email=recipient_email, subject=subject, html_body=body)
+        # The return value matters. _send_raw_email swallows SMTP failures and
+        # returns False rather than raising, so `except` below only ever caught
+        # template errors — a send that actually failed fell straight through
+        # to the INSERT. (2026-10-05)
+        sent_ok = bool(es._send_raw_email(
+            to_email=recipient_email, subject=subject, html_body=body))
     except Exception as e:
         logger.error(f"Recommend email send failed: {e}")
+        sent_ok = False
+
+    # Nothing is recorded unless it went. Writing the row on a failed send
+    # claimed the address permanently — the next person to recommend them is
+    # refused as "already recommended", the sender sees "Sent", and no email
+    # ever arrived. A batch would lose recipients one at a time, silently.
+    if not sent_ok:
+        logger.error(f"Recommend email NOT sent to {recipient_email}; no row written")
+        return JSONResponse(
+            {"ok": False, "send_failed": True,
+             "message": "The invitation could not be sent just now. Nothing was "
+                        "recorded, so you can try this address again."},
+            status_code=502)
 
     # Log the send
     db.execute(text("""
