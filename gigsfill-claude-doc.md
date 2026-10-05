@@ -34,6 +34,18 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified by driving the real JS against the real route handlers on a copy of the production DB: click → `rows=[0]`, both boxes ticked; untick one → `rows=[1]`; re-tick → `rows=[0]`; untick both → cleared; and one click to mark, one to clear throughout.
 
+- **2026-10-05h (The last silent "make preferred" path is gone):** Asked where "Make Preferred Now" was used besides the calendar. The answer was **nowhere** — and it should not have been used there either.
+
+  Three call sites looked alike and were not. The Artists tab and the Activity Centre call `/api/preferred-artists/{row_id}/approve`, which approves an artist's **own request** — the artist asked, the venue says yes. Only the calendar's Search Artists panel called `/api/venues/{vid}/preferred-artists/{aid}/approve`, which sets `status='approved'` outright and sends **nothing**.
+
+  The codebase had already reached this conclusion once. The sibling endpoint's docstring, from 2026-09-29: *"this used to set `status='approved'` outright — the artist was never asked and never told. That's wrong: preferred status is not a label, it changes real things for the artist. It bypasses the venue's booking-approval gate, and it can carry `pay_*_override` / `frequency_days_override` values the artist never agreed to. An artist could be 'preferred' at a venue they had never heard of."* That reasoning applies word for word to the proactive endpoint, which was missed at the time.
+
+  The panel now offers one button, **Invite as Preferred…**, which emails the artist and leaves them `invited` until they accept. `invited` grants nothing — every privilege check tests `approved` explicitly. This matches what the Artists tab and the artist profile page already did.
+
+  `approvePreferredArtist()` is left in place, deliberately unreferenced and commented as dead, so the next person to read it finds the reasoning rather than a button-shaped hole.
+
+  **Still open:** `POST /api/venues/{venue_id}/preferred-artists/{artist_id}/approve` is live and unauthenticated by nothing more than venue ownership. No UI calls it, but it will still silently approve anyone who posts to it. Removing it, or making it notify, is a backend decision left with the owner.
+
 - **2026-10-05g (The Search Artists page is gone):** Asked while tightening it: why does this exist? It did not survive the question, and the work done on it that day went with it.
 
   There were **three** surfaces for two jobs. The calendar's Search Artists panel filters artists and offers Approve Preferred / Ban / Remove Ban. The Artists tab (`my-artists.js`) offers Approve / Deny / Revoke / Ban / Remove Ban / Rate. `artist-discovery.html` sat between them and duplicated both — which is why tightening it kept turning up the same faults the rest of the day had: a second filter UI, a second vocabulary for one status ("They Requested"), and a "Review" button that existed only because the real action lived on another screen.
