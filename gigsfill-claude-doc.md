@@ -34,6 +34,18 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified by driving the real JS against the real route handlers on a copy of the production DB: click → `rows=[0]`, both boxes ticked; untick one → `rows=[1]`; re-tick → `rows=[0]`; untick both → cleared; and one click to mark, one to clear throughout.
 
+- **2026-10-05c (Artist invitation email rewritten; recommend email locked in):** The "Invite Artists" email was a headline, one sentence and a button — it never said what GigsFill does for the artist. Rewritten on the same principles as the recommend email.
+
+  **The hook is the venue, not the platform.** Subject and headline both lead with the venue's name — "Venue Demo is booking through GigsFill" — because that is the one fact in the email an artist can check for themselves. Then six things it does *for them*: their open dates in one place, booking without waiting on a reply, the room known before saying yes, everything in writing, paid the day after the show, and one profile plus the availability calendar so a band is not booked into a night half the line-up is away.
+
+  **Nothing claims a catalogue of venues.** There are two. "Get discovered by venues near you" would be a promise the product cannot keep, and these go to artists the sender already works with.
+
+  **No claim about what the artist keeps.** `platform_fee_split` is `split`, so the artist pays half of the 10% — the email says "free to join, no monthly fee", which is true, and stops there. The old "no commitment required" went, because preferred status and a signed contract are commitments.
+
+  **`invite_artists_multi_venue` builds its own MIME** rather than going through `EmailService`, so it did not pick up the plain-text part added earlier the same day. It calls `_html_to_text` directly now, with the same "failure skips the text part, never fails the send" rule.
+
+  The recommend email is final and is now the default text for every user.
+
 - **2026-10-05b (Recommend email stopped claiming a marketplace that does not exist yet):** The owner asked whether the wording implied a mature marketplace. It did, and the numbers make it concrete: **4 artists, 2 venues, 0 reviews, 1 city**. The closing paragraph invited the reader to "search local artists by type, line-up and style" and "read what other venues thought of them". A venue owner who acts on that finds four acts and no reviews — and since this email is sent to people the sender knows personally, that costs the sender, not just the platform.
 
   **Not reframed as "be one of the first".** Points 1-6 are the strongest part and none of them need a network: bring your own roster, post your gigs, set your rules, publish your venue details, pay once, contracts. All true for a single venue with zero other users. A "get in early" pitch asks for a favour and would undersell a product that works on day one.

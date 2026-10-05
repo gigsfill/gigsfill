@@ -860,25 +860,66 @@ def _invite_render_email(invitee_email, inviter_first_name, venues, message, sig
             f'"{_html.escape(message)}"<div style="margin-top:8px;font-style:normal;font-weight:500;color:#0369a1;">'
             f'— {inviter_safe}</div></div>'
         )
+    # Written for an artist who has never heard of GigsFill. The hook is not
+    # the platform, it is that a venue they already play is now booking through
+    # it — the one fact in this email they can check for themselves.
+    #
+    # Nothing here claims a catalogue of venues. There are two at the time of
+    # writing, so "get discovered by venues near you" would be a promise the
+    # product cannot keep, and these go to artists the sender actually knows.
     if is_existing_user:
-        main_text = (
-            f'<p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#4b5563;">'
-            f'<strong>{inviter_safe}</strong> from {venues_phrase} wants to connect on GigsFill! '
-            f'Log in and you\'ll be asked whether to request preferred-artist status at '
-            f'{"all of these venues" if len(names) > 1 else "this venue"} in one click.</p>'
+        lead = (
+            f'<strong>{inviter_safe}</strong> at {venues_phrase} is booking through '
+            f'<strong>GigsFill</strong>, and has added you. Log in and you will be asked '
+            f'whether to request preferred-artist status at '
+            f'{"all of these venues" if len(names) > 1 else "this venue"} &mdash; one click.'
         )
         cta_text = "Log In to GigsFill"
         cta_url = login_url
     else:
-        main_text = (
-            f'<p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#4b5563;">'
-            f'<strong>{inviter_safe}</strong> from {venues_phrase} is using <strong>GigsFill</strong> '
-            f'and invited you to join. Create a free artist account and you\'ll be asked whether to '
-            f'request preferred-artist status at {"all of these venues" if len(names) > 1 else "this venue"} '
-            f'right after signup.</p>'
+        lead = (
+            f'<strong>{inviter_safe}</strong> at {venues_phrase} is booking through '
+            f'<strong>GigsFill</strong> and invited you to join. It is free, and right after '
+            f'signup you will be asked whether to request preferred-artist status at '
+            f'{"all of these venues" if len(names) > 1 else "this venue"}.'
         )
         cta_text = "Create Your Free Artist Account"
         cta_url = signup_url
+
+    _pt = '<tr><td style="padding:0 0 12px;" valign="top">'
+    _h  = '<div style="font-weight:600;color:#111827;font-size:14px;">'
+    _b  = '<div style="font-size:14px;color:#4b5563;line-height:1.55;">'
+    main_text = (
+        f'<p style="margin:0 0 20px;font-size:15px;line-height:1.6;color:#4b5563;">{lead}</p>'
+        f'<p style="margin:0 0 22px;font-size:15px;line-height:1.6;color:#4b5563;">'
+        f'GigsFill is where {venues_phrase} now posts the nights they need covered. '
+        f'Nothing changes about your relationship &mdash; it just means the dates, the details '
+        f'and the money stop living in text messages.</p>'
+        '<p style="margin:0 0 12px;font-size:13px;font-weight:700;letter-spacing:0.04em;'
+        'text-transform:uppercase;color:#065f46;">What it does for you</p>'
+        '<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin:0 0 24px;">'
+        + _pt + _h + '1. Their open dates, in one place</div>'
+        + _b + 'See every night they need covered and take the ones you can play, instead of '
+               'waiting to hear what is left.</div></td></tr>'
+        + _pt + _h + '2. Book without waiting on a reply</div>'
+        + _b + 'As a preferred artist you can claim their open nights directly. No phone tag, '
+               'no waiting to hear back.</div></td></tr>'
+        + _pt + _h + '3. Know the room before you say yes</div>'
+        + _b + 'Stage, sound, lighting, load-in, what time you can get in, the bar and food tab, '
+               'and what the night pays &mdash; on the gig, before you commit.</div></td></tr>'
+        + _pt + _h + '4. Everything in writing</div>'
+        + _b + 'Both sides sign the contract online, so the terms you agreed are the terms on the '
+               'night. Paper contracts are also available.</div></td></tr>'
+        + _pt + _h + '5. Paid the day after the show</div>'
+        + _b + 'The payment goes out automatically the day after you play. No invoicing, no '
+               'waiting on a check.</div></td></tr>'
+        + '<tr><td style="padding:0;" valign="top">' + _h + '6. One profile, one calendar</div>'
+        + _b + 'Your music, video and set list in one place. Every member can mark the days they '
+               'cannot play, so you do not get booked into a night half the line-up is away.'
+               '</div></td></tr>'
+        '</table>'
+    )
+
     body_html = f'''<!DOCTYPE html>
 <html><head><meta charset="utf-8"></head>
 <body style="margin:0;padding:0;background:#f8f9fa;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;">
@@ -886,16 +927,16 @@ def _invite_render_email(invitee_email, inviter_first_name, venues, message, sig
 <tr><td>
 <table role="presentation" width="100%" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,0.08);">
 <tr><td style="padding:32px 40px 24px;border-bottom:1px solid #eee;">
-<span style="font-size:18px;font-weight:700;letter-spacing:0.15em;color:#1a1a2e;">GIGSFILL</span>
+<img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height:40px;width:160px;max-width:160px;display:block;border:0;outline:none;">
 </td></tr>
 <tr><td style="padding:32px 40px;">
-<h1 style="margin:0 0 16px;font-size:22px;font-weight:600;color:#1a1a2e;">You're Invited! 🎶</h1>
+<h1 style="margin:0 0 18px;font-size:21px;line-height:1.35;font-weight:600;color:#1a1a2e;">{venues_phrase} is booking through GigsFill</h1>
 {main_text}
 {personal_note}
 <div style="text-align:center;margin:32px 0;">
 <a href="{cta_url}" style="display:inline-block;background:#06b6d4;color:#ffffff;padding:14px 32px;text-decoration:none;border-radius:6px;font-size:15px;font-weight:600;">{cta_text}</a>
 </div>
-<p style="margin:0 0 16px;font-size:13px;color:#9ca3af;text-align:center;">Free to sign up · No commitment required</p>
+<p style="margin:0 0 16px;font-size:13px;color:#9ca3af;text-align:center;">Free to join &middot; No monthly fee</p>
 <p style="margin:24px 0 0;font-size:11px;color:#9ca3af;text-align:center;">Not interested? <a href="{decline_url}" style="color:#9ca3af;text-decoration:underline;">Decline this invitation</a></p>
 </td></tr>
 <tr><td style="padding:24px 40px;background:#f8f9fa;border-top:1px solid #eee;">
@@ -904,7 +945,9 @@ def _invite_render_email(invitee_email, inviter_first_name, venues, message, sig
 </table>
 </td></tr></table>
 </body></html>'''
-    subject = f"{inviter_first_name or 'A venue'} from {names[0] if len(names) == 1 else f'{len(names)} venues'} invited you to join GigsFill!"
+    # The venue's name is the part an artist recognises, so it leads.
+    _where = names[0] if len(names) == 1 else f"{len(names)} venues"
+    subject = f"{_where} is booking through GigsFill \u2014 you're invited"
     return subject, body_html
 
 
@@ -1038,6 +1081,19 @@ def invite_artists_multi_venue(data: dict, user=Depends(get_current_user), db=De
                 msg['From'] = _fa((from_name, smtp_email)) if from_name else smtp_email
                 msg['To'] = email
                 msg['X-Mailer'] = 'GigsFill'
+                # This path builds its own MIME rather than going through
+                # EmailService, so it needs the text alternative too — the
+                # same reason given on _html_to_text: a multipart/alternative
+                # with only an HTML part is an alternative to nothing, and a
+                # mild spam signal. Text first; failure skips it, never fails
+                # the send.
+                try:
+                    from backend.email_service import _html_to_text as _h2t
+                    _txt = _h2t(body_html)
+                    if _txt:
+                        msg.attach(_MT(_txt, 'plain'))
+                except Exception:
+                    pass
                 msg.attach(_MT(body_html, 'html'))
                 _smtp_send(smtp_server, smtp_port, smtp_email, smtp_password, msg)
             except (_smtp.SMTPRecipientsRefused, _smtp.SMTPDataError) as _bounce_e:
