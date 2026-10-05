@@ -868,20 +868,20 @@ def _invite_render_email(invitee_email, inviter_first_name, venues, message, sig
     # writing, so "get discovered by venues near you" would be a promise the
     # product cannot keep, and these go to artists the sender actually knows.
     if is_existing_user:
+        # The headline already makes the announcement, so the lead carries on
+        # from it rather than repeating the sentence word for word.
         lead = (
-            f'<strong>{inviter_safe}</strong> at {venues_phrase} is booking through '
-            f'<strong>GigsFill</strong>, and has added you. Log in and you will be asked '
+            f'<strong>{inviter_safe}</strong> has added you. Log in and you will be asked '
             f'whether to request preferred-artist status at '
-            f'{"all of these venues" if len(names) > 1 else "this venue"} &mdash; one click.'
+            f'{"all of these venues" if len(names) > 1 else venues_phrase} &mdash; one click.'
         )
         cta_text = "Log In to GigsFill"
         cta_url = login_url
     else:
         lead = (
-            f'<strong>{inviter_safe}</strong> at {venues_phrase} is booking through '
-            f'<strong>GigsFill</strong> and invited you to join. It is free, and right after '
+            f'<strong>{inviter_safe}</strong> invited you to join. It is free, and right after '
             f'signup you will be asked whether to request preferred-artist status at '
-            f'{"all of these venues" if len(names) > 1 else "this venue"}.'
+            f'{"all of these venues" if len(names) > 1 else venues_phrase}.'
         )
         cta_text = "Create Your Free Artist Account"
         cta_url = signup_url
@@ -930,7 +930,7 @@ def _invite_render_email(invitee_email, inviter_first_name, venues, message, sig
 <img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height:40px;width:160px;max-width:160px;display:block;border:0;outline:none;">
 </td></tr>
 <tr><td style="padding:32px 40px;">
-<h1 style="margin:0 0 18px;font-size:21px;line-height:1.35;font-weight:600;color:#1a1a2e;">{venues_phrase} is booking through GigsFill</h1>
+<h1 style="margin:0 0 18px;font-size:21px;line-height:1.35;font-weight:600;color:#1a1a2e;">{inviter_safe} from {venues_phrase} is booking through GigsFill</h1>
 {main_text}
 {personal_note}
 <div style="text-align:center;margin:32px 0;">
@@ -945,9 +945,12 @@ def _invite_render_email(invitee_email, inviter_first_name, venues, message, sig
 </table>
 </td></tr></table>
 </body></html>'''
-    # The venue's name is the part an artist recognises, so it leads.
+    # The person and the room together are what an artist recognises — a venue
+    # name alone could be anyone on staff, and a first name alone could be
+    # anyone at all.
+    _who = inviter_first_name or "A venue"
     _where = names[0] if len(names) == 1 else f"{len(names)} venues"
-    subject = f"{_where} is booking through GigsFill \u2014 you're invited"
+    subject = f"{_who} from {_where} is booking through GigsFill"
     return subject, body_html
 
 
@@ -1078,7 +1081,20 @@ def invite_artists_multi_venue(data: dict, user=Depends(get_current_user), db=De
             try:
                 msg = _MM('alternative')
                 msg['Subject'] = subject
-                msg['From'] = _fa((from_name, smtp_email)) if from_name else smtp_email
+                # "Jenelle from 14 Cannons (via GigsFill)". An artist opens
+                # mail from a venue they play; they do not open mail from a
+                # platform they have never heard of. Display name only — the
+                # envelope and the From address stay ours, so SPF, DKIM and
+                # DMARC are unaffected, and "via GigsFill" keeps it honest
+                # about who actually sent it.
+                _vnames = [v["venue_name"] for v in target_venues_info if v.get("venue_name")]
+                if first_name and len(_vnames) == 1:
+                    _disp = f"{first_name} from {_vnames[0]} (via GigsFill)"
+                elif first_name:
+                    _disp = f"{first_name} (via GigsFill)"
+                else:
+                    _disp = from_name
+                msg['From'] = _fa((_disp, smtp_email)) if _disp else smtp_email
                 msg['To'] = email
                 msg['X-Mailer'] = 'GigsFill'
                 # This path builds its own MIME rather than going through
