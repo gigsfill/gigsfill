@@ -2,11 +2,29 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** October 4, 2026.
+**Last updated:** October 5, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-10-05t (Artist tip jar — QR codes, and GigsFill stays out of the money):** Artists can publish a Venmo and/or PayPal tip jar on their public profile.
+
+  **Why we don't process tips.** Running a $5 tip through Stripe costs 2.9% + $0.30 — **8.9%** — against a fee model built for large transactions (`platform_min_fee` is $20), plus ~$2/month per active Connect account, so a tip-only artist loses money on the account fee alone. Worse, tips come from the public: a disputed $10 tip costs the $10 **plus a ~$15 dispute fee**. Taking a cut of tips instead is reputationally expensive in live music. So GigsFill is the **surface, not the processor** — zero fees, zero chargebacks, no money-transmission exposure, and tips stay off the artist's 1099-K. Note the earlier Venmo/PayPal deferral does **not** apply here: that was about charging venues *off-session* (needs PayPal Reference Transactions); a tip is on-session and one-off.
+
+  **Handles, not uploaded images — but both are supported.** `backend/services/tip_jar.py` normalises whatever the artist pastes (profile URL, app share link, `@name`, bare handle) to a bare handle, then renders a QR with `segno`. Handles re-render crisp at flyer print size and survive a provider changing its link format. An artist who prefers their own code (branding, a preset amount) can upload it, and the upload wins; removing it falls back to the generated one.
+
+  **Schema** (`artists`, mirrored in `models.py`): `venmo_handle`, `paypal_handle`, `venmo_qr_path`, `paypal_qr_path`, `tips_public INTEGER DEFAULT 1`. Defaults **on** — an artist who enters a handle wants it used, and a second box to tick just loses tips. Still a real toggle; when off, the public endpoint strips the handles *and* the paths.
+
+  **Endpoints** (`routes/artists.py`): `GET /api/tip-qr.svg?provider=&handle=` (public, stateless, 24h cache) returns the QR as SVG — viewBox-only so one response scales from a profile tile to a printed flyer, and explicitly black-on-white because an inverted code defeats many phone cameras. It can't be used as a general QR generator: the handle is charset-checked then interpolated into the provider's own template. `POST`/`DELETE /api/artists/{id}/tip-qr/{provider}` store and clear an uploaded image (reuses `validate_upload` from `routes/media.py`, so magic bytes are checked).
+
+  **The upload reads itself back.** `read_uploaded_qr()` decodes the image via `pyzbar` to auto-fill the username and to reject a PayPal code dropped in the Venmo row. Strictly best-effort — a missing `libzbar0`, an unreadable image, or an unrecognised link shape all accept the upload anyway. `pyzbar` is marked OPTIONAL in `requirements.txt` for that reason; `segno` is required.
+
+  **UI.** Tip Jar card in `app/artist-edit.html` (Section 6b) — username box with **Upload QR / Replace / Remove** inline on the same row, dark checkbox, live preview labelled *generated* or *your upload*. Public profile gets a `sec-tips` section (`artist-profile-v2.js: renderTips`) that **only appears when a handle or an upload exists**; otherwise `present["sec-tips"]` is false and `renderNav` hides the section and its nav link.
+
+  **Two CSS traps worth remembering.** The global `input, select, textarea` rule applies `padding: 10px 12px`, which under `border-box` turns a 16px checkbox into a 26x22 rectangle — reset `padding: 0`. And `input[type="checkbox"]` (0,1,1) outranks a bare `.class` (0,1,0), so the selector has to be `input.tip-check`. Both were caught by measuring the rendered box, not by reading the CSS.
+
+  **Tests** (`tests/test_tip_jar.py`, 39): paste-shape normalisation for both providers, rejection of half-pasted URLs and wrong-charset handles, the stateless endpoint, upload/replace/delete, the wrong-provider rejection cleaning up its file, access control, and a decoder round-trip. Verified beyond the suite: both served SVGs were rasterised in Chromium at real display size and decoded back to the right URL with `pyzbar`, and all four public-profile visibility states were driven on the live page with the API response intercepted.
 
 - **2026-10-04 (One click clears a day off, whatever marked it):** Reported: *"If I click a day to say unavailable, it defaults all bands, good. But I have to click twice to clear."*
 
@@ -3395,6 +3413,9 @@ The "me" endpoints — what's relevant to the current user.
 - `GET /artists/{artist_id}` — public profile data
 - `GET /api/artists/{artist_id}` — full artist data (auth required)
 - `GET /api/artists/{artist_id}/access-check` — used by `artist.book-gigs.js` on page load to gate the page
+- `GET /api/tip-qr.svg?provider=&handle=` — public, stateless tip-jar QR as SVG (see Changelog 2026-10-05t)
+- `POST /api/artists/{artist_id}/tip-qr/{provider}` — upload the artist's own QR image (wins over the generated one)
+- `DELETE /api/artists/{artist_id}/tip-qr/{provider}` — remove it, falling back to the generated code
 - `PUT /artists/{artist_id}` — update artist (auth + access check)
 - `GET /api/artists/{artist_id}/venues` — list of venues this artist has any relationship with (preferred status + booked gigs)
 - `GET /api/artists/{artist_id}/venues/{venue_id}/gigs` — past + upcoming gigs at one venue

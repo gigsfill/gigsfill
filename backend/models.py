@@ -80,6 +80,15 @@ class Artist(Base):
     hero_logo_y = Column(Float)
     # Jul 1 2026: MC-type equipment gate (see db.py notes).
     has_own_equipment = Column(Boolean, default=False)
+    # 2026-10-05 — mirrors backend/db.py. Tip jar handles; GigsFill renders a
+    # QR from these but never processes the money. tips_public gates whether
+    # they appear on the public profile.
+    venmo_handle = Column(Text)
+    paypal_handle = Column(Text)
+    # Uploaded QR images; when present they win over the generated code.
+    venmo_qr_path = Column(Text)
+    paypal_qr_path = Column(Text)
+    tips_public = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     user = relationship("User")

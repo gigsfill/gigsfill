@@ -56,6 +56,7 @@
     { id: "sec-setlist", label: "Setlist" },
     { id: "sec-reviews", label: "Reviews" },
     { id: "sec-venues",  label: "Venues" },
+    { id: "sec-tips",    label: "Tips" },
     { id: "sec-contact", label: "Contact" }
   ];
   var present = {};
@@ -766,6 +767,61 @@
     ["tiktok",    "tiktok_url",    "TikTok"]
   ];
 
+  // 2026-10-05: tip jar. The money never touches GigsFill -- these link
+  // straight to the artist's own Venmo/PayPal. The server only sends the
+  // handles when the artist opted in, so an absent handle here means either
+  // "never set one" or "set but kept private"; both render nothing.
+  function renderTips(a) {
+    var PROVIDERS = [
+      { key: "venmo",  label: "Venmo",  color: "#008CFF" },
+      { key: "paypal", label: "PayPal", color: "#003087" }
+    ];
+    // A tip jar is live if the artist gave us a handle to draw from OR
+    // uploaded their own code -- either one is enough to show.
+    var live = PROVIDERS.filter(function (p) {
+      return (a[p.key + "_handle"] || "").trim() || (a[p.key + "_qr_path"] || "").trim();
+    });
+    if (!live.length) { present["sec-tips"] = false; return; }
+    present["sec-tips"] = true;
+
+    var html = '<p style="color:var(--v2-dimmer);font-size:0.9rem;margin:0 0 20px;line-height:1.6;">' +
+      'Scan with your phone camera to send ' + esc(a.name || "them") + ' a tip directly. ' +
+      'GigsFill takes nothing — it all goes to the band.</p>' +
+      '<div style="display:flex;gap:26px;flex-wrap:wrap;">';
+    live.forEach(function (p) {
+      var handle = (a[p.key + "_handle"] || "").trim();
+      var uploaded = (a[p.key + "_qr_path"] || "").trim();
+      // Their own upload wins over the code we'd draw: it may carry
+      // branding or a preset amount we can't reproduce from a handle.
+      var qr = uploaded || ("/api/tip-qr.svg?provider=" + encodeURIComponent(p.key) +
+               "&handle=" + encodeURIComponent(handle));
+      // The QR is for someone standing in the room with a second phone; the
+      // surrounding card is a link so that whoever is already ON their phone
+      // can just tap it.
+      // With an uploaded code and no handle there is no URL to tap through
+      // to, so the card renders as a plain scannable tile instead of a link.
+      var href = !handle ? "" : (p.key === "venmo"
+        ? "https://venmo.com/u/" + encodeURIComponent(handle)
+        : "https://paypal.me/" + encodeURIComponent(handle));
+      html += (href
+          ? '<a href="' + esc(href) + '" target="_blank" rel="noopener noreferrer" ' +
+            'style="text-decoration:none;text-align:center;display:block;">'
+          : '<div style="text-align:center;">') +
+        // White plate: a QR has to stay dark-on-light to scan reliably, so it
+        // cannot inherit this page's dark theme.
+        '<span style="background:#fff;padding:12px;border-radius:12px;display:inline-block;line-height:0;">' +
+        '<img src="' + esc(qr) + '" alt="' + esc(p.label) + ' tip QR code for ' + esc(a.name || "") + '" ' +
+        'style="display:block;width:150px;height:150px;object-fit:contain;" /></span>' +
+        '<span style="display:block;margin-top:9px;font-size:0.85rem;font-weight:700;color:' + p.color + ';">' +
+        esc(p.label) + '</span>' +
+        (handle ? '<span style="display:block;font-size:0.76rem;color:var(--v2-dimmer);">' +
+                  esc(handle) + '</span>' : "") +
+        (href ? '</a>' : '</div>');
+    });
+    html += "</div>";
+    $("v2Tips").innerHTML = html;
+  }
+
   function renderContact(a) {
     present["sec-contact"] = true;
 
@@ -924,6 +980,7 @@
     renderAbout(artist);
     renderDates(gigs);
     renderSetlist(setlist);
+    renderTips(artist);
     renderContact(artist);
     renderNav();
 

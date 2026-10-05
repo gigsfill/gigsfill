@@ -542,6 +542,28 @@ def setup_database():
     # better off to one side of whatever the photo's subject is.
     "hero_logo_x REAL",
     "hero_logo_y REAL",
+    # 2026-10-05: tip jar. We store the artist's own Venmo/PayPal *handle*
+    # and render a QR from it -- GigsFill never touches tip money. Processing
+    # a $5 tip costs ~8.9% in Stripe fees against a fee model built for a $20
+    # minimum, and tips invite chargebacks from the public at a size where one
+    # dispute fee eats a dozen tips. See backend/services/tip_jar.py.
+    # Handles, not URLs: they re-render crisp at flyer print size and survive
+    # a provider changing its link format.
+    "venmo_handle TEXT",
+    "paypal_handle TEXT",
+    # 2026-10-05: optionally an artist uploads the QR image Venmo/PayPal
+    # generated for them, instead of letting us draw one from the handle.
+    # When set, this wins over the generated code -- their own image may
+    # carry branding or a preset amount we can't reproduce. Clearing it
+    # falls back to the generated QR, so the two are never both shown.
+    "venmo_qr_path TEXT",
+    "paypal_qr_path TEXT",
+    # Defaults ON: an artist who bothers to enter a Venmo handle wants fans
+    # to be able to use it, so making them tick a second box to publish it
+    # just loses tips. Still a real toggle -- someone saving a handle only
+    # for a flyer can untick it. (Safe to default 1: the column had not
+    # reached any database before this changed.)
+    "tips_public INTEGER DEFAULT 1",
 ])
     
     # ==========================================

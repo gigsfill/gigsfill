@@ -1,10 +1,12 @@
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Response
 from backend.db import get_db
 from backend.routes.auth import get_current_user
 from backend.models import Artist
 from backend.us_cities import find_city
+from backend.services import tip_jar
 from sqlalchemy import text
 import os, shutil
+import time as _time
 
 router = APIRouter()
 
@@ -177,6 +179,11 @@ def get_artist(artist_id: int, user=Depends(get_current_user), db=Depends(get_db
                 a.tiktok_url,
                 a.website_url,
                 COALESCE(a.website_public, 0) as website_public,
+                a.venmo_handle,
+                a.paypal_handle,
+                a.venmo_qr_path,
+                a.paypal_qr_path,
+                COALESCE(a.tips_public, 0) as tips_public,
                 a.social_order,
                 a.latitude,
                 a.longitude,
@@ -277,6 +284,11 @@ def get_artist_public(artist_id: int, db=Depends(get_db)):
                 tiktok_url,
                 website_url,
                 COALESCE(website_public, 0) as website_public,
+                venmo_handle,
+                paypal_handle,
+                venmo_qr_path,
+                paypal_qr_path,
+                COALESCE(tips_public, 0) as tips_public,
                 social_order,
                 hero_media_id,
                 hero_focal_x,
@@ -298,7 +310,168 @@ def get_artist_public(artist_id: int, db=Depends(get_db)):
     if not row:
         raise HTTPException(404)
 
-    return dict(row)
+    out = dict(row)
+
+    # Tip handles are opt-in. An artist may save one to put on a flyer
+    # without wanting it listed on their public profile, so strip the fields
+    # entirely rather than returning them empty -- a null here is the same
+    # signal to the frontend as "never set one", which is what we want.
+    if not int(out.get("tips_public") or 0):
+        out["venmo_handle"] = None
+        out["paypal_handle"] = None
+        out["venmo_qr_path"] = None
+        out["paypal_qr_path"] = None
+    out["tip_links"] = {
+        provider: tip_jar.tip_url(provider, out.get(provider + "_handle"))
+        for provider in ("venmo", "paypal")
+        if out.get(provider + "_handle")
+    }
+    return out
+
+# -----------------------------
+# TIP JAR QR
+# -----------------------------
+@router.get("/api/tip-qr.svg")
+def tip_qr(provider: str, handle: str):
+    """Render a payment QR for one handle.
+
+    Stateless on purpose. The edit page needs a live preview before the
+    artist has opted in to showing tips publicly, and the public profile
+    already receives the handle in its payload (gated there by tips_public),
+    so neither caller needs a DB round trip and this needs no auth.
+
+    It also can't be used as a generic QR generator pointed at an arbitrary
+    URL: the handle is normalized and charset-checked, then interpolated
+    into the provider's own link template, so the encoded destination is
+    always venmo.com or paypal.me.
+    """
+    try:
+        norm = tip_jar.normalize_handle(provider, handle)
+    except tip_jar.TipHandleError as e:
+        raise HTTPException(400, str(e))
+    url = tip_jar.tip_url(provider, norm)
+    if not url:
+        raise HTTPException(404, "No handle supplied")
+    return Response(
+        content=tip_jar.qr_svg(url),
+        media_type="image/svg+xml",
+        # The code is a pure function of (provider, handle), both of which
+        # are in the query string -- so a changed handle is a different URL
+        # and can never serve a stale code.
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+# -----------------------------
+# TIP JAR QR UPLOAD
+# -----------------------------
+def _tip_access(artist_id, user, db):
+    """Owner or entity_user, matching the gate on update_artist."""
+    row = db.execute(
+        text("""
+            SELECT 1 FROM artists a
+            WHERE a.id = :id
+              AND (
+                a.user_id = :uid
+                OR EXISTS (
+                  SELECT 1 FROM entity_users eu
+                  WHERE eu.entity_type = 'artist'
+                    AND eu.entity_id = a.id
+                    AND eu.user_id = :uid
+                )
+              )
+        """),
+        {"id": artist_id, "uid": user.id},
+    ).first()
+    if not row:
+        raise HTTPException(403)
+
+
+@router.post("/api/artists/{artist_id}/tip-qr/{provider}")
+def upload_tip_qr(artist_id: int, provider: str, file: UploadFile = File(...),
+                  user=Depends(get_current_user), db=Depends(get_db)):
+    """Store the QR image an artist generated in the Venmo/PayPal app.
+
+    Some artists want their own code -- it can carry their photo, or a preset
+    amount -- so an upload wins over the one we draw from the handle. We try
+    to read the code back: if it decodes we can fill in the username for them
+    and catch a PayPal code dropped in the Venmo row, but a code we can't
+    read is still accepted. The artist can see the image they uploaded, and
+    that is the thing that has to be right.
+    """
+    if provider not in tip_jar.PROVIDERS:
+        raise HTTPException(404, "Unknown tip provider")
+    _tip_access(artist_id, user, db)
+
+    from backend.routes.media import validate_upload
+    ext = validate_upload(file, "picture")
+
+    folder = f"app/static/uploads/artist/{artist_id}/tipqr"
+    os.makedirs(folder, exist_ok=True)
+    # Deterministic name, one per provider: re-uploading replaces rather than
+    # accumulating orphans. Any prior extension is cleared first so a .png
+    # replacing a .jpg doesn't leave the old file being served.
+    for stale in os.listdir(folder):
+        if stale.rsplit(".", 1)[0] == provider:
+            try: os.remove(os.path.join(folder, stale))
+            except OSError: pass
+    dest = f"{folder}/{provider}.{ext}"
+    with open(dest, "wb") as out:
+        shutil.copyfileobj(file.file, out)
+
+    # Cache-bust: the path is stable across re-uploads, so without a version
+    # the browser keeps showing the previous code.
+    public_path = "/" + dest[len("app/"):] + f"?v={int(_time.time())}"
+
+    decoded = tip_jar.read_uploaded_qr(dest)
+    warning = None
+    handle = None
+    if decoded:
+        got_provider, got_handle = decoded
+        if got_provider != provider:
+            os.remove(dest)
+            raise HTTPException(
+                400,
+                f"That looks like a {tip_jar.PROVIDERS[got_provider]['label']} QR code. "
+                f"Upload it in the {tip_jar.PROVIDERS[got_provider]['label']} row instead.",
+            )
+        handle = got_handle
+
+    db.execute(
+        text(f"""
+            UPDATE artists
+               SET {provider}_qr_path = :path
+                   {", " + provider + "_handle = :handle" if handle else ""}
+             WHERE id = :id
+        """),
+        ({"path": public_path, "handle": handle, "id": artist_id} if handle
+         else {"path": public_path, "id": artist_id}),
+    )
+    db.commit()
+    return {"ok": True, "qr_path": public_path, "handle": handle, "warning": warning}
+
+
+@router.delete("/api/artists/{artist_id}/tip-qr/{provider}")
+def delete_tip_qr(artist_id: int, provider: str,
+                  user=Depends(get_current_user), db=Depends(get_db)):
+    """Drop the uploaded image; the generated code takes over again."""
+    if provider not in tip_jar.PROVIDERS:
+        raise HTTPException(404, "Unknown tip provider")
+    _tip_access(artist_id, user, db)
+
+    folder = f"app/static/uploads/artist/{artist_id}/tipqr"
+    if os.path.isdir(folder):
+        for stale in os.listdir(folder):
+            if stale.rsplit(".", 1)[0] == provider:
+                try: os.remove(os.path.join(folder, stale))
+                except OSError: pass
+    db.execute(
+        text(f"UPDATE artists SET {provider}_qr_path = NULL WHERE id = :id"),
+        {"id": artist_id},
+    )
+    db.commit()
+    return {"ok": True}
+
 
 # -----------------------------
 # UPDATE (AUTOSAVE)
@@ -457,6 +630,28 @@ def update_artist(artist_id: int, data: dict, user=Depends(get_current_user), db
     # COALESCE keeps the stored value; 0 or 1 → toggle explicitly.
     _wp_in = data.get("website_public")
     _wp = None if _wp_in is None else (1 if bool(_wp_in) else 0)
+    _tp_in = data.get("tips_public")
+    _tp = None if _tp_in is None else (1 if bool(_tp_in) else 0)
+
+    # 2026-10-05: tip handles. Artists paste profile URLs, "@names" and app
+    # share links interchangeably, so normalize to a bare handle. An empty
+    # string is how the UI clears a handle, and normalize_handle returns None
+    # for it -- but None means "leave alone" to the COALESCE below, so empty
+    # input is translated to a literal "" that overwrites. A bad handle
+    # raises rather than storing something that renders an unscannable QR.
+    _tips = {}
+    for _provider in ("venmo", "paypal"):
+        _key = _provider + "_handle"
+        if _key not in data:
+            _tips[_key] = None
+            continue
+        _raw = data.get(_key)
+        try:
+            _norm = tip_jar.normalize_handle(_provider, _raw)
+        except tip_jar.TipHandleError as e:
+            raise HTTPException(400, str(e))
+        _tips[_key] = "" if _norm is None else _norm
+
     db.execute(
         text("""
             UPDATE artists SET
@@ -487,6 +682,9 @@ def update_artist(artist_id: int, data: dict, user=Depends(get_current_user), db
                 tiktok_url = COALESCE(:tiktok_url, tiktok_url),
                 website_url = COALESCE(:website_url, website_url),
                 website_public = COALESCE(:website_public, website_public),
+                venmo_handle = COALESCE(:venmo_handle, venmo_handle),
+                paypal_handle = COALESCE(:paypal_handle, paypal_handle),
+                tips_public = COALESCE(:tips_public, tips_public),
                 social_order = COALESCE(:social_order, social_order)
             WHERE id = :id
 
@@ -520,6 +718,9 @@ def update_artist(artist_id: int, data: dict, user=Depends(get_current_user), db
             "tiktok_url": data.get("tiktok_url"),
             "website_url": data.get("website_url"),
             "website_public": _wp,
+            "venmo_handle": _tips["venmo_handle"],
+            "paypal_handle": _tips["paypal_handle"],
+            "tips_public": _tp,
             "social_order": data.get("social_order"),
         }
     )
@@ -556,7 +757,15 @@ def update_artist(artist_id: int, data: dict, user=Depends(get_current_user), db
         except Exception:
             pass
 
-    return {"ok": True}
+    # Echo back the normalized tip handles. The server strips "@" and full
+    # profile URLs down to a bare handle, so without this the edit page would
+    # keep showing what was pasted while the DB held something different --
+    # and the QR preview would be built from the wrong string.
+    return {
+        "ok": True,
+        "venmo_handle": _tips["venmo_handle"],
+        "paypal_handle": _tips["paypal_handle"],
+    }
 
 # Get artist's venues (relationships)
 @router.get("/api/artists/{artist_id}/venues")
