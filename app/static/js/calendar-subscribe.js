@@ -117,20 +117,42 @@
                   "_blank", "noopener");
     });
 
-    el("gfCalSubReset").addEventListener("click", async function () {
-      if (!window.confirm(
-          "Reset this link?\n\nEvery calendar you have already subscribed " +
-          "will stop updating until you add the new link.")) return;
-      var msg = el("gfCalSubMsg");
-      this.disabled = true;
-      msg.textContent = "Resetting…";
-      try {
-        var fresh = await load(kind, id, true);
-        render(fresh, kind, id);
-        el("gfCalSubMsg").textContent = "New link ready — re-add it below.";
-      } catch (e) {
-        this.disabled = false;
-        msg.textContent = "Couldn't reset: " + e.message;
+    el("gfCalSubReset").addEventListener("click", function () {
+      var btn = this;
+      var doReset = async function () {
+        var msg = el("gfCalSubMsg");
+        btn.disabled = true;
+        msg.textContent = "Resetting…";
+        try {
+          render(await load(kind, id, true), kind, id);
+          el("gfCalSubMsg").textContent = "New link ready — re-add it below.";
+        } catch (e) {
+          btn.disabled = false;
+          msg.textContent = "Couldn't reset: " + e.message;
+        }
+      };
+      // The site's own modal, not window.confirm -- a browser dialog shows
+      // the bare domain and none of the branding, which reads like the page
+      // was hijacked at exactly the moment we are asking about a credential.
+      if (typeof window.showStyledModal === "function") {
+        window.showStyledModal(
+          "Reset this link?",
+          "<p style=\"margin:0;line-height:1.6;\">Every calendar already " +
+          "subscribed to the old link <strong>stops updating</strong> until " +
+          "you add the new one.</p>" +
+          "<p style=\"margin:12px 0 0;line-height:1.6;\">Do this if the link " +
+          "has been shared or posted somewhere it shouldn't be.</p>",
+          [
+            { text: "Keep current link", style: "ghost" },
+            { text: "Reset link", style: "danger", onClick: doReset }
+          ],
+          { tone: "warning", size: "sm" }
+        );
+      } else {
+        // gf-modals.js not on the page: still ask, rather than resetting
+        // someone's live subscriptions on a single click.
+        if (window.confirm("Reset this link? Calendars using the old link " +
+                           "will stop updating.")) doReset();
       }
     });
   }
