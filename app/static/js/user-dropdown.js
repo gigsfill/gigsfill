@@ -152,7 +152,7 @@ async function initUserDropdown() {
     // while they're on an artist page. Deep-links the first venue; a
     // multi-venue user can switch from inside the page.
     const findArtistsLink = (userVenues.length > 0 && !isArtistPage && userVenues[0] && userVenues[0].id)
-      ? `<a href="/app/artist-discovery.html?venue_id=${encodeURIComponent(userVenues[0].id)}">Find Artists</a>\n`
+      ? `<a href="/app/artist-discovery.html?venue_id=${encodeURIComponent(userVenues[0].id)}">Search Artists</a>\n`
       : '';
 
     // Create dropdown HTML

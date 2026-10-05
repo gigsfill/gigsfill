@@ -34,6 +34,20 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified by driving the real JS against the real route handlers on a copy of the production DB: click → `rows=[0]`, both boxes ticked; untick one → `rows=[1]`; re-tick → `rows=[0]`; untick both → cleared; and one click to mark, one to clear throughout.
 
+- **2026-10-05f (Search Artists page: same panel as the calendar, and a way out):** `artist-discovery.html` had its own search UI — a name box, a city box and a state dropdown, each `min-width:200px` in a flex row, above chips. The venue calendar's Search Artists panel is richer and far denser, and a venue should learn one filter UI rather than two.
+
+  **The calendar's panel is now literally the markup on this page**, lifted from `venue-create-gigs.html`: artist name, city, mile radius, artist-type pills, and the Lineup and Styles rows that appear only when Live Band is picked. Both pages read `/api/artists/search`, which returns `lat`/`lon` — that is what lets the mile radius work here without another request. Two deliberate differences: no collapse toggle, because here the search *is* the page, and results render into this page's own list.
+
+  `artist.discovery.js` was rewired to match: a Set per pill row (OR within a row, AND across rows, as on the calendar), great-circle distance for the radius with the origin resolved from the typed city, Lineup/Styles hidden and cleared when Live Band is deselected — a DJ has no lineup, so the filter could only empty the list — a result count, and a Clear Filters that resets all of it.
+
+  **Tightened.** The stats row was a 108px band of three numbers across the full width before the search was reached; it is 56px now, and the page panels drop from the prose default to `14px 16px`. Dead `.search-bar` / `.filters` / `.filter-chip` CSS removed.
+
+  **Renamed to "Search Artists"** — title, og/twitter titles, page heading and the dropdown entry — matching the panel it now shares.
+
+  **It was a dead end.** The page is only reachable from the user dropdown, and nothing on it led anywhere; the browser back button was the only exit. It is opened for a specific venue, so there is now a "&larr; Back to &lt;venue name&gt;" link to that venue's calendar, hidden until the id resolves so it never points at the calendar of no venue.
+
+  Verified by driving the real page against stubbed data: 3 artists, styles built from the data, "Los Angeles + 30mi" excludes Austin, adding DJ narrows to 1, Live Band reveals both extra rows, Clear resets to 3, and the back link reads "Back to 14 Cannons".
+
 - **2026-10-05e (HTML stopped being cached for a day):** nginx served `/app/` with `Cache-Control: public, max-age=86400` for **everything**, HTML included. A `?v=` cache-buster on a script only takes effect once the browser re-reads the HTML that names it, so after a deploy a page could stay stale for 24 hours. Several "it's still broken" reports today traced to exactly that, including one where the band availability page and the member profile page were running code an hour apart.
 
   A `map $uri $gf_cache_control` sends `.html` to `no-cache` and leaves everything else on the day-long cache; `location = /` is set outright because `$uri` is `/` there and would otherwise take the asset default. Verified after reload: HTML and `/` return `no-cache`, JS/CSS/images still return `max-age=86400`, CSP and the other security headers are untouched, and a request carrying `If-None-Match` gets a **304 with 0 bytes** — the cost is a round trip, not a re-download.

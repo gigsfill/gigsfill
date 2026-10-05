@@ -5,7 +5,7 @@
 <script>/* Audit fix May 2026 part 6: pre-paint hide so auth.guard.js redirect path doesn't flash protected DOM. auth.guard.js sets visibility=visible after auth check succeeds. */ try{document.documentElement.style.visibility="hidden";}catch(_){}</script>
 <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Find Artists – GigsFill</title>
+<title>Search Artists – GigsFill</title>
 <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
 <meta name="description" content="Discover live music artists near you. Filter by city, state, artist type, and style. Invite them to become Preferred Artists at your venue.">
 <meta name="robots" content="index, follow">
@@ -16,55 +16,26 @@
   <link rel="apple-touch-icon" href="/app/static/img/gigsfill-logo_square.png">
 <meta name="theme-color" content="#0f1419">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Find Artists for Your Venue – GigsFill">
+<meta property="og:title" content="Search Artists for Your Venue – GigsFill">
 <meta property="og:description" content="Discover live music artists near you. Filter by city, type, and style.">
 <meta property="og:url" content="https://gigsfill.com/app/artist-discovery.html">
 <meta property="og:site_name" content="GigsFill">
 <meta name="twitter:card" content="summary">
-<meta name="twitter:title" content="Find Artists for Your Venue – GigsFill">
+<meta name="twitter:title" content="Search Artists for Your Venue – GigsFill">
 <meta name="twitter:description" content="Discover live music artists near you on GigsFill.">
 
 <style>
-    .search-bar {
-      display: flex;
-      gap: 12px;
-      margin-bottom: 24px;
-      flex-wrap: wrap;
-    }
+    
 
-    .search-bar input,
-    .search-bar select {
-      flex: 1;
-      min-width: 200px;
-    }
+    
 
-    .filters {
-      display: flex;
-      gap: 12px;
-      margin-bottom: 24px;
-      flex-wrap: wrap;
-    }
+    
 
-    .filter-chip {
-      padding: 8px 16px;
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid var(--glass-border);
-      border-radius: 20px;
-      cursor: pointer;
-      transition: all 0.2s;
-      font-size: 0.875rem;
-    }
+    
 
-    .filter-chip:hover {
-      background: rgba(255, 255, 255, 0.08);
-    }
+    
 
-    .filter-chip.active {
-      background: var(--accent-cyan);
-      border-color: var(--accent-cyan);
-      color: #000000 !important;  /* Black text on cyan */
-      font-weight: 700;
-    }
+    
 
     .artist-card {
       background: rgba(255, 255, 255, 0.03);
@@ -159,36 +130,46 @@
       color: var(--text-muted);
     }
 
+    /* Tightened 2026-10-05. Three numbers were taking a 108px-tall band
+       across the full width before the search had even been reached — on a
+       laptop the filters started below the fold. They are a reference, not
+       the point of the page, so they read as one compact row. */
     .stats-row {
       display: flex;
-      gap: 24px;
-      margin-bottom: 24px;
+      gap: 10px;
+      margin-bottom: 12px;
       flex-wrap: wrap;
     }
 
     .stat-card {
       flex: 1;
-      min-width: 200px;
+      min-width: 110px;
       background: rgba(255, 255, 255, 0.03);
       border: 1px solid var(--glass-border);
-      border-radius: 12px;
-      padding: 20px;
+      border-radius: 8px;
+      padding: 8px 12px;
       text-align: center;
     }
 
     .stat-value {
-      font-size: 2rem;
+      font-size: 1.15rem;
       font-weight: 700;
       color: var(--accent-cyan);
-      margin-bottom: 8px;
+      margin-bottom: 1px;
+      line-height: 1.2;
     }
 
     .stat-label {
-      font-size: 0.875rem;
+      font-size: 0.68rem;
       color: var(--text-muted);
       text-transform: uppercase;
       letter-spacing: 0.05em;
     }
+
+    /* The panel default is generous for a page of prose; this one is a
+       control surface and a list. */
+    .dusk-column > .panel { padding: 14px 16px; margin-bottom: 12px; }
+    .dusk-column > .panel > h2 { margin: 0 0 10px; font-size: 1rem; }
   </style>
 
 <script src="/app/static/js/security.js?v=2"></script>
@@ -208,9 +189,19 @@
 </div>
 </div>
 </header>
-<script src="/app/static/js/user-dropdown.js?v=21"></script>
+<script src="/app/static/js/user-dropdown.js?v=22"></script>
 <main class="container">
 <div class="dusk-column">
+<!-- Way out. This page is only ever reached from the user dropdown, so
+     nothing on it led anywhere: no nav, no breadcrumb, and the browser
+     back button was the only exit. It is opened for a specific venue
+     (?venue_id=), so the honest destination is that venue's calendar —
+     artist.discovery.js fills the href from the same id it already reads.
+     Hidden until then, so it never points at the calendar of no venue. -->
+<a id="backToCalendar" href="#" style="display:none;align-items:center;gap:6px;
+   margin-bottom:10px;color:var(--text-muted);font-size:0.82rem;text-decoration:none;">
+  &larr; <span id="backToCalendarLabel">Back to calendar</span>
+</a>
 <!-- Stats -->
 <div class="stats-row">
 <div class="stat-card">
@@ -226,22 +217,209 @@
 <div class="stat-label">Invited</div>
 </div>
 </div>
-<!-- Search Bar -->
-<section class="panel">
-<h2>Find Artists</h2>
-<div class="search-bar">
-<input id="searchInput" placeholder="Search by name..." type="text"/>
-<input id="cityInput" placeholder="City..." type="text"/>
-<select id="stateSelect">
-<option value="">All States</option>
-</select>
+<!-- Search Artists — the same controls, markup and density as the Search
+     Artists panel on the venue calendar page (venue-create-gigs.html), so
+     a venue learns one filter UI and not two. Both read the same endpoint,
+     /api/artists/search, which returns lat/lon — which is what makes the
+     mile-radius filter work here as well.
+
+     Two differences, both deliberate: there is no collapse toggle, because
+     on this page the search IS the page rather than a panel you reveal; and
+     the results render into #artistsList below, which this page owns. -->
+<section class="panel" style="padding:14px 16px;">
+<h2 style="margin:0 0 10px;font-size:1rem;">Search Artists</h2>
+  
+
+<!-- Row 1: Artist, City, Mile Radius - Inline Labels -->
+<div style="display: grid; grid-template-columns: 2fr 1.5fr 1fr; gap: 12px; margin-bottom: 8px;">
+  <div style="position: relative; display: flex; align-items: center; gap: 8px;">
+    <label style="font-size: 0.8rem; color: var(--text-muted); white-space: nowrap; min-width: 100px;">Search by Artist</label>
+    <input type="text" id="searchArtist" placeholder="Artist name..." style="flex: 1;" autocomplete="off"/>
+    <div id="artistAutocomplete" style="
+      position: absolute;
+      top: 100%;
+      left: 108px;
+      right: 0;
+      background: rgba(15, 20, 32, 0.98);
+      border: 1px solid var(--glass-border);
+      border-radius: 8px;
+      max-height: 200px;
+      overflow-y: auto;
+      z-index: 1000;
+      display: none;
+      margin-top: 4px;
+      font-size: 0.8rem;
+      font-family: var(--font-primary);
+      color: var(--text);
+    "></div>
+  </div>
+  <div style="position: relative; display: flex; align-items: center; gap: 8px;">
+    <label style="font-size: 0.8rem; color: var(--text-muted); white-space: nowrap; min-width: 35px;">City</label>
+    <input type="text" id="searchArtistCity" placeholder="City..." style="flex: 1;" autocomplete="off"/>
+    <div id="artistCityAutocomplete" style="
+      position: absolute;
+      top: 100%;
+      left: 43px;
+      right: 0;
+      background: rgba(15, 20, 32, 0.98);
+      border: 1px solid var(--glass-border);
+      border-radius: 8px;
+      max-height: 200px;
+      overflow-y: auto;
+      z-index: 1000;
+      display: none;
+      margin-top: 4px;
+      font-size: 0.8rem;
+      font-family: var(--font-primary);
+      color: var(--text);
+    "></div>
+  </div>
+  <div style="display: flex; align-items: center; gap: 8px;">
+    <label style="font-size: 0.8rem; color: var(--text-muted); white-space: nowrap; min-width: 75px;">Mile Radius</label>
+    <input type="number" id="artistMileRadius" placeholder="20" value="20" min="0" style="flex: 1;"/>
+  </div>
 </div>
-<!-- Artist-type chips are populated from the live data rather than
-     hard-coded, so a new artist_type value doesn't silently become
-     unfilterable. -->
-<div class="filters" id="typeFilters">
-<div class="filter-chip active" data-filter="all">All Artists</div>
+
+<!-- Row 2: Artist Types - Inline Label -->
+<div style="margin-bottom: 8px; display: flex; align-items: center; gap: 8px;">
+  <label style="font-size: 0.8rem; color: var(--text-muted); white-space: nowrap; min-width: 100px;">Artist Type</label>
+  <div style="display: flex; gap: 8px; flex-wrap: wrap; flex: 1;">
+    <button class="artist-type-toggle" data-active="false" data-type="Live Band" style="
+      padding: 4px 8px;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.2);
+      color: var(--text-muted);
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.2s;
+      font-size: 0.75rem;
+      font-weight: 500;
+    ">Live Band</button>
+    <button class="artist-type-toggle" data-active="false" data-type="DJ" style="
+      padding: 4px 8px;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.2);
+      color: var(--text-muted);
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.2s;
+      font-size: 0.75rem;
+      font-weight: 500;
+    ">DJ</button>
+    <button class="artist-type-toggle" data-active="false" data-type="Comedian" style="
+      padding: 4px 8px;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.2);
+      color: var(--text-muted);
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.2s;
+      font-size: 0.75rem;
+      font-weight: 500;
+    ">Comedian</button>
+    <button class="artist-type-toggle" data-active="false" data-type="Trivia Host" style="
+      padding: 4px 8px;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.2);
+      color: var(--text-muted);
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.2s;
+      font-size: 0.75rem;
+      font-weight: 500;
+    ">Trivia Host</button>
+    <button class="artist-type-toggle" data-active="false" data-type="Open Mic MC" style="
+      padding: 4px 8px;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.2);
+      color: var(--text-muted);
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.2s;
+      font-size: 0.75rem;
+      font-weight: 500;
+    ">Open Mic MC</button>
+    <button class="artist-type-toggle" data-active="false" data-type="Karaoke MC" style="
+      padding: 4px 8px;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.2);
+      color: var(--text-muted);
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.2s;
+      font-size: 0.75rem;
+      font-weight: 500;
+    ">Karaoke MC</button>
+  </div>
 </div>
+
+<!-- Lineup Bubbles (shown when Live Band is active) - Inline Label -->
+<div id="bandFormatBubbles" style="margin-bottom: 8px; display: none;">
+  <div style="display: flex; align-items: center; gap: 8px;">
+    <label style="font-size: 0.8rem; color: var(--text-muted); white-space: nowrap; min-width: 100px;">Lineup</label>
+    <div style="display: flex; gap: 8px; flex-wrap: wrap; flex: 1;">
+      <button class="band-format-toggle" data-active="true" data-format="Solo" style="
+        padding: 4px 6px;
+        background: rgba(34, 197, 94, 0.2);
+        border: 1px solid rgba(34, 197, 94, 0.5);
+        color: #22c55e;
+        border-radius: 6px;
+        cursor: pointer;
+        transition: all 0.2s;
+        font-size: 0.75rem;
+        font-weight: 500;
+      ">Solo</button>
+      <button class="band-format-toggle" data-active="true" data-format="Duo" style="
+        padding: 4px 6px;
+        background: rgba(34, 197, 94, 0.2);
+        border: 1px solid rgba(34, 197, 94, 0.5);
+        color: #22c55e;
+        border-radius: 6px;
+        cursor: pointer;
+        transition: all 0.2s;
+        font-size: 0.75rem;
+        font-weight: 500;
+      ">Duo</button>
+      <button class="band-format-toggle" data-active="true" data-format="Trio" style="
+        padding: 4px 6px;
+        background: rgba(34, 197, 94, 0.2);
+        border: 1px solid rgba(34, 197, 94, 0.5);
+        color: #22c55e;
+        border-radius: 6px;
+        cursor: pointer;
+        transition: all 0.2s;
+        font-size: 0.75rem;
+        font-weight: 500;
+      ">Trio</button>
+      <button class="band-format-toggle" data-active="true" data-format="Full Band" style="
+        padding: 4px 6px;
+        background: rgba(34, 197, 94, 0.2);
+        border: 1px solid rgba(34, 197, 94, 0.5);
+        color: #22c55e;
+        border-radius: 6px;
+        cursor: pointer;
+        transition: all 0.2s;
+        font-size: 0.75rem;
+        font-weight: 500;
+      ">Full Band</button>
+    </div>
+  </div>
+</div>
+
+<!-- Style Bubbles (shown when Live Band is active) - Inline Label -->
+<div id="styleBubbles" style="margin-bottom: 8px; display: none;">
+  <div style="display: flex; align-items: center; gap: 8px;">
+    <label style="font-size: 0.8rem; color: var(--text-muted); white-space: nowrap; min-width: 100px;">Styles</label>
+    <div style="display: flex; gap: 8px; flex-wrap: wrap; flex: 1;" id="styleBubblesList">
+      <!-- Populated at runtime -->
+    </div>
+  </div>
+</div>
+
+<div style="display: flex; gap: 12px;">
+<button class="btn ghost" id="clearArtistFilters">Clear Filters</button>
+</div>
+<div id="artistSearchResults" style="margin-top: 4px; padding-top: 4px; padding-bottom: 0px; font-size: 0.85rem; color: var(--text-muted); font-style: italic;"></div>
 </section>
 <!-- Artists List -->
 <section class="panel">
@@ -254,7 +432,7 @@
 <script src="/app/static/js/modals.preview.js?v=2"></script>
 <script src="/app/static/js/us-states.js"></script>
 <script src="/app/static/js/city-autocomplete.js?v=3"></script>
-<script src="/app/static/js/artist.discovery.js?v=2" type="module"></script>
+<script src="/app/static/js/artist.discovery.js?v=5" type="module"></script>
 
 <footer style="text-align: center; padding: 30px 20px; color: var(--text-gray); font-size: 0.8125rem;">
   © 2026 GigsFill. Built for the music community. · <a href="/app/legal.html" style="color: var(--text-gray); text-decoration: none; border-bottom: 1px solid rgba(148,163,184,0.3);">Terms &amp; Legal</a>
