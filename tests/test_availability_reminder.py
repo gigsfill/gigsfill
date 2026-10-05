@@ -10,6 +10,8 @@ venues are booking into?
 import re
 from pathlib import Path
 
+from sqlalchemy import text
+
 ROOT = Path(__file__).resolve().parents[1]
 SVC = ROOT / "backend" / "services" / "availability_reminder.py"
 ROUTES = ROOT / "backend" / "routes" / "availability.py"
@@ -166,3 +168,59 @@ def test_the_catch_up_tail_stops_before_the_weekend():
     assert fires(0, 10) and fires(1, 10) and fires(2, 10)      # Mon-Wed
     assert not fires(3, 10) and not fires(6, 10)               # Thu, Sun
     assert not fires(0, 9) and not fires(1, 2)                 # never before 10
+
+
+def test_a_date_in_another_year_carries_the_year():
+    """The reminder goes weekly and the calendar runs 13 months ahead, so a
+    December send listing "Jan 3" is genuinely ambiguous. The year appears
+    only when it is not the current one — putting it on every line would be
+    noise on the part of the email people actually read."""
+    src = SVC.read_text()
+    i = src.index("def fmt(d):")
+    fn = src[i:i + 260]
+    assert "d.year == this_year" in fn
+    assert 'f"{base}, {d.year}"' in fn
+
+
+def test_the_greeting_never_falls_back_to_an_email_address():
+    """`name` is COALESCE(full name, email) because every other use of it
+    wants something rather than nothing. A greeting does not: "Hi
+    jeff.carta@gmail.com" is worse than no name at all."""
+    src = SVC.read_text()
+    assert "first_name" in src, "no first name is selected"
+    assert '(m["first_name"] or "there")' in src, \
+        "the greeting is back to the full-name-or-email field"
+
+
+def test_the_selection_query_actually_runs(db):
+    """The SELECT and the row unpack are positional. Adding a column to one
+    without the other raises ValueError at run time — inside the scheduler
+    thread, where the only symptom is a reminder that silently never goes.
+    That happened while adding first_name on 2026-10-05.
+
+    Running the query is the only check that catches it; counting aliases in
+    the source does not, because three of the columns are subqueries that
+    carry no AS.
+    """
+    from backend.services import availability_reminder as ar
+    import datetime
+
+    # The member has to actually be in a band, or the query returns no rows,
+    # the unpack never executes and this test passes while blind — which is
+    # exactly what the first version of it did.
+    db.execute(text("""
+        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        VALUES (91, 'Nina', 'Reyes', 'nina@test.com', 'h')
+    """))
+    db.execute(text("""
+        INSERT INTO artists (id, user_id, name, city, state)
+        VALUES (71, 91, 'Nina and the Reyes', 'Austin', 'TX')
+    """))
+    db.commit()
+    cur = db.connection().connection.cursor()
+
+    rows = ar.members_needing_reminder(cur, today=datetime.date.today())
+    assert rows, "the fixture member should be due — nothing marked, never reminded"
+    assert any(r["user_id"] == 91 for r in rows)
+    r = [x for x in rows if x["user_id"] == 91][0]
+    assert r["first_name"] == "Nina", "the greeting field is wrong or missing"

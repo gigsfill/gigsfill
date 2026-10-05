@@ -34,6 +34,16 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified by driving the real JS against the real route handlers on a copy of the production DB: click → `rows=[0]`, both boxes ticked; untick one → `rows=[1]`; re-tick → `rows=[0]`; untick both → cleared; and one click to mark, one to clear throughout.
 
+- **2026-10-05n (Reminder copy: the greeting and the dates):** Two fixes on the first real send.
+
+  **The greeting no longer falls back to an email address.** `name` is `COALESCE(full name, email)`, which is right everywhere it is used as an identifier and wrong in a greeting — "Hi jeff.carta@gmail.com" is worse than no name. A separate `first_name` is selected, falling back to "there". *(The "Hi &mdash;" seen in a preview earlier was an artifact of that preview substituting the wrong variable, not a template fault — the real sends read "Hi Jeff Carta".)*
+
+  **Dates carry the year when it is not the current one.** The reminder goes weekly against a calendar running 13 months ahead, so a December send listing "Jan 3" is genuinely ambiguous, while putting the year on every line is noise. Verified: an October send renders `Fri, Oct 16 – Sun, Oct 18`, a December one renders `Sat, Jan 23, 2027`.
+
+  **Adding a column broke the row unpack**, which is positional — `ValueError` raised inside the scheduler thread, where the only symptom would have been a reminder that silently never went. Fixed, and `test_the_selection_query_actually_runs` now runs the real query.
+
+  That test was **vacuous when first written**: with no band member in the fixture the query returned no rows, the unpack never executed, and a deliberately broken SELECT still passed. Caught by planting the break and seeing it pass. The fixture now creates a member who is genuinely due, and the same planted break fails as it should. `tests/conftest.py` gained `artists.deleted_at`, absent from the test schema though most real queries filter on it.
+
 - **2026-10-05m (First real availability reminder went out; the send window was widened):** Monday 10:00 Pacific arrived and nothing had sent. Not broken — the job runs only when a scheduler tick lands inside its window, and the email scheduler ticks **hourly**, so exactly **one tick per week** fell inside `hour == 10`. Lose that tick to a restart, or to an exception in an earlier job in the same run, and the whole week was skipped with nothing logged to say so.
 
   The gate is now `hour >= 10` on **Monday through Wednesday**. Repeats are impossible either way: `members_needing_reminder` excludes anyone whose `last_sent_at` is inside `MIN_GAP_DAYS` (7), so the first tick through sends and every later tick that week finds nobody due — which makes that gap load-bearing rather than belt-and-braces, and there is now a test saying so. The tail stops at Wednesday on purpose: a weekly nudge arriving on Friday is not the weekly nudge. The 10:00 floor applies to the catch-up days too, so a late send never lands at 1am.

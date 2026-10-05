@@ -57,6 +57,11 @@ def db():
             name VARCHAR NOT NULL,
             city VARCHAR, state VARCHAR,
             artist_type VARCHAR DEFAULT 'solo',
+            -- Soft delete. Production has had this for a long time and most
+            -- real queries filter on it, so leaving it out meant any test
+            -- touching one of those queries failed on the schema rather than
+            -- on the behaviour it was written to check.
+            deleted_at DATETIME,
             FOREIGN KEY (user_id) REFERENCES users(id)
         )
     """))

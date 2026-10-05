@@ -66,6 +66,12 @@ def members_needing_reminder(cursor, today=None):
         SELECT u.id,
                u.email,
                COALESCE(NULLIF(TRIM(u.first_name || ' ' || u.last_name), ''), u.email) AS name,
+               -- A first name on its own for the greeting. The full name
+               -- above falls back to the email address, and "Hi
+               -- jeff.carta@gmail.com" is not a greeting. NULLIF catches the
+               -- empty string; SQLite's `||` already yields NULL if either
+               -- side is NULL, which is what sends `name` to the email.
+               NULLIF(TRIM(COALESCE(u.first_name, '')), '') AS first_name,
                (SELECT MAX(d.day) FROM member_days_off d
                  WHERE d.user_id = u.id AND date(d.day) >= date(?)) AS horizon,
                (SELECT COUNT(*) FROM member_days_off d
@@ -84,7 +90,9 @@ def members_needing_reminder(cursor, today=None):
     """, (today.isoformat(), today.isoformat()))
 
     out = []
-    for uid, email, name, horizon, marked_ahead, last_sent, last_ack, sends in rows:
+    # Positional unpack, so the SELECT above and this line move together.
+    for (uid, email, name, first_name, horizon, marked_ahead,
+         last_sent, last_ack, sends) in rows:
         if horizon and str(horizon)[:10] >= cutoff:
             continue                                  # covered far enough ahead
         if last_sent and str(last_sent) > gap_before:
@@ -101,6 +109,7 @@ def members_needing_reminder(cursor, today=None):
                 days_covered = None
         out.append({
             "user_id": uid, "email": email, "name": name,
+            "first_name": first_name,
             "horizon": str(horizon)[:10] if horizon else None,
             "days_covered": days_covered,
             "marked_ahead": int(marked_ahead or 0),
@@ -142,8 +151,16 @@ def upcoming_ranges(cursor, user_id, today=None, limit=6):
             runs[-1][1] = cur
         else:
             runs.append([cur, cur])
+    # The year is shown only when it is not the current one. This email goes
+    # weekly and the calendar runs 13 months ahead, so a December send listing
+    # "Jan 3" is genuinely ambiguous — while putting the year on every line
+    # when they are all this year is noise on the one part of the email people
+    # actually read. (2026-10-05)
+    this_year = (today or date.today()).year
+
     def fmt(d):
-        return d.strftime("%a, %b ") + str(d.day)
+        base = d.strftime("%a, %b ") + str(d.day)
+        return base if d.year == this_year else f"{base}, {d.year}"
     return [(fmt(a) if a == b else f"{fmt(a)} – {fmt(b)}") for a, b in runs[:limit]], len(runs)
 
 
@@ -278,7 +295,9 @@ def send_availability_reminders(cursor, smtp_config, site_url="https://gigsfill.
         variables = {
             "subject_line": ("Your GigsFill availability is running out"
                              if m["horizon"] else "Let your band know when you're free"),
-            "member_name": m["name"],
+            # "there" rather than the email address, for an account with no
+            # first name on it.
+            "member_name": (m["first_name"] or "there"),
             "band_names": ", ".join(bands),
             "horizon_sentence": _horizon_sentence(m),
             "marked_days_html": marked_days_html,
