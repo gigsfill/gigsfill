@@ -7575,7 +7575,8 @@ function initializeArtistSearch(venueId, venueData) {
             <span style="padding:5px 10px;font-size:0.8rem;background:rgba(34,197,94,0.2);border:1px solid #22c55e;color:#22c55e;border-radius:6px;white-space:nowrap;">✓ Preferred</span>
             <button onclick="banArtistFromSearch(${_aid_safe}, '${_aname_a}', ${_vid_safe})" class="btn" style="padding:5px 10px;font-size:0.8rem;background:#7f1d1d;border:1px solid #ef4444;color:#fca5a5;white-space:nowrap;" title="Ban artist from ever booking a gig at this venue">🚫 Ban</button>
           ` : `
-            <button onclick="approvePreferredArtist(${_aid_safe}, '${_aname_a}', ${_vid_safe})" class="btn" style="padding:5px 10px;font-size:0.8rem;background:#22c55e;border:1px solid #22c55e;white-space:nowrap;" title="Add as Preferred Artist — they can book your gigs directly">Approve Preferred</button>
+            <button onclick="approvePreferredArtist(${_aid_safe}, '${_aname_a}', ${_vid_safe})" class="btn" style="padding:5px 10px;font-size:0.8rem;background:#22c55e;border:1px solid #22c55e;white-space:nowrap;" title="Make them preferred right now, without asking. No email is sent. They can book your gigs directly from this moment.">Make Preferred Now</button>
+            <button onclick="invitePreferredFromSearch(${_aid_safe}, '${_aname_a}', ${_vid_safe})" class="btn ghost" style="padding:5px 10px;font-size:0.8rem;white-space:nowrap;" title="Email an invitation they can accept or ignore. They become preferred only if they accept.">Invite\u2026</button>
             <button onclick="banArtistFromSearch(${_aid_safe}, '${_aname_a}', ${_vid_safe})" class="btn" style="padding:5px 10px;font-size:0.8rem;background:#7f1d1d;border:1px solid #ef4444;color:#fca5a5;white-space:nowrap;" title="Ban artist from ever booking a gig at this venue">🚫 Ban</button>
           `}
           </div>
@@ -7755,6 +7756,68 @@ function initializeArtistSearch(venueId, venueData) {
     invalidateGigs();
     await renderCalendar();
   }, 60000);
+}
+
+// Invite as Preferred — ask rather than assign. (2026-10-05)
+//
+// This came off the Search Artists page when that page was deleted; it was
+// the one thing there the calendar could not do. The distinction matters and
+// the two buttons are deliberately worded to make it plain:
+//
+//   Make Preferred Now  POST .../preferred-artists/{id}/approve
+//                       they are preferred immediately, no email, no consent
+//   Invite…             POST .../artists/{id}/make-preferred
+//                       emails them; preferred only once they accept
+//
+// Both are legitimate — a venue assigning its own regulars should not have to
+// wait on a reply — so neither replaces the other.
+async function invitePreferredFromSearch(artistId, artistName, venueId) {
+  const safeName = (window._vcg_esc ? _vcg_esc(artistName) : artistName) || 'this artist';
+  if (!window.showStyledModal) return;
+  window.showStyledModal(
+    'Invite as Preferred Artist',
+    `<p style="margin:0 0 10px 0;">Send <strong>${safeName}</strong> an invitation to become a
+       Preferred Artist at your venue.</p>
+     <p style="margin:0 0 14px 0;color:var(--text-gray);font-size:0.85rem;line-height:1.55;">
+       They get an email and can look at your venue before deciding.
+       <strong>They become preferred only if they accept.</strong>
+       To make them preferred straight away without asking, close this and use
+       &ldquo;Make Preferred Now&rdquo; instead.</p>
+     <label style="display:block;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-gray);margin-bottom:6px;">Add a note (optional)</label>
+     <textarea id="vcgInviteMsg" rows="3" maxlength="500"
+       placeholder="Caught your set last month &mdash; we'd love to have you on our regular list."
+       style="width:100%;box-sizing:border-box;padding:9px 11px;border-radius:6px;border:1px solid var(--border);background:var(--bg-dark,#0f1419);color:var(--text);font-size:0.85rem;resize:vertical;"></textarea>`,
+    [
+      { text: 'Cancel', style: 'ghost' },
+      { text: 'Send Invitation', style: 'primary', onClick: async () => {
+          const el = document.getElementById('vcgInviteMsg');
+          const message = el ? el.value.trim() : '';
+          try {
+            const r = await fetch(`/api/venues/${venueId}/artists/${artistId}/make-preferred`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              credentials: 'include',
+              body: JSON.stringify({ message })
+            });
+            if (!r.ok) throw new Error(await r.text());
+            // Same refresh the approve path uses, so the row restates itself.
+            if (window.artistSearch) {
+              await window.artistSearch.loadPreferredArtists();
+              window.artistSearch.displayArtists();
+            }
+            window.showSuccessModal && window.showSuccessModal(
+              'Invitation Sent',
+              `${safeName} has been emailed. They will show as preferred once they accept.`
+            );
+          } catch (e) {
+            console.error('invitePreferredFromSearch failed', e);
+            window.showErrorModal
+              ? window.showErrorModal('Could not send', `Could not invite ${safeName}. Please try again.`)
+              : alert(`Could not invite ${safeName}.`);
+          }
+        } }
+    ]
+  );
 }
 
 // v93: Approve Preferred Artist (no popups, silent execution)

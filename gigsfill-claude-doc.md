@@ -40,7 +40,16 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Deleted: `app/artist-discovery.html`, `app/static/js/artist.discovery.js`, and the dropdown entry. Finding an artist happens on the calendar, where a venue already is when a date needs filling; managing a relationship happens on the Artists tab. Removing it also retires the dead-end navigation problem, by retiring the page that was stranded.
 
-  **One real difference was lost, and it is worth knowing.** The page's Invite as Preferred opened a modal with an optional note and called `POST /api/venues/{id}/artists/{aid}/make-preferred`, which emails the artist and waits for them to accept. The calendar's Approve Preferred calls `POST /api/venues/{id}/preferred-artists/{aid}/approve`, which makes them preferred outright. Those are different flows, not the same one twice — if a venue should be able to *ask* rather than *assign*, that modal needs lifting onto the calendar panel. The endpoint is untouched and still live.
+  **The one real difference was put back on the calendar.** `invitePreferredFromSearch` now sits beside the existing approve action in the panel's result rows, so the panel can both assign and ask:
+
+  | Button | Endpoint | Effect |
+  |---|---|---|
+  | **Make Preferred Now** | `POST .../preferred-artists/{id}/approve` | Preferred immediately. No email, no consent. |
+  | **Invite…** | `POST .../artists/{id}/make-preferred` | Emails them with an optional note; preferred **only if they accept**. |
+
+  Both are legitimate — a venue assigning its own regulars should not have to wait on a reply — so neither replaces the other, and the wording is what keeps them apart. "Approve Preferred" was renamed **Make Preferred Now**, because "approve" reads like a response to a request when it is really an assignment. The ellipsis on "Invite…" says a dialogue follows. Each carries a title spelling out the consequence, and the modal itself names the other button: *"To make them preferred straight away without asking, close this and use 'Make Preferred Now' instead."*
+
+  **The original note, for the record.** The page's Invite as Preferred opened a modal with an optional note and called `POST /api/venues/{id}/artists/{aid}/make-preferred`, which emails the artist and waits for them to accept. The calendar's Approve Preferred calls `POST /api/venues/{id}/preferred-artists/{aid}/approve`, which makes them preferred outright. Those are different flows, not the same one twice — if a venue should be able to *ask* rather than *assign*, that modal needs lifting onto the calendar panel. The endpoint is untouched and still live.
 
 - **2026-10-05f (Search Artists page: same panel as the calendar, and a way out):** `artist-discovery.html` had its own search UI — a name box, a city box and a state dropdown, each `min-width:200px` in a flex row, above chips. The venue calendar's Search Artists panel is richer and far denser, and a venue should learn one filter UI rather than two.
 
