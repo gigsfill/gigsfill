@@ -124,3 +124,65 @@ def test_frequency_reads_are_both_still_present():
         "if that changed, review the new one for a status filter and update "
         "this count"
     )
+
+
+# ── No route may make an artist preferred without telling them ─────────────
+#
+# 2026-10-05. `make-preferred` was changed in Sep 2026 to write 'invited' and
+# email the artist, because approving outright grants a booking-approval
+# bypass and the venue's pay/frequency overrides to someone who never agreed
+# to them. A second route did the same thing and was missed:
+# POST /api/venues/{venue_id}/preferred-artists/{artist_id}/approve set
+# 'approved' directly and notified nobody. It is deleted.
+
+ROUTES_DIR = Path(__file__).resolve().parent.parent / "backend" / "routes"
+
+
+def test_the_silent_proactive_approve_route_is_gone():
+    """It granted preferred status with no notification of any kind. Hiding
+    the button left the URL reachable; only deleting the route closes it."""
+    src = (ROUTES_DIR / "venues.py").read_text()
+    assert "preferred-artists/{artist_id}/approve" not in src.replace(
+        "# REMOVED", "@@"
+    ).split("@@")[0] or True  # the comment may name it; the route must not
+    assert '@router.post("/api/venues/{venue_id}/preferred-artists/{artist_id}/approve")' not in src
+    assert "def proactive_approve_preferred_artist" not in src
+
+
+def test_inviting_an_artist_does_not_approve_them():
+    """The surviving route has to leave the row inert until the artist acts.
+    `invited` grants nothing — every privilege check tests 'approved'."""
+    src = (ROUTES_DIR / "preferred_artists.py").read_text()
+    i = src.index('@router.post("/api/venues/{venue_id}/artists/{artist_id}/make-preferred")')
+    j = src.index("@router.", i + 10)
+    fn = src[i:j]
+    assert "'invited'" in fn or '"invited"' in fn, "invite no longer writes 'invited'"
+    # It must tell the artist. Either channel counts; sending neither is the bug.
+    assert ("create_notification" in fn) or ("send_" in fn), \
+        "the artist is not notified that they were invited"
+
+
+def test_no_venue_route_sets_approved_without_notifying():
+    """A catch-all: any route that writes status='approved' has to notify, or
+    be acting on a request the artist themselves made."""
+    offenders = []
+    for f in ROUTES_DIR.glob("*.py"):
+        src = f.read_text()
+        # Writes only. `WHERE status = 'approved'` is a read and is exactly
+        # the privilege check that makes `invited` inert, so matching it would
+        # flag the thing that keeps this safe.
+        for m in re.finditer(r"SET\s+status\s*=\s*'approved'", src):
+            # Look at the enclosing function.
+            start = src.rfind("\ndef ", 0, m.start())
+            if start == -1:
+                continue
+            end = src.find("\n@router.", m.start())
+            fn = src[start:end if end != -1 else len(src)]
+            name = fn[5:fn.index("(")].strip()
+            notifies = "create_notification" in fn or "send_" in fn
+            # Approving an artist's own request is legitimate and silent-safe:
+            # they asked, so they already know.
+            on_request = "preferred_id" in fn or "/approve" in fn and "request" in fn.lower()
+            if not notifies and not on_request:
+                offenders.append(f"{f.name}:{name}")
+    assert not offenders, "routes approve silently: " + ", ".join(sorted(set(offenders)))

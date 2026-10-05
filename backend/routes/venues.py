@@ -1247,143 +1247,25 @@ def delete_venue(venue_id: int, user=Depends(get_current_user), db=Depends(get_d
         raise HTTPException(500, "Failed to delete venue. Please try again.")
 
 # v89: PROACTIVE PREFERRED ARTIST APPROVAL
-@router.post("/api/venues/{venue_id}/preferred-artists/{artist_id}/approve")
-def proactive_approve_preferred_artist(
-    venue_id: int,
-    artist_id: int,
-    user=Depends(get_current_user),
-    db=Depends(get_db)
-):
-    """
-    Venue proactively approves an artist as preferred (doesn't require artist to request first)
-    """
-    # Verify venue ownership
-    venue = db.execute(
-        text("SELECT user_id, venue_name, default_pay_dollars, default_pay_cents, artist_frequency_days FROM venues WHERE id=:id"),
-        {"id": venue_id}
-    ).mappings().first()
+# REMOVED 2026-10-05 — POST /api/venues/{venue_id}/preferred-artists/{artist_id}/approve
+#
+# It set preferred_artists.status = 'approved' outright and notified nobody,
+# so a venue could make an artist preferred without asking or telling them —
+# granting a booking-approval bypass and whatever pay_*_override and
+# frequency_days_override that venue had set. The sibling endpoint had the
+# same behaviour removed on 2026-09-29 (see the docstring on
+# artists/{artist_id}/make-preferred in preferred_artists.py, which explains
+# the reasoning); this one was missed.
+#
+# Its last caller, the calendar's Search Artists panel, moved to the invite
+# flow on 2026-10-05, leaving the route live but unused — a silent privilege
+# grant reachable by anything that knew the URL. Deleting it is what actually
+# closes that, rather than only hiding the button.
+#
+# A venue that wants an artist preferred uses
+# POST /api/venues/{venue_id}/artists/{artist_id}/make-preferred, which emails
+# the artist and leaves the row at 'invited' until they accept.
 
-    # Allow entity_users (venue staff) to approve preferred artists
-    from backend.utils import check_venue_access as _cva2
-    _cva2(db, venue_id, user.id)
-
-    if not venue:
-        raise HTTPException(403, "Not your venue")
-
-    # Get artist info
-    artist_info = db.execute(
-        text("SELECT user_id, name FROM artists WHERE id = :aid"),
-        {"aid": artist_id}
-    ).mappings().first()
-
-    if not artist_info:
-        raise HTTPException(404, "Artist not found")
-
-    # Check if preferred_artists record already exists
-    existing = db.execute(
-        text("SELECT id, status FROM preferred_artists WHERE venue_id = :vid AND artist_id = :aid"),
-        {"vid": venue_id, "aid": artist_id}
-    ).mappings().first()
-
-    if existing:
-        # Update existing record to approved
-        db.execute(
-            text("""
-                UPDATE preferred_artists
-                SET status = 'approved',
-                    pay_dollars_override = :pay_dollars,
-                    pay_cents_override = :pay_cents,
-                    frequency_days_override = :freq
-                WHERE venue_id = :vid AND artist_id = :aid
-            """),
-            {
-                "pay_dollars": venue["default_pay_dollars"],
-                "pay_cents": venue["default_pay_cents"],
-                "freq": venue["artist_frequency_days"],
-                "vid": venue_id,
-                "aid": artist_id
-            }
-        )
-    else:
-        # Create new preferred_artists record as approved
-        db.execute(
-            text("""
-                INSERT INTO preferred_artists
-                    (venue_id, artist_id, status, pay_dollars_override, pay_cents_override, frequency_days_override)
-                VALUES
-                    (:vid, :aid, 'approved', :pay_dollars, :pay_cents, :freq)
-            """),
-            {
-                "vid": venue_id,
-                "aid": artist_id,
-                "pay_dollars": venue["default_pay_dollars"],
-                "pay_cents": venue["default_pay_cents"],
-                "freq": venue["artist_frequency_days"]
-            }
-        )
-
-    # Create notification for artist
-    db.execute(
-        text("""
-            INSERT INTO notifications
-                (user_id, notification_type, title, message, venue_id, artist_id, is_read, created_at)
-            VALUES
-                (:user_id, :type, :title, :message, :venue_id, :artist_id, FALSE, :created_at)
-        """),
-        {
-            "user_id": artist_info["user_id"],
-            "type": "preferred_approved",
-            "title": "Preferred Status Approved!",
-            "message": f"{venue['venue_name']} has approved you as a preferred artist. You can now book gigs at this venue!",
-            "venue_id": venue_id,
-            "artist_id": artist_id,
-            "created_at": utcnow_naive()
-        }
-    )
-
-    # Create notification for venue owner
-    db.execute(
-        text("""
-            INSERT INTO notifications
-                (user_id, notification_type, title, message, venue_id, artist_id, is_read, created_at)
-            VALUES
-                (:user_id, :type, :title, :message, :venue_id, :artist_id, FALSE, :created_at)
-        """),
-        {
-            "user_id": venue["user_id"],
-            "type": "preferred_approved",
-            "title": "Preferred Artist Approved",
-            "message": f"You approved {artist_info['name']} as a preferred artist.",
-            "venue_id": venue_id,
-            "artist_id": artist_id,
-            "created_at": utcnow_naive()
-        }
-    )
-
-    # Audit trail for the proactive approve path (Jul 2026 — same
-    # rationale as the four /api/preferred-artists/* handlers).
-    try:
-        from backend.utils import log_admin_action
-        log_admin_action(
-            db, user, "preferred_proactive_approve",
-            target_table="preferred_artists", target_id=None,
-            metadata={
-                "venue_id": int(venue_id),
-                "artist_id": int(artist_id),
-                "artist_name": artist_info["name"],
-                "venue_name": venue["venue_name"],
-            },
-        )
-    except Exception:
-        pass
-
-    db.commit()
-    return {"success": True, "message": f"{artist_info['name']} approved as preferred artist"}
-
-
-# ==========================================
-# PRO LICENSES - GET
-# ==========================================
 @router.get("/api/venues/{venue_id}/pro-licenses")
 def get_pro_licenses(venue_id: int, user=Depends(get_current_user), db=Depends(get_db)):
     venue = db.execute(

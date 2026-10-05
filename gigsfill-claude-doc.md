@@ -44,7 +44,9 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   `approvePreferredArtist()` is left in place, deliberately unreferenced and commented as dead, so the next person to read it finds the reasoning rather than a button-shaped hole.
 
-  **Still open:** `POST /api/venues/{venue_id}/preferred-artists/{artist_id}/approve` is live and unauthenticated by nothing more than venue ownership. No UI calls it, but it will still silently approve anyone who posts to it. Removing it, or making it notify, is a backend decision left with the owner.
+  **The route is deleted too.** Hiding the button left the URL reachable — a silent privilege grant available to anything that knew it. `POST /api/venues/{venue_id}/preferred-artists/{artist_id}/approve` now returns **404**; the invite route still answers **401**, so the one that asks survives and the one that assigns does not. A comment in `venues.py` stands where it was, naming the replacement.
+
+  **Three tests pin it**, in `test_preferred_override_status.py`: the route and its handler are gone; the surviving invite writes `'invited'` and notifies; and a catch-all walks every route module for `SET status = 'approved'` and fails any handler that neither notifies nor is acting on a request the artist made. Matching writes only matters — `WHERE status = 'approved'` is the privilege check that makes `invited` inert, so flagging it would flag the thing keeping this safe. The catch-all was verified by planting a silent-approve route and watching it fail by name, then restoring the file.
 
 - **2026-10-05g (The Search Artists page is gone):** Asked while tightening it: why does this exist? It did not survive the question, and the work done on it that day went with it.
 
