@@ -258,6 +258,18 @@ async def send_recommend_email(request: Request, user=Depends(get_current_user),
     aff_code   = aff_row["affiliate_code"]
     sender_name = f"{aff_row['first_name'] or ''} {aff_row['last_name'] or ''}".strip() or user.email
 
+    # Already on GigsFill? Then there is nothing to recommend: the invitation
+    # would ask them to join something they are already on, and no referral
+    # credit can ever accrue because attribution happens at signup. Caught
+    # here rather than after the send, so the sender is told instead of
+    # wondering why a recommendation never converted. (2026-10-05)
+    existing_user = db.execute(text(
+        "SELECT id FROM users WHERE LOWER(email) = :email"
+    ), {"email": recipient_email}).first()
+    if existing_user:
+        return JSONResponse({"ok": False, "already_member": True,
+                             "message": "That email already has a GigsFill account."})
+
     # Check if this email was already recommended by someone else
     earlier = db.execute(text("""
         SELECT sender_user_id FROM affiliate_recommend_emails

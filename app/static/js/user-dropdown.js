@@ -762,11 +762,38 @@ async function submitRecommendation() {
       return;
     }
 
-    if (data && data.already_claimed) {
-      status.textContent = 'That email was already recommended by someone else.';
-      status.style.color = '#f59e0b';
+    // Both of these mean "nothing was sent", and both were a one-line status
+    // message the eye skips on the way back to the Send button — which is how
+    // a batch of invitations quietly turns into a batch of nothing. They
+    // interrupt now, and each says what it means for the sender rather than
+    // only what happened. (2026-10-05)
+    const halted = (title, body) => {
+      status.textContent = '';
       btn.disabled = false;
       btn.textContent = 'Send Recommendation';
+      if (window.showStyledModal) {
+        window.showStyledModal(title,
+          `<p style="margin:0;font-size:0.9rem;line-height:1.6;">${body}</p>`,
+          [{ text: 'OK', style: 'primary' }]);
+      } else {
+        status.textContent = title;
+        status.style.color = '#f59e0b';
+      }
+    };
+
+    if (data && data.already_member) {
+      halted('Already on GigsFill',
+        'That email address already has a GigsFill account, so no invitation was sent. ' +
+        'Referral credit is only earned on a new venue signup, so there is nothing to ' +
+        'claim here either.');
+      return;
+    }
+
+    if (data && data.already_claimed) {
+      halted('Already recommended',
+        'Someone else recommended that email address first, so it is attached to their ' +
+        'affiliate account. <strong>No invitation was sent and no credit would be earned</strong>, ' +
+        'so it is worth checking with them before following up.');
       return;
     }
 
