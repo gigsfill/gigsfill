@@ -899,38 +899,46 @@ def _invite_render_email(invitee_email, inviter_first_name, venues, message, sig
         'text-transform:uppercase;color:#065f46;">What it does for you</p>'
         '<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin:0 0 24px;">'
         + _pt + _h + '1. Their open dates, in one place</div>'
-        + _b + 'See every night they need covered and take the ones you can play, instead of '
-               'waiting to hear what is left.</div></td></tr>'
+        + _b + 'See every night they need covered and book the ones you can play automatically, '
+               'instead of waiting to hear what is left.</div></td></tr>'
         + _pt + _h + '2. Book without waiting on a reply</div>'
-        + _b + 'As a preferred artist you can claim their open nights directly. No phone tag, '
+        + _b + 'As a preferred artist you can book their open nights directly. No phone tag, '
                'no waiting to hear back.</div></td></tr>'
         + _pt + _h + '3. Know the room before you say yes</div>'
         + _b + 'Stage, sound, lighting, load-in, what time you can get in, the bar and food tab, '
-               'and what the night pays &mdash; on the gig, before you commit.</div></td></tr>'
+               'and what the gig pays, before you commit.</div></td></tr>'
         + _pt + _h + '4. Everything in writing</div>'
-        + _b + 'Both sides sign the contract online, so the terms you agreed are the terms on the '
-               'night. Paper contracts are also available.</div></td></tr>'
+        + _b + 'If a venue requires contracts, both sides sign online, so the terms you agreed are '
+               'the terms on the night. Paper contracts are also available.</div></td></tr>'
         + _pt + _h + '5. Paid the day after the show</div>'
         + _b + 'The payment goes out automatically the day after you play. No invoicing, no '
                'waiting on a check.</div></td></tr>'
         + '<tr><td style="padding:0;" valign="top">' + _h + '6. One profile, one calendar</div>'
-        + _b + 'Your music, video and set list in one place. Every member can mark the days they '
-               'cannot play, so you do not get booked into a night half the line-up is away.'
+        + _b + 'Your public profile page showcases your music, videos and set list. Every group '
+               'member can mark the days they cannot play, so you do not get booked into a '
+               'gig half the line-up is away.'
                '</div></td></tr>'
         '</table>'
     )
 
     body_html = f'''<!DOCTYPE html>
-<html><head><meta charset="utf-8"></head>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>@media only screen and (max-width:480px){{.gf-pad{{padding-left:22px !important;padding-right:22px !important;}}}}</style>
+</head>
 <body style="margin:0;padding:0;background:#f8f9fa;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;">
 <table role="presentation" width="100%" style="background:#f8f9fa;padding:40px 20px;">
 <tr><td>
 <table role="presentation" width="100%" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,0.08);">
-<tr><td style="padding:32px 40px 24px;border-bottom:1px solid #eee;">
+<tr><td class="gf-pad" style="padding:32px 40px 24px;border-bottom:1px solid #eee;">
 <img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height:40px;width:160px;max-width:160px;display:block;border:0;outline:none;">
 </td></tr>
-<tr><td style="padding:32px 40px;">
-<h1 style="margin:0 0 18px;font-size:21px;line-height:1.35;font-weight:600;color:#1a1a2e;">{inviter_safe} from {venues_phrase} is booking through GigsFill</h1>
+<!-- Banner band, built the same way as the venue email: the background-color
+     is the gradient's own starting violet, not a dark fallback, so a client
+     that drops background-image gets a violet band rather than a black bar. -->
+<tr><td class="gf-pad" style="background-color:#7c3aed;background-image:linear-gradient(135deg,#7c3aed 0%,#06b6d4 100%);padding:24px 40px;">
+<h1 style="margin:0;font-size:18px;line-height:1.4;font-weight:700;color:#ffffff;">{inviter_safe} from {venues_phrase} is now booking through GigsFill</h1>
+</td></tr>
+<tr><td class="gf-pad" style="padding:32px 40px;">
 {main_text}
 {personal_note}
 <div style="text-align:center;margin:32px 0;">
@@ -939,7 +947,7 @@ def _invite_render_email(invitee_email, inviter_first_name, venues, message, sig
 <p style="margin:0 0 16px;font-size:13px;color:#9ca3af;text-align:center;">Free to join &middot; No monthly fee</p>
 <p style="margin:24px 0 0;font-size:11px;color:#9ca3af;text-align:center;">Not interested? <a href="{decline_url}" style="color:#9ca3af;text-decoration:underline;">Decline this invitation</a></p>
 </td></tr>
-<tr><td style="padding:24px 40px;background:#f8f9fa;border-top:1px solid #eee;">
+<tr><td class="gf-pad" style="padding:24px 40px;background:#f8f9fa;border-top:1px solid #eee;">
 <p style="margin:0;color:#6b7280;font-size:12px;text-align:center;">&copy; 2026 GigsFill · <a href="https://gigsfill.com" style="color:#1a1a2e;text-decoration:none;">gigsfill.com</a></p>
 </td></tr>
 </table>
