@@ -42,9 +42,11 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   `/etc/nginx/sites-enabled/gigsfill` is a **regular file, not a symlink** to `sites-available`. The two had drifted badly: the `sites-available` copy predates the CSP block, the security headers and the whole rate-limiting section. The first edit went into that stale copy and changed nothing. They are identical again now, but **`sites-enabled/gigsfill` is the live one** — edit that.
 
-  `/etc/nginx/sites-enabled/gigsfill.bak.pre-ratelimit` has been sitting in the **enabled** directory since July, and nginx parses it — that is the source of the "conflicting server name" warnings on every `nginx -t`. Its server blocks lose to the real file so it does nothing today, but if the main file is ever renamed or removed, production silently falls back to a July config with **no rate limiting and no CSP**. Left in place, since removing it was outside what was asked.
+  `/etc/nginx/sites-enabled/gigsfill.bak.pre-ratelimit` had been sitting in the **enabled** directory since July, parsed on every start — the source of the "conflicting server name" warnings on every `nginx -t`. Its server blocks lost to the real file so it did nothing, but if the main file were ever renamed, production would have silently fallen back to a July config with **no rate limiting and no CSP**.
 
-  Live config backed up to `/root/nginx-backups/` first.
+  **Both cleaned up.** The stray backup moved to `/root/nginx-backups/`, and `sites-enabled/gigsfill` is a symlink to `sites-available/gigsfill` again, so the two cannot drift apart a second time. Every `.bak` moved out of `sites-available` as well — a directory people edit should contain one file per site and nothing that looks like one. `nginx -t` is now warning-free.
+
+  Verified after the relink: homepage and profile 200, `/api/gigs/public` 200, HTML `no-cache`, assets `max-age=86400`, four security headers present, both `limit_req` zones still in force. Every version backed up to `/root/nginx-backups/` first.
 
 - **2026-10-05d (The sender's note: quoted at the end, and prefilled again):** Two changes to how a sender's own words reach the recipient.
 
