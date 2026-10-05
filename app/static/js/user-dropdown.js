@@ -676,9 +676,24 @@ async function submitFeedback() {
 // job is to give them something to edit, not something to send unread. Each is
 // about one thing the sender actually did, so it stays true if they keep it,
 // and the box can be cleared entirely, which drops the quote from the email.
-var RECOMMEND_DEFAULT_NOTE =
+// "Recommend GigsFill" is in the dropdown for every user, not just venues —
+// and what it recommends is always a venue, because that is the only signup
+// affiliate credit follows. So an artist sending this would have opened the
+// box on "We moved our bookings...", which is not something an artist can say.
+// The note is picked from who is sending it.
+var RECOMMEND_DEFAULT_NOTE_VENUE =
   "We moved our bookings to GigsFill last month. It will make the entire " +
   "booking process much easier for everyone involved.";
+
+var RECOMMEND_DEFAULT_NOTE_ARTIST =
+  "I book through GigsFill with other venues I play. It will make the entire " +
+  "booking process much easier for everyone involved.";
+
+function recommendDefaultNote() {
+  var info = window._currentUserInfo || {};
+  var hasVenue = Array.isArray(info.venues) && info.venues.length > 0;
+  return hasVenue ? RECOMMEND_DEFAULT_NOTE_VENUE : RECOMMEND_DEFAULT_NOTE_ARTIST;
+}
 
 // Aimed at the artists, not at another venue: what changes for them.
 var INVITE_DEFAULT_NOTE =
@@ -692,7 +707,7 @@ function openRecommendModal(event) {
   document.getElementById('recommendModal').classList.add('open');
   document.getElementById('recName').value = '';
   document.getElementById('recEmail').value = '';
-  document.getElementById('recMessage').value = RECOMMEND_DEFAULT_NOTE;
+  document.getElementById('recMessage').value = recommendDefaultNote();
   document.getElementById('recStatus').textContent = '';
   document.getElementById('recSubmitBtn').disabled = false;
   document.getElementById('recSubmitBtn').textContent = 'Send Recommendation';
