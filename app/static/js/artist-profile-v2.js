@@ -714,6 +714,22 @@
         });
       }
     });
+    // Self-reported dates belong in this list too -- it is the artist's
+    // full diary, and leaving them out meant the list and the calendar
+    // disagreed about which nights are taken. Same normaliser the day view
+    // uses, so the two cannot drift. The modal sorts by date itself, so
+    // these interleave rather than piling up at the end.
+    (calExternal || []).forEach(function (x) {
+      var g = extAsGig(x);
+      rows.push({
+        date: g.date, venue_id: null, venue_name: g.venue_name || "",
+        address_line_1: g.address_line_1, address_line_2: "",
+        city: g.city || "", state: g.state || "",
+        start_time: g.start_time, end_time: g.end_time,
+        title: "", is_multi_slot: false, slot_number: null
+      });
+    });
+
     var name = (window.__v2ArtistName || "artist");
     var slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
     window.openPublicGigsListModal({
