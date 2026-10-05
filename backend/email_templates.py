@@ -2295,11 +2295,12 @@ TEMPLATES = {
 <div style="font-size:14px;color:#4b5563;line-height:1.55;">Both sides sign online, so every booking has the same terms in writing. Nothing to print, nothing to find later. Paper contracts are also available.</div>
 </td></tr>
 </table>
-<p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #4b5563;">Looking for someone new? Search local artists by type, line-up and style &mdash; listen to them, watch them, see their set list, and read what other venues thought of them &mdash; all before you book.</p>
+<p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #4b5563;">And if you want to widen the roster, artists you haven&rsquo;t met can see your schedule and ask to join it &mdash; with their music, video and set list on their profile, so you can decide before you ever reply.</p>
 <div style="text-align: center; margin: 0 0 14px 0;">
 <a href="{{aff_url}}" style="display: inline-block; background: #06b6d4; color: #ffffff; padding: 14px 32px; text-decoration: none; border-radius: 6px; font-size: 15px; font-weight: 600;">Create a free venue account</a>
 </div>
-<p style="margin: 0 0 22px 0; font-size: 14px; color: #4b5563; text-align: center; line-height:1.6;">Rather be walked through it first?<br><a href="https://gigsfill.com/#demo" style="color:#06b6d4;font-weight:600;">Request a live demo</a> &mdash; 20 minutes, pick a time that suits you.</p>
+<p style="margin: 0 0 16px 0; font-size: 14px; color: #4b5563; text-align: center; line-height:1.6;">Rather be walked through it first?<br><a href="https://gigsfill.com/#demo" style="color:#06b6d4;font-weight:600;">Request a live demo</a> &mdash; 20 minutes, pick a time that suits you.</p>
+<p style="margin: 0 0 20px 0; font-size: 13px; color: #6b7280; text-align: center; line-height:1.6; padding: 14px 16px; background:#f9fafb; border-radius:6px;">GigsFill is new, and deliberately so &mdash; we are taking venues on one at a time and setting each one up ourselves. The acts you bring stay yours; the wider roster grows as venues like you bring theirs.</p>
 <p style="margin: 0; font-size: 13px; color: #9ca3af; text-align: center;">Free to sign up &middot; No monthly fee &middot; Nothing charged until you book a gig</p>
 </td>
 </tr>
