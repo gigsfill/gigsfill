@@ -29,11 +29,7 @@
     window.applyVanityToLinks("venue", venueId, ["#venueProfileBtn"]);
   }
 
-  // Wire iCal export link
-  const venueIcalBtn = document.getElementById("venueIcalBtn");
-  if (venueIcalBtn) {
-    venueIcalBtn.href = `/api/venues/${venueId}/calendar.ics`;
-  }
+  // The ".ics export" button is gone -- see artist-book-gigs-init.js.
 
   // Subscribe: see artist-book-gigs-init.js.
   const venueSubBtn = document.getElementById("venueSubscribeBtn");

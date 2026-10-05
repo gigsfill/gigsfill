@@ -1,8 +1,8 @@
 /**
  * Subscribe-to-calendar dialog.
  *
- * The .ics export already existed, but it hands over a file: add it to Google
- * or Apple and it never changes again, so a gig booked tomorrow never shows
+ * Replaced the .ics export button, which handed over a file: add it to Google
+ * or Apple and it never changed again, so a gig booked tomorrow never showed
  * up. This hands over a URL the calendar app re-reads on its own schedule.
  *
  * The URL is the credential — a calendar app sends no cookies — and the
@@ -52,8 +52,7 @@
       '<p style="margin:0 0 14px;font-size:0.85rem;color:#cbd5e1;line-height:1.6;">' +
         "Add this link to Google Calendar, Apple Calendar or Outlook and your " +
         "gigs stay up to date automatically — new bookings appear, cancellations " +
-        "disappear. The one-off <strong>.ics export</strong> never updates after " +
-        "you download it." +
+        "disappear, time changes follow. You only add it once." +
       "</p>" +
       '<label style="display:block;font-size:0.7rem;text-transform:uppercase;' +
         'letter-spacing:0.08em;color:#94a3b8;font-weight:700;margin-bottom:6px;">' +

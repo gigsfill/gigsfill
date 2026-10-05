@@ -39,11 +39,11 @@ document.addEventListener('DOMContentLoaded', () => {
     editBtn.href = `/app/artist-edit.html?artist_id=${artistId}`;
   }
 
-  // Wire iCal export link
-  const icalBtn = document.getElementById("artistIcalBtn");
-  if (icalBtn) {
-    icalBtn.href = `/api/artists/${artistId}/calendar.ics`;
-  }
+  // 2026-10-05: the one-off ".ics export" button is gone. It hit the same
+  // endpoint as the feed, so it offered nothing the subscription does not,
+  // while sitting next to it and inviting people to pick the copy that
+  // silently stops updating. The endpoint still serves an authenticated
+  // download for anyone hitting it directly.
 
   // Subscribe: a link the calendar app re-reads, rather than a file that
   // stops changing the moment it is downloaded.

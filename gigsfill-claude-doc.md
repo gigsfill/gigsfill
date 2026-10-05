@@ -16,7 +16,9 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   **Endpoints:** `GET /api/{artists|venues}/{id}/calendar-feed` (owner only) returns `{url, webcal, rev}`; the `.ics` routes moved from `get_current_user` to `get_optional_user` and authorise by session **or** token. A presented-but-rejected token is a **403, not a 401** — a calendar app cannot log in, so prompting it would be the wrong answer. A subscribed fetch is served `Content-Disposition: inline`; the download button still gets `attachment`.
 
-  **UI:** a "🔗 Subscribe" button beside the existing export link on `artist-book-gigs.html` and `venue-create-gigs.html`, opening a shared dialog (`app/static/js/calendar-subscribe.js`) with the link, a copy button, Google and webcal:// shortcuts, a plain warning that anyone holding the link sees the schedule and pay, and Reset.
+  **UI:** a "🔗 Subscribe to Calendar Feed" button on `artist-book-gigs.html` and `venue-create-gigs.html`, opening a shared dialog (`app/static/js/calendar-subscribe.js`) with the link, a copy button, Google and webcal:// shortcuts, a plain warning that anyone holding the link sees the schedule and pay, and Reset.
+
+  **The "📅 Export to Calendar (.ics)" button was removed** at the same time. It hit the *same endpoint* as the feed, so it offered nothing the subscription does not, while sitting beside it and inviting people to pick the copy that silently stops updating — the exact problem the feed exists to solve. The endpoint still serves an authenticated download to anyone hitting it directly; only the button and its wiring are gone.
 
   **Tests** (`tests/test_calendar_feed.py`, 16): token round-trip, forged and wrong-key tokens, previous-key acceptance, the untimed guard, and — the ones that matter — a token for artist 70 refusing to open artist 71, an artist token refusing to open a venue, and reset actually revoking. Both the cross-entity check and the route's token path were validated by planting the bug and confirming the test fails.
 
