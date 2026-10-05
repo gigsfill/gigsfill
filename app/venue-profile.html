@@ -391,6 +391,35 @@ try {
   .v2-date-day { font-size: 1.45rem; font-weight: 800; }
   .v2-date-main { flex: 1 1 auto; min-width: 0; }
   .v2-date-venue { font-weight: 650; font-size: 0.95rem; }
+  /* 2026-10-05: a booked date names the act and links to them. The picture
+     is small on purpose — it has to sit on the existing single-line row
+     without making the open dates beside it look short. */
+  .v2-date-artist {
+    display: inline-flex; align-items: center; gap: 7px;
+    color: inherit; text-decoration: none; border-radius: 4px;
+  }
+  .v2-date-artist:hover { text-decoration: underline; }
+  .v2-date-artist:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+  .v2-date-booked { color: var(--v2-dimmer); font-weight: 600; }
+  .v2-date-dash { color: var(--v2-dimmer); }
+  /* The artist's logo gets its own fixed-width column, like the date does
+     on the left, so logos line up down the list instead of starting at
+     wherever each band's name happens to end. It stretches to the full row
+     height rather than sitting on the first text line. */
+  .v2-date-piclink {
+    flex: 0 0 120px; align-self: stretch;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .v2-date-pic {
+    /* `contain` with a free width: these are a mix of square photos and wide
+       wordmarks, and a square crop turned a wordmark into an unreadable
+       sliver of two letters. */
+    max-height: 100%; max-width: 100%; width: auto; height: auto;
+    object-fit: contain;
+  }
+  .v2-date-more {
+    color: var(--v2-dimmer); font-size: 0.78rem; font-weight: 600;
+  }
   .v2-date-meta { font-size: 0.79rem; color: var(--v2-dim); margin-top: 2px; }
 
   /* ── setlist ────────────────────────────────────────────────────────
@@ -877,7 +906,7 @@ try {
      renderVenueReviews; one module serves both profile types. -->
 <script src="/app/static/js/artist-reviews.js?v=2"></script>
 <script src="/app/static/js/public-gigs-list-modal.js?v=12"></script>
-<script src="/app/static/js/venue-profile-v2.js?v=24"></script>
+<script src="/app/static/js/venue-profile-v2.js?v=27"></script>
 <script src="/app/static/js/gf-analytics.js?v=1"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/gf-logo-link.js?v=1"></script>

@@ -364,14 +364,48 @@
       // An open slot is the actionable one for an artist reading this, so
       // say which it is rather than listing every date identically.
       var open = (g.status === "open") || (g.booked_slots_count < g.total_slots_count);
-      var who = open ? "Open" : (g.artist_name || "Booked");
       var fmt = (g.band_formats || "").split(",").map(function (x) { return x.trim(); })
                  .filter(Boolean).join(" / ");
+
+      // 2026-10-05: a booked date names who is playing, with their picture,
+      // linked to their profile. It used to read a bare "Booked", which told
+      // a visitor nothing and wasted the one line that could sell the night.
+      var who, pic = "";
+      if (open) {
+        who = "Open";
+      } else if (g.artist_name) {
+        var href = g.artist_slug
+          ? "/" + encodeURIComponent(g.artist_slug)
+          : (g.booked_artist_id ? "/app/artist-profile.html?id=" + g.booked_artist_id : "");
+        // The picture is rendered outside the text line (see below) so it can
+        // stand as tall as the whole row rather than as tall as one line.
+        pic = g.artist_image
+          ? '<a class="v2-date-piclink"' + (href ? ' href="' + esc(href) + '"' : "") +
+            ' tabindex="-1" aria-hidden="true">' +
+            '<img class="v2-date-pic" src="' + esc(g.artist_image) + '" alt="" loading="lazy">' +
+            "</a>"
+          : "";
+        var label = '<span class="v2-date-booked">Booked</span>' +
+                    '<span class="v2-date-dash">—</span>' +
+                    "<span>" + esc(g.artist_name) + "</span>";
+        // A multi-slot night can have more than one act; name the first and
+        // count the rest rather than silently showing one of several.
+        var extra = Math.max(0, Number(g.booked_slots_count || 0) - 1);
+        if (extra) label += '<span class="v2-date-more">+' + extra + " more</span>";
+        who = href
+          ? '<a class="v2-date-artist" href="' + esc(href) + '">' + label + "</a>"
+          : '<span class="v2-date-artist">' + label + "</span>";
+      } else {
+        who = "Booked";
+      }
+
       return '<div class="v2-date">' +
         '<div class="v2-date-when"><div class="v2-date-mon">' + MON[d.getMonth()] + "</div>" +
         '<div class="v2-date-day">' + d.getDate() + "</div></div>" +
-        '<div class="v2-date-main"><div class="v2-date-venue">' + esc(who) + "</div>" +
-        '<div class="v2-date-meta">' + esc(t) + "</div></div>" +
+        '<div class="v2-date-main">' +
+          '<div class="v2-date-venue">' + (open ? esc(who) : who) + "</div>" +
+          '<div class="v2-date-meta">' + esc(t) + "</div>" +
+        "</div>" + pic +
         (fmt ? '<span class="v2-date-fmt">' + esc(fmt) + "</span>" : "") +
         "</div>";
     }).join("");

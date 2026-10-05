@@ -1649,17 +1649,45 @@ def list_public_gigs(request: Request, db=Depends(get_db)):
                     CASE WHEN COALESCE(g.ovr_enabled, 0) = 1 THEN g.ovr_arrival_no_earlier_than_period ELSE v.arrival_no_earlier_than_period END AS arrival_no_earlier_than_period,
                     CASE WHEN COALESCE(g.ovr_enabled, 0) = 1 THEN g.ovr_bar_tab_details ELSE v.bar_tab_details END AS bar_tab_details,
                     CASE WHEN COALESCE(g.ovr_enabled, 0) = 1 THEN g.ovr_food_tab_details ELSE v.food_tab_details END AS food_tab_details,
-                    COALESCE(a.name,
+                    -- Single-slot gigs carry the artist on g.artist_id;
+                    -- multi-slot ones carry it per gig_slots row, so `a` is
+                    -- NULL there and `sa` (the first booked slot's artist)
+                    -- fills in. Without that join a booked multi-slot gig
+                    -- reported no artist at all on every public page.
+                    COALESCE(a.name, sa.name,
                         (SELECT a2.name FROM artists a2
                          JOIN gig_contracts gc2 ON gc2.artist_id = a2.id
                          WHERE gc2.gig_id = g.id
                          ORDER BY gc2.id DESC LIMIT 1)
                     ) as artist_name,
+                    -- Enough to render that artist as a link with their
+                    -- picture, without a second request per gig.
+                    (SELECT vu.slug FROM vanity_urls vu
+                      WHERE vu.entity_type = 'artist'
+                        AND vu.entity_id = COALESCE(a.id, sa.id)) as artist_slug,
+                    COALESCE(
+                      (SELECT am.file_path FROM artist_media am
+                        WHERE am.artist_id = COALESCE(a.id, sa.id)
+                          AND am.media_type = 'profile' AND am.file_path IS NOT NULL
+                        ORDER BY am.display_order, am.id LIMIT 1),
+                      (SELECT am.file_path FROM artist_media am
+                        WHERE am.artist_id = COALESCE(a.id, sa.id)
+                          AND am.media_type = 'picture' AND am.file_path IS NOT NULL
+                        ORDER BY am.display_order, am.id LIMIT 1)
+                    ) as artist_image,
+                    COALESCE(a.id, sa.id) as booked_artist_id,
                     (SELECT COUNT(*) FROM gig_slots gs WHERE gs.gig_id = g.id AND gs.status IN ('booked','pending_contract','awaiting_venue_contract','pending_venue_approval')) as booked_slots_count,
                     (SELECT COUNT(*) FROM gig_slots gs WHERE gs.gig_id = g.id) as total_slots_count
                 FROM gigs g
                 JOIN venues v ON g.venue_id = v.id
                 LEFT JOIN artists a ON g.artist_id = a.id AND a.deleted_at IS NULL
+                LEFT JOIN artists sa ON sa.deleted_at IS NULL AND sa.id = (
+                    SELECT gs2.artist_id FROM gig_slots gs2
+                     WHERE gs2.gig_id = g.id
+                       AND gs2.artist_id IS NOT NULL
+                       AND gs2.status IN ('booked','pending_contract',
+                                          'awaiting_venue_contract','pending_venue_approval')
+                     ORDER BY gs2.slot_number ASC LIMIT 1)
                 WHERE COALESCE(v.payment_status, 'active') != 'suspended'
                   AND v.deleted_at IS NULL
                   AND g.date >= date('now', '-7 days')
@@ -5156,9 +5184,28 @@ def get_gig_slots_public(gig_id: int, request: Request, db=Depends(get_db)):
                        gs.artist_id, gs.status,
                        gs.artist_type, gs.band_formats, gs.styles,
                        gs.deal_type, gs.requires_equipment,
-                           a.name as artist_name
+                           a.name as artist_name,
+                       -- 2026-10-05: enough to render a booked slot as a link
+                       -- to the artist. Public pages had the name but nothing
+                       -- to link to, so a venue's upcoming gigs listed who was
+                       -- playing as plain text.
+                       (SELECT vu.slug FROM vanity_urls vu
+                         WHERE vu.entity_type = 'artist'
+                           AND vu.entity_id = a.id) as artist_slug,
+                       -- Their profile picture, else their first photo --
+                       -- the same order the artist's own profile hero uses.
+                       COALESCE(
+                         (SELECT am.file_path FROM artist_media am
+                           WHERE am.artist_id = a.id AND am.media_type = 'profile'
+                             AND am.file_path IS NOT NULL
+                           ORDER BY am.display_order, am.id LIMIT 1),
+                         (SELECT am.file_path FROM artist_media am
+                           WHERE am.artist_id = a.id AND am.media_type = 'picture'
+                             AND am.file_path IS NOT NULL
+                           ORDER BY am.display_order, am.id LIMIT 1)
+                       ) as artist_image
                 FROM gig_slots gs
-                LEFT JOIN artists a ON gs.artist_id = a.id
+                LEFT JOIN artists a ON gs.artist_id = a.id AND a.deleted_at IS NULL
                 WHERE gs.gig_id = :gig_id
                 ORDER BY gs.slot_number ASC
             """),
