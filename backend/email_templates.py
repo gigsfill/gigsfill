@@ -2258,29 +2258,33 @@ TEMPLATES = {
 <tr>
 <td style="padding: 32px 40px;">
 <p style="margin: 0 0 18px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi{{recipient_greeting}} &mdash; <strong>{{user_name}}</strong> thought GigsFill would be useful to you.</p>
-<p style="margin: 0 0 22px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">GigsFill is a booking platform for venues that host live music. Post your gigs, invite the artists you already use, and let them book when they are available. The contract and payment are handled automatically.</p>
+<p style="margin: 0 0 22px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">GigsFill is a booking platform for venues that host live music. Post your gigs, invite the artists you already use, and let them book when they are available.</p>
 {{personal_note}}
 <p style="margin: 0 0 12px 0; font-size: 13px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #065f46;">How it works for you</p>
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin: 0 0 24px 0;">
 <tr><td style="padding: 0 0 12px 0;" valign="top">
 <div style="font-weight:600;color:#111827;font-size:14px;">1. Bring your own roster</div>
-<div style="font-size:14px;color:#4b5563;line-height:1.55;">Invite the acts you already book and mark them preferred. Nothing changes about who plays your room &mdash; it just lets them book gigs automatically when they are available.</div>
+<div style="font-size:14px;color:#4b5563;line-height:1.55;">Invite the acts you already book, they will be your preferred artists. Nothing changes about who plays your room &mdash; it just lets them book gigs automatically when they are available.</div>
 </td></tr>
 <tr><td style="padding: 0 0 12px 0;" valign="top">
 <div style="font-weight:600;color:#111827;font-size:14px;">2. Your calendar fills itself</div>
-<div style="font-size:14px;color:#4b5563;line-height:1.55;">Post all of your gigs, one at a time or a recurring series.</div>
+<div style="font-size:14px;color:#4b5563;line-height:1.55;">Post all of your gigs, one at a time or a recurring series. Preferred artists can book them automatically; other local artists can see your schedule and ask to join your preferred list.</div>
 </td></tr>
 <tr><td style="padding: 0 0 12px 0;" valign="top">
 <div style="font-weight:600;color:#111827;font-size:14px;">3. You set the rules</div>
 <div style="font-size:14px;color:#4b5563;line-height:1.55;">Set the pay, and set how many days must pass before the same act plays again &mdash; so one band can&rsquo;t take every Friday. Anyone outside your roster still needs your approval to become a preferred artist.</div>
 </td></tr>
 <tr><td style="padding: 0 0 12px 0;" valign="top">
-<div style="font-weight:600;color:#111827;font-size:14px;">4. Pay once, we handle the rest</div>
+<div style="font-weight:600;color:#111827;font-size:14px;">4. Answer the questions once</div>
+<div style="font-size:14px;color:#4b5563;line-height:1.55;">Publish your venue details &mdash; stage, sound, lighting, load-in, arrival time, bar and food tab &mdash; and every artist sees them on every gig you post. The same questions stop arriving one text at a time.</div>
+</td></tr>
+<tr><td style="padding: 0 0 12px 0;" valign="top">
+<div style="font-weight:600;color:#111827;font-size:14px;">5. Pay once, we handle the rest</div>
 <div style="font-size:14px;color:#4b5563;line-height:1.55;">Card or bank transfer. The artist is paid automatically the day after the show &mdash; no envelopes, no checks to write.</div>
 </td></tr>
 <tr><td style="padding: 0;" valign="top">
-<div style="font-weight:600;color:#111827;font-size:14px;">5. Require contracts?</div>
-<div style="font-size:14px;color:#4b5563;line-height:1.55;">Both sides sign online, so every booking has the same terms in writing. Nothing to print, nothing to find later. Paper contracts also available.</div>
+<div style="font-weight:600;color:#111827;font-size:14px;">6. Require contracts?</div>
+<div style="font-size:14px;color:#4b5563;line-height:1.55;">Both sides sign online, so every booking has the same terms in writing. Nothing to print, nothing to find later. Paper contracts are also available.</div>
 </td></tr>
 </table>
 <p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #4b5563;">And when you do want someone new, there are local artists on GigsFill with music, video and reviews from other venues &mdash; on the nights you choose to open up.</p>
