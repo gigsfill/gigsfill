@@ -50,7 +50,7 @@
          resolved against that card's own content and every row started its
          badges at a different x — measured at 562px to 645px across five
          cards. Fixed tracks are shared by definition. */
-      grid-template-columns: 250px minmax(150px, 1fr) auto;
+      grid-template-columns: 215px minmax(105px, 1fr) auto;
       align-items: center;
       gap: 12px;
       background: rgba(255, 255, 255, 0.03);
@@ -123,6 +123,14 @@
     .status-denied   { background: rgba(239, 68, 68, 0.18); color: #f87171; }
     .status-revoked  { background: rgba(245, 158, 11, 0.18); color: #fbbf24; }
     .status-none     { background: rgba(255, 255, 255, 0.08); color: var(--text-muted); }
+    .status-banned   { background: rgba(127, 29, 29, 0.55); color: #fca5a5; }
+
+    /* Ban is destructive and sits next to ordinary actions on every row, so
+       it is tinted rather than loud — findable, not the thing the eye lands
+       on first. */
+    .ac-actions .btn.danger { color: #fca5a5; border-color: rgba(239,68,68,0.35); }
+    .ac-actions .btn.danger:hover { background: rgba(239,68,68,0.12);
+                                    border-color: rgba(239,68,68,0.6); }
 
     /* One card per row collapses to stacked blocks on a phone, where three
        columns would each be too narrow to read. */
@@ -439,7 +447,7 @@
 <script src="/app/static/js/modals.preview.js?v=2"></script>
 <script src="/app/static/js/us-states.js"></script>
 <script src="/app/static/js/city-autocomplete.js?v=3"></script>
-<script src="/app/static/js/artist.discovery.js?v=10" type="module"></script>
+<script src="/app/static/js/artist.discovery.js?v=13" type="module"></script>
 
 <footer style="text-align: center; padding: 30px 20px; color: var(--text-gray); font-size: 0.8125rem;">
   © 2026 GigsFill. Built for the music community. · <a href="/app/legal.html" style="color: var(--text-gray); text-decoration: none; border-bottom: 1px solid rgba(148,163,184,0.3);">Terms &amp; Legal</a>

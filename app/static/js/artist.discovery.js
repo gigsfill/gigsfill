@@ -38,6 +38,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   let allArtists = [];
   let related = [];          // this venue's existing preferred_artists rows
+  let banned = new Set();    // artist ids this venue has banned
   // One filter per control in the Search Artists panel, which is the same
   // panel the venue calendar uses. Sets rather than single values for the
   // pill rows: those are multi-select there, and behaving differently here
@@ -56,6 +57,11 @@ document.addEventListener("DOMContentLoaded", async () => {
       // endpoint deliberately has no status filter, which is what lets
       // us show approved / invited / pending / denied distinctly.
       related = await apiGet(`/api/venues/${venueId}/preferred-artists-with-gigs`);
+      // Bans live in their own table, so a banned artist can carry any
+      // preferred status at the same time. The ban wins in the UI: it is the
+      // one state where every other action is meaningless.
+      banned = new Set(((await apiGet(`/api/venues/${venueId}/banned-artists`)) || [])
+        .map(b => Number(b.artist_id)));
       buildStyleOptions();
       updateStats();
       renderArtists();
@@ -77,18 +83,66 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Approve and deny straight from this list, the same PUTs the venue's
   // Artists tab issues. This used to be a "Review" button that only
   // navigated there, which meant finding the artist again in a second list.
+  async function refreshRelations() {
+    related = await apiGet(`/api/venues/${venueId}/preferred-artists-with-gigs`);
+    banned = new Set(((await apiGet(`/api/venues/${venueId}/banned-artists`)) || [])
+      .map(b => Number(b.artist_id)));
+    updateStats();
+    renderArtists();
+  }
+
+  function actionFailed(what, artistName, e) {
+    console.error(what + " failed", e);
+    const msg = `Could not ${what} ${artistName}. Please try again.`;
+    window.showErrorModal ? window.showErrorModal("Could not save", msg) : alert(msg);
+  }
+
+  // The destructive actions ask first. showStyledModal is callback based, so
+  // it is wrapped into something awaitable to keep the handlers flat.
+  function confirmAction(title, body) {
+    return new Promise(resolve => {
+      if (!window.showStyledModal) { resolve(window.confirm(title)); return; }
+      window.showStyledModal(title,
+        `<p style="margin:0;font-size:0.9rem;line-height:1.55;">${body}</p>`,
+        [
+          { text: "Cancel", style: "ghost", onClick: () => resolve(false) },
+          { text: "Confirm", style: "primary", onClick: () => resolve(true) }
+        ]);
+    });
+  }
+
+  // approve / deny / revoke all take a preferred_artists row id and differ
+  // only in the verb, so they share one call.
   window.prefDecide = async (preferredId, decision, artistName) => {
+    if (decision === "revoke" || decision === "deny") {
+      const ok = await confirmAction(
+        decision === "revoke" ? "Remove preferred status?" : "Deny this request?",
+        decision === "revoke"
+          ? `${esc(artistName)} will no longer be able to book your gigs directly. They can be made preferred again later.`
+          : `${esc(artistName)} will be told the request was declined. They can ask again later.`);
+      if (!ok) return;
+    }
     try {
       await apiPut(`/api/preferred-artists/${preferredId}/${decision}`, {});
-      related = await apiGet(`/api/venues/${venueId}/preferred-artists-with-gigs`);
-      updateStats();
-      renderArtists();
-    } catch (e) {
-      console.error("prefDecide failed", e);
-      window.showErrorModal
-        ? window.showErrorModal("Could not save", `Could not ${decision} ${artistName}. Please try again.`)
-        : alert(`Could not ${decision} ${artistName}.`);
-    }
+      await refreshRelations();
+    } catch (e) { actionFailed(decision, artistName, e); }
+  };
+
+  window.banArtistHere = async (artistId, artistName) => {
+    const ok = await confirmAction("Ban this artist?",
+      `${esc(artistName)} will not be able to book any gig at your venue. This can be undone.`);
+    if (!ok) return;
+    try {
+      await apiPost(`/api/venues/${venueId}/ban-artist/${artistId}`, { reason: "" });
+      await refreshRelations();
+    } catch (e) { actionFailed("ban", artistName, e); }
+  };
+
+  window.unbanArtistHere = async (artistId, artistName) => {
+    try {
+      await apiDelete(`/api/venues/${venueId}/ban-artist/${artistId}`);
+      await refreshRelations();
+    } catch (e) { actionFailed("unban", artistName, e); }
   };
 
   function updateStats() {
@@ -233,37 +287,57 @@ document.addEventListener("DOMContentLoaded", async () => {
       // Preferred / Pending / Denied / Preferred Status Revoked. This page
       // had invented "They Requested" and "Review", which named the same
       // two things a second way.
-      const nameArg = `${Number(artist.id)}, '${esc(artist.name).replace(/'/g, "\\'")}'`;
+      //
+      // Every state offers the full set of actions that state allows, so a
+      // venue never has to leave for the Artists tab to finish a decision.
+      const safeName = esc(artist.name).replace(/'/g, "\\'");
+      const nameArg = `${Number(artist.id)}, '${safeName}'`;
       const row = rowFor(artist.id);
-      if (status === "approved") {
+      const pid = row ? Number(row.preferred_id) : null;
+
+      const btn = (label, fn, style, title) =>
+        `<button class="btn ${style} small"${title ? ` title="${esc(title)}"` : ""} ` +
+        `onclick="${fn}">${label}</button>`;
+      const banBtn = btn("Ban", `banArtistHere(${nameArg})`, "ghost danger",
+                         "Ban from booking any gig at this venue");
+
+      if (banned.has(Number(artist.id))) {
+        // A ban outranks whatever else is on record: nothing else can happen
+        // while it stands, so nothing else is offered.
+        statusBadge = `<span class="status-badge status-banned">Banned</span>`;
+        actionButton = btn("Remove Ban", `unbanArtistHere(${nameArg})`, "ghost");
+      } else if (status === "approved") {
         statusBadge = `<span class="status-badge status-approved">Preferred</span>`;
-        actionButton = "";
+        // "Revoke" is what the Artists tab calls it, and it is short enough
+        // that the row does not wrap — "Remove Preferred" pushed the actions
+        // onto a second line on every approved artist.
+        actionButton = btn("Revoke", `prefDecide(${pid}, 'revoke', '${safeName}')`,
+                           "ghost", "Remove preferred status — they can still book open gigs, just not directly") + banBtn;
       } else if (status === "invited") {
         statusBadge = `<span class="status-badge status-invited">Invited</span>`;
-        actionButton = `<button class="btn ghost small" disabled>Awaiting Artist</button>`;
-      } else if (status === "pending" && row) {
+        actionButton = `<button class="btn ghost small" disabled>Awaiting Artist</button>` + banBtn;
+      } else if (status === "pending" && pid) {
         // The artist asked first, so the venue decides here rather than
         // being sent somewhere else to find them again.
         statusBadge = `<span class="status-badge status-pending">Pending</span>`;
         actionButton =
-          `<button class="btn primary small" onclick="prefDecide(${Number(row.preferred_id)}, 'approve', '${esc(artist.name).replace(/'/g, "\\'")}')">Approve</button>` +
-          `<button class="btn ghost small" onclick="prefDecide(${Number(row.preferred_id)}, 'deny', '${esc(artist.name).replace(/'/g, "\\'")}')">Deny</button>`;
+          btn("Approve", `prefDecide(${pid}, 'approve', '${safeName}')`, "primary") +
+          btn("Deny", `prefDecide(${pid}, 'deny', '${safeName}')`, "ghost") + banBtn;
       } else if (status === "denied") {
         statusBadge = `<span class="status-badge status-denied">Denied</span>`;
-        actionButton = `<button class="btn primary small" onclick="invitePreferred(${nameArg})">Invite</button>`;
+        actionButton = btn("Invite", `invitePreferred(${nameArg})`, "primary") + banBtn;
       } else if (status === "revoked") {
         statusBadge = `<span class="status-badge status-revoked">Preferred Status Revoked</span>`;
-        actionButton = `<button class="btn primary small" onclick="invitePreferred(${nameArg})">Invite</button>`;
+        actionButton = btn("Invite", `invitePreferred(${nameArg})`, "primary") + banBtn;
       } else {
         statusBadge = `<span class="status-badge status-none">Not Invited</span>`;
-        actionButton = `<button class="btn primary small" onclick="invitePreferred(${nameArg})">Invite</button>`;
+        actionButton = btn("Invite", `invitePreferred(${nameArg})`, "primary") + banBtn;
       }
 
       // Attributes as badges rather than a bordered grid of icon+text. The
       // emoji were doing the work of a label on a value that is already
       // self-describing — "🎤 Live Band" says nothing "Live Band" does not.
-      const tag = (cls, text) =>
-        `<span class="ac-tag ${cls}">${esc(text)}</span>`;
+      const tag = (cls, text) => `<span class="ac-tag ${cls}">${esc(text)}</span>`;
       const split = v => (v || "").split(",").map(x => x.trim()).filter(Boolean);
 
       // Two lines, fixed order: what they are and how many of them on the

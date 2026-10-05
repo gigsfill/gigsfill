@@ -50,6 +50,18 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   **Terminology comes from the Artists tab, not from this page.** It had invented "They Requested" and "Review" for two things `my-artists.js` already names: the badges are now **Preferred / Invited / Pending / Denied / Preferred Status Revoked**, matching that screen exactly.
 
+  **Every action a venue has over an artist is on this page.** It offered one button per row; a venue wanting to revoke or ban had to leave for the Artists tab and find the same artist again in a second list. Each state now carries the actions that state allows, using the same endpoints `my-artists.js` uses:
+
+  | State | Actions |
+  |---|---|
+  | Preferred | Revoke · Ban |
+  | Invited | *Awaiting Artist* (disabled) · Ban |
+  | Pending | Approve · Deny · Ban |
+  | Denied / Preferred Status Revoked / Not Invited | Invite · Ban |
+  | Banned | Remove Ban |
+
+  A ban outranks everything: it is loaded separately (`/api/venues/{id}/banned-artists`), because a banned artist can hold any preferred status at the same time, and while it stands nothing else can happen — so nothing else is offered. Revoke, Deny and Ban confirm first, through a small promise wrapper around `showStyledModal` so the handlers stay flat. Every action re-reads both relations and re-renders, so the row updates in place.
+
   **Approve and Deny work here.** "Review" only navigated to the Artists tab, where the venue had to find the same artist again in a second list. The buttons now issue the same `PUT /api/preferred-artists/{preferred_id}/approve|deny` that tab issues, reload `related` and re-render — the row updates in place. `preferred_id` comes from the same `preferred-artists-with-gigs` response the page already loads.
 
   **Columns line up across cards.** The card was a flex row, so the badges began wherever the band name ended — measured at 562-645px over five cards. It is a grid now with **fixed** tracks (`250px minmax(150px,1fr) auto`): each card is its own grid container, so `1fr` is resolved per card and only fixed tracks are shared. Badges start at 611px and the actions end at 1051px on every row. The badges themselves are two fixed lines — type and line-up above, styles below — rather than one wrapping row that broke in a different place on each card. Styles cap at three plus a `+N`; four pushed the counter onto a third line, which is the thing the fixed lines exist to prevent.
