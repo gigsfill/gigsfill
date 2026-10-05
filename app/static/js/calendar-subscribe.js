@@ -163,7 +163,10 @@
     var o = document.createElement("div");
     o.id = "gfCalSubOverlay";
     o.style.cssText =
-      "position:fixed;inset:0;z-index:12000;background:rgba(2,6,23,0.72);" +
+      // Below .gfm-modal-overlay (z-index 10000) on purpose: the Reset
+      // confirmation is a gf-modal, and at 12000 this sheet covered it, so
+      // the button looked dead. Still above the page's own modals (~9000).
+      "position:fixed;inset:0;z-index:9500;background:rgba(2,6,23,0.72);" +
       "display:flex;align-items:center;justify-content:center;padding:20px;";
     o.innerHTML =
       '<div role="dialog" aria-modal="true" aria-label="Subscribe to calendar" ' +

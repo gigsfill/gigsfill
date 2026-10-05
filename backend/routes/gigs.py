@@ -8546,6 +8546,21 @@ def _ical_fold(line: str) -> str:
     return "\r\n ".join(result)
 
 
+def _ical_summary(artist_name, venue_name) -> str:
+    """Event title for an artist's calendar: the band first, then the room.
+
+    Someone subscribed to four bands sees these side by side in a month
+    view, where often only the first word or two is visible -- a title of
+    just the venue tells them a gig is happening but not whose, which is the
+    one thing they subscribed to find out.
+    """
+    artist = (artist_name or "").strip()
+    venue = (venue_name or "").strip()
+    if artist and venue:
+        return f"{artist} @ {venue}"
+    return artist or venue or "Gig"
+
+
 def _ical_tz(timezone_col, state) -> str:
     """IANA zone for an event: the venue's own column, else its state.
 
@@ -8792,7 +8807,7 @@ def artist_ical_public(artist_id: int, request: Request, db=Depends(get_db)):
             "date": r["date"],
             "start_time": r["start_time"],
             "end_time": r["end_time"],
-            "summary": r["venue_name"] or r["title"] or "Gig",
+            "summary": _ical_summary(artist_name, r["venue_name"] or r["title"]),
             "location": ", ".join(filter(None, [
                 r["address_line_1"], r["city"], r["state"], r["postal_code"]
             ])),
@@ -8824,7 +8839,7 @@ def artist_ical_public(artist_id: int, request: Request, db=Depends(get_db)):
             "date": r["date"],
             "start_time": r["start_time"],
             "end_time": r["end_time"],
-            "summary": r["venue_name"] or "Gig",
+            "summary": _ical_summary(artist_name, r["venue_name"]),
             "location": ", ".join(filter(None, [
                 r["venue_address"], r["venue_city"], r["venue_state"]
             ])),
@@ -8920,6 +8935,12 @@ def artist_ical(artist_id: int, token: str = None,
         parts = []
         if r["venue_name"]:
             parts.append(f"Venue: {r['venue_name']}")
+        # The gig title used to be the event summary. It is the venue's own
+        # name for the night ("Test Gig Saturdays"), which says nothing about
+        # who is playing, so the summary now leads with the band -- but the
+        # title is still how a venue refers to the booking, so keep it here.
+        if r["title"] and r["title"] != r["venue_name"]:
+            parts.append(f"Gig: {r['title']}")
         # Build a probe dict pointing the helper at whichever pay source
         # actually has data — slot_* when this artist has a slot row,
         # gig-level pay otherwise.
@@ -8939,7 +8960,7 @@ def artist_ical(artist_id: int, token: str = None,
             "date": r["date"],
             "start_time": r["start_time"],
             "end_time": r["end_time"],
-            "summary": r["title"] or r["venue_name"] or "Gig",
+            "summary": _ical_summary(artist_name, r["venue_name"] or r["title"]),
             "location": ", ".join(filter(None, [
                 r["address_line_1"], r["city"], r["state"], r["postal_code"]
             ])),
@@ -8978,7 +8999,7 @@ def artist_ical(artist_id: int, token: str = None,
             "date": r["date"],
             "start_time": r["start_time"],
             "end_time": r["end_time"],
-            "summary": r["venue_name"] or "Gig",
+            "summary": _ical_summary(artist_name, r["venue_name"]),
             "location": ", ".join(filter(None, [
                 r["venue_address"], r["venue_city"], r["venue_state"]
             ])),

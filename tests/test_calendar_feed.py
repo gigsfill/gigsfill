@@ -329,3 +329,35 @@ def test_the_feed_no_longer_hardcodes_eastern(public_feed_db):
     for line in body.splitlines():
         if line.startswith("DTSTART:") or line.startswith("DTEND:"):
             assert line.rstrip().endswith("Z"), f"not an instant: {line}"
+
+
+# ------------------------------------------------------------- event titles
+# A fan subscribed to four bands sees these side by side in a month view,
+# where often only the first word or two is visible.
+
+from backend.routes.gigs import _ical_summary
+
+
+def test_the_band_comes_first():
+    assert _ical_summary("Fridays Past", "The Deck") == "Fridays Past @ The Deck"
+
+
+def test_a_missing_half_does_not_leave_a_dangling_separator():
+    assert _ical_summary("Fridays Past", "") == "Fridays Past"
+    assert _ical_summary("", "The Deck") == "The Deck"
+    assert _ical_summary(None, None) == "Gig"
+    assert _ical_summary("  ", " The Deck ") == "The Deck"
+
+
+@pytest.mark.parametrize("feed", ["private", "public"])
+def test_every_event_title_names_the_band(public_feed_db, feed):
+    if feed == "private":
+        body = _private_feed(
+            70, token=calendar_feed.make_token("artist", 70, 0),
+            user=None, db=public_feed_db).body.decode()
+    else:
+        body = _public_feed(70, request=None, db=public_feed_db).body.decode()
+    titles = [l for l in body.splitlines() if l.startswith("SUMMARY:")]
+    assert titles, "no events; test would pass vacuously"
+    for t in titles:
+        assert t.startswith("SUMMARY:Test Band @ "), f"band name missing: {t}"
