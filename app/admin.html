@@ -1207,18 +1207,23 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
           <div style="font-size:0.8rem;font-weight:700;color:var(--text);margin-bottom:8px;">💰 Platform Fee & Payout Schedule</div>
           <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:8px;">
             <div class="field">
-              <label style="font-size:0.68rem;">Platform Fee (%)</label>
-              <input type="number" id="platformFeePercent" min="0" max="50" step="0.5" placeholder="10" onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }" style="padding:7px;">
-              <small style="color:var(--text-gray);font-size:0.62rem;">Per booking</small>
+              <!-- 2026-10-06: two independent percentages replaced a single
+                   fee + a three-way split mode, which could not express
+                   something like 7% venue / 3% artist. The old total is now
+                   derived (their sum) and shown read-only. -->
+              <label style="font-size:0.68rem;">Venue Fee (%)</label>
+              <input type="number" id="platformFeeVenuePercent" min="0" max="100" step="0.5" placeholder="5" onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }" style="padding:7px;">
+              <small style="color:var(--text-gray);font-size:0.62rem;">Added on top of gig pay</small>
             </div>
             <div class="field">
-              <label style="font-size:0.68rem;">Fee Split</label>
-              <select id="platformFeeSplit" onchange="autoSavePaymentSettings()" style="padding:7px;">
-                <option value="split">50/50</option>
-                <option value="venue_only">100% Venue</option>
-                <option value="artist_only">100% Artist</option>
-              </select>
-              <small style="color:var(--text-gray);font-size:0.62rem;">Who pays</small>
+              <label style="font-size:0.68rem;">Artist Fee (%)</label>
+              <input type="number" id="platformFeeArtistPercent" min="0" max="100" step="0.5" placeholder="5" onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }" style="padding:7px;">
+              <small style="color:var(--text-gray);font-size:0.62rem;">Deducted from payout</small>
+            </div>
+            <div class="field">
+              <label style="font-size:0.68rem;">Total Fee (%)</label>
+              <input type="number" id="platformFeePercent" readonly tabindex="-1" style="padding:7px;opacity:0.65;cursor:not-allowed;">
+              <small style="color:var(--text-gray);font-size:0.62rem;">Venue + artist</small>
             </div>
             <div class="field">
               <label style="font-size:0.68rem;">Min Fee ($)</label>
@@ -2518,7 +2523,7 @@ function switchTemplatesSubTab(tab) {
 </script>
 <script src="/app/static/js/admin-logs.js"></script>
 <script src="/app/static/js/admin-db.js?v=4"></script>
-<script src="/app/static/js/admin-platform.js?v=15"></script>
+<script src="/app/static/js/admin-platform.js?v=16"></script>
 <script src="/app/static/js/admin-payments.js?v=39"></script>
 <script src="/app/static/js/admin-templates.js?v=2"></script>
 <script src="/app/static/js/admin-affiliate.js?v=3"></script>

@@ -1081,6 +1081,8 @@ def get_payment_settings(admin=Depends(check_admin), db=Depends(get_db)):
         'payments_enabled',
         'payment_processing_delay_days',
         'payment_processing_hour',
+        'platform_fee_venue_percent',
+        'platform_fee_artist_percent',
         'platform_fee_percent',
         'platform_fee_split',
         'platform_min_fee',
@@ -1118,6 +1120,8 @@ async def update_payment_settings(request: Request, admin=Depends(check_admin), 
         'payments_enabled',
         'payment_processing_delay_days',
         'payment_processing_hour',
+        'platform_fee_venue_percent',
+        'platform_fee_artist_percent',
         'platform_fee_percent',
         'platform_fee_split',
         'platform_min_fee',
@@ -1173,6 +1177,13 @@ async def update_payment_settings(request: Request, admin=Depends(check_admin), 
                 raise HTTPException(400, f"{key} must be a non-negative number")
             if f < 0:
                 raise HTTPException(400, f"{key} must be >= 0")
+        elif key in ('platform_fee_venue_percent', 'platform_fee_artist_percent'):
+            try:
+                f = float(s)
+            except ValueError:
+                raise HTTPException(400, f"{key} must be a number 0-100")
+            if not (0.0 <= f <= 100.0):
+                raise HTTPException(400, f"{key} must be between 0 and 100")
         elif key == 'platform_fee_split':
             if s not in ('split', 'venue_only', 'artist_only'):
                 raise HTTPException(400, f"{key} must be one of split / venue_only / artist_only")
@@ -1211,6 +1222,33 @@ async def update_payment_settings(request: Request, admin=Depends(check_admin), 
                     {"key": key, "val": value}
                 )
             _audit_after[key] = '••••••••' if key in SENSITIVE_PAYMENT_KEYS else value
+
+    # Keep the derived total in step with the two sides. About twenty call
+    # sites read `platform_fee_percent` only to answer "what is the total
+    # fee", and they stay correct for free as long as it equals the sum.
+    # Letting it drift would mean a venue quoted one number and charged
+    # another, so it is written here rather than trusted to the caller.
+    if 'platform_fee_venue_percent' in data or 'platform_fee_artist_percent' in data:
+        def _cur(k, fallback):
+            if k in data and data[k] is not None and str(data[k]).strip() != '':
+                return float(data[k])
+            row = db.execute(
+                text("SELECT setting_value FROM platform_settings WHERE setting_key = :k"),
+                {"k": k}
+            ).scalar()
+            try:
+                return float(row)
+            except (TypeError, ValueError):
+                return fallback
+        _total = _cur('platform_fee_venue_percent', 5.0) + \
+                 _cur('platform_fee_artist_percent', 5.0)
+        _total_s = "%g" % _total
+        db.execute(
+            text("UPDATE platform_settings SET setting_value = :v "
+                 "WHERE setting_key = 'platform_fee_percent'"),
+            {"v": _total_s}
+        )
+        _audit_after['platform_fee_percent'] = _total_s + ' (derived)'
 
     db.commit()
 

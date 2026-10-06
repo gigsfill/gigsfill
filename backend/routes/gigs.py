@@ -234,7 +234,8 @@ def _venue_absorbs_artist_fee(db, venue_id) -> bool:
         return False
 
 
-def _apply_fee_split(total_fee_cents: int, fee_split: str, venue_absorbs: bool):
+def _apply_fee_split(total_fee_cents: int, fee_split: str, venue_absorbs: bool,
+                     _settings: dict = None):
     """Split a total fee into (venue_fee, artist_fee) in integer cents.
 
     Single source of truth for the split so the booking path and the
@@ -245,12 +246,15 @@ def _apply_fee_split(total_fee_cents: int, fee_split: str, venue_absorbs: bool):
     Integer division with the remainder going to the venue matches the
     existing production behaviour (`total // 2` then `total - venue`).
     """
-    if venue_absorbs or fee_split == 'venue_only':
-        return total_fee_cents, 0
-    if fee_split == 'artist_only':
-        return 0, total_fee_cents
-    venue_fee = total_fee_cents // 2
-    return venue_fee, total_fee_cents - venue_fee
+    from backend.services import platform_fees
+    # Callers that hand over the live settings get the two-sided percentages.
+    # Callers that only know the legacy mode still get the legacy behaviour:
+    # split_total cares about the ratio, so venue_only resolves to (10, 0) and
+    # puts everything on the venue exactly as before.
+    settings_for_split = _settings if _settings else {"platform_fee_split": fee_split}
+    venue_pct, artist_pct = platform_fees.resolve_percents(settings_for_split)
+    return platform_fees.split_total(total_fee_cents, venue_pct, artist_pct,
+                                     venue_absorbs)
 
 
 def _recompute_gig_fees(db, gig_id):
@@ -313,7 +317,7 @@ def _recompute_gig_fees(db, gig_id):
 
     settings = {}
     for r in db.execute(
-        text("SELECT setting_key, setting_value FROM platform_settings WHERE setting_key IN ('platform_fee_percent', 'platform_fee_split', 'platform_min_fee')")
+        text("SELECT setting_key, setting_value FROM platform_settings WHERE setting_key IN ('platform_fee_venue_percent', 'platform_fee_artist_percent', 'platform_fee_percent', 'platform_fee_split', 'platform_min_fee')")
     ).fetchall():
         settings[r[0]] = r[1]
     fee_pct       = float(settings.get('platform_fee_percent', '10')) / 100
@@ -344,7 +348,7 @@ def _recompute_gig_fees(db, gig_id):
     # retroactively push the fee back onto artists who were already booked
     # under the "venue covers it" promise.
     venue_fee_total, artist_fee_total = _apply_fee_split(
-        total_fee, fee_split, bool(parent["absorbs"])
+        total_fee, fee_split, bool(parent["absorbs"]), settings
     )
 
     venue_charge_total = total_amount + venue_fee_total
@@ -590,7 +594,7 @@ def _create_booking_transaction(db, gig_id, venue_id, artist_id, pay_amount, gig
         # reads `payments_enabled`; every booking writes status='scheduled').
         settings = {}
         for r in db.execute(
-            text("SELECT setting_key, setting_value FROM platform_settings WHERE setting_key IN ('platform_fee_percent', 'platform_fee_split', 'platform_min_fee', 'payment_processing_hour')")
+            text("SELECT setting_key, setting_value FROM platform_settings WHERE setting_key IN ('platform_fee_venue_percent', 'platform_fee_artist_percent', 'platform_fee_percent', 'platform_fee_split', 'platform_min_fee', 'payment_processing_hour')")
         ).fetchall():
             settings[r[0]] = r[1]
 
@@ -654,7 +658,8 @@ def _create_booking_transaction(db, gig_id, venue_id, artist_id, pay_amount, gig
         # the payout fires.
         _venue_absorbs = _venue_absorbs_artist_fee(db, venue_id)
         total_fee_cents = max(int(amount_cents * fee_pct), min_fee_cents)
-        venue_fee, artist_fee = _apply_fee_split(total_fee_cents, fee_split, _venue_absorbs)
+        venue_fee, artist_fee = _apply_fee_split(total_fee_cents, fee_split,
+                                                 _venue_absorbs, settings)
 
         artist_payout_cents = max(0, amount_cents - artist_fee)  # never negative
 

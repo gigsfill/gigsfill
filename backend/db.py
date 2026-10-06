@@ -1811,8 +1811,15 @@ def setup_database():
         ("admin_stripe_publishable_key", "", "Stripe publishable key"),
         ("admin_stripe_secret_key", "", "Stripe secret key"),
         ("admin_stripe_webhook_secret", "", "Stripe webhook secret"),
-        ("platform_fee_percent", "10", "Platform fee percentage charged to venue"),
-        ("platform_fee_split", "split", "How fee is split: split, venue_only, artist_only"),
+        # 2026-10-06: the two sides are independent and are the source of
+        # truth. `platform_fee_percent` is kept, maintained as their sum,
+        # because ~20 call sites legitimately only want the total.
+        # `platform_fee_split` is legacy; it is still read as a fallback for
+        # databases that have not been backfilled yet.
+        ("platform_fee_venue_percent", "5", "Platform fee % charged to the venue (added on top of gig pay)"),
+        ("platform_fee_artist_percent", "5", "Platform fee % deducted from the artist's payout"),
+        ("platform_fee_percent", "10", "DERIVED: venue % + artist %. Maintained automatically; do not set directly."),
+        ("platform_fee_split", "split", "LEGACY (pre-2026-10-06). Only read when the two percent keys are absent."),
         ("platform_min_fee", "20", "Minimum platform fee in dollars"),
         ("payments_enabled", "1", "DEPRECATED (Jul 1 2026 — Test Mode removed). Kept for historical rows; code always treats payments as live."),
         ("payout_time", "17:00", "Daily payout time in 24hr format (HH:MM)"),
@@ -1867,7 +1874,55 @@ def setup_database():
             )
         except sqlite3.IntegrityError:
             pass  # Setting already exists
-    
+
+    # 2026-10-06: derive the two-sided fee from the legacy single percent +
+    # split mode, once, for databases that predate them. Done here rather
+    # than in the defaults above because on an existing install those INSERTs
+    # are no-ops, which would leave the new keys absent and the fee resolver
+    # falling back to legacy forever. Writing the exact equivalent means the
+    # upgrade charges precisely what it charged the day before.
+    try:
+        _rows = dict(cursor.execute(
+            "SELECT setting_key, setting_value FROM platform_settings "
+            "WHERE setting_key IN ('platform_fee_percent','platform_fee_split',"
+            "'platform_fee_venue_percent','platform_fee_artist_percent')"
+        ).fetchall())
+        if not _rows.get("platform_fee_venue_percent") and \
+           not _rows.get("platform_fee_artist_percent"):
+            _total = float(_rows.get("platform_fee_percent") or 10)
+            _mode = (_rows.get("platform_fee_split") or "split").strip()
+            if _mode == "venue_only":
+                _v, _a = _total, 0.0
+            elif _mode == "artist_only":
+                _v, _a = 0.0, _total
+            else:
+                _v = _a = _total / 2.0
+            for _k, _val in (("platform_fee_venue_percent", _v),
+                             ("platform_fee_artist_percent", _a)):
+                cursor.execute(
+                    "INSERT OR REPLACE INTO platform_settings "
+                    "(setting_key, setting_value, description) VALUES (?, ?, ?)",
+                    (_k, ("%g" % _val),
+                     "Platform fee % for this side (backfilled from the legacy split)")
+                )
+    except Exception:
+        # Never block startup on this; the resolver falls back to the legacy
+        # keys, which is the behaviour that was already in production.
+        pass
+
+    # Commit the settings NOW rather than relying on the commit at the end of
+    # setup_database. `_add_columns` issues `cursor.connection.rollback()`
+    # after every ALTER that fails, and on an established database every
+    # column already exists, so every call rolls back — discarding anything
+    # uncommitted on this shared connection. Two `_add_columns` calls run
+    # after this point, which is why newly-added default settings silently
+    # never appeared on existing installs. Same remedy already used for the
+    # transactions unique index further down.
+    try:
+        conn.commit()
+    except Exception:
+        pass
+
     # ==========================================
     # FLYERS
     # ==========================================

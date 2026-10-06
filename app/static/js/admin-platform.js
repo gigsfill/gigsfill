@@ -778,12 +778,12 @@ window._adminConfirm = function(opts) {
       set('stripePublishableKey', d.admin_stripe_publishable_key);
       set('stripeSecretKey',      d.admin_stripe_secret_key);
       set('stripeWebhookSecret',  d.admin_stripe_webhook_secret);
+      set('platformFeeVenuePercent',  d.platform_fee_venue_percent);
+      set('platformFeeArtistPercent', d.platform_fee_artist_percent);
       set('platformFeePercent',   d.platform_fee_percent);
       set('platformMinFee',       d.platform_min_fee);
       set('paymentDelayDays',     d.payment_processing_delay_days);
 
-      const split = document.getElementById('platformFeeSplit');
-      if (split && d.platform_fee_split) split.value = d.platform_fee_split;
 
       const hour = document.getElementById('paymentProcessingHour');
       if (hour && d.payment_processing_hour) hour.value = d.payment_processing_hour;
@@ -798,19 +798,39 @@ window._adminConfirm = function(opts) {
     } catch (e) { console.error('loadPaymentSettings:', e); }
   };
 
+  function _syncDerivedTotal() {
+    const n = id => {
+      const el = document.getElementById(id);
+      const v = el ? parseFloat(el.value) : NaN;
+      return isNaN(v) ? 0 : v;
+    };
+    const tot = document.getElementById('platformFeePercent');
+    if (tot) {
+      // Round to kill float noise: 7.5 + 2.5 must read 10, not 9.999999.
+      tot.value = String(Math.round(
+        (n('platformFeeVenuePercent') + n('platformFeeArtistPercent')) * 1000) / 1000);
+    }
+  }
+  ['platformFeeVenuePercent', 'platformFeeArtistPercent'].forEach(function (id) {
+    document.addEventListener('input', function (e) {
+      if (e.target && e.target.id === id) _syncDerivedTotal();
+    });
+  });
+
   window.autoSavePaymentSettings = async function () {
     const get = id => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
     // Test Mode removed (Jul 1 2026): no longer sends payments_enabled.
     const payload = {};
     // Only include fee fields if they have a non-empty value — prevents wiping DB values
     // when user hasn't opened the Payment subtab yet and fields are blank
-    const feePercent = get('platformFeePercent');
-    const feeSplit   = get('platformFeeSplit');
+    // The total is derived server-side from these two, so it is never sent.
+    const venuePct  = get('platformFeeVenuePercent');
+    const artistPct = get('platformFeeArtistPercent');
     const minFee     = get('platformMinFee');
     const delayDays  = get('paymentDelayDays');
     const payHour    = get('paymentProcessingHour');
-    if (feePercent !== '')  payload.platform_fee_percent           = feePercent;
-    if (feeSplit)           payload.platform_fee_split             = feeSplit;
+    if (venuePct !== '')    payload.platform_fee_venue_percent     = venuePct;
+    if (artistPct !== '')   payload.platform_fee_artist_percent    = artistPct;
     if (minFee !== '')      payload.platform_min_fee               = minFee;
     if (delayDays !== '')   payload.payment_processing_delay_days  = delayDays;
     if (payHour)            payload.payment_processing_hour        = payHour;
@@ -1050,11 +1070,11 @@ window._adminConfirm = function(opts) {
       setField('stripePublishableKey', pay.admin_stripe_publishable_key);
       setField('stripeSecretKey',      pay.admin_stripe_secret_key);
       setField('stripeWebhookSecret',  pay.admin_stripe_webhook_secret);
+      setField('platformFeeVenuePercent',  pay.platform_fee_venue_percent);
+      setField('platformFeeArtistPercent', pay.platform_fee_artist_percent);
       setField('platformFeePercent',   pay.platform_fee_percent);
       setField('platformMinFee',       pay.platform_min_fee);
       setField('paymentDelayDays',     pay.payment_processing_delay_days);
-      const split = document.getElementById('platformFeeSplit');
-      if (split && pay.platform_fee_split) split.value = pay.platform_fee_split;
       const hour = document.getElementById('paymentProcessingHour');
       if (hour && pay.payment_processing_hour) hour.value = pay.payment_processing_hour;
 
