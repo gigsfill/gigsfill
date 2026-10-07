@@ -296,7 +296,7 @@
         if (!song) return;
         const value = (el.value || '').trim();
         const prior = (song[field] || '').trim();
-        if (value === prior) return;
+        if (value === prior) return;          // border already cleared on blur
         if (field === 'song_title' && !value) {
           // A title is the one thing a row cannot do without; silently
           // saving an empty one would make the song unfindable.
@@ -307,7 +307,7 @@
           song_title: field === 'song_title' ? value : (song.song_title || ''),
           original_artist: field === 'original_artist' ? value : (song.original_artist || ''),
         };
-        el.style.borderColor = 'rgba(255,255,255,0.12)';
+        el.style.borderColor = 'rgba(255,255,255,0.12)';   // saving
         try {
           const res = await fetch(`/api/artists/${_artistId}/setlist/${id}`, {
             method: 'PUT', credentials: 'include',
@@ -342,7 +342,12 @@
       });
       rows.addEventListener('focusout', (ev) => {
         const el = ev.target.closest('[data-setlist-field]');
-        if (el) saveField(el);
+        if (!el) return;
+        // Clear the focus edge here rather than inside saveField, which
+        // returns early when nothing changed — that left the field looking
+        // focused after Enter or after tabbing straight through.
+        el.style.borderColor = 'transparent';
+        saveField(el);
       });
       rows.addEventListener('keydown', (ev) => {
         const el = ev.target.closest('[data-setlist-field]');
