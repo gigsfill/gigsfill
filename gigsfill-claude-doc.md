@@ -8,6 +8,14 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-07 (Resend a demo confirmation):** The join link is resolved at send time via `_get_meeting_url`, so changing `demo_meeting_url` fixes every *future* email but does nothing for the prospect already holding the old one. That bit twice in one day — the platform Teams link, set 2026-07-19 and reused for every demo since, had died, and there was no way to tell the booked prospect short of writing the email by hand.
+
+  **`POST /api/admin/demo-requests/{id}/resend-confirmation`** re-sends the prospect confirmation (plus the `.ics`) using the meeting URL as it stands now. Scheduled demos only; it reuses `_prior_scheduled_slot`, `_build_prospect_confirmation_html` and `_build_ics` rather than duplicating them, and it **raises 502 on a send failure** — a resend that silently does nothing is the same bug it exists to fix. Prospect-only: copying admin on every retry turns a recorded action into inbox noise. Logged to the row history as `confirmation_resent` and to the admin audit log.
+
+  **UI:** a "↻ Resend link" button on scheduled rows in Admin → Messages → Demo Requests, beside the meeting-URL control it pairs with. It confirms first, showing the exact URL that will be sent, because this puts a real email in a prospect's inbox; when no URL is set it says so in amber rather than quietly sending a linkless email.
+
+  **Operational note:** `teams.live.com/meet/...` links from "Meet now" are tied to a meeting instance and expire. A link backed by a *recurring* Teams meeting survives; the platform default is now one of those. Reusing a single room for every demo also means a prospect holding an old invite can walk into someone else's call — fine at low volume, worth moving to the per-row `meeting_url` override as demo volume grows.
+
 - **2026-10-06 (Two-sided platform fee, and a silent settings-migration bug):** The fee was one `platform_fee_percent` plus a three-way `platform_fee_split` mode (`split` / `venue_only` / `artist_only`), so the only expressible shapes were 50/50, all-venue or all-artist. It could not say *7% venue, 3% artist*.
 
   **Now:** `platform_fee_venue_percent` and `platform_fee_artist_percent` are independent and are the source of truth. The total is their sum, floored by `platform_min_fee`, then divided between the sides in proportion. `platform_fee_percent` is **kept and maintained as the sum** — roughly twenty call sites legitimately only want "what is the total fee", and rewriting them all would have meant a much larger blast radius through payment code for no behavioural gain. The admin PUT rewrites it whenever either side is saved, so it cannot drift. `platform_fee_split` is legacy and read only as a fallback for un-backfilled databases.

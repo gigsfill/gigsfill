@@ -1963,6 +1963,71 @@ def mark_completed_demos(cursor) -> int:
         return 0
 
 
+@router.post("/api/admin/demo-requests/{req_id}/resend-confirmation")
+def admin_resend_confirmation(req_id: int,
+                              admin=Depends(check_admin), db=Depends(get_db)):
+    """Re-send the confirmation email, with the meeting URL as it is NOW.
+
+    Why this exists: the join link is resolved at send time, so changing it
+    fixes every *future* email but does nothing for the prospect already
+    holding the old one in their inbox. Twice that has meant someone turning
+    up to a dead Teams link. There was no way to tell them short of writing
+    the email by hand.
+
+    Deliberately prospect-only — this is for fixing what they received, and
+    copying admin on every retry just makes a noisy inbox out of a thing
+    that is already recorded in the row's history.
+    """
+    row = _load_req_row(db, req_id)
+    if not row:
+        raise HTTPException(404, "Request not found")
+    if row.get("status") != "scheduled":
+        raise HTTPException(400, "Only a scheduled demo has a confirmation to resend.")
+
+    # Same resolver the rest of this module uses: scheduled_slot_index
+    # always indexes preferred_slots_json, because the admin-suggested flow
+    # copies its slots in there precisely so that stays true.
+    slot = _prior_scheduled_slot(row)
+    if not slot:
+        raise HTTPException(400, "This demo has no resolvable scheduled time.")
+
+    meeting_url = _get_meeting_url(row, db)
+    try:
+        smtp = _get_smtp(db)
+        site_url = _get_site_url(db)
+        prospect_html = _build_prospect_confirmation_html(
+            row, slot, site_url, mode="new", meeting_url=meeting_url
+        )
+        ics = _build_ics(row, slot, meeting_url=meeting_url)
+        _send_email_via_smtp(
+            smtp, row["email"],
+            f"Your GigsFill demo — {_fmt_slot_human(slot)}",
+            prospect_html,
+            attachments=[("gigsfill-demo.ics", "text/calendar", ics)]
+        )
+    except Exception as e:
+        # Surface the failure. A resend that silently does nothing is the
+        # same bug this endpoint exists to fix.
+        logger.error(f"resend confirmation failed for #{req_id}: {e}", exc_info=True)
+        raise HTTPException(502, "Couldn't send the email. Check SMTP settings and try again.")
+
+    _append_history(db, req_id, {
+        "action": "confirmation_resent",
+        "actor": "admin_panel",
+        "actor_user_id": getattr(admin, "id", None) if admin else None,
+        "meeting_url_sent": meeting_url or "",
+    })
+    db.commit()
+    try:
+        log_admin_action(db, admin, "demo_request_resend_confirmation",
+                          target_table="demo_requests", target_id=req_id,
+                          metadata={"meeting_url_set": bool(meeting_url)})
+    except Exception:
+        pass
+    logger.info(f"[DEMO_REQUEST] confirmation resent #{req_id} to {row.get('email')}")
+    return {"ok": True, "sent_to": row.get("email"), "meeting_url": meeting_url or None}
+
+
 @router.put("/api/admin/demo-requests/{req_id}/meeting-url")
 def admin_set_meeting_url(req_id: int, data: dict,
                             admin=Depends(check_admin), db=Depends(get_db)):

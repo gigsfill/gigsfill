@@ -201,6 +201,14 @@
         'style="padding:4px 10px;background:transparent;border:1px solid ' + mtgColor + ';border-radius:5px;color:' + mtgFg + ';font-size:0.68rem;cursor:pointer;font-family:inherit;margin-right:6px;" ' +
         'title="Set a custom Teams / Zoom / Meet URL for this specific demo (overrides platform default)">' + mtgLabel + '</button>'
       : '';
+    // 2026-10-07: the join link is resolved at send time, so changing it
+    // fixes every future email but not the one already in the prospect's
+    // inbox. This re-sends the confirmation with whatever URL is current.
+    var resendBtn = isScheduled
+      ? '<button onclick="window._demosResendConfirmation(' + r.id + ')" ' +
+        'style="padding:4px 10px;background:transparent;border:1px solid rgba(56,189,248,0.4);border-radius:5px;color:#7dd3fc;font-size:0.68rem;cursor:pointer;font-family:inherit;margin-right:6px;" ' +
+        'title="Email the prospect their confirmation again, using the meeting link that is set now">\u21bb Resend link</button>'
+      : '';
     var changeBtn = isScheduled
       ? '<button onclick="window._demosChangeTime(' + r.id + ')" ' +
         'style="padding:4px 10px;background:transparent;border:1px solid rgba(139,92,246,0.4);border-radius:5px;color:#c4b5fd;font-size:0.68rem;cursor:pointer;font-family:inherit;margin-right:6px;" ' +
@@ -225,7 +233,7 @@
       declineNote +
       outcomeNote +
       '<div style="margin-top:10px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.06);text-align:right;">' +
-        meetingBtn + changeBtn + cancelBtn + declineBtn + deleteBtn +
+        meetingBtn + resendBtn + changeBtn + cancelBtn + declineBtn + deleteBtn +
       '</div>';
 
     return (
@@ -828,6 +836,56 @@
   // override and falls back to the platform-default URL from settings.
   // Both are re-embedded into the next reminder + any re-sent
   // confirmation (accepting/rejecting after the URL is set).
+  // Resend the confirmation with the meeting URL as it stands now. Confirms
+  // first: this puts a real email in a prospect's inbox, and a mis-click that
+  // silently re-mails someone is worse than one extra click.
+  window._demosResendConfirmation = function (reqId) {
+    var row = _rowCache[reqId] || {};
+    var name = row.name || 'this prospect';
+    var email = row.email || '';
+    var effective = (row.meeting_url && row.meeting_url.trim()) || (_platformMeetingUrl || '');
+
+    var doSend = async function (btn) {
+      try {
+        var res = await fetch('/api/admin/demo-requests/' + reqId + '/resend-confirmation', {
+          method: 'POST', credentials: 'include',
+        });
+        var body = null;
+        try { body = await res.json(); } catch (_) {}
+        if (!res.ok) {
+          _err('Could not resend', (body && body.detail) || ('Failed (HTTP ' + res.status + ').'));
+          return;
+        }
+        if (window.showSuccessModal) {
+          window.showSuccessModal('Confirmation resent',
+            'Sent to ' + _esc(body && body.sent_to ? body.sent_to : email) + '.');
+        }
+        window.loadDemoRequests();
+      } catch (e) {
+        _err('Could not resend', 'Could not reach the server. Try again.');
+      }
+    };
+
+    var content =
+      '<p style="margin:0 0 10px;line-height:1.6;">Email <strong>' + _esc(name) + '</strong>' +
+      (email ? ' (' + _esc(email) + ')' : '') +
+      ' their confirmation again, with the meeting link that is set <em>now</em>.</p>' +
+      (effective
+        ? '<p style="margin:0;font-size:0.75rem;color:#94a3b8;word-break:break-all;">Link to be sent:<br>' +
+          _esc(effective) + '</p>'
+        : '<p style="margin:0;font-size:0.75rem;color:#fcd34d;">No meeting URL is set, so the email ' +
+          'will say the link follows later. Set one first if you have it.</p>');
+
+    if (window.showStyledModal) {
+      window.showStyledModal('Resend confirmation?', content, [
+        { text: 'Cancel', style: 'ghost' },
+        { text: 'Send it', style: 'primary', onClick: function () { doSend(); } },
+      ], { tone: 'warning', size: 'sm' });
+    } else if (window.confirm('Resend the confirmation to ' + (email || name) + '?')) {
+      doSend();
+    }
+  };
+
   window._demosSetMeetingUrl = function (reqId) {
     var row = _rowCache[reqId] || {};
     var name = row.name || 'this prospect';
