@@ -460,17 +460,30 @@ def _fmt_meeting_line(meeting_url: str, req_id: int | None = None,
             '</div>'
         )
     return (
-        '<div style="margin:16px 0;padding:14px 18px;background:linear-gradient(135deg,rgba(139,92,246,0.06),rgba(6,182,212,0.06));border:1px solid rgba(6,182,212,0.3);border-radius:8px;">'
-        '<div style="font-size:12px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.06em;font-weight:600;margin-bottom:8px;">Join the demo</div>'
+        # The one thing this email exists to deliver. A 1px hairline on a
+        # tinted panel read as just another block; it now carries a 2px cyan
+        # edge, a solid darker ground and a brighter heading so the eye lands
+        # here first. `bgcolor` on the wrapper as well as the CSS background,
+        # for clients that drop one of them.
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+        'style="margin:20px 0;"><tr><td bgcolor="#0b1220" '
+        'style="padding:18px 20px;background:#0b1220;border:2px solid #22d3ee;'
+        'border-radius:10px;">'
+        '<div style="font-size:13px;color:#22d3ee;text-transform:uppercase;letter-spacing:0.08em;font-weight:700;margin-bottom:10px;">Join the demo</div>'
         # A button, not a naked URL. The link was previously its own label,
         # which is the least readable thing in the email and the one thing
         # the reader most needs to hit.
-        f'<a href="{esc}" style="display:inline-block;padding:11px 24px;background:linear-gradient(135deg,#8b5cf6,#06b6d4);color:#fff;border-radius:6px;text-decoration:none;font-size:14px;font-weight:700;">Join the demo &rarr;</a>'
+        '<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 4px;">'
+        '<tr><td align="center" bgcolor="#7c3aed" style="border-radius:6px;">'
+        f'<a href="{esc}" style="display:inline-block;padding:14px 30px;color:#ffffff;'
+        'text-decoration:none;font-size:15px;font-weight:700;line-height:1;'
+        "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;\">"
+        'Join the demo &rarr;</a></td></tr></table>'
         f'<div style="margin-top:8px;font-size:11px;color:#6b7280;word-break:break-all;">{esc}</div>'
         f'{manual_join}'
         f'{apple_note}'
         f'{trouble_line}'
-        '</div>'
+        '</td></tr></table>'
     )
 
 
