@@ -254,7 +254,7 @@
             (mine ? 'rgba(139,92,246,0.13)' : 'rgba(6,182,212,0.12)') + ';">' +
             '<div style="font-size:0.62rem;color:#94a3b8;margin-bottom:2px;">' +
               (mine ? 'You' : _esc(r.name || 'Prospect')) +
-              (m.created_at ? ' · ' + _esc(String(m.created_at).slice(0, 16)) : '') + '</div>' +
+              (m.created_at ? ' · ' + _esc(_msgTime(m.created_at)) : '') + '</div>' +
             '<div style="font-size:0.76rem;color:#e2e8f0;white-space:pre-wrap;">' +
               _esc(m.body) + '</div></div>';
         }).join('') +
@@ -293,7 +293,13 @@
       '</div>';
 
     return (
-      '<div id="row-' + r.id + '" style="background:var(--card,#151b28);border:1px solid var(--border,rgba(255,255,255,0.08));border-radius:8px;padding:10px 12px;scroll-margin-top:80px;">' +
+      // 2026-10-07: a brighter, slightly heavier border. At 8% white the
+      // edge was almost invisible, so a card carrying slots, a message
+      // thread and a row of buttons ran visually into the next one and it
+      // was not obvious which information belonged to which demo.
+      '<div id="row-' + r.id + '" style="background:var(--card,#151b28);' +
+      'border:1px solid rgba(255,255,255,0.28);border-radius:8px;' +
+      'padding:12px 14px;scroll-margin-top:80px;">' +
         '<div style="display:flex;align-items:start;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:6px;">' +
           '<div style="flex:1;min-width:180px;">' +
             '<div style="font-size:0.82rem;font-weight:700;color:var(--text);">' + _esc(r.name || '?') + '</div>' +
@@ -777,6 +783,21 @@
     }
   };
 
+  // Message timestamps. Two things wrong with printing the raw column:
+  // it is 24-hour, and it is stored as UTC (SQLite CURRENT_TIMESTAMP), so
+  // a message sent at 11:48 AM Pacific read as "18:00". Parse as UTC and
+  // let the browser render it in the reader's own zone, 12-hour.
+  function _msgTime(ts) {
+    if (!ts) return '';
+    var iso = String(ts).trim().replace(' ', 'T');
+    if (!/[Zz]$|[+-]\d{2}:?\d{2}$/.test(iso)) iso += 'Z';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return String(ts).slice(0, 16);
+    return d.toLocaleString(undefined, {
+      month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true
+    });
+  }
+
   function _err(title, msg) {
     if (window.showErrorModal) {
       window.showErrorModal(title, msg);
@@ -945,7 +966,7 @@
             (mine ? 'rgba(139,92,246,0.14)' : 'rgba(6,182,212,0.12)') + ';">' +
             '<div style="font-size:0.66rem;color:#94a3b8;margin-bottom:3px;">' +
               (mine ? 'You' : _esc(who)) +
-              (m.created_at ? ' · ' + _esc(String(m.created_at).slice(0, 16)) : '') +
+              (m.created_at ? ' · ' + _esc(_msgTime(m.created_at)) : '') +
             '</div>' +
             '<div style="font-size:0.82rem;color:#e2e8f0;white-space:pre-wrap;">' +
               _esc(m.body) + '</div></div>';
