@@ -562,6 +562,12 @@ def setup_database():
     # cookies) and its event descriptions carry pay, so "reset my link" has
     # to be a real revocation. See backend/services/calendar_feed.py.
     "calendar_feed_rev INTEGER DEFAULT 0",
+    # 2026-10-07: YouTube auto-import, opt-in. The channel id is resolved
+    # once from youtube_url and cached — a /@handle URL needs a page fetch
+    # to find it, which is not something to repeat on every sync.
+    "youtube_autoimport INTEGER DEFAULT 0",
+    "youtube_channel_id TEXT",
+    "youtube_synced_at TEXT",
 ])
     
     # ==========================================
@@ -1130,7 +1136,27 @@ def setup_database():
             FOREIGN KEY (artist_id) REFERENCES artists(id)
         )
     """)
-    
+    # 2026-10-07: YouTube auto-import. `source` marks who owns a row so the
+    # sync only ever touches its own ('youtube'); anything the artist added
+    # by hand stays 'manual' and is never reordered or removed by a sync.
+    # `external_id` is the YouTube video id, used to dedupe.
+    _add_columns(cursor, "artist_media", [
+        "source TEXT DEFAULT 'manual'",
+        "external_id TEXT",
+    ])
+    # A deleted auto-import must stay deleted. Keyed by video id rather than
+    # by media row, because the row is gone — without this the next sync
+    # resurrects whatever the artist just removed, and the feature spends
+    # its life arguing with the user.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS artist_video_dismissals (
+            artist_id INTEGER NOT NULL,
+            external_id TEXT NOT NULL,
+            dismissed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (artist_id, external_id)
+        )
+    """)
+
     # ==========================================
     # VENUE_MEDIA
     # ==========================================

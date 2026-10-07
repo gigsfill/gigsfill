@@ -273,6 +273,10 @@ class ArtistMedia(Base):
     video_url = Column(String)
     display_order = Column(Integer, default=0)
     caption = Column(Text)
+    # 2026-10-07 — mirrors backend/db.py. 'manual' or 'youtube'; the sync
+    # only ever touches rows it created. external_id is the YouTube video id.
+    source = Column(Text, default="manual")
+    external_id = Column(Text)
 
     artist = relationship("Artist")
 

@@ -7,6 +7,10 @@ from backend.services import tip_jar
 from sqlalchemy import text
 import os, shutil
 
+import logging
+
+logger = logging.getLogger("gigsfill.artists")
+
 router = APIRouter()
 
 # -----------------------------
@@ -178,6 +182,9 @@ def get_artist(artist_id: int, user=Depends(get_current_user), db=Depends(get_db
                 a.tiktok_url,
                 a.website_url,
                 COALESCE(a.website_public, 0) as website_public,
+                COALESCE(a.youtube_autoimport, 0) as youtube_autoimport,
+                a.youtube_channel_id,
+                a.youtube_synced_at,
                 a.venmo_handle,
                 a.paypal_handle,
                 COALESCE(a.tips_public, 0) as tips_public,
@@ -320,6 +327,99 @@ def get_artist_public(artist_id: int, db=Depends(get_db)):
         if out.get(provider + "_handle")
     }
     return out
+
+# -----------------------------
+# YOUTUBE AUTO-IMPORT
+# -----------------------------
+def run_youtube_autoimport(cursor) -> int:
+    """Daily refresh for artists who switched it on. Returns videos added.
+
+    Self-gating per artist on `youtube_synced_at` rather than a global
+    last-run setting, so one artist failing (a deleted channel, a network
+    blip) never blocks the rest, and a newly-enabled artist syncs on the
+    next tick instead of waiting for a shared daily window.
+    """
+    from backend.db import SessionLocal
+    from backend.services import youtube_import
+    try:
+        cursor.execute("""
+            SELECT id FROM artists
+             WHERE COALESCE(youtube_autoimport, 0) = 1
+               AND deleted_at IS NULL
+               AND (youtube_synced_at IS NULL
+                    OR youtube_synced_at < datetime('now', '-20 hours'))
+        """)
+        ids = [r[0] for r in cursor.fetchall()]
+    except Exception as e:
+        logger.warning(f"youtube autoimport scan failed: {e}")
+        return 0
+    if not ids:
+        return 0
+
+    added = 0
+    db = SessionLocal()
+    try:
+        for aid in ids:
+            try:
+                res = youtube_import.sync_artist(db, aid)
+                added += res.get("added", 0)
+                if res.get("added"):
+                    logger.info(f"[YOUTUBE] artist {aid}: added {res['added']}")
+            except Exception as e:
+                # One bad channel must not stop the rest. Stamp the attempt so
+                # a permanently broken link is retried daily, not every tick.
+                logger.warning(f"[YOUTUBE] artist {aid} sync failed: {e}")
+                try:
+                    db.execute(text("UPDATE artists SET youtube_synced_at = "
+                                    "CURRENT_TIMESTAMP WHERE id = :id"), {"id": aid})
+                    db.commit()
+                except Exception:
+                    db.rollback()
+    finally:
+        db.close()
+    return added
+
+
+
+@router.post("/api/artists/{artist_id}/youtube-import/sync")
+def youtube_sync(artist_id: int, user=Depends(get_current_user), db=Depends(get_db)):
+    """Pull this artist's recent YouTube videos in. Add-only.
+
+    Also used as the "Import now" button, so it works whether or not the
+    daily refresh is switched on — someone should be able to try it once
+    before committing to it running forever.
+    """
+    from backend.utils import check_artist_access
+    from backend.services import youtube_import
+    check_artist_access(db, artist_id, user.id)
+    try:
+        return {"ok": True, **youtube_import.sync_artist(db, artist_id)}
+    except youtube_import.YouTubeImportError as e:
+        # These are all things the artist can fix — a missing link, a URL
+        # that points at a video instead of a channel — so say which.
+        raise HTTPException(400, str(e))
+
+
+# POST, not PUT: tests/test_artist_hero_image.py guards against any PUT to
+# /api/artists/ from artist.edit.js, because the artist update route there is
+# GET-only and 405s — a trap that has already bitten twice.
+@router.post("/api/artists/{artist_id}/youtube-import")
+def youtube_set_autoimport(artist_id: int, data: dict,
+                           user=Depends(get_current_user), db=Depends(get_db)):
+    """Turn the daily refresh on or off."""
+    from backend.utils import check_artist_access
+    check_artist_access(db, artist_id, user.id)
+    on = 1 if data.get("enabled") else 0
+    db.execute(text("UPDATE artists SET youtube_autoimport = :v WHERE id = :id"),
+               {"v": on, "id": artist_id})
+    # Clearing the cached channel id on disable means a changed YouTube URL
+    # is re-resolved next time rather than syncing the old channel forever.
+    if not on:
+        db.execute(text("UPDATE artists SET youtube_channel_id = NULL WHERE id = :id"),
+                   {"id": artist_id})
+    db.commit()
+    return {"ok": True, "enabled": bool(on)}
+
 
 # -----------------------------
 # TIP JAR QR

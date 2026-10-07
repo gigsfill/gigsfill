@@ -274,6 +274,14 @@ async function loadArtist() {
   }
   renderTipPreview();
 
+  // 2026-10-07: YouTube auto-import.
+  if (qs("ytAutoImport")) qs("ytAutoImport").checked = !!Number(artist.youtube_autoimport);
+  if (qs("ytImportMsg") && artist.youtube_synced_at) {
+    qs("ytImportMsg").style.color = "var(--text-gray)";
+    qs("ytImportMsg").textContent = "Last checked " +
+      String(artist.youtube_synced_at).replace("T", " ").slice(0, 16) + ".";
+  }
+
   // AUTOSAVE
   bindAutosave(qs("city"), "city", artistId);
   bindAutosave(qs("state"), "state", artistId);
@@ -354,6 +362,70 @@ async function loadArtist() {
     input.addEventListener("blur", save);
     input.addEventListener("change", save);
   });
+
+  (function _bindYouTubeImport() {
+    const cb = qs("ytAutoImport");
+    const btn = qs("ytImportNow");
+    const msg = qs("ytImportMsg");
+    const say = (text, ok) => {
+      if (!msg) return;
+      msg.style.color = ok === false ? "#fca5a5" : (ok ? "#86efac" : "var(--text-gray)");
+      msg.textContent = text;
+    };
+
+    if (cb) {
+      cb.addEventListener("change", async () => {
+        try {
+          const res = await fetch(`/api/artists/${artistId}/youtube-import`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "include",
+            body: JSON.stringify({ enabled: cb.checked }),
+          });
+          if (!res.ok) { cb.checked = !cb.checked; say("Couldn't save that setting.", false); return; }
+          say(cb.checked
+                ? "On — we'll check once a day."
+                : "Off. Videos already imported stay where they are.");
+          // Switching it on should do something visible now, rather than
+          // leaving the artist wondering until tomorrow.
+          if (cb.checked && btn) btn.click();
+        } catch (_) {
+          cb.checked = !cb.checked;
+          say("Couldn't reach the server.", false);
+        }
+      });
+    }
+
+    if (btn) {
+      btn.addEventListener("click", async () => {
+        const label = btn.textContent;
+        btn.disabled = true; btn.textContent = "Checking\u2026";
+        say("");
+        try {
+          const res = await fetch(`/api/artists/${artistId}/youtube-import/sync`,
+                                  { method: "POST", credentials: "include" });
+          const body = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            // These are things the artist can fix — a link pointing at a
+            // video rather than a channel — so show what the server said.
+            say(body.detail || `Import failed (HTTP ${res.status}).`, false);
+            return;
+          }
+          if (typeof loadMedia === "function" && body.added) loadMedia(artistId);
+          if (!body.found) { say("No videos found on that channel."); return; }
+          say(body.added
+                ? `Added ${body.added} video${body.added === 1 ? "" : "s"}.`
+                : "Nothing new to add.",
+              body.added ? true : undefined);
+          showImportResult(body);
+        } catch (_) {
+          say("Couldn't reach the server.", false);
+        } finally {
+          btn.disabled = false; btn.textContent = label;
+        }
+      });
+    }
+  })();
 
   (function _bindTipsPublic() {
     const cb = qs("tips_public");
@@ -1589,4 +1661,56 @@ function renderTipPreview() {
           ? "Live on your public profile. Fans can scan this to tip you directly."
           : "Saved, but <strong>not shown publicly</strong> — tick the box above to put it on your profile."}
       </div>`;
+}
+
+
+// -----------------------------
+// YOUTUBE IMPORT RESULT
+// -----------------------------
+// What came in and — more usefully — what didn't, and why. An import that
+// silently drops half a channel reads as broken; naming each skipped video
+// turns "it didn't work" into "oh, I already had those".
+function showImportResult(body) {
+  const added = body.added_items || [];
+  const skipped = body.skipped_items || [];
+  const esc = (t) => String(t == null ? "" : t)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+  const list = (items, withReason) =>
+    '<div style="max-height:220px;overflow:auto;margin:0 0 4px;">' +
+    items.map((v) =>
+      '<div style="display:flex;gap:10px;align-items:baseline;padding:7px 9px;' +
+      'border-radius:6px;background:rgba(255,255,255,0.03);margin-bottom:5px;">' +
+        '<span style="flex:1;min-width:0;font-size:0.82rem;color:#e2e8f0;">' +
+          esc(v.title || "Untitled") +
+          (v.published ? '<span style="color:#94a3b8;font-size:0.72rem;"> · ' +
+                         esc(v.published) + "</span>" : "") +
+        "</span>" +
+        (withReason
+          ? '<span style="flex:0 0 auto;font-size:0.7rem;color:#94a3b8;white-space:nowrap;">' +
+            esc(v.reason || "") + "</span>"
+          : "") +
+      "</div>").join("") + "</div>";
+
+  let html = "";
+  if (added.length) {
+    html += '<p style="margin:0 0 7px;font-size:0.74rem;text-transform:uppercase;' +
+            'letter-spacing:0.06em;color:#86efac;font-weight:700;">Imported (' +
+            added.length + ")</p>" + list(added, false);
+  }
+  if (skipped.length) {
+    html += '<p style="margin:' + (added.length ? "14px" : "0") + ' 0 7px;font-size:0.74rem;' +
+            'text-transform:uppercase;letter-spacing:0.06em;color:#fcd34d;font-weight:700;">' +
+            "Not imported (" + skipped.length + ")</p>" + list(skipped, true);
+  }
+  if (!html) {
+    html = '<p style="margin:0;font-size:0.85rem;color:#94a3b8;">' +
+           "That channel has no videos yet.</p>";
+  }
+
+  if (window.showStyledModal) {
+    window.showStyledModal("YouTube import", html,
+      [{ text: "Done", style: "primary" }], { size: "sm" });
+  }
 }

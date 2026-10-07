@@ -1847,6 +1847,13 @@ def run_scheduled_emails():
             send_availability_reminders(cursor, smtp_config)
         _run(_send_availability_reminders, "send_availability_reminders")
 
+        def _youtube_autoimport():
+            from backend.routes.artists import run_youtube_autoimport
+            n = run_youtube_autoimport(cursor)
+            if n:
+                logger.info(f"[SCHED] youtube auto-import added {n} videos")
+        _run(_youtube_autoimport, "youtube_autoimport")
+
         def _send_demo_reminders():
             from backend.routes.demo_requests import send_pending_demo_reminders
             send_pending_demo_reminders(cursor)

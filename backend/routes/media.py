@@ -188,6 +188,10 @@ def get_artist_media(artist_id: int, db=Depends(get_db)):
             "video_url": m.video_url,
             "display_order": m.display_order,
             "caption": m.caption,
+            # So the edit page can badge an auto-imported video and warn
+            # that deleting it is permanent.
+            "source": getattr(m, "source", None) or "manual",
+            "external_id": getattr(m, "external_id", None),
         }
         for m in rows
     ]
@@ -404,6 +408,16 @@ def delete_media(media_id: int, user=Depends(get_current_user), db=Depends(get_d
         file_on_disk = m.file_path.lstrip("/")
         if os.path.exists(file_on_disk):
             os.remove(file_on_disk)
+    # An auto-imported video that gets deleted must stay deleted — otherwise
+    # the next YouTube sync puts it straight back and the import spends its
+    # life arguing with the artist.
+    if isinstance(m, ArtistMedia) and getattr(m, "source", None) == "youtube" \
+            and getattr(m, "external_id", None):
+        try:
+            from backend.services import youtube_import
+            youtube_import.dismiss(db, m.artist_id, m.external_id)
+        except Exception:
+            pass
     db.delete(m)
     db.commit()
     return {"ok": True}

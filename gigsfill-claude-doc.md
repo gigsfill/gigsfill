@@ -8,6 +8,24 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-07d (YouTube auto-import for artist videos):** Opt-in on the artist edit page's Videos section. Pulls up to 10 recent videos from the artist's channel, refreshed daily.
+
+  **Why no API key:** YouTube publishes a public per-channel Atom feed at `/feeds/videos.xml?channel_id=…` — no key, no quota, no OAuth. `backend/services/youtube_import.py` parses it. **Instagram was asked for and deliberately not built:** the Basic Display API shut down in December 2024, and the replacement needs a Meta app, App Review, per-artist OAuth and a Business/Creator account — weeks of work for a connect flow most artists would never finish.
+
+  **Three rules, because an import that fights the artist is worse than none.** (1) **Add-only** — it never reorders, retitles or removes anything; its rows carry `source='youtube'` and everything else is the artist's. (2) **Deletions stick** — removing an imported video writes to `artist_video_dismissals` (keyed by video id, not media row, since the row is gone), so the next sync will not resurrect it. Hooked into `DELETE /api/media/{id}`. (3) **Capped** at 10 imported rows, so a prolific channel cannot bury the videos someone chose themselves.
+
+  **Dedupe matches hand-added videos too.** Manual rows have no `external_id`, so the sync also extracts the video id out of `video_url`. Verified against production: Fridays Past's four hand-added videos are exactly what their channel feed returns, and a real sync added **0** duplicates.
+
+  **Channel resolution:** `/channel/UC…` is read straight from the URL; `/@handle`, `/c/`, `/user/` need one page fetch, which is why the result is cached in `artists.youtube_channel_id`. A bare `youtube.com` or a single-video link raises rather than importing silence — `artists.youtube_url` is not reliably a channel URL (Test Artist's is just `https://www.youtube.com/`).
+
+  **The sync reports what it skipped and why** — "Already on your profile", "You removed this one before", "Over the 10-video limit" — shown in a dialog after Import now. An import that silently drops half a channel reads as broken.
+
+  **Daily refresh** runs from the scheduler, self-gating per artist on `youtube_synced_at < -20 hours` rather than a global last-run setting, so one broken channel never blocks the rest and a newly-enabled artist syncs on the next tick. A failed sync still stamps the attempt, so a permanently dead link is retried daily rather than every tick.
+
+  **Route gotcha:** the enable toggle is **POST**, not PUT. `tests/test_artist_hero_image.py` forbids any PUT from `artist.edit.js` to `/api/artists/` — the artist update route there is GET-only and 405s, a trap that has bitten twice. That test caught this.
+
+  **Tests** (`tests/test_youtube_import.py`, 14): channel-id resolution including the unusable shapes, first import, idempotent re-sync, no duplication of hand-added videos, dismissals holding, manual rows untouched and un-reordered, imports appending after existing, the cap, and a malformed feed raising rather than wiping anything.
+
 - **2026-10-07c (Admin reminder 30 minutes before a demo):** `send_admin_imminent_demo_reminders()` emails the admin ~30 minutes before each scheduled demo, with the join link, the countdown and the prospect's contact details.
 
   **It runs on the scheduler's 10-minute loop, deliberately NOT inside `run_scheduled_emails()`.** That function is called hourly (`now - last_email_run >= 3600`), and an hourly cadence cannot place an email 30 minutes before anything — the run an hour out is too early and the next is at or past the start. Worth knowing: `send_pending_demo_reminders`'s docstring claims it is "called every scheduler tick", but it lives inside `run_scheduled_emails()` and so is hourly. The window is 35 minutes rather than 30 so a tick lands inside it; mail goes out roughly 25–35 minutes ahead.
