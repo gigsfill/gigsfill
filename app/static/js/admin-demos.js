@@ -191,9 +191,14 @@
     // amber is a soft nudge that the confirmation email doesn't
     // include a join link yet.
     var effectiveUrl = (r.meeting_url && r.meeting_url.trim()) || (_platformMeetingUrl || '');
+    // The label says what the button DOES, not what state it reports. On a
+    // row using the platform-wide link, "URL (default)" read like a setting
+    // rather than an action — the button's purpose there is to give this one
+    // demo its own link. Colour still carries the state: green once any link
+    // will be sent, amber when none will.
     var mtgLabel = r.meeting_url
-      ? '🎥 URL (custom)'
-      : (effectiveUrl ? '🎥 URL (default)' : '🎥 Set URL');
+      ? '🎥 URL (Custom)'
+      : (effectiveUrl ? '🎥 Set Custom URL' : '🎥 Set URL');
     var mtgColor = effectiveUrl ? 'rgba(16,185,129,0.35)' : 'rgba(245,158,11,0.4)';
     var mtgFg = effectiveUrl ? '#86efac' : '#fcd34d';
     var meetingBtn = isScheduled
