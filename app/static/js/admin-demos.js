@@ -234,6 +234,46 @@
         'style="padding:4px 10px;background:transparent;border:1px solid rgba(239,68,68,0.35);border-radius:5px;color:#fca5a5;font-size:0.68rem;cursor:pointer;font-family:inherit;margin-right:6px;" ' +
         'title="Cancel this demo and email the prospect">✗ Cancel demo</button>'
       : '';
+    // 2026-10-07: the thread, inline on the card. Reading two lines should
+    // not cost a dialog, and the reply box being right here is the whole
+    // point — the dialog remains for long threads.
+    var msgs = Array.isArray(r.messages) ? r.messages : [];
+    var messagesBlock = '';
+    if (msgs.length) {
+      var newestFirst = msgs.slice().reverse();
+      messagesBlock =
+        '<div style="margin-top:10px;padding:10px 12px;background:rgba(255,255,255,0.03);' +
+        'border:1px solid rgba(255,255,255,0.08);border-radius:6px;">' +
+        '<div style="font-size:0.66rem;text-transform:uppercase;letter-spacing:0.06em;' +
+        'color:#94a3b8;font-weight:700;margin-bottom:8px;">Messages' +
+        (msgUnread ? ' <span style="color:#fcd34d;">(' + msgUnread + ' new)</span>' : '') +
+        '</div>' +
+        newestFirst.slice(0, 4).map(function (m) {
+          var mine = m.sender === 'admin';
+          return '<div style="margin-bottom:7px;padding:7px 9px;border-radius:5px;background:' +
+            (mine ? 'rgba(139,92,246,0.13)' : 'rgba(6,182,212,0.12)') + ';">' +
+            '<div style="font-size:0.62rem;color:#94a3b8;margin-bottom:2px;">' +
+              (mine ? 'You' : _esc(r.name || 'Prospect')) +
+              (m.created_at ? ' · ' + _esc(String(m.created_at).slice(0, 16)) : '') + '</div>' +
+            '<div style="font-size:0.76rem;color:#e2e8f0;white-space:pre-wrap;">' +
+              _esc(m.body) + '</div></div>';
+        }).join('') +
+        (newestFirst.length > 4
+          ? '<div style="font-size:0.66rem;color:#94a3b8;margin-bottom:7px;">' +
+            '+' + (newestFirst.length - 4) + ' older — open Messages to see all</div>'
+          : '') +
+        '<div style="display:flex;gap:7px;margin-top:8px;">' +
+          '<input id="demoInlineMsg' + r.id + '" type="text" maxlength="4000" ' +
+          'placeholder="Reply…" ' +
+          'onkeydown="if(event.key===\'Enter\'){event.preventDefault();window._demosInlineSend(' + r.id + ');}" ' +
+          'style="flex:1;min-width:0;padding:7px 9px;border-radius:5px;border:1px solid rgba(255,255,255,0.14);' +
+          'background:#0f172a;color:#e2e8f0;font-family:inherit;font-size:0.76rem;">' +
+          '<button onclick="window._demosInlineSend(' + r.id + ')" ' +
+          'style="padding:7px 14px;background:#8b5cf6;border:0;border-radius:5px;color:#fff;' +
+          'font-size:0.72rem;font-weight:600;cursor:pointer;font-family:inherit;">Send</button>' +
+        '</div></div>';
+    }
+
     var declineNote = (!isPending && r.admin_notes)
       ? '<div style="margin-top:8px;padding:7px 10px;background:rgba(148,163,184,0.06);border-radius:3px;font-size:0.68rem;color:var(--text-gray);"><em>Note:</em> ' + _esc(r.admin_notes) + '</div>'
       : '';
@@ -247,6 +287,7 @@
     var actionsHtml =
       declineNote +
       outcomeNote +
+      messagesBlock +
       '<div style="margin-top:10px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.06);text-align:right;">' +
         messagesBtn + meetingBtn + resendBtn + changeBtn + cancelBtn + declineBtn + deleteBtn +
       '</div>';
@@ -857,6 +898,35 @@
   // The thread for one demo, read and reply in one modal. Both sides are
   // emailed, so this is correspondence rather than an internal note — the
   // prospect has no account and will only ever see it in their inbox.
+  // Inline reply from the card. Same endpoint as the dialog; kept separate
+  // only because there is no modal to close and no thread to re-render —
+  // the list reload does both.
+  window._demosInlineSend = async function (reqId) {
+    var input = document.getElementById('demoInlineMsg' + reqId);
+    var text = input ? input.value.trim() : '';
+    if (!text) return;
+    if (input) { input.disabled = true; input.value = 'Sending…'; }
+    try {
+      var res = await fetch('/api/admin/demo-requests/' + reqId + '/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ body: text }),
+      });
+      var body = null;
+      try { body = await res.json(); } catch (_) {}
+      if (!res.ok) {
+        if (input) { input.disabled = false; input.value = text; }
+        _err('Could not send', (body && body.detail) || ('Failed (HTTP ' + res.status + ').'));
+        return;
+      }
+      window.loadDemoRequests();
+    } catch (e) {
+      if (input) { input.disabled = false; input.value = text; }
+      _err('Could not send', 'Could not reach the server. Try again.');
+    }
+  };
+
   window._demosOpenMessages = async function (reqId) {
     var row = _rowCache[reqId] || {};
     var who = row.name || 'this prospect';
@@ -866,8 +936,10 @@
         return '<p style="margin:0 0 14px;color:#94a3b8;font-size:0.8rem;">' +
                'No messages yet. Anything you send goes to their email.</p>';
       }
+      // Newest at the top: the useful message is almost always the last one,
+      // and a long thread should not need scrolling to reach it.
       return '<div style="max-height:300px;overflow:auto;margin:0 0 14px;">' +
-        msgs.map(function (m) {
+        msgs.slice().reverse().map(function (m) {
           var mine = m.sender === 'admin';
           return '<div style="margin-bottom:10px;padding:9px 11px;border-radius:7px;background:' +
             (mine ? 'rgba(139,92,246,0.14)' : 'rgba(6,182,212,0.12)') + ';">' +
@@ -919,6 +991,11 @@
               _err('Could not send', (b2 && b2.detail) || ('Failed (HTTP ' + r2.status + ').'));
               return;
             }
+            // gf-modals keeps a modal open when onClick returns a Promise
+            // and makes the handler responsible for closing it. This one is
+            // async, so without closing here the thread dialog stayed open
+            // underneath the success message.
+            if (window.closeAllModals) window.closeAllModals();
             if (window.showSuccessModal) {
               window.showSuccessModal('Message sent', 'Emailed to ' + _esc(row.email || who) + '.');
             }

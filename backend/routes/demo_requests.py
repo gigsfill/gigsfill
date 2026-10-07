@@ -1540,10 +1540,24 @@ def admin_list_demo_requests(status: str = "all", admin=Depends(check_admin), db
             counts[int(r["demo_request_id"])] = (int(r["n"] or 0), int(r["unread"] or 0))
     except Exception:
         counts = {}
+    # The messages themselves, so the card can render the thread inline
+    # rather than making admin open a dialog to read two lines. Capped per
+    # demo — the card is a summary, and the dialog still has everything.
+    threads = {}
+    try:
+        for r in db.execute(text(
+            "SELECT demo_request_id, sender, body, created_at, read_by_admin "
+            "FROM demo_messages ORDER BY id ASC"
+        )).mappings().all():
+            threads.setdefault(int(r["demo_request_id"]), []).append(dict(r))
+    except Exception:
+        threads = {}
     for d in out:
-        n, unread = counts.get(int(d.get("id") or 0), (0, 0))
+        rid = int(d.get("id") or 0)
+        n, unread = counts.get(rid, (0, 0))
         d["message_count"] = n
         d["unread_message_count"] = unread
+        d["messages"] = threads.get(rid, [])[-20:]
 
     return {"requests": out, "platform_meeting_url": _get_platform_meeting_url(db)}
 
