@@ -20,7 +20,6 @@
   if (!_artistId) return;
 
   let _songs = [];  // ALWAYS in canonical display_order — source of truth
-  let _editingId = null;
   // View sort — 'custom' (default; matches DB order), 'title', or 'artist'.
   // Persisted in sessionStorage so switching between sorts and coming back
   // to Artist's Order restores the artist's saved custom order cleanly.
@@ -160,37 +159,33 @@
   }
 
   function _renderRow(song, pos) {
-    const t = _esc(song.song_title);
-    const a = _esc(song.original_artist || '');
-    if (_editingId === song.id) {
-      return `
-        <div class="setlist-row" data-id="${song.id}" style="display:flex;align-items:center;gap:8px;padding:6px 8px;background:rgba(6,182,212,0.05);border-bottom:1px solid rgba(255,255,255,0.05);">
-          <input type="text" id="setlistEditTitle_${song.id}" value="${_esc(song.song_title)}" maxlength="200"
-            style="flex:2;min-width:0;background:#151b28;border:1px solid #333;color:var(--text-white);border-radius:4px;padding:4px 8px;font-size:0.82rem;">
-          <input type="text" id="setlistEditArtist_${song.id}" value="${_esc(song.original_artist || '')}" maxlength="200"
-            placeholder="original artist"
-            style="flex:2;min-width:0;background:#151b28;border:1px solid #333;color:var(--text-gray);border-radius:4px;padding:4px 8px;font-size:0.82rem;">
-          <button data-setlist-save="${song.id}"
-            style="background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.35);color:#10b981;border-radius:4px;padding:3px 10px;font-size:0.75rem;cursor:pointer;">Save</button>
-          <button data-setlist-cancel="${song.id}"
-            style="background:none;border:1px solid var(--border);color:var(--text-gray);border-radius:4px;padding:3px 10px;font-size:0.75rem;cursor:pointer;">Cancel</button>
-        </div>
-      `;
-    }
+    // 2026-10-07: no edit mode. Both fields are always editable and autosave
+    // on blur, matching how every other field on this page behaves — the
+    // Edit / Save / Cancel round trip was three clicks to fix a typo, and
+    // was the only place on the profile that worked that way.
     const canDrag = _sortMode === 'custom';
+    const fieldCss =
+      'flex:1;min-width:0;background:transparent;border:1px solid transparent;' +
+      'border-radius:4px;padding:4px 7px;font-size:0.78rem;font-family:inherit;';
+    // The row is draggable for reordering, which otherwise swallows
+    // click-and-drag text selection inside these inputs — you would start
+    // dragging the song instead of selecting its title.
+    const noDrag = 'draggable="false" ondragstart="event.preventDefault();event.stopPropagation();"';
     return `
       <div class="setlist-row" ${canDrag ? 'draggable="true"' : ''} data-id="${song.id}"
-        style="display:flex;align-items:center;gap:8px;padding:6px 8px;border-bottom:1px solid rgba(255,255,255,0.05);${canDrag ? 'cursor:move;' : ''}">
-        ${canDrag ? '<span style="color:var(--text-muted);font-size:0.82rem;user-select:none;cursor:move;">⋮⋮</span>' : ''}
+        style="display:flex;align-items:center;gap:8px;padding:6px 8px;border-bottom:1px solid rgba(255,255,255,0.05);">
+        ${canDrag ? '<span data-setlist-grip style="color:var(--text-muted);font-size:0.82rem;user-select:none;cursor:move;">⋮⋮</span>' : ''}
         ${canDrag ? `<input type="number" min="1" max="${_songs.length}" value="${pos + 1}"
             data-setlist-pos="${song.id}" title="Type a position and press Enter"
             style="width:52px;flex:0 0 auto;background:#151b28;border:1px solid #333;color:var(--text-gray);border-radius:4px;padding:3px 5px;font-size:0.72rem;text-align:center;font-variant-numeric:tabular-nums;">` : ''}
-        <div style="flex:1;min-width:0;font-size:0.78rem;font-weight:500;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${t}</div>
-        <div style="flex:1;min-width:0;font-size:0.78rem;color:var(--text-gray);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${a}</div>
-        <button data-setlist-edit="${song.id}"
-          style="background:rgba(6,182,212,0.1);border:1px solid rgba(6,182,212,0.3);color:var(--cyan);border-radius:4px;padding:3px 10px;font-size:0.72rem;cursor:pointer;">Edit</button>
+        <input type="text" ${noDrag} data-setlist-field="song_title" data-setlist-id="${song.id}"
+          value="${_esc(song.song_title)}" maxlength="200" placeholder="Song title"
+          style="${fieldCss}color:var(--text);font-weight:500;">
+        <input type="text" ${noDrag} data-setlist-field="original_artist" data-setlist-id="${song.id}"
+          value="${_esc(song.original_artist || '')}" maxlength="200" placeholder="Original artist"
+          style="${fieldCss}color:var(--text-gray);">
         <button data-setlist-delete="${song.id}"
-          style="background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.25);color:#ef4444;border-radius:4px;padding:3px 10px;font-size:0.72rem;cursor:pointer;">Delete</button>
+          style="background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.25);color:#ef4444;border-radius:4px;padding:3px 10px;font-size:0.72rem;cursor:pointer;flex:0 0 auto;">Delete</button>
       </div>
     `;
   }
@@ -291,33 +286,78 @@
     // Delegated handlers for per-row buttons and drag reorder.
     const rows = $('setlistRows');
     if (rows) {
-      rows.addEventListener('click', async (ev) => {
-        const editBtn = ev.target.closest('[data-setlist-edit]');
-        const delBtn  = ev.target.closest('[data-setlist-delete]');
-        const saveBtn = ev.target.closest('[data-setlist-save]');
-        const cancelBtn = ev.target.closest('[data-setlist-cancel]');
-        if (editBtn) {
-          _editingId = parseInt(editBtn.dataset.setlistEdit, 10);
-          _render();
-        } else if (cancelBtn) {
-          _editingId = null;
-          _render();
-        } else if (saveBtn) {
-          const id = parseInt(saveBtn.dataset.setlistSave, 10);
-          const t = ($(`setlistEditTitle_${id}`)?.value || '').trim();
-          const a = ($(`setlistEditArtist_${id}`)?.value || '').trim();
-          if (!t) return;
+      // Autosave. Blur covers tabbing away and clicking off; Enter is the
+      // reflex. Only fires when the value actually changed, so tabbing
+      // through a long setlist does not generate a PUT per field.
+      const saveField = async (el) => {
+        const id = parseInt(el.dataset.setlistId, 10);
+        const field = el.dataset.setlistField;
+        const song = _songs.find(s2 => s2.id === id);
+        if (!song) return;
+        const value = (el.value || '').trim();
+        const prior = (song[field] || '').trim();
+        if (value === prior) return;
+        if (field === 'song_title' && !value) {
+          // A title is the one thing a row cannot do without; silently
+          // saving an empty one would make the song unfindable.
+          el.value = prior;
+          return;
+        }
+        const payload = {
+          song_title: field === 'song_title' ? value : (song.song_title || ''),
+          original_artist: field === 'original_artist' ? value : (song.original_artist || ''),
+        };
+        el.style.borderColor = 'rgba(255,255,255,0.12)';
+        try {
           const res = await fetch(`/api/artists/${_artistId}/setlist/${id}`, {
             method: 'PUT', credentials: 'include',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ song_title: t, original_artist: a }),
+            body: JSON.stringify(payload),
           });
-          if (res.ok) {
-            _editingId = null;
-            await _fetchSetlist();
-            _render();
+          if (!res.ok) {
+            el.value = prior;
+            el.style.borderColor = 'rgba(239,68,68,0.6)';
+            if (window.showErrorModal) {
+              let detail = '';
+              try { const j = await res.json(); detail = (j && j.detail) || ''; } catch (_) {}
+              window.showErrorModal('Could not save',
+                detail || `The setlist change didn't save (HTTP ${res.status}).`);
+            }
+            return;
           }
-        } else if (delBtn) {
+          // Keep the local copy in step so the next blur compares against
+          // what was actually saved, not what was loaded.
+          song[field] = value;
+          el.style.borderColor = 'rgba(16,185,129,0.55)';
+          setTimeout(() => { el.style.borderColor = 'transparent'; }, 900);
+        } catch (_) {
+          el.value = prior;
+          el.style.borderColor = 'rgba(239,68,68,0.6)';
+        }
+      };
+
+      rows.addEventListener('focusin', (ev) => {
+        const el = ev.target.closest('[data-setlist-field]');
+        if (el) el.style.borderColor = 'rgba(139,92,246,0.55)';
+      });
+      rows.addEventListener('focusout', (ev) => {
+        const el = ev.target.closest('[data-setlist-field]');
+        if (el) saveField(el);
+      });
+      rows.addEventListener('keydown', (ev) => {
+        const el = ev.target.closest('[data-setlist-field]');
+        if (!el) return;
+        if (ev.key === 'Enter') { ev.preventDefault(); el.blur(); }
+        if (ev.key === 'Escape') {
+          const song = _songs.find(s2 => s2.id === parseInt(el.dataset.setlistId, 10));
+          if (song) el.value = song[el.dataset.setlistField] || '';
+          el.blur();
+        }
+      });
+
+      rows.addEventListener('click', async (ev) => {
+        const delBtn  = ev.target.closest('[data-setlist-delete]');
+        if (delBtn) {
           const id = parseInt(delBtn.dataset.setlistDelete, 10);
           const song = _songs.find(s => s.id === id);
           const label = song ? `"${song.song_title}"` : 'this song';

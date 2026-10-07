@@ -8,6 +8,12 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-07e (Setlist rows edit in place):** The Edit → Save / Cancel round trip is gone. Both the song title and original artist are always-editable inputs that **autosave on blur**, matching how every other field on the artist edit page behaves — it was the only part of the profile that made you click into an edit mode to fix a typo.
+
+  Details worth keeping: a PUT only fires when the value actually **changed**, so tabbing through a long setlist doesn't generate one per field; the local copy is updated on success so the next blur compares against what was saved, not what was loaded; an empty **song title** is refused and reverted, since a row cannot do without one; Enter commits, Escape reverts; and a failed save puts the old value back with a red edge rather than leaving a lie on screen.
+
+  **Drag gotcha:** the row carries `draggable="true"` for reordering, which swallows click-and-drag text selection inside the inputs — you would start dragging the song instead of selecting its title. The inputs set `draggable="false"` and stop `dragstart`.
+
 - **2026-10-07d (YouTube auto-import for artist videos):** Opt-in on the artist edit page's Videos section. Pulls up to 10 recent videos from the artist's channel, refreshed daily.
 
   **Why no API key:** YouTube publishes a public per-channel Atom feed at `/feeds/videos.xml?channel_id=…` — no key, no quota, no OAuth. `backend/services/youtube_import.py` parses it. **Instagram was asked for and deliberately not built:** the Basic Display API shut down in December 2024, and the replacement needs a Meta app, App Review, per-artist OAuth and a Business/Creator account — weeks of work for a connect flow most artists would never finish.
