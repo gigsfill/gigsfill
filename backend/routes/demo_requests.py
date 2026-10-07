@@ -9,7 +9,7 @@ gets a confirmation email + ICS attachment.
 Time slots are Pacific. ICS invite is generated
 server-side so any calendar app can consume it.
 """
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Form
 from fastapi.responses import HTMLResponse, JSONResponse
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 from sqlalchemy import text
@@ -47,6 +47,7 @@ _ACCEPT_MAX_AGE = 60 * 60 * 24 * 30
 # rescheduled several times the token is minted fresh each round.
 _cancel_serializer = URLSafeTimedSerializer(_SECRET_KEY, salt="demo-cancel")
 _reschedule_serializer = URLSafeTimedSerializer(_SECRET_KEY, salt="demo-reschedule")
+_message_serializer = URLSafeTimedSerializer(_SECRET_KEY, salt="demo-message")
 _PROSPECT_LINK_MAX_AGE = 60 * 60 * 24 * 60
 
 # Signed one-click accept link from the DECLINE email — different salt
@@ -164,6 +165,57 @@ def _verify_reschedule_token(token: str) -> int:
         raise HTTPException(410, "This link has expired.")
     except BadSignature:
         raise HTTPException(400, "Invalid link.")
+
+
+def _sign_message_token(req_id: int) -> str:
+    return _message_serializer.dumps({"req_id": int(req_id)})
+
+
+def _verify_message_token(token: str) -> int:
+    try:
+        # Same rotation grace as the other prospect links — this one sits in
+        # a confirmation email that may be weeks old when someone finally
+        # needs it, which is exactly when they are stuck outside the call.
+        from backend.utils import loads_rotating
+        payload = loads_rotating("demo-message", token, _PROSPECT_LINK_MAX_AGE)
+        return int(payload.get("req_id") or 0)
+    except SignatureExpired:
+        raise HTTPException(410, "This link has expired.")
+    except BadSignature:
+        raise HTTPException(400, "Invalid link.")
+
+
+MAX_DEMO_MESSAGE_LEN = 4000
+
+
+def _add_demo_message(db, req_id: int, sender: str, body: str) -> int:
+    """Append to a demo's thread. Returns the new row id."""
+    body = (body or "").strip()
+    if not body:
+        raise HTTPException(400, "Message can't be empty.")
+    if len(body) > MAX_DEMO_MESSAGE_LEN:
+        raise HTTPException(400, f"Message is too long (max {MAX_DEMO_MESSAGE_LEN} characters).")
+    if sender not in ("prospect", "admin"):
+        raise HTTPException(400, "Unknown sender.")
+    db.execute(
+        text("INSERT INTO demo_messages (demo_request_id, sender, body, read_by_admin) "
+             "VALUES (:r, :s, :b, :rd)"),
+        # A message the admin wrote needs no unread badge for the admin.
+        {"r": req_id, "s": sender, "b": body, "rd": 1 if sender == "admin" else 0},
+    )
+    db.commit()
+    return int(db.execute(text(
+        "SELECT id FROM demo_messages WHERE demo_request_id = :r ORDER BY id DESC LIMIT 1"
+    ), {"r": req_id}).scalar() or 0)
+
+
+def _load_demo_messages(db, req_id: int) -> list:
+    rows = db.execute(
+        text("SELECT id, sender, body, created_at, read_by_admin FROM demo_messages "
+             "WHERE demo_request_id = :r ORDER BY id ASC"),
+        {"r": req_id},
+    ).mappings().all()
+    return [dict(r) for r in rows]
 
 
 def _sign_prospect_accept_token(req_id: int, slot_index: int) -> str:
@@ -409,8 +461,12 @@ def _fmt_meeting_line(meeting_url: str, req_id: int | None = None,
         )
     return (
         '<div style="margin:16px 0;padding:14px 18px;background:linear-gradient(135deg,rgba(139,92,246,0.06),rgba(6,182,212,0.06));border:1px solid rgba(6,182,212,0.3);border-radius:8px;">'
-        '<div style="font-size:12px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.06em;font-weight:600;margin-bottom:6px;">Join the demo</div>'
-        f'<a href="{esc}" style="color:#7dd3fc;font-size:14px;font-weight:600;text-decoration:none;word-break:break-all;">{esc}</a>'
+        '<div style="font-size:12px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.06em;font-weight:600;margin-bottom:8px;">Join the demo</div>'
+        # A button, not a naked URL. The link was previously its own label,
+        # which is the least readable thing in the email and the one thing
+        # the reader most needs to hit.
+        f'<a href="{esc}" style="display:inline-block;padding:11px 24px;background:linear-gradient(135deg,#8b5cf6,#06b6d4);color:#fff;border-radius:6px;text-decoration:none;font-size:14px;font-weight:700;">Join the demo &rarr;</a>'
+        f'<div style="margin-top:8px;font-size:11px;color:#6b7280;word-break:break-all;">{esc}</div>'
         f'{manual_join}'
         f'{apple_note}'
         f'{trouble_line}'
@@ -626,29 +682,29 @@ def _build_calendar_buttons_html(links: dict) -> str:
     o_url = links.get("outlook") or "#"
     i_url = links.get("ics") or "#"
     return f"""
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:16px 0 6px;">
+<table role="presentation" cellpadding="0" cellspacing="0" style="margin:14px 0 8px;">
   <tr>
-    <td align="center" style="padding:0 4px 0 0;" width="33%">
+    <td style="padding:0 10px 0 0;">
       <a href="{g_url}" target="_blank"
-         style="display:block;padding:10px 0;background:#ea4335;color:#fff;border-radius:6px;text-decoration:none;font-size:13px;font-weight:600;text-align:center;">
+         style="display:inline-block;padding:10px 18px;background:#ea4335;border:1px solid #ea4335;color:#fff;border-radius:6px;text-decoration:none;font-size:13px;font-weight:600;">
         Google
       </a>
     </td>
-    <td align="center" style="padding:0 4px;" width="33%">
+    <td style="padding:0 10px 0 0;">
       <a href="{o_url}" target="_blank"
-         style="display:block;padding:10px 0;background:#0078d4;color:#fff;border-radius:6px;text-decoration:none;font-size:13px;font-weight:600;text-align:center;">
+         style="display:inline-block;padding:10px 18px;background:#0078d4;border:1px solid #0078d4;color:#fff;border-radius:6px;text-decoration:none;font-size:13px;font-weight:600;">
         Outlook
       </a>
     </td>
-    <td align="center" style="padding:0 0 0 4px;" width="33%">
+    <td style="padding:0;">
       <a href="{i_url}" target="_blank"
-         style="display:block;padding:10px 0;background:#374151;color:#fff;border-radius:6px;text-decoration:none;font-size:13px;font-weight:600;text-align:center;">
+         style="display:inline-block;padding:10px 18px;background:#374151;border:1px solid #6b7280;color:#fff;border-radius:6px;text-decoration:none;font-size:13px;font-weight:600;">
         Apple / Other
       </a>
     </td>
   </tr>
 </table>
-<p style="margin:6px 0 0;font-size:11px;color:#6b7280;text-align:center;line-height:1.5;">
+<p style="margin:6px 0 0;font-size:11px;color:#6b7280;line-height:1.5;">
   One click adds this to your calendar. Apple / Other downloads a <code style="font-size:11px;color:#6b7280;">.ics</code> file.
 </p>
 """.strip()
@@ -911,6 +967,7 @@ def _build_prospect_confirmation_html(req_row: dict, slot: dict, site_url: str =
     cancel_tok = _sign_cancel_token(int(req_row["id"]))
     reschedule_url = f"{site_url}/?reschedule={reschedule_tok}#request-demo"
     cancel_url = f"{site_url}/demo/cancel/{cancel_tok}"
+    message_url = f"{site_url}/demo/message/{_sign_message_token(req_row.get('id') or 0)}"
     cal_links = _build_calendar_links(req_row, slot, site_url, meeting_url=meeting_url)
     cal_buttons = _build_calendar_buttons_html(cal_links)
 
@@ -934,7 +991,7 @@ def _build_prospect_confirmation_html(req_row: dict, slot: dict, site_url: str =
     if prior_slot and mode in ("admin_changed", "prospect_changed"):
         prior_human = _fmt_slot_human(prior_slot)
         prior_html = f"""
-  <div style="background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.3);border-radius:8px;padding:14px 20px;margin:0 0 12px;text-align:center;">
+  <div style="background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.3);border-radius:8px;padding:14px 20px;margin:0 0 12px;">
     <div style="font-size:12px;text-transform:uppercase;letter-spacing:0.08em;color:#fca5a5;margin-bottom:4px;">Was scheduled for</div>
     <div style="font-size:16px;font-weight:600;color:#e5e7eb;opacity:0.75;"><del style="text-decoration:line-through;text-decoration-thickness:2px;">{_h.escape(prior_human)}</del></div>
   </div>"""
@@ -955,29 +1012,40 @@ def _build_prospect_confirmation_html(req_row: dict, slot: dict, site_url: str =
   <p style="margin:0 0 16px;">Hi {_h.escape(req_row.get('name') or 'there')},</p>
   <p style="margin:0 0 20px;">{_h.escape(intro_line)}</p>
   {prior_html}
-  <div style="background:#0f172a;border:1px solid rgba(139,92,246,0.35);border-radius:8px;padding:20px;margin:0 0 20px;text-align:center;">
+  <div style="background:#0f172a;border:1px solid rgba(139,92,246,0.35);border-radius:8px;padding:18px 20px;margin:0 0 22px;">
     <div style="font-size:12px;text-transform:uppercase;letter-spacing:0.08em;color:#94a3b8;margin-bottom:4px;">{_h.escape(new_time_label)}</div>
     <div style="font-size:20px;font-weight:700;color:#e5e7eb;">{_h.escape(slot_human)}</div>
   </div>
   {_fmt_meeting_line(meeting_url, req_id=req_row.get("id"), site_url=site_url)}
 
-  <p style="margin:0 0 8px;font-size:13px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.06em;font-weight:600;">Add to your calendar</p>
-  {cal_buttons}
+  <div style="margin:24px 0 0;padding-top:22px;border-top:1px solid rgba(255,255,255,0.1);">
+    <p style="margin:0 0 4px;font-size:13px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.06em;font-weight:600;">Add to your calendar</p>
+    {cal_buttons}
+  </div>
 
-  <div style="margin:24px 0 20px;padding-top:20px;border-top:1px solid rgba(255,255,255,0.08);">
+  <div style="margin:24px 0 0;padding-top:22px;border-top:1px solid rgba(255,255,255,0.1);">
+    <p style="margin:0 0 4px;font-size:13px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.06em;font-weight:600;">Questions before the demo?</p>
+    <p style="margin:0 0 12px;font-size:13px;color:#cbd5e1;">Send us a note and we'll reply by email — handy if you can't get into the call.</p>
+    <a href="{message_url}"
+       style="display:inline-block;padding:11px 22px;background:transparent;border:1px solid #8b5cf6;color:#c4b5fd;border-radius:6px;text-decoration:none;font-size:14px;font-weight:600;">
+      💬 Message us
+    </a>
+  </div>
+
+  <div style="margin:24px 0 4px;padding-top:22px;border-top:1px solid rgba(255,255,255,0.1);">
     {"" if meeting_url else '<p style="margin:0 0 12px;font-size:13px;color:#94a3b8;">We\'ll follow up with the video call link before the demo.</p>'}
-    <p style="margin:0 0 12px;font-size:13px;color:#94a3b8;">Need to change something?</p>
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0;">
+    <p style="margin:0 0 12px;font-size:13px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.06em;font-weight:600;">Need to change something?</p>
+    <table role="presentation" cellpadding="0" cellspacing="0" style="margin:0;">
       <tr>
-        <td align="center" style="padding:0 6px 0 0;" width="50%">
+        <td style="padding:0 10px 0 0;">
           <a href="{reschedule_url}"
-             style="display:inline-block;width:92%;padding:11px 0;background:linear-gradient(135deg,#8b5cf6,#06b6d4);color:#fff;border-radius:6px;text-decoration:none;font-size:14px;font-weight:600;text-align:center;box-sizing:border-box;">
+             style="display:inline-block;padding:11px 22px;background:linear-gradient(135deg,#8b5cf6,#06b6d4);color:#fff;border-radius:6px;text-decoration:none;font-size:14px;font-weight:600;">
             📅 Change time
           </a>
         </td>
-        <td align="center" style="padding:0 0 0 6px;" width="50%">
+        <td style="padding:0;">
           <a href="{cancel_url}"
-             style="display:inline-block;width:92%;padding:10px 0;background:transparent;border:1px solid #ef4444;color:#fca5a5;border-radius:6px;text-decoration:none;font-size:14px;font-weight:600;text-align:center;box-sizing:border-box;">
+             style="display:inline-block;padding:10px 22px;background:transparent;border:1px solid #ef4444;color:#fca5a5;border-radius:6px;text-decoration:none;font-size:14px;font-weight:600;">
             ✗ Cancel demo
           </a>
         </td>
@@ -986,7 +1054,7 @@ def _build_prospect_confirmation_html(req_row: dict, slot: dict, site_url: str =
   </div>
 </td></tr>
 
-<tr><td style="padding:16px 32px;background:#0f172a;border-top:1px solid rgba(255,255,255,0.06);text-align:center;font-size:12px;color:#6b7280;">
+<tr><td style="padding:16px 32px;background:#0f172a;border-top:1px solid rgba(255,255,255,0.06);font-size:12px;color:#6b7280;">
   GigsFill — live music, booked right.
 </td></tr>
 
@@ -1181,7 +1249,7 @@ def _build_decline_email_html(req_row: dict, message: str, site_url: str = "",
   </p>
   <p style="margin:20px 0 0;color:#94a3b8;font-size:13px;">— The GigsFill Team</p>
 </td></tr>
-<tr><td style="padding:16px 32px;background:#0f172a;border-top:1px solid rgba(255,255,255,0.06);text-align:center;font-size:12px;color:#6b7280;">
+<tr><td style="padding:16px 32px;background:#0f172a;border-top:1px solid rgba(255,255,255,0.06);font-size:12px;color:#6b7280;">
   GigsFill — live music, booked right.
 </td></tr>
 </table></td></tr></table></body></html>"""
@@ -1459,6 +1527,24 @@ def admin_list_demo_requests(status: str = "all", admin=Depends(check_admin), db
             d["admin_suggested_slots_human"] = []
             d["admin_suggested_slots_past"] = []
         out.append(d)
+
+    # Message counts in one query rather than one per row — the panel renders
+    # every demo and an unread badge is the whole reason someone opens it.
+    counts = {}
+    try:
+        for r in db.execute(text(
+            "SELECT demo_request_id, COUNT(*) AS n, "
+            "SUM(CASE WHEN read_by_admin = 0 THEN 1 ELSE 0 END) AS unread "
+            "FROM demo_messages GROUP BY demo_request_id"
+        )).mappings().all():
+            counts[int(r["demo_request_id"])] = (int(r["n"] or 0), int(r["unread"] or 0))
+    except Exception:
+        counts = {}
+    for d in out:
+        n, unread = counts.get(int(d.get("id") or 0), (0, 0))
+        d["message_count"] = n
+        d["unread_message_count"] = unread
+
     return {"requests": out, "platform_meeting_url": _get_platform_meeting_url(db)}
 
 
@@ -1688,7 +1774,7 @@ def _build_admin_side_cancel_email_html(req_row: dict, prior_slot: dict | None,
   </p>
   <p style="margin:20px 0 0;color:#94a3b8;font-size:13px;">— The GigsFill Team</p>
 </td></tr>
-<tr><td style="padding:16px 32px;background:#0f172a;border-top:1px solid rgba(255,255,255,0.06);text-align:center;font-size:12px;color:#6b7280;">
+<tr><td style="padding:16px 32px;background:#0f172a;border-top:1px solid rgba(255,255,255,0.06);font-size:12px;color:#6b7280;">
   GigsFill — live music, booked right.
 </td></tr>
 </table></td></tr></table></body></html>"""
@@ -1963,6 +2049,66 @@ def mark_completed_demos(cursor) -> int:
         return 0
 
 
+@router.get("/api/admin/demo-requests/{req_id}/messages")
+def admin_list_messages(req_id: int, admin=Depends(check_admin), db=Depends(get_db)):
+    """The thread for one demo, oldest first. Marks prospect messages read."""
+    row = _load_req_row(db, req_id)
+    if not row:
+        raise HTTPException(404, "Request not found")
+    msgs = _load_demo_messages(db, req_id)
+    if any(not m["read_by_admin"] for m in msgs):
+        db.execute(text("UPDATE demo_messages SET read_by_admin = 1 "
+                        "WHERE demo_request_id = :r"), {"r": req_id})
+        db.commit()
+    return {"ok": True, "messages": msgs}
+
+
+@router.post("/api/admin/demo-requests/{req_id}/messages")
+def admin_send_message(req_id: int, data: dict,
+                       admin=Depends(check_admin), db=Depends(get_db)):
+    """Message the prospect. Stored on the thread and emailed to them.
+
+    Emailing is the point — the prospect has no account and no reason to
+    revisit a web page, so a message that only lands in the thread is a
+    message they never see. The reply link goes back to the same thread so
+    it stays a conversation rather than a pair of one-way notices.
+    """
+    row = _load_req_row(db, req_id)
+    if not row:
+        raise HTTPException(404, "Request not found")
+    body = (data.get("body") or "").strip()
+    _add_demo_message(db, req_id, "admin", body)
+
+    try:
+        smtp = _get_smtp(db)
+        site_url = (_get_site_url(db) or "https://gigsfill.com").rstrip("/")
+        reply_url = f"{site_url}/demo/message/{_sign_message_token(req_id)}"
+        name = (row.get("first_name") or row.get("name") or "there").split()[0]
+        html = (
+            '<div style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;'
+            'max-width:560px;margin:0 auto;padding:24px;color:#111827;">'
+            f'<p style="margin:0 0 14px;font-size:15px;">Hi {_h_escape(name)},</p>'
+            '<p style="margin:0 0 12px;font-size:14px;color:#374151;">'
+            'A message about your GigsFill demo:</p>'
+            '<div style="background:#f3f4f6;border-left:3px solid #8b5cf6;padding:12px 14px;'
+            'border-radius:4px;white-space:pre-wrap;font-size:14px;">'
+            f'{_h_escape(body)}</div>'
+            f'<p style="margin:20px 0 0;"><a href="{reply_url}" '
+            'style="display:inline-block;background:#8b5cf6;color:#fff;padding:11px 22px;'
+            'border-radius:6px;text-decoration:none;font-size:14px;font-weight:600;">Reply</a></p>'
+            '<p style="margin:14px 0 0;font-size:12px;color:#6b7280;">'
+            'Or just reply to this email.</p></div>'
+        )
+        _send_email_via_smtp(smtp, row["email"],
+                             "A message about your GigsFill demo", html)
+    except Exception as e:
+        logger.error(f"demo message to prospect failed for #{req_id}: {e}", exc_info=True)
+        raise HTTPException(502, "Message saved, but the email couldn't be sent.")
+
+    logger.info(f"[DEMO_REQUEST] admin message #{req_id}")
+    return {"ok": True, "messages": _load_demo_messages(db, req_id)}
+
+
 @router.post("/api/admin/demo-requests/{req_id}/resend-confirmation")
 def admin_resend_confirmation(req_id: int,
                               admin=Depends(check_admin), db=Depends(get_db)):
@@ -2169,7 +2315,7 @@ def _build_prospect_cancel_ack_html(req_row: dict, site_url: str = "") -> str:
   </p>
   <p style="margin:20px 0 0;color:#94a3b8;font-size:13px;">— The GigsFill Team</p>
 </td></tr>
-<tr><td style="padding:16px 32px;background:#0f172a;border-top:1px solid rgba(255,255,255,0.06);text-align:center;font-size:12px;color:#6b7280;">
+<tr><td style="padding:16px 32px;background:#0f172a;border-top:1px solid rgba(255,255,255,0.06);font-size:12px;color:#6b7280;">
   GigsFill — live music, booked right.
 </td></tr>
 </table></td></tr></table></body></html>"""
@@ -2402,6 +2548,104 @@ def prospect_accept_admin_slot(token: str, db=Depends(get_db)):
         "🎉", "#10b981", "You're booked!",
         f"Your GigsFill demo is scheduled for <strong>{_fmt_slot_human(slot)}</strong>. A confirmation email + calendar invite are on the way to <strong>{fresh.get('email','')}</strong>.",
         cta_html='<a href="https://gigsfill.com" style="display:inline-block;background:linear-gradient(135deg,#8b5cf6,#06b6d4);color:#fff;padding:12px 26px;border-radius:6px;text-decoration:none;font-size:14px;font-weight:600;margin-top:8px;">Back to gigsfill.com</a>'
+    ))
+
+
+@router.get("/demo/message/{token}", response_class=HTMLResponse)
+def prospect_message_landing(token: str, db=Depends(get_db)):
+    """Public GET — the prospect clicks "Message us" in their confirmation.
+
+    Exists because the failure this is most needed for is *being unable to
+    join the call*, and at that moment the prospect has no account, no login
+    and sixty seconds of patience. A signed link straight to a text box is
+    the shortest path from "I can't get in" to someone reading it.
+    """
+    req_id = _verify_message_token(token)
+    row = _load_req_row(db, req_id)
+    if not row:
+        return HTMLResponse(_brand_page("❓", "#94a3b8", "Request not found",
+            "This demo request no longer exists. Reply to your confirmation email instead."))
+
+    thread = _load_demo_messages(db, req_id)
+    thread_html = ""
+    if thread:
+        bubbles = ""
+        for m in thread[-8:]:
+            mine = m["sender"] == "prospect"
+            who = "You" if mine else "GigsFill"
+            bg = "rgba(139,92,246,0.14)" if mine else "rgba(6,182,212,0.12)"
+            bubbles += (
+                f'<div style="background:{bg};border-radius:8px;padding:10px 12px;margin-bottom:8px;text-align:left;">'
+                f'<div style="font-size:11px;color:#94a3b8;margin-bottom:3px;">{who}</div>'
+                f'<div style="font-size:13px;color:#e5e7eb;white-space:pre-wrap;">{_h_escape(m["body"])}</div>'
+                '</div>'
+            )
+        thread_html = (
+            '<div style="max-width:420px;margin:0 auto 18px;text-align:left;">'
+            '<div style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.08em;margin-bottom:8px;">Conversation</div>'
+            + bubbles + '</div>'
+        )
+
+    cta_html = (
+        thread_html +
+        '<form method="post" action="/demo/message/' + token + '" style="margin:0;max-width:420px;margin-left:auto;margin-right:auto;">'
+        '<textarea name="body" required maxlength="4000" rows="5" placeholder="What can we help with?" '
+        'style="width:100%;box-sizing:border-box;padding:11px 12px;border-radius:8px;border:1px solid rgba(255,255,255,0.14);'
+        'background:#0f172a;color:#e5e7eb;font-family:inherit;font-size:14px;resize:vertical;"></textarea>'
+        '<button type="submit" style="margin-top:12px;display:inline-block;background:linear-gradient(135deg,#8b5cf6,#06b6d4);'
+        'color:#fff;padding:12px 28px;border:0;border-radius:6px;font-size:14px;font-weight:600;cursor:pointer;font-family:inherit;">'
+        'Send message</button>'
+        '</form>'
+    )
+    return HTMLResponse(_brand_page(
+        "\U0001F4AC", "#8b5cf6", "Message us",
+        "Send a note straight to the person running your demo. We'll reply by email.",
+        cta_html=cta_html
+    ))
+
+
+@router.post("/demo/message/{token}", response_class=HTMLResponse)
+def prospect_message_submit(token: str, body: str = Form(""), db=Depends(get_db)):
+    """Public POST — store the prospect's message and email the organiser."""
+    req_id = _verify_message_token(token)
+    row = _load_req_row(db, req_id)
+    if not row:
+        return HTMLResponse(_brand_page("❓", "#94a3b8", "Request not found",
+            "This demo request no longer exists."))
+
+    text_body = (body or "").strip()
+    if not text_body:
+        return HTMLResponse(_brand_page("✗", "#f59e0b", "Nothing to send",
+            "The message was empty. Go back and type something first."))
+    _add_demo_message(db, req_id, "prospect", text_body[:MAX_DEMO_MESSAGE_LEN])
+
+    try:
+        smtp = _get_smtp(db)
+        admin_email = _get_admin_email(db)
+        name = row.get("name") or "A prospect"
+        html = (
+            f'<p style="margin:0 0 12px;">{_h_escape(name)} sent a message about their demo:</p>'
+            f'<div style="background:#f3f4f6;border-left:3px solid #8b5cf6;padding:12px 14px;'
+            f'border-radius:4px;white-space:pre-wrap;font-size:14px;color:#111827;">'
+            f'{_h_escape(text_body)}</div>'
+            f'<p style="margin:16px 0 0;font-size:13px;color:#6b7280;">'
+            f'Reply from Admin → Messages → Demo Requests, or email them directly at '
+            f'<a href="mailto:{_h_escape(row.get("email") or "")}">{_h_escape(row.get("email") or "")}</a>.</p>'
+        )
+        _send_email_via_smtp(
+            smtp, admin_email,
+            f"[Demo Message] {name}",
+            html,
+        )
+    except Exception as e:
+        # The message is already stored, so this is a notification failure,
+        # not a lost message. Don't tell the prospect it failed.
+        logger.error(f"demo message admin notification failed for #{req_id}: {e}", exc_info=True)
+
+    logger.info(f"[DEMO_REQUEST] prospect message #{req_id}")
+    return HTMLResponse(_brand_page(
+        "✓", "#10b981", "Message sent",
+        "We've got it — someone will get back to you by email shortly.",
     ))
 
 
@@ -2714,7 +2958,7 @@ def _build_prospect_reminder_html(req_row: dict, slot: dict, local_tz_label: str
   </div>
 </td></tr>
 
-<tr><td style="padding:16px 32px;background:#0f172a;border-top:1px solid rgba(255,255,255,0.06);text-align:center;font-size:12px;color:#6b7280;">
+<tr><td style="padding:16px 32px;background:#0f172a;border-top:1px solid rgba(255,255,255,0.06);font-size:12px;color:#6b7280;">
   GigsFill — live music, booked right.
 </td></tr>
 

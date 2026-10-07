@@ -2510,6 +2510,35 @@ def setup_database():
             responded_at TIMESTAMP
         )
     """)
+    # 2026-10-07: a message thread hanging off a demo, so a prospect who
+    # cannot get into the call has somewhere to say so and the organiser can
+    # answer with a phone number. Both sides write here; `sender` is
+    # 'prospect' or 'admin'. Deliberately its own table rather than more
+    # columns on demo_requests — this is a list that grows, and the row
+    # already carries a history_json for state changes, which is a different
+    # thing from correspondence.
+    c4.execute("""
+        CREATE TABLE IF NOT EXISTS demo_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            demo_request_id INTEGER NOT NULL,
+            sender TEXT NOT NULL,
+            body TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            read_by_admin INTEGER DEFAULT 0,
+            FOREIGN KEY (demo_request_id) REFERENCES demo_requests(id)
+        )
+    """)
+    c4.execute("CREATE INDEX IF NOT EXISTS idx_demo_messages_req "
+               "ON demo_messages(demo_request_id, id)")
+    # Commit immediately: `_add_columns` rolls this shared connection back
+    # after every ALTER that fails, and on an established database every
+    # column already exists, so a later call would discard this DDL. Same
+    # remedy as the transactions unique index further down.
+    try:
+        conn4.commit()
+    except Exception:
+        pass
+
     # Additive migration: add first_name/last_name + reminder_sent_at to existing installs
     try:
         _dr_cols = {r[1] for r in c4.execute("PRAGMA table_info(demo_requests)").fetchall()}

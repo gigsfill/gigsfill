@@ -209,6 +209,21 @@
         'style="padding:4px 10px;background:transparent;border:1px solid rgba(56,189,248,0.4);border-radius:5px;color:#7dd3fc;font-size:0.68rem;cursor:pointer;font-family:inherit;margin-right:6px;" ' +
         'title="Email the prospect their confirmation again, using the meeting link that is set now">\u21bb Resend link</button>'
       : '';
+    // 2026-10-07: demo message thread. Shown on every row, not just
+    // scheduled ones — a prospect can write in before a time is agreed, and
+    // that is exactly when it matters. Unread count is the whole point of
+    // the badge, so it carries the colour.
+    var msgN = Number(r.message_count || 0);
+    var msgUnread = Number(r.unread_message_count || 0);
+    var msgBorder = msgUnread ? 'rgba(245,158,11,0.55)' : 'rgba(255,255,255,0.18)';
+    var msgFg = msgUnread ? '#fcd34d' : '#cbd5e1';
+    var msgLabel = msgUnread
+      ? '\uD83D\uDCAC ' + msgUnread + ' new'
+      : (msgN ? '\uD83D\uDCAC Messages (' + msgN + ')' : '\uD83D\uDCAC Message');
+    var messagesBtn =
+      '<button onclick="window._demosOpenMessages(' + r.id + ')" ' +
+      'style="padding:4px 10px;background:transparent;border:1px solid ' + msgBorder + ';border-radius:5px;color:' + msgFg + ';font-size:0.68rem;cursor:pointer;font-family:inherit;margin-right:6px;" ' +
+      'title="Read and reply to messages with this prospect">' + msgLabel + '</button>';
     var changeBtn = isScheduled
       ? '<button onclick="window._demosChangeTime(' + r.id + ')" ' +
         'style="padding:4px 10px;background:transparent;border:1px solid rgba(139,92,246,0.4);border-radius:5px;color:#c4b5fd;font-size:0.68rem;cursor:pointer;font-family:inherit;margin-right:6px;" ' +
@@ -233,7 +248,7 @@
       declineNote +
       outcomeNote +
       '<div style="margin-top:10px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.06);text-align:right;">' +
-        meetingBtn + resendBtn + changeBtn + cancelBtn + declineBtn + deleteBtn +
+        messagesBtn + meetingBtn + resendBtn + changeBtn + cancelBtn + declineBtn + deleteBtn +
       '</div>';
 
     return (
@@ -839,6 +854,86 @@
   // Resend the confirmation with the meeting URL as it stands now. Confirms
   // first: this puts a real email in a prospect's inbox, and a mis-click that
   // silently re-mails someone is worse than one extra click.
+  // The thread for one demo, read and reply in one modal. Both sides are
+  // emailed, so this is correspondence rather than an internal note — the
+  // prospect has no account and will only ever see it in their inbox.
+  window._demosOpenMessages = async function (reqId) {
+    var row = _rowCache[reqId] || {};
+    var who = row.name || 'this prospect';
+
+    function bubbles(msgs) {
+      if (!msgs || !msgs.length) {
+        return '<p style="margin:0 0 14px;color:#94a3b8;font-size:0.8rem;">' +
+               'No messages yet. Anything you send goes to their email.</p>';
+      }
+      return '<div style="max-height:300px;overflow:auto;margin:0 0 14px;">' +
+        msgs.map(function (m) {
+          var mine = m.sender === 'admin';
+          return '<div style="margin-bottom:10px;padding:9px 11px;border-radius:7px;background:' +
+            (mine ? 'rgba(139,92,246,0.14)' : 'rgba(6,182,212,0.12)') + ';">' +
+            '<div style="font-size:0.66rem;color:#94a3b8;margin-bottom:3px;">' +
+              (mine ? 'You' : _esc(who)) +
+              (m.created_at ? ' · ' + _esc(String(m.created_at).slice(0, 16)) : '') +
+            '</div>' +
+            '<div style="font-size:0.82rem;color:#e2e8f0;white-space:pre-wrap;">' +
+              _esc(m.body) + '</div></div>';
+        }).join('') + '</div>';
+    }
+
+    var msgs = [];
+    try {
+      var res = await fetch('/api/admin/demo-requests/' + reqId + '/messages',
+                            { credentials: 'include' });
+      var body = await res.json();
+      if (res.ok) msgs = body.messages || [];
+    } catch (_) {}
+
+    var taId = 'demoMsgBody' + reqId;
+    var content =
+      bubbles(msgs) +
+      '<textarea id="' + taId + '" rows="4" maxlength="4000" ' +
+      'placeholder="Write a reply — they get it by email." ' +
+      'style="width:100%;box-sizing:border-box;padding:9px 11px;border-radius:7px;' +
+      'border:1px solid rgba(255,255,255,0.14);background:#0f172a;color:#e2e8f0;' +
+      'font-family:inherit;font-size:0.84rem;resize:vertical;"></textarea>';
+
+    window.showStyledModal('Messages — ' + _esc(who), content, [
+      { text: 'Close', style: 'ghost' },
+      {
+        text: 'Send',
+        style: 'primary',
+        onClick: async function () {
+          var ta = document.getElementById(taId);
+          var text = ta ? ta.value.trim() : '';
+          if (!text) { _err('Nothing to send', 'Type a message first.'); return; }
+          try {
+            var r2 = await fetch('/api/admin/demo-requests/' + reqId + '/messages', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              credentials: 'include',
+              body: JSON.stringify({ body: text }),
+            });
+            var b2 = null;
+            try { b2 = await r2.json(); } catch (_) {}
+            if (!r2.ok) {
+              _err('Could not send', (b2 && b2.detail) || ('Failed (HTTP ' + r2.status + ').'));
+              return;
+            }
+            if (window.showSuccessModal) {
+              window.showSuccessModal('Message sent', 'Emailed to ' + _esc(row.email || who) + '.');
+            }
+            window.loadDemoRequests();
+          } catch (e) {
+            _err('Could not send', 'Could not reach the server. Try again.');
+          }
+        },
+      },
+    ], { size: 'sm' });
+
+    // Opening the thread marks it read, so refresh the badge behind it.
+    if (Number(row.unread_message_count || 0)) window.loadDemoRequests();
+  };
+
   window._demosResendConfirmation = function (reqId) {
     var row = _rowCache[reqId] || {};
     var name = row.name || 'this prospect';
