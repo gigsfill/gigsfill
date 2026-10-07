@@ -132,12 +132,21 @@
       var opac = isScheduled ? 1 : 0.5;
       var bg = isScheduled ? 'linear-gradient(135deg,rgba(16,185,129,0.15),rgba(6,182,212,0.15))' : 'rgba(255,255,255,0.02)';
       var bd = isScheduled ? 'rgba(16,185,129,0.4)' : 'rgba(255,255,255,0.05)';
+      // Flex rather than a float: the join buttons have to sit hard right,
+      // immediately before the ✓ Scheduled marker. Floats place the FIRST
+      // floated element furthest right, so getting that order with floats
+      // means writing the marker before the buttons — backwards from how it
+      // reads. `margin-left:auto` on the right-hand group says it directly.
       return (
-        '<div style="padding:5px 10px;background:' + bg + ';border:1px solid ' + bd + ';border-radius:5px;color:#e5e7eb;font-size:0.75rem;margin-bottom:4px;opacity:' + opac + ';">' +
-        '<span style="font-size:0.62rem;text-transform:uppercase;letter-spacing:0.05em;color:#94a3b8;margin-right:6px;">#' + (i + 1) + '</span>' +
+        '<div style="display:flex;align-items:center;gap:8px;padding:5px 10px;background:' + bg + ';border:1px solid ' + bd + ';border-radius:5px;color:#e5e7eb;font-size:0.75rem;margin-bottom:4px;opacity:' + opac + ';">' +
+        '<span style="font-size:0.62rem;text-transform:uppercase;letter-spacing:0.05em;color:#94a3b8;flex-shrink:0;">#' + (i + 1) + '</span>' +
         '<span>' + _esc(slotHuman) + '</span>' +
-        (isScheduled ? (joinHtml || '') : '') +
-        (isScheduled ? '<span style="float:right;color:#10b981;font-weight:600;font-size:0.68rem;line-height:22px;">✓ Scheduled</span>' : '') +
+        (isScheduled
+          ? '<span style="margin-left:auto;display:inline-flex;align-items:center;gap:8px;flex-shrink:0;">' +
+            (joinHtml || '') +
+            '<span style="color:#10b981;font-weight:600;font-size:0.68rem;white-space:nowrap;">✓ Scheduled</span>' +
+            '</span>'
+          : '') +
         '</div>'
       );
     }
@@ -165,7 +174,7 @@
           : 'background:transparent;border:1px solid rgba(139,92,246,0.6);color:#c4b5fd;') +
         '">' + label + '</a>';
     };
-    return '<span style="display:inline-flex;gap:6px;margin-left:10px;vertical-align:middle;">' +
+    return '<span style="display:inline-flex;gap:6px;vertical-align:middle;">' +
       (appUrl ? btn(appUrl, 'Open in Teams App', true, false) : '') +
       btn(url, 'Open in Browser', false, true) + '</span>';
   }
