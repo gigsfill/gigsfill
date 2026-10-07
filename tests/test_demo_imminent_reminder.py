@@ -113,7 +113,8 @@ def test_the_email_carries_the_join_link_and_the_countdown(cur):
     assert to == "admin@gigsfill.com"
     assert "Demo in" in subj and "Johnny" in subj
     assert "teams.live.com/meet/123" in html
-    assert "Join the demo" in html
+    # Label changed 2026-10-07 when the organiser got an app-vs-browser pair.
+    assert "Join in browser" in html
 
 
 def test_a_per_demo_url_beats_the_platform_default(cur):
@@ -140,3 +141,37 @@ def test_the_morning_of_stamp_is_untouched(cur):
     assert "admin_30m_reminder_sent_at" in cols
     row = cur.execute("SELECT admin_30m_reminder_sent_at FROM demo_requests WHERE id=1").fetchone()
     assert row[0] is not None
+
+
+# ----------------------------------------------- organiser's Teams handoff
+
+def test_the_admin_email_offers_both_the_app_and_the_browser(cur):
+    _schedule(cur, 25)
+    dr.send_admin_imminent_demo_reminders(cur.cursor())
+    html = cur.sent[0][2]
+    assert "msteams://teams.live.com/meet/123?p=abc" in html, "no app handoff"
+    assert "https://teams.live.com/meet/123?p=abc" in html, "browser link must survive"
+    assert "Open in Teams app" in html and "Join in browser" in html
+
+
+def test_a_non_teams_link_gets_no_scheme_button(cur):
+    """A dead msteams: button on a Zoom meeting would be pure confusion."""
+    _schedule(cur, 25)
+    cur.execute("UPDATE demo_requests SET meeting_url='https://zoom.us/j/999'")
+    cur.commit()
+    dr.send_admin_imminent_demo_reminders(cur.cursor())
+    html = cur.sent[0][2]
+    assert "msteams://" not in html
+    assert "zoom.us/j/999" in html
+
+
+@pytest.mark.parametrize("url,expected", [
+    ("https://teams.live.com/meet/1?p=a", "msteams://teams.live.com/meet/1?p=a"),
+    ("https://teams.microsoft.com/l/meetup-join/x", "msteams://teams.microsoft.com/l/meetup-join/x"),
+    ("https://zoom.us/j/1", ""),
+    ("https://meet.google.com/abc", ""),
+    ("", ""),
+    (None, ""),
+])
+def test_app_link_only_built_for_teams(url, expected):
+    assert dr._teams_app_link(url) == expected

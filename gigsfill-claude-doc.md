@@ -16,6 +16,8 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   **Tests** (`tests/test_demo_imminent_reminder.py`, 14): the window edges (5/25/34 fire; 45/90 do not; −5/−60 do not), fires once, retry after a failed send leaves no stamp, per-demo URL beats the platform default, a missing link says so rather than rendering a dead button.
 
+  **The organiser gets two buttons:** *Open in Teams app* (`msteams://` scheme, built by `_teams_app_link()`) and *Join in browser* (the https link). The https link bounces through teams.live.com's launcher, which is right for a prospect who may not have Teams installed; the organiser does have it and just wants to be in the call. The scheme link is **never the only button** — it does nothing at all on a machine without the app, and a reminder whose one button is dead is worse than an extra click. Non-Teams URLs (Zoom, Meet) get no scheme button, since a dead `msteams:` link there would be pure confusion. The prospect-facing emails are unchanged: they keep the launcher link plus the "install the Teams app" guidance.
+
   **Gotcha for anyone dry-running this:** the function commits the stamp through `cursor.connection.commit()`, so wrapping a trial call in a rollback does **not** undo it — a dry run against the live database will suppress the real reminder unless the stamp is cleared afterwards.
 
 - **2026-10-07b (Demo message thread + confirmation email relaid out):** Two changes to the demo confirmation.

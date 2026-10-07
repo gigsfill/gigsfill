@@ -3067,6 +3067,26 @@ def _build_admin_reminder_html(req_row: dict, slot: dict, site_url: str,
 </table></td></tr></table></body></html>"""
 
 
+def _teams_app_link(url: str) -> str:
+    """`msteams:` handoff for a Teams meeting URL, or "" if it isn't one.
+
+    The https link bounces through teams.live.com's launcher page, which is
+    right for a prospect who may not have Teams installed. The organiser
+    does have it installed and just wants to be in the call, so the admin
+    reminder offers the scheme link as well — the OS hands it straight to
+    the app with no browser in between.
+
+    Kept as a secondary button, never the only one: a scheme link does
+    nothing at all on a machine without the app, and a reminder whose only
+    button is dead is worse than one extra click.
+    """
+    u = (url or "").strip()
+    low = u.lower()
+    if not u or not ("teams.live.com" in low or "teams.microsoft.com" in low):
+        return ""
+    return "msteams://" + u.split("://", 1)[-1]
+
+
 ADMIN_IMMINENT_WINDOW_MIN = 35
 
 
@@ -3169,10 +3189,19 @@ def send_admin_imminent_demo_reminders(cursor) -> int:
             f'<h2 style="margin:0 0 6px;font-size:19px;">Demo in {int(round(minutes_out))} minutes</h2>'
             f'<p style="margin:0 0 16px;font-size:15px;color:#374151;">'
             f'<strong>{_h_escape(r.get("name") or "A prospect")}</strong> &middot; {when} PT</p>'
-            + (f'<p style="margin:0 0 18px;"><a href="{_h_escape(join)}" '
-               'style="display:inline-block;background:#8b5cf6;color:#fff;padding:12px 26px;'
-               'border-radius:6px;text-decoration:none;font-size:15px;font-weight:700;">'
-               'Join the demo &rarr;</a></p>' if join else
+            + (f'<p style="margin:0 0 10px;">'
+               + (f'<a href="{_h_escape(_teams_app_link(join))}" '
+                  'style="display:inline-block;background:#8b5cf6;color:#fff;padding:12px 26px;'
+                  'border-radius:6px;text-decoration:none;font-size:15px;font-weight:700;'
+                  'margin-right:10px;">Open in Teams app &rarr;</a>'
+                  if _teams_app_link(join) else '')
+               + f'<a href="{_h_escape(join)}" '
+                 'style="display:inline-block;background:transparent;border:1px solid #8b5cf6;'
+                 'color:#6d28d9;padding:11px 24px;border-radius:6px;text-decoration:none;'
+                 'font-size:15px;font-weight:700;">Join in browser</a></p>'
+               + '<p style="margin:0 0 18px;font-size:12px;color:#6b7280;">'
+                 'The first opens Teams directly; the second goes through the web launcher.</p>'
+               if join else
                '<p style="margin:0 0 18px;color:#b45309;font-size:14px;">'
                'No meeting link is set for this demo.</p>')
             + ('<div style="font-size:13px;color:#374151;background:#f3f4f6;'
