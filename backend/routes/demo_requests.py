@@ -3176,40 +3176,106 @@ def send_admin_imminent_demo_reminders(cursor) -> int:
     sent = 0
     for r, sched, minutes_out in due:
         join = (r.get("meeting_url") or "").strip() or platform_url
+        app_link = _teams_app_link(join)
         when = sched.strftime("%-I:%M %p") if hasattr(sched, "strftime") else str(sched)
-        bits = []
+        mins = int(round(minutes_out))
+
+        # Contact block as label/value rows in a table. Two columns beat
+        # "<strong>Label:</strong> value" on one line — the values line up,
+        # so the block is scannable at a glance rather than read word by word.
+        rows_html = ""
         for label, val in (("Email", r.get("email")), ("Phone", r.get("phone")),
                            ("Venue", r.get("entity_name")),
                            ("Location", ", ".join([x for x in (r.get("city"), r.get("state")) if x]))):
-            if val:
-                bits.append(f'<div style="margin:3px 0;"><strong>{label}:</strong> {_h_escape(str(val))}</div>')
-        html = (
-            '<div style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;'
-            'max-width:560px;margin:0 auto;padding:24px;color:#111827;">'
-            f'<h2 style="margin:0 0 6px;font-size:19px;">Demo in {int(round(minutes_out))} minutes</h2>'
-            f'<p style="margin:0 0 16px;font-size:15px;color:#374151;">'
-            f'<strong>{_h_escape(r.get("name") or "A prospect")}</strong> &middot; {when} PT</p>'
-            + (f'<p style="margin:0 0 10px;">'
-               + (f'<a href="{_h_escape(_teams_app_link(join))}" '
-                  'style="display:inline-block;background:#8b5cf6;color:#fff;padding:12px 26px;'
-                  'border-radius:6px;text-decoration:none;font-size:15px;font-weight:700;'
-                  'margin-right:10px;">Open in Teams app &rarr;</a>'
-                  if _teams_app_link(join) else '')
-               + f'<a href="{_h_escape(join)}" '
-                 'style="display:inline-block;background:transparent;border:1px solid #8b5cf6;'
-                 'color:#6d28d9;padding:11px 24px;border-radius:6px;text-decoration:none;'
-                 'font-size:15px;font-weight:700;">Join in browser</a></p>'
-               + '<p style="margin:0 0 18px;font-size:12px;color:#6b7280;">'
-                 'The first opens Teams directly; the second goes through the web launcher.</p>'
-               if join else
-               '<p style="margin:0 0 18px;color:#b45309;font-size:14px;">'
-               'No meeting link is set for this demo.</p>')
-            + ('<div style="font-size:13px;color:#374151;background:#f3f4f6;'
-               'border-radius:6px;padding:12px 14px;">' + "".join(bits) + '</div>' if bits else '')
-            + f'<p style="margin:18px 0 0;font-size:12px;color:#6b7280;">'
-              f'<a href="{site_url}/app/admin.html" style="color:#6b7280;">Open the admin panel</a></p>'
+            if not val:
+                continue
+            link = ""
+            if label == "Email":
+                link = f'<a href="mailto:{_h_escape(str(val))}" style="color:#7dd3fc;text-decoration:none;">{_h_escape(str(val))}</a>'
+            elif label == "Phone":
+                _digits = "".join(ch for ch in str(val) if ch.isdigit())
+                link = (f'<a href="tel:+1{_digits}" style="color:#7dd3fc;text-decoration:none;">{_h_escape(str(val))}</a>'
+                        if len(_digits) == 10 else _h_escape(str(val)))
+            else:
+                link = f'<span style="color:#e5e7eb;">{_h_escape(str(val))}</span>'
+            rows_html += (
+                '<tr>'
+                '<td style="padding:5px 14px 5px 0;font-size:11px;color:#94a3b8;'
+                'text-transform:uppercase;letter-spacing:0.07em;white-space:nowrap;'
+                'vertical-align:top;">' + label + '</td>'
+                '<td style="padding:5px 0;font-size:14px;color:#e5e7eb;">' + link + '</td>'
+                '</tr>'
+            )
+        contact_block = (
+            '<div style="margin:0 0 4px;padding-top:20px;border-top:1px solid rgba(255,255,255,0.1);">'
+            '<p style="margin:0 0 8px;font-size:12px;color:#94a3b8;text-transform:uppercase;'
+            'letter-spacing:0.07em;font-weight:700;">Who you\'re meeting</p>'
+            '<table role="presentation" cellpadding="0" cellspacing="0">' + rows_html + '</table>'
             '</div>'
-        )
+        ) if rows_html else ""
+
+        # Buttons in table cells, not inline-block with a margin — several
+        # clients drop the margin and the two ran together as
+        # "Open in Teams app →Join in browser".
+        if join:
+            cells = ""
+            if app_link:
+                cells += (
+                    '<td style="padding:0 12px 0 0;">'
+                    f'<a href="{_h_escape(app_link)}" style="display:inline-block;'
+                    'background:linear-gradient(135deg,#8b5cf6,#06b6d4);color:#fff;'
+                    'padding:12px 24px;border-radius:6px;text-decoration:none;'
+                    'font-size:14px;font-weight:700;">Open in Teams app &rarr;</a></td>'
+                )
+            cells += (
+                '<td style="padding:0;">'
+                f'<a href="{_h_escape(join)}" style="display:inline-block;'
+                'background:transparent;border:1px solid rgba(139,92,246,0.7);color:#c4b5fd;'
+                'padding:11px 22px;border-radius:6px;text-decoration:none;'
+                'font-size:14px;font-weight:600;">Join in browser</a></td>'
+            )
+            join_block = (
+                '<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 10px;">'
+                f'<tr>{cells}</tr></table>'
+                + ('<p style="margin:0;font-size:11px;color:#6b7280;">'
+                   'The first opens Teams directly; the second goes through the web launcher.</p>'
+                   if app_link else "")
+            )
+        else:
+            join_block = (
+                '<div style="padding:12px 14px;background:rgba(245,158,11,0.1);'
+                'border:1px solid rgba(245,158,11,0.35);border-radius:6px;'
+                'font-size:13px;color:#fbbf24;">No meeting link is set for this demo.</div>'
+            )
+
+        html = f"""<!DOCTYPE html><html><head><meta charset="utf-8"></head>
+<body style="margin:0;padding:0;background:#0f1419;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#0f1419;"><tr><td style="padding:32px 16px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:0 auto;background:#151b28;border-radius:12px;box-shadow:0 4px 24px rgba(0,0,0,0.4);overflow:hidden;">
+
+<tr><td style="padding:24px 32px;background:linear-gradient(135deg,#8b5cf6,#06b6d4);color:#fff;">
+  <div style="font-size:12px;text-transform:uppercase;letter-spacing:0.09em;opacity:0.9;">Starting soon</div>
+  <h1 style="margin:4px 0 0;font-size:24px;font-weight:700;">Demo in {mins} minutes</h1>
+</td></tr>
+
+<tr><td style="padding:26px 32px;color:#e5e7eb;font-size:15px;line-height:1.6;">
+  <div style="background:#0f172a;border:1px solid rgba(139,92,246,0.35);border-radius:8px;padding:16px 18px;margin:0 0 22px;">
+    <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.08em;color:#94a3b8;margin-bottom:3px;">Demo time</div>
+    <div style="font-size:19px;font-weight:700;color:#e5e7eb;">{_h_escape(when)} PT</div>
+    <div style="margin-top:3px;font-size:14px;color:#cbd5e1;">with {_h_escape(r.get("name") or "a prospect")}</div>
+  </div>
+
+  {join_block}
+
+  {contact_block}
+</td></tr>
+
+<tr><td style="padding:14px 32px;background:#0f172a;border-top:1px solid rgba(255,255,255,0.06);font-size:12px;">
+  <a href="{site_url}/app/admin.html" style="color:#7dd3fc;text-decoration:none;">Open the admin panel &rarr;</a>
+</td></tr>
+
+</table></td></tr></table></body></html>"""
+
         try:
             _send_email_via_smtp(smtp, admin_email,
                                  f"Demo in {int(round(minutes_out))} min — {r.get('name') or 'prospect'}",
