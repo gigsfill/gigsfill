@@ -433,9 +433,9 @@ def _fmt_meeting_line(meeting_url: str, req_id: int | None = None,
         if m:
             mid, pw = m.group(1), m.group(2)
             manual_join = (
-                '<div style="margin-top:10px;padding:10px 12px;background:rgba(6,182,212,0.06);'
-                'border:1px solid rgba(6,182,212,0.25);border-radius:6px;font-size:12px;color:#cbd5e1;line-height:1.6;">'
-                '<div style="color:#7dd3fc;font-weight:600;margin-bottom:4px;">Or join manually in the Teams app:</div>'
+                '<div style="margin-top:14px;padding:11px 13px;background:rgba(255,255,255,0.03);'
+                'border:1px solid rgba(255,255,255,0.08);border-radius:6px;font-size:12px;color:#cbd5e1;line-height:1.6;">'
+                '<div style="color:#94a3b8;font-weight:600;margin-bottom:4px;text-transform:uppercase;letter-spacing:0.06em;font-size:11px;">Or join manually in the Teams app</div>'
                 f'<div>Meeting ID: <span style="font-family:monospace;color:#e5e7eb;font-weight:600;">{_h.escape(mid)}</span></div>'
                 f'<div>Passcode: <span style="font-family:monospace;color:#e5e7eb;font-weight:600;">{_h.escape(pw)}</span></div>'
                 '</div>'
@@ -460,16 +460,15 @@ def _fmt_meeting_line(meeting_url: str, req_id: int | None = None,
             '</div>'
         )
     return (
-        # The one thing this email exists to deliver. A 1px hairline on a
-        # tinted panel read as just another block; it now carries a 2px cyan
-        # edge, a solid darker ground and a brighter heading so the eye lands
-        # here first. `bgcolor` on the wrapper as well as the CSS background,
-        # for clients that drop one of them.
+        # Same surface and hairline as the "Confirmed time" panel above, so
+        # the two read as a matched pair. A loud outline was tried and was
+        # just noisy — the button carries the emphasis instead. `bgcolor`
+        # alongside the CSS background for clients that drop one.
         '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-        'style="margin:20px 0;"><tr><td bgcolor="#0b1220" '
-        'style="padding:18px 20px;background:#0b1220;border:2px solid #22d3ee;'
-        'border-radius:10px;">'
-        '<div style="font-size:13px;color:#22d3ee;text-transform:uppercase;letter-spacing:0.08em;font-weight:700;margin-bottom:10px;">Join the demo</div>'
+        'style="margin:0 0 22px;"><tr><td bgcolor="#0f172a" '
+        'style="padding:18px 20px;background:#0f172a;'
+        'border:1px solid rgba(139,92,246,0.35);border-radius:8px;">'
+        '<div style="font-size:12px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.08em;font-weight:600;margin-bottom:12px;">Join the demo</div>'
         # A button, not a naked URL. The link was previously its own label,
         # which is the least readable thing in the email and the one thing
         # the reader most needs to hit.
@@ -479,7 +478,6 @@ def _fmt_meeting_line(meeting_url: str, req_id: int | None = None,
         'text-decoration:none;font-size:15px;font-weight:700;line-height:1;'
         "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;\">"
         'Join the demo &rarr;</a></td></tr></table>'
-        f'<div style="margin-top:8px;font-size:11px;color:#6b7280;word-break:break-all;">{esc}</div>'
         f'{manual_join}'
         f'{apple_note}'
         f'{trouble_line}'
