@@ -8,6 +8,16 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-07c (Admin reminder 30 minutes before a demo):** `send_admin_imminent_demo_reminders()` emails the admin ~30 minutes before each scheduled demo, with the join link, the countdown and the prospect's contact details.
+
+  **It runs on the scheduler's 10-minute loop, deliberately NOT inside `run_scheduled_emails()`.** That function is called hourly (`now - last_email_run >= 3600`), and an hourly cadence cannot place an email 30 minutes before anything — the run an hour out is too early and the next is at or past the start. Worth knowing: `send_pending_demo_reminders`'s docstring claims it is "called every scheduler tick", but it lives inside `run_scheduled_emails()` and so is hourly. The window is 35 minutes rather than 30 so a tick lands inside it; mail goes out roughly 25–35 minutes ahead.
+
+  Stamped per row via `demo_requests.admin_30m_reminder_sent_at` — **separate from `reminder_sent_at`**, which is the morning-of email to the prospect; one must not suppress the other. A failed send is deliberately left unstamped so the next tick retries, which cannot spam after the fact because the window requires the demo to still be ahead. A demo already under way gets nothing: a "starting soon" email after the start is worse than silence.
+
+  **Tests** (`tests/test_demo_imminent_reminder.py`, 14): the window edges (5/25/34 fire; 45/90 do not; −5/−60 do not), fires once, retry after a failed send leaves no stamp, per-demo URL beats the platform default, a missing link says so rather than rendering a dead button.
+
+  **Gotcha for anyone dry-running this:** the function commits the stamp through `cursor.connection.commit()`, so wrapping a trial call in a rollback does **not** undo it — a dry run against the live database will suppress the real reminder unless the stamp is cleared afterwards.
+
 - **2026-10-07b (Demo message thread + confirmation email relaid out):** Two changes to the demo confirmation.
 
   **Layout.** Everything is left-aligned (the time block, the strike-through "was scheduled for" block and the footer were centred). Three `border-top` separators split the body into *join* / *calendar* / *questions* / *change*. The calendar buttons went from a 100%-wide table with 4px gaps to inline-block buttons with 10px gaps **and borders**, so they still read as three separate controls in a client that strips backgrounds. The join link was its own label — a raw `teams.live.com/...` URL — which is the least readable thing in the email and the one thing the reader most needs to hit; it is now a gradient **Join the demo →** button with the URL small underneath for copy-paste.

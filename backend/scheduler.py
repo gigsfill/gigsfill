@@ -2389,6 +2389,25 @@ def _scheduler_loop():
         except Exception as e:
             logger.error(f"Weekly admin digest error: {e}")
 
+        # Admin "demo starts soon" nudge — on the 10-minute loop, NOT in the
+        # hourly run below. An hourly cadence cannot put an email 30 minutes
+        # ahead of anything: the run an hour out is too early and the next
+        # one is at or past the start.
+        try:
+            import sqlite3 as _s3
+            from backend.db import DB_PATH as _DBP
+            _mc = _s3.connect(str(_DBP), timeout=15)
+            _mc.row_factory = _s3.Row
+            try:
+                from backend.routes.demo_requests import send_admin_imminent_demo_reminders
+                _n = send_admin_imminent_demo_reminders(_mc.cursor())
+                if _n:
+                    logger.info(f"[SCHED] admin imminent demo reminders sent: {_n}")
+            finally:
+                _mc.close()
+        except Exception as e:
+            logger.error(f"admin imminent demo reminder error: {e}")
+
         # Full email blast run: once per hour
         if now - last_email_run >= 3600:
             try:

@@ -3067,6 +3067,142 @@ def _build_admin_reminder_html(req_row: dict, slot: dict, site_url: str,
 </table></td></tr></table></body></html>"""
 
 
+ADMIN_IMMINENT_WINDOW_MIN = 35
+
+
+def send_admin_imminent_demo_reminders(cursor) -> int:
+    """Email the admin ~30 minutes before each scheduled demo starts.
+
+    Called from the scheduler's **10-minute** loop, not from
+    `run_scheduled_emails()` — that runs hourly, and an hourly cadence
+    cannot place an email 30 minutes before anything: the run an hour out is
+    too early and the next one is at or past the start.
+
+    The window is 35 minutes rather than exactly 30 so that a tick lands
+    inside it; with a 10-minute loop the mail goes out roughly 25-35 minutes
+    ahead. Stamped per row so it fires once.
+
+    Returns the number of reminders sent.
+    """
+    try:
+        from datetime import datetime as _dt
+        from zoneinfo import ZoneInfo
+    except Exception as e:
+        logger.error(f"imminent reminder deps import failed: {e}")
+        return 0
+
+    try:
+        cursor.execute("""
+            SELECT id, name, email, phone, entity_name, city, state,
+                   scheduled_at, meeting_url
+              FROM demo_requests
+             WHERE status = 'scheduled'
+               AND scheduled_at IS NOT NULL
+               AND admin_30m_reminder_sent_at IS NULL
+        """)
+        rows = cursor.fetchall()
+    except Exception as e:
+        logger.warning(f"imminent reminder scan failed: {e}")
+        return 0
+    if not rows:
+        return 0
+
+    # scheduled_at is naive Pacific, the same convention the morning-of
+    # reminder reads.
+    pacific = ZoneInfo("America/Los_Angeles")
+    now_pt = _dt.now(pacific)
+    due = []
+    for row in rows:
+        r = dict(row) if not isinstance(row, dict) else row
+        try:
+            sched = _dt.strptime(r["scheduled_at"], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=pacific)
+        except Exception:
+            logger.warning(f"imminent reminder: bad scheduled_at for #{r.get('id')}")
+            continue
+        minutes_out = (sched - now_pt).total_seconds() / 60.0
+        # Strictly ahead of the start: a demo already underway does not need
+        # a "starting soon" email, and sending one would be worse than
+        # silence.
+        if 0 < minutes_out <= ADMIN_IMMINENT_WINDOW_MIN:
+            due.append((r, sched, minutes_out))
+    if not due:
+        return 0
+
+    try:
+        from backend.scheduler import get_smtp_settings
+        smtp = get_smtp_settings(cursor)
+    except Exception as e:
+        logger.error(f"imminent reminder: SMTP unavailable — {e}")
+        return 0
+
+    def _setting(key, default=""):
+        try:
+            cursor.execute(
+                f"SELECT setting_value FROM platform_settings WHERE setting_key = '{key}'")
+            v = cursor.fetchone()
+            if v is None:
+                return default
+            return (v[0] if not isinstance(v, dict) else next(iter(v.values()))) or default
+        except Exception:
+            return default
+
+    admin_email = _setting("admin_alert_email") or _setting("support_email")
+    if not admin_email:
+        logger.warning("imminent reminder: no admin email configured")
+        return 0
+    platform_url = _setting("demo_meeting_url")
+    site_url = (_setting("site_url") or "https://gigsfill.com").rstrip("/")
+
+    sent = 0
+    for r, sched, minutes_out in due:
+        join = (r.get("meeting_url") or "").strip() or platform_url
+        when = sched.strftime("%-I:%M %p") if hasattr(sched, "strftime") else str(sched)
+        bits = []
+        for label, val in (("Email", r.get("email")), ("Phone", r.get("phone")),
+                           ("Venue", r.get("entity_name")),
+                           ("Location", ", ".join([x for x in (r.get("city"), r.get("state")) if x]))):
+            if val:
+                bits.append(f'<div style="margin:3px 0;"><strong>{label}:</strong> {_h_escape(str(val))}</div>')
+        html = (
+            '<div style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;'
+            'max-width:560px;margin:0 auto;padding:24px;color:#111827;">'
+            f'<h2 style="margin:0 0 6px;font-size:19px;">Demo in {int(round(minutes_out))} minutes</h2>'
+            f'<p style="margin:0 0 16px;font-size:15px;color:#374151;">'
+            f'<strong>{_h_escape(r.get("name") or "A prospect")}</strong> &middot; {when} PT</p>'
+            + (f'<p style="margin:0 0 18px;"><a href="{_h_escape(join)}" '
+               'style="display:inline-block;background:#8b5cf6;color:#fff;padding:12px 26px;'
+               'border-radius:6px;text-decoration:none;font-size:15px;font-weight:700;">'
+               'Join the demo &rarr;</a></p>' if join else
+               '<p style="margin:0 0 18px;color:#b45309;font-size:14px;">'
+               'No meeting link is set for this demo.</p>')
+            + ('<div style="font-size:13px;color:#374151;background:#f3f4f6;'
+               'border-radius:6px;padding:12px 14px;">' + "".join(bits) + '</div>' if bits else '')
+            + f'<p style="margin:18px 0 0;font-size:12px;color:#6b7280;">'
+              f'<a href="{site_url}/app/admin.html" style="color:#6b7280;">Open the admin panel</a></p>'
+            '</div>'
+        )
+        try:
+            _send_email_via_smtp(smtp, admin_email,
+                                 f"Demo in {int(round(minutes_out))} min — {r.get('name') or 'prospect'}",
+                                 html)
+        except Exception as e:
+            # Leave the stamp unset so the next tick retries; better a late
+            # reminder than none. It can only repeat while still ahead of
+            # the start, so this cannot spam after the fact.
+            logger.error(f"imminent reminder send failed for #{r.get('id')}: {e}")
+            continue
+        try:
+            cursor.execute(
+                "UPDATE demo_requests SET admin_30m_reminder_sent_at = ? WHERE id = ?",
+                (_dt.utcnow().isoformat(timespec="seconds"), r["id"]))
+            cursor.connection.commit()
+        except Exception as e:
+            logger.error(f"imminent reminder stamp failed for #{r.get('id')}: {e}")
+        sent += 1
+        logger.info(f"[DEMO_REQUEST] admin imminent reminder #{r['id']} ({int(minutes_out)} min out)")
+    return sent
+
+
 def send_pending_demo_reminders(cursor) -> int:
     """Fire morning-of reminders for scheduled demos. Called every scheduler
     tick — idempotent (reminder_sent_at column prevents re-fire). Rule:

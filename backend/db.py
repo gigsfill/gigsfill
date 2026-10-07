@@ -2550,6 +2550,11 @@ def setup_database():
         # when the reminder emails go out so we don't double-send.
         if "reminder_sent_at" not in _dr_cols:
             c4.execute("ALTER TABLE demo_requests ADD COLUMN reminder_sent_at TEXT")
+        # 2026-10-07: separate stamp for the admin's 30-minutes-out nudge.
+        # Distinct from reminder_sent_at, which is the morning-of email to
+        # the prospect — one must not suppress the other.
+        if "admin_30m_reminder_sent_at" not in _dr_cols:
+            c4.execute("ALTER TABLE demo_requests ADD COLUMN admin_30m_reminder_sent_at TEXT")
         # Jul 18 2026: per-row Teams / Zoom / Meet URL override. When set,
         # this URL is embedded into confirmation + reminder emails + the
         # ICS attachment for THIS demo; otherwise the platform-wide
