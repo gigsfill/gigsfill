@@ -3207,7 +3207,7 @@ def send_admin_imminent_demo_reminders(cursor) -> int:
                 '</tr>'
             )
         contact_block = (
-            '<div style="margin:0 0 4px;padding-top:20px;border-top:1px solid rgba(255,255,255,0.1);">'
+            '<div style="margin:28px 0 4px;padding-top:24px;border-top:1px solid rgba(255,255,255,0.1);">'
             '<p style="margin:0 0 8px;font-size:12px;color:#94a3b8;text-transform:uppercase;'
             'letter-spacing:0.07em;font-weight:700;">Who you\'re meeting</p>'
             '<table role="presentation" cellpadding="0" cellspacing="0">' + rows_html + '</table>'
@@ -3218,22 +3218,28 @@ def send_admin_imminent_demo_reminders(cursor) -> int:
         # clients drop the margin and the two ran together as
         # "Open in Teams app →Join in browser".
         if join:
+            # Bulletproof button: bgcolor ON THE CELL, solid colour, no
+            # gradient. A background declared in the <a> style was being
+            # dropped and both arrived as plain text links. `bgcolor` is the
+            # attribute email clients have honoured for twenty years.
+            def _btn(href, label, bg, fg, border=None):
+                return (
+                    '<td style="padding:0 12px 0 0;">'
+                    '<table role="presentation" cellpadding="0" cellspacing="0" border="0">'
+                    f'<tr><td align="center" bgcolor="{bg}" '
+                    f'style="border-radius:6px;{border or ""}">'
+                    f'<a href="{_h_escape(href)}" style="display:inline-block;'
+                    f'padding:13px 26px;color:{fg};text-decoration:none;font-size:14px;'
+                    'font-weight:700;font-family:-apple-system,BlinkMacSystemFont,'
+                    "'Segoe UI',Roboto,sans-serif;line-height:1;\">" + label + '</a>'
+                    '</td></tr></table></td>'
+                )
+
             cells = ""
             if app_link:
-                cells += (
-                    '<td style="padding:0 12px 0 0;">'
-                    f'<a href="{_h_escape(app_link)}" style="display:inline-block;'
-                    'background:linear-gradient(135deg,#8b5cf6,#06b6d4);color:#fff;'
-                    'padding:12px 24px;border-radius:6px;text-decoration:none;'
-                    'font-size:14px;font-weight:700;">Open in Teams app &rarr;</a></td>'
-                )
-            cells += (
-                '<td style="padding:0;">'
-                f'<a href="{_h_escape(join)}" style="display:inline-block;'
-                'background:transparent;border:1px solid rgba(139,92,246,0.7);color:#c4b5fd;'
-                'padding:11px 22px;border-radius:6px;text-decoration:none;'
-                'font-size:14px;font-weight:600;">Join in browser</a></td>'
-            )
+                cells += _btn(app_link, "Open in Teams app &rarr;", "#7c3aed", "#ffffff")
+            cells += _btn(join, "Join in browser", "#1e293b", "#c4b5fd",
+                          border="border:1px solid #7c3aed;")
             join_block = (
                 '<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 10px;">'
                 f'<tr>{cells}</tr></table>'

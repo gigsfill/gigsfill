@@ -218,6 +218,32 @@
     // scheduled ones — a prospect can write in before a time is agreed, and
     // that is exactly when it matters. Unread count is the whole point of
     // the badge, so it carries the colour.
+    // 2026-10-07: the same pair the reminder email carries, beside the
+    // status badge — joining from the panel should not mean hunting for
+    // the email. msteams:// hands straight to the app; the https link is
+    // the fallback for a machine without it. Only for Teams URLs: a dead
+    // scheme link on a Zoom meeting would be pure confusion.
+    var joinUrl = (r.meeting_url && r.meeting_url.trim()) || (_platformMeetingUrl || '');
+    var joinLinks = '';
+    if (isScheduled && joinUrl) {
+      var lowJoin = joinUrl.toLowerCase();
+      var isTeams = lowJoin.indexOf('teams.live.com') !== -1 ||
+                    lowJoin.indexOf('teams.microsoft.com') !== -1;
+      var appUrl = isTeams ? 'msteams://' + joinUrl.split('://').pop() : '';
+      joinLinks =
+        '<span style="display:inline-flex;gap:6px;vertical-align:middle;margin-right:8px;">' +
+        (appUrl
+          ? '<a href="' + _esc(appUrl) + '" title="Open this meeting in the Teams app" ' +
+            'style="padding:3px 9px;background:#7c3aed;border:1px solid #7c3aed;border-radius:5px;' +
+            'color:#fff;font-size:0.66rem;font-weight:700;text-decoration:none;">Teams app</a>'
+          : '') +
+        '<a href="' + _esc(joinUrl) + '" target="_blank" rel="noopener" ' +
+        'title="Join in the browser" ' +
+        'style="padding:3px 9px;background:transparent;border:1px solid rgba(139,92,246,0.6);' +
+        'border-radius:5px;color:#c4b5fd;font-size:0.66rem;font-weight:700;text-decoration:none;">' +
+        'Browser</a></span>';
+    }
+
     var msgN = Number(r.message_count || 0);
     var msgUnread = Number(r.unread_message_count || 0);
     var msgBorder = msgUnread ? 'rgba(245,158,11,0.55)' : 'rgba(255,255,255,0.18)';
@@ -312,7 +338,7 @@
             entityLine +
           '</div>' +
           '<div style="text-align:right;font-size:0.62rem;color:var(--text-gray);">' +
-            _statusPill(r.status, r.id) +
+            joinLinks + _statusPill(r.status, r.id) +
             // For scheduled / completed / no_show rows the interesting
             // date is the demo time, not when the request was created.
             // Everything else keeps the "requested X ago" reading.
