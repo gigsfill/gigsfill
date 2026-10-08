@@ -213,11 +213,27 @@ class MyArtists {
     // Add loading state to button
     const btn = event?.target;
     const origText = btn ? btn.textContent : '';
+    // 2026-10-08: optional note back to the artist. Asked for BEFORE the
+    // button goes into its loading state, so a cancel leaves the row as it
+    // was rather than stuck on "Approving...".
+    let decisionNote = '';
+    if (typeof window.askForOptionalNote === 'function') {
+      const answer = await window.askForOptionalNote({
+        title: 'Approve preferred status',
+        blurb: "Want to send a note with the approval? The artist sees it with the good news.",
+        placeholder: 'Optional — e.g. Welcome aboard. We book Thursdays about a month out.',
+        confirmLabel: 'Approve',
+      });
+      if (answer === null) return;
+      decisionNote = answer;
+    }
     if (btn) { btn.disabled = true; btn.textContent = 'Approving...'; }
     try {
       await fetch(`/api/preferred-artists/${artistId}/approve`, {
         method: 'PUT',
-        credentials: 'include'
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision_note: decisionNote }),
       });
       await this.loadArtists();
       this.render();
@@ -236,11 +252,29 @@ class MyArtists {
   async denyArtist(artistId) {
     const btn = event?.target;
     const origText = btn ? btn.textContent : '';
+    // A reason is worth more here than on an approval — "not right now, try
+    // us in spring" is a different message from a flat no, and it is the
+    // difference between an artist writing the venue off and trying again.
+    let decisionNote = '';
+    if (typeof window.askForOptionalNote === 'function') {
+      const answer = await window.askForOptionalNote({
+        title: 'Decline preferred status',
+        blurb: "Want to tell them why? A short reason is far more useful to an artist than a flat no — and they can act on it.",
+        placeholder: "Optional — e.g. We're full on regulars right now. Try us again in the spring.",
+        confirmLabel: 'Decline',
+        confirmStyle: 'danger',
+        tone: 'warning',
+      });
+      if (answer === null) return;
+      decisionNote = answer;
+    }
     if (btn) { btn.disabled = true; btn.textContent = 'Declining...'; }
     try {
       await fetch(`/api/preferred-artists/${artistId}/deny`, {
         method: 'PUT',
-        credentials: 'include'
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision_note: decisionNote }),
       });
       await this.loadArtists();
       this.render();

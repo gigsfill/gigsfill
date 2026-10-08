@@ -87,3 +87,65 @@ def test_the_note_survives_whitespace_around_it(pref_db):
     pa.request_preferred_artist(
         91, _Req(90), data={"request_note": "  hello  "}, user=_User(), db=pref_db)
     assert _note(pref_db) == "hello"
+
+
+# ------------------------------- the venue's reply on approve / deny
+
+def _decision(db, venue_id=91, artist_id=90):
+    return db.execute(text(
+        "SELECT decision_note FROM preferred_artists "
+        "WHERE venue_id = :v AND artist_id = :a"), {"v": venue_id, "a": artist_id}).scalar()
+
+
+def _artist_msg(db, kind):
+    return db.execute(text(
+        "SELECT message FROM notifications WHERE notification_type = :t AND user_id = 900"
+    ), {"t": kind}).scalar()
+
+
+@pytest.fixture
+def pending(pref_db):
+    for col in ("decision_note TEXT",):
+        try:
+            pref_db.execute(text(f"ALTER TABLE preferred_artists ADD COLUMN {col}"))
+        except Exception:
+            pref_db.rollback()
+    pa.request_preferred_artist(91, _Req(90), data=None, user=_User(), db=pref_db)
+    return pref_db.execute(text(
+        "SELECT id FROM preferred_artists WHERE venue_id=91 AND artist_id=90")).scalar()
+
+
+class _VenueUser:
+    id = 901
+
+
+# approve/deny carry slowapi's @limiter.limit, which demands a real Request.
+# Unwrapping tests the handler; the rate limit is configuration, not logic.
+_approve = pa.approve_preferred_artist.__wrapped__
+_deny = pa.deny_preferred_artist.__wrapped__
+
+
+def test_an_approval_can_carry_a_note(pref_db, pending, monkeypatch):
+    monkeypatch.setattr("backend.utils.check_venue_access", lambda *a, **k: True)
+    _approve(
+        pending, _Req(90), data={"decision_note": "Welcome aboard."},
+        db=pref_db, user=_VenueUser())
+    assert _decision(pref_db) == "Welcome aboard."
+    assert "Welcome aboard." in _artist_msg(pref_db, "preferred_approved")
+
+
+def test_a_denial_can_carry_a_reason(pref_db, pending, monkeypatch):
+    """The one that matters most — a reason is actionable, a flat no is not."""
+    monkeypatch.setattr("backend.utils.check_venue_access", lambda *a, **k: True)
+    _deny(
+        pending, _Req(90), data={"decision_note": "Full on regulars — try us in spring."},
+        db=pref_db, user=_VenueUser())
+    assert _decision(pref_db) == "Full on regulars — try us in spring."
+    assert "try us in spring" in _artist_msg(pref_db, "preferred_denied")
+
+
+def test_deciding_without_a_note_is_unchanged(pref_db, pending, monkeypatch):
+    monkeypatch.setattr("backend.utils.check_venue_access", lambda *a, **k: True)
+    _deny(pending, _Req(90), data=None, db=pref_db, user=_VenueUser())
+    assert _decision(pref_db) is None
+    assert "“" not in _artist_msg(pref_db, "preferred_denied"), "empty quotes"

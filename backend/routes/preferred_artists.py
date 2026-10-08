@@ -1130,10 +1130,15 @@ def get_artist_gigs_at_venue(artist_id: int, venue_id: int, db=Depends(get_db)):
 
 @router.put("/api/preferred-artists/{id}/approve")
 @limiter.limit("10/minute")
-def approve_preferred_artist(id: int, request: Request, db=Depends(get_db), user=Depends(get_current_user)):
+def approve_preferred_artist(id: int, request: Request,
+                            # 2026-10-08: optional note back to the artist. A denial with a
+                            # reason is worth far more than a bare one.
+                            data: dict | None = Body(default=None),
+                            db=Depends(get_db), user=Depends(get_current_user)):
     """Approve a preferred artist request"""
     from datetime import datetime
     from backend.utils import check_venue_access
+    decision_note = str((data or {}).get("decision_note") or "").strip()[:MAX_REQUEST_NOTE]
 
     # Get request details
     request_info = db.execute(
@@ -1159,8 +1164,8 @@ def approve_preferred_artist(id: int, request: Request, db=Depends(get_db), user
     check_venue_access(db, request_info["venue_id"], user.id)
 
     db.execute(
-        text("UPDATE preferred_artists SET status = 'approved' WHERE id = :id"),
-        {"id": id}
+        text("UPDATE preferred_artists SET status = 'approved', decision_note = :note WHERE id = :id"),
+        {"id": id, "note": decision_note or None}
     )
     
     if request_info:
@@ -1192,7 +1197,10 @@ def approve_preferred_artist(id: int, request: Request, db=Depends(get_db), user
                 "user_id": request_info["artist_user_id"],
                 "type": "preferred_approved",
                 "title": "Preferred Status Approved!",
-                "message": f"{request_info['venue_name']} has approved you as a preferred artist!",
+                "message": (
+                    f"{request_info['venue_name']} has approved you as a preferred artist!"
+                    + (f"\n\n\u201c{decision_note}\u201d" if decision_note else "")
+                ),
                 "venue_id": request_info["venue_id"],
                 "artist_id": request_info["artist_id"],
                 "created_at": utcnow_naive()
@@ -1284,10 +1292,15 @@ def approve_preferred_artist(id: int, request: Request, db=Depends(get_db), user
 
 @router.put("/api/preferred-artists/{id}/deny")
 @limiter.limit("10/minute")
-def deny_preferred_artist(id: int, request: Request, db=Depends(get_db), user=Depends(get_current_user)):
+def deny_preferred_artist(id: int, request: Request,
+                         # 2026-10-08: optional note back to the artist. A denial with a
+                         # reason is worth far more than a bare one.
+                         data: dict | None = Body(default=None),
+                         db=Depends(get_db), user=Depends(get_current_user)):
     """Deny a preferred artist request"""
     from datetime import datetime
     from backend.utils import check_venue_access
+    decision_note = str((data or {}).get("decision_note") or "").strip()[:MAX_REQUEST_NOTE]
 
     # Get request details
     request_info = db.execute(
@@ -1310,8 +1323,8 @@ def deny_preferred_artist(id: int, request: Request, db=Depends(get_db), user=De
     check_venue_access(db, request_info["venue_id"], user.id)
 
     db.execute(
-        text("UPDATE preferred_artists SET status = 'denied' WHERE id = :id"),
-        {"id": id}
+        text("UPDATE preferred_artists SET status = 'denied', decision_note = :note WHERE id = :id"),
+        {"id": id, "note": decision_note or None}
     )
     
     if request_info:
@@ -1343,7 +1356,13 @@ def deny_preferred_artist(id: int, request: Request, db=Depends(get_db), user=De
                 "user_id": request_info["artist_user_id"],
                 "type": "preferred_denied",
                 "title": "Preferred Status Denied",
-                "message": f"{request_info['venue_name']} has denied your preferred artist request.",
+                # A reason turns a flat rejection into something an artist
+                # can act on — "try us in spring" is a different message
+                # from silence.
+                "message": (
+                    f"{request_info['venue_name']} has denied your preferred artist request."
+                    + (f"\n\n\u201c{decision_note}\u201d" if decision_note else "")
+                ),
                 "venue_id": request_info["venue_id"],
                 "artist_id": request_info["artist_id"],
                 "created_at": utcnow_naive()

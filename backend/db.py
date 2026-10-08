@@ -1205,6 +1205,11 @@ def setup_database():
         # purpose — most artists just want to book, and forcing a pitch would
         # add friction to the common path.
         "request_note TEXT",
+        # 2026-10-08: the venue's reply when they approve or deny. Separate
+        # from request_note — one is the artist's ask, the other the venue's
+        # answer, and a denial especially wants a reason ("not right now,
+        # try us in spring") rather than a bare rejection.
+        "decision_note TEXT",
     ])
     
     # ==========================================

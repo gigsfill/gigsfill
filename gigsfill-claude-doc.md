@@ -16,7 +16,13 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   **Both live call sites prompt.** The dialog lives in its own `app/static/js/preferred-note.js` because two pages fire the request — the booking calendar and `venue-discovery.html` — and the artist should meet the same prompt whichever route they came by. It resolves to the text, `""` if sent empty, or `null` if cancelled, so a cancel aborts rather than silently sending. `venue-discovery.html` had neither `gf-modals.js` nor `modals.css`; both were added, since degrading to "sends with no note" is worse than the artist thinking they wrote one.
 
-  **Tests** (`tests/test_preferred_request_note.py`, 7): the note stored and reaching the venue's notification, the no-note path unchanged, blank/whitespace variants storing as nothing rather than empty quotes, truncation, and whitespace trimmed.
+  **The venue can reply (same day).** `preferred_artists.decision_note` — separate from `request_note`, since one is the ask and the other the answer. Both `PUT /api/preferred-artists/{id}/approve` and `/deny` take `data: dict | None = Body(default=None)` and append the note to the artist's notification. **The reason matters most on a denial**: "not right now, try us in spring" is the difference between an artist writing a venue off and trying again, where a flat no is unactionable. My Artists prompts before either button, and asks **before** the button enters its loading state so a cancel leaves the row as it was rather than stuck on "Approving…".
+
+  **Shared prompt:** `askForOptionalNote({title, blurb, placeholder, confirmLabel, …})` in `preferred-note.js`, with `askForPreferredNote()` as the artist-side wrapper. Loaded on all three pages that need it — the booking calendar, venue discovery and venue-create-gigs.
+
+  **Testing note:** approve/deny carry slowapi's `@limiter.limit`, which rejects a stand-in Request, so the tests call `__wrapped__`. Same pattern as the calendar-feed route tests.
+
+  **Tests** (`tests/test_preferred_request_note.py`, 10): the note stored and reaching the venue's notification, the no-note path unchanged, blank/whitespace variants storing as nothing rather than empty quotes, truncation, whitespace trimmed, and — for the venue's reply — a note on approval, a reason on denial, and the no-note path leaving no empty quotes behind.
 
 - **2026-10-07e (Setlist rows edit in place):** The Edit → Save / Cancel round trip is gone. Both the song title and original artist are always-editable inputs that **autosave on blur**, matching how every other field on the artist edit page behaves — it was the only part of the profile that made you click into an edit mode to fix a typo.
 
