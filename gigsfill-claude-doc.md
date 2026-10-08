@@ -8,6 +8,12 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-08b (Affiliate copy says who can refer):** The program is **single-tier by design** — `accrue_affiliate_earning` resolves the payee with one flat `SELECT * FROM affiliate_referrals WHERE venue_id = :vid`, and the table has no parent column, so there is no chain and no second tier. Credit goes to whoever's code the venue actually used.
+
+  The copy didn't make that clear enough. The venue modal said "Recommend GigsFill to **other** venues", which read as though only venue users could earn; the recommend dialog never said an artist could refer a venue at all. Both now lead with **"Anyone can refer a venue"** and add that the venue has to **start booking** before commission accrues. The artist modal keeps the "referring other artists doesn't earn" note, since that is the mistake people actually make.
+
+  **Not changed, deliberately:** no multi-tier. The rate is 1% **of GigsFill's platform fee** (not the gig — an earlier audit fixed a 10× overpay from exactly that confusion), so a $200 gig at a 10% fee earns the affiliate **$0.20**, halving to 0.5% after 365 days. A second tier would pay a fraction of that — it is not a growth lever, and it buys MLM optics in a community that runs on trust. If affiliates ever need to matter more, the lever is `affiliate_rate_percent`, not tiers.
+
 - **2026-10-08 (Optional note on a preferred-status request):** An artist asking a venue for preferred status had **nowhere to say anything** — `preferred_artists` had no note column, the endpoint read no body (both callers POSTed a literal `{}`), and the venue got a fixed template: *"{artist} has requested to become a preferred artist at {venue}."* A venue deciding on a cold request saw a name and nothing else.
 
   `preferred_artists.request_note` (nullable, capped at `MAX_REQUEST_NOTE` = 1000). The endpoint now takes `data: dict | None = Body(default=None)` — the callers were already sending a body, it was simply never read. The note is appended in quotes to the venue's notification and its email, and surfaces on the **pending card in My Artists**, which is where Approve/Deny is actually clicked. Shown only while pending: once decided it is history, and leaving it on an approved card is noise in a list people scan.
