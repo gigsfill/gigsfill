@@ -189,6 +189,10 @@
 
 <link href="/app/static/css/gigsfill-modern.css" rel="stylesheet"/>
 <link href="/app/static/css/mobile.css" rel="stylesheet"/>
+<!-- 2026-10-08: the preferred-request note dialog is a gf-modal, and this
+     page fires that request too. Without these it degrades to sending with
+     no note, which is worse than the artist thinking they wrote one. -->
+<link href="/app/static/css/modals.css?v=4" rel="stylesheet"/>
 </head>
 <body class="dark-ui">
 <header class="app-header">
@@ -254,6 +258,8 @@
 <script src="/app/static/js/us-states.js"></script>
 <script src="/app/static/js/city-autocomplete.js?v=3"></script>
 <script src="/app/static/js/venue.discovery.js?v=2" type="module"></script>
+<script src="/app/static/js/gf-modals.js?v=10"></script>
+<script src="/app/static/js/preferred-note.js?v=1"></script>
 
 <footer style="text-align: center; padding: 30px 20px; color: var(--text-gray); font-size: 0.8125rem;">
   © 2026 GigsFill. Built for the music community. · <a href="/app/legal.html" style="color: var(--text-gray); text-decoration: none; border-bottom: 1px solid rgba(148,163,184,0.3);">Terms &amp; Legal</a>

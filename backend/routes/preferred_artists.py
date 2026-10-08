@@ -10,16 +10,24 @@ logger = logging.getLogger("gigsfill.preferred_artists")
 
 router = APIRouter()
 
+# A note, not an essay. Long enough for context a venue would actually read.
+MAX_REQUEST_NOTE = 1000
+
 # ARTIST → REQUEST PREFERRED STATUS
 @router.post("/api/venues/{venue_id}/preferred/request")
 def request_preferred_artist(
     venue_id: int,
     request: Request,
+    # 2026-10-08: optional note to the venue. Both callers already POSTed a
+    # body; it was simply never read. Optional on purpose — most artists just
+    # want to book, and forcing a pitch would tax the common path.
+    data: dict | None = Body(default=None),
     user=Depends(get_current_user),
     db=Depends(get_db)
 ):
     # CRITICAL FIX: Get artist_id from query params
     artist_id = request.query_params.get('artist_id')
+    request_note = str((data or {}).get("request_note") or "").strip()[:MAX_REQUEST_NOTE]
     
     if not artist_id:
         # Fallback - check both ownership and entity_users
@@ -83,10 +91,10 @@ def request_preferred_artist(
     # Insert request
     db.execute(
         text("""
-            INSERT INTO preferred_artists (venue_id, artist_id, status)
-            VALUES (:vid, :aid, 'pending')
+            INSERT INTO preferred_artists (venue_id, artist_id, status, request_note)
+            VALUES (:vid, :aid, 'pending', :note)
         """),
-        {"vid": venue_id, "aid": artist_id}
+        {"vid": venue_id, "aid": artist_id, "note": request_note or None}
     )
 
     # Create notification for venue
@@ -103,7 +111,13 @@ def request_preferred_artist(
                 "user_id": venue_info["user_id"],
                 "type": "preferred_request",
                 "title": "New Preferred Artist Request",
-                "message": f"{artist_name} has requested to become a preferred artist at {venue_info['venue_name']}.",
+                # The note is the whole point — a venue deciding on a cold
+                # request needs the artist's case, not just their name.
+                "message": (
+                    f"{artist_name} has requested to become a preferred artist "
+                    f"at {venue_info['venue_name']}."
+                    + (f"\n\n\u201c{request_note}\u201d" if request_note else "")
+                ),
                 "venue_id": venue_id,
                 "artist_id": artist_id,
                 "created_at": utcnow_naive()
@@ -329,6 +343,10 @@ def get_preferred_artists_with_gigs(venue_id: int, db=Depends(get_db), user=Depe
                 pa.id as preferred_id,
                 pa.artist_id,
                 pa.status as preferred_status,
+                -- The note the artist wrote when they asked. My Artists is
+                -- where Approve/Deny is clicked, so it is where the case
+                -- for approving needs to be visible.
+                pa.request_note,
                 pa.pay_dollars_override,
                 pa.pay_cents_override,
                 pa.frequency_days_override,

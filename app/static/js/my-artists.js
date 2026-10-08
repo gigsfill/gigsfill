@@ -573,6 +573,16 @@ class MyArtists {
     
     // Audit fix (May 2026 part 7): escape every user-controlled field.
     const _aid_safe = parseInt(artistId, 10) || 0;
+    // 2026-10-08: the note the artist wrote when requesting preferred status.
+    // Shown only while pending — once decided it is history, and leaving it
+    // on an approved card just adds noise to a list people scan.
+    const _noteRaw = (artist.request_note || '').trim();
+    const _noteHtml = (status === 'pending' && _noteRaw)
+      ? `<div style="grid-column: 1 / -1; margin-top: 6px; padding: 8px 10px; background: rgba(99,91,255,0.07); border-left: 2px solid rgba(124,107,255,0.6); border-radius: 0 4px 4px 0;">
+           <div style="font-size: 0.63rem; text-transform: uppercase; letter-spacing: 0.06em; color: rgba(124,107,255,0.85); font-weight: 700; margin-bottom: 3px;">Their note</div>
+           <div style="font-size: 0.78rem; color: var(--text); line-height: 1.5; white-space: pre-wrap;">${_ma_esc(_noteRaw)}</div>
+         </div>`
+      : '';
     const _aname_h = _ma_esc(artistName);
     const _aname_a = _ma_attr(artistName);
     const _city_h  = _ma_esc(artist.artist_city || '');
@@ -639,6 +649,7 @@ class MyArtists {
               <button onclick="event.stopPropagation(); myArtists.unbanArtist(${_aid_safe}, '${_aname_a}')" class="btn ghost" style="padding: 3px 10px; font-size: 0.7rem; line-height: 1.4; font-weight: 500;" title="Remove ban — artist can request preferred status again">Remove Ban</button>
             ` : ''}
           </div>
+          ${_noteHtml}
         </div>
         
         ${artist.waitlist_gig_id ? (() => {

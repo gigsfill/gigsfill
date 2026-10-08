@@ -1654,8 +1654,23 @@ document.addEventListener("DOMContentLoaded", async () => {
         if (!btn) return;
         btn.disabled = true;
         btn.textContent = 'Sending Request...';
+        // 2026-10-08: offer an optional note. A venue deciding on a cold
+        // request otherwise sees nothing but a name; this is the artist's
+        // one chance to make a case. Skippable — "Send without a note" is a
+        // real button, because most artists just want to book.
+        let requestNote = '';
+        if (typeof window.askForPreferredNote === 'function') {
+          const answer = await window.askForPreferredNote();
+          if (answer === null) {           // cancelled
+            btn.disabled = false;
+            btn.textContent = 'Ask Venue for Preferred Status';
+            return;
+          }
+          requestNote = answer;
+        }
         try {
-          await apiPost(`/api/venues/${venueId}/preferred/request?artist_id=${artistId}`, {});
+          await apiPost(`/api/venues/${venueId}/preferred/request?artist_id=${artistId}`,
+                        { request_note: requestNote });
           overlay.classList.add('hidden');
           await loadPreferredVenues();
           if (window.activityCenter) await window.activityCenter.loadNotifications();
@@ -3495,3 +3510,4 @@ window.loadArtistWaitlists = async function() {
 window.showContractSigningModal = showContractSigningModal;
 window.showPdfContractModal     = showPdfContractModal;
 window.showPerGigPdfModal       = showPerGigPdfModal;
+

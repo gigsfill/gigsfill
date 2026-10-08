@@ -8,6 +8,16 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-08 (Optional note on a preferred-status request):** An artist asking a venue for preferred status had **nowhere to say anything** — `preferred_artists` had no note column, the endpoint read no body (both callers POSTed a literal `{}`), and the venue got a fixed template: *"{artist} has requested to become a preferred artist at {venue}."* A venue deciding on a cold request saw a name and nothing else.
+
+  `preferred_artists.request_note` (nullable, capped at `MAX_REQUEST_NOTE` = 1000). The endpoint now takes `data: dict | None = Body(default=None)` — the callers were already sending a body, it was simply never read. The note is appended in quotes to the venue's notification and its email, and surfaces on the **pending card in My Artists**, which is where Approve/Deny is actually clicked. Shown only while pending: once decided it is history, and leaving it on an approved card is noise in a list people scan.
+
+  **Optional on purpose.** Most artists just want to book, and forcing a pitch would tax the common path. Blank notes store as `NULL`, never as empty quotes in the message. An over-long note is **truncated, not rejected** — losing a request over a long note would be a poor trade.
+
+  **Both live call sites prompt.** The dialog lives in its own `app/static/js/preferred-note.js` because two pages fire the request — the booking calendar and `venue-discovery.html` — and the artist should meet the same prompt whichever route they came by. It resolves to the text, `""` if sent empty, or `null` if cancelled, so a cancel aborts rather than silently sending. `venue-discovery.html` had neither `gf-modals.js` nor `modals.css`; both were added, since degrading to "sends with no note" is worse than the artist thinking they wrote one.
+
+  **Tests** (`tests/test_preferred_request_note.py`, 7): the note stored and reaching the venue's notification, the no-note path unchanged, blank/whitespace variants storing as nothing rather than empty quotes, truncation, and whitespace trimmed.
+
 - **2026-10-07e (Setlist rows edit in place):** The Edit → Save / Cancel round trip is gone. Both the song title and original artist are always-editable inputs that **autosave on blur**, matching how every other field on the artist edit page behaves — it was the only part of the profile that made you click into an edit mode to fix a typo.
 
   Details worth keeping: a PUT only fires when the value actually **changed**, so tabbing through a long setlist doesn't generate one per field; the local copy is updated on success so the next blur compares against what was saved, not what was loaded; an empty **song title** is refused and reverted, since a row cannot do without one; Enter commits, Escape reverts; and a failed save puts the old value back with a red edge rather than leaving a lie on screen. **The focus edge is cleared in the `focusout` handler, not inside the save** — the save returns early when nothing changed, which left a field looking focused after Enter or after tabbing straight through it.

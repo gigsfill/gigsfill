@@ -830,6 +830,9 @@ def list_preferred_requests(
             SELECT
                 pa.artist_id,
                 a.name AS artist_name,
+                -- The artist's own note. This is the screen where the venue
+                -- decides, so it is the screen that needs their case.
+                pa.request_note,
                 pa.created_at
             FROM preferred_artists pa
             JOIN artists a ON a.id = pa.artist_id

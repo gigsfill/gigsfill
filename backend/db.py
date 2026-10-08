@@ -1199,6 +1199,12 @@ def setup_database():
         "frequency_days_override INTEGER",
         "pay_dollars_override INTEGER",
         "pay_cents_override INTEGER",
+        # 2026-10-08: optional note the artist writes when asking a venue for
+        # preferred status. Until now the venue saw only a name, which is a
+        # cold ask to a stranger with no way to make a case. Nullable on
+        # purpose — most artists just want to book, and forcing a pitch would
+        # add friction to the common path.
+        "request_note TEXT",
     ])
     
     # ==========================================

@@ -175,7 +175,15 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Request preferred status
   window.requestPreferred = async (venueId, artistId) => {
     try {
-      await apiPost(`/api/venues/${venueId}/preferred/request?artist_id=${artistId}`, {});
+      // Same optional note as the calendar flow (see artist.book-gigs.js).
+      let requestNote = '';
+      if (typeof window.askForPreferredNote === 'function') {
+        const answer = await window.askForPreferredNote();
+        if (answer === null) return;      // backed out
+        requestNote = answer;
+      }
+      await apiPost(`/api/venues/${venueId}/preferred/request?artist_id=${artistId}`,
+                    { request_note: requestNote });
       await loadVenues(); // Reload to update status
       showNotification("Request sent successfully!");
     } catch (e) {
