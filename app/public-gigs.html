@@ -790,28 +790,38 @@
      reads as a fact about one town rather than about GigsFill. Inline rather
      than a modal on purpose: a dialog interrupting every empty search would
      be punishing, and this sits exactly where the results should have been. -->
-<!-- One bright line, not a panel. It sits between the filters and the
-     calendar, so every pixel it takes is a pixel of calendar pushed below
-     the fold — it has to earn its height. Cyan on a tinted ground reads as
-     information rather than an error, which is the point: there being no
-     gigs here yet is a fact about the town, not a failure. -->
+<!-- Compact, not a panel. It sits between the filters and the calendar, so
+     every pixel it takes is a pixel of calendar pushed below the fold — it
+     has to earn its height. Three stacked lines: the fact, what to do about
+     it, then the two accounts that could fix it. -->
 <div id="emptyCityPanel" style="display:none;margin:0 0 12px;">
-  <div style="text-align:center;padding:12px 16px;border-radius:10px;
+  <div style="text-align:center;padding:14px 16px;border-radius:10px;
               background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.55);">
     <!-- Amber, not cyan: the page is cyan everywhere, so a cyan notice
          blends into the furniture. Amber is the one hue on this site that
          means "look here" without meaning "something broke" — there being
          no gigs yet is a fact about the town, not an error. -->
-    <div style="font-size:0.92rem;line-height:1.5;color:#fbbf24;font-weight:600;margin-bottom:10px;">
-      <span id="emptyCityTitle">No gigs here yet.</span><span id="emptyCityBody"></span>
-    </div>
-    <div style="display:flex;gap:12px;justify-content:center;align-items:center;flex-wrap:wrap;">
+    <div id="emptyCityTitle"
+         style="font-size:1.06rem;line-height:1.4;color:#fbbf24;font-weight:700;">No gigs here yet.</div>
+    <div id="emptyCityBody"
+         style="font-size:0.86rem;line-height:1.5;color:var(--text-white);margin:4px 0 11px;"></div>
+    <div style="display:flex;gap:10px;justify-content:center;align-items:center;flex-wrap:wrap;">
       <!-- ?role= is what signup-new.html reads to skip the Step-1 role
-           picker; ?type= would be silently ignored. -->
+           picker; ?type= would be silently ignored.
+           The titles are promoted into the site's styled tooltip by
+           gf-tooltip.js, already loaded on this page. -->
       <a class="btn primary" id="emptyCityVenueCta" href="/app/signup-new.html?role=venue"
-         style="padding:6px 16px;font-size:0.8rem;">List your venue</a>
-      <a id="emptyCityArtistCta" href="/app/signup-new.html?role=artist"
-         style="font-size:0.78rem;color:var(--text-gray);text-decoration:underline;">I'm an artist</a>
+         title="Create a free account, post your gigs, and invite your current artists to join."
+         style="padding:7px 16px;font-size:0.8rem;">Create a Venue Account</a>
+      <!-- Outlined rather than `.btn ghost`: this page's ghost style has no
+           border (see Clear Filters / Prev / Next), so it rendered as plain
+           text next to a filled button and did not read as clickable.
+           Outlined-amber also ranks the two correctly — the venue account is
+           the one worth having, the artist account is still a real button. -->
+      <a class="btn" id="emptyCityArtistCta" href="/app/signup-new.html?role=artist"
+         title="Create a free account and tell the venues you work with about GigsFill.com"
+         style="padding:7px 16px;font-size:0.8rem;background:transparent;
+                border:1px solid rgba(245,158,11,0.75);color:#fbbf24;">Create an Artist Account</a>
     </div>
   </div>
 </div>
@@ -860,7 +870,7 @@
 
 <script src="/app/static/js/city-autocomplete.js?v=3"></script>
 <script src="/app/static/js/gf-analytics.js?v=1"></script>
-<script src="/app/static/js/public-gigs.js?v=22"></script>
+<script src="/app/static/js/public-gigs.js?v=23"></script>
 
 <script src="/app/static/js/gf-modals.js?v=10"></script>
 <script src="/app/static/js/venue-gig-details-modal.js?v=4"></script>

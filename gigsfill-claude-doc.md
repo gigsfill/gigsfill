@@ -17,7 +17,15 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Ordering stays chronological in `build_trails` — the reversal is at render, so the service contract and its tests are unchanged.
 
-  **The empty-search badge shrank and changed colour.** The first version was a full `.panel` at ~270 px, which pushed the calendar below the fold on the page whose entire job is showing a calendar. It is now a centred **amber** strip (~83 px desktop / ~113 px phone): one line of text, buttons on a second line. Amber because the page is cyan throughout and a cyan notice reads as furniture — amber is the one hue here that says "look" without saying "error", which matters when the message is a fact about a town rather than a failure. Copy cut to **"No gigs in Thousand Oaks yet. Run a venue nearby?"**; the radius and the "be the first" pitch were dropped because every word costs calendar.
+  **The empty-search badge shrank and changed colour.** The first version was a full `.panel` at ~270 px, which pushed the calendar below the fold on the page whose entire job is showing a calendar. It is now a centred **amber** strip (~83 px desktop / ~113 px phone): one line of text, buttons on a second line. Amber because the page is cyan throughout and a cyan notice reads as furniture — amber is the one hue here that says "look" without saying "error", which matters when the message is a fact about a town rather than a failure. Copy cut down; the radius and the "be the first" pitch were dropped because every word costs calendar.
+
+  Settled shape (2026-10-09j) — three stacked lines, ~118 px desktop / ~188 px phone:
+
+  > **No gigs in Thousand Oaks yet.**
+  > Run a venue nearby? Create an account and post your gigs!
+  > `[ Create a Venue Account ]` `[ Create an Artist Account ]`
+
+  Both CTAs are real buttons. The artist one is styled **inline** rather than with `.btn ghost`, because this page's ghost style carries no border (see Clear Filters / Prev / Next) and it rendered as plain text beside a filled button — outlined-amber also ranks the two correctly, since the venue account is the one worth having. Each carries a `title` that `gf-tooltip.js` (already loaded here) promotes into the site's styled tooltip: *"Create a free account, post your gigs, and invite your current artists to join."* and *"Create a free account and tell the venues you work with about GigsFill.com"*. Verified both render on hover.
 
 - **2026-10-09h (An empty search now asks for a venue):** The first real Facebook traffic showed the funnel ending in silence: visitors landed on the homepage, searched their own city and got **0 results** — correctly, because the entire upcoming catalogue is 26 gigs at one venue (`Venue Demo`, Los Angeles). An empty calendar reads as *"this site is dead"*, which is a conclusion about GigsFill rather than about their town.
 
