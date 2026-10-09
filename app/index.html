@@ -708,5 +708,56 @@
 <script src="/app/static/js/maintenance-banner.js"></script>
 <script src="/app/static/js/sw-register.js"></script>
 
+
+<!-- 2026-10-09: homepage traffic. Until now every tracked page_view came
+     from the public gigs pages, so "who is looking at the homepage?" had no
+     data behind it. Anonymous: the server hashes the IP and never stores it.
+     Delegated listeners rather than inline handlers, so this never has to be
+     kept in step with the markup above. -->
+<script src="/app/static/js/gf-track.js?v=1"></script>
+<script>
+(function () {
+  if (typeof window.gfTrack !== 'function') return;
+
+  // The service worker makes the browser fetch this document twice (verified
+  // 2026-10-09: 1 load with SW blocked, 2 with it active), so a naive
+  // page_view would double-count every single visit. Count once per session.
+  var seen = false;
+  try {
+    seen = sessionStorage.getItem('gf_home_viewed') === '1';
+    sessionStorage.setItem('gf_home_viewed', '1');
+  } catch (_) { /* blocked storage: accept the rare double */ }
+
+  // Where did they come from, and did they arrive on a referral link?
+  var params = new URLSearchParams(location.search);
+  if (!seen) window.gfTrack('page_view', {
+    page: 'home',
+    referrer: document.referrer || null,
+    ref_code: params.get('ref') || params.get('aff') || null,
+    screen_w: window.innerWidth || null
+  });
+
+  // The three things that signal real interest, as opposed to a bounce.
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    if (t.closest('#gfTrailer'))      window.gfTrack('home_click', { target: 'trailer' });
+    else if (t.closest('#requestDemoBtn')) window.gfTrack('home_click', { target: 'request_demo' });
+    else if (t.closest('.feature-card.venue'))  window.gfTrack('home_click', { target: 'for_venues' });
+    else if (t.closest('.feature-card.artist')) window.gfTrack('home_click', { target: 'for_artists' });
+    else if (t.closest('#signInBtn, button[type="submit"]')) window.gfTrack('home_click', { target: 'sign_in' });
+    else if (t.closest('a[href*="signup"], #createAccountBtn')) window.gfTrack('home_click', { target: 'create_account' });
+  }, true);
+
+  // How far down did they get? Fired once, so a scroller counts as one event.
+  var deep = false;
+  window.addEventListener('scroll', function () {
+    if (deep) return;
+    var h = document.documentElement;
+    var pct = (h.scrollTop + window.innerHeight) / (h.scrollHeight || 1);
+    if (pct > 0.6) { deep = true; window.gfTrack('home_scroll', { depth: '60pct' }); }
+  }, { passive: true });
+})();
+</script>
 </body>
 </html>

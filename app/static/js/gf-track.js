@@ -1,0 +1,55 @@
+/**
+ * Anonymous public-traffic tracking.
+ *
+ * Extracted from public-gigs.js so the homepage can use it too — until
+ * 2026-10-09 every tracked page_view came from the public gigs pages, so
+ * "who is looking at the homepage?" had no data behind it at all.
+ *
+ * Deliberately anonymous. The server hashes the caller's IP (salted SHA-256,
+ * truncated) and never stores the raw address, which is what keeps this out
+ * of GDPR/CCPA personal-data territory. Nothing here identifies a person —
+ * it answers "how many, from where, arriving from what, and what did they
+ * do", which is the question a founder actually has.
+ *
+ * Fire-and-forget by contract: tracking must never break a page or slow one
+ * down, so every failure is swallowed.
+ */
+(function () {
+  "use strict";
+
+  function sessionId() {
+    try {
+      var k = "gf_session_id";
+      var id = sessionStorage.getItem(k);
+      if (!id) {
+        id = "sess_" + Math.random().toString(36).substring(2, 15) + Date.now().toString(36);
+        sessionStorage.setItem(k, id);
+      }
+      return id;
+    } catch (_) {
+      // Private mode / blocked storage: still track, just without a session
+      // thread. A visit with no session is better than no visit at all.
+      return null;
+    }
+  }
+
+  window.gfTrack = function (eventType, data) {
+    try {
+      var body = { event_type: eventType, session_id: sessionId() };
+      var d = data || {};
+      // The endpoint takes city/state/venue_id/artist_id/gig_id as columns
+      // and everything else as free-form event_data.
+      ["city", "state", "venue_id", "artist_id", "gig_id"].forEach(function (k) {
+        if (d[k] !== undefined && d[k] !== null) { body[k] = d[k]; delete d[k]; }
+      });
+      if (Object.keys(d).length) body.event_data = d;
+
+      fetch("/api/analytics/track", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        keepalive: true,   // survives the navigation that often follows a click
+      }).catch(function () {});
+    } catch (_) { /* never let tracking break the page */ }
+  };
+})();
