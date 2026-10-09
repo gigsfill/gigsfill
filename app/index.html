@@ -621,7 +621,11 @@
     // which allows youtube.com but not the nocookie host. Embedding via
     // nocookie produced a blank frame in production while passing every test
     // against :8001, because that path bypasses nginx entirely.
-    f.src = 'https://www.youtube.com/embed/PqGZRwmbcZU?autoplay=1&rel=0';
+    // enablejsapi lets the IFrame Player API attach to this frame so we can
+    // tell watching from clicking. origin is required alongside it.
+    f.src = 'https://www.youtube.com/embed/PqGZRwmbcZU?autoplay=1&rel=0' +
+            '&enablejsapi=1&origin=' + encodeURIComponent(location.origin);
+    f.id = 'gfTrailerFrame';
     f.title = 'GigsFill trailer';
     f.allow = 'accelerometer; autoplay; encrypted-media; picture-in-picture';
     f.setAttribute('allowfullscreen', '');
@@ -633,6 +637,83 @@
     wrap.className = 'gf-trailer';
     wrap.appendChild(f);
     box.replaceWith(wrap);
+    measureTrailer();
+  }
+
+  // How far people actually get through the trailer.
+  //
+  // The click on play was all we knew, and it answers the wrong question:
+  // "nobody starts it" and "everybody bails at 8 seconds" need completely
+  // different fixes, and the click cannot tell them apart. The IFrame
+  // Player API reports real playback, so the funnel becomes start → 25 →
+  // 50 → 75 → finished.
+  //
+  // Entirely best-effort. If the API script is blocked or slow, the trailer
+  // still plays — the iframe is already in the page and does not depend on
+  // any of this.
+  function measureTrailer() {
+    if (typeof window.gfTrack !== 'function') return;
+
+    var fired = {};
+    function once(name, data) {
+      if (fired[name]) return;
+      fired[name] = true;
+      window.gfTrack('trailer_' + name, data || {});
+    }
+
+    function attach() {
+      try {
+        var player = new YT.Player('gfTrailerFrame', {
+          events: {
+            onStateChange: function (e) {
+              if (e.data === YT.PlayerState.PLAYING) {
+                once('play');
+                poll(player);
+              } else if (e.data === YT.PlayerState.ENDED) {
+                once('finished');
+              }
+            },
+          },
+        });
+      } catch (_) { /* measurement is never worth breaking the page for */ }
+    }
+
+    // Quarter milestones, checked on a timer rather than onStateChange —
+    // YouTube fires no event for "halfway", and a seek forward should not
+    // count as having watched the part that was skipped, which is why
+    // progress is only ever credited while time is actually advancing.
+    var marks = [[0.25, '25'], [0.5, '50'], [0.75, '75']];
+    function poll(player) {
+      if (poll.timer) return;
+      poll.timer = setInterval(function () {
+        try {
+          if (player.getPlayerState && player.getPlayerState() !== YT.PlayerState.PLAYING) return;
+          var dur = player.getDuration ? player.getDuration() : 0;
+          var at = player.getCurrentTime ? player.getCurrentTime() : 0;
+          if (!dur || dur <= 0) return;
+          var pct = at / dur;
+          for (var i = 0; i < marks.length; i++) {
+            if (pct >= marks[i][0]) once('progress_' + marks[i][1], { seconds: Math.round(at) });
+          }
+          if (pct >= 0.98) once('finished', { seconds: Math.round(at) });
+        } catch (_) {}
+      }, 2000);
+    }
+
+    if (window.YT && window.YT.Player) { attach(); return; }
+    // The API calls one fixed global when it loads, so chain onto anything
+    // already registered instead of replacing it.
+    var prev = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = function () {
+      if (typeof prev === 'function') { try { prev(); } catch (_) {} }
+      attach();
+    };
+    if (!document.getElementById('gfYtApi')) {
+      var s = document.createElement('script');
+      s.id = 'gfYtApi';
+      s.src = 'https://www.youtube.com/iframe_api';
+      document.head.appendChild(s);
+    }
   }
 
   // 2026-08-12: cache pricing per session so we hit /api/pricing at most

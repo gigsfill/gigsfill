@@ -437,7 +437,16 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         # Phase 6 will migrate inline handlers to event delegation enabling nonce-based CSP.
         csp = "; ".join([
             "default-src 'self'",
-            "script-src 'self' 'unsafe-inline' https://js.stripe.com https://cdnjs.cloudflare.com https://www.instagram.com",
+            # Oct 9 2026: www.youtube.com + s.ytimg.com are the IFrame Player
+            # API and the widget bundle it pulls in. They are here so the
+            # homepage can measure whether the trailer is actually watched —
+            # a click on play was all we knew, and "nobody finishes it" is a
+            # different problem from "nobody starts it". Both hosts are
+            # Google-owned and serve the same player already allowed in
+            # frame-src. Mirror any change here into the nginx vhost; the
+            # homepage is static, so nginx's CSP is the one that applies.
+            "script-src 'self' 'unsafe-inline' https://js.stripe.com https://cdnjs.cloudflare.com "
+            "https://www.instagram.com https://www.youtube.com https://s.ytimg.com",
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com",
             "font-src 'self' data: https://fonts.gstatic.com",
             "img-src 'self' data: blob: https:",

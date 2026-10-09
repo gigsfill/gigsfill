@@ -411,3 +411,15 @@ def test_a_searched_city_outranks_the_timezone():
     t = tt.build_trails(rows)[0]
     assert t["location"] == "Ojai, CA"
     assert t["timezone"] == "Los Angeles timezone"
+
+
+def test_trailer_milestones_read_as_how_far_they_got():
+    """"Started it" and "finished it" need different fixes, so each
+    milestone is named rather than echoed back as an event type."""
+    assert tt.describe(_row("trailer_play"))[0] == "Started the trailer"
+    assert tt.describe(_row("trailer_progress_50"))[0] == "Watched half the trailer"
+    head, detail = tt.describe(_row("trailer_finished", {"seconds": 94}))
+    assert head == "Finished the trailer"
+    assert detail == "94s in"
+    # An unknown milestone still reads as a trailer event, not a raw slug.
+    assert tt.describe(_row("trailer_progress_90"))[0].startswith("Trailer ")

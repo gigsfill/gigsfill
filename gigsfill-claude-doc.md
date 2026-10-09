@@ -8,6 +8,14 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-09g (Trailer watch-through, not just the click):** The homepage recorded `home_click target=trailer` and then went blind — the YouTube iframe took over and nothing further was known. That answers the wrong question: **"nobody starts it" and "everybody bails at 8 seconds" need completely different fixes, and a click cannot tell them apart.**
+
+  `measureTrailer()` in `app/index.html` now attaches the **YouTube IFrame Player API** to the embed and reports `trailer_play`, `trailer_progress_25/50/75` and `trailer_finished`. Milestones are polled on a 2-second timer rather than driven by events, because YouTube fires nothing for "halfway" — and progress is credited **only while the player is actually in PLAYING state**, so seeking forward or pausing on the last frame does not count as having watched. Each milestone fires at most once, and `trailer_finished` cannot double-fire from the 98% poll plus the ENDED event.
+
+  **CSP widened, in two places that must stay in step.** The API script needs `https://www.youtube.com` and `https://s.ytimg.com` in **script-src** — added to the nginx vhost (`set $CSP`) *and* `backend/main.py`. `/app/` is served straight off disk by nginx, so the nginx line is the one that governs the homepage and `main.py` alone would have done nothing; `tests/test_csp_parity.py` enforces that the two don't drift and passes. Both hosts are Google-owned and already trusted in `frame-src` for the same player. Previous vhost saved as `/etc/nginx/sites-available/gigsfill.bak-*`.
+
+  Verified in a real browser: the API script loads with **no CSP refusal** and the player attaches. Headless Chromium cannot decode YouTube video, so the milestone logic was exercised against a stubbed player — the full funnel fires in order, each milestone once, a pause at 99% is not credited as finished, and resuming then ending produces exactly one `trailer_finished`.
+
 - **2026-10-09f (Visitor detail: a visitor is not an IP address):** Four things the drill-in was getting wrong or leaving on the table, found by reading the first real homepage traffic.
 
   1. **One visit reported as two.** A browsing session answered by a **forward proxy** arrived on two different addresses 34 seconds apart, and the Unique Visitors view keyed on the address — so it showed two one-event visitors instead of one. `_visitor_resolver` now unions the hashes that a shared `session_id` proves are one visitor. It follows **only** a shared session: two people behind one office NAT must not collapse together, and a test pins that.

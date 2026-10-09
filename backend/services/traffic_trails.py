@@ -313,6 +313,20 @@ def describe(row):
         target = data.get("target") or ""
         return CLICK_TARGETS.get(target, f"Clicked {target or 'something'}"), None
 
+    if et.startswith("trailer_"):
+        # Where someone stopped watching is the useful part, so each
+        # milestone reads as a point reached rather than a bare event name.
+        stage = et[len("trailer_"):]
+        label = {
+            "play": "Started the trailer",
+            "progress_25": "Watched a quarter of the trailer",
+            "progress_50": "Watched half the trailer",
+            "progress_75": "Watched three quarters of the trailer",
+            "finished": "Finished the trailer",
+        }.get(stage, "Trailer " + stage.replace("_", " "))
+        secs = data.get("seconds")
+        return label, (f"{int(secs)}s in" if isinstance(secs, (int, float)) else None)
+
     if et == "home_scroll":
         depth = str(data.get("depth") or "").replace("pct", "%")
         return "Scrolled the homepage", depth or None
