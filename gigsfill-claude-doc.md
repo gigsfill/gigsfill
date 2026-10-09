@@ -8,6 +8,12 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-09 (Profile alignment settled):** A fully-centred profile was **tried and reverted**. It made things worse in three ways: section headings (`ABOUT`, `WHAT THEY PLAY`, `FIND THEM`) stayed left while their content centred — a new inconsistency *inside* each section; the About fact rows lost their label-left / value-right columns, so the values no longer line up to scan; and the setlist landed at an arbitrary mid-point, neither centred nor aligned. Don't re-try it.
+
+  Measuring both pages showed they were already ~90% consistent: every content section left, and the centred things were **small widgets where centring is correct** — calendar buttons, date chips, star ratings, tip QR cards, social pills. Those are objects, not prose, and they stay centred.
+
+  The single genuine offender was `.v2-contact` (`text-align: center` plus `justify-content: center`), identical on both pages — left-aligned content sitting in a centred box, which is what made the page read as mixed. Now left, so `sec-contact` measures `left` on both. **Rule of thumb for this codebase: content sections align left; a widget may centre within itself.**
+
 - **2026-10-08b (Affiliate copy says who can refer):** The program is **single-tier by design** — `accrue_affiliate_earning` resolves the payee with one flat `SELECT * FROM affiliate_referrals WHERE venue_id = :vid`, and the table has no parent column, so there is no chain and no second tier. Credit goes to whoever's code the venue actually used.
 
   The copy didn't make that clear enough. The venue modal said "Recommend GigsFill to **other** venues", which read as though only venue users could earn; the recommend dialog never said an artist could refer a venue at all. Both now lead with **"Anyone can refer a venue"** and add that the venue has to **start booking** before commission accrues. The artist modal keeps the "referring other artists doesn't earn" note, since that is the mistake people actually make.

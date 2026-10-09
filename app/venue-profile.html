@@ -448,12 +448,18 @@ try {
   }
   .v2-social a:hover { border-color: var(--cyan); color: var(--cyan); }
 
+  /* 2026-10-09: left-aligned, like every other content section. This was
+     the one block on the page whose text was centred, which is what made
+     the profile read as inconsistently aligned. Widget-level centring —
+     date chips, star ratings, QR cards — is deliberate and stays: those
+     are objects, not prose. Centring the content sections was tried and
+     was plainly worse. */
   .v2-contact {
     background: var(--v2-raise-2); border: 1px solid var(--v2-line);
-    border-radius: 14px; padding: 26px; text-align: center;
+    border-radius: 14px; padding: 26px;
   }
   .v2-contact-line {
-    display: flex; align-items: baseline; justify-content: center;
+    display: flex; align-items: baseline; justify-content: flex-start;
     gap: 12px; flex-wrap: wrap; margin-bottom: 18px;
   }
   .v2-contact-label {
@@ -909,7 +915,7 @@ try {
      renderVenueReviews; one module serves both profile types. -->
 <script src="/app/static/js/artist-reviews.js?v=2"></script>
 <script src="/app/static/js/public-gigs-list-modal.js?v=12"></script>
-<script src="/app/static/js/venue-profile-v2.js?v=28"></script>
+<script src="/app/static/js/venue-profile-v2.js?v=29"></script>
 <script src="/app/static/js/gf-analytics.js?v=1"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/gf-logo-link.js?v=1"></script>
