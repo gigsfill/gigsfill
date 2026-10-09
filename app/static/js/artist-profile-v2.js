@@ -420,13 +420,23 @@
 
   function renderDates(gigs) {
     var today = new Date(); today.setHours(0, 0, 0, 0);
-    var upcoming = (gigs || []).filter(function (g) {
+    // 2026-10-09: self-reported dates belong here too. The calendar grid,
+    // the day view, the all-dates list and both feeds already carry them;
+    // this list was the one place still showing GigsFill bookings only, so
+    // it disagreed with the calendar sitting right above it. Same normaliser
+    // the rest of the page uses, so the two cannot drift.
+    var all = (gigs || []).concat((calExternal || []).map(extAsGig));
+    var upcoming = all.filter(function (g) {
       if (!g.date) return false;
       var d = new Date(String(g.date) + "T00:00:00");
       return d >= today;
-    }).sort(function (x, y) { return String(x.date).localeCompare(String(y.date)); });
+    }).sort(function (x, y) {
+      var c = String(x.date).localeCompare(String(y.date));
+      return c !== 0 ? c : String(x.start_time || "").localeCompare(String(y.start_time || ""));
+    });
 
-    $("v2DateCount").textContent = upcoming.length ? upcoming.length + " booked" : "";
+    // "dates", not "booked" — some of these the artist entered themselves.
+    $("v2DateCount").textContent = upcoming.length ? upcoming.length + " dates" : "";
     if (!upcoming.length) { show("v2DatesEmpty", true); return; }
     present["sec-dates"] = true;
 

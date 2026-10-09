@@ -8,6 +8,12 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-09b (Self-reported dates in Upcoming Dates):** The last place still showing GigsFill bookings only. The calendar grid, the day view, the all-dates modal and both iCal feeds already carried self-reported dates, so this list disagreed with the calendar sitting directly above it on the same page — Fridays Past's Nov 7 at The Deck was on the grid but missing from the list.
+
+  `renderDates()` now merges `calExternal` through the same `extAsGig()` normaliser the rest of the page uses, so the two cannot drift again. Sorted by date then start time, so a day holding both kinds reads in clock order. The count label changed from "N booked" to "**N dates**" — some of these the artist entered themselves, and calling them booked would be wrong.
+
+  **Worth noting for any future surface that lists an artist's dates:** there are now five places that must include self-reported dates (grid, day view, all-dates modal, Upcoming Dates, and both feeds). They all go through `extAsGig`; anything new should too.
+
 - **2026-10-09 (Profile alignment settled):** A fully-centred profile was **tried and reverted**. It made things worse in three ways: section headings (`ABOUT`, `WHAT THEY PLAY`, `FIND THEM`) stayed left while their content centred — a new inconsistency *inside* each section; the About fact rows lost their label-left / value-right columns, so the values no longer line up to scan; and the setlist landed at an arbitrary mid-point, neither centred nor aligned. Don't re-try it.
 
   Measuring both pages showed they were already ~90% consistent: every content section left, and the centred things were **small widgets where centring is correct** — calendar buttons, date chips, star ratings, tip QR cards, social pills. Those are objects, not prose, and they stay centred.
