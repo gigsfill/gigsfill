@@ -925,16 +925,15 @@ document.addEventListener("DOMContentLoaded", async () => {
     // "thousand oaks" is a normal thing to arrive with.
     const pretty = city.replace(/\b\w/g, c => c.toUpperCase());
 
+    // One line. This badge sits between the filters and the calendar, so
+    // every extra word pushes the calendar further below the fold — the
+    // radius and the "be the first" pitch were cut for exactly that reason.
     if (pretty) {
-      title.textContent = `No gigs in ${pretty} yet`;
-      body.textContent =
-        `We're just getting started here — nothing posted within ${mileRadius} miles ` +
-        `of ${pretty} right now. If you run a venue nearby, you can be the first: ` +
-        `post an open slot and local artists will see it the same day.`;
+      title.textContent = `No gigs in ${pretty} yet.`;
+      body.textContent = ' Run a venue nearby?';
     } else {
-      title.textContent = 'Nothing matches those filters';
-      body.textContent =
-        'Try a wider radius, or clear the filters to see everything that\'s posted.';
+      title.textContent = 'Nothing matches those filters.';
+      body.textContent = ' Try a wider radius.';
     }
 
     panel.style.display = '';

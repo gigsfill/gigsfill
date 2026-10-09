@@ -790,20 +790,31 @@
      reads as a fact about one town rather than about GigsFill. Inline rather
      than a modal on purpose: a dialog interrupting every empty search would
      be punishing, and this sits exactly where the results should have been. -->
-<section class="panel" id="emptyCityPanel" style="display:none;">
-  <div style="text-align:center;padding:26px 20px;">
-    <div style="font-size:1.15rem;font-weight:700;color:var(--text-white);margin-bottom:8px;"
-         id="emptyCityTitle">No gigs here yet</div>
-    <p style="color:var(--text-gray);font-size:0.9rem;line-height:1.6;max-width:30rem;margin:0 auto 18px;"
-       id="emptyCityBody">GigsFill is just getting started in this area.</p>
-    <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+<!-- One bright line, not a panel. It sits between the filters and the
+     calendar, so every pixel it takes is a pixel of calendar pushed below
+     the fold — it has to earn its height. Cyan on a tinted ground reads as
+     information rather than an error, which is the point: there being no
+     gigs here yet is a fact about the town, not a failure. -->
+<div id="emptyCityPanel" style="display:none;margin:0 0 12px;">
+  <div style="text-align:center;padding:12px 16px;border-radius:10px;
+              background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.55);">
+    <!-- Amber, not cyan: the page is cyan everywhere, so a cyan notice
+         blends into the furniture. Amber is the one hue on this site that
+         means "look here" without meaning "something broke" — there being
+         no gigs yet is a fact about the town, not an error. -->
+    <div style="font-size:0.92rem;line-height:1.5;color:#fbbf24;font-weight:600;margin-bottom:10px;">
+      <span id="emptyCityTitle">No gigs here yet.</span><span id="emptyCityBody"></span>
+    </div>
+    <div style="display:flex;gap:12px;justify-content:center;align-items:center;flex-wrap:wrap;">
       <!-- ?role= is what signup-new.html reads to skip the Step-1 role
            picker; ?type= would be silently ignored. -->
-      <a class="btn primary" id="emptyCityVenueCta" href="/app/signup-new.html?role=venue">List your venue</a>
-      <a class="btn ghost" id="emptyCityArtistCta" href="/app/signup-new.html?role=artist">I'm an artist</a>
+      <a class="btn primary" id="emptyCityVenueCta" href="/app/signup-new.html?role=venue"
+         style="padding:6px 16px;font-size:0.8rem;">List your venue</a>
+      <a id="emptyCityArtistCta" href="/app/signup-new.html?role=artist"
+         style="font-size:0.78rem;color:var(--text-gray);text-decoration:underline;">I'm an artist</a>
     </div>
   </div>
-</section>
+</div>
 
 <!-- CALENDAR - SEPARATE SECTION -->
 <section class="panel calendar-wrapper">
@@ -849,7 +860,7 @@
 
 <script src="/app/static/js/city-autocomplete.js?v=3"></script>
 <script src="/app/static/js/gf-analytics.js?v=1"></script>
-<script src="/app/static/js/public-gigs.js?v=20"></script>
+<script src="/app/static/js/public-gigs.js?v=22"></script>
 
 <script src="/app/static/js/gf-modals.js?v=10"></script>
 <script src="/app/static/js/venue-gig-details-modal.js?v=4"></script>

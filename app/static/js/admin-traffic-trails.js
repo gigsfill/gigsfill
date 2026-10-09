@@ -15,6 +15,15 @@
   "use strict";
 
   var PANEL_ID = "an-trails-panel";
+  // How many event rows a trail shows before it scrolls inside itself. A
+  // visitor row merges every session from that browser, so one row can hold
+  // weeks of history and would otherwise push every other visitor off the
+  // page.
+  var EVENTS_BEFORE_SCROLL = 10;
+  // Measured, not derived: a rendered row is ~30.5px once the chip's border
+  // and line-height are counted. The arithmetic guess of 23 capped the list
+  // at seven and a half rows.
+  var EVENT_ROW_PX = 31;
   var EVENT_COLORS = {
     page_view:    "#60a5fa",
     city_search:  "#06b6d4",
@@ -69,11 +78,31 @@
       'white-space:nowrap;">' + esc(text) + "</span>";
   }
 
-  function renderEvent(ev) {
+  function dayOf(ts) {
+    var d = new Date(String(ts || "").replace(" ", "T") + "Z");
+    return isNaN(d.getTime()) ? "" : d.toDateString();
+  }
+
+  function dateAndTime(ts) {
+    if (!ts) return "";
+    var d = new Date(String(ts).replace(" ", "T") + "Z");
+    if (isNaN(d.getTime())) return String(ts);
+    return d.toLocaleString([], {
+      month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+    });
+  }
+
+  // Visits merged by visitor can span weeks, and a bare "4:17 PM" on every
+  // row is then meaningless — so a trail covering more than one day stamps
+  // each row with its date. Within a single day the date would be noise, so
+  // the time alone is kept.
+  function renderEvent(ev, withDate) {
     var color = EVENT_COLORS[ev.event_type] || "#9ca3af";
+    var stamp = withDate ? dateAndTime(ev.at) : timeOnly(ev.at);
     return '<div style="display:flex;gap:8px;align-items:baseline;padding:3px 0;">' +
-      '<span style="color:var(--text-gray);font-size:0.65rem;min-width:54px;' +
-      'font-variant-numeric:tabular-nums;">' + esc(timeOnly(ev.at)) + "</span>" +
+      '<span style="color:var(--text-gray);font-size:0.65rem;min-width:' +
+      (withDate ? "104" : "54") + "px;" +
+      'font-variant-numeric:tabular-nums;white-space:nowrap;">' + esc(stamp) + "</span>" +
       '<span style="min-width:92px;">' + chip(String(ev.event_type || "").replace(/_/g, " "), color) + "</span>" +
       '<span style="color:var(--text-white);font-size:0.72rem;">' + esc(ev.headline) +
       (ev.detail ? '<span style="color:var(--text-gray);"> — ' + esc(ev.detail) + "</span>" : "") +
@@ -100,18 +129,41 @@
     if (dur) meta.push(dur);
     if (t.session_count > 1) meta.push("returned — " + t.session_count + " visits");
 
+    // Trails are sorted by most recent activity, so that is the date the
+    // header leads with. A trail that also started on an earlier day says
+    // when — "returned — 4 visits" is only useful next to how long they've
+    // been coming back.
+    var multiDay = dayOf(t.started_at) !== dayOf(t.last_at);
+    var heading = esc(when(t.last_at)) +
+      (multiDay ? '<span style="color:var(--text-gray);font-weight:400;"> · since ' +
+                  esc(when(t.started_at)) + "</span>" : "");
+
+    // Newest first inside the trail too. A single visitor's row can hold
+    // weeks of their own history, and the ten rows that fit before the
+    // scroll must be the ten that just happened — oldest-first would show
+    // their first ever page view and hide everything since.
+    var events = t.events.slice().reverse();
+    var scrolls = events.length > EVENTS_BEFORE_SCROLL;
+
     return '<div style="border:1px solid rgba(6,182,212,0.18);background:rgba(6,182,212,0.04);' +
       'border-radius:8px;padding:10px 12px;margin-bottom:8px;">' +
       '<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;' +
       'align-items:baseline;margin-bottom:6px;">' +
         '<span style="color:var(--cyan);font-weight:700;font-size:0.74rem;">' +
-          esc(when(t.started_at)) + "</span>" +
+          heading + "</span>" +
         '<span style="color:var(--text-gray);font-size:0.66rem;">' +
           meta.join(" · ") + " · " + t.event_count +
-          " event" + (t.event_count === 1 ? "" : "s") + "</span>" +
+          " event" + (t.event_count === 1 ? "" : "s") +
+          (scrolls ? " (newest " + EVENTS_BEFORE_SCROLL + " shown — scroll for more)" : "") +
+          "</span>" +
       "</div>" +
-      t.events.map(renderEvent).join("") +
-      "</div>";
+      '<div style="' + (scrolls
+        ? "max-height:" + (EVENTS_BEFORE_SCROLL * EVENT_ROW_PX) + "px;overflow-y:auto;" +
+          "padding-right:4px;border-top:1px solid rgba(255,255,255,0.05);" +
+          "border-bottom:1px solid rgba(255,255,255,0.05);"
+        : "") + '">' +
+      events.map(function (ev) { return renderEvent(ev, multiDay); }).join("") +
+      "</div></div>";
   }
 
   function renderPanel(data, title) {

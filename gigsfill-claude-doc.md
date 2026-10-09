@@ -8,6 +8,17 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-09i (The drill-in stopped dumping one visitor's whole history; empty-search badge made small and amber):** Two follow-ups from looking at the live panel.
+
+  **The visitor view was unusable.** `group_by=visitor` merges every session from one browser, so the admin's own row held **315 events going back to July** and pushed every real visitor off the page. Three changes in `admin-traffic-trails.js`:
+  - Each trail now scrolls inside itself past `EVENTS_BEFORE_SCROLL` (10). `EVENT_ROW_PX` is **31, measured in the browser, not derived** — the arithmetic guess of 23 capped the list at seven and a half rows.
+  - **Events inside a trail are newest-first**, matching the trail ordering. This is required by the cap, not a preference: oldest-first would have shown someone's first ever page view and hidden everything since.
+  - A trail spanning more than one day **stamps every row with its date** (time alone is meaningless across weeks), and the header reads `Oct 9, 11:36 PM · since Jul 20, 2:35 AM`. Single-day trails keep time-only, since the date would be noise.
+
+  Ordering stays chronological in `build_trails` — the reversal is at render, so the service contract and its tests are unchanged.
+
+  **The empty-search badge shrank and changed colour.** The first version was a full `.panel` at ~270 px, which pushed the calendar below the fold on the page whose entire job is showing a calendar. It is now a centred **amber** strip (~83 px desktop / ~113 px phone): one line of text, buttons on a second line. Amber because the page is cyan throughout and a cyan notice reads as furniture — amber is the one hue here that says "look" without saying "error", which matters when the message is a fact about a town rather than a failure. Copy cut to **"No gigs in Thousand Oaks yet. Run a venue nearby?"**; the radius and the "be the first" pitch were dropped because every word costs calendar.
+
 - **2026-10-09h (An empty search now asks for a venue):** The first real Facebook traffic showed the funnel ending in silence: visitors landed on the homepage, searched their own city and got **0 results** — correctly, because the entire upcoming catalogue is 26 gigs at one venue (`Venue Demo`, Los Angeles). An empty calendar reads as *"this site is dead"*, which is a conclusion about GigsFill rather than about their town.
 
   `renderEmptyState()` in `public-gigs.js` now shows `#emptyCityPanel` whenever the filtered result count is zero, where the results should have been. It **names the city** — "No gigs in Thousand Oaks yet … nothing posted within 20 miles" — so it reads as a fact about one place, and offers the only next step that matters: **List your venue** (primary) / I'm an artist. Links carry `?role=venue|artist`, which is what `signup-new.html` reads to skip its Step-1 role picker (`?type=` would be silently ignored).
