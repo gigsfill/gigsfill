@@ -289,7 +289,9 @@ def test_no_raw_ip_or_identity_is_returned(activity):
     blob = json.dumps(out)
     assert "ip_address" not in blob and "email" not in blob
     allowed = {"key", "session_id", "ip_hash", "started_at", "last_at", "device",
-               "is_bot", "location", "came_from", "landed_on", "events", "event_count"}
+               "is_bot", "location", "came_from", "landed_on", "campaign",
+               "device_class", "timezone", "locale_country", "session_count",
+               "events", "event_count"}
     assert set(out["trails"][0]) == allowed
 
 
@@ -318,3 +320,94 @@ def test_gig_dates_are_humanised():
     _, detail = tt.describe(_row("gig_click", {"venue_name": "The Deck",
                                                "gig_date": "2026-10-31"}))
     assert "Oct 31, 2026" in detail
+
+
+# ── a visitor is not an IP address ──────────────────────────────────────
+
+def test_one_session_across_two_addresses_is_one_visitor():
+    """A forward proxy can answer two requests from one browsing session on
+    two different addresses, and IPv6 privacy addresses rotate the same way.
+    Keying on the address alone reported that single visit as two."""
+    rows = [_ev("s1", "2026-10-09 22:26:38", ip="addr-one"),
+            _ev("s1", "2026-10-09 22:27:12", "home_scroll", ip="addr-two")]
+    trails = tt.build_trails(rows, group_key="ip_hash")
+    assert len(trails) == 1
+    assert trails[0]["event_count"] == 2
+
+
+def test_unrelated_addresses_are_not_merged():
+    """The stitch must only follow a shared session — otherwise two people
+    on one office network collapse into a single visitor."""
+    rows = [_ev("s1", "2026-10-09 10:00:00", ip="addr-one"),
+            _ev("s2", "2026-10-09 10:05:00", ip="addr-two")]
+    assert len(tt.build_trails(rows, group_key="ip_hash")) == 2
+
+
+def test_repeat_visits_are_counted():
+    rows = [_ev("s1", "2026-10-01 10:00:00", ip="same"),
+            _ev("s2", "2026-10-05 10:00:00", ip="same")]
+    assert tt.build_trails(rows, group_key="ip_hash")[0]["session_count"] == 2
+
+
+# ── click ids and device size ───────────────────────────────────────────
+
+def test_click_tracking_params_are_stripped_from_the_landing_url():
+    """A click id is ~90 characters of noise that pushed the readable part
+    of the URL off the end of the line."""
+    url = "https://gigsfill.com/?fbclid=" + ("x" * 90)
+    assert tt.short_url(url) == "gigsfill.com"
+    assert tt.campaign_label(url) == "Facebook link"
+
+
+def test_real_query_params_survive_stripping():
+    kept = tt.short_url("https://gigsfill.com/app/public-gigs.html?city=Ojai&gclid=zz")
+    assert "city=Ojai" in kept and "gclid" not in kept
+
+
+def test_utm_campaign_is_named():
+    assert tt.campaign_label("https://gigsfill.com/?utm_campaign=spring") == "utm: spring"
+    assert tt.campaign_label("https://gigsfill.com/") is None
+
+
+def test_device_class_from_viewport_width():
+    assert tt.device_class(411) == "phone"
+    assert tt.device_class(820) == "tablet"
+    assert tt.device_class(1050) == "desktop"
+    assert tt.device_class(None) is None
+    assert tt.device_class("wide") is None
+
+
+def test_campaign_and_device_reach_the_trail_header():
+    rows = [_ev("s1", "2026-10-09 22:26:38",
+                referrer="https://gigsfill.com/?fbclid=zzz",
+                event_data=json.dumps({"page": "home", "screen_w": 411}))]
+    t = tt.build_trails(rows)[0]
+    assert t["campaign"] == "Facebook link"
+    assert t["device_class"] == "phone"
+    assert t["landed_on"] == "gigsfill.com"
+
+
+def test_timezone_is_labelled_as_a_region_not_a_city():
+    """A visitor in Bakersfield and one in Seattle both report Los Angeles.
+    Calling that a location would be wrong, so the wording says timezone."""
+    assert tt.timezone_label("America/Los_Angeles") == "Los Angeles timezone"
+    assert tt.timezone_label("Europe/London") == "London timezone"
+    assert tt.timezone_label("UTC") is None
+    assert tt.timezone_label(None) is None
+
+
+def test_country_read_from_the_browser_locale():
+    assert tt.country_from_locale("en-GB") == "GB"
+    assert tt.country_from_locale("es-419") is None
+    assert tt.country_from_locale("en") is None
+    assert tt.country_from_locale(None) is None
+
+
+def test_a_searched_city_outranks_the_timezone():
+    """Both can be present; the city is the better answer and wins."""
+    rows = [_ev("s1", "2026-10-09 10:00:00",
+                event_data=json.dumps({"page": "home", "tz": "America/Los_Angeles"})),
+            _ev("s1", "2026-10-09 10:00:05", "city_search", city="Ojai", state="CA")]
+    t = tt.build_trails(rows)[0]
+    assert t["location"] == "Ojai, CA"
+    assert t["timezone"] == "Los Angeles timezone"

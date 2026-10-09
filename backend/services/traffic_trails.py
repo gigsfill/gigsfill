@@ -97,10 +97,10 @@ def is_bot(user_agent):
 
 def short_url(url, max_len=60):
     """A URL trimmed to something that fits on one line of a trail."""
-    u = (url or "").strip()
+    u = strip_tracking((url or "").strip())
     if not u:
         return None
-    u = re.sub(r"^https?://", "", u).rstrip("/")
+    u = re.sub(r"^https?://", "", u).rstrip("/").rstrip("?")
     u = re.sub(r"^www\.", "", u)
     try:
         from urllib.parse import unquote
@@ -138,6 +138,104 @@ def pretty_date(value):
     except ValueError:
         return v
     return f"{d.strftime('%b')} {d.day}, {d.year}"
+
+
+# Params that identify a click, not a page. They make a landing URL
+# unreadable (Facebook's fbclid alone is ~90 characters) and say nothing a
+# trail needs, so they are stripped for display and reported as a campaign.
+_TRACKING_PARAMS = ("fbclid", "gclid", "msclkid", "ttclid", "igshid", "mc_eid",
+                    "utm_source", "utm_medium", "utm_campaign", "utm_term",
+                    "utm_content", "_ga", "ref_src", "ref_url")
+
+_CLICK_ID_SOURCES = {
+    "fbclid": "Facebook link",
+    "igshid": "Instagram link",
+    "gclid": "Google Ads link",
+    "msclkid": "Bing Ads link",
+    "ttclid": "TikTok link",
+}
+
+
+def _params(url):
+    try:
+        from urllib.parse import urlsplit, parse_qs
+        return parse_qs(urlsplit(url or "").query)
+    except Exception:
+        return {}
+
+
+def strip_tracking(url):
+    """A URL with click-tracking params removed, for display."""
+    u = (url or "").strip()
+    if not u or "?" not in u:
+        return u
+    try:
+        from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+        parts = urlsplit(u)
+        kept = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
+                if k.lower() not in _TRACKING_PARAMS]
+        return urlunsplit((parts.scheme, parts.netloc, parts.path,
+                           urlencode(kept), ""))
+    except Exception:
+        return u
+
+
+def campaign_label(url):
+    """'Facebook link', or 'utm: spring-launch' — how this URL was shared.
+
+    A click id is proof the visitor arrived through that platform's link
+    wrapper, which the referrer alone doesn't always survive to tell you.
+    """
+    params = _params(url)
+    for key, label in _CLICK_ID_SOURCES.items():
+        if key in params:
+            return label
+    campaign = params.get("utm_campaign") or params.get("utm_source")
+    if campaign and campaign[0]:
+        return "utm: " + str(campaign[0])[:40]
+    return None
+
+
+def timezone_label(tz):
+    """'America/Los_Angeles' → 'Los Angeles timezone'.
+
+    The browser reports its own timezone, which costs nothing, needs no IP
+    lookup and is never wrong about itself. It is a *region*, not a city —
+    a visitor in Bakersfield and one in Seattle both report Los Angeles —
+    so it is labelled as a timezone rather than dressed up as a location.
+    """
+    t = (tz or "").strip()
+    if not t or "/" not in t:
+        return None
+    place = t.split("/")[-1].replace("_", " ")
+    return f"{place} timezone"
+
+
+def country_from_locale(lang):
+    """'en-GB' → 'GB'. The browser's language tag often carries a region."""
+    l = (lang or "").strip()
+    m = re.search(r"^[A-Za-z]{2,3}[-_]([A-Za-z]{2})\b", l)
+    return m.group(1).upper() if m else None
+
+
+def device_class(screen_w):
+    """Phone / tablet / desktop from the reported viewport width.
+
+    The user-agent says which browser; it does not reliably say how big the
+    screen is, and "did they read this on a phone?" changes what the
+    homepage needs to do.
+    """
+    try:
+        w = int(screen_w)
+    except (TypeError, ValueError):
+        return None
+    if w <= 0:
+        return None
+    if w < 768:
+        return "phone"
+    if w < 1024:
+        return "tablet"
+    return "desktop"
 
 
 def _city(row, data):
@@ -232,6 +330,41 @@ def describe(row):
     return pretty, extra
 
 
+def _visitor_resolver(rows):
+    """Stitch together IP hashes that a single session moved between.
+
+    An IP hash is not a visitor. A forward proxy can answer two requests
+    from one browsing session on two different addresses, and IPv6 privacy
+    addresses rotate the same way. A session id appearing on two hashes
+    proves they are one visitor, so the hashes are merged. Without this,
+    one visit is reported as two — which is exactly how it looked in the
+    Unique Visitors panel.
+    """
+    parent = {}
+
+    def find(x):
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    seen = {}
+    for row in rows:
+        sess = (row.get("session_id") or "").strip()
+        ip = (row.get("ip_hash") or "").strip()
+        if not sess or not ip:
+            continue
+        if sess in seen:
+            a, b = find(seen[sess]), find(ip)
+            if a != b:
+                parent[a] = b
+        else:
+            seen[sess] = ip
+            find(ip)
+    return find
+
+
 def build_trails(rows, group_key="session_id"):
     """Group event rows into visits, newest visit first.
 
@@ -240,10 +373,14 @@ def build_trails(rows, group_key="session_id"):
     their IP hash instead of being dropped — a visit from a browser with
     storage blocked still happened.
     """
+    resolve = _visitor_resolver(rows) if group_key == "ip_hash" else None
+
     groups = {}
     order = []
     for row in rows:
         key = (row.get(group_key) or "").strip() or f"ip:{row.get('ip_hash') or 'unknown'}"
+        if resolve is not None and (row.get("ip_hash") or "").strip():
+            key = resolve((row.get("ip_hash") or "").strip())
         g = groups.get(key)
         if g is None:
             g = groups[key] = {
@@ -257,6 +394,11 @@ def build_trails(rows, group_key="session_id"):
                 "location": None,
                 "came_from": None,
                 "landed_on": None,
+                "campaign": None,
+                "device_class": None,
+                "timezone": None,
+                "locale_country": None,
+                "sessions": set(),
                 "events": [],
             }
             order.append(key)
@@ -280,9 +422,22 @@ def build_trails(rows, group_key="session_id"):
             g["came_from"] = traffic_source(data.get("referrer"))
         if not g["landed_on"]:
             g["landed_on"] = short_url(row.get("referrer"))
+        if not g["campaign"]:
+            g["campaign"] = campaign_label(row.get("referrer"))
+        if not g["device_class"]:
+            g["device_class"] = device_class(data.get("screen_w"))
+        if not g["timezone"]:
+            g["timezone"] = timezone_label(data.get("tz"))
+        if not g["locale_country"]:
+            g["locale_country"] = country_from_locale(data.get("lang"))
+        if row.get("session_id"):
+            g["sessions"].add(row["session_id"])
 
     out = [groups[k] for k in order]
     for g in out:
         g["event_count"] = len(g["events"])
+        # A visitor who came back is a different signal from one who didn't.
+        g["session_count"] = len(g["sessions"])
+        del g["sessions"]
     out.sort(key=lambda g: g["last_at"] or "", reverse=True)
     return out

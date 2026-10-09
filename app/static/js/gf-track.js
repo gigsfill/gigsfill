@@ -46,6 +46,20 @@
       if (eventType === "page_view" && d.referrer === undefined) {
         try { if (document.referrer) d.referrer = document.referrer; } catch (_) {}
       }
+
+      // The browser's own timezone and language. Coarse, free, needs no IP
+      // lookup, and is never wrong about itself — for a homepage visitor
+      // with no city search to go on, this is the only region signal there
+      // is. A timezone is a region, not a city; the admin panel labels it
+      // that way rather than passing it off as a location.
+      if (eventType === "page_view") {
+        try {
+          if (d.tz === undefined) {
+            d.tz = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+          }
+          if (d.lang === undefined) d.lang = navigator.language || undefined;
+        } catch (_) {}
+      }
       // The endpoint takes city/state/venue_id/artist_id/gig_id as columns
       // and everything else as free-form event_data.
       ["city", "state", "venue_id", "artist_id", "gig_id"].forEach(function (k) {

@@ -82,12 +82,23 @@
 
   function renderTrail(t) {
     var meta = [];
+    // A searched city is a real location; a timezone is only a region, so
+    // it is shown with its own wording and never as a pin.
     if (t.location) meta.push("📍 " + esc(t.location));
-    if (t.device) meta.push(esc(t.device));
+    else if (t.timezone) meta.push("🕐 " + esc(t.timezone) +
+      (t.locale_country ? " · " + esc(t.locale_country) : ""));
+    else if (t.locale_country) meta.push(esc(t.locale_country));
+    var dev = t.device ? esc(t.device) : "";
+    if (t.device_class) dev += (dev ? " · " : "") + esc(t.device_class);
+    if (dev) meta.push(dev);
+    // A campaign beats a bare referrer: the click id proves which platform's
+    // link they followed even when the referrer is generic.
+    if (t.campaign) meta.push(esc(t.campaign));
     if (t.came_from) meta.push("came from " + esc(t.came_from));
     else if (t.landed_on) meta.push("on " + esc(t.landed_on));
     var dur = spanMinutes(t.started_at, t.last_at);
     if (dur) meta.push(dur);
+    if (t.session_count > 1) meta.push("returned — " + t.session_count + " visits");
 
     return '<div style="border:1px solid rgba(6,182,212,0.18);background:rgba(6,182,212,0.04);' +
       'border-radius:8px;padding:10px 12px;margin-bottom:8px;">' +

@@ -1198,7 +1198,12 @@ document.addEventListener("DOMContentLoaded", async () => {
     event_data: {
       page: 'public_gigs',
       has_city_param: !!cityParam,
-      referrer: (typeof document !== 'undefined' && document.referrer) || null
+      referrer: (typeof document !== 'undefined' && document.referrer) || null,
+      tz: (function () {
+        try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; }
+        catch (e) { return null; }
+      })(),
+      lang: (typeof navigator !== 'undefined' && navigator.language) || null
     }
   });
 

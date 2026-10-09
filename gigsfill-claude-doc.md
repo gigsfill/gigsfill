@@ -8,6 +8,17 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-09f (Visitor detail: a visitor is not an IP address):** Four things the drill-in was getting wrong or leaving on the table, found by reading the first real homepage traffic.
+
+  1. **One visit reported as two.** A browsing session answered by a **forward proxy** arrived on two different addresses 34 seconds apart, and the Unique Visitors view keyed on the address — so it showed two one-event visitors instead of one. `_visitor_resolver` now unions the hashes that a shared `session_id` proves are one visitor. It follows **only** a shared session: two people behind one office NAT must not collapse together, and a test pins that.
+  2. **Click ids ate the line.** A Facebook `fbclid` is ~90 characters and pushed the readable part of the landing URL off the end. `strip_tracking` removes `fbclid`/`gclid`/`utm_*`/etc. for display, and `campaign_label` reports what they prove — **"Facebook link"** — which survives even when the referrer is generic. Real params (`?city=Ojai`) are kept.
+  3. **No region for homepage visitors.** City/state only ever existed because someone used the gig-search city filter; a homepage visitor had no location at all. `page_view` now also carries `Intl.DateTimeFormat().resolvedOptions().timeZone` and `navigator.language`. **A timezone is a region, not a city** — Bakersfield and Seattle both report `America/Los_Angeles` — so it renders as "🕐 Los Angeles timezone" with a clock, never a pin, and a searched city always outranks it.
+  4. **Repeat visits were invisible.** Trails carry `session_count`; more than one renders as "returned — N visits".
+
+  Also `device_class` from the reported viewport width (phone / tablet / desktop), since a user-agent says which browser but not how big the screen is.
+
+  **Known gap — IP geolocation is NOT implemented.** The one thing that would give a real city for every visitor is an IP → location lookup. `data/geoip/` holds the free DB-IP City + ASN Lite databases (no account needed, local `maxminddb` lookups, ~131 MB, refreshed monthly from `download.db-ip.com/free/`) and `maxminddb` is installed — but **nothing reads them yet**. The design if it is ever switched on: resolve at ingest, store only derived `geo_city`/`geo_region`/`geo_country`/`net_org`, never the raw address, so the current privacy posture holds. It would also label datacenter traffic, which plain user-agent sniffing cannot: the proxy visit in (1) presented a normal Chrome UA and passed the bot filter. **No backfill is possible** — existing rows only ever stored a one-way hash.
+
 - **2026-10-09e (Public Traffic drill-in — the numbers open now):** The six bubbles under **Public Traffic** on the admin Analytics tab (`Stats/DB/Logs` → Analytics) were dead ends: 1,056 recorded events and no way to ask who they were or what they did. Clicking any of them now opens a panel below the row showing the **visits behind that number**, read top-to-bottom in the order things happened:
 
   ```
