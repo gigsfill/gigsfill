@@ -218,13 +218,29 @@ def country_from_locale(lang):
     return m.group(1).upper() if m else None
 
 
-def device_class(screen_w):
-    """Phone / tablet / desktop from the reported viewport width.
+def device_class(screen_w, user_agent=None):
+    """Phone / tablet / desktop — the user-agent first, the width after.
 
-    The user-agent says which browser; it does not reliably say how big the
-    screen is, and "did they read this on a phone?" changes what the
-    homepage needs to do.
+    Width alone was wrong about tablets: iPadOS Safari asks for the desktop
+    site, so a real iPad reported 1024+ and came back labelled "desktop"
+    while the device column beside it said iPad. When the user-agent names
+    the hardware it is believed; width is only the fallback for the devices
+    that don't say.
+
+    An iPad in desktop mode identifies itself as a Macintosh and is
+    genuinely indistinguishable from one here — it falls through to width
+    and reads as a desktop, which is the best this can honestly do.
     """
+    ua = user_agent or ""
+    if re.search(r"iPhone|iPod", ua):
+        return "phone"
+    if "iPad" in ua:
+        return "tablet"
+    if "Android" in ua:
+        # Android puts "Mobile" in the token only on phones; its absence is
+        # the documented way to tell an Android tablet from a phone.
+        return "phone" if "Mobile" in ua else "tablet"
+
     try:
         w = int(screen_w)
     except (TypeError, ValueError):
@@ -439,7 +455,7 @@ def build_trails(rows, group_key="session_id"):
         if not g["campaign"]:
             g["campaign"] = campaign_label(row.get("referrer"))
         if not g["device_class"]:
-            g["device_class"] = device_class(data.get("screen_w"))
+            g["device_class"] = device_class(data.get("screen_w"), row.get("user_agent"))
         if not g["timezone"]:
             g["timezone"] = timezone_label(data.get("tz"))
         if not g["locale_country"]:

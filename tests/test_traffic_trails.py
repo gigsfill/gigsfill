@@ -423,3 +423,34 @@ def test_trailer_milestones_read_as_how_far_they_got():
     assert detail == "94s in"
     # An unknown milestone still reads as a trailer event, not a raw slug.
     assert tt.describe(_row("trailer_progress_90"))[0].startswith("Trailer ")
+
+
+def test_an_ipad_is_not_a_desktop():
+    """iPadOS Safari asks for the desktop site, so a real iPad reported
+    1024+ and came back labelled "desktop" with "iPad" in the column next
+    to it. The user-agent knows better than the width."""
+    ipad = ("Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 "
+            "(KHTML, like Gecko) Version/18.0 Safari/604.1")
+    assert tt.device_class(1024, ipad) == "tablet"
+    assert tt.device_class(None, ipad) == "tablet"
+
+
+def test_phones_are_trusted_from_the_user_agent():
+    iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1"
+    android = "Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/141.0 Mobile Safari/537.36"
+    assert tt.device_class(9999, iphone) == "phone"
+    assert tt.device_class(9999, android) == "phone"
+
+
+def test_android_without_mobile_is_a_tablet():
+    """Android omits the Mobile token on tablets — that absence is the
+    documented way to tell the two apart."""
+    tablet = "Mozilla/5.0 (Linux; Android 14; SM-X200) Chrome/141.0 Safari/537.36"
+    assert tt.device_class(800, tablet) == "tablet"
+
+
+def test_width_still_decides_when_the_agent_does_not_say():
+    desktop = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/141.0 Safari/537.36"
+    assert tt.device_class(1440, desktop) == "desktop"
+    assert tt.device_class(400, desktop) == "phone"
+    assert tt.device_class(None, desktop) is None
