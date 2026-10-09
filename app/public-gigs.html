@@ -783,6 +783,28 @@
   </div>
 </section>
 
+<!-- Empty state. A search that finds nothing is the most common thing a
+     first-time visitor sees while the catalogue is still thin, and an empty
+     calendar reads as "this site is dead". This turns that moment into the
+     only ask that matters — a venue in that city — and names the city so it
+     reads as a fact about one town rather than about GigsFill. Inline rather
+     than a modal on purpose: a dialog interrupting every empty search would
+     be punishing, and this sits exactly where the results should have been. -->
+<section class="panel" id="emptyCityPanel" style="display:none;">
+  <div style="text-align:center;padding:26px 20px;">
+    <div style="font-size:1.15rem;font-weight:700;color:var(--text-white);margin-bottom:8px;"
+         id="emptyCityTitle">No gigs here yet</div>
+    <p style="color:var(--text-gray);font-size:0.9rem;line-height:1.6;max-width:30rem;margin:0 auto 18px;"
+       id="emptyCityBody">GigsFill is just getting started in this area.</p>
+    <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+      <!-- ?role= is what signup-new.html reads to skip the Step-1 role
+           picker; ?type= would be silently ignored. -->
+      <a class="btn primary" id="emptyCityVenueCta" href="/app/signup-new.html?role=venue">List your venue</a>
+      <a class="btn ghost" id="emptyCityArtistCta" href="/app/signup-new.html?role=artist">I'm an artist</a>
+    </div>
+  </div>
+</section>
+
 <!-- CALENDAR - SEPARATE SECTION -->
 <section class="panel calendar-wrapper">
 <div class="calendar-toolbar">
@@ -827,7 +849,7 @@
 
 <script src="/app/static/js/city-autocomplete.js?v=3"></script>
 <script src="/app/static/js/gf-analytics.js?v=1"></script>
-<script src="/app/static/js/public-gigs.js?v=19"></script>
+<script src="/app/static/js/public-gigs.js?v=20"></script>
 
 <script src="/app/static/js/gf-modals.js?v=10"></script>
 <script src="/app/static/js/venue-gig-details-modal.js?v=4"></script>

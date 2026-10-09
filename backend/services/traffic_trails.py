@@ -329,6 +329,17 @@ def describe(row):
         target = data.get("target") or ""
         return CLICK_TARGETS.get(target, f"Clicked {target or 'something'}"), None
 
+    if et == "empty_results":
+        where = _city(row, data)
+        radius = data.get("mile_radius")
+        return (f"Found nothing in {where}" if where else "Found nothing matching"), \
+               (f"within {radius} miles" if radius else None)
+
+    if et == "empty_results_click":
+        target = data.get("target")
+        return ("Clicked through from an empty search",
+                {"venue": "to list a venue", "artist": "as an artist"}.get(target))
+
     if et.startswith("trailer_"):
         # Where someone stopped watching is the useful part, so each
         # milestone reads as a point reached rather than a bare event name.

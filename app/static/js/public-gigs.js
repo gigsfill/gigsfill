@@ -881,6 +881,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     document.getElementById('searchResults').textContent = `Found ${gigs.length} gig${gigs.length !== 1 ? 's' : ''} matching your criteria`;
     renderCalendar();
+    renderEmptyState(gigs.length, cityFilter, mileRadius);
     
     // Track filter usage (only if any filter is active)
     if (venueFilter || cityFilter || artistFilter || activeArtistTypes.length > 0) {
@@ -899,6 +900,59 @@ document.addEventListener("DOMContentLoaded", async () => {
       });
     }
   }
+
+  // Turn "0 results" into the one ask that matters.
+  //
+  // While the catalogue is thin, an empty search is the most common thing a
+  // first-time visitor sees, and an empty calendar reads as "this site is
+  // dead" — which is a conclusion about GigsFill, not about their town.
+  // Naming the city makes it a fact about one place, and puts the only
+  // useful next step in front of the one person who can fix it.
+  //
+  // Deliberately NOT a modal: a dialog interrupting every empty search
+  // would be punishing, and the message belongs exactly where the results
+  // should have been.
+  function renderEmptyState(count, cityFilter, mileRadius) {
+    const panel = document.getElementById('emptyCityPanel');
+    if (!panel) return;
+
+    if (count > 0) { panel.style.display = 'none'; return; }
+
+    const title = document.getElementById('emptyCityTitle');
+    const body = document.getElementById('emptyCityBody');
+    const city = (cityFilter || '').trim();
+    // Title-case what they typed: the search is case-insensitive, so
+    // "thousand oaks" is a normal thing to arrive with.
+    const pretty = city.replace(/\b\w/g, c => c.toUpperCase());
+
+    if (pretty) {
+      title.textContent = `No gigs in ${pretty} yet`;
+      body.textContent =
+        `We're just getting started here — nothing posted within ${mileRadius} miles ` +
+        `of ${pretty} right now. If you run a venue nearby, you can be the first: ` +
+        `post an open slot and local artists will see it the same day.`;
+    } else {
+      title.textContent = 'Nothing matches those filters';
+      body.textContent =
+        'Try a wider radius, or clear the filters to see everything that\'s posted.';
+    }
+
+    panel.style.display = '';
+    trackEvent('empty_results', {
+      city: city || null,
+      event_data: { mile_radius: mileRadius, had_city: !!city }
+    });
+  }
+
+  // Which way an empty search sends someone is the whole point of showing
+  // it, so the click is recorded separately from the view.
+  document.addEventListener('click', function (e) {
+    const link = e.target.closest && e.target.closest('#emptyCityVenueCta, #emptyCityArtistCta');
+    if (!link) return;
+    trackEvent('empty_results_click', {
+      event_data: { target: link.id === 'emptyCityVenueCta' ? 'venue' : 'artist' }
+    });
+  });
 
   function clearFilters() {
     document.getElementById('searchVenue').value = '';

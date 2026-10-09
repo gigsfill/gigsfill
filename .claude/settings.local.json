@@ -29,7 +29,10 @@
       "Bash(sudo ls -la /backups)",
       "Bash(sudo find /backups -name \"backend.db.*\")",
       "Bash(sudo find /backups -name \"backend.db.*\" -printf \"%s\\\\n\")",
-      "Bash(awk '{s+=$1} END {printf \"total %.1f MB\\\\n\", s/1024/1024}')"
+      "Bash(awk '{s+=$1} END {printf \"total %.1f MB\\\\n\", s/1024/1024}')",
+      "Bash(/opt/gigsfill/venv/bin/python:*)",
+      "Edit(backend/services/**)",
+      "Edit(backend/routes/**)"
     ]
   }
 }

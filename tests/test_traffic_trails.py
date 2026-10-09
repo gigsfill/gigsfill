@@ -454,3 +454,20 @@ def test_width_still_decides_when_the_agent_does_not_say():
     assert tt.device_class(1440, desktop) == "desktop"
     assert tt.device_class(400, desktop) == "phone"
     assert tt.device_class(None, desktop) is None
+
+
+def test_an_empty_search_reads_as_a_finding_not_an_error():
+    """A search that found no live music in a town is the most actionable
+    row in the whole table — it has to name the town."""
+    head, detail = tt.describe(_row("empty_results", {"mile_radius": 20},
+                                    city="thousand oaks", state="ca"))
+    assert head == "Found nothing in Thousand Oaks, CA"
+    assert detail == "within 20 miles"
+    # No city typed: still reported, just without a place.
+    assert tt.describe(_row("empty_results", {}))[0] == "Found nothing matching"
+
+
+def test_which_way_an_empty_search_sent_someone():
+    assert tt.describe(_row("empty_results_click", {"target": "venue"})) == (
+        "Clicked through from an empty search", "to list a venue")
+    assert tt.describe(_row("empty_results_click", {"target": "artist"}))[1] == "as an artist"

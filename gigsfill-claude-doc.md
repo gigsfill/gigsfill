@@ -8,6 +8,16 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-09h (An empty search now asks for a venue):** The first real Facebook traffic showed the funnel ending in silence: visitors landed on the homepage, searched their own city and got **0 results** — correctly, because the entire upcoming catalogue is 26 gigs at one venue (`Venue Demo`, Los Angeles). An empty calendar reads as *"this site is dead"*, which is a conclusion about GigsFill rather than about their town.
+
+  `renderEmptyState()` in `public-gigs.js` now shows `#emptyCityPanel` whenever the filtered result count is zero, where the results should have been. It **names the city** — "No gigs in Thousand Oaks yet … nothing posted within 20 miles" — so it reads as a fact about one place, and offers the only next step that matters: **List your venue** (primary) / I'm an artist. Links carry `?role=venue|artist`, which is what `signup-new.html` reads to skip its Step-1 role picker (`?type=` would be silently ignored).
+
+  **Inline, not a modal.** A dialog interrupting every empty search would be punishing, and an empty search is the *most common* thing a first-time visitor sees while the catalogue is thin.
+
+  Two new tracked events, so the empty state can be judged rather than assumed: `empty_results` (with city + radius) and `empty_results_click` (venue vs artist). Both render in the admin drill-in — `Found nothing in Thousand Oaks, CA — within 20 miles` is now the most actionable row in the table, since it is someone looking for live music GigsFill could not supply.
+
+  Verified against production at desktop and phone widths: panel appears for Thousand Oaks with no horizontal scroll, the CTA is topmost and lands on `signup-new.html?role=venue`, both events fire, and a Los Angeles search (27 gigs) keeps it hidden.
+
 - **2026-10-09g (Trailer watch-through, not just the click):** The homepage recorded `home_click target=trailer` and then went blind — the YouTube iframe took over and nothing further was known. That answers the wrong question: **"nobody starts it" and "everybody bails at 8 seconds" need completely different fixes, and a click cannot tell them apart.**
 
   `measureTrailer()` in `app/index.html` now attaches the **YouTube IFrame Player API** to the embed and reports `trailer_play`, `trailer_progress_25/50/75` and `trailer_finished`. Milestones are polled on a 2-second timer rather than driven by events, because YouTube fires nothing for "halfway" — and progress is credited **only while the player is actually in PLAYING state**, so seeking forward or pausing on the last frame does not count as having watched. Each milestone fires at most once, and `trailer_finished` cannot double-fire from the 98% poll plus the ENDED event.
