@@ -37,6 +37,15 @@
     try {
       var body = { event_type: eventType, session_id: sessionId() };
       var d = data || {};
+
+      // Where the visitor actually came from. The server also records a
+      // `referrer` column, but that is filled from the Referer header of
+      // this POST — i.e. the page the event fired on, never the traffic
+      // source. Only document.referrer answers "how did they find us", so
+      // page views carry it explicitly.
+      if (eventType === "page_view" && d.referrer === undefined) {
+        try { if (document.referrer) d.referrer = document.referrer; } catch (_) {}
+      }
       // The endpoint takes city/state/venue_id/artist_id/gig_id as columns
       // and everything else as free-form event_data.
       ["city", "state", "venue_id", "artist_id", "gig_id"].forEach(function (k) {

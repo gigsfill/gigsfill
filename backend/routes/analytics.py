@@ -10,6 +10,7 @@ from backend.db import get_db_connection as _analytics_conn, get_db
 from backend.routes.admin import check_admin
 from backend.routes.auth import get_current_user
 from backend.rate_limiter import limiter
+from backend.services import traffic_trails
 from sqlalchemy import text as _sql_text
 import hashlib
 import json
@@ -338,6 +339,109 @@ async def get_visitor_details(admin=Depends(check_admin)):
     conn.close()
     
     return results
+
+@router.get("/stats/trails")
+async def get_traffic_trails(period: Optional[str] = None,
+                             event_type: Optional[str] = None,
+                             group_by: str = "session",
+                             limit: int = 60,
+                             include_bots: bool = False,
+                             admin=Depends(check_admin)):
+    """The click-through behind the Public Traffic numbers (admin-only).
+
+    Each of the stat bubbles on the Analytics tab is a `COUNT(*)`; this is
+    the same population opened up, grouped into visits with every event in
+    the order it happened. `event_type` selects which *visits* qualify (the
+    ones containing at least one such event) but never trims the trail —
+    the interesting part of a gig click is what the visitor did before and
+    after it.
+
+    `group_by='visitor'` keys on the IP hash instead of the session so the
+    Unique Visitors bubble opens to the same number of rows it reports; a
+    visitor with three sessions is one row with all three sessions' events.
+    """
+    key_sql = ("COALESCE(NULLIF(ip_hash, ''), 'sess:' || COALESCE(session_id, 'unknown'))"
+               if group_by == "visitor" else
+               "COALESCE(NULLIF(session_id, ''), 'ip:' || COALESCE(ip_hash, 'unknown'))")
+
+    windows = {"24h": "-1 day", "7d": "-7 days", "30d": "-30 days"}
+    where, params = [], []
+    if period in windows:
+        where.append(f"created_at > datetime('now', '{windows[period]}')")
+    where_sql = ("WHERE " + " AND ".join(where)) if where else ""
+
+    having_sql, having_params = "", []
+    if event_type:
+        having_sql = "HAVING SUM(CASE WHEN event_type = ? THEN 1 ELSE 0 END) > 0"
+        having_params = [event_type]
+
+    try:
+        limit = max(1, min(int(limit), 300))
+    except (TypeError, ValueError):
+        limit = 60
+
+    conn = get_db()
+    cursor = conn.cursor()
+    try:
+        cursor.execute(f"""
+            SELECT {key_sql} AS grp, MAX(created_at) AS last_at
+            FROM public_activity
+            {where_sql}
+            GROUP BY grp
+            {having_sql}
+            ORDER BY last_at DESC
+            LIMIT ?
+        """, params + having_params + [limit])
+        keys = [row["grp"] for row in cursor.fetchall()]
+
+        # Total before the limit, so the panel can say "showing 60 of 212"
+        # rather than implying 60 is all there ever was.
+        cursor.execute(f"""
+            SELECT COUNT(*) AS n FROM (
+                SELECT {key_sql} AS grp
+                FROM public_activity
+                {where_sql}
+                GROUP BY grp
+                {having_sql}
+            )
+        """, params + having_params)
+        total_groups = cursor.fetchone()["n"]
+
+        rows = []
+        if keys:
+            holes = ",".join("?" for _ in keys)
+            cursor.execute(f"""
+                SELECT event_type, event_data, city, state, created_at,
+                       ip_hash, session_id, user_agent, referrer
+                FROM public_activity
+                {("WHERE " + " AND ".join(where + [f"{key_sql} IN ({holes})"]))}
+                ORDER BY created_at ASC
+            """, params + keys)
+            rows = [dict(row) for row in cursor.fetchall()]
+    finally:
+        conn.close()
+
+    trails = traffic_trails.build_trails(
+        rows, group_key="ip_hash" if group_by == "visitor" else "session_id")
+    if not include_bots:
+        # Crawlers inflate every number on the tab and answer none of the
+        # questions behind it, but they are hidden rather than deleted so
+        # the count can still be reconciled against the bubble.
+        hidden = sum(1 for t in trails if t["is_bot"])
+        trails = [t for t in trails if not t["is_bot"]]
+    else:
+        hidden = 0
+
+    return {
+        "group_by": group_by,
+        "period": period or "all",
+        "event_type": event_type,
+        "total_groups": total_groups,
+        "shown": len(trails),
+        "bots_hidden": hidden,
+        "trails": trails,
+    }
+
 
 @router.get("/stats/venue/{venue_id}")
 async def get_venue_stats(venue_id: int, user=Depends(get_current_user)):

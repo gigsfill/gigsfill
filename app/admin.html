@@ -2137,13 +2137,16 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
       <!-- ── Section: Public Traffic ── -->
       <div style="font-size:0.65rem;font-weight:700;color:#06b6d4;text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px;">Public Traffic</div>
       <div class="ps-stats-row" style="margin-bottom:16px;">
-        <div class="ps-stat"><span class="ps-stat-val" id="an-unique-visitors">—</span><span class="ps-stat-lbl">Unique Visitors</span></div>
-        <div class="ps-stat"><span class="ps-stat-val" id="an-activity-24h">—</span><span class="ps-stat-lbl">Events (24h)</span></div>
-        <div class="ps-stat"><span class="ps-stat-val" id="an-activity-7d">—</span><span class="ps-stat-lbl">Events (7d)</span></div>
-        <div class="ps-stat"><span class="ps-stat-val" id="an-activity-30d">—</span><span class="ps-stat-lbl">Events (30d)</span></div>
-        <div class="ps-stat"><span class="ps-stat-val" id="an-gig-clicks">—</span><span class="ps-stat-lbl">Gig Clicks</span></div>
-        <div class="ps-stat"><span class="ps-stat-val" id="an-gig-clicks-7d">—</span><span class="ps-stat-lbl">Clicks (7d)</span></div>
+        <div class="ps-stat" data-trail-group="visitor" data-trail-period="all" data-trail-event="" data-trail-title="Unique visitors" title="Click to see the visits behind this number"><span class="ps-stat-val" id="an-unique-visitors">—</span><span class="ps-stat-lbl">Unique Visitors</span></div>
+        <div class="ps-stat" data-trail-group="session" data-trail-period="24h" data-trail-event="" data-trail-title="Visits in the last 24 hours" title="Click to see the visits behind this number"><span class="ps-stat-val" id="an-activity-24h">—</span><span class="ps-stat-lbl">Events (24h)</span></div>
+        <div class="ps-stat" data-trail-group="session" data-trail-period="7d" data-trail-event="" data-trail-title="Visits in the last 7 days" title="Click to see the visits behind this number"><span class="ps-stat-val" id="an-activity-7d">—</span><span class="ps-stat-lbl">Events (7d)</span></div>
+        <div class="ps-stat" data-trail-group="session" data-trail-period="30d" data-trail-event="" data-trail-title="Visits in the last 30 days" title="Click to see the visits behind this number"><span class="ps-stat-val" id="an-activity-30d">—</span><span class="ps-stat-lbl">Events (30d)</span></div>
+        <div class="ps-stat" data-trail-group="session" data-trail-period="all" data-trail-event="gig_click" data-trail-title="Visits that opened a gig" title="Click to see the visits behind this number"><span class="ps-stat-val" id="an-gig-clicks">—</span><span class="ps-stat-lbl">Gig Clicks</span></div>
+        <div class="ps-stat" data-trail-group="session" data-trail-period="7d" data-trail-event="gig_click" data-trail-title="Visits that opened a gig (7 days)" title="Click to see the visits behind this number"><span class="ps-stat-val" id="an-gig-clicks-7d">—</span><span class="ps-stat-lbl">Clicks (7d)</span></div>
       </div>
+
+      <!-- Click-through: the visits behind the Public Traffic numbers -->
+      <div id="an-trails-panel" style="display:none;margin-bottom:16px;"></div>
 
       <!-- ── Bottom grid: lists ── -->
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-bottom:12px;">
@@ -2538,6 +2541,7 @@ function switchTemplatesSubTab(tab) {
 <script src="/app/static/js/admin-demos.js?v=28"></script>
 <script src="/app/static/js/admin-contact.js?v=11"></script>
 <script src="/app/static/js/admin-init.js?v=7"></script>
+<script src="/app/static/js/admin-traffic-trails.js?v=1"></script>
 <script src="/app/static/js/admin-directory.js?v=6"></script>
 <script src="/app/static/js/sw-register.js"></script>
 

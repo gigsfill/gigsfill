@@ -1191,11 +1191,15 @@ document.addEventListener("DOMContentLoaded", async () => {
   /* ---------------- INIT ---------------- */
 
   // Track page view
-  trackEvent('page_view', { 
-    event_data: { 
+  // document.referrer is the only record of how the visitor got here — the
+  // server's `referrer` column comes from this POST's own Referer header,
+  // which is just this page. See backend/services/traffic_trails.py.
+  trackEvent('page_view', {
+    event_data: {
       page: 'public_gigs',
-      has_city_param: !!cityParam
-    } 
+      has_city_param: !!cityParam,
+      referrer: (typeof document !== 'undefined' && document.referrer) || null
+    }
   });
 
   await loadCities();

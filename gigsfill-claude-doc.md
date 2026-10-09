@@ -2,11 +2,31 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** October 5, 2026.
+**Last updated:** October 9, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-10-09e (Public Traffic drill-in — the numbers open now):** The six bubbles under **Public Traffic** on the admin Analytics tab (`Stats/DB/Logs` → Analytics) were dead ends: 1,056 recorded events and no way to ask who they were or what they did. Clicking any of them now opens a panel below the row showing the **visits behind that number**, read top-to-bottom in the order things happened:
+
+  ```
+  Oct 4, 11:22 PM        Santa Monica, CA · Safari / Mac · 19 min · 7 events
+    11:22 PM  PAGE VIEW     Viewed Gig search
+    11:22 PM  CITY SEARCH   Searched Santa Monica, CA — from a city link
+    11:22 PM  FILTER APPLY  Filtered the search — 20 mi · Live Band, DJ, Comedian +3 · 29 results
+    11:22 PM  GIG CLICK     Opened Venue Demo — Oct 31, 2026 · Live Band · booked
+  ```
+
+  **The one design rule worth remembering:** `event_type` selects which *visits* qualify, **not which events are shown**. Opening "Gig Clicks" shows the whole visit — the search that led to the click is the entire point. A drill-in that showed only the matching rows would answer nothing.
+
+  New pieces: `backend/services/traffic_trails.py` (grouping + the human description of each event — kept out of the route so it is testable without a DB), `GET /api/analytics/stats/trails` (admin-gated, mirroring the Jul 2026 audit), `app/static/js/admin-traffic-trails.js`. The six `.ps-stat` divs in `app/admin.html` now carry `data-trail-*` attributes; the panel is `#an-trails-panel`. 26 tests in `tests/test_traffic_trails.py`; the admin gate was verified by removing it and watching the test fail.
+
+  **Two referrers, do not conflate them.** The `public_activity.referrer` **column** is filled server-side from the `Referer` header of the tracking POST — it is the page the event fired *on*, never where the visitor came from. The real traffic source is `event_data.referrer`, set client-side from `document.referrer`. The panel labels them separately ("on …" vs "came from …"). `gf-track.js` and `public-gigs.js` now both send it on `page_view`, so acquisition data starts accumulating; same-site referrers are dropped, since a click from one GigsFill page to another is navigation, not acquisition.
+
+  **Crawlers are hidden, not deleted** (`include_bots=1` brings them back) and `total_groups` still counts them, so the panel's "showing 14 of 16" reconciles against the bubble. Timestamps are stored UTC (`CURRENT_TIMESTAMP`) and rendered in the admin's local zone, 12-hour.
+
+  **What it cannot show, by design:** no name, no company, no IP address. `public_activity` stores a salted truncated SHA-256 of the address and nothing else identifying, which is what keeps anonymous tracking out of personal-data territory. The panel says so in its footer rather than leaving the reader wondering if it's a bug, and `test_no_raw_ip_or_identity_is_returned` pins the response shape so a future column can't quietly widen it.
 
 - **2026-10-09b (Self-reported dates in Upcoming Dates):** The last place still showing GigsFill bookings only. The calendar grid, the day view, the all-dates modal and both iCal feeds already carried self-reported dates, so this list disagreed with the calendar sitting directly above it on the same page — Fridays Past's Nov 7 at The Deck was on the grid but missing from the list.
 
@@ -3787,11 +3807,12 @@ All admin-only (`check_admin` dep). Covers:
 
 `run_quarterly_affiliate_payouts(db)` is called by the scheduler on Apr 1, Jul 1, Oct 1, Dec 31 — but the **default flow now sends an admin reminder email instead of auto-running**, so the admin reviews the data and clicks "Run Quarterly Payouts Now" in the admin panel. This was a deliberate change to give admin a manual review step before money moves.
 
-### `routes/analytics.py` (9 endpoints)
-- `POST /track` — fire-and-forget analytics event recorder (no auth, used by `public-gigs.js`)
+### `routes/analytics.py` (10 endpoints)
+- `POST /track` — fire-and-forget analytics event recorder (no auth, used by `public-gigs.js` and by `gf-track.js` on the homepage)
 - `GET /stats/cities` — gigs by city heatmap
 - `GET /stats/gigs` — gig totals
 - `GET /stats/summary`, `GET /stats/details`, `GET /stats/visitors` — admin dashboard stats
+- `GET /stats/trails?period=&event_type=&group_by=&limit=&include_bots=` — admin-only; the **Public Traffic drill-in**. Groups `public_activity` into visits with every event described in order. `event_type` picks which *visits* qualify, never which events are shown. `group_by=visitor` keys on `ip_hash` instead of `session_id`. Rendering lives in `backend/services/traffic_trails.py`; the panel is `app/static/js/admin-traffic-trails.js`
 - `GET /stats/venue/{venue_id}`, `GET /stats/artist/{artist_id}` — per-entity analytics
 - `GET /api/analytics/stats/admin-dashboard` — used by `admin-init.js`
 
