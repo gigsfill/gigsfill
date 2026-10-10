@@ -114,7 +114,7 @@
     }).join("");
     var done = (r.status === "signed" || r.status === "no") ? " vp-done" : "";
 
-    return '<div class="vp-row' + done + '" data-id="' + r.id + '" draggable="true">' +
+    return '<div class="vp-row' + done + '" data-id="' + r.id + '">' +
       '<div class="vp-head">' +
         '<span class="vp-grip" title="Drag to reorder" aria-hidden="true">\u2630</span>' +
         '<span class="vp-name">' + esc(r.name) + "</span>" +
@@ -305,57 +305,82 @@
 
   // ── drag to reorder ──────────────────────────────────────────────────
   //
-  // Reordering happens WITHIN a drive-time group. The grouping is the
-  // point of the list — nearest first — so a row dragged into another
-  // group would be claiming a drive time that isn't true.
-  var dragId = null;
+  // Pointer Events, not HTML5 drag-and-drop. `draggable="true"` and the
+  // drag* events never fire on iOS or iPadOS Safari, so the grip was dead
+  // on exactly the device this list gets used on — standing in a car park
+  // between venues. pointerdown/move/up covers mouse, pen and touch in one
+  // path.
+  //
+  // Reordering stays WITHIN a drive-time group. The grouping is the point
+  // of the list — nearest first — so a row dragged into another group
+  // would be claiming a drive time that isn't true.
+  var drag = null;   // {row, group, pointerId, startY, moved}
 
-  listEl.addEventListener("dragstart", function (e) {
-    var row = e.target.closest && e.target.closest(".vp-row");
+  function rowUnder(clientX, clientY) {
+    // The dragged row is translated under the finger and would otherwise
+    // always be the hit, so hide it for the test.
+    var prev = drag.row.style.pointerEvents;
+    drag.row.style.pointerEvents = "none";
+    var el = document.elementFromPoint(clientX, clientY);
+    drag.row.style.pointerEvents = prev;
+    return el && el.closest ? el.closest(".vp-row") : null;
+  }
+
+  function endDrag(commit) {
+    if (!drag) return;
+    var d = drag;
+    drag = null;
+    d.row.classList.remove("vp-dragging");
+    d.row.style.transform = "";
+    try { d.row.releasePointerCapture(d.pointerId); } catch (_) {}
+    document.body.style.userSelect = "";
+    if (commit && d.moved) persistOrder(d.group);
+  }
+
+  listEl.addEventListener("pointerdown", function (e) {
+    var grip = e.target.closest && e.target.closest(".vp-grip");
+    if (!grip) return;
+    var row = grip.closest(".vp-row");
     if (!row) return;
-    dragId = row.getAttribute("data-id");
+    // Stops iOS turning the gesture into a page scroll or a text selection.
+    e.preventDefault();
+    drag = { row: row, group: groupOf(row), pointerId: e.pointerId,
+             startY: e.clientY, moved: false };
     row.classList.add("vp-dragging");
-    try { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", dragId); }
-    catch (_) {}
+    document.body.style.userSelect = "none";
+    try { row.setPointerCapture(e.pointerId); } catch (_) {}
   });
 
-  listEl.addEventListener("dragend", function () {
-    dragId = null;
-    Array.prototype.forEach.call(listEl.querySelectorAll(".vp-row"), function (r) {
-      r.classList.remove("vp-dragging", "vp-drop-above", "vp-drop-below");
-    });
-  });
-
-  listEl.addEventListener("dragover", function (e) {
-    var row = e.target.closest && e.target.closest(".vp-row");
-    if (!row || !dragId || row.getAttribute("data-id") === dragId) return;
-    var dragged = listEl.querySelector('.vp-row[data-id="' + dragId + '"]');
-    // Only within the same group: siblings share a parent here, so a
-    // different previous group heading means a different tier.
-    if (!dragged || groupOf(dragged) !== groupOf(row)) return;
+  listEl.addEventListener("pointermove", function (e) {
+    if (!drag || e.pointerId !== drag.pointerId) return;
     e.preventDefault();
-    var box = row.getBoundingClientRect();
+    // Follow the finger so there is something to aim with.
+    drag.row.style.transform = "translateY(" + (e.clientY - drag.startY) + "px)";
+
+    var over = rowUnder(e.clientX, e.clientY);
+    if (!over || over === drag.row || groupOf(over) !== drag.group) return;
+
+    var box = over.getBoundingClientRect();
     var above = (e.clientY - box.top) < box.height / 2;
-    row.classList.toggle("vp-drop-above", above);
-    row.classList.toggle("vp-drop-below", !above);
+    over.parentNode.insertBefore(drag.row, above ? over : over.nextSibling);
+    // The row just moved in the DOM, so re-anchor or it jumps away from
+    // the finger by exactly the distance it travelled.
+    drag.startY = e.clientY;
+    drag.row.style.transform = "";
+    drag.moved = true;
+
+    // Near the edges, keep the list moving — a 66-row list cannot be
+    // reordered end to end without it.
+    var margin = 70;
+    if (e.clientY < margin) window.scrollBy(0, -14);
+    else if (e.clientY > window.innerHeight - margin) window.scrollBy(0, 14);
   });
 
-  listEl.addEventListener("dragleave", function (e) {
-    var row = e.target.closest && e.target.closest(".vp-row");
-    if (row) row.classList.remove("vp-drop-above", "vp-drop-below");
+  listEl.addEventListener("pointerup", function (e) {
+    if (drag && e.pointerId === drag.pointerId) endDrag(true);
   });
-
-  listEl.addEventListener("drop", function (e) {
-    var row = e.target.closest && e.target.closest(".vp-row");
-    if (!row || !dragId) return;
-    e.preventDefault();
-    var dragged = listEl.querySelector('.vp-row[data-id="' + dragId + '"]');
-    if (!dragged || dragged === row || groupOf(dragged) !== groupOf(row)) return;
-    var box = row.getBoundingClientRect();
-    var above = (e.clientY - box.top) < box.height / 2;
-    row.parentNode.insertBefore(dragged, above ? row : row.nextSibling);
-    row.classList.remove("vp-drop-above", "vp-drop-below");
-    persistOrder(groupOf(dragged));
+  listEl.addEventListener("pointercancel", function (e) {
+    if (drag && e.pointerId === drag.pointerId) endDrag(false);
   });
 
   // Which group heading a row sits under.
