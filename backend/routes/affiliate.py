@@ -779,8 +779,15 @@ def get_my_summary(user=Depends(get_current_user), db=Depends(get_db)):
 @router.get("/api/affiliate/program-settings")
 def get_program_settings_public(db=Depends(get_db)):
     """Public endpoint — returns affiliate program settings for display on user profile."""
+    # platform_fee_percent rides along so the affiliate copy can state the
+    # rate the way people actually think about it — a share of the gig —
+    # without hardcoding a number that silently stops being true when
+    # either setting moves. The commission is a cut of the platform fee, so
+    # its value as a share of the gig is the product of the two. Not a leak:
+    # the fee is already public on the pricing page.
     keys = ["affiliate_enabled", "affiliate_rate_percent", "affiliate_reduced_rate_percent",
-            "affiliate_reduced_after_days", "affiliate_min_payout_cents"]
+            "affiliate_reduced_after_days", "affiliate_min_payout_cents",
+            "platform_fee_percent"]
     rows = db.execute(text(
         f"SELECT setting_key, setting_value FROM platform_settings WHERE setting_key IN ({','.join([':k'+str(i) for i in range(len(keys))])})"
     ), {f"k{i}": k for i, k in enumerate(keys)}).mappings().all()
@@ -792,6 +799,7 @@ def get_program_settings_public(db=Depends(get_db)):
         "reduced_rate_percent": float(d.get("affiliate_reduced_rate_percent", 0.5)),
         "reduced_after_days":   int(d.get("affiliate_reduced_after_days", 365)),
         "min_payout_cents":     int(d.get("affiliate_min_payout_cents", 5000)),
+        "platform_fee_percent": float(d.get("platform_fee_percent", 10.0)),
     }
 
 

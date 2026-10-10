@@ -90,13 +90,23 @@ async function loadAffChecklist() {
 var _affSettings = null;
 
 function affiliateExplainerText() {
+  // Stated as a share of the GIG, because that is how everyone reads
+  // "commission" anyway and it is the number that means something. It is
+  // computed, not written down: the commission is a cut of the platform
+  // fee, so its value as a share of the gig is rate × fee ÷ 100. Change
+  // either setting and this sentence follows instead of quietly lying.
   var rate = _affSettings && _affSettings.rate_percent;
-  var rateTxt = (rate || rate === 0) ? rate + "%" : "a set percentage";
+  var fee  = _affSettings && _affSettings.platform_fee_percent;
+  var share = null;
+  if (typeof rate === "number" && typeof fee === "number" && rate > 0 && fee > 0) {
+    share = rate * fee / 100;
+    // 1 not 1.0, but 0.25 keeps its decimals.
+    share = (Math.round(share * 100) / 100).toString();
+  }
   return "Share this link with venue owners. When they sign up using it, " +
          "they're permanently linked to your affiliate account and you'll earn " +
-         rateTxt + " of GigsFill's platform fee on every gig they book — " +
-         "a share of our fee, not of your gig pay. It's small per gig, but it " +
-         "keeps paying for as long as that venue keeps booking.";
+         (share ? share + "% of every gig they book" : "a share of every gig they book") +
+         " — for as long as that venue keeps booking.";
 }
 
 // ── Program Settings (dynamic payout schedule footer) ────────────────────────
