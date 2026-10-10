@@ -14,6 +14,9 @@
   "use strict";
 
   var TIERS = [
+    // Inbound first and always: a venue that asked to be called outranks
+    // every cold name on the list, and goes cold fastest.
+    { id: "inbound", label: "Raised their hand", hint: "they contacted us" },
     { id: "cv", label: "Conejo Valley", hint: "0–20 min" },
     { id: "sm", label: "Simi & Moorpark", hint: "20–35 min" },
     { id: "vc", label: "Ventura County", hint: "35–60 min" }
@@ -79,6 +82,7 @@
         '<span class="vp-city">' + esc(r.city || "") + "</span>" +
         '<span class="vp-pill ' + m.pill + '">' + esc(m.short) + "</span>" +
         (r.fit === "low" ? '<span class="vp-pill pill-low">Books touring acts</span>' : "") +
+        (r.source === "inbound" ? '<span class="vp-pill pill-ok">Asked us to call</span>' : "") +
       "</div>" +
       (r.nights ? '<div class="vp-nights"><b>Music:</b> ' + esc(r.nights) + "</div>" : "") +
       // Some seed rows have no street address and carry the city as a

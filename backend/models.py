@@ -673,6 +673,7 @@ class VenueProspect(Base):
     address = Column(Text)
     nights = Column(Text)               # the venue's own published schedule
     fit = Column(Text)                  # 'low' = books through an agency
+    source = Column(Text, default="seed")   # 'seed' | 'manual' | 'inbound'
     phone = Column(Text)
     website = Column(Text)
     email = Column(Text)

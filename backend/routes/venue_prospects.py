@@ -71,10 +71,10 @@ async def list_prospects(admin=Depends(check_admin), db=Depends(get_db)):
     reading the whole column.
     """
     rows = db.execute(text("""
-        SELECT id, tier, name, city, address, nights, fit,
+        SELECT id, tier, name, city, address, nights, fit, source,
                phone, website, email, contact_name, status, note, updated_at
         FROM venue_prospects
-        ORDER BY CASE tier WHEN 'cv' THEN 0 WHEN 'sm' THEN 1 WHEN 'vc' THEN 2 ELSE 3 END,
+        ORDER BY CASE tier WHEN 'inbound' THEN 0 WHEN 'cv' THEN 1 WHEN 'sm' THEN 2 WHEN 'vc' THEN 3 ELSE 4 END,
                  LOWER(COALESCE(city, '')), LOWER(name)
     """)).mappings().all()
     return {"prospects": [dict(r) for r in rows]}
@@ -154,3 +154,150 @@ async def delete_prospect(prospect_id: int, admin=Depends(check_admin), db=Depen
     if not result.rowcount:
         raise HTTPException(404, "That venue is no longer on the list.")
     return {"ok": True}
+
+
+# ─── Public: a venue raising its hand ─────────────────────────────────────
+#
+# The only ways a venue could reach us were a full signup — name, password,
+# payment details — or booking a demo. Both ask a bar manager to commit
+# before they know what this is. This asks for four things and promises a
+# phone call, and it lands in the same list the outreach is worked from, so
+# an inbound lead and a cold one live side by side.
+
+import re
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from email.utils import formataddr
+
+from fastapi import Request
+from backend.rate_limiter import limiter
+
+public_router = APIRouter(prefix="/api/venue-leads", tags=["venue-leads"])
+
+_EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+_ADMIN_EMAIL_DEFAULT = "jcarta@gigsfill.com"
+
+
+def _lead_admin_email(db) -> str:
+    """Goes to the demo/sales mailbox — an inbound venue is a sales signal,
+    not a support question."""
+    try:
+        row = db.execute(text(
+            "SELECT setting_value FROM platform_settings "
+            "WHERE setting_key='demo_request_admin_email'"
+        )).scalar()
+        if row and _EMAIL_RE.match(str(row)):
+            return str(row)
+    except Exception:
+        pass
+    return _ADMIN_EMAIL_DEFAULT
+
+
+def _notify_admin(db, lead: dict):
+    """Tell John straight away. A venue that raised its hand goes cold fast,
+    and the Venue Prospects page is only seen when someone opens it."""
+    try:
+        from backend.routes.contact import _get_smtp
+        from backend.email_service import _smtp_send
+        # Reuses the contact form's outbound session; the From name is
+        # overridden below because this is a sales signal, not support.
+        smtp = dict(_get_smtp() or {})
+        smtp["from_name"] = "GigsFill"
+    except Exception as e:
+        logger.warning(f"[VENUE LEAD] no SMTP config, skipping notify: {e}")
+        return
+
+    try:
+        contact_bits = " · ".join(
+            [b for b in (lead.get("phone"), lead.get("email")) if b]) or "no contact given"
+        html = f"""
+        <div style="background:#0f1419;padding:28px 20px;font-family:system-ui,-apple-system,Segoe UI,sans-serif;">
+          <div style="max-width:520px;margin:0 auto;background:#161b22;border:1px solid #2c3140;border-radius:12px;padding:24px;">
+            <div style="font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:#06b6d4;font-weight:700;">
+              A venue raised its hand</div>
+            <div style="font-size:20px;font-weight:700;color:#e9eaf0;margin:8px 0 2px;">
+              {lead.get('name','(no name given)')}</div>
+            <div style="font-size:14px;color:#959aab;">{lead.get('city') or 'city not given'}</div>
+            <table style="width:100%;margin:18px 0 0;border-collapse:collapse;font-size:14px;color:#e9eaf0;">
+              <tr><td style="padding:6px 0;color:#959aab;width:34%;">Who</td>
+                  <td style="padding:6px 0;">{lead.get('contact_name') or '—'}</td></tr>
+              <tr><td style="padding:6px 0;color:#959aab;">Contact</td>
+                  <td style="padding:6px 0;">{contact_bits}</td></tr>
+              <tr><td style="padding:6px 0;color:#959aab;vertical-align:top;">They said</td>
+                  <td style="padding:6px 0;">{lead.get('note') or '—'}</td></tr>
+            </table>
+            <table style="margin:20px 0 0;border-collapse:collapse;"><tr>
+              <td bgcolor="#8b5cf6" style="border-radius:8px;">
+                <a href="{lead.get('site_url','https://gigsfill.com')}/app/venue-prospects.html"
+                   style="display:inline-block;padding:11px 20px;color:#ffffff;text-decoration:none;
+                          font-weight:700;font-size:14px;">Open Venue Prospects</a></td>
+            </tr></table>
+            <p style="font-size:12px;color:#6b7280;margin:18px 0 0;line-height:1.5;">
+              They're already on the list under <b>Raised their hand</b>. Hit Reply to answer them directly.</p>
+          </div>
+        </div>"""
+
+        mime = MIMEMultipart("alternative")
+        mime["Subject"] = f"Venue interested: {lead.get('name','(unnamed)')}" + \
+                          (f" — {lead['city']}" if lead.get("city") else "")
+        mime["From"] = formataddr((smtp.get("from_name") or "GigsFill",
+                                   smtp.get("from_email") or smtp.get("username")
+                                   or "noreply@gigsfill.com"))
+        mime["To"] = _lead_admin_email(db)
+        if lead.get("email"):
+            mime["Reply-To"] = lead["email"]
+        mime.attach(MIMEText(html, "html"))
+        _smtp_send(smtp.get("server") or "smtp.gmail.com", int(smtp.get("port") or 587),
+                   smtp.get("username") or "", smtp.get("password") or "", mime)
+    except Exception as e:
+        logger.error(f"[VENUE LEAD] notify failed: {e}", exc_info=True)
+
+
+@public_router.post("")
+@limiter.limit("5/hour")
+async def submit_venue_lead(request: Request, data: dict, db=Depends(get_db)):
+    """Public. Four fields and a promise of a phone call.
+
+    Deliberately forgiving: only the venue name and one way to reach them
+    are required. A bar manager filling this in on their phone behind the
+    bar should not be bounced for leaving the city blank.
+    """
+    if (data.get("_hp") or "").strip():
+        return {"ok": True}                      # honeypot: silent success
+
+    name = _clean("name", data.get("name"))
+    if not name:
+        raise HTTPException(400, "What's the venue called?")
+
+    phone = _clean("phone", data.get("phone"))
+    email = _clean("email", data.get("email"))
+    if not phone and not email:
+        raise HTTPException(400, "Leave a phone number or an email so we can reach you.")
+    if email and not _EMAIL_RE.match(email):
+        raise HTTPException(400, "That email doesn't look right — mind checking it?")
+
+    city = _clean("city", data.get("city"))
+    contact_name = _clean("contact_name", data.get("contact_name"))
+    note = _clean("note", data.get("note"))
+
+    db.execute(text("""
+        INSERT INTO venue_prospects (tier, name, city, address, nights, fit,
+                                     phone, email, contact_name, status, note, source)
+        VALUES ('inbound', :name, :city, '', '', '',
+                :phone, :email, :contact_name, '', :note, 'inbound')
+    """), {"name": name, "city": city, "phone": phone, "email": email,
+           "contact_name": contact_name, "note": note})
+    db.commit()
+
+    try:
+        site_url = db.execute(text(
+            "SELECT setting_value FROM platform_settings WHERE setting_key='site_url'"
+        )).scalar() or "https://gigsfill.com"
+    except Exception:
+        site_url = "https://gigsfill.com"
+
+    logger.info(f"[VENUE LEAD] {name} ({city or 'no city'}) — {phone or email}")
+    _notify_admin(db, {"name": name, "city": city, "contact_name": contact_name,
+                       "phone": phone, "email": email, "note": note,
+                       "site_url": str(site_url).rstrip("/")})
+    return {"ok": True, "name": name}

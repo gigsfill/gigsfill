@@ -8,6 +8,20 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-10d (A venue can raise its hand without signing up; fee minimum to $10):** Three things.
+
+  **1. `platform_min_fee` 20 → 10.** At $20 a $100 gig paid a 20% effective rate, and the small breweries and restaurant-bars GigsFill is aimed at are exactly where that bit hardest. At $10 the rate is a flat 10% from $100 up.
+
+  **2. The affiliate year-two reduction was already wired** — an earlier note in this changelog was wrong about it. `_current_rate()` reads `affiliate_reduced_rate_percent` live from `platform_settings` (not the snapshot on the referral row), and `db.py` seeds it. The key I thought was orphaned, `affiliate_rate_after_year_percent`, **does not exist as a row** — the lookup that returned null was for a key nothing writes. With the base change of 2026-10-09, the settled numbers are **1% of the gig in year one, 0.5% after 365 days**, which is what was intended all along.
+
+  **3. `/app/venue-interest.html` — the light-touch venue door.** The only routes in were a full signup (password, payment details, artist pay defaults) or a booked demo. Both ask a bar manager to commit before they know what this is. The form asks for a venue name and one way to reach them; city, contact name and note are optional, because somebody filling it in behind the bar should not be bounced for leaving a field blank. Honeypot `_hp` succeeds silently rather than telling a bot what to change. Rate-limited `5/hour`.
+
+  **The lead lands in `venue_prospects`** with `source='inbound'` and `tier='inbound'`, so it appears at the **top** of the Venue Prospects page under "Raised their hand" with an **Asked us to call** pill — an inbound lead outranks every cold name on the list and goes cold fastest. John is emailed immediately (dark template, Reply-To set to the venue), because the prospect page is only seen when someone opens it.
+
+  Reached from the homepage For Venues modal as **"Not ready? Have us call you"** beside Create Venue Account, and linkable on its own for DMs and emails. New: `source` column on `venue_prospects`, `public_router` in `routes/venue_prospects.py`, `app/static/js/venue-interest.js`, `tests/test_venue_leads.py` (7 tests, including that the public endpoint is *not* admin-gated while the admin listing beside it still is).
+
+  Verified against production at both widths: empty submit, missing contact and malformed email each produce their own message, a good submit stores the row and shows the thanks state, and the honeypot writes nothing.
+
 - **2026-10-10c (Venue Prospects — the outreach list lives in the app):** The bottleneck has never been software, it's venues, and the prospect list was living in search results. `/app/venue-prospects.html` is now an admin-only page holding **66 venues within driving distance that already publish a live-music schedule**, compiled from the Conejo Valley Guide nightlife listing, the Ventura County jazz calendar and local event calendars.
 
   **Why these 66 and not a Yelp dump:** every one has already told the world it books live music *and which nights*. That pre-qualifies it twice — it books, and it cares enough to publish. The `nights` column is the most useful field on the row: it says which night is already somebody else's and which is open, before anyone walks in.

@@ -2071,6 +2071,11 @@ def setup_database():
         )
     """)
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_venue_prospects_tier ON venue_prospects(tier)")
+    # 'seed' (from the listings sweep), 'manual' (added by hand), or
+    # 'inbound' — a venue that filled in the short form and asked to be
+    # contacted. An inbound row is worth more than the other two put
+    # together, so it is marked rather than inferred.
+    _add_columns(cursor, "venue_prospects", ["source TEXT DEFAULT 'seed'"])
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_venue_prospects_status ON venue_prospects(status)")
     try:
         from backend.services.venue_prospect_seed import seed_if_empty

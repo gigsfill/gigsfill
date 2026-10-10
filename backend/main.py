@@ -1683,3 +1683,4 @@ from backend.routes import coverage
 app.include_router(coverage.router)
 from backend.routes import venue_prospects
 app.include_router(venue_prospects.router)
+app.include_router(venue_prospects.public_router)

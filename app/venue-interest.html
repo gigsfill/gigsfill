@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="icon" type="image/svg+xml" href="/app/static/img/GIGSFILL-LOGO-BRANDMARK-FULLCOLOR.svg">
+  <link rel="icon" type="image/png" href="/app/static/img/GIGSFILL-LOGO-BRANDMARK-FULLCOLOR-SMALL.png">
+  <link rel="apple-touch-icon" href="/app/static/img/gigsfill-logo_square.png">
+  <meta name="theme-color" content="#0f1419">
+  <title>Run a Venue? - GigsFill</title>
+  <meta name="description" content="Tell us about your venue and we'll call you. No account, no card, no commitment.">
+  <link href="/app/static/css/gigsfill.css?v=14" rel="stylesheet">
+  <link href="/app/static/css/mobile.css" rel="stylesheet">
+  <style>
+    .vi-wrap { max-width: 34rem; margin: 0 auto; padding: 34px 20px 64px; }
+    .gradient-title {
+      background: linear-gradient(135deg, var(--purple), var(--cyan));
+      background-clip: text; -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent; display: inline-block; width: fit-content;
+    }
+    .vi-lede { color: var(--text-gray); font-size: 0.92rem; line-height: 1.6; margin: 8px 0 0; }
+    .vi-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 20px; margin-top: 20px;
+    }
+    .vi-field { margin-bottom: 13px; }
+    .vi-field label {
+      display: block; font-size: 0.74rem; font-weight: 700; text-transform: uppercase;
+      letter-spacing: .06em; color: var(--text-gray); margin-bottom: 5px;
+    }
+    .vi-field label .opt { font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--text-muted); }
+    .vi-field input, .vi-field textarea {
+      width: 100%; box-sizing: border-box; padding: 9px 12px; font-size: 0.92rem;
+      font-family: inherit; border-radius: 8px;
+      background: rgba(255,255,255,0.05); color: var(--text-white);
+      border: 1px solid rgba(255,255,255,0.18);
+    }
+    .vi-field textarea { min-height: 76px; resize: vertical; }
+    .vi-row { display: flex; gap: 11px; flex-wrap: wrap; }
+    .vi-row .vi-field { flex: 1 1 11rem; min-width: 0; }
+    .vi-hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+    .vi-msg { font-size: 0.85rem; margin-top: 12px; min-height: 1em; }
+    .vi-err { color: #f87171; }
+    .vi-note { font-size: 0.78rem; color: var(--text-muted); margin-top: 14px; line-height: 1.55; }
+    .vi-done { text-align: center; padding: 10px 0 4px; }
+    .vi-done h2 { color: var(--cyan); font-size: 1.15rem; margin: 0 0 8px; }
+    .vi-done p { color: var(--text-white); font-size: 0.92rem; line-height: 1.6; margin: 0; }
+    .vi-points { list-style: none; padding: 0; margin: 16px 0 0; }
+    .vi-points li {
+      font-size: 0.88rem; color: var(--text-white); padding: 5px 0 5px 22px;
+      position: relative; line-height: 1.5;
+    }
+    .vi-points li::before { content: "✓"; position: absolute; left: 0; color: var(--cyan); font-weight: 700; }
+  </style>
+</head>
+<body>
+
+<div class="vi-wrap">
+  <a href="/" style="font-size:0.8rem;color:var(--cyan);text-decoration:none;">&larr; GigsFill</a>
+  <h1 class="gradient-title" style="margin:12px 0 0;font-size:1.7rem;">Run a venue?</h1>
+  <p class="vi-lede">Tell us about it and we'll call you. No account, no card, nothing to set up —
+    just a conversation about how you fill your calendar now and whether we can make it quicker.</p>
+
+  <ul class="vi-points">
+    <li>You post your open nights; artists book them</li>
+    <li>You approve who plays — nobody books without your say-so</li>
+    <li>Contracts and payment handled, so nobody chases a check</li>
+  </ul>
+
+  <div class="vi-card" id="vi-card">
+    <form id="vi-form" novalidate>
+      <div class="vi-field">
+        <label for="vi-name">Venue name</label>
+        <input id="vi-name" name="name" type="text" autocomplete="organization" placeholder="The Deck">
+      </div>
+      <div class="vi-row">
+        <div class="vi-field">
+          <label for="vi-city">City <span class="opt">(optional)</span></label>
+          <input id="vi-city" name="city" type="text" autocomplete="address-level2" placeholder="Thousand Oaks">
+        </div>
+        <div class="vi-field">
+          <label for="vi-contact">Your name <span class="opt">(optional)</span></label>
+          <input id="vi-contact" name="contact_name" type="text" autocomplete="name" placeholder="Pat">
+        </div>
+      </div>
+      <div class="vi-row">
+        <div class="vi-field">
+          <label for="vi-phone">Phone</label>
+          <input id="vi-phone" name="phone" type="tel" autocomplete="tel" placeholder="(805) 555-0100">
+        </div>
+        <div class="vi-field">
+          <label for="vi-email">Email</label>
+          <input id="vi-email" name="email" type="email" autocomplete="email" placeholder="you@venue.com">
+        </div>
+      </div>
+      <div class="vi-field">
+        <label for="vi-note">Anything else <span class="opt">(optional)</span></label>
+        <textarea id="vi-note" name="note" placeholder="Which nights you book, what's a pain about it now…"></textarea>
+      </div>
+      <!-- Honeypot: a real person never fills this in. -->
+      <div class="vi-hp" aria-hidden="true">
+        <label for="vi-hp">Leave this empty</label>
+        <input id="vi-hp" name="_hp" type="text" tabindex="-1" autocomplete="off">
+      </div>
+      <button class="btn primary" id="vi-submit" type="submit" style="width:100%;margin-top:4px;">
+        Have someone call me
+      </button>
+      <div class="vi-msg" id="vi-msg"></div>
+    </form>
+    <p class="vi-note">One of the two contact fields is enough. We'll reach out within a day —
+      no mailing list, no automated follow-ups.</p>
+  </div>
+</div>
+
+<script src="/app/static/js/venue-interest.js?v=1"></script>
+</body>
+</html>
