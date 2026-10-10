@@ -2017,6 +2017,34 @@ def setup_database():
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_public_activity_city ON public_activity(city)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_public_activity_created_at ON public_activity(created_at)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_public_activity_session ON public_activity(session_id)")
+
+    # Somebody searched a city GigsFill has nothing in, and said they want
+    # to hear when that changes. Two jobs: it turns a dead-end search into
+    # a lead instead of a bounce, and the rows add up to a demand map —
+    # the cities to go find venues in, ranked by people who already looked.
+    # `role` records which button they came from, because an artist waiting
+    # in a town and a venue waiting in a town are worth very different
+    # follow-ups.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS coverage_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            email TEXT NOT NULL,
+            city TEXT,
+            state TEXT,
+            role TEXT,
+            mile_radius INTEGER,
+            session_id TEXT,
+            notified_at DATETIME,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_coverage_city ON coverage_requests(city, state)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_coverage_created ON coverage_requests(created_at)")
+    # One row per person per town. A repeat submit should read as "you're
+    # already on the list", not quietly stack duplicates that inflate the
+    # demand map.
+    cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_coverage_unique "
+                   "ON coverage_requests(email, city, state)")
     
     # ==========================================
     # VENUE PAYMENT OVERRIDES (Admin Free Trial)

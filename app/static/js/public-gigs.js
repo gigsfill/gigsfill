@@ -936,12 +936,107 @@ document.addEventListener("DOMContentLoaded", async () => {
       body.textContent = 'Try a wider radius, or clear the filters.';
     }
 
+    // Remember what they searched, so the notify button knows which town
+    // it's signing them up for even after they change the filters.
+    const matched = pretty && allCities
+      ? allCities.find(c => c.city.toLowerCase() === city.toLowerCase())
+      : null;
+    emptyCityContext = pretty ? { city: pretty, state: matched ? matched.state : null,
+                                  mile_radius: mileRadius } : null;
+    const notify = document.getElementById('emptyCityNotify');
+    if (notify) notify.style.display = emptyCityContext ? '' : 'none';
+    resetNotifyForm();
+
     panel.style.display = '';
     trackEvent('empty_results', {
       city: city || null,
       event_data: { mile_radius: mileRadius, had_city: !!city }
     });
   }
+
+  // The town the current empty state is about. Held separately from the
+  // filter inputs because someone can keep fiddling with filters after the
+  // badge appears, and the notify button must sign them up for the place
+  // they searched, not whatever is in the box when they finally click.
+  let emptyCityContext = null;
+
+  function resetNotifyForm() {
+    const form = document.getElementById('emptyCityNotifyForm');
+    const msg = document.getElementById('emptyCityNotifyMsg');
+    if (!form || !msg) return;
+    form.style.display = 'flex';
+    msg.style.display = 'none';
+    const btn = document.getElementById('emptyCityNotifyBtn');
+    if (btn) { btn.disabled = false; btn.textContent = "Notify me"; }
+  }
+
+  async function submitCoverageRequest() {
+    const input = document.getElementById('emptyCityEmail');
+    const btn = document.getElementById('emptyCityNotifyBtn');
+    const msg = document.getElementById('emptyCityNotifyMsg');
+    if (!input || !btn || !msg || !emptyCityContext) return;
+
+    const email = (input.value || '').trim();
+    // Deliberately loose — the server validates properly. This only catches
+    // the obvious typo without lecturing anyone about address formats.
+    if (!email || email.indexOf('@') < 1 || email.indexOf('.') < 0) {
+      msg.textContent = 'That email doesn’t look right — mind checking it?';
+      msg.style.display = '';
+      input.focus();
+      return;
+    }
+
+    btn.disabled = true;
+    btn.textContent = 'Sending…';
+    try {
+      const r = await fetch('/api/coverage/notify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: email,
+          city: emptyCityContext.city,
+          state: emptyCityContext.state,
+          role: 'artist',
+          mile_radius: emptyCityContext.mile_radius,
+          session_id: getSessionId()
+        })
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        // FastAPI returns a *list of objects* for 422 validation errors, so
+        // passing `detail` straight into Error() renders "[object Object]"
+        // at the visitor. Only trust it when it's actually a string.
+        const detail = typeof data.detail === 'string' ? data.detail : null;
+        throw new Error(detail || 'That email didn’t go through — mind checking it?');
+      }
+
+      document.getElementById('emptyCityNotifyForm').style.display = 'none';
+      msg.textContent = data.already
+        ? `You're already on the list for ${emptyCityContext.city}. We'll be in touch.`
+        : `Thanks — we'll email you when GigsFill reaches ${emptyCityContext.city}.`;
+      msg.style.display = '';
+      trackEvent('coverage_request', {
+        city: emptyCityContext.city,
+        state: emptyCityContext.state,
+        event_data: { already: !!data.already, mile_radius: emptyCityContext.mile_radius }
+      });
+    } catch (e) {
+      msg.textContent = (e && e.message) || 'Couldn’t save that — try again in a moment.';
+      msg.style.display = '';
+      btn.disabled = false;
+      btn.textContent = "Notify me";
+    }
+  }
+
+  document.addEventListener('click', function (e) {
+    if (e.target && e.target.id === 'emptyCityNotifyBtn') submitCoverageRequest();
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && e.target && e.target.id === 'emptyCityEmail') {
+      e.preventDefault();
+      submitCoverageRequest();
+    }
+  });
 
   // Which way an empty search sends someone is the whole point of showing
   // it, so the click is recorded separately from the view.

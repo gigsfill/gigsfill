@@ -1679,3 +1679,5 @@ app.include_router(unsubscribe.router)
 app.include_router(demo_requests.router)
 app.include_router(contact.router)
 app.include_router(artist_external_gigs.router)
+from backend.routes import coverage
+app.include_router(coverage.router)

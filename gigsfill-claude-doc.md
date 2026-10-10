@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-10b (An empty search captures the person instead of losing them):** The analytics showed what the badge alone couldn't fix. A visitor from Facebook searched **Wenonah, IL**, got nothing, re-ran the search twice more with different band formats, clicked through to Create an Artist Account, came back, searched again, and left — 16 events in one minute. The badge worked (it produced the first `empty_results_click` on record) but both its buttons assume someone wants to join *today*, which is the wrong ask for the far more common visitor who just wanted to see a gig.
+
+  New: `coverage_requests` + `POST /api/coverage/notify` (public, `10/minute`, `EmailStr`-validated, `backend/routes/coverage.py`). The badge now leads with an email capture — **"Notify me"** — shown only when a real city was searched, since there is nothing to notify anyone about on a bad filter combination. One row per person per town via a unique index on `(email, city, state)`; a repeat submit reads *"You're already on the list"* rather than stacking duplicates that would inflate the map.
+
+  **The second job is the more valuable one.** Every row is a person who went looking for live music in a named town and found none — which is the list of places worth signing up a venue in, ranked by people who already want it. `role` records which side they came from, because an artist waiting in a town and a venue waiting in a town deserve very different follow-ups.
+
+  The searched city is held in `emptyCityContext` rather than read from the filter inputs at submit time: people keep fiddling with filters after the badge appears, and the signup must be for the town they searched.
+
+  Two bugs caught in verification. FastAPI returns `detail` as a **list of objects** for 422s, so passing it to `Error()` showed the visitor **"[object Object]"** — it's now only trusted when it's a string. And the phone badge had grown to 274 px; shortening the button to "Notify me" let the input and button share a line, bringing it to 235 px (161 px desktop).
+
+  Verified against production at both widths: a malformed address is caught client-side without a server call, a good one returns the thanks line, a repeat returns the already-on-the-list line, `coverage_request` fires, and no horizontal scroll. Test rows were deleted from `coverage_requests` afterwards — the table is a demand map and must contain only real people.
+
 - **2026-10-10 (The homepage finally says what GigsFill is):** The hero went logo → tagline → **login form**. A first-time visitor was asked to sign in before being told what the product does, and the traffic showed it exactly: ten visits from a Facebook post, most landing, scrolling to 60% and leaving, zero clicks on For Venues, zero demo requests.
 
   There is now one line between the tagline and the auth panel:

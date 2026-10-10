@@ -662,6 +662,22 @@ class PublicActivity(Base):
     gig = relationship("Gig")
 
 
+class CoverageRequest(Base):
+    """Someone searched a town GigsFill has nothing in and asked to be told
+    when that changes. Doubles as the demand map — see routes/coverage.py."""
+    __tablename__ = "coverage_requests"
+
+    id = Column(Integer, primary_key=True)
+    email = Column(Text, nullable=False)
+    city = Column(Text)
+    state = Column(Text)
+    role = Column(Text)              # 'artist' | 'venue' | None
+    mile_radius = Column(Integer)
+    session_id = Column(Text)
+    notified_at = Column(DateTime)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
 class City(Base):
     __tablename__ = "cities"
 
