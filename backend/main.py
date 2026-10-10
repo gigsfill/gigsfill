@@ -1684,3 +1684,5 @@ app.include_router(coverage.router)
 from backend.routes import venue_prospects
 app.include_router(venue_prospects.router)
 app.include_router(venue_prospects.public_router)
+from backend.routes import hero_video as hero_video_routes
+app.include_router(hero_video_routes.router)

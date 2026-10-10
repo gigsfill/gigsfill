@@ -297,7 +297,10 @@ def get_venue_public(venue_id: int, request: Request,
                 hero_logo_opacity,
                 hero_logo_scale,
                 hero_logo_x,
-                hero_logo_y
+                hero_logo_y,
+                hero_video_path,
+                hero_video_poster,
+                COALESCE(hero_motion, 0) AS hero_motion
             FROM venues
             WHERE id = :id
               AND deleted_at IS NULL
@@ -586,6 +589,10 @@ def update_venue(venue_id: int, data: dict, request: Request,
 
     # Overlay size as a fraction of hero width. Floor 0.15 keeps it
     # recognisable; 1.0 lets a wordmark span the full band.
+    _motion = None
+    if "hero_motion" in data:
+        _motion = 1 if data.get("hero_motion") in (True, 1, "1", "true", "True") else 0
+
     _logo_scale = None
     if "hero_logo_scale" in data:
         _raw_s = data.get("hero_logo_scale")
@@ -607,6 +614,7 @@ def update_venue(venue_id: int, data: dict, request: Request,
         "hero_focal_y": _focal_y,
         "hero_zoom": _zoom,
         "hero_ratio": _ratio,
+        "hero_motion": _motion,
         "hero_logo_overlay": _logo_overlay,
         "hero_logo_opacity": _logo_opacity,
         "hero_logo_scale": _logo_scale,
@@ -698,6 +706,7 @@ def update_venue(venue_id: int, data: dict, request: Request,
             hero_focal_y = COALESCE(:hero_focal_y, hero_focal_y),
             hero_zoom = COALESCE(:hero_zoom, hero_zoom),
             hero_ratio = COALESCE(:hero_ratio, hero_ratio),
+            hero_motion = COALESCE(:hero_motion, hero_motion),
             hero_logo_overlay = COALESCE(:hero_logo_overlay, hero_logo_overlay),
             hero_logo_opacity = COALESCE(:hero_logo_opacity, hero_logo_opacity),
             hero_logo_scale = COALESCE(:hero_logo_scale, hero_logo_scale),

@@ -108,6 +108,10 @@
       var r = (v.hero_ratio == null) ? null : Math.max(1.6, Math.min(5, Number(v.hero_ratio)));
       if (r) $("v2Hero").style.aspectRatio = String(r);
 
+      // After the still's own transform is set, so the drift class
+      // isn't immediately overwritten by it.
+      if (window.gfHeroVideo) window.gfHeroVideo(v);
+
       // Logo laid over the background — the standard EPK header, letting
       // one band carry both identity and atmosphere. Only when a logo
       // actually exists and the background isn't already that logo.

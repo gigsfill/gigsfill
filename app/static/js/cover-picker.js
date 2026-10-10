@@ -29,7 +29,7 @@
   var cfg = null;
   var media = [];          // candidate images, logo first
   var state = { mediaId: null, x: 50, y: 50, zoom: 1, ratio: 64 / 21,
-              logoOverlay: false, logoOpacity: 1, logoScale: 0.46,
+              logoOverlay: false, logoOpacity: 1, logoScale: 0.46, motion: false,
               logoX: 50, logoY: 50 };
   var saveTimer = null;
   var DEFAULT_RATIO = 64 / 21;
@@ -89,6 +89,7 @@
         hero_focal_y: Math.round(state.y * 10) / 10,
         hero_zoom: Math.round(state.zoom * 100) / 100,
         hero_ratio: Math.round(state.ratio * 1000) / 1000,
+        hero_motion: state.motion ? 1 : 0,
         hero_logo_overlay: state.logoOverlay ? 1 : 0,
         hero_logo_opacity: Math.round(state.logoOpacity * 100) / 100,
         hero_logo_scale: Math.round(state.logoScale * 100) / 100,
@@ -198,6 +199,8 @@
     if (xi && document.activeElement !== xi) xi.value = Math.round(state.logoX);
     if (yi && document.activeElement !== yi) yi.value = Math.round(state.logoY);
     if (chk) chk.checked = !!state.logoOverlay;
+    var mo = $("gfCoverMotionOn");
+    if (mo) mo.checked = !!state.motion;
     if (ovImg) {
       if (avail && state.logoOverlay) {
         ovImg.src = logoImage().file_path;
@@ -255,12 +258,14 @@
     setStatus("saving");
     state.mediaId = null;
     state.x = 50; state.y = 50; state.zoom = 1; state.ratio = DEFAULT_RATIO;
+    state.motion = false;
     state.logoOverlay = false; state.logoOpacity = 1; state.logoScale = 0.46;
     state.logoX = 50; state.logoY = 50;
     var ok = await put({
       hero_media_id: 0,
       hero_focal_x: 50, hero_focal_y: 50, hero_zoom: 1,
       hero_ratio: Math.round(DEFAULT_RATIO * 1000) / 1000,
+      hero_motion: 0,
       hero_logo_overlay: 0, hero_logo_opacity: 1, hero_logo_scale: 0.46,
       hero_logo_x: 50, hero_logo_y: 50
     });
@@ -345,6 +350,11 @@
       var tile = t.closest && t.closest(".gf-tile");
       if (tile) { e.preventDefault(); selectMedia(tile.dataset.media); return; }
 
+      if (t.id === "gfCoverMotionOn") {
+        state.motion = !!t.checked;
+        applyPreview(); saveFraming(); renderSummary();
+        return;
+      }
       if (t.id === "gfCoverLogoOn") {
         state.logoOverlay = !!t.checked;
         applyPreview(); saveFraming(); renderSummary();
@@ -459,6 +469,7 @@
       state.zoom = (s.hero_zoom == null) ? 1 : Math.max(1, Math.min(4, Number(s.hero_zoom)));
       state.ratio = (s.hero_ratio == null) ? DEFAULT_RATIO
                                            : Math.max(1.6, Math.min(5, Number(s.hero_ratio)));
+      state.motion = Number(s.hero_motion) === 1;
       state.logoOverlay = !!s.hero_logo_overlay;
       state.logoOpacity = (s.hero_logo_opacity == null)
         ? 1 : Math.max(0.1, Math.min(1, Number(s.hero_logo_opacity)));

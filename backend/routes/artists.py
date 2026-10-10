@@ -298,6 +298,9 @@ def get_artist_public(artist_id: int, db=Depends(get_db)):
                 hero_zoom,
                 hero_ratio,
                 hero_logo_overlay,
+                hero_video_path,
+                hero_video_poster,
+                COALESCE(hero_motion, 0) AS hero_motion,
                 hero_logo_opacity,
                 hero_logo_scale,
                 hero_logo_x,
@@ -578,6 +581,10 @@ def update_artist(artist_id: int, data: dict, user=Depends(get_current_user), db
     # Logo overlay. Opacity floors at 0.1 rather than 0 — a mark at zero is
     # indistinguishable from the overlay being off, and the toggle already
     # expresses that.
+    _motion = None
+    if "hero_motion" in data:
+        _motion = 1 if data.get("hero_motion") in (True, 1, "1", "true", "True") else 0
+
     _logo_overlay = None
     if "hero_logo_overlay" in data:
         _logo_overlay = 1 if data.get("hero_logo_overlay") in (True, 1, "1", "true", "True") else 0
@@ -650,6 +657,7 @@ def update_artist(artist_id: int, data: dict, user=Depends(get_current_user), db
                 hero_focal_y = COALESCE(:hero_focal_y, hero_focal_y),
                 hero_zoom = COALESCE(:hero_zoom, hero_zoom),
                 hero_ratio = COALESCE(:hero_ratio, hero_ratio),
+                hero_motion = COALESCE(:hero_motion, hero_motion),
                 hero_logo_overlay = COALESCE(:hero_logo_overlay, hero_logo_overlay),
                 hero_logo_opacity = COALESCE(:hero_logo_opacity, hero_logo_opacity),
                 hero_logo_scale = COALESCE(:hero_logo_scale, hero_logo_scale),
@@ -686,6 +694,7 @@ def update_artist(artist_id: int, data: dict, user=Depends(get_current_user), db
             "hero_focal_y": _focal_y,
             "hero_zoom": _zoom,
             "hero_ratio": _ratio,
+            "hero_motion": _motion,
             "hero_logo_overlay": _logo_overlay,
             "hero_logo_opacity": _logo_opacity,
             "hero_logo_scale": _logo_scale,

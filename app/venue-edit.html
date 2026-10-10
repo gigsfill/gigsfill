@@ -1201,6 +1201,17 @@
                control still lines up; the group is marked by rules on the
                first and last row rather than a wrapper, which would have
                broken that alignment. -->
+          <!-- Slow zoom on the still. Costs nothing to serve — it's a CSS
+               animation on the image that's already there — and it loops
+               seamlessly because it plays in, then back out. -->
+          <div class="gf-row" id="gfCoverMotionRow">
+            <label class="gf-row-lbl" for="gfCoverMotionOn">Motion</label>
+            <label class="gf-switch" style="grid-column: 2 / span 3;">
+              <input type="checkbox" id="gfCoverMotionOn"><span>Slowly zoom the cover in and out</span>
+            </label>
+            <span class="gf-row-val"></span>
+          </div>
+
           <div class="gf-row gf-group-top" id="gfCoverLogoRow" style="display:none;">
             <label class="gf-row-lbl" for="gfCoverLogoOn">Logo on Top?</label>
             <label class="gf-switch" style="grid-column: 2 / span 3;">

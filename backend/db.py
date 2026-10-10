@@ -2076,6 +2076,22 @@ def setup_database():
     # contacted. An inbound row is worth more than the other two put
     # together, so it is marked rather than inferred.
     _add_columns(cursor, "venue_prospects", ["source TEXT DEFAULT 'seed'"])
+
+    # Header video on the public profile — a short, silent, looping clip
+    # behind the hero band. Kept as its own columns rather than another
+    # `artist_media` type so it can never leak into the media gallery, and
+    # so the existing hero image keeps working untouched as the poster
+    # frame. See backend/services/hero_video.py.
+    for _t in ("artists", "venues"):
+        _add_columns(cursor, _t, [
+            "hero_video_path TEXT",
+            "hero_video_poster TEXT",
+            "hero_video_uploaded_at DATETIME",
+            # Slow zoom on a still hero — no upload, no transcode, no
+            # bandwidth. For most profiles this is the better answer than
+            # a video, so it gets its own switch.
+            "hero_motion INTEGER DEFAULT 0",
+        ])
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_venue_prospects_status ON venue_prospects(status)")
     try:
         from backend.services.venue_prospect_seed import seed_if_empty

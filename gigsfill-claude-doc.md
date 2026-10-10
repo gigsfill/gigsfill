@@ -8,6 +8,22 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-10e (Motion in the profile hero: a drifting still, or an uploaded video):** Two ways to put movement behind the hero band on a public profile, and for most people the cheap one is the better one.
+
+  **Motion on the still (recommended).** A checkbox — *"Slowly zoom the cover in and out"* — on the cover picker in both edit pages, stored as `hero_motion`. It is a CSS keyframe on the hero image that is already loading: **no upload, no transcode, no extra bytes served**. `animation-direction: alternate` is what makes the loop seamless — the image zooms in, then plays the same curve backwards out, so there is never a jump-cut. Scale runs from the profile's own `hero_zoom` up by 12%, via `--hero-z` / `--hero-z-max` custom properties, because drifting from 1.0 would throw away a chosen crop. `prefers-reduced-motion` disables it.
+
+  **Uploaded header video.** `POST /api/{artists|venues}/{id}/hero-video`, owner-gated through the usual access helpers. `backend/services/hero_video.py` re-encodes whatever arrives to one recipe: **first 10 seconds, 1280 wide, H.264 CRF 30, audio stripped, +faststart**. Sized against the reference implementation we measured — dropcue.app ships an 8.5s 1920×1080 hero at **3.29 MB** off a Cloudflare edge; the same clip through this pipeline is **0.80 MB**, a quarter of it, off a single droplet with no CDN.
+
+  **Trim, don't reject.** An over-length upload is cut to the first 10 seconds rather than refused — somebody told to go away and edit their video mostly just gives up — and the upload copy says which seconds get used so people pick a clip that starts well. Input capped at 60 MB, spooled in chunks so a huge upload can't be read into memory before being rejected, and container sniffed from magic bytes like every other upload since the Jun 2026 audit.
+
+  **The transcode runs in a `BackgroundTasks` job, and it has to.** Measured at **23.5 seconds** for a 10-second clip at `-threads 1`. The API is two uvicorn workers on a 2 GB box; holding one for that long would stall half the site. The uploader gets an immediate "processing" response.
+
+  The video layers **over** the still and never replaces it: the hero image is the poster and the fallback, so the band is never blank while a file decodes and never empty if one fails — which is exactly what dropcue gets wrong (no poster, empty header until the MP4 lands). Shared renderer in `app/static/js/gf-hero-video.js`, used by both profile scripts.
+
+  **Pre-existing bug fixed while testing:** `.v2-hero` combined `aspect-ratio: 64/21` with a `min-height` floor, so on a narrow screen the box computed its width from its height and overflowed — measured at **1008px inside a 390px phone**, with and without the new video element, meaning *every* artist and venue profile scrolled sideways on mobile. `max-width: 100%` on the hero. Now 390 of 390.
+
+  New: `hero_video_path` / `hero_video_poster` / `hero_video_uploaded_at` / `hero_motion` on `artists` and `venues`, `backend/routes/hero_video.py`, `backend/services/hero_video.py`, `app/static/js/gf-hero-video.js`. **ffmpeg is now a server dependency** (`apt install ffmpeg`); `hero_video.available()` degrades to a clear 503 if it ever goes missing.
+
 - **2026-10-10d (A venue can raise its hand without signing up; fee minimum to $10):** Three things.
 
   **1. `platform_min_fee` 20 → 10.** At $20 a $100 gig paid a 20% effective rate, and the small breweries and restaurant-bars GigsFill is aimed at are exactly where that bit hardest. At $10 the rate is a flat 10% from $100 up.
