@@ -164,6 +164,33 @@ SEED = [
 ]
 
 
+# Researched later and added by hand (2026-10-10). Kept here so a rebuild
+# from an empty table gets the same list, not the original 66.
+SEED += [
+    ("cv", "Red O", "Westlake Village", "",
+     "Live music, pop-ups and curated events", ""),
+    ("cv", "Casa Nostra Ristorante", "Westlake Village", "",
+     "Wine bar with live music", ""),
+    ("sm", "Enegren Brewing Company", "Moorpark", "444 Zachary St #120",
+     "Craft taproom \u2014 check their events calendar", ""),
+    ("sm", "Simi Valley Brewing Co.", "Simi Valley", "20 W. Cochran St",
+     "New brewpub \u2014 outdoor patio built for live music", ""),
+    ("vc", "Camarillo Barrel Works", "Camarillo", "126 N. Wood Rd",
+     "Live music events Wed\u2013Sun; reservations recommended", ""),
+    ("vc", "Topa Topa Brewing Co.", "Camarillo", "2024 Ventura Blvd",
+     "Live music most weekends 2\u20135pm; karaoke Thursday evenings", ""),
+    ("vc", "Public Realm Brewing Co.", "Oxnard", "961 N. Rice Ave, Ste 5",
+     "New brewery \u2014 worth asking what they do for music", ""),
+]
+
+# Closed, and confirmed closed — kept as a note rather than a row so nobody
+# researches them again in six months and reaches the same dead end:
+#   Brendan's Irish Pub (Agoura Hills)  — closed 2019
+#   Twisted Oak Tavern (Agoura Hills)   — closed Jan 2022
+#   Ladyface Alehouse (Agoura Hills)    — closed Dec 2024
+#   Tavern Tomoko (Agoura Hills)        — closed Dec 2024
+
+
 def seed_if_empty(cursor):
     """Plant the starting list, once, on an empty table.
 
