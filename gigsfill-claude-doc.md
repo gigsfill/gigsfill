@@ -8,6 +8,16 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-10 (The homepage finally says what GigsFill is):** The hero went logo → tagline → **login form**. A first-time visitor was asked to sign in before being told what the product does, and the traffic showed it exactly: ten visits from a Facebook post, most landing, scrolling to 60% and leaving, zero clicks on For Venues, zero demo requests.
+
+  There is now one line between the tagline and the auth panel:
+
+  > No more back-and-forth texting to lock down one Saturday. **Venues post their open nights, artists book them** — contracts and payment handled.
+
+  **The wording is not ours.** It is lifted almost verbatim from a venue owner (On The Green Sports Grill) publicly posting a spec to *hire a developer* to build a band-booking portal — "eliminate the back-and-forth texting/calling and move everything into a streamlined, self-service platform". A venue describing its own pain in its own words beats anything written from the artist side, which is the side this site had been written from. The For Venues card sub-head follows the same source: "Fill your calendar without the phone tag — self-service for the bands, full control for you."
+
+  Checked that the sign-in button stays above the fold at both 1280×900 and 390×844 (y=414 and y=393), with no horizontal scroll. The emphasis span uses an explicit colour plus font-weight rather than `var(--text-white)`, which rendered indistinguishable from `--text-gray` on this page.
+
 - **2026-10-09i (The drill-in stopped dumping one visitor's whole history; empty-search badge made small and amber):** Two follow-ups from looking at the live panel.
 
   **The visitor view was unusable.** `group_by=visitor` merges every session from one browser, so the admin's own row held **315 events going back to July** and pushed every real visitor off the page. Three changes in `admin-traffic-trails.js`:

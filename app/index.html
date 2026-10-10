@@ -341,7 +341,19 @@
 
   <div class="hero" style="padding-top: 25px; padding-bottom: 0;">
     <img src="/app/static/img/gigsfill-logo.png" alt="GigsFill" style="height:72px;width:auto;margin-bottom:4px;display:block;margin-left:auto;margin-right:auto;">
-    <p class="tagline" style="margin-bottom: 16px;">Live music, booked right.</p>
+    <p class="tagline" style="margin-bottom: 8px;">Live music, booked right.</p>
+    <!-- The one line a first-time visitor reads before being asked to sign
+         in. Until 2026-10-10 there wasn't one: the page went logo →
+         tagline → login form, and the traffic showed it (land, scroll,
+         leave). The wording is lifted almost verbatim from a venue owner
+         describing his own problem in public — "eliminate the back-and
+         -forth texting/calling" — because his words beat ours. -->
+    <p style="max-width: 33rem; margin: 0 auto 18px; font-size: clamp(0.92rem, 2.6vw, 1.02rem);
+              line-height: 1.55; color: var(--text-gray);">
+      No more back-and-forth texting to lock down one Saturday.
+      <span style="color: #e8ecf5; font-weight: 600;">Venues post their open nights, artists book them</span>
+      — contracts and payment handled.
+    </p>
 
     <div class="auth-panel" style="max-width: 420px; margin: 0 auto 20px auto;">
       <div class="field">
@@ -573,7 +585,7 @@
   <div class="gf-feature-modal" role="dialog" aria-modal="true" aria-labelledby="fmvTitle" onclick="event.stopPropagation()">
     <button type="button" class="gf-feature-modal-close" aria-label="Close" onclick="closeFeatureModal('venue')">×</button>
     <h2 id="fmvTitle">For Venues</h2>
-    <div class="gf-fm-sub">Everything GigsFill gives you to run live music at your venue.</div>
+    <div class="gf-fm-sub">Fill your calendar without the phone tag — self-service for the bands, full control for you.</div>
     <ul>
       <li><strong>Post gigs in seconds.</strong> Single-slot, multi-slot, or recurring weekly — all from one calendar view.</li>
       <li><strong>Auto-blast open gigs.</strong> Notify every qualified artist within a radius you choose — fill open nights fast.</li>
