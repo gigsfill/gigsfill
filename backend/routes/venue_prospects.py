@@ -404,3 +404,41 @@ async def reorder_prospects(data: dict, admin=Depends(check_admin), db=Depends(g
                    {"o": position, "id": pid})
     db.commit()
     return {"ok": True, "count": len(clean)}
+
+
+@router.put("/{prospect_id}/notes/{note_id}")
+async def update_note(prospect_id: int, note_id: int, data: dict,
+                      admin=Depends(check_admin), db=Depends(get_db)):
+    """Correct an entry after the fact — the wording or the date.
+
+    A log is only trustworthy if a typo can be fixed without deleting the
+    record of the conversation. Scoped to its prospect for the same reason
+    the delete is: an id from elsewhere must not reach someone else's log.
+    """
+    sets, params = [], {"id": note_id, "p": prospect_id}
+
+    if "body" in data:
+        body = (data.get("body") or "").strip()[:MAX_NOTE]
+        if not body:
+            raise HTTPException(400, "An entry can't be empty — delete it instead.")
+        sets.append("body = :body")
+        params["body"] = body
+
+    if "note_date" in data:
+        note_date = (data.get("note_date") or "").strip()[:10]
+        if note_date and not re.match(r"^\d{4}-\d{2}-\d{2}$", note_date):
+            raise HTTPException(400, "That date doesn't look right.")
+        sets.append("note_date = :nd")
+        params["nd"] = note_date or None
+
+    if not sets:
+        raise HTTPException(400, "Nothing to change.")
+
+    result = db.execute(text(
+        f"UPDATE venue_prospect_notes SET {', '.join(sets)} "
+        f"WHERE id = :id AND prospect_id = :p"), params)
+    if not result.rowcount:
+        db.rollback()
+        raise HTTPException(404, "That entry is already gone.")
+    db.commit()
+    return {"ok": True}

@@ -88,8 +88,10 @@
   function logHtml(r) {
     var entries = (r.notes || []).map(function (n) {
       return '<div class="vp-log-row" data-note="' + n.id + '">' +
-        '<span class="vp-log-date">' + esc(fmtDate(n.note_date)) + "</span>" +
-        '<span class="vp-log-body">' + esc(n.body) + "</span>" +
+        '<input type="date" class="vp-log-date vp-inline" data-note-field="note_date" ' +
+          'value="' + esc((n.note_date || "").slice(0, 10)) + '" aria-label="Date of this entry">' +
+        '<input type="text" class="vp-log-body vp-inline" data-note-field="body" ' +
+          'value="' + esc(n.body) + '" aria-label="Entry text">' +
         '<button type="button" class="vp-log-del" title="Delete this entry" ' +
         'aria-label="Delete entry">\u00d7</button>' +
         "</div>";
@@ -192,6 +194,22 @@
       .catch(function (e) { say((e && e.message) || "Couldn't save that — try again."); });
   }
 
+  function saveNote(pid, nid, field, value) {
+    var body = {};
+    body[field] = value;
+    say("Saving\u2026");
+    return window.apiPutSafe("/api/venue-prospects/" + pid + "/notes/" + nid, body)
+      .then(function () { say("Saved."); })
+      .catch(function (e) { say((e && e.message) || "Couldn't save that entry."); });
+  }
+
+  var noteTimers = {};
+  function saveNoteSoon(pid, nid, field, value) {
+    var key = nid + ":" + field;
+    clearTimeout(noteTimers[key]);
+    noteTimers[key] = setTimeout(function () { saveNote(pid, nid, field, value); }, 700);
+  }
+
   var timers = {};
   function saveSoon(id, field, value) {
     var key = id + ":" + field;
@@ -212,6 +230,21 @@
   listEl.addEventListener("input", function (e) {
     var row = e.target.closest && e.target.closest(".vp-row");
     if (!row || e.target.tagName !== "INPUT") return;
+
+    var noteField = e.target.getAttribute("data-note-field");
+    if (noteField) {
+      var logRow = e.target.closest(".vp-log-row");
+      var pid = row.getAttribute("data-id");
+      var nid = logRow && logRow.getAttribute("data-note");
+      if (!nid) return;
+      var rec0 = byId(pid);
+      var note = rec0 && (rec0.notes || []).filter(function (n) {
+        return String(n.id) === String(nid); })[0];
+      if (note) note[noteField] = e.target.value;
+      saveNoteSoon(pid, nid, noteField, e.target.value);
+      return;
+    }
+
     var field = e.target.getAttribute("data-f");
     if (!field) return;
     var id = row.getAttribute("data-id"), rec = byId(id);
