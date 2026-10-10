@@ -3656,3 +3656,131 @@ def send_admin_pending_demo_digest(cursor) -> int:
     ok = _send_email_via_smtp(smtp, admin_email, subject_prefix, html)
     logger.info(f"[ADMIN_DIGEST] sent to {admin_email}: ok={ok} pending={total_pending} actionable={total_actionable}")
     return 1 if ok else -1
+
+
+# ─── Book a demo directly, without waiting to be asked ────────────────────
+
+@router.post("/api/admin/demo-requests/direct")
+def admin_create_direct_demo(data: dict, request: Request,
+                             admin=Depends(check_admin), db=Depends(get_db)):
+    """Create an already-scheduled demo from the admin panel.
+
+    The public form exists for people who find GigsFill and ask. The useful
+    half of the pipeline is the opposite: a venue met in person, or on a
+    call, who says "sure, show me". Until now that had to be faked by
+    filling in the prospect's own form for them.
+
+    This writes the request and confirms it in one step — one slot, status
+    already `scheduled` — and then sends the **same** confirmation emails
+    and the same .ics the normal path sends, so what lands in the
+    prospect's inbox is identical whichever way the demo was booked.
+    """
+    first_name = (data.get("first_name") or "").strip()[:60]
+    last_name = (data.get("last_name") or "").strip()[:60]
+    name = (data.get("name") or f"{first_name} {last_name}").strip()[:120]
+    if not first_name and " " in name:
+        first_name, last_name = [p.strip()[:60] for p in name.split(" ", 1)]
+    email = (data.get("email") or "").strip()[:200]
+    date = (data.get("date") or "").strip()[:10]
+    time_str = (data.get("time") or "").strip()[:5]
+
+    if not name or len(name) < 2:
+        raise HTTPException(400, "Who's the demo with?")
+    if not email or not _EMAIL_RE.match(email):
+        raise HTTPException(400, "That email doesn't look right — they need it to get the invite.")
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", date):
+        raise HTTPException(400, "Pick a date for the demo.")
+    if not re.match(r"^\d{1,2}:\d{2}$", time_str):
+        raise HTTPException(400, "Pick a time for the demo.")
+
+    slot = {"date": date, "time": time_str}
+    # Same guard the accept path uses. Booking something for last Tuesday
+    # sends a confirmation nobody can act on.
+    if _slot_is_past(slot):
+        raise HTTPException(400, "That time has already passed — pick a later one.")
+
+    now_iso = datetime.utcnow().isoformat(timespec="seconds")
+    hh, mm = _slot_hour_minute(slot)
+    scheduled_at = f"{date}T{hh:02d}:{mm:02d}:00"
+
+    db.execute(text("""
+        INSERT INTO demo_requests
+            (name, first_name, last_name, email, phone, entity_type, entity_name,
+             city, state, notes, preferred_slots_json, status,
+             scheduled_slot_index, scheduled_at, responded_at)
+        VALUES (:name, :first_name, :last_name, :email, :phone, :entity_type, :entity_name,
+                :city, :state, :notes, :slots, 'scheduled', 0, :sat, :ra)
+    """), {
+        "name": name, "first_name": first_name or None, "last_name": last_name or None,
+        "email": email,
+        "phone": (data.get("phone") or "").strip()[:40] or None,
+        "entity_type": (data.get("entity_type") or "").strip().lower() or None,
+        "entity_name": (data.get("entity_name") or "").strip()[:200] or None,
+        "city": (data.get("city") or "").strip()[:100] or None,
+        "state": (data.get("state") or "").strip()[:2] or None,
+        "notes": (data.get("notes") or "").strip()[:2000] or None,
+        "slots": json.dumps([slot]),
+        "sat": scheduled_at, "ra": now_iso,
+    })
+    db.commit()
+
+    req_id = db.execute(text(
+        "SELECT id FROM demo_requests WHERE email = :e ORDER BY id DESC LIMIT 1"
+    ), {"e": email}).scalar()
+
+    row = dict(db.execute(text("SELECT * FROM demo_requests WHERE id = :id"),
+                          {"id": req_id}).mappings().first())
+
+    sent = True
+    try:
+        smtp = _get_smtp(db)
+        site_url = _get_site_url(db)
+        admin_email = _get_admin_email(db)
+        meeting_url = _get_meeting_url(row, db)
+        # mode="new": the prospect never proposed times, so nothing was
+        # "changed" — the copy must not imply they picked this slot.
+        prospect_html = _build_prospect_confirmation_html(
+            row, slot, site_url, mode="new", prior_slot=None, meeting_url=meeting_url)
+        admin_html = _build_admin_confirmation_html(
+            row, slot, site_url, mode="new", prior_slot=None, meeting_url=meeting_url)
+        ics = _build_ics(row, slot, meeting_url=meeting_url)
+        _send_email_via_smtp(
+            smtp, email,
+            f"Your GigsFill demo is confirmed — {_fmt_slot_human(slot)}",
+            prospect_html,
+            attachments=[("gigsfill-demo.ics", "text/calendar", ics)])
+        _send_email_via_smtp(
+            smtp, admin_email,
+            f"[Demo Booked] {name} — {_fmt_slot_human(slot)}",
+            admin_html,
+            attachments=[("gigsfill-demo.ics", "text/calendar", ics)])
+    except Exception as e:
+        # The demo is on the calendar either way; say so rather than
+        # pretending the invite went out.
+        sent = False
+        logger.error(f"direct demo confirmation email failed for {req_id}: {e}", exc_info=True)
+
+    _append_history(db, req_id, {
+        "action": "scheduled",
+        "actor": "admin_direct",
+        "actor_user_id": getattr(admin, "id", None) if admin else None,
+        "confirm_mode": "new",
+        "slot_index": 0,
+        "slot": slot,
+        "email_sent": sent,
+    })
+    db.commit()
+
+    try:
+        log_admin_action(db, admin, "demo_request_direct",
+                         target_table="demo_requests", target_id=req_id,
+                         metadata={"slot": slot, "prospect_email": email})
+    except Exception:
+        pass
+
+    logger.info(f"[DEMO] booked directly with {name} <{email}> for {_fmt_slot_human(slot)}")
+    return {"ok": True, "id": req_id, "slot": slot, "email_sent": sent,
+            "message": (f"Booked with {name} for {_fmt_slot_human(slot)}."
+                        if sent else
+                        f"Booked with {name} for {_fmt_slot_human(slot)}, "
+                        "but the confirmation email didn't send — use Resend link.")}

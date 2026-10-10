@@ -1581,6 +1581,71 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
         </div>
       </div>
 
+      <!-- Book a demo directly. The public form is for people who find
+           GigsFill and ask; this is for the opposite and more useful half —
+           a venue met in person who says "sure, show me". Collapsed by
+           default so it never pushes the queue down the page. -->
+      <div class="content-card" style="padding:14px;margin-bottom:10px;">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <span style="font-size:0.85rem;font-weight:700;color:var(--text);">Book a demo directly</span>
+          <span style="font-size:0.7rem;color:var(--text-gray);flex:1 1 14rem;">Someone you've already spoken to. Goes straight to scheduled and sends them the same confirmation and calendar invite.</span>
+          <button type="button" id="demoDirectToggle"
+                  style="padding:6px 14px;background:rgba(139,92,246,0.18);border:1px solid rgba(139,92,246,0.45);border-radius:6px;color:#c4b5fd;cursor:pointer;font-size:0.74rem;font-weight:700;">+ New demo</button>
+        </div>
+        <!-- Outside the collapsible block: closing the form on success must
+             not take the confirmation with it. -->
+        <div id="demoDirectMsg" style="font-size:0.76rem;margin-top:8px;"></div>
+
+        <div id="demoDirectForm" style="display:none;margin-top:12px;">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(11rem,1fr));gap:10px 14px;">
+            <div class="field">
+              <label style="font-size:0.7rem;">Their name *</label>
+              <input type="text" id="ddName" placeholder="Pat Reyes" autocomplete="off" style="padding:7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;">
+            </div>
+            <div class="field">
+              <label style="font-size:0.7rem;">Email *</label>
+              <input type="email" id="ddEmail" placeholder="pat@thedeck.com" autocomplete="off" style="padding:7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;">
+            </div>
+            <div class="field">
+              <label style="font-size:0.7rem;">Phone</label>
+              <input type="tel" id="ddPhone" placeholder="(805) 555-0100" autocomplete="off" style="padding:7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;">
+            </div>
+            <div class="field">
+              <label style="font-size:0.7rem;">Venue / band</label>
+              <input type="text" id="ddEntityName" placeholder="The Deck" autocomplete="off" style="padding:7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;">
+            </div>
+            <div class="field">
+              <label style="font-size:0.7rem;">They are a</label>
+              <select id="ddEntityType" style="padding:7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;background:#151b28;border:1px solid #333;border-radius:6px;color:var(--text-white);">
+                <option value="venue" selected>Venue</option>
+                <option value="artist">Artist</option>
+                <option value="">Not sure</option>
+              </select>
+            </div>
+            <div class="field">
+              <label style="font-size:0.7rem;">City</label>
+              <input type="text" id="ddCity" placeholder="Thousand Oaks" autocomplete="off" style="padding:7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;">
+            </div>
+            <div class="field">
+              <label style="font-size:0.7rem;">Date *</label>
+              <input type="date" id="ddDate" style="padding:7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;">
+            </div>
+            <div class="field">
+              <label style="font-size:0.7rem;">Time *</label>
+              <input type="time" id="ddTime" step="900" style="padding:7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;">
+            </div>
+          </div>
+          <div class="field" style="margin-top:4px;">
+            <label style="font-size:0.7rem;">Notes (only you see these)</label>
+            <input type="text" id="ddNotes" placeholder="Met at the bar Thursday — books Fri/Sat, wants to stop texting bands" autocomplete="off" style="padding:7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;">
+          </div>
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px;">
+            <button type="button" id="demoDirectSubmit" class="btn primary" style="padding:7px 18px;font-size:0.78rem;">Book it &amp; send the invite</button>
+            <button type="button" id="demoDirectCancel" style="background:none;border:none;color:var(--text-gray);font-size:0.74rem;cursor:pointer;text-decoration:underline;">Cancel</button>
+          </div>
+        </div>
+      </div>
+
       <div class="content-card" style="padding:14px;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:10px;flex-wrap:wrap;">
           <div>
@@ -2544,6 +2609,7 @@ function switchTemplatesSubTab(tab) {
      The auto-open-on-?reschedule path inside it is gated to homepage only. -->
 <script src="/app/static/js/demo-request-modal.js?v=23"></script>
 <script src="/app/static/js/admin-demos.js?v=28"></script>
+<script src="/app/static/js/admin-demo-direct.js?v=2"></script>
 <script src="/app/static/js/admin-contact.js?v=11"></script>
 <script src="/app/static/js/admin-init.js?v=7"></script>
 <script src="/app/static/js/admin-traffic-trails.js?v=5"></script>
