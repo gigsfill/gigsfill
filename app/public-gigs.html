@@ -805,25 +805,6 @@
          style="font-size:1.06rem;line-height:1.4;color:#fbbf24;font-weight:700;">No gigs here yet.</div>
     <div id="emptyCityBody"
          style="font-size:0.86rem;line-height:1.5;color:var(--text-white);margin:4px 0 11px;"></div>
-    <!-- The primary action in a town with no inventory. The two account
-         buttons below assume someone wants to join today; this one works
-         for the far more common visitor who just wanted to see a gig and
-         found none. Hidden unless an actual city was searched — there is
-         nothing to notify anyone about on a bad filter combination. -->
-    <div id="emptyCityNotify" style="margin:0 0 11px;">
-      <div id="emptyCityNotifyForm" style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
-        <input type="email" id="emptyCityEmail" placeholder="you@email.com" autocomplete="email"
-               style="flex:1 1 11rem;min-width:0;max-width:16rem;padding:7px 12px;font-size:0.82rem;border-radius:8px;
-                      background:rgba(0,0,0,0.35);border:1px solid rgba(245,158,11,0.4);color:var(--text-white);">
-        <button type="button" id="emptyCityNotifyBtn"
-                style="padding:7px 14px;font-size:0.8rem;border-radius:8px;cursor:pointer;font-weight:600;
-                       background:rgba(245,158,11,0.22);border:1px solid rgba(245,158,11,0.75);color:#fbbf24;">
-          Notify me
-        </button>
-      </div>
-      <div id="emptyCityNotifyMsg" style="display:none;font-size:0.82rem;color:#fbbf24;"></div>
-    </div>
-
     <div style="display:flex;gap:10px;justify-content:center;align-items:center;flex-wrap:wrap;">
       <!-- ?role= is what signup-new.html reads to skip the Step-1 role
            picker; ?type= would be silently ignored.
@@ -841,6 +822,28 @@
          title="Create a free account and tell the venues you work with about GigsFill.com"
          style="padding:7px 16px;font-size:0.8rem;background:transparent;
                 border:1px solid rgba(245,158,11,0.75);color:#fbbf24;">Create an Artist Account</a>
+    </div>
+
+    <!-- The third way out, for the visitor neither button fits: someone who
+         only wanted to see a gig near them and isn't signing up for
+         anything today. Sits below the accounts because it asks for less,
+         and separated by a hairline so it reads as its own offer rather
+         than a third button. Hidden unless a real city was searched —
+         there's nothing to notify anyone about on a bad filter mix. -->
+    <div id="emptyCityNotify"
+         style="margin:12px auto 0;padding-top:11px;max-width:28rem;
+                border-top:1px solid rgba(245,158,11,0.28);">
+      <div id="emptyCityNotifyForm" style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+        <input type="email" id="emptyCityEmail" placeholder="you@email.com" autocomplete="email"
+               style="flex:1 1 10rem;min-width:0;max-width:15rem;padding:7px 12px;font-size:0.82rem;border-radius:8px;
+                      background:rgba(0,0,0,0.35);border:1px solid rgba(245,158,11,0.4);color:var(--text-white);">
+        <button type="button" id="emptyCityNotifyBtn"
+                style="padding:7px 14px;font-size:0.8rem;border-radius:8px;cursor:pointer;font-weight:600;
+                       background:rgba(245,158,11,0.22);border:1px solid rgba(245,158,11,0.75);color:#fbbf24;">
+          Notify Me When Gigs Are Posted
+        </button>
+      </div>
+      <div id="emptyCityNotifyMsg" style="display:none;font-size:0.82rem;color:#fbbf24;"></div>
     </div>
   </div>
 </div>
@@ -889,7 +892,7 @@
 
 <script src="/app/static/js/city-autocomplete.js?v=3"></script>
 <script src="/app/static/js/gf-analytics.js?v=1"></script>
-<script src="/app/static/js/public-gigs.js?v=25"></script>
+<script src="/app/static/js/public-gigs.js?v=26"></script>
 
 <script src="/app/static/js/gf-modals.js?v=10"></script>
 <script src="/app/static/js/venue-gig-details-modal.js?v=4"></script>

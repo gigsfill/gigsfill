@@ -967,7 +967,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     form.style.display = 'flex';
     msg.style.display = 'none';
     const btn = document.getElementById('emptyCityNotifyBtn');
-    if (btn) { btn.disabled = false; btn.textContent = "Notify me"; }
+    if (btn) { btn.disabled = false; btn.textContent = "Notify Me When Gigs Are Posted"; }
   }
 
   async function submitCoverageRequest() {
@@ -1024,7 +1024,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       msg.textContent = (e && e.message) || 'Couldn’t save that — try again in a moment.';
       msg.style.display = '';
       btn.disabled = false;
-      btn.textContent = "Notify me";
+      btn.textContent = "Notify Me When Gigs Are Posted";
     }
   }
 
