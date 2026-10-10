@@ -75,6 +75,30 @@ async function loadAffChecklist() {
   } catch (e) {}
 }
 
+// What the affiliate link actually earns.
+//
+// This used to read "you'll earn a commission on every gig they book",
+// which names no rate and no base — so people filled in their own number,
+// and the number they imagine is a percentage of the gig. It isn't: the
+// commission is a share of GigsFill's platform fee, which is a fraction of
+// a fraction. Saying so plainly is the difference between an affiliate who
+// is pleased and one who feels misled.
+//
+// The rate is read from platform_settings via /program-settings rather than
+// written into the sentence, so changing the setting can never leave this
+// copy lying.
+var _affSettings = null;
+
+function affiliateExplainerText() {
+  var rate = _affSettings && _affSettings.rate_percent;
+  var rateTxt = (rate || rate === 0) ? rate + "%" : "a set percentage";
+  return "Share this link with venue owners. When they sign up using it, " +
+         "they're permanently linked to your affiliate account and you'll earn " +
+         rateTxt + " of GigsFill's platform fee on every gig they book — " +
+         "a share of our fee, not of your gig pay. It's small per gig, but it " +
+         "keeps paying for as long as that venue keeps booking.";
+}
+
 // ── Program Settings (dynamic payout schedule footer) ────────────────────────
 
 async function loadAffProgramSettings() {
@@ -92,6 +116,12 @@ async function loadAffProgramSettings() {
       }
       return;
     }
+
+    // Stash for the link modal, which may have been built before this
+    // resolved — so refresh its copy here too rather than assuming an order.
+    _affSettings = s;
+    const explainer = document.getElementById('affLinkExplainer');
+    if (explainer) explainer.textContent = affiliateExplainerText();
 
     const rate     = s.rate_percent;
     const reduced  = s.reduced_rate_percent;
@@ -254,8 +284,8 @@ function copyAffCode() {
           <button onclick="document.getElementById('affCopyLinkModal').style.display='none'"
             style="background:transparent;border:none;color:var(--text-gray);font-size:1.2rem;cursor:pointer;padding:0 4px;">✕</button>
         </div>
-        <p style="font-size:0.82rem;color:var(--text-gray);margin:0 0 16px;line-height:1.6;">
-          Share this link with venue owners. When they sign up using it, they'll be permanently linked to your affiliate account and you'll earn a commission on every gig they book.
+        <p id="affLinkExplainer" style="font-size:0.82rem;color:var(--text-gray);margin:0 0 16px;line-height:1.6;">
+          ${affiliateExplainerText()}
         </p>
         <div style="display:flex;gap:8px;align-items:center;background:rgba(255,255,255,0.04);border:1px solid var(--border);border-radius:8px;padding:10px 14px;">
           <span id="affCopyLinkUrl" style="flex:1;font-size:0.82rem;color:var(--cyan);font-family:monospace;word-break:break-all;"></span>
