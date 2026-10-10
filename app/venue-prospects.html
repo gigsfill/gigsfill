@@ -192,6 +192,10 @@
     .vp-row.vp-drop-above { box-shadow: 0 -2px 0 0 var(--cyan); }
     .vp-row.vp-drop-below { box-shadow: 0 2px 0 0 var(--cyan); }
 
+    #vp-add-panel input, #vp-add-panel select {
+      min-width: 0; padding: 7px 10px; font-size: 0.8rem; border-radius: 7px;
+      background: #151b28; color: var(--text-white); border: 1px solid #333;
+    }
     .vp-save { font-size: 0.7rem; color: var(--text-gray); min-height: 1em; margin-top: 10px; }
     .vp-empty { color: var(--text-gray); font-size: 0.85rem; padding: 20px 2px; }
     @media (max-width: 560px) { .vp-wrap { padding: 20px 14px 56px; } }
@@ -220,12 +224,41 @@
     <button class="vp-chip" id="vp-add" type="button" style="margin-left:auto;">+ Add venue</button>
   </div>
 
+
+  <!-- Add a venue found out in the world rather than on a listings site.
+       Was a window.prompt that took a name and nothing else — which meant
+       every other field had to be filled in afterwards on the row, and
+       prompt() is blocked outright in some browsers. -->
+  <div id="vp-add-panel" style="display:none;margin:12px 0 0;padding:13px 15px;border-radius:10px;
+       background:rgba(6,182,212,0.07);border:1px solid rgba(6,182,212,0.35);">
+    <div style="font-size:0.78rem;font-weight:700;color:var(--cyan);margin-bottom:10px;">Add a venue</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(10rem,1fr));gap:9px;">
+      <input type="text" id="va-name" placeholder="Venue name *" aria-label="Venue name">
+      <input type="text" id="va-city" placeholder="City" aria-label="City">
+      <input type="text" id="va-address" placeholder="Street address" aria-label="Address">
+      <input type="tel"  id="va-phone" placeholder="Phone" aria-label="Phone">
+      <input type="text" id="va-website" placeholder="Website" aria-label="Website">
+      <select id="va-tier" aria-label="Area">
+        <option value="cv">Conejo Valley · 0–20 min</option>
+        <option value="sm">Simi &amp; Moorpark · 20–35 min</option>
+        <option value="vc">Ventura County · 35–60 min</option>
+      </select>
+    </div>
+    <input type="text" id="va-nights" placeholder="Music nights — e.g. Live music Fri/Sat, open mic Weds"
+           aria-label="Music nights" style="width:100%;box-sizing:border-box;margin-top:9px;">
+    <div style="display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap;">
+      <button type="button" id="va-save" class="vp-chip"
+              style="background:rgba(6,182,212,0.2);color:var(--cyan);border-color:rgba(6,182,212,0.6);font-weight:700;">Add venue</button>
+      <button type="button" id="va-cancel" class="vp-chip">Cancel</button>
+    </div>
+  </div>
+
   <div id="vp-list"><p class="vp-empty">Loading…</p></div>
   <p class="vp-save" id="vp-save"></p>
 </div>
 
 <script src="/app/static/js/auth.guard.js"></script>
 <script src="/app/static/js/api-globals.js"></script>
-<script src="/app/static/js/venue-prospects.js?v=5"></script>
+<script src="/app/static/js/venue-prospects.js?v=6"></script>
 </body>
 </html>

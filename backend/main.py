@@ -178,6 +178,13 @@ def ensure_vanity_backfill():
     """Generate a vanity slug for every artist/venue that doesn't have one
     yet. Idempotent — safe to run on every startup. Cheap query when the
     backfill is already done."""
+    # `logger` is not a module-level name in main.py, so both log calls
+    # below used to raise NameError — turning a skipped backfill into a
+    # failure to boot, and turning a *successful* backfill into one too.
+    # Production only ever survived it because the backfill inserts nothing
+    # and doesn't raise; the first entity missing a slug would have taken
+    # the site down on the next restart.
+    _log = logging.getLogger("gigsfill.boot")
     try:
         from backend.db import SessionLocal
         from backend.routes.vanity import backfill_existing_entities
@@ -185,14 +192,14 @@ def ensure_vanity_backfill():
         try:
             inserted = backfill_existing_entities(db)
             if inserted["artists"] or inserted["venues"]:
-                logger.info(
+                _log.info(
                     f"✅ Vanity URLs backfilled: "
                     f"{inserted['artists']} artists, {inserted['venues']} venues"
                 )
         finally:
             db.close()
     except Exception as e:
-        logger.warning(f"Vanity backfill skipped: {e}", exc_info=True)
+        _log.warning(f"Vanity backfill skipped: {e}", exc_info=True)
 
 
 ensure_vanity_backfill()

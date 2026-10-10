@@ -494,12 +494,67 @@
     query = this.value.trim().toLowerCase();
     render();
   });
+  // ── add a venue ──────────────────────────────────────────────────────
+  function addPanel() { return document.getElementById("vp-add-panel"); }
+
+  function setAddOpen(open) {
+    var panel = addPanel();
+    if (!panel) return;
+    panel.style.display = open ? "" : "none";
+    document.getElementById("vp-add").setAttribute("aria-pressed", String(open));
+    if (open) {
+      // Default the area to whatever group is being looked at, since that's
+      // almost always where the new one belongs.
+      var tier = document.getElementById("va-tier");
+      if (tier && filterTier !== "all") tier.value = filterTier;
+      var n = document.getElementById("va-name");
+      if (n) n.focus();
+    }
+  }
+
+  function addField(id) {
+    var el = document.getElementById(id);
+    return el ? (el.value || "").trim() : "";
+  }
+
+  async function createVenue() {
+    var name = addField("va-name");
+    if (!name) { say("A venue needs a name."); document.getElementById("va-name").focus(); return; }
+    say("Adding\u2026");
+    try {
+      await window.apiPostSafe("/api/venue-prospects", {
+        name: name,
+        city: addField("va-city"),
+        address: addField("va-address"),
+        phone: addField("va-phone"),
+        website: addField("va-website"),
+        nights: addField("va-nights"),
+        tier: addField("va-tier") || "cv"
+      });
+      ["va-name", "va-city", "va-address", "va-phone", "va-website", "va-nights"]
+        .forEach(function (id) { var el = document.getElementById(id); if (el) el.value = ""; });
+      setAddOpen(false);
+      await load();
+      say("Added " + name + ".");
+    } catch (e) {
+      say((e && e.message) || "Couldn't add that venue.");
+    }
+  }
+
   document.getElementById("vp-add").addEventListener("click", function () {
-    var name = window.prompt ? window.prompt("Venue name?") : null;
-    if (!name || !name.trim()) return;
-    window.apiPostSafe("/api/venue-prospects", { name: name.trim(), tier: filterTier === "all" ? "cv" : filterTier })
-      .then(function () { load(); say("Added " + name.trim() + "."); })
-      .catch(function (e) { say((e && e.message) || "Couldn't add that."); });
+    setAddOpen(addPanel() && addPanel().style.display === "none");
+  });
+  document.addEventListener("click", function (e) {
+    if (!e.target || !e.target.id) return;
+    if (e.target.id === "va-save") createVenue();
+    else if (e.target.id === "va-cancel") setAddOpen(false);
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Enter" || !e.target || !e.target.id) return;
+    if (e.target.id.indexOf("va-") === 0 && e.target.tagName === "INPUT") {
+      e.preventDefault();
+      createVenue();
+    }
   });
 
   function renderTierChips() {

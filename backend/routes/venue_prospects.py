@@ -138,9 +138,9 @@ async def add_prospect(patch: ProspectPatch, admin=Depends(check_admin), db=Depe
         raise HTTPException(400, "A venue needs a name.")
     db.execute(text("""
         INSERT INTO venue_prospects (tier, name, city, address, nights, fit,
-                                     phone, website, email, contact_name, status, note)
+                                     phone, website, email, contact_name, status, note, source)
         VALUES (:tier, :name, :city, :address, :nights, :fit,
-                :phone, :website, :email, :contact_name, '', :note)
+                :phone, :website, :email, :contact_name, '', :note, 'manual')
     """), {
         "tier": _clean("tier", patch.tier) or "cv",
         "name": name,
