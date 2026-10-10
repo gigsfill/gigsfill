@@ -331,9 +331,37 @@
   listEl.addEventListener("keydown", function (e) {
     if (e.key !== "Enter") return;
     var t = e.target;
-    if (!t.classList || !t.classList.contains("vp-log-body-in")) return;
+    if (!t.classList) return;
+    var row = t.closest(".vp-row");
+    if (!row) return;
+
+    // New entry: Enter adds it.
+    if (t.classList.contains("vp-log-body-in")) {
+      e.preventDefault();
+      addNote(row);
+      return;
+    }
+
+    // Any field that autosaves on a pause: Enter commits it now and steps
+    // out, so there's a definite "that's in" rather than waiting out a
+    // timer and wondering. Blurring is the visible half — the field drops
+    // its focus ring and reads as text again.
+    var noteField = t.getAttribute("data-note-field");
+    var field = t.getAttribute("data-f");
+    if (!noteField && !field) return;
     e.preventDefault();
-    addNote(t.closest(".vp-row"));
+
+    var pid = row.getAttribute("data-id");
+    if (noteField) {
+      var logRow = t.closest(".vp-log-row");
+      var nid = logRow && logRow.getAttribute("data-note");
+      if (!nid) return;
+      clearTimeout(noteTimers[nid + ":" + noteField]);   // beat the debounce
+      saveNote(pid, nid, noteField, t.value).then(function () { t.blur(); });
+    } else {
+      clearTimeout(timers[pid + ":" + field]);
+      save(pid, field, t.value).then(function () { t.blur(); });
+    }
   });
 
   // ── drag to reorder ──────────────────────────────────────────────────
