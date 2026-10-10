@@ -350,9 +350,17 @@
          -forth texting/calling" — because his words beat ours. -->
     <p style="max-width: 31rem; margin: 0 auto 18px; font-size: clamp(0.8rem, 2.2vw, 0.88rem);
               line-height: 1.6; font-style: italic; color: var(--text-gray);">
-      No more back-and-forth texting to lock down one Saturday.
-      <span style="color: #e8ecf5; font-weight: 600;">Venues post their open nights, artists book them</span>
-      — contracts and payment handled.
+      <!-- The whole line is the venue door. The title says so before the
+           click, because an artist reading this sentence would otherwise
+           land on a page addressed to somebody else. -->
+      <a id="heroPitch" href="/app/venue-interest.html"
+         title="Run a venue? Tell us how you book live music now and we'll call you — no account, no card."
+         style="color: inherit; text-decoration: none; border-bottom: 1px dotted rgba(255,255,255,0.28);
+                padding-bottom: 1px;">
+        No more back-and-forth texting to lock down one Saturday.
+        <span style="color: #e8ecf5; font-weight: 600;">Venues post their open nights, artists book them</span>
+        — contracts and payment handled.
+      </a>
     </p>
 
     <div class="auth-panel" style="max-width: 420px; margin: 0 auto 20px auto;">
@@ -813,6 +821,7 @@
      Delegated listeners rather than inline handlers, so this never has to be
      kept in step with the markup above. -->
 <script src="/app/static/js/gf-track.js?v=3"></script>
+<script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script>
 (function () {
   if (typeof window.gfTrack !== 'function') return;
@@ -839,7 +848,8 @@
   document.addEventListener('click', function (e) {
     var t = e.target;
     if (!t || !t.closest) return;
-    if (t.closest('#gfTrailer'))      window.gfTrack('home_click', { target: 'trailer' });
+    if (t.closest('#heroPitch'))      window.gfTrack('home_click', { target: 'hero_pitch' });
+    else if (t.closest('#gfTrailer')) window.gfTrack('home_click', { target: 'trailer' });
     else if (t.closest('#requestDemoBtn')) window.gfTrack('home_click', { target: 'request_demo' });
     else if (t.closest('.feature-card.venue'))  window.gfTrack('home_click', { target: 'for_venues' });
     else if (t.closest('.feature-card.artist')) window.gfTrack('home_click', { target: 'for_artists' });
