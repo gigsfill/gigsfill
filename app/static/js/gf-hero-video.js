@@ -30,7 +30,9 @@
     var z = (entity.hero_zoom == null) ? 1 : Math.max(1, Math.min(4, Number(entity.hero_zoom)));
     if (bg && Number(entity.hero_motion) === 1) {
       bg.style.setProperty("--hero-z", String(z));
-      bg.style.setProperty("--hero-z-max", String(Math.round(z * 1.12 * 1000) / 1000));
+      // 18% travel, same as the reference clip. 12% read as "is that even
+      // moving?" on a wide band.
+      bg.style.setProperty("--hero-z-max", String(Math.round(z * 1.18 * 1000) / 1000));
       // The inline transform the still sets would beat the keyframes.
       bg.style.transform = "";
       bg.classList.add("v2-drift");

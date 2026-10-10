@@ -150,7 +150,9 @@ try {
     to   { transform: scale(var(--hero-z-max, 1.12)); }
   }
   .v2-hero-bg.v2-drift {
-    animation: v2HeroDrift 20s ease-in-out infinite alternate;
+    /* 16s matches the pace of the sample clip this was modelled on;
+       20s was slow enough that people couldn't tell it was moving. */
+    animation: v2HeroDrift 16s ease-in-out infinite alternate;
     will-change: transform;
   }
   @media (prefers-reduced-motion: reduce) {
@@ -944,7 +946,7 @@ try {
      renderVenueReviews; one module serves both profile types. -->
 <script src="/app/static/js/artist-reviews.js?v=2"></script>
 <script src="/app/static/js/public-gigs-list-modal.js?v=12"></script>
-<script src="/app/static/js/gf-hero-video.js?v=1"></script>
+<script src="/app/static/js/gf-hero-video.js?v=2"></script>
 <script src="/app/static/js/venue-profile-v2.js?v=29"></script>
 <script src="/app/static/js/gf-analytics.js?v=1"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>

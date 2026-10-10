@@ -199,8 +199,6 @@
     if (xi && document.activeElement !== xi) xi.value = Math.round(state.logoX);
     if (yi && document.activeElement !== yi) yi.value = Math.round(state.logoY);
     if (chk) chk.checked = !!state.logoOverlay;
-    var mo = $("gfCoverMotionOn");
-    if (mo) mo.checked = !!state.motion;
     if (ovImg) {
       if (avail && state.logoOverlay) {
         ovImg.src = logoImage().file_path;
@@ -470,6 +468,12 @@
       state.ratio = (s.hero_ratio == null) ? DEFAULT_RATIO
                                            : Math.max(1.6, Math.min(5, Number(s.hero_ratio)));
       state.motion = Number(s.hero_motion) === 1;
+      // Reflect it immediately: this control sits on the page, not in
+      // the dialog, so nothing else will come along and sync it. Without
+      // this it always renders unchecked, and switching it "on" when it
+      // was already on looks like the feature doing nothing.
+      var _mo = $("gfCoverMotionOn");
+      if (_mo) _mo.checked = state.motion;
       state.logoOverlay = !!s.hero_logo_overlay;
       state.logoOpacity = (s.hero_logo_opacity == null)
         ? 1 : Math.max(0.1, Math.min(1, Number(s.hero_logo_opacity)));
