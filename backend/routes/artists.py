@@ -206,7 +206,8 @@ def get_artist(artist_id: int, user=Depends(get_current_user), db=Depends(get_db
                 a.hero_logo_opacity,
                 a.hero_logo_scale,
                 a.hero_logo_x,
-                a.hero_logo_y
+                a.hero_logo_y,
+                COALESCE(a.hero_motion, 0) AS hero_motion
             FROM artists a
             WHERE a.id = :id
               AND (

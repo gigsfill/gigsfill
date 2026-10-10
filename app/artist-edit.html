@@ -975,18 +975,6 @@
         profile header shows just your name and details, with no image band.
       </p>
       <div id="gfCoverSummary" style="margin-bottom:12px;"></div>
-      <!-- Slow zoom on the background image. Costs nothing to serve — a CSS
-           animation on the image that's already loading — and it loops
-           seamlessly because it plays in, then the same curve back out.
-           Lives out here rather than inside the framing pop-up: it's a
-           profile setting, not a framing nudge, and behind a button nobody
-           finds it. -->
-      <label style="display:flex;align-items:center;gap:9px;margin:4px 0 12px;
-                    font-size:0.82rem;color:var(--text-white);cursor:pointer;">
-        <input type="checkbox" id="gfCoverMotionOn" style="width:16px;height:16px;padding:0;flex:0 0 auto;">
-        <span>Slowly zoom the background in and out
-          <span style="color:var(--text-gray);">— subtle motion, no video needed</span></span>
-      </label>
 
       <button type="button" id="gfCoverOpen" class="hero-btn">Set Background Image</button>
       <span id="gfCoverSaved" style="display:none;font-size:0.76rem;color:#10b981;margin-left:10px;">Saved</span>
@@ -1274,6 +1262,19 @@
                control still lines up; the group is marked by rules on the
                first and last row rather than a wrapper, which would have
                broken that alignment. -->
+          <!-- Slow zoom on the still: a CSS animation on the image that's
+               already loading, so it costs nothing to serve, and it loops
+               seamlessly because it plays in then the same curve back out.
+               Inside the framing pane on purpose — with no image chosen
+               there is nothing for it to move. -->
+          <div class="gf-row" id="gfCoverMotionRow">
+            <label class="gf-row-lbl" for="gfCoverMotionOn">Motion</label>
+            <label class="gf-switch" style="grid-column: 2 / span 3;">
+              <input type="checkbox" id="gfCoverMotionOn"><span>Slowly zoom the image in and out</span>
+            </label>
+            <span class="gf-row-val"></span>
+          </div>
+
           <div class="gf-row gf-group-top" id="gfCoverLogoRow" style="display:none;">
             <label class="gf-row-lbl" for="gfCoverLogoOn">Logo on Top?</label>
             <label class="gf-switch" style="grid-column: 2 / span 3;">
