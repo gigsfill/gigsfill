@@ -807,6 +807,11 @@
       <button class="tab" onclick="switchTab('affiliates')">Affiliates</button>
       <button class="tab" onclick="switchTab('serverstats')">Server Stats</button>
       <button class="tab" onclick="switchTab('dblogs')">Stats/DB/Logs</button>
+      <!-- Its own page rather than a tab: this one gets worked from a phone
+           between venues, and admin.html is a heavy load for that. -->
+      <a class="tab" href="/app/venue-prospects.html"
+         style="text-decoration:none;display:inline-flex;align-items:center;gap:5px;">
+        📍 Venue Prospects</a>
     </div>
 
     <!-- PLATFORM SETTINGS TAB -->

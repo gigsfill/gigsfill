@@ -662,6 +662,27 @@ class PublicActivity(Base):
     gig = relationship("Gig")
 
 
+class VenueProspect(Base):
+    """The venue outreach list — admin-only. See routes/venue_prospects.py."""
+    __tablename__ = "venue_prospects"
+
+    id = Column(Integer, primary_key=True)
+    tier = Column(Text)                 # 'cv' | 'sm' | 'vc' — drive time band
+    name = Column(Text, nullable=False)
+    city = Column(Text)
+    address = Column(Text)
+    nights = Column(Text)               # the venue's own published schedule
+    fit = Column(Text)                  # 'low' = books through an agency
+    phone = Column(Text)
+    website = Column(Text)
+    email = Column(Text)
+    contact_name = Column(Text)
+    status = Column(Text, default="")
+    note = Column(Text, default="")
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime)
+
+
 class CoverageRequest(Base):
     """Someone searched a town GigsFill has nothing in and asked to be told
     when that changes. Doubles as the demand map — see routes/coverage.py."""

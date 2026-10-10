@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="icon" type="image/svg+xml" href="/app/static/img/GIGSFILL-LOGO-BRANDMARK-FULLCOLOR.svg">
+  <link rel="icon" type="image/png" href="/app/static/img/GIGSFILL-LOGO-BRANDMARK-FULLCOLOR-SMALL.png">
+  <link rel="apple-touch-icon" href="/app/static/img/gigsfill-logo_square.png">
+  <meta name="theme-color" content="#0f1419">
+  <title>Venue Prospects - GigsFill</title>
+  <!-- Admin-only, same pre-paint guard as admin.html: the rows name real
+       businesses and carry notes about conversations with real people. -->
+  <script>
+    (function prospectsPreGuard() {
+      try { document.documentElement.style.visibility = 'hidden'; } catch (_) {}
+      fetch('/api/me', { credentials: 'include' })
+        .then(function (r) { return r.ok ? r.json() : Promise.reject(); })
+        .then(function (me) {
+          var isAdmin = me && (
+            me.is_admin === true || me.is_admin === 'true' ||
+            me.is_admin === 1    || me.is_admin === '1'
+          );
+          if (!isAdmin) { window.location.href = '/app/user-profile.html'; }
+        })
+        .catch(function () { /* auth.guard.js handles the redirect */ });
+    })();
+  </script>
+  <link href="/app/static/css/gigsfill.css?v=14" rel="stylesheet">
+  <link href="/app/static/css/mobile.css" rel="stylesheet">
+  <style>
+    .vp-wrap { max-width: var(--container-max); margin: 0 auto; padding: 32px 20px 64px; }
+    .gradient-title {
+      background: linear-gradient(135deg, var(--purple), var(--cyan));
+      background-clip: text; -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent; display: inline-block; width: fit-content;
+    }
+    .vp-lede { color: var(--text-gray); font-size: 0.85rem; max-width: 46rem; line-height: 1.6; margin: 6px 0 0; }
+
+    .vp-stats { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 0; }
+    .vp-stat {
+      flex: 1 1 7rem; min-width: 0; background: rgba(139,92,246,0.08);
+      border: 1px solid rgba(139,92,246,0.2); border-radius: 8px; padding: 9px 12px;
+    }
+    .vp-stat b { display: block; font-size: 1.3rem; font-weight: 800; color: var(--cyan);
+                 line-height: 1.1; font-variant-numeric: tabular-nums; }
+    .vp-stat span { display: block; font-size: 0.62rem; text-transform: uppercase;
+                    letter-spacing: .07em; color: var(--text-gray); margin-top: 3px; }
+
+    .vp-bar {
+      position: sticky; top: 0; z-index: 20; background: var(--bg);
+      padding: 12px 0; margin-top: 16px; border-bottom: 1px solid rgba(255,255,255,0.08);
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    }
+    .vp-bar input[type="search"] {
+      flex: 1 1 12rem; min-width: 0; padding: 7px 11px; font-size: 0.85rem;
+      background: rgba(255,255,255,0.05); color: var(--text-white);
+      border: 1px solid rgba(255,255,255,0.18); border-radius: 8px;
+    }
+    .vp-chip {
+      font-size: 0.76rem; font-weight: 600; cursor: pointer; padding: 5px 11px;
+      border-radius: 999px; background: rgba(255,255,255,0.05);
+      color: var(--text-muted); border: 1px solid rgba(255,255,255,0.18);
+    }
+    .vp-chip[aria-pressed="true"] {
+      background: rgba(6,182,212,0.18); color: var(--cyan); border-color: rgba(6,182,212,0.6);
+    }
+
+    .vp-group {
+      font-size: 0.68rem; font-weight: 700; color: var(--cyan); text-transform: uppercase;
+      letter-spacing: .09em; margin: 26px 0 8px;
+    }
+    .vp-group em { font-style: normal; color: var(--text-gray); font-weight: 500; letter-spacing: .03em; }
+
+    .vp-row {
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+      padding: 11px 13px; margin-bottom: 8px;
+    }
+    .vp-row.vp-done { opacity: .62; }
+    .vp-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+    .vp-name { font-weight: 700; color: var(--text-white); font-size: 0.92rem; }
+    .vp-city { color: var(--text-gray); font-size: 0.8rem; }
+    .vp-nights { font-size: 0.8rem; color: var(--text-white); margin-top: 3px; }
+    .vp-nights b { color: var(--cyan); font-weight: 600; }
+    .vp-addr { font-size: 0.76rem; color: var(--text-gray); margin-top: 2px; }
+
+    .vp-contact { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .vp-contact input {
+      flex: 1 1 9rem; min-width: 0; padding: 5px 9px; font-size: 0.76rem; border-radius: 7px;
+      background: rgba(255,255,255,0.04); color: var(--text-white);
+      border: 1px solid rgba(255,255,255,0.14);
+    }
+    .vp-note { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 6px 10px;
+               font-size: 0.78rem; border-radius: 7px; background: rgba(255,255,255,0.04);
+               color: var(--text-white); border: 1px solid rgba(255,255,255,0.14); }
+    .vp-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+    .vp-actions select {
+      /* flex children default to auto-sizing from content, but a <select>
+         inside a wrapping flex row stretches to the line without this. */
+      flex: 0 0 auto; width: auto; min-width: 8.5rem;
+      padding: 5px 9px; font-size: 0.78rem; font-weight: 600; border-radius: 7px;
+      background: rgba(255,255,255,0.05); color: var(--text-white);
+      border: 1px solid rgba(255,255,255,0.18);
+    }
+    .vp-link {
+      font-size: 0.74rem; padding: 5px 10px; border-radius: 7px; text-decoration: none;
+      background: rgba(6,182,212,0.12); color: var(--cyan); border: 1px solid rgba(6,182,212,0.35);
+      white-space: nowrap;
+    }
+    .vp-del { margin-left: auto; background: none; border: none; color: var(--text-muted);
+              font-size: 0.74rem; cursor: pointer; text-decoration: underline; }
+
+    .vp-pill { font-size: 0.6rem; font-weight: 700; text-transform: uppercase;
+               letter-spacing: .06em; padding: 2px 7px; border-radius: 999px; white-space: nowrap; }
+    .pill-todo { background: rgba(255,255,255,0.07); color: var(--text-muted); }
+    .pill-warm { background: rgba(245,158,11,0.16); color: #fbbf24; }
+    .pill-cool { background: rgba(6,182,212,0.16); color: var(--cyan); }
+    .pill-ok   { background: rgba(16,185,129,0.16); color: #34d399; }
+    .pill-low  { background: rgba(255,255,255,0.06); color: var(--text-muted); }
+
+    .vp-save { font-size: 0.7rem; color: var(--text-gray); min-height: 1em; margin-top: 10px; }
+    .vp-empty { color: var(--text-gray); font-size: 0.85rem; padding: 20px 2px; }
+    @media (max-width: 560px) { .vp-wrap { padding: 20px 14px 56px; } }
+  </style>
+</head>
+<body>
+
+<div class="vp-wrap">
+  <a href="/app/admin.html" style="font-size:0.78rem;color:var(--cyan);text-decoration:none;">&larr; Back to Admin</a>
+  <h1 class="gradient-title" style="margin:10px 0 0;">Venue Prospects</h1>
+  <p class="vp-lede">Every venue within driving distance that already books live music, with the
+    nights they publish. Worked nearest-first. Status and notes save as you type.</p>
+
+  <div class="vp-stats">
+    <div class="vp-stat"><b id="vp-total">—</b><span>Venues</span></div>
+    <div class="vp-stat"><b id="vp-near">—</b><span>Conejo Valley</span></div>
+    <div class="vp-stat"><b id="vp-touched">—</b><span>Contacted</span></div>
+    <div class="vp-stat"><b id="vp-replied">—</b><span>Replied</span></div>
+    <div class="vp-stat"><b id="vp-signed">—</b><span>Signed Up</span></div>
+  </div>
+
+  <div class="vp-bar">
+    <input type="search" id="vp-q" placeholder="Search venue, city or night…" aria-label="Search venues">
+    <div id="vp-tiers" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
+    <button class="vp-chip" id="vp-open" type="button" aria-pressed="false">Not contacted</button>
+    <button class="vp-chip" id="vp-add" type="button" style="margin-left:auto;">+ Add venue</button>
+  </div>
+
+  <div id="vp-list"><p class="vp-empty">Loading…</p></div>
+  <p class="vp-save" id="vp-save"></p>
+</div>
+
+<script src="/app/static/js/auth.guard.js"></script>
+<script src="/app/static/js/api-globals.js"></script>
+<script src="/app/static/js/venue-prospects.js?v=1"></script>
+</body>
+</html>

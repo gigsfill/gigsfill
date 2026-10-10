@@ -2045,7 +2045,46 @@ def setup_database():
     # demand map.
     cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_coverage_unique "
                    "ON coverage_requests(email, city, state)")
-    
+
+    # The venue outreach list — every room within driving distance that
+    # already books live music, and where we are with each one. Admin-only:
+    # a working list, not site content. Seeded once from
+    # services/venue_prospect_seed.py and owned by whoever works it after
+    # that, so a row deleted on purpose stays deleted.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS venue_prospects (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tier TEXT,
+            name TEXT NOT NULL,
+            city TEXT,
+            address TEXT,
+            nights TEXT,
+            fit TEXT,
+            phone TEXT,
+            website TEXT,
+            email TEXT,
+            contact_name TEXT,
+            status TEXT DEFAULT '',
+            note TEXT DEFAULT '',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME
+        )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_venue_prospects_tier ON venue_prospects(tier)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_venue_prospects_status ON venue_prospects(status)")
+    try:
+        from backend.services.venue_prospect_seed import seed_if_empty
+        _planted = seed_if_empty(cursor)
+        if _planted:
+            # Commit NOW. `_add_columns` issues a rollback after every failed
+            # ALTER, and on an established database every column already
+            # exists — so every later call would discard this seed. Same trap
+            # that silently dropped new default settings for months.
+            cursor.connection.commit()
+            print(f"✅ Seeded {_planted} venue prospects")
+    except Exception as _e:
+        print(f"⚠️  Venue prospect seed skipped: {_e}")
+
     # ==========================================
     # VENUE PAYMENT OVERRIDES (Admin Free Trial)
     # ==========================================
