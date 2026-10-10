@@ -11,6 +11,7 @@ so nothing here is public.
 """
 
 import logging
+from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -71,13 +72,30 @@ async def list_prospects(admin=Depends(check_admin), db=Depends(get_db)):
     reading the whole column.
     """
     rows = db.execute(text("""
-        SELECT id, tier, name, city, address, nights, fit, source,
+        SELECT id, tier, name, city, address, nights, fit, source, sort_order,
                phone, website, email, contact_name, status, note, updated_at
         FROM venue_prospects
         ORDER BY CASE tier WHEN 'inbound' THEN 0 WHEN 'cv' THEN 1 WHEN 'sm' THEN 2 WHEN 'vc' THEN 3 ELSE 4 END,
+                 -- Dragged rows sit where they were put; everything still
+                 -- untouched keeps its alphabetical place below them.
+                 COALESCE(sort_order, 999999),
                  LOWER(COALESCE(city, '')), LOWER(name)
     """)).mappings().all()
-    return {"prospects": [dict(r) for r in rows]}
+    notes = db.execute(text("""
+        SELECT id, prospect_id, note_date, body, created_at
+        FROM venue_prospect_notes
+        ORDER BY COALESCE(note_date, '') DESC, id DESC
+    """)).mappings().all()
+    by_prospect = {}
+    for n in notes:
+        by_prospect.setdefault(n["prospect_id"], []).append(dict(n))
+
+    out = []
+    for r in rows:
+        row = dict(r)
+        row["notes"] = by_prospect.get(row["id"], [])
+        out.append(row)
+    return {"prospects": out}
 
 
 @router.put("/{prospect_id}")
@@ -301,3 +319,88 @@ async def submit_venue_lead(request: Request, data: dict, db=Depends(get_db)):
                        "phone": phone, "email": email, "note": note,
                        "site_url": str(site_url).rstrip("/")})
     return {"ok": True, "name": name}
+
+
+# ─── Contact log ──────────────────────────────────────────────────────────
+#
+# One row per conversation rather than one overwritable box. Working a venue
+# is a sequence — called Tuesday, spoke to the manager Thursday, they want a
+# look next week — and a single field means each entry erases the last.
+
+MAX_NOTE = 2000
+
+
+@router.post("/{prospect_id}/notes")
+async def add_note(prospect_id: int, data: dict,
+                   admin=Depends(check_admin), db=Depends(get_db)):
+    """Append a dated entry to a venue's log."""
+    body = (data.get("body") or "").strip()[:MAX_NOTE]
+    if not body:
+        raise HTTPException(400, "Write something first.")
+
+    note_date = (data.get("note_date") or "").strip()[:10]
+    if note_date and not re.match(r"^\d{4}-\d{2}-\d{2}$", note_date):
+        raise HTTPException(400, "That date doesn't look right.")
+    if not note_date:
+        note_date = datetime.utcnow().date().isoformat()
+
+    exists = db.execute(text("SELECT 1 FROM venue_prospects WHERE id = :id"),
+                        {"id": prospect_id}).first()
+    if not exists:
+        raise HTTPException(404, "That venue is no longer on the list.")
+
+    db.execute(text(
+        "INSERT INTO venue_prospect_notes (prospect_id, note_date, body) "
+        "VALUES (:p, :d, :b)"), {"p": prospect_id, "d": note_date, "b": body})
+    # Touching the parent keeps "when did anything last happen here" honest.
+    db.execute(text("UPDATE venue_prospects SET updated_at = CURRENT_TIMESTAMP "
+                    "WHERE id = :id"), {"id": prospect_id})
+    db.commit()
+
+    row = db.execute(text(
+        "SELECT id, prospect_id, note_date, body, created_at "
+        "FROM venue_prospect_notes WHERE prospect_id = :p ORDER BY id DESC LIMIT 1"
+    ), {"p": prospect_id}).mappings().first()
+    return {"ok": True, "note": dict(row)}
+
+
+@router.delete("/{prospect_id}/notes/{note_id}")
+async def delete_note(prospect_id: int, note_id: int,
+                      admin=Depends(check_admin), db=Depends(get_db)):
+    """Remove one entry. Scoped to its prospect so an id from elsewhere
+    can't delete somebody else's log line."""
+    result = db.execute(text(
+        "DELETE FROM venue_prospect_notes WHERE id = :id AND prospect_id = :p"),
+        {"id": note_id, "p": prospect_id})
+    db.commit()
+    if not result.rowcount:
+        raise HTTPException(404, "That entry is already gone.")
+    return {"ok": True}
+
+
+@router.post("/reorder")
+async def reorder_prospects(data: dict, admin=Depends(check_admin), db=Depends(get_db)):
+    """Set the hand-made call order for a run of venues.
+
+    Takes the ids in their new on-screen order and numbers them from 1.
+    Only the ids sent are touched, so reordering one drive-time group
+    leaves the others exactly as they were.
+    """
+    ids = data.get("ids")
+    if not isinstance(ids, list) or not ids:
+        raise HTTPException(400, "Nothing to reorder.")
+    if len(ids) > 500:
+        raise HTTPException(400, "Too many rows in one go.")
+
+    clean = []
+    for raw in ids:
+        try:
+            clean.append(int(raw))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "That list contains something that isn't a venue.")
+
+    for position, pid in enumerate(clean, start=1):
+        db.execute(text("UPDATE venue_prospects SET sort_order = :o WHERE id = :id"),
+                   {"o": position, "id": pid})
+    db.commit()
+    return {"ok": True, "count": len(clean)}

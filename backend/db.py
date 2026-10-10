@@ -2075,7 +2075,13 @@ def setup_database():
     # 'inbound' — a venue that filled in the short form and asked to be
     # contacted. An inbound row is worth more than the other two put
     # together, so it is marked rather than inferred.
-    _add_columns(cursor, "venue_prospects", ["source TEXT DEFAULT 'seed'"])
+    _add_columns(cursor, "venue_prospects", [
+        "source TEXT DEFAULT 'seed'",
+        # Hand-set call order within a drive-time group. NULL means "never
+        # dragged", and those keep falling back to alphabetical, so the list
+        # only becomes bespoke where someone has actually said so.
+        "sort_order INTEGER",
+    ])
 
     # Header video on the public profile — a short, silent, looping clip
     # behind the hero band. Kept as its own columns rather than another
@@ -2093,6 +2099,41 @@ def setup_database():
             "hero_motion INTEGER DEFAULT 0",
         ])
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_venue_prospects_status ON venue_prospects(status)")
+
+    # Contact log. The prospect row used to carry one overwritable `note`,
+    # which is the wrong shape for the job: working a venue is a sequence of
+    # conversations — called Tuesday, spoke to the manager Thursday, they
+    # want to see it next week — and a single box means each one erases the
+    # last. Each entry is dated, because "when did I last call them" is the
+    # question this list exists to answer.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS venue_prospect_notes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            prospect_id INTEGER NOT NULL,
+            note_date TEXT,
+            body TEXT NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (prospect_id) REFERENCES venue_prospects(id) ON DELETE CASCADE
+        )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_vp_notes_prospect "
+                   "ON venue_prospect_notes(prospect_id, note_date)")
+    # Carry across anything typed into the old single-note box so no
+    # conversation is lost to the change in shape.
+    try:
+        cursor.execute("""
+            INSERT INTO venue_prospect_notes (prospect_id, note_date, body)
+            SELECT vp.id, date(COALESCE(vp.updated_at, CURRENT_TIMESTAMP)), vp.note
+            FROM venue_prospects vp
+            WHERE COALESCE(vp.note, '') != ''
+              AND NOT EXISTS (SELECT 1 FROM venue_prospect_notes n
+                              WHERE n.prospect_id = vp.id)
+        """)
+        if cursor.rowcount:
+            cursor.connection.commit()
+            print(f"✅ Migrated {cursor.rowcount} venue prospect notes into the log")
+    except Exception as _e:
+        print(f"⚠️  Prospect note migration skipped: {_e}")
     try:
         from backend.services.venue_prospect_seed import seed_if_empty
         _planted = seed_if_empty(cursor)

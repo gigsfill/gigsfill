@@ -68,6 +68,44 @@
     return true;
   }
 
+  function fmtDate(d) {
+    if (!d) return "";
+    var parts = String(d).slice(0, 10).split("-");
+    if (parts.length !== 3) return String(d);
+    var dt = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+    if (isNaN(dt.getTime())) return String(d);
+    return dt.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+  }
+
+  function today() {
+    var t = new Date();
+    return t.getFullYear() + "-" + String(t.getMonth() + 1).padStart(2, "0") +
+           "-" + String(t.getDate()).padStart(2, "0");
+  }
+
+  // One line per conversation. Newest first, because the question this
+  // answers is "where did I leave it", not "how did it start".
+  function logHtml(r) {
+    var entries = (r.notes || []).map(function (n) {
+      return '<div class="vp-log-row" data-note="' + n.id + '">' +
+        '<span class="vp-log-date">' + esc(fmtDate(n.note_date)) + "</span>" +
+        '<span class="vp-log-body">' + esc(n.body) + "</span>" +
+        '<button type="button" class="vp-log-del" title="Delete this entry" ' +
+        'aria-label="Delete entry">\u00d7</button>' +
+        "</div>";
+    }).join("");
+
+    return '<div class="vp-log">' + entries +
+      '<div class="vp-log-add">' +
+        '<input type="date" class="vp-log-date-in" value="' + today() +
+          '" aria-label="Date for new entry on ' + esc(r.name) + '">' +
+        '<input type="text" class="vp-log-body-in" ' +
+          'placeholder="Who you spoke to, what they said\u2026" ' +
+          'aria-label="New entry for ' + esc(r.name) + '">' +
+        '<button type="button" class="vp-log-save">Add</button>' +
+      "</div></div>";
+  }
+
   function rowHtml(r) {
     var m = meta(r.status);
     var opts = STATUSES.map(function (s) {
@@ -76,15 +114,19 @@
     }).join("");
     var done = (r.status === "signed" || r.status === "no") ? " vp-done" : "";
 
-    return '<div class="vp-row' + done + '" data-id="' + r.id + '">' +
+    return '<div class="vp-row' + done + '" data-id="' + r.id + '" draggable="true">' +
       '<div class="vp-head">' +
+        '<span class="vp-grip" title="Drag to reorder" aria-hidden="true">\u2630</span>' +
         '<span class="vp-name">' + esc(r.name) + "</span>" +
         '<span class="vp-city">' + esc(r.city || "") + "</span>" +
         '<span class="vp-pill ' + m.pill + '">' + esc(m.short) + "</span>" +
         (r.fit === "low" ? '<span class="vp-pill pill-low">Books touring acts</span>' : "") +
         (r.source === "inbound" ? '<span class="vp-pill pill-ok">Asked us to call</span>' : "") +
       "</div>" +
-      (r.nights ? '<div class="vp-nights"><b>Music:</b> ' + esc(r.nights) + "</div>" : "") +
+      '<div class="vp-nights"><b>Music:</b>' +
+        '<input class="vp-inline" data-f="nights" value="' + esc(r.nights || "") +
+        '" placeholder="Which nights they book \u2014 Fri/Sat, open mic Weds\u2026"' +
+        ' aria-label="Music nights for ' + esc(r.name) + '"></div>' +
       // Some seed rows have no street address and carry the city as a
       // placeholder; printing it again under the city reads as a mistake.
       (r.address && String(r.address).trim().toLowerCase() !== String(r.city || "").trim().toLowerCase()
@@ -95,8 +137,7 @@
         '<input data-f="email"        value="' + esc(r.email || "") + '" placeholder="Email" aria-label="Email for ' + esc(r.name) + '">' +
         '<input data-f="website"      value="' + esc(r.website || "") + '" placeholder="Website" aria-label="Website for ' + esc(r.name) + '">' +
       "</div>" +
-      '<input class="vp-note" data-f="note" value="' + esc(r.note || "") +
-        '" placeholder="Who you spoke to, what they said…" aria-label="Note for ' + esc(r.name) + '">' +
+      logHtml(r) +
       '<div class="vp-actions">' +
         '<select data-f="status" aria-label="Status for ' + esc(r.name) + '">' + opts + "</select>" +
         '<a class="vp-link" target="_blank" rel="noopener" href="' + esc(mapsHref(r)) + '">Maps &amp; phone</a>' +
@@ -180,6 +221,14 @@
   });
 
   listEl.addEventListener("click", function (e) {
+    var row = e.target.closest && e.target.closest(".vp-row");
+    if (row && e.target.classList) {
+      if (e.target.classList.contains("vp-log-save")) { addNote(row); return; }
+      if (e.target.classList.contains("vp-log-del")) {
+        deleteNote(row, e.target.closest(".vp-log-row"));
+        return;
+      }
+    }
     if (!e.target.classList || !e.target.classList.contains("vp-del")) return;
     var row = e.target.closest(".vp-row");
     var rec = byId(row.getAttribute("data-id"));
@@ -200,6 +249,146 @@
       say("Removed " + rec.name + ".");
     }).catch(function (err) { say((err && err.message) || "Couldn't remove that."); });
   });
+
+  // ── contact log ──────────────────────────────────────────────────────
+  async function addNote(row) {
+    var id = row.getAttribute("data-id"), rec = byId(id);
+    var dateEl = row.querySelector(".vp-log-date-in");
+    var bodyEl = row.querySelector(".vp-log-body-in");
+    if (!rec || !bodyEl) return;
+    var body = (bodyEl.value || "").trim();
+    if (!body) { bodyEl.focus(); say("Write something first."); return; }
+
+    say("Saving\u2026");
+    try {
+      var data = await window.apiPostSafe("/api/venue-prospects/" + id + "/notes", {
+        body: body, note_date: (dateEl && dateEl.value) || ""
+      });
+      rec.notes = rec.notes || [];
+      rec.notes.unshift(data.note);
+      // Re-sort the way the server would, so a back-dated entry lands in
+      // the right place without waiting for a reload.
+      rec.notes.sort(function (a, b) {
+        return String(b.note_date || "").localeCompare(String(a.note_date || "")) ||
+               (b.id - a.id);
+      });
+      render();
+      say("Added.");
+      var again = listEl.querySelector('.vp-row[data-id="' + id + '"] .vp-log-body-in');
+      if (again) again.focus();
+    } catch (e) {
+      say((e && e.message) || "Couldn't save that entry.");
+    }
+  }
+
+  async function deleteNote(row, noteEl) {
+    var id = row.getAttribute("data-id"), rec = byId(id);
+    var noteId = noteEl.getAttribute("data-note");
+    if (!rec || !noteId) return;
+    try {
+      await window.apiDeleteSafe("/api/venue-prospects/" + id + "/notes/" + noteId);
+      rec.notes = (rec.notes || []).filter(function (n) { return String(n.id) !== String(noteId); });
+      render();
+      say("Entry removed.");
+    } catch (e) {
+      say((e && e.message) || "Couldn't remove that entry.");
+    }
+  }
+
+  listEl.addEventListener("keydown", function (e) {
+    if (e.key !== "Enter") return;
+    var t = e.target;
+    if (!t.classList || !t.classList.contains("vp-log-body-in")) return;
+    e.preventDefault();
+    addNote(t.closest(".vp-row"));
+  });
+
+  // ── drag to reorder ──────────────────────────────────────────────────
+  //
+  // Reordering happens WITHIN a drive-time group. The grouping is the
+  // point of the list — nearest first — so a row dragged into another
+  // group would be claiming a drive time that isn't true.
+  var dragId = null;
+
+  listEl.addEventListener("dragstart", function (e) {
+    var row = e.target.closest && e.target.closest(".vp-row");
+    if (!row) return;
+    dragId = row.getAttribute("data-id");
+    row.classList.add("vp-dragging");
+    try { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", dragId); }
+    catch (_) {}
+  });
+
+  listEl.addEventListener("dragend", function () {
+    dragId = null;
+    Array.prototype.forEach.call(listEl.querySelectorAll(".vp-row"), function (r) {
+      r.classList.remove("vp-dragging", "vp-drop-above", "vp-drop-below");
+    });
+  });
+
+  listEl.addEventListener("dragover", function (e) {
+    var row = e.target.closest && e.target.closest(".vp-row");
+    if (!row || !dragId || row.getAttribute("data-id") === dragId) return;
+    var dragged = listEl.querySelector('.vp-row[data-id="' + dragId + '"]');
+    // Only within the same group: siblings share a parent here, so a
+    // different previous group heading means a different tier.
+    if (!dragged || groupOf(dragged) !== groupOf(row)) return;
+    e.preventDefault();
+    var box = row.getBoundingClientRect();
+    var above = (e.clientY - box.top) < box.height / 2;
+    row.classList.toggle("vp-drop-above", above);
+    row.classList.toggle("vp-drop-below", !above);
+  });
+
+  listEl.addEventListener("dragleave", function (e) {
+    var row = e.target.closest && e.target.closest(".vp-row");
+    if (row) row.classList.remove("vp-drop-above", "vp-drop-below");
+  });
+
+  listEl.addEventListener("drop", function (e) {
+    var row = e.target.closest && e.target.closest(".vp-row");
+    if (!row || !dragId) return;
+    e.preventDefault();
+    var dragged = listEl.querySelector('.vp-row[data-id="' + dragId + '"]');
+    if (!dragged || dragged === row || groupOf(dragged) !== groupOf(row)) return;
+    var box = row.getBoundingClientRect();
+    var above = (e.clientY - box.top) < box.height / 2;
+    row.parentNode.insertBefore(dragged, above ? row : row.nextSibling);
+    row.classList.remove("vp-drop-above", "vp-drop-below");
+    persistOrder(groupOf(dragged));
+  });
+
+  // Which group heading a row sits under.
+  function groupOf(row) {
+    var el = row.previousElementSibling;
+    while (el) {
+      if (el.classList && el.classList.contains("vp-group")) return el;
+      el = el.previousElementSibling;
+    }
+    return null;
+  }
+
+  async function persistOrder(groupEl) {
+    var ids = [], el = groupEl ? groupEl.nextElementSibling : listEl.firstElementChild;
+    while (el && !(el.classList && el.classList.contains("vp-group"))) {
+      if (el.classList && el.classList.contains("vp-row")) ids.push(el.getAttribute("data-id"));
+      el = el.nextElementSibling;
+    }
+    if (!ids.length) return;
+    say("Saving order\u2026");
+    try {
+      await window.apiPostSafe("/api/venue-prospects/reorder", { ids: ids });
+      // Mirror it locally so the next render doesn't snap rows back.
+      ids.forEach(function (id, i) { var rec = byId(id); if (rec) rec.sort_order = i + 1; });
+      rows.sort(function (a, b) {
+        return (a.sort_order == null ? 999999 : a.sort_order) -
+               (b.sort_order == null ? 999999 : b.sort_order);
+      });
+      say("Order saved.");
+    } catch (e) {
+      say((e && e.message) || "Couldn't save that order \u2014 reload to see the real one.");
+    }
+  }
 
   document.getElementById("vp-tiers").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-tier]");

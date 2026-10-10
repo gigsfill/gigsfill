@@ -99,9 +99,14 @@
          inside a wrapping flex row stretches to the line without this. */
       flex: 0 0 auto; width: auto; min-width: 8.5rem;
       padding: 5px 9px; font-size: 0.78rem; font-weight: 600; border-radius: 7px;
-      background: rgba(255,255,255,0.05); color: var(--text-white);
-      border: 1px solid rgba(255,255,255,0.18);
+      background: #151b28; color: var(--text-white);
+      border: 1px solid #333;
     }
+    /* Styling the closed control is not enough — without color-scheme the
+       native dropdown list still renders white on every platform. Set on
+       the page so every current and future control inherits it. */
+    .vp-wrap, .vp-wrap select, .vp-wrap input, .vp-wrap textarea { color-scheme: dark; }
+    .vp-wrap select option { background: #151b28; color: var(--text-white); }
     .vp-link {
       font-size: 0.74rem; padding: 5px 10px; border-radius: 7px; text-decoration: none;
       background: rgba(6,182,212,0.12); color: var(--cyan); border: 1px solid rgba(6,182,212,0.35);
@@ -117,6 +122,61 @@
     .pill-cool { background: rgba(6,182,212,0.16); color: var(--cyan); }
     .pill-ok   { background: rgba(16,185,129,0.16); color: #34d399; }
     .pill-low  { background: rgba(255,255,255,0.06); color: var(--text-muted); }
+
+
+    /* Music line: an input that reads as text until you touch it, so the
+       row still scans as information rather than a form. */
+    .vp-inline {
+      flex: 1 1 auto; min-width: 0; margin-left: 6px;
+      background: transparent; border: 1px solid transparent; border-radius: 6px;
+      color: var(--text-white); font: inherit; font-size: 0.8rem; padding: 2px 6px;
+    }
+    .vp-inline:hover { border-color: rgba(255,255,255,0.14); }
+    .vp-inline:focus { background: rgba(255,255,255,0.05); border-color: rgba(6,182,212,0.5); outline: none; }
+    .vp-nights { display: flex; align-items: baseline; gap: 2px; }
+
+    /* Contact log */
+    .vp-log { margin-top: 8px; border-top: 1px solid rgba(255,255,255,0.07); padding-top: 7px; }
+    .vp-log-row {
+      display: flex; gap: 9px; align-items: baseline; padding: 3px 0;
+      font-size: 0.78rem; line-height: 1.45;
+    }
+    .vp-log-date {
+      flex: 0 0 auto; min-width: 5.6rem; color: var(--cyan);
+      font-size: 0.72rem; font-variant-numeric: tabular-nums;
+    }
+    .vp-log-body { flex: 1 1 auto; min-width: 0; color: var(--text-white); }
+    .vp-log-del {
+      flex: 0 0 auto; background: none; border: none; cursor: pointer;
+      color: var(--text-muted); font-size: 0.95rem; line-height: 1; padding: 0 2px;
+    }
+    .vp-log-del:hover { color: #f87171; }
+    .vp-log-add { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+    .vp-log-date-in {
+      flex: 0 0 auto; width: 8.6rem; padding: 5px 8px; font-size: 0.74rem; border-radius: 7px;
+      background: #151b28; color: var(--text-white); border: 1px solid #333;
+    }
+    .vp-log-body-in {
+      flex: 1 1 10rem; min-width: 0; padding: 5px 9px; font-size: 0.76rem; border-radius: 7px;
+      background: rgba(255,255,255,0.04); color: var(--text-white);
+      border: 1px solid rgba(255,255,255,0.14);
+    }
+    .vp-log-save {
+      flex: 0 0 auto; padding: 5px 13px; font-size: 0.74rem; font-weight: 700; border-radius: 7px;
+      background: rgba(6,182,212,0.14); color: var(--cyan);
+      border: 1px solid rgba(6,182,212,0.4); cursor: pointer;
+    }
+    .vp-log-save:hover { background: rgba(6,182,212,0.24); }
+
+    /* Drag to reorder */
+    .vp-grip {
+      flex: 0 0 auto; cursor: grab; color: var(--text-muted); font-size: 0.9rem;
+      line-height: 1; user-select: none; padding-right: 2px;
+    }
+    .vp-grip:active { cursor: grabbing; }
+    .vp-row.vp-dragging { opacity: .5; }
+    .vp-row.vp-drop-above { box-shadow: 0 -2px 0 0 var(--cyan); }
+    .vp-row.vp-drop-below { box-shadow: 0 2px 0 0 var(--cyan); }
 
     .vp-save { font-size: 0.7rem; color: var(--text-gray); min-height: 1em; margin-top: 10px; }
     .vp-empty { color: var(--text-gray); font-size: 0.85rem; padding: 20px 2px; }
@@ -152,6 +212,6 @@
 
 <script src="/app/static/js/auth.guard.js"></script>
 <script src="/app/static/js/api-globals.js"></script>
-<script src="/app/static/js/venue-prospects.js?v=1"></script>
+<script src="/app/static/js/venue-prospects.js?v=2"></script>
 </body>
 </html>

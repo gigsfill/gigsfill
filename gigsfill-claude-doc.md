@@ -8,6 +8,20 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-10g (Venue Prospects: a contact log, a draggable call order, and an editable Music line):** Four changes to how the outreach list is worked.
+
+  **Notes became a log.** The prospect row carried one overwritable `note`, which is the wrong shape for the job: working a venue is a sequence — called Tuesday, spoke to the manager Thursday, they want a look next week — and a single box means each entry erases the last. New `venue_prospect_notes` table, one row per conversation, each with its own date. `POST /{id}/notes` and `DELETE /{id}/notes/{note_id}` (both admin-gated, the delete scoped to its prospect so an id from elsewhere can't remove someone else's line). The date field sits **before** the text box, defaults to today, and accepts a back-date; entries render newest-first because the question this answers is "where did I leave it", not "how did it start". Enter submits. Anything already in the old single-note box was migrated into the log on startup.
+
+  **Rows drag to reorder.** `sort_order` on `venue_prospects`, `POST /reorder` taking the ids in their new order. Dragging is confined to a **drive-time group** — the grouping is the whole point of the list, so a row dragged into another group would be claiming a drive time that isn't true. NULL `sort_order` means "never dragged", and those keep their alphabetical place below the ones that were, so the list only goes bespoke where someone has said so.
+
+  **The Music line is editable.** It was the one field carrying researched data with no way to correct it. Styled to read as text until focused, so the row still scans as information rather than a form.
+
+  **Dropdowns are dark.** `background` alone only styles the closed control — the native dropdown list still renders white on every platform. `color-scheme: dark` on `.vp-wrap` and its controls fixes the popup, with explicit `option` colours as well.
+
+  Verified in a browser: music edit saves, a note saves and a back-dated second entry sorts above/below correctly, a dragged row persists to `sort_order` and survives a reload, select computes `color-scheme: dark`, no horizontal scroll. Test data was restored and removed afterwards.
+
+  **Latent bug caught before shipping:** `add_note` used `datetime.utcnow()` for its default date and `datetime` was never imported in that module — a NameError on every note saved without an explicit date.
+
 - **2026-10-10f (Book a demo directly, without waiting to be asked):** The public form serves people who find GigsFill and ask. The more useful half of the pipeline runs the other way — a venue met in person who says "sure, show me" — and that had to be faked by filling in the prospect's own form on their behalf.
 
   **Book a demo directly** now sits at the top of Admin → Messages → Demo Requests, collapsed behind a **+ New demo** button so it never pushes the queue down the page. Name, email, date and time are required; phone, venue/band, type, city and a private note are optional.
