@@ -8,6 +8,20 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-11b (Five open items, closed):**
+
+  **1. ffmpeg has a memory ceiling.** Transcoding was added to a 2 GB box with ~700 MB free and no limit; a runaway encode would have had the kernel pick an OOM victim, possibly the API. The child now runs under `RLIMIT_AS` applied in `preexec_fn`, so it dies alone and surfaces as "we couldn't read that video file". **768 MB, measured:** at 512 MB x264 fails its own malloc on a 1080p source (`malloc of size 3325760 failed`). `RLIMIT_AS` counts reserved address space, not resident memory, so this is far less than 768 MB of RAM.
+
+  **2. Internal traffic is excluded from every number.** `public_activity.is_internal`, set at ingest when the caller holds an admin session. The row is *kept* — "did my change work" is a real question — but filtered out of the summary stats, the trails drill-in and the digest. One row of the founder's own browsing held 315 events and dominated the panel.
+
+  **3. IP geolocation is wired.** `geo_city` / `geo_region` / `geo_country` / `geo_country_code` / `net_org` resolved at ingest through `services/geoip.py`, then the address is discarded; only the pre-existing one-way hash is stored, so the privacy posture is unchanged. Verified against a live anonymous hit: *Santa Clara, CA · DigitalOcean, LLC*. The panel distinguishes three grades of certainty — a city someone **typed** (📍), a city **derived** from their address (📍~, a good guess at the metro and often wrong about the suburb), and a **timezone** (🕐), which is only a region. `net_org` also marks datacenter traffic as a bot, which is the only way to catch a crawler wearing an ordinary browser's user-agent.
+
+  **4. The demand map is readable.** `GET /api/coverage/requests` (admin) plus a block on the Analytics tab. Grouped **by town, not by date**: three people asking for Ojai is a reason to go to Ojai, and a chronological list buries that. A venue asking is called out separately from an artist asking.
+
+  **5. A daily digest at 7am local.** `services/daily_digest.py`, fired from the existing scheduler loop and stamped in `platform_settings` like the weekly one so a redeploy inside the hour can't double-send. **Empty searches lead the email** — the only line that names something to go and do — and an inbound venue lead overrides the subject. **It stays silent on a quiet day**: a daily mail that reads zero, zero, zero teaches you to stop opening it, and then the one that matters goes unread with the rest. Missing tables degrade to an empty section rather than an exception, since these tables arrived at different times.
+
+  14 new tests across the digest and the trails; 778 passing.
+
 - **2026-10-11 (Test venues: fully usable for an admin, invisible to everyone else):** `/api/gigs/public` was serving **23 open $200 gigs at "Venue Demo"**, and `GET /gigs` was offering the same rows to every signed-in artist. They were **bookable**. A musician arriving from a Facebook post could have searched Los Angeles — because their own town returns nothing — found a Saturday, booked it, signed a contract and arranged their week around a test record.
 
   `venues.is_test` (default 0). Both gig surfaces now filter on it:
