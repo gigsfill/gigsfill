@@ -90,7 +90,14 @@
       ['is_test',      'Test?',       r => `<input type="checkbox" ${Number(r.is_test) === 1 ? 'checked' : ''}
         onclick="event.stopPropagation();window._dirToggleTestVenue(${r.id}, this.checked ? 1 : 0, null, this)"
         title="Hide this venue from the public. It stays fully usable for you — listed, bookable, chargeable."
-        style="width:15px;height:15px;padding:0;cursor:pointer;accent-color:#8b5cf6;">`, r => Number(r.is_test) || 0],
+        style="width:16px;height:16px;padding:0;margin:0;cursor:pointer;vertical-align:middle;
+               appearance:none;-webkit-appearance:none;border-radius:4px;
+               background:${Number(r.is_test) === 1 ? '#8b5cf6' : '#151b28'};
+               border:1px solid ${Number(r.is_test) === 1 ? '#8b5cf6' : '#333'};
+               background-image:${Number(r.is_test) === 1
+                 ? "url(&quot;data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M3.5 8.5l3 3 6-6' stroke='white' stroke-width='2.2' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>&quot;)"
+                 : 'none'};
+               background-size:contain;background-repeat:no-repeat;">`, r => Number(r.is_test) || 0],
       ['city',         'City',        r => esc(r.city || '—')],
       ['state',        'State',       r => esc(r.state || '—')],
       ['venue_size',   'Size',        r => esc(r.venue_size || '—')],

@@ -98,6 +98,10 @@ class Venue(Base):
 
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    # A test venue is hidden from the public and from every non-admin, but
+    # stays fully usable for an admin. Off for everyone who signs up —
+    # it is only ever turned on deliberately, from the admin directory.
+    is_test = Column(Integer, default=0)
 
     venue_name = Column(String)
     description = Column(Text)

@@ -88,3 +88,22 @@ def test_the_toggle_endpoint_is_admin_gated():
     route = next(r for r in router.routes
                  if getattr(r, "path", "") == "/api/admin/venues/{venue_id}/test-flag")
     assert any(d.call is check_admin for d in route.dependant.dependencies)
+
+
+def test_a_new_venue_is_not_a_test_venue(venues_db):
+    """Signing up must never produce a hidden venue. A venue created
+    without mentioning the column gets the table default, and the ORM
+    carries the same default, so both creation paths agree."""
+    venues_db.execute(text(
+        "INSERT INTO venues (id, user_id, venue_name) VALUES (3, 2, 'Real Bar')"))
+    venues_db.commit()
+    flag = venues_db.execute(text("SELECT is_test FROM venues WHERE id = 3")).scalar()
+    assert not flag                       # 0 or NULL, never 1
+    assert "Real Bar" in _visible(venues_db, as_admin=False)
+
+
+def test_the_orm_model_defaults_it_off():
+    """models.py mirrors the schema by hand here, so the default has to be
+    asserted rather than assumed."""
+    from backend.models import Venue
+    assert Venue.__table__.c.is_test.default.arg == 0
