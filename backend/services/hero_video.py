@@ -27,6 +27,7 @@ background for the same reason.
 
 import logging
 import os
+import resource
 import shutil
 import subprocess
 import tempfile
@@ -74,9 +75,31 @@ def sniff_container(head: bytes):
     return None
 
 
+# Hard ceiling on the child process. The API is two uvicorn workers on a
+# 2 GB box with roughly 700 MB free; an ffmpeg that ran away would have the
+# kernel pick an OOM victim, and that could be the API rather than the
+# transcode. A capped child dies on its own and surfaces as "we couldn't
+# read that video" instead of taking the site with it.
+# 768 MB measured: 512 MB makes x264 fail its own malloc on a 1080p source
+# ("malloc of size 3325760 failed"), so the cap has to clear the encoder's
+# own reservations rather than just look conservative. RLIMIT_AS counts
+# reserved address space, not resident memory, so this is far less than
+# 768 MB of actual RAM.
+FFMPEG_MEM_BYTES = 768 * 1024 * 1024
+
+
+def _limit_child():
+    """Applied in the forked child, before exec."""
+    try:
+        resource.setrlimit(resource.RLIMIT_AS, (FFMPEG_MEM_BYTES, FFMPEG_MEM_BYTES))
+    except (ValueError, OSError):
+        pass        # a platform that won't take the limit still transcodes
+
+
 def _run(args, timeout=FFMPEG_TIMEOUT):
     try:
-        proc = subprocess.run(args, capture_output=True, timeout=timeout)
+        proc = subprocess.run(args, capture_output=True, timeout=timeout,
+                              preexec_fn=_limit_child)
     except subprocess.TimeoutExpired:
         raise HeroVideoError("That video took too long to process. Try a shorter clip.")
     if proc.returncode != 0:
