@@ -2215,6 +2215,21 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
         <div class="ps-stat" data-trail-group="session" data-trail-period="7d" data-trail-event="gig_click" data-trail-title="Visits that opened a gig (7 days)" title="Click to see the visits behind this number"><span class="ps-stat-val" id="an-gig-clicks-7d">—</span><span class="ps-stat-lbl">Clicks (7d)</span></div>
       </div>
 
+      <!-- Demand map. Every row is someone who searched a named town and
+           found nothing, then asked to be told when that changes — which
+           is the list of places worth signing a venue up in, ranked by
+           people who already want one. -->
+      <div class="content-card" style="padding:14px;margin-bottom:12px;">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+          <div>
+            <span style="font-size:0.85rem;font-weight:700;color:var(--text);">Where people are asking for GigsFill</span>
+            <span style="font-size:0.7rem;color:var(--text-gray);margin-left:8px;">Searched a town, found nothing, left an email.</span>
+          </div>
+          <button type="button" id="covRefresh" style="padding:5px 12px;background:rgba(6,182,212,0.12);border:1px solid rgba(6,182,212,0.35);border-radius:6px;color:var(--cyan);cursor:pointer;font-size:0.72rem;font-weight:600;">↺ Refresh</button>
+        </div>
+        <div id="coverageBody" style="font-size:0.76rem;color:var(--text-gray);">Loading…</div>
+      </div>
+
       <!-- Click-through: the visits behind the Public Traffic numbers -->
       <div id="an-trails-panel" style="display:none;margin-bottom:16px;"></div>
 
@@ -2613,6 +2628,7 @@ function switchTemplatesSubTab(tab) {
 <script src="/app/static/js/admin-contact.js?v=11"></script>
 <script src="/app/static/js/admin-init.js?v=7"></script>
 <script src="/app/static/js/admin-traffic-trails.js?v=6"></script>
+<script src="/app/static/js/admin-coverage.js?v=1"></script>
 <script src="/app/static/js/admin-directory.js?v=10"></script>
 <script src="/app/static/js/sw-register.js"></script>
 

@@ -28,6 +28,7 @@ from typing import Optional
 
 from backend.db import get_db
 from backend.rate_limiter import limiter
+from backend.routes.admin import check_admin
 
 logger = logging.getLogger(__name__)
 
@@ -97,3 +98,35 @@ async def request_coverage(request: Request, body: CoverageRequest, db=Depends(g
 
     logger.info(f"[COVERAGE] {role or 'someone'} wants GigsFill in {city}, {state}")
     return {"ok": True, "already": False, "city": city, "state": state}
+
+
+@router.get("/requests")
+async def list_coverage_requests(admin=Depends(check_admin), db=Depends(get_db)):
+    """The demand map, grouped by town.
+
+    Captured interest was write-only until now — the rows existed but the
+    only way to read them was a SQL prompt. Grouped rather than listed flat
+    because the actionable unit is a *place*: three people asking for Ojai
+    is a reason to go to Ojai, which a chronological list buries.
+    """
+    towns = db.execute(text("""
+        SELECT city, state, COUNT(*) AS people,
+               SUM(CASE WHEN role = 'venue' THEN 1 ELSE 0 END) AS venues,
+               MAX(created_at) AS latest
+        FROM coverage_requests
+        GROUP BY LOWER(COALESCE(city, '')), LOWER(COALESCE(state, ''))
+        ORDER BY people DESC, latest DESC
+    """)).mappings().all()
+
+    recent = db.execute(text("""
+        SELECT id, email, city, state, role, created_at, notified_at
+        FROM coverage_requests
+        ORDER BY created_at DESC
+        LIMIT 200
+    """)).mappings().all()
+
+    return {
+        "towns": [dict(t) for t in towns],
+        "requests": [dict(r) for r in recent],
+        "total": len(recent),
+    }
