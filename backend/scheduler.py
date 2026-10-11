@@ -2396,6 +2396,47 @@ def _scheduler_loop():
         except Exception as e:
             logger.error(f"Weekly admin digest error: {e}")
 
+        # Daily traffic digest — 7am local. Same shape as the weekly one
+        # above: a stamp in platform_settings makes it idempotent across
+        # restarts, so a redeploy inside the hour can't send it twice.
+        try:
+            from datetime import datetime as _dt2
+            from zoneinfo import ZoneInfo as _Zi2
+            import sqlite3 as _sq2
+            _dbp = str(__import__('backend.db', fromlist=['DB_PATH']).DB_PATH)
+            _now2 = _dt2.utcnow()
+            _c2 = _sq2.connect(_dbp)
+            try:
+                _tzr = _c2.execute(
+                    "SELECT setting_value FROM platform_settings WHERE setting_key='platform_timezone'"
+                ).fetchone()
+                _tz2 = _Zi2(_tzr[0]) if _tzr and _tzr[0] else _Zi2("UTC")
+                _loc2 = _now2.replace(tzinfo=_Zi2("UTC")).astimezone(_tz2)
+                if _loc2.hour == 7:
+                    _lastr = _c2.execute(
+                        "SELECT setting_value FROM platform_settings "
+                        "WHERE setting_key='last_daily_digest'").fetchone()
+                    _send = True
+                    if _lastr and _lastr[0]:
+                        try:
+                            _send = (_now2 - _dt2.fromisoformat(_lastr[0])).total_seconds() > 20 * 3600
+                        except Exception:
+                            pass
+                    if _send:
+                        from backend.services.daily_digest import send_daily_digest
+                        _status = send_daily_digest(_dbp)
+                        logger.info(f"[DIGEST] {_status}")
+                        _c2.execute(
+                            "INSERT INTO platform_settings (setting_key, setting_value) "
+                            "VALUES ('last_daily_digest', ?) "
+                            "ON CONFLICT(setting_key) DO UPDATE SET setting_value=?",
+                            (_now2.isoformat(), _now2.isoformat()))
+                        _c2.commit()
+            finally:
+                _c2.close()
+        except Exception as e:
+            logger.error(f"Daily digest error: {e}")
+
         # Admin "demo starts soon" nudge — on the 10-minute loop, NOT in the
         # hourly run below. An hourly cadence cannot put an email 30 minutes
         # ahead of anything: the run an hour out is too early and the next
