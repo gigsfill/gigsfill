@@ -1536,7 +1536,8 @@ def list_gigs(request: Request, user=Depends(get_current_user), db=Depends(get_d
 # v96: PUBLIC GIGS ENDPOINT for public-gigs.html
 @router.get("/api/artists/{artist_id}/gigs/public")
 @limiter.limit("60/minute")
-def list_artist_gigs_public(artist_id: int, request: Request, db=Depends(get_db)):
+def list_artist_gigs_public(artist_id: int, request: Request, db=Depends(get_db),
+                            user=Depends(get_optional_user)):
     """Get all booked gigs for an artist (public view) - including slot bookings.
     Rate-limited (Jul 1 2026 audit fix): 60/min per IP prevents anonymous
     scraping of every artist's gig history."""
@@ -1560,9 +1561,15 @@ def list_artist_gigs_public(artist_id: int, request: Request, db=Depends(get_db)
                 JOIN venues v ON g.venue_id = v.id
                 JOIN artists a ON a.id = :aid
                 WHERE gs.artist_id = :aid AND gs.status = 'booked'
+                  -- Same rule as every other public surface: a booking at a
+                  -- test venue is not part of an artist's public history.
+                  -- Without this the gig list went empty while the artist
+                  -- profile still advertised 18 shows at "Venue Demo".
+                  AND (:show_test = 1 OR COALESCE(v.is_test, 0) = 0)
                 ORDER BY g.date ASC
             """),
-            {"aid": artist_id}
+            {"aid": artist_id,
+             "show_test": 1 if to_admin_bool(getattr(user, "is_admin", None)) else 0}
         ).mappings().all()
 
         result = [dict(r) for r in slot_gigs]
