@@ -82,7 +82,15 @@
       ['created_at',   'Joined',      r => fmtDate(r.created_at), r => r.created_at || ''],
     ],
     venues: [
-      ['venue_name',   'Venue Name',  r => esc(r.venue_name)],
+      ['venue_name',   'Venue Name',  r => esc(r.venue_name) + (Number(r.is_test) === 1
+        ? ' <span style="color:#c4b5fd;background:rgba(139,92,246,0.18);border:1px solid rgba(139,92,246,0.45);border-radius:999px;padding:1px 6px;font-size:0.62rem;font-weight:700;letter-spacing:.04em;white-space:nowrap;">🧪 TEST</span>'
+        : '')],
+      // Toggle in the list itself — flagging a venue shouldn't mean opening
+      // it first. stopPropagation or the click opens the detail modal.
+      ['is_test',      'Test?',       r => `<input type="checkbox" ${Number(r.is_test) === 1 ? 'checked' : ''}
+        onclick="event.stopPropagation();window._dirToggleTestVenue(${r.id}, this.checked ? 1 : 0, null, this)"
+        title="Hide this venue from the public. It stays fully usable for you — listed, bookable, chargeable."
+        style="width:15px;height:15px;padding:0;cursor:pointer;accent-color:#8b5cf6;">`, r => Number(r.is_test) || 0],
       ['city',         'City',        r => esc(r.city || '—')],
       ['state',        'State',       r => esc(r.state || '—')],
       ['venue_size',   'Size',        r => esc(r.venue_size || '—')],
@@ -424,18 +432,22 @@
 // Flip a venue between live and test. Test venues stay fully usable for an
 // admin — the point is to exercise the real booking and payment flow — but
 // they vanish from the public pages and from every non-admin's gig list.
-window._dirToggleTestVenue = async function (venueId, makeTest, btn) {
+window._dirToggleTestVenue = async function (venueId, makeTest, btn, box) {
   var original = btn ? btn.textContent : "";
   if (btn) { btn.disabled = true; btn.textContent = "Saving\u2026"; }
+  if (box) box.disabled = true;
   try {
     var data = await window.apiPutSafe("/api/admin/venues/" + venueId + "/test-flag",
                                        { is_test: makeTest });
     if (window.showToast) window.showToast(data.message);
-    else if (btn) btn.textContent = data.message;
-    if (window._dirReload) window._dirReload("venues");
+    // Repaint from the server's answer rather than from what was clicked.
+    if (window._dirLoad) await window._dirLoad("venues", true);
     else window.location.reload();
   } catch (e) {
+    // Put the control back the way it was — a checkbox left ticked after a
+    // failed save claims the venue is hidden when it isn't.
     if (btn) { btn.disabled = false; btn.textContent = original; }
+    if (box) { box.checked = !makeTest; box.disabled = false; }
     alert((e && e.message) || "Couldn't change that.");
   }
 };

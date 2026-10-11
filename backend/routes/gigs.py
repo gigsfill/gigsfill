@@ -1606,7 +1606,8 @@ def list_artist_gigs_public(artist_id: int, request: Request, db=Depends(get_db)
 
 @router.get("/api/gigs/public")
 @limiter.limit("30/minute")
-def list_public_gigs(request: Request, db=Depends(get_db)):
+def list_public_gigs(request: Request, db=Depends(get_db),
+                     user=Depends(get_optional_user)):
     """Get all gigs (open and booked) for public discovery page.
 
     Audit fix (May 2026 part 5): added a date filter so this only returns
@@ -1699,9 +1700,10 @@ def list_public_gigs(request: Request, db=Depends(get_db)):
                      ORDER BY gs2.slot_number ASC LIMIT 1)
                 WHERE COALESCE(v.payment_status, 'active') != 'suspended'
                   AND v.deleted_at IS NULL
-                  -- Test venues never reach a stranger. This endpoint is
-                  -- anonymous, so there is no admin to make an exception for.
-                  AND COALESCE(v.is_test, 0) = 0
+                  -- Test venues never reach a stranger. An admin who is
+                  -- signed in does see them, on every surface — flagging a
+                  -- venue must not blind the one person testing with it.
+                  AND (:show_test = 1 OR COALESCE(v.is_test, 0) = 0)
                   AND g.date >= date('now', '-7 days')
                   AND g.date <= date('now', '+90 days')
                   -- Hide active/exhausted holds from artist search.
@@ -1713,7 +1715,8 @@ def list_public_gigs(request: Request, db=Depends(get_db)):
                 -- Artist search filters status='open' on its side, so
                 -- cancelled ones naturally don't clutter their booking view.
                 ORDER BY g.date ASC
-            """)
+            """),
+            {"show_test": 1 if to_admin_bool(getattr(user, "is_admin", None)) else 0}
         ).mappings().all()
 
         # Public listing is gig-level only (door deals are per-slot). Enrich

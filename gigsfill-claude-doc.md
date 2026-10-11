@@ -11,10 +11,12 @@ The list below tracks meaningful changes after the initial sync from the codebas
 - **2026-10-11 (Test venues: fully usable for an admin, invisible to everyone else):** `/api/gigs/public` was serving **23 open $200 gigs at "Venue Demo"**, and `GET /gigs` was offering the same rows to every signed-in artist. They were **bookable**. A musician arriving from a Facebook post could have searched Los Angeles — because their own town returns nothing — found a Saturday, booked it, signed a contract and arranged their week around a test record.
 
   `venues.is_test` (default 0). Both gig surfaces now filter on it:
-  - `/api/gigs/public` excludes test venues outright — it's anonymous, so there is no admin to make an exception for.
+  - `/api/gigs/public` takes `get_optional_user` and passes the same `:show_test`. A stranger sees nothing; **a signed-in admin sees everything**, so the venue profile, the city pages and the public gig list all keep working for the person doing the testing. Filtering it outright (the first version) hid the test venue from its own owner, which defeats the point of keeping it bookable.
   - `GET /gigs` passes `:show_test`, set from `to_admin_bool(user.is_admin)`, so **an admin still sees and can book them** and the real booking/payment flow stays exercisable. That endpoint previously had no `WHERE` clause at all.
 
-  `PUT /api/admin/venues/{id}/test-flag` toggles it, admin-gated, with a 🧪 button on each row in Admin → Directory → Venues. `is_test` is returned by the directory query so the button reflects the real state.
+  `PUT /api/admin/venues/{id}/test-flag` toggles it, admin-gated. Admin → Directory → Venues shows a **🧪 TEST** badge beside the name and a **Test?** checkbox column, both in the list itself — no need to open a venue to see or change its state. The checkbox reverts if the save fails, since one left ticked would claim a venue is hidden when it isn't.
+
+  **`is_test` had to be added in two places.** It was in the directory `SELECT` but the endpoint returns an explicitly-built dict, so it never reached the client: the badge rendered for nobody and every checkbox showed unticked while the database said otherwise. A column added to a query on this endpoint is invisible until it's also added to that dict.
 
   Both demo venues are flagged. Verified end to end: anonymous public API returns **0** gigs, a non-admin artist's `/gigs` returns **0**, the admin's returns **43**; toggling off restores all 43 to the artist and toggling back on removes them; a non-admin PUT gets 403 and an anonymous one 401. `tests/test_test_venue_flag.py` (6 tests) pins the predicate, including that a **NULL** `is_test` means visible — otherwise the migration would have silently hidden every real venue.
 

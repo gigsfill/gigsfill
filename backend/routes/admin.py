@@ -3865,6 +3865,7 @@ def directory_venues(admin=Depends(check_admin), db=Depends(get_db)):
             "created_at": r["created_at"],
             "zero_pay_booking_count": r["zero_pay_booking_count"] or 0,
             "payment_status": r["payment_status"] or 'active',
+            "is_test": int(r["is_test"] or 0),
             "owner_user_id": r["owner_user_id"],
             "owner_email": r["owner_email"] or '',
             "owner_name": (f"{r['owner_first_name'] or ''} {r['owner_last_name'] or ''}").strip(),
