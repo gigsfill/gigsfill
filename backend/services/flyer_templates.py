@@ -25,6 +25,15 @@ units.
 
 W, H = 416, 520
 
+# The generated backgrounds (see tools/make_flyer_backgrounds.py). A design
+# names one and the editor cover-fits it behind everything, exactly as the
+# sidebar's background presets do, so it stays a normal `_isBg` object the
+# user can swap or clear.
+#
+# A flat colour is the right answer for Poster: it is a printed poster, and
+# the thing printed posters have instead of a photograph is one loud ink.
+BG = "/app/static/img/flyer-bg/%s.jpg"
+
 # Palettes kept deliberately few and far apart, so the gallery reads as
 # different *designs* rather than one design in several colours.
 INK = "#0b0d14"
@@ -134,13 +143,15 @@ def _scrim(top=0, height=H, opacity=0.45):
 
 
 def headline():
-    """Type-first. The band name is the whole flyer.
+    """Type-first, standing in a lit club. The band name is the whole flyer.
 
     The one layout that is still good with no photo at all, which matters
-    because most venues have no usable wide image.
+    because most venues have no usable wide image — the room supplies the
+    atmosphere the band's missing photo would have.
     """
     return {
         "background": INK,
+        "background_image": BG % "club-haze",
         "objects": [
             _scrim(opacity=0.55),
             _rect(top=78, left=40, width=336, height=1, fill="rgba(255,255,255,0.25)"),
@@ -162,14 +173,19 @@ def headline():
 
 def photo_hero():
     """Photo on top, name across the break. The default shape of a gig
-    poster, and the one that rewards a good band shot."""
+    poster, and the one that rewards a good band shot.
+
+    The lower panel is ink at 88% rather than solid, so the bar behind it
+    glows faintly through the details block instead of reading as a slab
+    pasted over a photo."""
     return {
         "background": INK,
+        "background_image": BG % "bar-bokeh",
         "objects": [
-            _rect(top=0, height=330, fill="#13162a"),
+            _rect(top=0, height=330, fill="rgba(8,10,20,0.35)"),
             _photo_slot("artist_logo", top=0, left=0, width=W, height=330),
             _scrim(top=180, height=150, opacity=0.65),
-            _rect(top=330, height=190, fill=INK),
+            _rect(top=330, height=190, fill="rgba(8,10,20,0.82)"),
             _text("bill", "ARTIST NAME", top=342, left=20, width=376,
                   size=46, weight="bold", fill="#ffffff", align="left", spacing=-15,
                   anchor="bottom"),
@@ -191,14 +207,15 @@ def photo_hero():
 
 
 def split():
-    """Photo left, facts right. Reads well even when the photo is a tight
-    headshot, which is what most artists actually upload."""
+    """Photo left, facts right, on a back wall. Reads well even when the
+    photo is a tight headshot, which is what most artists actually upload."""
     return {
         "background": INK,
+        "background_image": BG % "brick-dark",
         "objects": [
-            _rect(top=0, left=0, width=198, height=H, fill="#171b2e"),
+            _rect(top=0, left=0, width=198, height=H, fill="rgba(10,12,22,0.28)"),
             _photo_slot("artist_logo", top=0, left=0, width=198, height=H),
-            _rect(top=0, left=198, width=218, height=H, fill="#11131d"),
+            _rect(top=0, left=198, width=218, height=H, fill="rgba(8,10,18,0.86)"),
             _rect(top=0, left=198, width=3, height=H, fill=ACCENT_VIOLET),
             _text("venue_name", "VENUE NAME", top=52, left=214, width=186,
                   size=11, fill="rgba(255,255,255,0.65)", align="left", spacing=160),
@@ -244,12 +261,12 @@ def poster():
 
 
 def minimal():
-    """Light, quiet, serif. For wine bars and restaurants, where a black
-    rock poster is the wrong signal entirely."""
+    """Light, quiet, serif, on warm paper. For wine bars and restaurants,
+    where a black rock poster is the wrong signal entirely."""
     return {
         "background": PAPER,
+        "background_image": BG % "letterpress",
         "objects": [
-            _rect(top=0, height=H, fill=PAPER),
             _text("venue_name", "VENUE NAME", top=58, left=48, width=320,
                   size=12, fill="rgba(11,13,20,0.55)", spacing=380),
             _rect(top=92, left=168, width=80, height=1, fill="rgba(11,13,20,0.25)"),
@@ -274,7 +291,7 @@ def lineup():
     express at all — it had a single artist slot, so a three-band bill
     printed one name."""
     objs = [
-        _scrim(opacity=0.6),
+        _scrim(opacity=0.55),
         _text("venue_name", "VENUE NAME", top=44, left=30, width=356,
               size=15, weight="bold", fill="#ffffff", spacing=320),
         _text("date", "DATE", top=78, left=30, width=356, size=30,
@@ -304,7 +321,9 @@ def lineup():
     objs.append(_rect(top=440, left=30, width=356, height=1, fill="rgba(255,255,255,0.22)"))
     objs.append(_text("city_state", "City, State", top=464, left=30, width=356,
                       size=12, fill="rgba(255,255,255,0.5)", spacing=120))
-    return {"background": INK, "objects": objs}
+    return {"background": INK,
+            "background_image": BG % "stage-wash",
+            "objects": objs}
 
 
 # Order matters: the gallery shows these left to right, and the first one
@@ -340,3 +359,15 @@ def all_templates():
     return [{"name": label, "description": desc, "needs_photo": needs,
              "min_acts": min_acts, "canvas": fn()}
             for label, desc, fn, needs, min_acts in TEMPLATES]
+
+
+BACKGROUNDS = [
+    ("Dark club", BG % "club-haze"),
+    ("Bar after dark", BG % "bar-bokeh"),
+    ("Stage wash", BG % "stage-wash"),
+    ("Brick wall", BG % "brick-dark"),
+    ("Dark oak", BG % "oak-bar"),
+    ("Grey room", BG % "concrete"),
+    ("Neon night", BG % "neon-night"),
+    ("Warm paper", BG % "letterpress"),
+]

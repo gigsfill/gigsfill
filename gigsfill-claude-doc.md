@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-11d (The designs stand in a room now):** The six layouts were flat colour on flat colour — correct hierarchy, no atmosphere. The six background textures that already shipped were crude procedural swatches: cartoon brick with identical bricks, a "chalkboard" that was a green smudge, "dark wood" that was horizontal stripes.
+
+  **`tools/make_flyer_backgrounds.py`** generates eight: `club-haze` (a dark club with the lighting rig on, beams through haze over a crowd silhouette), `bar-bokeh` (a brewery after dark, Edison bulbs thrown out of focus), `stage-wash`, `brick-dark`, `oak-bar`, `concrete`, `neon-night`, `letterpress`. Seeded, so they regenerate byte-identical; re-run the script to change one.
+
+  **Generated rather than licensed, deliberately.** These ship *inside* flyers that venues then post publicly, which with stock photography means a licence per image per use, forever. Noise, gradients and blur cost nothing and can't be taken away. They are also all dark, low-contrast and keep their detail out of the middle of the frame, because every one has to survive type over it at 150px wide in a phone feed.
+
+  Each design now names a room (`background_image` on the design, served by the builtin endpoint, applied through the editor's existing `applyBgPreset` so it lands as an ordinary `_isBg` object the user can swap or clear). Poster stays flat amber on purpose — a printed poster's thing is one loud ink, not a photograph. Photo Hero's and Split's panels went semi-transparent so the room shows through them; opaque, they read as slabs pasted over an unrelated picture.
+
+  **`applyBgPreset` now centres the cover crop.** Pinned at 0,0 the overflow all came off the bottom, so anything a background kept down there — the crowd along the bottom of the club shots — was cut off, and the editor disagreed with the gallery tiles, which centre. That mismatch defeats the point of the tiles.
+
+  The six old textures stay on disk because saved flyers reference them by `src`, but the sidebar's preset row now offers the eight new ones. 778 tests passing; verified on gigsfill.com.
+
 - **2026-10-11c (Flyers: a design gallery instead of an empty dropdown):** 98 flyers had been made and **three templates existed** — and the only generic one had `venue_id` NULL, which `/api/venues/{id}/flyer-templates` filters out. So in practice every flyer came from the single hard-coded JS fallback, and its hierarchy was upside down: the venue name was the largest element, the **street address** the second largest, and the band smallest and last. On a gig flyer the band is the hero; a suite number is the least important thing on the page.
 
   **Designs are code now, not rows.** `services/flyer_templates.py` holds six layouts authored at the editor's 416×520 display size; `GET /api/flyer-templates/builtin` serves them to any signed-in user. Every venue sees all six, and improving one improves it for everyone with no migration. Three are pure type (Headline, Poster, Minimal) and look finished with nothing uploaded, which matters because most rooms have no usable image; three use a photo (Photo Hero, Split, Lineup).
@@ -3978,6 +3990,8 @@ The editor's hydrator fills `_tplVar` slots from the gig. Beyond the long-standi
 All of these must stay in `getCanvasJSON()`'s `toJSON([...])` whitelist and in `loadCanvasData()`'s reviver, or a saved flyer loses its bindings on reopen.
 
 **Textboxes must carry `"styles": []`.** Fabric 5 reads it back as-is and throws inside `toObject()` without it — on every `canvas.add()`, since the editor snapshots for undo. The symptom looks unrelated: images silently never appear, because the throw lands mid-`add()` in the image's load callback.
+
+**Backgrounds — `tools/make_flyer_backgrounds.py`.** Eight generated 1200×1800 JPEGs in `app/static/img/flyer-bg/`, seeded so they are reproducible. Generated rather than licensed because they ship inside flyers venues post publicly. All are dark, low-contrast and keep detail out of the centre, since type goes there. A design names one via `background_image`; the editor applies it through `applyBgPreset()`, so it becomes a normal `_isBg` object the user can move, swap or clear. The six pre-2026-10 textures (`brick.jpg`, `dark-wood.jpg`, `chalkboard.jpg`, `stage-bulbs.jpg`, `matte-gradient.jpg`, `kraft-paper.jpg`) remain on disk — saved flyers reference them by `src` — but are no longer offered in the sidebar.
 
 **The gallery — `renderDesignGallery()` / `applyDesign()` in `app/static/js/flyer-editor.js`.** Each tile is a `fabric.StaticCanvas` rendering the design at its authored coordinates with the viewport zoomed down, hydrated through the same `resolveDesignSlots()` and `zoneFit()` the editor uses, so the tile is the flyer. In admin mode (`venueId === 0`) there is no gig, so previews show the designs as drawn — placeholder names and labelled zones.
 

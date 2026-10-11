@@ -595,6 +595,9 @@ async def list_builtin_designs(user=Depends(get_current_user)):
             "description": t["description"],
             "needs_photo": t["needs_photo"],
             "min_acts": t["min_acts"],
+            # The room this design stands in, cover-fitted behind everything
+            # by the editor. None means the design is a flat colour on purpose.
+            "background_image": t["canvas"].get("background_image"),
             "size_preset": "instagram_post",
             "width": 1080,
             "height": 1350,
