@@ -2075,6 +2075,13 @@ def setup_database():
     # 'inbound' — a venue that filled in the short form and asked to be
     # contacted. An inbound row is worth more than the other two put
     # together, so it is marked rather than inferred.
+    # Test venues. Their gigs stay fully usable for the admin who owns them
+    # — bookable, chargeable, everything — but never reach a stranger: 23
+    # open $200 gigs at "Venue Demo" were being served by the public API and
+    # were bookable by any artist who signed up, which would have had a real
+    # musician arranging a Saturday around a test record.
+    _add_columns(cursor, "venues", ["is_test INTEGER DEFAULT 0"])
+
     _add_columns(cursor, "venue_prospects", [
         "source TEXT DEFAULT 'seed'",
         # Hand-set call order within a drive-time group. NULL means "never

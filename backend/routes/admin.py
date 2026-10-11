@@ -3828,6 +3828,7 @@ def directory_venues(admin=Depends(check_admin), db=Depends(get_db)):
             v.id, v.venue_name, v.city, v.state,
             v.venue_size, v.default_pay_dollars, v.default_pay_cents,
             v.avg_rating, v.review_count, v.created_at,
+            COALESCE(v.is_test, 0) AS is_test,
             {_zpc_expr} as zero_pay_booking_count,
             v.payment_status,
             u.id as owner_user_id, u.email as owner_email,
@@ -4049,3 +4050,40 @@ def admin_delete_user(target_user_id: int, request: Request,
         )
         db.rollback()
         raise HTTPException(500, f"Failed to delete user: {e}")
+
+
+@router.put("/api/admin/venues/{venue_id}/test-flag")
+def set_venue_test_flag(venue_id: int, data: dict,
+                        admin=Depends(check_admin), db=Depends(get_db)):
+    """Mark a venue as test, or clear it. Admin only, by design.
+
+    A test venue keeps working completely for an admin — its gigs are
+    listed, bookable and chargeable, so the real flow can still be
+    exercised end to end — but it is absent from the anonymous public
+    endpoints and from every non-admin's gig list.
+
+    This exists because 23 open $200 gigs at "Venue Demo" were being
+    served publicly and were bookable by any artist who signed up. A real
+    musician could have arranged a Saturday around a test record.
+    """
+    is_test = 1 if data.get("is_test") in (True, 1, "1", "true", "True") else 0
+    result = db.execute(text(
+        "UPDATE venues SET is_test = :t WHERE id = :id AND deleted_at IS NULL"),
+        {"t": is_test, "id": venue_id})
+    if not result.rowcount:
+        db.rollback()
+        raise HTTPException(404, "Venue not found.")
+    db.commit()
+
+    name = db.execute(text("SELECT venue_name FROM venues WHERE id = :id"),
+                      {"id": venue_id}).scalar()
+    try:
+        log_admin_action(db, admin, "venue_test_flag",
+                         target_table="venues", target_id=venue_id,
+                         metadata={"is_test": is_test})
+    except Exception:
+        pass
+    return {"ok": True, "is_test": is_test,
+            "message": (f"{name} is now a test venue — hidden from everyone but you."
+                        if is_test else
+                        f"{name} is live — visible to the public again.")}

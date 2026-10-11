@@ -247,7 +247,8 @@
     } else if (type === 'venues') {
       title = row.venue_name || 'Venue';
       profileLink = `<a href="/app/venue-profile.html?venue_id=${row.id}" target="_blank" style="display:inline-block;padding:6px 14px;background:rgba(6,182,212,0.2);border:1px solid rgba(6,182,212,0.45);border-radius:6px;color:var(--cyan);font-size:0.78rem;font-weight:600;text-decoration:none;">Open Profile ↗</a>
-        <button onclick="event.stopPropagation();window._dirAdminTransferOwner('venue', ${row.id})" style="padding:6px 14px;background:rgba(245,158,11,0.15);border:1px solid rgba(245,158,11,0.45);border-radius:6px;color:#fbbf24;font-size:0.78rem;font-weight:600;cursor:pointer;">⚡ Transfer Owner</button>`;
+        <button onclick="event.stopPropagation();window._dirAdminTransferOwner('venue', ${row.id})" style="padding:6px 14px;background:rgba(245,158,11,0.15);border:1px solid rgba(245,158,11,0.45);border-radius:6px;color:#fbbf24;font-size:0.78rem;font-weight:600;cursor:pointer;">⚡ Transfer Owner</button>
+        <button onclick="event.stopPropagation();window._dirToggleTestVenue(${row.id}, ${Number(row.is_test) === 1 ? 0 : 1}, this)" title="A test venue keeps working for you — listed, bookable, chargeable — but nobody else can see it or book it." style="padding:6px 14px;background:${Number(row.is_test) === 1 ? 'rgba(139,92,246,0.25)' : 'rgba(255,255,255,0.06)'};border:1px solid ${Number(row.is_test) === 1 ? 'rgba(139,92,246,0.6)' : 'rgba(255,255,255,0.2)'};border-radius:6px;color:${Number(row.is_test) === 1 ? '#c4b5fd' : 'var(--text-gray)'};font-size:0.78rem;font-weight:600;cursor:pointer;">${Number(row.is_test) === 1 ? '🧪 Test venue — hidden' : 'Mark as test venue'}</button>`;
     }
     // Build field list — one row per key, formatted per column definitions.
     const cols = COLS[type];
@@ -418,3 +419,23 @@
 
   function capitalize(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
 })();
+
+
+// Flip a venue between live and test. Test venues stay fully usable for an
+// admin — the point is to exercise the real booking and payment flow — but
+// they vanish from the public pages and from every non-admin's gig list.
+window._dirToggleTestVenue = async function (venueId, makeTest, btn) {
+  var original = btn ? btn.textContent : "";
+  if (btn) { btn.disabled = true; btn.textContent = "Saving\u2026"; }
+  try {
+    var data = await window.apiPutSafe("/api/admin/venues/" + venueId + "/test-flag",
+                                       { is_test: makeTest });
+    if (window.showToast) window.showToast(data.message);
+    else if (btn) btn.textContent = data.message;
+    if (window._dirReload) window._dirReload("venues");
+    else window.location.reload();
+  } catch (e) {
+    if (btn) { btn.disabled = false; btn.textContent = original; }
+    alert((e && e.message) || "Couldn't change that.");
+  }
+};

@@ -9,7 +9,7 @@ import logging
 # Audit fix (May 2026): canonical `utcnow_naive` lives in backend.utils now.
 # Local alias kept so existing call sites in this file continue to work
 # without a global rename pass.
-from backend.utils import utcnow_naive as _utcnow_naive
+from backend.utils import utcnow_naive as _utcnow_naive, to_admin_bool
 
 # Services — centralized logic replacing copy-pasted blocks
 from backend.services.gig_cleanup import cleanup_gig_records, delete_gig_completely, cleanup_hold_records
@@ -1492,8 +1492,12 @@ def list_gigs(request: Request, user=Depends(get_current_user), db=Depends(get_d
                 JOIN venues v ON g.venue_id = v.id
                 LEFT JOIN artists a ON g.artist_id = a.id
                 LEFT JOIN venue_email_notifications ven ON ven.venue_id = g.venue_id AND ven.notification_key = 'radius_blast'
+                -- Test venues are invisible to everyone but an admin, who
+                -- still needs them bookable to exercise the real flow.
+                WHERE (:show_test = 1 OR COALESCE(v.is_test, 0) = 0)
                 ORDER BY g.date ASC
-            """)
+            """),
+            {"show_test": 1 if to_admin_bool(getattr(user, "is_admin", None)) else 0}
         ).mappings().all()
 
         # Enrich all gigs with their slots
@@ -1695,6 +1699,9 @@ def list_public_gigs(request: Request, db=Depends(get_db)):
                      ORDER BY gs2.slot_number ASC LIMIT 1)
                 WHERE COALESCE(v.payment_status, 'active') != 'suspended'
                   AND v.deleted_at IS NULL
+                  -- Test venues never reach a stranger. This endpoint is
+                  -- anonymous, so there is no admin to make an exception for.
+                  AND COALESCE(v.is_test, 0) = 0
                   AND g.date >= date('now', '-7 days')
                   AND g.date <= date('now', '+90 days')
                   -- Hide active/exhausted holds from artist search.

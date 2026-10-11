@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-11 (Test venues: fully usable for an admin, invisible to everyone else):** `/api/gigs/public` was serving **23 open $200 gigs at "Venue Demo"**, and `GET /gigs` was offering the same rows to every signed-in artist. They were **bookable**. A musician arriving from a Facebook post could have searched Los Angeles — because their own town returns nothing — found a Saturday, booked it, signed a contract and arranged their week around a test record.
+
+  `venues.is_test` (default 0). Both gig surfaces now filter on it:
+  - `/api/gigs/public` excludes test venues outright — it's anonymous, so there is no admin to make an exception for.
+  - `GET /gigs` passes `:show_test`, set from `to_admin_bool(user.is_admin)`, so **an admin still sees and can book them** and the real booking/payment flow stays exercisable. That endpoint previously had no `WHERE` clause at all.
+
+  `PUT /api/admin/venues/{id}/test-flag` toggles it, admin-gated, with a 🧪 button on each row in Admin → Directory → Venues. `is_test` is returned by the directory query so the button reflects the real state.
+
+  Both demo venues are flagged. Verified end to end: anonymous public API returns **0** gigs, a non-admin artist's `/gigs` returns **0**, the admin's returns **43**; toggling off restores all 43 to the artist and toggling back on removes them; a non-admin PUT gets 403 and an anonymous one 401. `tests/test_test_venue_flag.py` (6 tests) pins the predicate, including that a **NULL** `is_test` means visible — otherwise the migration would have silently hidden every real venue.
+
+  **Renaming was considered and rejected** as the worse option: making fake gigs *look* real is deceptive, and the harm was never the word "Demo" on the storefront — it was that the gigs were bookable.
+
 - **2026-10-10h (Add a venue by hand; and a boot-crash landmine in main.py):** Two things.
 
   **Adding a venue was a `window.prompt` that took a name and nothing else** — every other field then had to be filled in on the row afterwards, and `prompt()` is blocked outright in some browsers. It's a proper panel now: name, city, address, phone, website, music nights and the drive-time area, opened from **+ Add venue**, with Enter submitting from any field. The area defaults to whichever group is currently filtered, since that's almost always where the new one belongs, and hand-added rows are marked `source='manual'` rather than inheriting the `'seed'` default. **Camarillo Barrel Works** (126 N. Wood Rd, Camarillo · (805) 484-9600 · live music events Wed–Sun) was added through it as the first real use. A follow-up sweep added six more — **Red O** and **Casa Nostra Ristorante** (Westlake Village, both missed by the first pass), **Enegren Brewing** (Moorpark), **Simi Valley Brewing Co.**, **Topa Topa Brewing** (Camarillo) and **Public Realm Brewing** (Oxnard) — taking the list to **73** (27 Conejo Valley / 9 Simi & Moorpark / 37 Ventura County). `venue_prospect_seed.py` was updated to match, so a rebuild from an empty table gets all 73 rather than the original 66.
