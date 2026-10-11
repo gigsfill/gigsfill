@@ -2,11 +2,27 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** October 9, 2026.
+**Last updated:** October 11, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-10-11c (Flyers: a design gallery instead of an empty dropdown):** 98 flyers had been made and **three templates existed** — and the only generic one had `venue_id` NULL, which `/api/venues/{id}/flyer-templates` filters out. So in practice every flyer came from the single hard-coded JS fallback, and its hierarchy was upside down: the venue name was the largest element, the **street address** the second largest, and the band smallest and last. On a gig flyer the band is the hero; a suite number is the least important thing on the page.
+
+  **Designs are code now, not rows.** `services/flyer_templates.py` holds six layouts authored at the editor's 416×520 display size; `GET /api/flyer-templates/builtin` serves them to any signed-in user. Every venue sees all six, and improving one improves it for everyone with no migration. Three are pure type (Headline, Poster, Minimal) and look finished with nothing uploaded, which matters because most rooms have no usable image; three use a photo (Photo Hero, Split, Lineup).
+
+  **The gallery is the front door.** A grid at the top of the editor sidebar renders each design **with this gig's own name, date and photo** — a `fabric.StaticCanvas` per tile at the design's real coordinates, zoomed down, so a tile is the flyer and not a separate drawing that could drift from it. The dropdown of stored templates stays below, for re-using something you already made. `resolveDesignSlots()` and `zoneFit()` are shared by the tile and the editor, which is what keeps "what you click is what you get" true.
+
+  **A design is only offered when the gig can fill it.** Lineup needs two acts (`min_acts`); a photo design needs a photo. Showing a choice that is wrong is worse than showing fewer choices.
+
+  **The hydrator learned three things.** `_tplSlotIndex` binds a row to an act on the bill, so a three-band night prints three names instead of the same one three times — the one case the old template could not express at all. `bill` is the whole bill, because `artist_name` is whichever act happens to sit on `gigs.artist_id` and on a two-band night names one and silently drops the other. `time_span` is doors-to-last-call on one line, where `time` lists every set and wraps to three.
+
+  **Missing pieces close their own gaps.** An act with no photo has its zone removed and its text slid left; a venue with no logo likewise; two acts in a design drawn for three are centred in the space the full set would have used. An empty zone still carries the editor's "resize to set logo area" label, which on a finished flyer reads as a broken image.
+
+  **Two bugs found by rendering it rather than reasoning about it.** (1) Template textboxes were emitted without `styles`, and Fabric 5 throws inside `toObject()` on the first serialization — which happens on every `canvas.add()`, because the editor snapshots for undo. The throw landed mid-`add()` inside an image's load callback, so **photos silently never appeared** and saving a flyer would have failed too. (2) `autoFitText()` measures its line budget from whatever text it first finds in the box, which for a freshly applied design is already the real band name — so a two-band bill measured itself as "four lines are fine" and ran straight through the rule below it. Designs now declare `_tplLines`, and heroes are bottom-anchored so extra acts grow up into empty space instead of down through the layout.
+
+  Verified end to end in the real editor against gig 539 (two acts, one with a photo) and gig 598 (one act): gallery, all six designs applied, save, reopen from the database, and the exported JPEG. Test flyer row deleted afterwards. 778 tests passing.
 
 - **2026-10-11b (Five open items, closed):**
 
@@ -3939,8 +3955,31 @@ Two-way reviews: venue→artist and artist→venue.
 - `POST/PUT/DELETE /api/venues/{venue_id}/flyers/{flyer_id}` — CRUD
 - `POST /api/flyers/ai-generate` — AI image generation for backgrounds (planned/partial)
 - `GET /api/flyers/proxy-image?url=` — CORS-proxy for external images so the canvas can include them
+- `GET /api/flyer-templates/builtin` — the six built-in designs (any signed-in user; they contain no venue data)
 
 Flyers are stored as Fabric.js JSON in `flyers.canvas_json` and rendered both in the in-browser editor and server-side as PNG (via headless rendering / cached). The "site default" template is configured by admin in the Flyer Templates tab.
+
+**Built-in designs — `services/flyer_templates.py`.** Six layouts defined in code rather than as `flyer_templates` rows, authored in the editor's **416×520 display space** (not the 1080×1350 export; the canvas scales on export). Each is served as a Fabric JSON string the editor loads exactly like a stored template. `needs_photo` and `min_acts` tell the gallery when a design is worth offering at all.
+
+The editor's hydrator fills `_tplVar` slots from the gig. Beyond the long-standing `venue_name` / `artist_name` / `date` / `time` / `location` / `venue_logo` / `artist_logo`, the built-in designs use:
+
+| Slot / flag | Means |
+|---|---|
+| `bill` | Every booked act, one per line. `artist_name` is whichever act sits on `gigs.artist_id`, which on a multi-act night names one and drops the rest. |
+| `time_span` | First start to last end, one line. `time` lists every set. |
+| `city_state` | The town. `location` is the full street address over several lines. |
+| `slot_time` | One act's set times, used with `_tplSlotIndex`. |
+| `_tplSlotIndex` | Binds a row to the Nth booked act. Rows with no act are deleted. |
+| `_tplGroup` | Objects that move together when a missing photo's zone is removed. |
+| `_tplFill: "cover"` | Fill the zone and clip, rather than fit inside it — unless the crop would exceed `MAX_CROP` (1.8×), in which case the photo is fitted whole. Artists upload wide band logos as often as square headshots. |
+| `_tplLines` | How many lines the slot was drawn for, so `autoFitText()` has a budget it did not measure off oversized text. |
+| `_tplTextOnly` | Opt out of the legacy "swap an `artist_name` textbox for the artist's photo" behaviour, and out of the forced white-with-black-outline recolour. |
+
+All of these must stay in `getCanvasJSON()`'s `toJSON([...])` whitelist and in `loadCanvasData()`'s reviver, or a saved flyer loses its bindings on reopen.
+
+**Textboxes must carry `"styles": []`.** Fabric 5 reads it back as-is and throws inside `toObject()` without it — on every `canvas.add()`, since the editor snapshots for undo. The symptom looks unrelated: images silently never appear, because the throw lands mid-`add()` in the image's load callback.
+
+**The gallery — `renderDesignGallery()` / `applyDesign()` in `app/static/js/flyer-editor.js`.** Each tile is a `fabric.StaticCanvas` rendering the design at its authored coordinates with the viewport zoomed down, hydrated through the same `resolveDesignSlots()` and `zoneFit()` the editor uses, so the tile is the flyer. In admin mode (`venueId === 0`) there is no gig, so previews show the designs as drawn — placeholder names and labelled zones.
 
 ### `routes/tax.py` (17 endpoints)
 - `GET/PUT /api/artists/{artist_id}/w9` — W9 form CRUD

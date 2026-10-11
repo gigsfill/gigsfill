@@ -137,6 +137,19 @@
            an existing flyer" methods sit together separated by — OR —. -->
       <div class="fe-template-group">
 
+        <!-- START FROM A DESIGN: the front door. Six built-in layouts from
+             services/flyer_templates.py, each tile rendered with this gig's
+             real data by renderDesignGallery(). Everything below it is for
+             re-using something that already exists, which only helps once
+             you have made one. -->
+        <div id="flyerDesignSection" class="fe-section fe-template-default-section">
+          <div class="fe-label">Start From A Design</div>
+          <div id="flyerDesignNote" style="font-size:0.68rem;color:var(--text-gray,#64748b);margin-bottom:7px;">
+            Click a layout, then edit anything.
+          </div>
+          <div id="flyerDesignGallery" class="fe-design-grid"></div>
+        </div>
+
         <!-- DEFAULT TEMPLATE section: Auto-Create checkbox + site-default picker -->
         <div id="flyerSettingsSection" class="fe-section fe-template-default-section">
           <label style="display:flex;align-items:center;gap:8px;margin-bottom:8px;cursor:pointer;"
@@ -541,6 +554,24 @@
           padding-bottom:6px;
           user-select:none;
         }
+        /* Design gallery — the tiles you pick a look from. Each is a live
+           render of that design with this gig's own name, date and photo,
+           so the tile is the flyer rather than a picture of a different one. */
+        .fe-design-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;}
+        .fe-design-tile{
+          cursor:pointer;border:1px solid rgba(255,255,255,0.1);border-radius:7px;
+          overflow:hidden;background:#0a0a14;transition:transform .12s,border-color .12s,box-shadow .12s;
+        }
+        .fe-design-tile:hover{
+          border-color:#8b5cf6;transform:translateY(-2px);
+          box-shadow:0 6px 16px rgba(139,92,246,0.3);
+        }
+        .fe-design-tile.active{border:2px solid var(--cyan,#06b6d4);}
+        .fe-design-name{
+          font-size:0.6rem;font-weight:600;color:#cbd5e1;padding:3px 5px;
+          line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+          background:rgba(255,255,255,0.03);
+        }
         .fe-btn{padding:5px 8px;font-size:0.72rem;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1);border-radius:5px;color:#cbd5e1;cursor:pointer;transition:all .12s;white-space:nowrap;text-align:center;}
         .fe-btn:hover{background:rgba(139,92,246,0.2);border-color:rgba(139,92,246,0.4);color:#e2d9f3;}
         /* Background preset thumbnails — 2:3 mini card of the actual texture. */
@@ -619,6 +650,7 @@
         } else { loadDefaultTemplate(); setFileTitle('Default Template'); markClean(); }
       } catch(e) { loadDefaultTemplate(); setFileTitle('Default Template'); markClean(); }
       loadAdminTemplateDropdown();
+      renderDesignGallery();
       switchTab('create');
       document.getElementById('flyerDeleteFlyerBtn').style.display = 'none';
       document.getElementById('flyerDeleteTplBtn').style.display = 'none';
@@ -783,6 +815,7 @@
 
     // Pass loadedTemplateId so dropdown shows the correct selection immediately after options load
     await loadTemplateDropdown(loadedTemplateId);
+    renderDesignGallery();
     loadFlyerSettings();
     loadRecentDropdown();
     switchTab('create');
@@ -928,6 +961,10 @@
     if (!obj.type || !obj.type.toLowerCase().includes('text')) return;
     if (typeof obj.initDimensions !== 'function') return;
     if (obj._origFontSize == null) obj._origFontSize = obj.fontSize;
+    // A built-in design states how many lines its slot was drawn for.
+    // Measuring it instead would read the budget off text that is already
+    // too big for the box. See services/flyer_templates.py.
+    if (obj._tplLines != null) obj._origLineCount = obj._tplLines;
     if (obj._origLineCount == null) {
       // Capture the natural line count at the original font size — that's
       // the budget we won't exceed when fitting longer text in.
@@ -1088,6 +1125,12 @@
         if (jsonObj._layerLocked) { fabricObj._layerLocked = true; fabricObj.set({selectable:false,evented:false}); }
         if (jsonObj._isLogoPlaceholderRect) fabricObj._isLogoPlaceholderRect = true;
         if (jsonObj._isDarkOverlay) fabricObj._isDarkOverlay = true;
+        // Flags the built-in designs (services/flyer_templates.py) rely on.
+        if (jsonObj._tplTextOnly)       fabricObj._tplTextOnly = true;
+        if (jsonObj._tplFill)           fabricObj._tplFill = jsonObj._tplFill;
+        if (jsonObj._tplSlotIndex != null) fabricObj._tplSlotIndex = jsonObj._tplSlotIndex;
+        if (jsonObj._tplGroup)          fabricObj._tplGroup = jsonObj._tplGroup;
+        if (jsonObj._tplLines != null)  fabricObj._tplLines = jsonObj._tplLines;
         if (jsonObj._isZoneRect) {
           fabricObj._isZoneRect = true;
           fabricObj._zoneLabel = jsonObj._zoneLabel || 'ARTIST LOGO';
@@ -1115,13 +1158,7 @@
     const objs = canvas.getObjects().map(o => ({type:o.type, _tplVar:o._tplVar, text:o.text?.slice?.(0,20)}));
     console.log('[FlyerEditor] canvas objects:', JSON.stringify(objs));
     const s = canvas._scale || 0.385;
-    const varMap = {
-      venue_name: (gigInfo.venue_name || 'VENUE NAME').toUpperCase(),
-      location: buildLocationText() || '123 Main St\nCity, State 00000',
-      date: gigInfo.date ? new Date(gigInfo.date+'T00:00:00').toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'}) : 'Date TBA',
-      time: buildTimeText() || 'Time TBA',
-      artist_name: gigInfo.artist_name ? gigInfo.artist_name.toUpperCase() : ''
-    };
+    const varMap = templateVarMap();
     // First pass: remove only legacy unlabelled text placeholders
     // Do NOT remove zone rects here — they are handled in the second pass (replaced with real images)
     {
@@ -1141,6 +1178,18 @@
       });
       toRemove.forEach(o => canvas.remove(o));
     }
+    // ── Slot pass: bind rows of a multi-act design to acts on the bill ──
+    //
+    // A design can lay out several acts (see `lineup` in
+    // services/flyer_templates.py) by tagging each row with
+    // `_tplSlotIndex`. Here that index is resolved against the gig's
+    // actual booked slots: row 0 gets the first act, row 1 the second,
+    // and a row with no act behind it is deleted rather than left showing
+    // "ARTIST 3". Rows are resolved to an artist_id and handed to the
+    // normal `_tplArtistId` path below, so the photo lookup is the one
+    // that already works for hand-tagged multi-slot flyers.
+    resolveDesignSlots(canvas.getObjects()).drop.forEach(o => canvas.remove(o));
+
     // Second pass: hydrate template variables
     // Pre-check: does canvas already have an explicit artist_logo object?
     // If yes, skip the artist_name→image fallback to avoid overwriting saved geometry.
@@ -1148,6 +1197,9 @@
     const hasArtistLogo = canvas.getObjects().some(o => o._tplVar === 'artist_logo' && o.type === 'image' && !o._isZoneRect);
     canvas.getObjects().forEach(obj => {
       if (!obj._tplVar) return;
+      // Text already written by the slot pass above — the generic pass
+      // would overwrite every act's name with the first act's.
+      if (obj._tplSlotDone && obj.type && obj.type.includes('text')) return;
       const v = obj._tplVar;
       if (v === 'venue_logo' || v === 'artist_logo') {
         // Multi-slot: each artist_logo image carries _tplArtistId pointing at the
@@ -1186,6 +1238,11 @@
             flipY:   obj.flipY  || false,
             shadow:  obj.shadow,
             opacity: obj.opacity != null ? obj.opacity : 1,
+            // A cover-filled zone's clip is geometry like any other. Dropping
+            // it here would let the photo spill over the layout the second
+            // time the flyer was opened, which is the worst kind of bug —
+            // it looks fine while you are making it.
+            clipPath: obj.clipPath || null,
           } : null;
           const artistTagId = (v === 'artist_logo') ? obj._tplArtistId : undefined;
           fabricLoadImage(url, function(img) {
@@ -1197,14 +1254,21 @@
               // Zone rect — fit image inside the rect's exact bounds
               const zoneW = obj.width  * (obj.scaleX || 1);
               const zoneH = obj.height * (obj.scaleY || 1);
-              const sc = Math.min(zoneW / img.width, zoneH / img.height, 1);
+              const fit = zoneFit(img.width, img.height, zoneW, zoneH, obj._tplFill);
               img.set({
                 left: obj.left + zoneW / 2, top: obj.top + zoneH / 2,
-                scaleX: sc, scaleY: sc,
+                scaleX: fit.scale, scaleY: fit.scale,
                 originX: 'center', originY: 'center',
-                shadow: new fabric.Shadow({color:'rgba(0,0,0,0.8)',blur:20}),
+                shadow: fit.clip ? null
+                                 : new fabric.Shadow({color:'rgba(0,0,0,0.8)',blur:20}),
                 _tplVar: v
               });
+              if (fit.clip) {
+                img.clipPath = new fabric.Rect({
+                  left: obj.left, top: obj.top, width: zoneW, height: zoneH,
+                  originX: 'left', originY: 'top', absolutePositioned: true,
+                });
+              }
             } else {
               // Placeholder text — fit image into that zone
               const oldTop    = obj.top;
@@ -1262,7 +1326,11 @@
         }
       } else if (v === 'artist_name' && obj.type && obj.type.includes('text')) {
         // If artist has a profile picture AND there's no dedicated artist_logo, replace text with image
-        if (gigInfo.artist_picture_url && !hasArtistLogo) {
+        // `_tplTextOnly` opts a design out of that swap: the built-in designs
+        // declare their photo zones themselves, and three of them have none
+        // at all — turning their headline into a photo would discard the
+        // layout. See services/flyer_templates.py.
+        if (gigInfo.artist_picture_url && !hasArtistLogo && !obj._tplTextOnly) {
           const cw = canvas.width, ch = canvas.height;
           const artistZoneTop = obj.top;
           const artistZoneH = ch - obj.top - (ch * 0.03);
@@ -1336,6 +1404,176 @@
     canvas.renderAll();
   }
 
+  /* First start to last end across the night. */
+  function nightSpanText() {
+    const acts = gigActs();
+    const starts = acts.map(a => a.start_time).filter(Boolean).sort();
+    const ends = acts.map(a => a.end_time).filter(Boolean).sort();
+    const start = starts[0] || (gigInfo && gigInfo.start_time);
+    const end = ends[ends.length - 1] || (gigInfo && gigInfo.end_time);
+    if (!start) return '';
+    return fmt12(start) + (end ? '  -  ' + fmt12(end) : '');
+  }
+
+  function setProps(o, props) {
+    if (typeof o.set === 'function') o.set(props); else Object.assign(o, props);
+  }
+
+  function slotTimeText(act) {
+    if (!act || !act.start_time) return '';
+    return fmt12(act.start_time) + (act.end_time ? '  -  ' + fmt12(act.end_time) : '');
+  }
+
+  /* An act with no photo leaves its zone empty. A labelled empty zone next
+     to a filled-in name reads as a failed image load, and simply deleting
+     the zone leaves a 96px hole that reads as a mistake too — so the row's
+     text slides over into the space the photo would have taken. Bands with
+     no photo are common; a flyer that shows one must not look broken.
+
+     Shared by the editor's hydrator and the gallery's previews, which is the
+     whole point: the tile you click has to be the flyer you get. Reads only
+     `left`/`width`/`scaleX`, which plain template JSON and live Fabric
+     objects both have. */
+  function closeRowGap(row, zone) {
+    const gap = (zone.width || 0) * (zone.scaleX || 1);
+    row.forEach((o) => {
+      if (o === zone || o._rowShifted) return;
+      if (!(o.type || '').includes('text')) return;
+      o._rowShifted = true;
+      setProps(o, { left: zone.left, width: (o.width || 0) + gap + 14 });
+    });
+  }
+
+  /* Resolve a built-in design against this gig: bind each act row to an act,
+     find each photo zone a photo, and say which objects should not survive.
+
+     Mutates the objects it is given and returns `{drop, urls}`. The caller
+     decides what dropping means — the editor removes them from the canvas,
+     the gallery leaves them out of the preview JSON — which is how both end
+     up showing the same flyer. Everything it touches (`left`, `top`,
+     `width`, `text`) exists on plain template JSON and on live Fabric
+     objects alike.
+
+     Only built-in designs declare `_tplSlotIndex` / `_tplGroup` / `_tplFill`,
+     so this is inert on every flyer made before them. */
+  function resolveDesignSlots(objs) {
+    const acts = gigActs();
+    const drop = new Set();
+    const urls = new Map();
+
+    const groups = new Map();
+    const rows = new Map();
+    objs.forEach((o) => {
+      if (o._tplGroup) {
+        if (!groups.has(o._tplGroup)) groups.set(o._tplGroup, []);
+        groups.get(o._tplGroup).push(o);
+      }
+      if (o._tplSlotIndex != null) {
+        if (!rows.has(o._tplSlotIndex)) rows.set(o._tplSlotIndex, []);
+        rows.get(o._tplSlotIndex).push(o);
+      }
+    });
+
+    // 1. One row per act on the bill. A row with no act behind it goes.
+    const kept = [];
+    rows.forEach((row, i) => {
+      const act = acts[i];
+      if (!act) { row.forEach(o => drop.add(o)); return; }
+      kept.push(i);
+      row.forEach((o) => {
+        o._tplSlotDone = true;
+        if (act.artist_id != null) o._tplArtistId = act.artist_id;
+        if (o._tplVar === 'artist_name') {
+          setProps(o, { text: String(act.artist_name).toUpperCase() });
+        } else if (o._tplVar === 'slot_time') {
+          const t = slotTimeText(act);
+          if (t) setProps(o, { text: t }); else drop.add(o);
+        } else if (o._tplVar === 'artist_logo' && act.artist_picture_url) {
+          urls.set(o, act.artist_picture_url);
+        }
+      });
+    });
+
+    // 2. Every photo zone either finds a photo or gets out of the way. An
+    //    empty zone still carries the editor's "resize to set logo area"
+    //    label, which on a finished flyer reads as a broken image.
+    objs.forEach((o) => {
+      if (!o._isZoneRect || !o._tplFill || drop.has(o)) return;
+      let url = urls.get(o);
+      if (!url && o._tplSlotIndex == null) {
+        url = o._tplVar === 'venue_logo'
+          ? (gigInfo && gigInfo.venue_picture_url)
+          : (gigInfo && gigInfo.artist_picture_url);
+        if (url) urls.set(o, url);
+      }
+      if (!url) { drop.add(o); closeRowGap(groups.get(o._tplGroup) || [], o); }
+    });
+
+    // 3. Two acts in a design drawn for three would sit in the top half
+    //    with a third of the page blank under them. Centre what is left in
+    //    the space the full set would have occupied.
+    if (kept.length && kept.length < rows.size) {
+      const tops = [];
+      rows.forEach((row, i) => { tops[i] = Math.min.apply(null, row.map(o => o.top || 0)); });
+      const pitch = (tops.length > 1 && tops[0] != null && tops[1] != null)
+        ? tops[1] - tops[0] : 0;
+      if (pitch > 0) {
+        const shift = ((rows.size - kept.length) * pitch) / 2;
+        kept.forEach(i => rows.get(i).forEach(
+          o => setProps(o, { top: (o.top || 0) + shift })));
+      }
+    }
+    return { drop, urls };
+  }
+
+  /* How big a photo should be drawn inside a zone, and whether to clip it.
+
+     `cover` fills the zone and crops the overflow, which is what a layout
+     wants: a header strip with bars down both sides reads as broken, the
+     same photo cropped reads as composed. But cover is only right while the
+     crop is modest. Artists upload wide band logos as often as square
+     headshots, and cover-cropping a 4:1 logo into a tall column throws away
+     most of the band's name. Past MAX_CROP the photo is fitted whole
+     instead — letterboxed against a zone the same colour as the flyer, so
+     the fallback shows as space rather than as bars. */
+  const MAX_CROP = 1.8;
+
+  function zoneFit(imgW, imgH, zoneW, zoneH, mode) {
+    const contain = Math.min(zoneW / imgW, zoneH / imgH, 1);
+    if (mode !== 'cover') return { scale: contain, clip: false };
+    const cover = Math.max(zoneW / imgW, zoneH / imgH);
+    const fit = Math.min(zoneW / imgW, zoneH / imgH);
+    if (!fit || cover / fit > MAX_CROP) return { scale: contain, clip: false };
+    return { scale: cover, clip: true };
+  }
+
+  /* What each `_tplVar` text slot becomes for this gig. Shared with the
+     design gallery's previews, so what you click is what you get. */
+  function templateVarMap() {
+    if (!gigInfo) return {};
+    return {
+      venue_name: (gigInfo.venue_name || 'VENUE NAME').toUpperCase(),
+      location: buildLocationText() || '123 Main St\nCity, State 00000',
+      date: gigInfo.date ? new Date(gigInfo.date+'T00:00:00').toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'}) : 'Date TBA',
+      time: buildTimeText() || 'Time TBA',
+      artist_name: gigInfo.artist_name ? gigInfo.artist_name.toUpperCase() : '',
+      // The whole bill. `artist_name` is whichever act happens to sit on
+      // gigs.artist_id, which on a two-band night names one of them and
+      // silently drops the other — a flyer that is simply wrong. The
+      // built-in designs set their headline from this instead.
+      bill: gigActs().map(a => String(a.artist_name).toUpperCase()).join('\n')
+            || (gigInfo.artist_name || '').toUpperCase(),
+      // Doors to last call, as one line. `time` lists every set
+      // ("7-9 PM | 9-11 PM"), which wraps to three lines in a headline slot
+      // and is more than anyone reading a flyer needs.
+      time_span: nightSpanText(),
+      // `location` is the full street address over several lines. The
+      // built-in designs want the town on one quiet line instead — a suite
+      // number is the least important thing on a gig flyer.
+      city_state: [gigInfo.city, gigInfo.state].filter(Boolean).join(', ').toUpperCase()
+    };
+  }
+
   function buildLocationText() {
     if (!gigInfo) return '';
     const lines = [];
@@ -1359,7 +1597,7 @@
     return '';
   }
 
-  function getCanvasJSON() { return canvas ? JSON.stringify(canvas.toJSON(['_tplVar', '_tplArtistId', '_isBg', '_isBgColor', '_isBorder', '_isDarkOverlay', '_isLogoPlaceholderRect', '_isZoneRect', '_zoneLabel', '_layerLocked'])) : '{}'; }
+  function getCanvasJSON() { return canvas ? JSON.stringify(canvas.toJSON(['_tplVar', '_tplArtistId', '_isBg', '_isBgColor', '_isBorder', '_isDarkOverlay', '_isLogoPlaceholderRect', '_isZoneRect', '_zoneLabel', '_layerLocked', '_tplTextOnly', '_tplFill', '_tplSlotIndex', '_tplGroup', '_tplLines'])) : '{}'; }
   function getThumbnail() { return canvas ? canvas.toDataURL({format:'jpeg',quality:0.92,multiplier:1.5}) : ''; }
 
   /* =========================================================
@@ -1536,6 +1774,182 @@
   /* =========================================================
      TEMPLATES
      ========================================================= */
+  /* =========================================================
+     DESIGN GALLERY
+     ---------------------------------------------------------
+     The front door. Before this, starting a flyer meant picking a name out
+     of a dropdown of stored templates — and for most venues that dropdown
+     was empty, because `/api/venues/{id}/flyer-templates` filters on
+     `venue_id` and the one generic design had `venue_id` NULL. So 98 flyers
+     were made from the single hard-coded fallback, every one of them with
+     the venue's name set largest and the band's name smallest.
+
+     The designs now come from `services/flyer_templates.py` — code, not
+     rows, so every venue sees all of them and improving one improves it for
+     everyone. Each tile renders that design with THIS gig's name, date and
+     photo, so the choice is made by looking rather than by guessing from a
+     name. The editor stays exactly where it was, as the way to change
+     something afterwards.
+     ========================================================= */
+  let _designs = null;          // cached for the life of the page
+  const DESIGN_W = 416;         // the space the designs are authored in
+  const DESIGN_H = 520;
+
+  async function fetchDesigns() {
+    if (_designs) return _designs;
+    try {
+      const r = await fetch('/api/flyer-templates/builtin', {credentials:'include'});
+      if (!r.ok) return [];
+      _designs = await r.json();
+    } catch (e) { console.error('[FlyerEditor] designs fetch failed:', e); return []; }
+    return _designs;
+  }
+
+  /* The acts on this bill, in running order. A single-slot gig is one act. */
+  function gigActs() {
+    if (!gigInfo) return [];
+    const booked = (Array.isArray(gigInfo.slots) ? gigInfo.slots : [])
+      .filter(sl => sl && sl.artist_id != null && sl.artist_name);
+    if (booked.length) return booked;
+    return gigInfo.artist_name ? [{
+      artist_id: gigInfo.artist_id != null ? gigInfo.artist_id : null,
+      artist_name: gigInfo.artist_name,
+      artist_picture_url: gigInfo.artist_picture_url,
+      start_time: gigInfo.start_time, end_time: gigInfo.end_time,
+    }] : [];
+  }
+
+  /* A copy of the design's JSON with this gig's text already in it, and each
+     photo zone carrying the URL its photo will come from. Deliberately a
+     plain transform over JSON rather than a call into hydrateTemplateVars(),
+     which works on the live editor canvas and would need six of them. */
+  function designPreviewJSON(design) {
+    const vars = templateVarMap();
+    const json = JSON.parse(design.canvas_data);
+    // Admin mode has no gig. Showing the design as drawn — placeholder names,
+    // labelled photo zones — is the truthful thing there; resolving it against
+    // an absent gig would drop every row and leave blank tiles.
+    if (!gigInfo) return json;
+    const objs = (json.objects || []).map(o => Object.assign({}, o));
+    const { drop, urls } = resolveDesignSlots(objs);
+    json.objects = objs.filter((o) => {
+      if (drop.has(o)) return false;
+      if (urls.has(o)) o._previewUrl = urls.get(o);
+      else if (!o._tplSlotDone && o._tplVar && vars[o._tplVar]) o.text = vars[o._tplVar];
+      return true;
+    });
+    return json;
+  }
+
+  /* Draw one design into a <canvas>. A StaticCanvas at the tile's size with
+     the viewport zoomed down — the objects keep their authored coordinates,
+     so a tile is the same composition as the full flyer and not a separate
+     drawing that could drift out of step with it. */
+  function renderDesignPreview(el, design) {
+    const w = el.width, h = el.height;
+    let sc;
+    try { sc = new fabric.StaticCanvas(el, { width: w, height: h, renderOnAddRemove: false }); }
+    catch (e) { return; }
+    const json = designPreviewJSON(design);
+    const reviver = (jsonObj, fabricObj) => {
+      if (jsonObj._previewUrl) fabricObj._previewUrl = jsonObj._previewUrl;
+      if (jsonObj._tplVar) fabricObj._tplVar = jsonObj._tplVar;
+      if (jsonObj._tplLines != null) fabricObj._tplLines = jsonObj._tplLines;
+      if (jsonObj._tplFill) fabricObj._tplFill = jsonObj._tplFill;
+      if (jsonObj._isZoneRect) {
+        fabricObj._isZoneRect = true;
+        fabricObj._zoneLabel = jsonObj._zoneLabel || 'ARTIST PHOTO';
+        attachZoneRender(fabricObj);
+      }
+    };
+    sc.loadFromJSON(json, () => {
+      // The same shrink-to-fit the editor applies, so a long band name is
+      // the same size in the tile as it will be on the flyer.
+      sc.getObjects().forEach((o) => { try { autoFitText(o); } catch (e) {} });
+      sc.setZoom(w / DESIGN_W);
+      sc.backgroundColor = json.background || '#0a0a14';
+      sc.renderAll();
+      // Photos arrive after the type does; each one repaints its own tile.
+      sc.getObjects().filter(o => o._previewUrl).forEach((z) => {
+        fabricLoadImage(z._previewUrl, (img) => {
+          if (!img) return;
+          const zw = z.width * (z.scaleX || 1), zh = z.height * (z.scaleY || 1);
+          const fit = zoneFit(img.width, img.height, zw, zh, z._tplFill);
+          img.set({ left: z.left + zw / 2, top: z.top + zh / 2,
+                    scaleX: fit.scale, scaleY: fit.scale,
+                    originX: 'center', originY: 'center' });
+          if (fit.clip) img.clipPath = new fabric.Rect({
+            left: z.left, top: z.top, width: zw, height: zh,
+            originX: 'left', originY: 'top', absolutePositioned: true });
+          sc.remove(z); sc.add(img); sc.renderAll();
+        });
+      });
+    }, reviver);
+  }
+
+  async function renderDesignGallery() {
+    const wrap = document.getElementById('flyerDesignGallery');
+    if (!wrap) return;
+    const all = await fetchDesigns();
+    // In admin mode there is no gig, so nothing is ruled out — the admin is
+    // browsing the designs themselves, not making a flyer for one night.
+    const acts = gigInfo ? Math.max(1, gigActs().length) : 99;
+    // A photo design with nothing to put in its photo zone is not a choice,
+    // it is a disappointment — and the venue has no way to fix it from here,
+    // because the picture belongs to the artist.
+    const hasPhoto = !gigInfo || gigActs().some(a => a.artist_picture_url);
+    const designs = all.filter(d =>
+      (d.min_acts || 1) <= acts && (!d.needs_photo || hasPhoto));
+    if (!designs.length) {
+      // Nothing to show beats an empty box with a heading over it.
+      const sec = document.getElementById('flyerDesignSection');
+      if (sec) sec.style.display = 'none';
+      return;
+    }
+    const esc = (t) => String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;')
+                                .replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    wrap.innerHTML = designs.map((d, i) => `
+      <div class="fe-design-tile" data-design="${esc(d.name)}"
+           title="${esc(d.name)} — ${esc(d.description)}">
+        <canvas width="96" height="120" style="display:block;width:100%;height:auto;"></canvas>
+        <div class="fe-design-name">${esc(d.name)}</div>
+      </div>`).join('');
+    const note = document.getElementById('flyerDesignNote');
+    if (note) note.textContent =
+      `Your gig in ${designs.length} layouts — click one, then edit anything.`;
+    const tiles = wrap.querySelectorAll('.fe-design-tile');
+    tiles.forEach((tile, i) => {
+      renderDesignPreview(tile.querySelector('canvas'), designs[i]);
+      tile.addEventListener('click', () => applyDesign(designs[i].name));
+    });
+  }
+
+  /* Load a built-in design onto the canvas, hydrated with the gig's data.
+     `hydrateVars` is true here — unlike a stored template, which is loaded
+     as-is because its values were already filled in when it was saved. */
+  async function applyDesign(name) {
+    const designs = await fetchDesigns();
+    const d = designs.find(x => x.name === name);
+    if (!d) { setStatus('That design is unavailable', '#f59e0b'); return; }
+    applyTemplatePreset(d);
+    loadCanvasData(d.canvas_data, true, () => {
+      refreshLayers(); syncBorderUI();
+      // The hydrator rewrites text and swaps photos in, so the undo stack
+      // should start from the finished flyer, not the empty design.
+      try { saveState(); } catch (e) {}
+    });
+    currentFlyer = null;
+    setStatus(`"${d.name}" design applied`, '#67e8f9');
+    setFileTitle(d.name); markDirty();
+    const tplSel = document.getElementById('flyerTemplateSelect');
+    if (tplSel) tplSel.value = '';
+    const del = document.getElementById('flyerDeleteTplBtn');
+    if (del) del.style.display = 'none';
+    document.querySelectorAll('.fe-design-tile').forEach((t) => {
+      t.classList.toggle('active', t.getAttribute('data-design') === d.name);
+    });
+  }
+
   async function loadTemplateDropdown(activeTemplateId) {
     const sel = document.getElementById('flyerTemplateSelect');
     const siteSel = document.getElementById('flyerSiteDefault');
@@ -3915,6 +4329,7 @@
     rotateSelected, setAngle,
     applyThemeToBlock, customSetColor, toggleCustomTheme,
     layer, deleteSelected, copySelected, cutSelected, pasteClipboard, centerOnCanvas, fitToCanvas, nudgeSelected, changeSize,
+    applyDesign,
     onTemplateSelect, saveAsDefaultTemplate, saveAsNewTemplate, deleteCurrentTemplate, deleteCurrentFlyer, loadDefaultTemplate, setSiteDefault, toggleAutoFlyers,
     saveAsAdminDefault, saveAsNewAdminTemplate, deleteAdminTemplate,
     searchPrevious, loadPrevious,

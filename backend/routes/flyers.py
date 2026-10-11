@@ -573,3 +573,36 @@ async def proxy_image(prompt: str, width: int = 1080, height: int = 1350, seed: 
         raise HTTPException(504, "Pollinations timed out — try again")
     except Exception as e:
         raise HTTPException(500, f"Proxy error: {str(e)}")
+
+# --- BUILT-IN DESIGNS -------------------------------------------------------
+#
+# These are code, not rows. The old model gave each venue its own template
+# records, so the one generic design (venue_id NULL) was never even returned
+# by /flyer-templates — which is how 98 flyers came to be made from a single
+# look. Serving them from `services/flyer_templates.py` means every venue
+# gets every design, and improving a design improves it for everyone with no
+# migration.
+
+@router.get("/api/flyer-templates/builtin")
+async def list_builtin_designs(user=Depends(get_current_user)):
+    """The design gallery. Any signed-in user; these contain no venue data."""
+    from backend.services.flyer_templates import all_templates
+    import json as _json
+    out = []
+    for t in all_templates():
+        out.append({
+            "name": t["name"],
+            "description": t["description"],
+            "needs_photo": t["needs_photo"],
+            "min_acts": t["min_acts"],
+            "size_preset": "instagram_post",
+            "width": 1080,
+            "height": 1350,
+            # The editor's loader takes a JSON string, same as a saved template.
+            "canvas_data": _json.dumps({
+                "version": "5.3.1",
+                "background": t["canvas"]["background"],
+                "objects": t["canvas"]["objects"],
+            }),
+        })
+    return out
