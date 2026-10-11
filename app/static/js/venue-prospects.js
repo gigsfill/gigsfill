@@ -97,7 +97,10 @@
         "</div>";
     }).join("");
 
-    return '<div class="vp-log">' + entries +
+    // The box you type into sits above the history, not below it: you add
+    // an entry far more often than you read an old one, and the newest
+    // entry then appears directly beneath where you just typed it.
+    return '<div class="vp-log">' +
       '<div class="vp-log-add">' +
         '<input type="date" class="vp-log-date-in" value="' + today() +
           '" aria-label="Date for new entry on ' + esc(r.name) + '">' +
@@ -105,7 +108,7 @@
           'placeholder="Who you spoke to, what they said\u2026" ' +
           'aria-label="New entry for ' + esc(r.name) + '">' +
         '<button type="button" class="vp-log-save">Add</button>' +
-      "</div></div>";
+      "</div>" + entries + "</div>";
   }
 
   function rowHtml(r) {
