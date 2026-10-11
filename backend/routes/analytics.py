@@ -8,9 +8,10 @@ from typing import Optional
 import sqlite3
 from backend.db import get_db_connection as _analytics_conn, get_db
 from backend.routes.admin import check_admin
-from backend.routes.auth import get_current_user
+from backend.routes.auth import get_current_user, get_optional_user
+from backend.utils import to_admin_bool
 from backend.rate_limiter import limiter
-from backend.services import traffic_trails
+from backend.services import traffic_trails, geoip
 from sqlalchemy import text as _sql_text
 import hashlib
 import json
@@ -81,7 +82,8 @@ def hash_ip(ip: str) -> str:
 
 @router.post("/track")
 @limiter.limit("30/minute")
-async def track_event(event: TrackEventRequest, request: Request):
+async def track_event(event: TrackEventRequest, request: Request,
+                      user=Depends(get_optional_user)):
     """
     Track a public user activity event.
     No authentication required - this is for anonymous tracking.
@@ -96,6 +98,16 @@ async def track_event(event: TrackEventRequest, request: Request):
         # Get request metadata
         ip = request.client.host if request.client else None
         ip_hash = hash_ip(ip)
+        # Resolve the address to a coarse place and network NOW, while we
+        # still have it, then let it fall out of scope. Nothing below writes
+        # `ip` anywhere — only `ip_hash` and these derived values — so the
+        # table still holds no reversible address. Doing it later is not an
+        # option: the stored hash is one-way by design.
+        geo = geoip.lookup(ip)
+        # An admin browsing his own site is not traffic. The row is kept,
+        # because "did my change work" is a real question, but marked so it
+        # stays out of every count by default.
+        is_internal = 1 if to_admin_bool(getattr(user, "is_admin", None)) else 0
         user_agent = request.headers.get("user-agent", "")[:500]  # Limit length
         referrer = request.headers.get("referer", "")[:500]
         
@@ -105,8 +117,9 @@ async def track_event(event: TrackEventRequest, request: Request):
         cursor.execute("""
             INSERT INTO public_activity 
             (event_type, event_data, city, state, venue_id, artist_id, gig_id, 
-             ip_hash, user_agent, session_id, referrer)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ip_hash, user_agent, session_id, referrer, is_internal,
+             geo_city, geo_region, geo_country, geo_country_code, net_org)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             event.event_type,
             event_data_json,
@@ -118,7 +131,13 @@ async def track_event(event: TrackEventRequest, request: Request):
             ip_hash,
             user_agent,
             event.session_id,
-            referrer
+            referrer,
+            is_internal,
+            geo["city"],
+            geo["region"],
+            geo["country"],
+            geo["country_code"],
+            geo["org"],
         ))
         
         conn.commit()
@@ -140,7 +159,7 @@ async def get_city_stats(admin=Depends(check_admin)):
         SELECT city, state, COUNT(*) as search_count,
                COUNT(DISTINCT ip_hash) as unique_visitors
         FROM public_activity
-        WHERE event_type = 'city_search' AND city IS NOT NULL
+        WHERE COALESCE(is_internal, 0) = 0 AND event_type = 'city_search' AND city IS NOT NULL
         GROUP BY city, state
         ORDER BY search_count DESC
         LIMIT 50
@@ -182,6 +201,7 @@ async def get_summary_stats(admin=Depends(check_admin)):
     cursor.execute("""
         SELECT event_type, COUNT(*) as count
         FROM public_activity
+        WHERE COALESCE(is_internal, 0) = 0
         GROUP BY event_type
         ORDER BY count DESC
     """)
@@ -191,7 +211,7 @@ async def get_summary_stats(admin=Depends(check_admin)):
     cursor.execute("""
         SELECT COUNT(DISTINCT ip_hash) as unique_visitors
         FROM public_activity
-        WHERE ip_hash IS NOT NULL
+        WHERE ip_hash IS NOT NULL AND COALESCE(is_internal, 0) = 0
     """)
     unique_visitors = cursor.fetchone()['unique_visitors']
     
@@ -199,7 +219,7 @@ async def get_summary_stats(admin=Depends(check_admin)):
     cursor.execute("""
         SELECT COUNT(*) as count
         FROM public_activity
-        WHERE created_at > datetime('now', '-1 day')
+        WHERE created_at > datetime('now', '-1 day') AND COALESCE(is_internal, 0) = 0
     """)
     last_24h = cursor.fetchone()['count']
     
@@ -207,7 +227,7 @@ async def get_summary_stats(admin=Depends(check_admin)):
     cursor.execute("""
         SELECT COUNT(*) as count
         FROM public_activity
-        WHERE created_at > datetime('now', '-7 days')
+        WHERE created_at > datetime('now', '-7 days') AND COALESCE(is_internal, 0) = 0
     """)
     last_7d = cursor.fetchone()['count']
     
@@ -215,7 +235,7 @@ async def get_summary_stats(admin=Depends(check_admin)):
     cursor.execute("""
         SELECT COUNT(*) as count
         FROM public_activity
-        WHERE created_at > datetime('now', '-30 days')
+        WHERE created_at > datetime('now', '-30 days') AND COALESCE(is_internal, 0) = 0
     """)
     last_30d = cursor.fetchone()['count']
     
@@ -236,7 +256,7 @@ async def get_summary_stats(admin=Depends(check_admin)):
     cursor.execute("""
         SELECT json_extract(event_data, '$.artist_types') as artist_types, COUNT(*) as count
         FROM public_activity
-        WHERE event_type = 'filter_apply' 
+        WHERE COALESCE(is_internal, 0) = 0 AND event_type = 'filter_apply' 
           AND event_data IS NOT NULL
           AND created_at > datetime('now', '-30 days')
         GROUP BY artist_types
@@ -251,6 +271,7 @@ async def get_summary_stats(admin=Depends(check_admin)):
                json_extract(event_data, '$.venue_name') as venue_name,
                json_extract(event_data, '$.artist_search') as artist_search
         FROM public_activity
+        WHERE COALESCE(is_internal, 0) = 0
         ORDER BY created_at DESC
         LIMIT 20
     """)
@@ -365,7 +386,9 @@ async def get_traffic_trails(period: Optional[str] = None,
                "COALESCE(NULLIF(session_id, ''), 'ip:' || COALESCE(ip_hash, 'unknown'))")
 
     windows = {"24h": "-1 day", "7d": "-7 days", "30d": "-30 days"}
-    where, params = [], []
+    # The founder's own browsing is kept but never counted: one visitor row
+    # held 315 of his own events and dominated the panel.
+    where, params = ["COALESCE(is_internal, 0) = 0"], []
     if period in windows:
         where.append(f"created_at > datetime('now', '{windows[period]}')")
     where_sql = ("WHERE " + " AND ".join(where)) if where else ""
@@ -412,7 +435,8 @@ async def get_traffic_trails(period: Optional[str] = None,
             holes = ",".join("?" for _ in keys)
             cursor.execute(f"""
                 SELECT event_type, event_data, city, state, created_at,
-                       ip_hash, session_id, user_agent, referrer
+                       ip_hash, session_id, user_agent, referrer,
+                       geo_city, geo_region, geo_country, geo_country_code, net_org
                 FROM public_activity
                 {("WHERE " + " AND ".join(where + [f"{key_sql} IN ({holes})"]))}
                 ORDER BY created_at ASC

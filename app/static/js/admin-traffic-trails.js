@@ -111,12 +111,18 @@
 
   function renderTrail(t) {
     var meta = [];
-    // A searched city is a real location; a timezone is only a region, so
-    // it is shown with its own wording and never as a pin.
+    // Three grades of certainty, and the wording says which you're reading:
+    // a city someone typed into the search is a fact about intent; a city
+    // derived from their address is a good guess about the metro and often
+    // wrong about the suburb; a timezone is only a region.
     if (t.location) meta.push("📍 " + esc(t.location));
+    else if (t.geo_place) meta.push("📍 ~" + esc(t.geo_place));
     else if (t.timezone) meta.push("🕐 " + esc(t.timezone) +
       (t.locale_country ? " · " + esc(t.locale_country) : ""));
     else if (t.locale_country) meta.push(esc(t.locale_country));
+    // The network is the only thing that gives away a crawler wearing a
+    // normal browser's user-agent.
+    if (t.network) meta.push(esc(t.network));
     var dev = t.device ? esc(t.device) : "";
     if (t.device_class) dev += (dev ? " · " : "") + esc(t.device_class);
     if (dev) meta.push(dev);
@@ -188,8 +194,9 @@
       notes.push(data.bots_hidden + " bot/crawler " +
         (data.bots_hidden === 1 ? "visit" : "visits") + " hidden");
     }
-    notes.push("Visitors are anonymous by design — no name, company or IP address is stored, " +
-      "only a one-way hash of the address.");
+    notes.push("Visitors are anonymous by design — no name, company or IP address is stored. " +
+      "The address is resolved to a city and network at the moment of the visit and then discarded; " +
+      "only a one-way hash is kept. A derived city is marked ~ because it's a guess at the metro area.");
 
     return head + body +
       '<p style="color:var(--text-gray);font-size:0.64rem;margin:8px 0 0;line-height:1.5;">' +

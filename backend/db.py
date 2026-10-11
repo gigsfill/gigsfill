@@ -2018,6 +2018,28 @@ def setup_database():
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_public_activity_created_at ON public_activity(created_at)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_public_activity_session ON public_activity(session_id)")
 
+    # Traffic from an admin — i.e. the founder checking his own site. Kept
+    # rather than discarded, because "did my own change work" is a real
+    # question, but excluded from every number by default: one row of his
+    # own browsing held 315 events and skewed every count on the tab.
+    _add_columns(cursor, "public_activity", [
+        "is_internal INTEGER DEFAULT 0",
+        # Derived from the caller's address at ingest, which is then
+        # discarded — see backend/services/geoip.py. A guess at the metro
+        # area, deliberately separate from the `city`/`state` columns above,
+        # which hold the city a visitor actually typed into the gig search.
+        "geo_city TEXT",
+        "geo_region TEXT",
+        "geo_country TEXT",
+        "geo_country_code TEXT",
+        # The owning network. The only thing that tells a crawler from a
+        # person when the crawler sends an ordinary browser user-agent —
+        # a Facebook proxy did exactly that on 2026-10-09.
+        "net_org TEXT",
+    ])
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_public_activity_internal "
+                   "ON public_activity(is_internal)")
+
     # Somebody searched a city GigsFill has nothing in, and said they want
     # to hear when that changes. Two jobs: it turns a dead-end search into
     # a lead instead of a bounce, and the rows add up to a demand map —

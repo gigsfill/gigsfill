@@ -24,6 +24,8 @@ were never recorded.
 import json
 import re
 
+from backend.services import geoip as _geoip
+
 # Internal pages people land on, named the way the founder thinks of them
 # rather than the way the file is named.
 PAGE_NAMES = {
@@ -254,6 +256,23 @@ def device_class(screen_w, user_agent=None):
     return "desktop"
 
 
+def geo_place(row):
+    """The approximate place derived from the address at ingest, if any.
+
+    Kept separate from the `city`/`state` columns on purpose: those hold
+    what a visitor typed into the gig search, which is a statement of
+    intent and exactly right. This is a guess from an address block — good
+    about the metro area, routinely wrong about the suburb — so the two
+    must never collapse into one field that reads as equally certain.
+    """
+    return _geoip.place({
+        "city": row.get("geo_city"),
+        "region": row.get("geo_region"),
+        "country": row.get("geo_country"),
+        "country_code": row.get("geo_country_code"),
+    })
+
+
 def _city(row, data):
     city = (row.get("city") or data.get("city") or "").strip()
     state = (row.get("state") or data.get("state") or "").strip()
@@ -439,6 +458,8 @@ def build_trails(rows, group_key="session_id"):
                 "device_class": None,
                 "timezone": None,
                 "locale_country": None,
+                "geo_place": None,
+                "network": None,
                 "sessions": set(),
                 "events": [],
             }
@@ -471,6 +492,15 @@ def build_trails(rows, group_key="session_id"):
             g["timezone"] = timezone_label(data.get("tz"))
         if not g["locale_country"]:
             g["locale_country"] = country_from_locale(data.get("lang"))
+        if not g["geo_place"]:
+            g["geo_place"] = geo_place(row)
+        if not g["network"]:
+            g["network"] = (row.get("net_org") or "").strip() or None
+        # A user-agent is a claim; a network is a fact. Facebook's forward
+        # proxy sends an ordinary Chrome UA and would otherwise be counted
+        # as a visitor.
+        if row.get("net_org") and _geoip.is_datacenter(row["net_org"]):
+            g["is_bot"] = True
         if row.get("session_id"):
             g["sessions"].add(row["session_id"])
 

@@ -186,6 +186,9 @@ def activity(monkeypatch):
             event_type TEXT, event_data TEXT, city TEXT, state TEXT,
             venue_id INTEGER, artist_id INTEGER, gig_id INTEGER,
             ip_hash TEXT, user_agent TEXT, session_id TEXT, referrer TEXT,
+            is_internal INTEGER DEFAULT 0,
+            geo_city TEXT, geo_region TEXT, geo_country TEXT,
+            geo_country_code TEXT, net_org TEXT,
             created_at TEXT
         )""")
 
@@ -291,7 +294,7 @@ def test_no_raw_ip_or_identity_is_returned(activity):
     allowed = {"key", "session_id", "ip_hash", "started_at", "last_at", "device",
                "is_bot", "location", "came_from", "landed_on", "campaign",
                "device_class", "timezone", "locale_country", "session_count",
-               "events", "event_count"}
+               "geo_place", "network", "events", "event_count"}
     assert set(out["trails"][0]) == allowed
 
 
@@ -471,3 +474,45 @@ def test_which_way_an_empty_search_sent_someone():
     assert tt.describe(_row("empty_results_click", {"target": "venue"})) == (
         "Clicked through from an empty search", "to list a venue")
     assert tt.describe(_row("empty_results_click", {"target": "artist"}))[1] == "as an artist"
+
+
+# ── derived location, and what it must never become ─────────────────────
+
+def test_a_searched_city_outranks_a_guessed_one():
+    """`city` is what someone typed into the search — a statement of
+    intent. `geo_city` is a guess from an address block. They must never
+    collapse into one field that reads as equally certain."""
+    rows = [_ev("s1", "2026-10-11 10:00:00", "city_search", city="Ojai", state="CA",
+                **{"geo_city": "Oxnard", "geo_region": "CA"})]
+    t = tt.build_trails(rows)[0]
+    assert t["location"] == "Ojai, CA"
+    assert t["geo_place"] == "Oxnard, CA"
+
+
+def test_a_datacenter_network_marks_a_trail_as_a_bot():
+    """A user-agent is a claim; a network is a fact. Facebook's forward
+    proxy sent an ordinary Chrome UA and passed the user-agent filter."""
+    rows = [_ev("s1", "2026-10-11 10:00:00",
+                user_agent="Mozilla/5.0 (Windows NT 10.0) Chrome/141.0 Safari/537.36",
+                **{"net_org": "Facebook, Inc."})]
+    t = tt.build_trails(rows)[0]
+    assert t["is_bot"] is True
+    assert t["network"] == "Facebook, Inc."
+
+
+def test_a_household_network_is_not_a_bot():
+    rows = [_ev("s1", "2026-10-11 10:00:00",
+                user_agent="Mozilla/5.0 (Windows NT 10.0) Firefox/147.0",
+                **{"net_org": "Frontier Communications"})]
+    t = tt.build_trails(rows)[0]
+    assert t["is_bot"] is False
+
+
+def test_no_coordinates_are_ever_returned():
+    """geoip reads the city record but deliberately never its lat/long — a
+    coordinate is a sharper claim about a person than anything else here."""
+    from backend.services import geoip
+    assert "latitude" not in geoip.EMPTY
+    assert "longitude" not in geoip.EMPTY
+    assert set(geoip.EMPTY) == {"city", "region", "country", "country_code",
+                                "org", "is_datacenter"}
