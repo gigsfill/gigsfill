@@ -150,6 +150,18 @@
           <div id="flyerDesignGallery" class="fe-design-grid"></div>
         </div>
 
+        <!-- PHOTOS: everything the acts and the venue already have on their
+             profiles. renderMediaStrip() fills it; clicking one drops it into
+             the selected photo, or the design's main photo if nothing is
+             selected. -->
+        <div id="flyerMediaSection" class="fe-section fe-template-default-section" style="display:none;">
+          <div class="fe-label">Photos From Profiles</div>
+          <div style="font-size:0.68rem;color:var(--text-gray,#64748b);margin-bottom:7px;">
+            Click a photo on the flyer, then pick its replacement here.
+          </div>
+          <div id="flyerMediaStrip" class="fe-media-grid"></div>
+        </div>
+
         <!-- DEFAULT TEMPLATE section: Auto-Create checkbox + site-default picker -->
         <div id="flyerSettingsSection" class="fe-section fe-template-default-section">
           <label style="display:flex;align-items:center;gap:8px;margin-bottom:8px;cursor:pointer;"
@@ -580,6 +592,23 @@
           line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
           background:rgba(255,255,255,0.03);
         }
+        /* Photos from the artists' and venue's own profiles. */
+        .fe-media-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;}
+        .fe-media-tile{
+          position:relative;cursor:pointer;border:1px solid rgba(255,255,255,0.1);
+          border-radius:6px;overflow:hidden;background:#0a0a14;aspect-ratio:1/1;
+          transition:transform .12s,border-color .12s,box-shadow .12s;
+        }
+        .fe-media-tile img{width:100%;height:100%;object-fit:cover;display:block;}
+        .fe-media-tile:hover{
+          border-color:#8b5cf6;transform:translateY(-2px);
+          box-shadow:0 6px 16px rgba(139,92,246,0.3);
+        }
+        .fe-media-kind{
+          position:absolute;left:0;right:0;bottom:0;font-size:0.52rem;
+          letter-spacing:.06em;text-transform:uppercase;text-align:center;
+          color:#e2e8f0;background:rgba(5,5,12,0.72);padding:1px 0;
+        }
         .fe-btn{padding:5px 8px;font-size:0.72rem;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1);border-radius:5px;color:#cbd5e1;cursor:pointer;transition:all .12s;white-space:nowrap;text-align:center;}
         .fe-btn:hover{background:rgba(139,92,246,0.2);border-color:rgba(139,92,246,0.4);color:#e2d9f3;}
         /* Background preset thumbnails — 2:3 mini card of the actual texture. */
@@ -685,6 +714,10 @@
         gigInfo.artist_id        = gigInfo.artist_id        || firstBookedSlot.artist_id;
         gigInfo.artist_name      = gigInfo.artist_name      || firstBookedSlot.artist_name;
         gigInfo.artist_picture_url = gigInfo.artist_picture_url || firstBookedSlot.artist_picture_url;
+        gigInfo.artist_photo_url   = gigInfo.artist_photo_url   || firstBookedSlot.artist_photo_url;
+        gigInfo.artist_logo_url    = gigInfo.artist_logo_url    || firstBookedSlot.artist_logo_url;
+        if (!(gigInfo.artist_media || []).length)
+          gigInfo.artist_media = firstBookedSlot.media || [];
       }
     }
     console.log('[FlyerEditor] gigInfo:', JSON.stringify(gigInfo, null, 2));
@@ -824,6 +857,7 @@
     // Pass loadedTemplateId so dropdown shows the correct selection immediately after options load
     await loadTemplateDropdown(loadedTemplateId);
     renderDesignGallery();
+    renderMediaStrip();
     loadFlyerSettings();
     loadRecentDropdown();
     switchTab('create');
@@ -1139,6 +1173,8 @@
         if (jsonObj._tplSlotIndex != null) fabricObj._tplSlotIndex = jsonObj._tplSlotIndex;
         if (jsonObj._tplGroup)          fabricObj._tplGroup = jsonObj._tplGroup;
         if (jsonObj._tplLines != null)  fabricObj._tplLines = jsonObj._tplLines;
+        if (jsonObj._tplPrefer)         fabricObj._tplPrefer = jsonObj._tplPrefer;
+        if (jsonObj._tplPinned)         fabricObj._tplPinned = true;
         if (jsonObj._isZoneRect) {
           fabricObj._isZoneRect = true;
           fabricObj._zoneLabel = jsonObj._zoneLabel || 'ARTIST LOGO';
@@ -1210,25 +1246,31 @@
       if (obj._tplSlotDone && obj.type && obj.type.includes('text')) return;
       const v = obj._tplVar;
       if (v === 'venue_logo' || v === 'artist_logo') {
+        if (obj._tplPinned && obj.type === 'image') return;   // a chosen photo stays
         // Multi-slot: each artist_logo image carries _tplArtistId pointing at the
         // specific artist whose logo it is. Hydrate against THAT artist's URL —
         // not gigInfo.artist_picture_url, which is just slot 1's artist and would
         // overwrite every artist_logo image with the same picture.
         let url;
         if (v === 'venue_logo') {
-          url = gigInfo.venue_picture_url;
+          url = preferredImage(obj._tplPrefer, gigInfo.venue_photo_url,
+                               gigInfo.venue_logo_url || gigInfo.venue_picture_url);
         } else {
           if (obj._tplArtistId != null && Array.isArray(gigInfo.slots)) {
             const slot = gigInfo.slots.find(s => Number(s.artist_id) === Number(obj._tplArtistId));
             if (slot) {
-              url = slot.artist_picture_url;
+              url = preferredImage(obj._tplPrefer,
+                                   slot.artist_photo_url || slot.artist_picture_url,
+                                   slot.artist_logo_url);
             } else {
               // Tagged artist is no longer booked on this gig — leave the saved
               // image as-is. Cancel-cleanup is the path that should remove it.
               return;
             }
           } else {
-            url = gigInfo.artist_picture_url;
+            url = preferredImage(obj._tplPrefer,
+                                 gigInfo.artist_photo_url || gigInfo.artist_picture_url,
+                                 gigInfo.artist_logo_url);
           }
         }
         if (url) {
@@ -1262,7 +1304,8 @@
               // Zone rect — fit image inside the rect's exact bounds
               const zoneW = obj.width  * (obj.scaleX || 1);
               const zoneH = obj.height * (obj.scaleY || 1);
-              const fit = zoneFit(img.width, img.height, zoneW, zoneH, obj._tplFill);
+              const fit = zoneFit(img.width, img.height, zoneW, zoneH,
+                                  obj._tplFill, mediaKind(url));
               img.set({
                 left: obj.left + zoneW / 2, top: obj.top + zoneH / 2,
                 scaleX: fit.scale, scaleY: fit.scale,
@@ -1293,6 +1336,11 @@
             }
             // Preserve the artist tag so subsequent saves keep the multi-slot binding.
             if (artistTagId != null) img._tplArtistId = artistTagId;
+            // Keep the zone's place in the stack. `canvas.add()` appends,
+            // which puts the picture on top of everything — survivable when
+            // a zone was a small badge, fatal for a full-bleed design, where
+            // it simply covered the band's name and the date.
+            var _zoneIdx = canvas.getObjects().indexOf(obj);
             // 2026-09-15: `canvas.add(img)` appends at the END of the
             // objects array (topmost z-order). If a border was saved on
             // this flyer, the freshly-added logo was sitting on top of
@@ -1302,6 +1350,7 @@
             // the border back to the front here so the frame keeps
             // clipping the overflow the way it did originally.
             canvas.remove(obj); canvas.add(img);
+            if (_zoneIdx >= 0) canvas.moveTo(img, _zoneIdx);
             keepBorderOnTop();
             canvas.renderAll();
           });
@@ -1464,6 +1513,17 @@
 
      Only built-in designs declare `_tplSlotIndex` / `_tplGroup` / `_tplFill`,
      so this is inert on every flyer made before them. */
+  /* A photograph and a logo want opposite treatment, and most artists have
+     both: a wide band mark and some pictures of the band playing. A zone
+     that fills a composition wants the photograph; a small badge beside the
+     venue's name wants the mark. `_tplPrefer` says which, and either stands
+     in for the other when only one exists. Before this, every zone was
+     handed whatever `media_type IN ('profile','logo')` returned first —
+     the logo — which is why the photo designs all looked letterboxed. */
+  function preferredImage(prefer, photo, logo) {
+    return prefer === 'logo' ? (logo || photo || '') : (photo || logo || '');
+  }
+
   function resolveDesignSlots(objs) {
     const acts = gigActs();
     const drop = new Set();
@@ -1496,8 +1556,11 @@
         } else if (o._tplVar === 'slot_time') {
           const t = slotTimeText(act);
           if (t) setProps(o, { text: t }); else drop.add(o);
-        } else if (o._tplVar === 'artist_logo' && act.artist_picture_url) {
-          urls.set(o, act.artist_picture_url);
+        } else if (o._tplVar === 'artist_logo' && !o._tplPinned) {
+          const u = preferredImage(o._tplPrefer,
+                                   act.artist_photo_url || act.artist_picture_url,
+                                   act.artist_logo_url);
+          if (u) urls.set(o, u);
         }
       });
     });
@@ -1506,12 +1569,15 @@
     //    empty zone still carries the editor's "resize to set logo area"
     //    label, which on a finished flyer reads as a broken image.
     objs.forEach((o) => {
-      if (!o._isZoneRect || !o._tplFill || drop.has(o)) return;
+      if (!o._isZoneRect || !o._tplFill || drop.has(o) || o._tplPinned) return;
       let url = urls.get(o);
       if (!url && o._tplSlotIndex == null) {
         url = o._tplVar === 'venue_logo'
-          ? (gigInfo && gigInfo.venue_picture_url)
-          : (gigInfo && gigInfo.artist_picture_url);
+          ? preferredImage(o._tplPrefer, gigInfo && gigInfo.venue_photo_url,
+                           (gigInfo && gigInfo.venue_logo_url) || (gigInfo && gigInfo.venue_picture_url))
+          : preferredImage(o._tplPrefer,
+                           (gigInfo && gigInfo.artist_photo_url) || (gigInfo && gigInfo.artist_picture_url),
+                           gigInfo && gigInfo.artist_logo_url);
         if (url) urls.set(o, url);
       }
       if (!url) { drop.add(o); closeRowGap(groups.get(o._tplGroup) || [], o); }
@@ -1546,12 +1612,34 @@
      the fallback shows as space rather than as bars. */
   const MAX_CROP = 1.8;
 
-  function zoneFit(imgW, imgH, zoneW, zoneH, mode) {
+  /* Is this one of the band's or venue's marks, rather than a photograph?
+     The media lists say so outright; the fallbacks cover gigs whose only
+     picture predates them. Unknown counts as a photograph, because a zone
+     that fills a composition would rather crop than letterbox. */
+  function mediaKind(url) {
+    if (!url || !gigInfo) return 'photo';
+    const lists = [gigInfo.artist_media, gigInfo.venue_media].concat(
+      (Array.isArray(gigInfo.slots) ? gigInfo.slots : []).map(sl => sl && sl.media));
+    for (const list of lists) {
+      const hit = (list || []).find(m => m && m.url === url);
+      if (hit) return hit.kind === 'logo' ? 'logo' : 'photo';
+    }
+    if (url === gigInfo.artist_logo_url || url === gigInfo.venue_logo_url) return 'logo';
+    return 'photo';
+  }
+
+  function zoneFit(imgW, imgH, zoneW, zoneH, mode, kind) {
     const contain = Math.min(zoneW / imgW, zoneH / imgH, 1);
     if (mode !== 'cover') return { scale: contain, clip: false };
     const cover = Math.max(zoneW / imgW, zoneH / imgH);
     const fit = Math.min(zoneW / imgW, zoneH / imgH);
-    if (!fit || cover / fit > MAX_CROP) return { scale: contain, clip: false };
+    // A photograph always fills its zone: that is what the zone is for, and
+    // cropping a photo is how posters are made. The cap exists for the other
+    // case — a band with no photographs, whose wide logo is standing in.
+    // Cover-cropping a 4:1 logo into a tall column throws the name away, so
+    // past MAX_CROP it is fitted whole instead.
+    if (kind === 'logo' && (!fit || cover / fit > MAX_CROP))
+      return { scale: contain, clip: false };
     return { scale: cover, clip: true };
   }
 
@@ -1605,7 +1693,7 @@
     return '';
   }
 
-  function getCanvasJSON() { return canvas ? JSON.stringify(canvas.toJSON(['_tplVar', '_tplArtistId', '_isBg', '_isBgColor', '_isBorder', '_isDarkOverlay', '_isLogoPlaceholderRect', '_isZoneRect', '_zoneLabel', '_layerLocked', '_tplTextOnly', '_tplFill', '_tplSlotIndex', '_tplGroup', '_tplLines'])) : '{}'; }
+  function getCanvasJSON() { return canvas ? JSON.stringify(canvas.toJSON(['_tplVar', '_tplArtistId', '_isBg', '_isBgColor', '_isBorder', '_isDarkOverlay', '_isLogoPlaceholderRect', '_isZoneRect', '_zoneLabel', '_layerLocked', '_tplTextOnly', '_tplFill', '_tplSlotIndex', '_tplGroup', '_tplLines', '_tplPrefer', '_tplPinned'])) : '{}'; }
   function getThumbnail() { return canvas ? canvas.toDataURL({format:'jpeg',quality:0.92,multiplier:1.5}) : ''; }
 
   /* =========================================================
@@ -1783,6 +1871,131 @@
      TEMPLATES
      ========================================================= */
   /* =========================================================
+     PHOTOS FROM THE PROFILES
+     ---------------------------------------------------------
+     Every image the artists on this bill and the venue already have, in
+     one strip. Before this the editor could reach exactly one picture per
+     artist — whatever `media_type IN ('profile','logo')` returned first,
+     which for most artists is a wide band mark. Their actual photographs
+     were sitting in the same table under media_type='picture' and the
+     flyer editor had no way to ask for them.
+
+     Clicking one fills the selected image or zone; with nothing selected
+     it fills the design's biggest photo zone, which is the one somebody
+     means nine times in ten.
+     ========================================================= */
+
+  function gigMedia() {
+    if (!gigInfo) return [];
+    const out = [];
+    const seen = new Set();
+    const push = (m, owner, kind) => {
+      if (!m || !m.url || seen.has(m.url)) return;
+      seen.add(m.url);
+      out.push({ url: m.url, kind: m.kind || kind, owner });
+    };
+    (Array.isArray(gigInfo.slots) ? gigInfo.slots : []).forEach((sl) => {
+      if (sl && sl.artist_id) (sl.media || []).forEach(m => push(m, sl.artist_name || 'Artist'));
+    });
+    (gigInfo.artist_media || []).forEach(m => push(m, gigInfo.artist_name || 'Artist'));
+    (gigInfo.venue_media || []).forEach(m => push(m, gigInfo.venue_name || 'Venue'));
+    // Anything hoisted but not in a media list — an older gig, a venue whose
+    // only picture predates the media table — still belongs in the strip.
+    [[gigInfo.artist_picture_url, gigInfo.artist_name], [gigInfo.venue_picture_url, gigInfo.venue_name]]
+      .forEach(([u, who]) => push({ url: u, kind: 'logo' }, who || 'Profile'));
+    return out;
+  }
+
+  function renderMediaStrip() {
+    const wrap = document.getElementById('flyerMediaStrip');
+    const sec = document.getElementById('flyerMediaSection');
+    if (!wrap || !sec) return;
+    const media = gigMedia();
+    if (!media.length) { sec.style.display = 'none'; return; }
+    sec.style.display = '';
+    const esc = t => String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+                                   .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    wrap.innerHTML = media.map((m, i) => `
+      <div class="fe-media-tile" data-i="${i}"
+           title="${esc(m.owner)} — ${m.kind === 'logo' ? 'logo' : 'photo'}">
+        <img src="${esc(m.url)}" alt="" loading="lazy">
+        <span class="fe-media-kind">${m.kind === 'logo' ? 'logo' : 'photo'}</span>
+      </div>`).join('');
+    wrap.querySelectorAll('.fe-media-tile').forEach((el) => {
+      el.addEventListener('click', () => useMedia(media[+el.dataset.i].url));
+    });
+  }
+
+  /* Put `url` into whatever the user means by "here".
+
+     Order of preference: an image or zone they have selected, then the
+     biggest photo zone in the design. Geometry is preserved in every case,
+     including the clip on a cover-filled zone — swapping the picture must
+     not also move or unmask the slot it sits in. */
+  function useMedia(url) {
+    if (!canvas || !url) return;
+    let target = canvas.getActiveObject();
+    const usable = o => o && (o.type === 'image' || (o.type === 'rect' && o._isZoneRect));
+    if (!usable(target)) {
+      target = canvas.getObjects()
+        .filter(o => usable(o) && o._tplVar === 'artist_logo' && !o._isBg)
+        .sort((a, b) => (b.width * (b.scaleX || 1) * b.height * (b.scaleY || 1))
+                      - (a.width * (a.scaleX || 1) * a.height * (a.scaleY || 1)))[0];
+    }
+    if (!target) { setStatus('Select a photo on the flyer first', '#f59e0b'); return; }
+
+    const isZone = target.type === 'rect';
+    const zw = target.width * (target.scaleX || 1);
+    const zh = target.height * (target.scaleY || 1);
+    const keep = {
+      _tplVar: target._tplVar, _tplArtistId: target._tplArtistId,
+      _tplSlotIndex: target._tplSlotIndex, _tplGroup: target._tplGroup,
+      _tplFill: target._tplFill, _tplPrefer: target._tplPrefer,
+    };
+    fabricLoadImage(url, (img) => {
+      if (!img || !canvas) return;
+      if (isZone) {
+        const fit = zoneFit(img.width, img.height, zw, zh, target._tplFill,
+                            mediaKind(url));
+        img.set({ left: target.left + zw / 2, top: target.top + zh / 2,
+                  scaleX: fit.scale, scaleY: fit.scale,
+                  originX: 'center', originY: 'center' });
+        if (fit.clip) img.clipPath = new fabric.Rect({
+          left: target.left, top: target.top, width: zw, height: zh,
+          originX: 'left', originY: 'top', absolutePositioned: true });
+      } else {
+        // Replacing one picture with another of a different shape: keep the
+        // box it occupied and re-fit inside it, rather than inheriting the
+        // old image's scale and landing at some unrelated size.
+        const fit = zoneFit(img.width, img.height, zw, zh,
+                            target.clipPath ? 'cover' : target._tplFill, mediaKind(url));
+        img.set({ left: target.left, top: target.top,
+                  originX: target.originX, originY: target.originY,
+                  scaleX: fit.scale, scaleY: fit.scale,
+                  angle: target.angle || 0, opacity: target.opacity,
+                  shadow: target.shadow });
+        if (target.clipPath) img.clipPath = target.clipPath;
+      }
+      Object.keys(keep).forEach(k => { if (keep[k] != null) img[k] = keep[k]; });
+      // Somebody picked this one on purpose. Reopening a saved flyer
+      // re-hydrates it — which is right, so a changed date or a re-booked
+      // act updates — but hydration would otherwise go back to whichever
+      // image the design asked for and quietly undo the choice.
+      img._tplPinned = true;
+      const idx = canvas.getObjects().indexOf(target);
+      canvas.remove(target);
+      canvas.add(img);
+      if (idx >= 0) canvas.moveTo(img, idx);
+      keepBorderOnTop();
+      canvas.setActiveObject(img);
+      canvas.renderAll();
+      markDirty();
+      try { saveState(); } catch (e) {}
+      setStatus('Photo swapped', '#67e8f9');
+    });
+  }
+
+  /* =========================================================
      DESIGN GALLERY
      ---------------------------------------------------------
      The front door. Before this, starting a flyer meant picking a name out
@@ -1823,6 +2036,9 @@
       artist_id: gigInfo.artist_id != null ? gigInfo.artist_id : null,
       artist_name: gigInfo.artist_name,
       artist_picture_url: gigInfo.artist_picture_url,
+      artist_photo_url: gigInfo.artist_photo_url,
+      artist_logo_url: gigInfo.artist_logo_url,
+      media: gigInfo.artist_media || [],
       start_time: gigInfo.start_time, end_time: gigInfo.end_time,
     }] : [];
   }
@@ -1892,14 +2108,18 @@
         fabricLoadImage(z._previewUrl, (img) => {
           if (!img) return;
           const zw = z.width * (z.scaleX || 1), zh = z.height * (z.scaleY || 1);
-          const fit = zoneFit(img.width, img.height, zw, zh, z._tplFill);
+          const fit = zoneFit(img.width, img.height, zw, zh, z._tplFill,
+                              mediaKind(z._previewUrl));
           img.set({ left: z.left + zw / 2, top: z.top + zh / 2,
                     scaleX: fit.scale, scaleY: fit.scale,
                     originX: 'center', originY: 'center' });
           if (fit.clip) img.clipPath = new fabric.Rect({
             left: z.left, top: z.top, width: zw, height: zh,
             originX: 'left', originY: 'top', absolutePositioned: true });
-          sc.remove(z); sc.add(img); sc.renderAll();
+          const zi = sc.getObjects().indexOf(z);
+          sc.remove(z); sc.add(img);
+          if (zi >= 0) sc.moveTo(img, zi);
+          sc.renderAll();
         });
       });
     }, reviver);
@@ -1915,7 +2135,8 @@
     // A photo design with nothing to put in its photo zone is not a choice,
     // it is a disappointment — and the venue has no way to fix it from here,
     // because the picture belongs to the artist.
-    const hasPhoto = !gigInfo || gigActs().some(a => a.artist_picture_url);
+    const hasPhoto = !gigInfo || gigActs().some(
+      a => a.artist_photo_url || a.artist_logo_url || a.artist_picture_url);
     const designs = all.filter(d =>
       (d.min_acts || 1) <= acts && (!d.needs_photo || hasPhoto));
     if (!designs.length) {
@@ -4358,7 +4579,7 @@
     rotateSelected, setAngle,
     applyThemeToBlock, customSetColor, toggleCustomTheme,
     layer, deleteSelected, copySelected, cutSelected, pasteClipboard, centerOnCanvas, fitToCanvas, nudgeSelected, changeSize,
-    applyDesign,
+    applyDesign, useMedia,
     onTemplateSelect, saveAsDefaultTemplate, saveAsNewTemplate, deleteCurrentTemplate, deleteCurrentFlyer, loadDefaultTemplate, setSiteDefault, toggleAutoFlyers,
     saveAsAdminDefault, saveAsNewAdminTemplate, deleteAdminTemplate,
     searchPrevious, loadPrevious,

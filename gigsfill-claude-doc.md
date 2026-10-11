@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-11e (The editor could not reach the band's actual photographs):** `/flyers/gig-info` asked for `media_type IN ('profile','logo')` and returned one url per artist. For most artists that is a **wide band logo** — so every photo design was being handed a mark where it wanted a photograph, and had no choice but to letterbox it. The band's real pictures were sitting in the same table under `media_type='picture'`, and the flyer editor had no way to ask for them.
+
+  **Every image is served now**, tagged `photo` or `logo`, for each booked act and for the venue: `artist_media`, `venue_media`, `slots[].media`, plus `*_photo_url` / `*_logo_url` conveniences. A zone declares `_tplPrefer` — a composition-filling zone wants the photograph, a badge beside the venue's name wants the mark — and either stands in when only one exists.
+
+  **A "Photos From Profiles" strip** in the sidebar. Click an image on the flyer, pick its replacement; with nothing selected it fills the design's largest photo zone. Geometry and the cover-clip are preserved, so swapping a picture never also moves or unmasks the slot. A chosen image is marked `_tplPinned` and **hydration leaves it alone** — reopening a saved flyer re-hydrates it (right, so a changed date or a re-booked act updates), which would otherwise have quietly reverted the choice.
+
+  **Seven layouts, rebuilt.** Added **Spotlight** (one photograph edge to edge, fading to black, type hard against the left margin — the shape nearly every good gig poster takes) and **Marquee** (framed, photo inset, venue mark in the footer). Headline, Poster, Minimal, Split and Lineup reworked around real **gradient fills** (`_grad`/`_fade`): a flat 45%-black scrim over a photo is the clearest tell that a flyer came out of a template, where a gradient reads as the photograph getting darker.
+
+  **Two bugs the renders found.** (1) `canvas.add()` appends, so a hydrated photo landed **on top of everything** — survivable when a zone was a small badge, fatal for a full-bleed design, where it covered the band's name and the date outright. Images now take the zone's own index in the stack. (2) `MAX_CROP` was letterboxing actual photographs. The cap exists to stop a 4:1 band logo being cropped to nothing in a tall column, so it now applies **only when the image is a logo** — a photograph always fills its zone, because cropping a photo is how posters are made.
+
+  Verified on gigsfill.com: all seven layouts, the picker swapping a band photo and a venue photo into Spotlight, and save → reopen → the pinned photo still there. Test flyer rows deleted. 778 tests passing.
+
 - **2026-10-11d (The designs stand in a room now):** The six layouts were flat colour on flat colour — correct hierarchy, no atmosphere. The six background textures that already shipped were crude procedural swatches: cartoon brick with identical bricks, a "chalkboard" that was a green smudge, "dark wood" that was horizontal stripes.
 
   **`tools/make_flyer_backgrounds.py`** generates eight: `club-haze` (a dark club with the lighting rig on, beams through haze over a crowd silhouette), `bar-bokeh` (a brewery after dark, Edison bulbs thrown out of focus), `stage-wash`, `brick-dark`, `oak-bar`, `concrete`, `neon-night`, `letterpress`. Seeded, so they regenerate byte-identical; re-run the script to change one.
@@ -3985,11 +3997,15 @@ The editor's hydrator fills `_tplVar` slots from the gig. Beyond the long-standi
 | `_tplGroup` | Objects that move together when a missing photo's zone is removed. |
 | `_tplFill: "cover"` | Fill the zone and clip, rather than fit inside it — unless the crop would exceed `MAX_CROP` (1.8×), in which case the photo is fitted whole. Artists upload wide band logos as often as square headshots. |
 | `_tplLines` | How many lines the slot was drawn for, so `autoFitText()` has a budget it did not measure off oversized text. |
+| `_tplPrefer` | `photo` or `logo` — which of the artist's images this zone wants. Most artists have both a wide mark and pictures of the band; a zone that fills a composition wants the photograph, a badge wants the mark. Either stands in when only one exists. |
+| `_tplPinned` | Somebody chose this image from the Photos strip. Hydration must leave it alone, or reopening the flyer reverts the choice. |
 | `_tplTextOnly` | Opt out of the legacy "swap an `artist_name` textbox for the artist's photo" behaviour, and out of the forced white-with-black-outline recolour. |
 
 All of these must stay in `getCanvasJSON()`'s `toJSON([...])` whitelist and in `loadCanvasData()`'s reviver, or a saved flyer loses its bindings on reopen.
 
 **Textboxes must carry `"styles": []`.** Fabric 5 reads it back as-is and throws inside `toObject()` without it — on every `canvas.add()`, since the editor snapshots for undo. The symptom looks unrelated: images silently never appear, because the throw lands mid-`add()` in the image's load callback.
+
+**Photos — `GET /api/venues/{id}/flyers/gig-info/{gig}`.** Returns `artist_media`, `venue_media` and `slots[].media`, each `[{url, kind, title}]` where `kind` is `photo` (`media_type='picture'`) or `logo` (`profile`/`logo`), plus `artist_photo_url` / `artist_logo_url` / `venue_photo_url` / `venue_logo_url`. The legacy `artist_picture_url` / `venue_picture_url` keys are unchanged. The sidebar's **Photos From Profiles** strip (`renderMediaStrip()` / `useMedia()`) lets either side drop any of these into a zone; `zoneFit()` crops a photograph to fill and fits a logo whole.
 
 **Backgrounds — `tools/make_flyer_backgrounds.py`.** Eight generated 1200×1800 JPEGs in `app/static/img/flyer-bg/`, seeded so they are reproducible. Generated rather than licensed because they ship inside flyers venues post publicly. All are dark, low-contrast and keep detail out of the centre, since type goes there. A design names one via `background_image`; the editor applies it through `applyBgPreset()`, so it becomes a normal `_isBg` object the user can move, swap or clear. The six pre-2026-10 textures (`brick.jpg`, `dark-wood.jpg`, `chalkboard.jpg`, `stage-bulbs.jpg`, `matte-gradient.jpg`, `kraft-paper.jpg`) remain on disk — saved flyers reference them by `src` — but are no longer offered in the sidebar.
 

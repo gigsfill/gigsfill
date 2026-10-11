@@ -288,6 +288,57 @@ async def get_gig_info_for_flyer(venue_id: int, gig_id: int, user=Depends(get_cu
         WHERE gs.gig_id = :gid ORDER BY gs.slot_number
     """), {"gid": gig_id}).fetchall()
     result["slots"] = [dict(s._mapping) for s in slots]
+
+    # Every usable image, not just the one the flyer editor used to get.
+    #
+    # The old query asked for `media_type IN ('profile','logo')`, which on a
+    # typical artist is a wide band *logo* — so a design with a photo zone was
+    # being handed a logo and had no choice but to letterbox it. The actual
+    # band photographs live under media_type='picture' and were never served
+    # here at all. Both are returned now, tagged, because they want opposite
+    # treatment: a photo is cropped to fill a zone, a logo must keep its edges.
+    def _media(table, key, ident):
+        rows = db.execute(text(f"""
+            SELECT media_type, file_path, COALESCE(title, '') AS title
+            FROM {table}
+            WHERE {key} = :id AND COALESCE(file_path, '') != ''
+            ORDER BY CASE media_type WHEN 'picture' THEN 0 ELSE 1 END,
+                     COALESCE(display_order, 999), id
+        """), {"id": ident}).fetchall()
+        out, seen = [], set()
+        for r in rows:
+            m = dict(r._mapping)
+            path = m["file_path"]
+            if path in seen:
+                continue            # the same file is often both profile and picture
+            seen.add(path)
+            out.append({
+                "url": path,
+                "kind": "photo" if m["media_type"] == "picture" else "logo",
+                "title": m["title"],
+            })
+        return out
+
+    artist_ids = [s["artist_id"] for s in result["slots"] if s.get("artist_id")]
+    if result.get("artist_id") and result["artist_id"] not in artist_ids:
+        artist_ids.insert(0, result["artist_id"])
+
+    result["venue_media"] = _media("venue_media", "venue_id", venue_id)
+    for slot in result["slots"]:
+        slot["media"] = _media("artist_media", "artist_id", slot["artist_id"]) \
+            if slot.get("artist_id") else []
+    result["artist_media"] = (_media("artist_media", "artist_id", result["artist_id"])
+                              if result.get("artist_id") else [])
+
+    def _first(items, kind):
+        return next((i["url"] for i in items if i["kind"] == kind), None)
+
+    for key, items in (("artist", result["artist_media"]), ("venue", result["venue_media"])):
+        result[f"{key}_photo_url"] = _first(items, "photo")
+        result[f"{key}_logo_url"] = _first(items, "logo")
+    for slot in result["slots"]:
+        slot["artist_photo_url"] = _first(slot["media"], "photo")
+        slot["artist_logo_url"] = _first(slot["media"], "logo")
     return result
 
 # --- UPLOAD IMAGE ---
