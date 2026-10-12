@@ -54,6 +54,35 @@ def _gig_or_404(db, venue_id: int, gig_id: int) -> dict:
     return dict(row)
 
 
+def _is_past(db, gig: dict) -> bool:
+    """Has the gig's date already gone, in the venue's own timezone?
+
+    A never-filled gig sits at `status='open'` until the scheduler's
+    prune removes it two days after the date, so "open" on its own is not
+    enough to decide anything can still be sent about it. Venue-local
+    rather than platform-local for the same reason the cancellation blast
+    is (gigs.py): a Hawaii venue near local midnight would otherwise be
+    told its gig is yesterday's while it is still tonight's.
+
+    Date-level, not time-level: a gig that starts in three hours is still
+    very much worth filling.
+    """
+    from datetime import date as _date, datetime as _dt
+    if not gig.get("date"):
+        return False
+    try:
+        gig_day = _dt.strptime(str(gig["date"])[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return False
+    try:
+        import pytz
+        from backend.utils import get_venue_timezone_str
+        today = _dt.now(pytz.timezone(get_venue_timezone_str(db, int(gig["venue_id"])))).date()
+    except Exception:
+        today = _date.today()
+    return gig_day < today
+
+
 def _open_slot_count(db, gig_id: int) -> int:
     r = db.execute(text("SELECT COUNT(*) FROM gig_slots "
                         "WHERE gig_id = :g AND status = 'open'"),
@@ -83,10 +112,13 @@ def reminder_preview(venue_id: int, gig_id: int,
                      user=Depends(get_current_user), db=Depends(get_db)):
     check_venue_access(db, venue_id, user.id)
     gig = _gig_or_404(db, venue_id, gig_id)
-    rec = GR.build_recipients(db, gig, want_preferred=True, want_radius=True)
+    past = _is_past(db, gig)
+    rec = ({"preferred": [], "radius": []} if past else
+           GR.build_recipients(db, gig, want_preferred=True, want_radius=True))
     return {
         "gig_id": gig_id,
         "date": gig.get("date"),
+        "is_past": past,
         "open_slots": _open_slot_count(db, gig_id),
         "suggested_note": _suggested_note(gig),
         "counts": {"preferred": len(rec["preferred"]),
@@ -119,6 +151,11 @@ async def send_reminder(venue_id: int, gig_id: int, body: RemindBody,
 
     if not (body.preferred or body.radius):
         raise HTTPException(400, "Pick at least one group to remind.")
+    # A never-filled gig stays 'open' until the prune clears it two days
+    # later, so without this a venue could email every artist in town
+    # asking them to play a date that has already been and gone.
+    if _is_past(db, gig):
+        raise HTTPException(400, "That date has already passed — there's nothing left to fill.")
     if str(gig.get("status") or "").lower() not in ("open", "pending", ""):
         raise HTTPException(400, "This gig isn't open any more.")
     if _open_slot_count(db, gig_id) == 0 and gig.get("is_multi_slot"):

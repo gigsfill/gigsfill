@@ -219,3 +219,47 @@ def test_cancellation_blast_does_block_a_manual_reminder(rdb):
     state = GR.cooldown_state(rdb, 1)
     assert not state["preferred"]["allowed"]
     assert state["preferred"]["last_source"] == "cancellation"
+
+
+# ── a gig nobody ever booked ───────────────────────────────────────────
+
+def _past_gig_db(db):
+    db.execute(text("""CREATE TABLE IF NOT EXISTS _tz_venues (
+        id INTEGER PRIMARY KEY, state TEXT)"""))
+    db.commit()
+    return db
+
+
+def test_is_past_blocks_a_date_already_gone(rdb):
+    """A gig nobody booked keeps `status='open'` until the scheduler
+    prunes it two days after the date. Status alone therefore cannot
+    decide whether anything may still be sent about it — without a date
+    check a venue could email every artist in town asking them to play a
+    night that has already happened."""
+    from backend.routes.gig_reminders import _is_past
+    from datetime import date, timedelta
+    yesterday = (date.today() - timedelta(days=2)).isoformat()
+    assert _is_past(rdb, {"date": yesterday, "venue_id": 1})
+
+
+def test_is_past_allows_tonight(rdb):
+    """A gig that starts in three hours is still very much worth
+    filling, so the check is date-level, not time-level."""
+    from backend.routes.gig_reminders import _is_past
+    from datetime import date
+    assert not _is_past(rdb, {"date": date.today().isoformat(), "venue_id": 1})
+
+
+def test_is_past_allows_the_future(rdb):
+    from backend.routes.gig_reminders import _is_past
+    from datetime import date, timedelta
+    assert not _is_past(rdb, {"date": (date.today() + timedelta(days=9)).isoformat(),
+                              "venue_id": 1})
+
+
+def test_is_past_tolerates_a_missing_or_broken_date(rdb):
+    """Never block a send because a date failed to parse — that turns a
+    formatting problem into a silent outage."""
+    from backend.routes.gig_reminders import _is_past
+    assert not _is_past(rdb, {"date": None, "venue_id": 1})
+    assert not _is_past(rdb, {"date": "not-a-date", "venue_id": 1})

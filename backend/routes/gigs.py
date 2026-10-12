@@ -8025,6 +8025,16 @@ def batch_blast(request: Request, venue_id: int, data: dict, background_tasks: B
     booking_url = f"{base_url}/app/artist-book-gigs.html"
 
     # Build per-gig info and set blast tokens
+    # Venue-local today, for the past-date guard below. Venue rather than
+    # platform for the same reason the cancellation blast uses it: a venue
+    # a few timezones over would otherwise be told its gig is yesterday's
+    # while it is still tonight's.
+    try:
+        import pytz as _bb_pytz
+        from backend.utils import get_venue_timezone_str as _bb_tz
+        _bb_today = datetime.now(_bb_pytz.timezone(_bb_tz(db, int(venue_id)))).strftime("%Y-%m-%d")
+    except Exception:
+        _bb_today = datetime.now().strftime("%Y-%m-%d")
     gig_infos = []
     for gr in gig_requests:
         gig_id = gr.get("id")
@@ -8033,6 +8043,14 @@ def batch_blast(request: Request, venue_id: int, data: dict, background_tasks: B
                    g.artist_type, g.band_formats, g.styles, g.notes, g.status
             FROM gigs g WHERE g.id = :gid AND g.venue_id = :vid
         """), {"gid": gig_id, "vid": venue_id}).mappings().first()
+        # `status='open'` alone does not mean "still fillable": a gig
+        # nobody booked keeps that status until the scheduler prunes it
+        # two days after the date. Without the date check this endpoint
+        # would happily email every artist in range about a night that
+        # has already been and gone. (2026-10-12)
+        if gig and str(gig["date"])[:10] < _bb_today:
+            logger.info(f"[BATCH_BLAST] gig {gid} is in the past ({gig['date']}) — skipped")
+            continue
         if not gig or gig["status"] != "open":
             continue
         # Only set blast token if venue actually chose to blast this gig

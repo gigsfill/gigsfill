@@ -39,7 +39,15 @@
     _gig = gig || null;
     const actions = document.querySelector('#gigModal .modal-actions');
     let btn = document.getElementById(BTN_ID);
-    const wanted = !!(gig && gig.id && String(gig.status || '').toLowerCase() === 'open');
+    // `status === 'open'` is not enough on its own: a gig nobody booked
+    // stays open until the scheduler prunes it two days after the date.
+    // The server decides, since only it knows the venue's timezone — but
+    // the obvious case is caught here so the button doesn't flash up and
+    // then disappear.
+    const stale = gig && gig.date &&
+      String(gig.date).slice(0, 10) < new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+    const wanted = !!(gig && gig.id && !stale &&
+                      String(gig.status || '').toLowerCase() === 'open');
     if (!actions || !wanted) {
       if (btn) btn.style.display = 'none';
       return;
@@ -63,6 +71,7 @@
       const r = await window.apiGetSafe(
         `/api/venues/${window.venueId || gig.venue_id}/gigs/${gig.id}/reminder-preview`);
       _preview = r;
+      if (r && r.is_past) { btn.style.display = 'none'; return; }
       if (r && r.declined_count > 0) {
         btn.textContent = `Remind Artists · ${r.declined_count} said no`;
         btn.title = `${r.declined_count} artist${r.declined_count === 1 ? ' has' : 's have'} ` +

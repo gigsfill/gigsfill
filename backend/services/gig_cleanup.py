@@ -439,6 +439,15 @@ def delete_gig_completely(db, gig_id: int):
         db.execute(text("DELETE FROM gig_cancelled_artists WHERE gig_id = :gid"), {"gid": gig_id})
     except Exception as _gcae:
         logger.warning(f"delete_gig_completely gig_cancelled_artists skip: {_gcae}")
+    # Same reasoning for the reminder tables (2026-10-12). Both declare
+    # ON DELETE CASCADE, but every sibling here is deleted explicitly and
+    # the cascade only fires while PRAGMA foreign_keys is on — relying on
+    # it where nothing else does is how orphans accumulate unnoticed.
+    for _tbl in ("gig_artist_declines", "gig_reminder_log"):
+        try:
+            db.execute(text(f"DELETE FROM {_tbl} WHERE gig_id = :gid"), {"gid": gig_id})
+        except Exception as _gre:
+            logger.warning(f"delete_gig_completely {_tbl} skip: {_gre}")
     # pending_approval_tokens carries per-(gig, artist) email approval
     # tokens that never expire on their own — clear on gig delete so a
     # recycled id can't replay.

@@ -8,6 +8,20 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12g (A gig nobody ever booked):** `status='open'` does not mean "still fillable". A never-filled gig keeps that status until the scheduler's `_prune_expired_unbooked_gigs` hard-deletes it **two days after the date** (venue-tz-safe buffer, `scheduler.py:1966`) — so there is always a 2–3 day window where a gig is open and already over.
+
+  **The new Remind Artists button walked straight into it.** It gated on status and open slots but not the date, so a venue could email every artist in range asking them to play a night that had already been and gone. Confirmed by sending one — the endpoint returned `200 sent:1` for a gig two days past. Now `_is_past()` (venue timezone, date-level so a gig starting in three hours still counts as fillable) returns 400, the preview reports `is_past`, and the button hides itself.
+
+  **`batch_blast` had the same hole** — it checked `gig["status"] != "open"` with no date guard. Driven by freshly created gig ids in practice, so never hit, but it is the same class of bug and now skips past-dated gigs with a venue-local `_bb_today`.
+
+  **The other four paths were already safe**, verified rather than assumed: the scheduler's 4w/2w/1w/36h windows match `g.date = <today + N>` so a past date can never match; `fire_cancelled_gig_blast` returns on `days_until < 0`; the daily digest carries `g.date >= date('now')` in all three of its queries.
+
+  **`delete_gig_completely` now clears `gig_artist_declines` and `gig_reminder_log`.** Both declare `ON DELETE CASCADE`, but every sibling table in that function is deleted explicitly and the cascade only fires while `PRAGMA foreign_keys` is on — relying on it where nothing else does is how orphans accumulate unnoticed, and the prune deletes gigs by the hundred over time.
+
+  One thing checked and found correct: the prune had not removed two past open gigs, but platform-local was still the previous day — they were not yet eligible. No bug.
+
+  4 more tests (24 in the file); 802 passing.
+
 - **2026-10-12f (The cancellation blast had no pre-send check):** `fire_cancelled_gig_blast` touched `gig_email_log` exactly once, at the very end, and only to stop the startup cleanup wiping the blast token — the unique-constraint collision was swallowed by a bare `except`. There was **no pre-send check at all**, so N cancellations on one gig meant N identical blasts to the same artists, and a multi-slot Saturday losing two acts could fire two within the hour.
 
   **A cooldown, not a once-ever key.** `gig_email_log` is `UNIQUE(gig_id, notification_key)`, so after the first cancellation its `sent_at` never moves again — it can only say sent / not sent. A gig that re-opens three weeks later because a second artist pulled out is genuine news and the room still needs filling, so the guard is `CANCELLATION_COOLDOWN_HOURS` (24) measured against `gig_reminder_log`, which has the history.
