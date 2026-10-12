@@ -72,7 +72,8 @@ SERIF = "DM Serif Display"      # high-contrast serif, for the quiet one
 
 def _text(var, text, *, top, left=0, width=W, size=28, family="Trebuchet MS",
           fill="#ffffff", align="center", weight="normal", spacing=0, italic=False,
-          slot=None, group=None, anchor="top", alt=None, line_height=1.1):
+          slot=None, group=None, anchor="top", alt=None, line_height=1.1,
+          blend=None, shadow=None):
     o = {
         "type": "textbox", "version": "5.3.1", "originX": "left",
         # A headline grows downward from its top, so on a two-band bill it
@@ -85,7 +86,16 @@ def _text(var, text, *, top, left=0, width=W, size=28, family="Trebuchet MS",
         "fill": fill, "fontSize": size, "fontFamily": family, "textAlign": align,
         "fontWeight": weight, "fontStyle": "italic" if italic else "normal",
         "text": text, "charSpacing": spacing, "scaleX": 1, "scaleY": 1,
-        "angle": 0, "opacity": 1, "shadow": None, "lineHeight": line_height,
+        "angle": 0, "opacity": 1, "lineHeight": line_height,
+        "shadow": ({"color": shadow[0], "blur": shadow[1],
+                    "offsetX": shadow[2], "offsetY": shadow[3],
+                    "affectStroke": False, "nonScaling": False} if shadow else None),
+        # Fabric passes this straight to the 2D context. `screen` makes white
+        # type lift off a dark photograph instead of sitting on top of it;
+        # `multiply` lets a block of colour take the photograph's texture
+        # rather than cover it. It is the difference between layers that have
+        # been composited and layers that have been stacked.
+        "globalCompositeOperation": blend or "source-over",
         "splitByGrapheme": False,
         # How many lines this slot is drawn for. The editor's autoFitText()
         # otherwise measures the budget from whatever text it first finds in
@@ -123,7 +133,7 @@ def _text(var, text, *, top, left=0, width=W, size=28, family="Trebuchet MS",
 
 
 def _rect(*, top, left=0, width=W, height=2, fill="#ffffff", opacity=1, var=None,
-          flag=None, shadow=None):
+          flag=None, shadow=None, blend=None):
     o = {
         "type": "rect", "version": "5.3.1", "originX": "left", "originY": "top",
         "left": left, "top": top, "width": width, "height": height,
@@ -132,6 +142,7 @@ def _rect(*, top, left=0, width=W, height=2, fill="#ffffff", opacity=1, var=None
         "shadow": ({"color": shadow[0], "blur": shadow[1],
                     "offsetX": shadow[2], "offsetY": shadow[3],
                     "affectStroke": False, "nonScaling": False} if shadow else None),
+        "globalCompositeOperation": blend or "source-over",
     }
     if var:
         o["_tplVar"] = var
@@ -163,6 +174,62 @@ def _grad(height, stops, x=False):
 def _fade(*, top, height, stops, left=0, width=W, x=False):
     return _rect(top=top, left=left, width=width, height=height,
                  fill=_grad(width if x else height, stops, x), flag="_isDarkOverlay")
+
+
+def _grain(opacity=0.5):
+    """One sheet of print grain over everything, in `overlay`.
+
+    Everything a canvas draws is mathematically clean — flat fills, perfect
+    gradient ramps, type with no edge at all — and that cleanliness is the
+    tell. A single layer of fine noise over the whole thing puts a slight
+    tooth on every surface at once and it stops looking like a screenshot of
+    a canvas. Last in the list, so it sits over the type as well as the
+    picture: grain under the type is a background texture, grain over
+    everything is a print.
+
+    Authored at export size and scaled down, so it stays fine when the flyer
+    exports at 1080 instead of turning to mush.
+    """
+    return {
+        "type": "image", "version": "5.3.1", "originX": "left", "originY": "top",
+        "left": 0, "top": 0, "width": 1080, "height": 1350,
+        "scaleX": W / 1080, "scaleY": H / 1350,
+        "src": "/app/static/img/flyer-bg/grain.jpg",
+        "crossOrigin": None, "filters": [],
+        "angle": 0, "opacity": opacity, "shadow": None,
+        "globalCompositeOperation": "overlay",
+        # Locked, and it has to be. This is a full-canvas object sitting on
+        # top of everything, so left clickable it would intercept every
+        # click in the editor and you could never select anything again.
+        # `_layerLocked` is already understood by loadCanvasData's reviver
+        # and is in the save whitelist, so it stays locked across a reopen
+        # while still being visible (and deletable) in the layers panel.
+        "selectable": False, "evented": False,
+        "_layerLocked": True,
+        "_isGrain": True,
+    }
+
+
+def _band(*, top, height, left=0, width=W, fill="rgba(0,0,0,0.55)", rule=None,
+          rule_h=3):
+    """A horizontal block for the headline to live inside.
+
+    The hero is sometimes two lines of 92px type and sometimes a band's
+    wordmark, which is wide and short and cannot fill a tall slot however
+    large you draw it. Centring either one in the same open space leaves a
+    void above or below it, and a void in the middle of a poster reads as
+    an unfinished poster.
+
+    A band takes the vertical space itself. The headline sits inside it at
+    whatever height it happens to be, the rules mark the edges, and the
+    page is full either way.
+    """
+    out = [_rect(top=top, left=left, width=width, height=height, fill=fill)]
+    if rule:
+        out.append(_rect(top=top, left=left, width=width, height=rule_h, fill=rule))
+        out.append(_rect(top=top + height - rule_h, left=left, width=width,
+                         height=rule_h, fill=rule))
+    return out
 
 
 def _photo_slot(var, *, top, left, width, height, label=None, slot=None, group=None,
@@ -257,15 +324,16 @@ def spotlight():
             _text("bill", "ARTIST NAME", top=388, left=20, width=376,
                   size=84, family=DISPLAY, fill="#ffffff", align="left",
                   spacing=-20, anchor="bottom", group="hero", alt="text",
-                  line_height=0.84),
-            _rect(top=402, left=22, width=72, height=7, fill=ACID),
+                  line_height=0.84, shadow=("rgba(0,0,0,0.55)", 26, 0, 6)),
+            _rect(top=402, left=22, width=72, height=7, fill=ACID, blend="screen"),
             _text("date", "DATE", top=420, left=22, width=250, size=30,
                   family=CONDENSED, fill="#ffffff", align="left", spacing=0),
             _text("time_span", "TIME", top=456, left=22, width=250, size=15,
                   family=DETAIL, fill="rgba(255,255,255,0.72)", align="left"),
             _text("address_line", "123 Main St  ·  City, State", top=486, left=22,
                   width=372, size=11, family=DETAIL,
-                  fill="rgba(255,255,255,0.5)", align="left", spacing=0),
+                  fill="rgba(255,255,255,0.5)", align="left"),
+            _grain(0.5),
         ],
     }
 
@@ -290,19 +358,21 @@ def headline():
             _text("venue_name", "VENUE NAME", top=36, left=30, width=356,
                   size=16, family=CONDENSED, fill=ICE, spacing=300,
                   group="kicker", alt="text"),
-            _rect(top=96, left=168, width=80, height=2, fill="rgba(255,255,255,0.28)"),
-            _mark("hero", top=150, left=38, width=340, height=146),
-            _text("bill", "ARTIST NAME", top=306, left=18, width=380,
+            _rect(top=86, left=176, width=64, height=2, fill="rgba(255,255,255,0.3)"),
+        ] + _band(top=126, height=200, rule=ICE) + [
+            _mark("hero", top=150, left=30, width=356, height=152),
+            _text("bill", "ARTIST NAME", top=312, left=16, width=384,
                   size=92, family=DISPLAY, fill="#ffffff", spacing=-22,
                   anchor="bottom", group="hero", alt="text", line_height=0.82),
-            _rect(top=330, left=96, width=224, height=52, fill=ICE),
-            _text("date", "DATE", top=340, left=96, width=224, size=30,
-                  family=CONDENSED, fill=INK, spacing=0),
-            _text("time_span", "TIME", top=398, left=30, width=356, size=17,
+            _text("date", "DATE", top=358, left=30, width=356, size=42,
+                  family=CONDENSED, fill=ICE, blend="screen"),
+            _text("time_span", "TIME", top=412, left=30, width=356, size=18,
                   family=DETAIL, fill="rgba(255,255,255,0.86)"),
-            _text("address_line", "123 Main St  ·  City, State", top=460, left=30,
-                  width=356, size=11, family=DETAIL,
-                  fill="rgba(255,255,255,0.5)", spacing=0),
+            _rect(top=452, left=176, width=64, height=2, fill="rgba(255,255,255,0.22)"),
+            _text("address_line", "123 Main St  ·  City, State", top=474, left=30,
+                  width=356, size=12, family=DETAIL,
+                  fill="rgba(255,255,255,0.55)"),
+            _grain(0.45),
         ],
     }
 
@@ -328,7 +398,7 @@ def marquee():
             _text("bill", "ARTIST NAME", top=378, left=18, width=380,
                   size=52, family=DISPLAY_WIDE, fill="#ffffff", spacing=-14,
                   anchor="bottom", group="hero", alt="text", line_height=0.9),
-            _rect(top=392, left=168, width=80, height=3, fill=GOLD),
+            _rect(top=392, left=168, width=80, height=3, fill=GOLD, blend="screen"),
             _text("date", "DATE", top=408, left=30, width=356, size=28,
                   family=CONDENSED, fill=GOLD, spacing=0),
             _text("time_span", "TIME", top=444, left=30, width=356, size=16,
@@ -337,7 +407,8 @@ def marquee():
                         label="VENUE", group="footer", prefer="logo", fit="contain"),
             _text("address_line", "123 Main St  ·  City, State", top=476, left=128,
                   width=258, size=11, family=DETAIL, align="left",
-                  fill="rgba(255,255,255,0.5)", spacing=0, group="footer"),
+                  fill="rgba(255,255,255,0.5)", group="footer"),
+            _grain(0.42),
         ],
     }
 
@@ -387,7 +458,8 @@ def poster():
             _rect(top=410, left=L, width=56, height=5, fill=HOT),
             _text("address_line", "123 Main St  ·  City, State", top=438, left=L,
                   width=R, size=12, family=DETAIL,
-                  fill="rgba(255,255,255,0.5)", align="left", spacing=0),
+                  fill="rgba(255,255,255,0.5)", align="left"),
+            _grain(0.55),
         ],
     }
 
@@ -414,19 +486,27 @@ def split():
             _text("venue_name", "VENUE NAME", top=40, left=206, width=190,
                   size=14, family=CONDENSED, fill=ICE, align="left", spacing=200,
                   group="kicker", alt="text"),
-            _mark("hero", top=124, left=206, width=190, height=112),
-            _text("bill", "ARTIST NAME", top=248, left=204, width=196,
-                  size=46, family=DISPLAY, fill="#ffffff", align="left",
+        ] + _band(top=108, left=191, width=225, height=190,
+                  fill="rgba(0,0,0,0.4)", rule=ICE, rule_h=2) + [
+            # 192x150 is the shape the typeset name wants; a 3:1 wordmark
+            # fitted into it covers 43% and `markFillsSlot` rejects it, so
+            # the one design that could show a band's mark beside their
+            # photograph showed type instead. The mark gets a slot its own
+            # shape, centred in the band; the name is positioned separately.
+            _mark("hero", top=160, left=206, width=192, height=86),
+            _text("bill", "ARTIST NAME", top=286, left=204, width=196,
+                  size=52, family=DISPLAY, fill="#ffffff", align="left",
                   spacing=-14, anchor="bottom", group="hero", alt="text",
                   line_height=0.84),
-            _rect(top=264, left=206, width=48, height=5, fill=ICE),
-            _text("date", "DATE", top=282, left=206, width=190, size=24,
-                  family=CONDENSED, fill="#ffffff", align="left", spacing=0),
-            _text("time_span", "TIME", top=316, left=206, width=190, size=14,
-                  family=DETAIL, fill="rgba(255,255,255,0.75)", align="left"),
-            _text("address_line", "123 Main St  ·  City, State", top=452, left=206,
+            _text("date", "DATE", top=326, left=206, width=190, size=30,
+                  family=CONDENSED, fill=ICE, align="left", blend="screen"),
+            _text("time_span", "TIME", top=366, left=206, width=190, size=15,
+                  family=DETAIL, fill="rgba(255,255,255,0.78)", align="left"),
+            _rect(top=440, left=206, width=40, height=2, fill="rgba(255,255,255,0.25)"),
+            _text("address_line", "123 Main St  ·  City, State", top=460, left=206,
                   width=190, size=11, family=DETAIL,
-                  fill="rgba(255,255,255,0.45)", align="left", spacing=0),
+                  fill="rgba(255,255,255,0.5)", align="left"),
+            _grain(0.42),
         ],
     }
 
@@ -465,7 +545,8 @@ def minimal():
                   family=DETAIL, fill="rgba(255,255,255,0.68)"),
             _text("address_line", "123 Main St  ·  City, State", top=452, left=36,
                   width=344, size=11, family=DETAIL,
-                  fill="rgba(255,255,255,0.45)", spacing=0),
+                  fill="rgba(255,255,255,0.45)"),
+            _grain(0.38),
         ],
     }
 
@@ -488,7 +569,7 @@ def lineup():
               size=16, family=CONDENSED, fill="#ffffff", spacing=300,
               group="kicker", alt="text"),
         _text("date", "DATE", top=72, left=30, width=356, size=42,
-              family=DISPLAY, fill=HOT, spacing=-6),
+              family=DISPLAY, fill=HOT, spacing=-6, blend="screen"),
         _rect(top=130, left=30, width=356, height=2, fill="rgba(255,255,255,0.25)"),
         _text("live_music", "LIVE  TONIGHT", top=144, left=30, width=356,
               size=14, family=DETAIL, fill="rgba(255,255,255,0.6)", spacing=300),
@@ -515,7 +596,8 @@ def lineup():
     objs.append(_rect(top=442, left=30, width=356, height=2, fill="rgba(255,255,255,0.25)"))
     objs.append(_text("address_line", "123 Main St  ·  City, State", top=466, left=30,
                       width=356, size=12, family=DETAIL,
-                      fill="rgba(255,255,255,0.5)", spacing=0))
+                      fill="rgba(255,255,255,0.5)"))
+    objs.append(_grain(0.42))
     return {"background": INK,
             "background_image": BG % "stage-wash",
             "objects": objs}

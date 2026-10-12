@@ -1745,7 +1745,17 @@
 
   function markFillsSlot(url, zone) {
     const info = mediaInfo(url);
-    if (!info || !info.w || !info.h) return true;
+    if (!info) return true;
+    // A mark has a transparent background; that is what lets it sit on a
+    // photograph or a block of colour and still look like part of the
+    // design. An opaque rectangle does not become one by being filed under
+    // "profile" — a JPEG of the sign above the door, dropped into a layout,
+    // reads as a pasted screenshot, which is exactly how it read on all
+    // seven designs. Those keep the typeset name instead.
+    // `alpha === undefined` is an older upload nobody measured; let it pass
+    // rather than silently refusing it.
+    if (info.alpha === false) return false;
+    if (!info.w || !info.h) return true;
     const zw = zone.width * (zone.scaleX || 1);
     const zh = zone.height * (zone.scaleY || 1);
     if (!zw || !zh) return true;

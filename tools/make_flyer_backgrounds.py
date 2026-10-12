@@ -294,6 +294,28 @@ def letterpress(rng):
     return grain(vignette(face, 0.3), rng, amount=10)
 
 
+def grain(_rng=None):
+    """A print grain to lay over a finished flyer.
+
+    Everything on a Fabric canvas is mathematically clean — flat fills, hard
+    gradient ramps, type with perfect edges — and that cleanliness is a tell.
+    One layer of fine noise in `overlay` across the whole thing puts a very
+    slight tooth on every surface at once and the flyer stops looking like a
+    screenshot of a canvas. Rendered at export size so it stays fine rather
+    than turning into mush when the 416px editor canvas scales up to 1080.
+    """
+    gw, gh = 1080, 1350
+    rng = random.Random(1009)
+    fine = Image.frombytes("L", (gw, gh),
+                           bytes(rng.randrange(112, 144) for _ in range(gw * gh)))
+    # A coarser, blurrier layer under it, so the tooth varies across the
+    # sheet the way paper does instead of reading as uniform television snow.
+    coarse = _layer(gw // 6, gh // 6, rng).resize((gw, gh), Image.BICUBIC)
+    coarse = coarse.filter(ImageFilter.GaussianBlur(3)).point(lambda v: 118 + (v - 128) // 7)
+    mix = Image.blend(fine, coarse, 0.45)
+    return Image.merge("RGB", (mix, mix, mix))
+
+
 BACKGROUNDS = [
     ("club-haze",   club_haze,   11, "Dark club, lighting rig on"),
     ("bar-bokeh",   bar_bokeh,   23, "Brewery or bar after dark"),
@@ -303,6 +325,7 @@ BACKGROUNDS = [
     ("concrete",    concrete,    67, "Grey room"),
     ("neon-night",  neon_night,  83, "Night outside"),
     ("letterpress", letterpress, 97, "Warm paper"),
+    ("grain",       grain,      109, "Print grain overlay (used at 'overlay' blend)"),
 ]
 
 
@@ -313,7 +336,8 @@ def main(only=None):
             continue
         img = fn(random.Random(seed))
         path = os.path.join(OUT, name + ".jpg")
-        img.save(path, "JPEG", quality=86, optimize=True, progressive=True)
+        img.save(path, "JPEG", quality=92 if name == "grain" else 86,
+                 optimize=True, progressive=True)
         print(f"{name:12} {os.path.getsize(path)//1024:4} KB  {desc}")
 
 

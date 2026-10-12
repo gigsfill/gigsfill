@@ -331,6 +331,19 @@ async def get_gig_info_for_flyer(venue_id: int, gig_id: int, user=Depends(get_cu
                 if disk and os.path.exists(disk):
                     with _PILImage.open(disk) as im:
                         item["w"], item["h"] = im.size
+                        # Does it have a real transparent background?
+                        #
+                        # This is what separates a logo from a photograph of
+                        # a logo. A wordmark is cut out, so it can sit on any
+                        # colour; a JPEG of the sign above the door is a
+                        # rectangle, and dropped into a layout it reads as a
+                        # pasted screenshot. Both arrive here as media_type
+                        # 'profile', and nothing but the alpha channel tells
+                        # them apart.
+                        item["alpha"] = False
+                        if im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info:
+                            lo, _hi = im.convert("RGBA").getchannel("A").getextrema()
+                            item["alpha"] = lo < 250
             except Exception:
                 pass
             out.append(item)

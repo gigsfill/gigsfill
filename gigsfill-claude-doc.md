@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12d (A mark is not a photograph of a mark; blending; the void in the middle):** Three things were still wrong, and the first was on every single design.
+
+  **A rectangular thumbnail of the venue's sign, pasted at the top of all seven.** Both a wordmark and a snapshot of the sign above the door arrive as `media_type='profile'`, and nothing but the **alpha channel** tells them apart. A mark is cut out, which is what lets it sit on a photograph or a block of colour; an opaque JPEG is a rectangle and reads as a pasted screenshot. `gig-info` now reports `alpha` per image (Pillow, and only when the mode suggests it), and `markFillsSlot` refuses anything opaque — those keep the typeset name. Fridays Past's mark is RGBA and 50% transparent, so it is still the hero everywhere; Venue Demo's 420×280 JPEG is not, so the venue name is set in type again.
+
+  **Blending and grain.** `globalCompositeOperation` is set per object from the template JSON (Fabric passes it straight to the 2D context and serialises it, so a saved flyer keeps it): accent rules and dates in `screen`, so they lift off a dark photograph instead of sitting on it. Plus `_grain()` — one sheet of fine noise over everything in `overlay`, authored at export size so it stays fine at 1080. Everything a canvas draws is mathematically clean and that cleanliness is the tell; one layer of tooth across every surface at once and it stops looking like a screenshot of a canvas. The grain layer is **`selectable: false` + `_layerLocked`** — a full-canvas object on top of everything would otherwise intercept every click in the editor and nothing could be selected again. Headline type on photo designs gained a soft shadow for separation.
+
+  **The void in the middle.** The hero is sometimes two lines of 92px type and sometimes a wordmark, which is wide and short and cannot fill a tall slot however large it is drawn. Centring either in the same open space left a hole, and a hole in the middle of a poster reads as an unfinished poster. `_band()` gives the headline a horizontal block to live in, with rules at its edges: the hero sits inside at whatever height it is and the page is full either way. Applied to Headline and Split, which were the two with real dead space.
+
+  Also: Split's hero slot was 192×150, the shape the typeset name wants — a 3:1 mark fitted into it covers 43% and was refused, so the one design that shows a mark *beside* a photograph showed type instead. The mark now gets a slot its own shape, centred in the band.
+
+  Verified on gigsfill.com: all seven, save → reopen (blend modes, filters, grain and the pinned photo all survive), and a click test proving the grain does not block selection. 778 tests passing.
+
 - **2026-10-12c (Drawn like posters, not like templates):** The layouts were competently arranged and still read as a template, for one reason above all others: everything on them was set in **Trebuchet MS and Georgia**. A gig poster is mostly one word at great size, and the character of it is the face that word is in.
 
   **Real display type.** Anton, Archivo Black, Bebas Neue, Oswald and DM Serif Display, loaded from Google Fonts (the CSP already admitted `fonts.googleapis.com` / `fonts.gstatic.com`, so no nginx change) and added to the editor's own font menu. The headliner went from 46–66px to **84–92px**, set tight, filling the width.
@@ -4041,6 +4053,8 @@ The editor's hydrator fills `_tplVar` slots from the gig. Beyond the long-standi
 | `_tplPinned` | Somebody chose this image from the Photos strip. Hydration must leave it alone, or reopening the flyer reverts the choice. |
 | `_tplAlt` | `logo` or `text` — the two halves of one slot, paired by `_tplGroup`. The hydrator keeps whichever the gig can actually fill and drops the other. |
 | `_tplTone` | Duotone the photograph toward this colour (grayscale + contrast + tint). Fabric serialises the filters, so a saved flyer keeps the treatment. |
+
+Media items carry `w`, `h` and `alpha`. **`alpha` is what separates a logo from a photograph of a logo** — a mark is cut out and can sit anywhere, an opaque JPEG is a rectangle — and `markFillsSlot` refuses an opaque one outright. Blending is `globalCompositeOperation` straight from the template JSON; the grain overlay (`_grain()`) must stay `selectable: false` + `_layerLocked` or it intercepts every click in the editor.
 
 Every one of these must be carried onto the image that replaces a zone (`carryTplFlags`), or the flyer misbehaves only after a save and reopen. Tracking (`charSpacing`) is wide (≥0.15em) or zero — see the note in `flyer_templates.py`.
 | `_tplTextOnly` | Opt out of the legacy "swap an `artist_name` textbox for the artist's photo" behaviour, and out of the forced white-with-black-outline recolour. |
