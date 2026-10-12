@@ -30,6 +30,7 @@
   let threads = [];
   let openId = null;
   let users = null;          // lazily loaded, only for the new-conversation picker
+  let chosen = null;         // the user picked for a new conversation
 
   // ── Message block ───────────────────────────────────────────────────────
   // Full width, no bubbles; the other party carries a violet wash and an
@@ -233,19 +234,18 @@
         return;
       }
     }
-    const opts = users
-      .slice()
-      .sort((a, b) => String(a.email || '').localeCompare(String(b.email || '')))
-      .map(u => {
-        const nm = ((u.first_name || '') + ' ' + (u.last_name || '')).trim();
-        return `<option value="${u.id}">${esc(nm ? nm + ' — ' + u.email : u.email)}</option>`;
-      }).join('');
+    // No pre-selected user. Picking the first row by accident is one click
+    // away from mailing the wrong person, and the list is long enough that
+    // scanning a dropdown is the wrong tool — hence the searchable picker.
+    chosen = null;
     box.innerHTML = `
       <div style="border:1px solid rgba(139,92,246,0.4);border-radius:10px;padding:12px;margin-bottom:12px;">
-        <select id="umNewUser" style="width:100%;box-sizing:border-box;background:rgba(0,0,0,0.25);color:var(--text);
-                 border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:0.82rem;">
-          ${opts}
-        </select>
+        <button id="umPickBtn" onclick="window._umPickUser()"
+          style="width:100%;box-sizing:border-box;text-align:left;background:rgba(0,0,0,0.25);
+                 color:var(--text-gray);border:1px solid var(--border);border-radius:8px;
+                 padding:9px 10px;font-size:0.82rem;font-family:inherit;cursor:pointer;">
+          Choose user to email…
+        </button>
         <input id="umNewSubject" type="text" maxlength="150" placeholder="Subject"
           style="width:100%;box-sizing:border-box;margin-top:8px;background:rgba(0,0,0,0.25);color:var(--text);
                  border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:0.82rem;">
@@ -263,16 +263,100 @@
       </div>`;
   };
 
+  // ── User picker ─────────────────────────────────────────────────────────
+  // A searchable list rather than a <select>: 11 users today, and the whole
+  // point of the dialog is finding one person quickly.
+  const _umLabel = (u) => {
+    const nm = ((u.first_name || '') + ' ' + (u.last_name || '')).trim();
+    return nm ? nm + ' — ' + (u.email || '') : (u.email || ('User ' + u.id));
+  };
+
+  window._umPickUser = function () {
+    if (!users) return;
+    const prev = document.getElementById('umPickOverlay');
+    if (prev) prev.remove();
+    const ov = document.createElement('div');
+    ov.id = 'umPickOverlay';
+    ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.75);z-index:10015;' +
+                       'display:flex;align-items:flex-start;justify-content:center;padding:60px 16px 16px;';
+    ov.innerHTML = `
+      <div style="background:var(--bg,#0f1117);border:1px solid rgba(148,163,184,0.32);border-radius:14px;
+                  max-width:520px;width:100%;max-height:70vh;display:flex;flex-direction:column;
+                  box-shadow:0 24px 64px rgba(0,0,0,0.6);overflow:hidden;">
+        <div style="display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--border);">
+          <div style="font-weight:700;font-size:0.9rem;color:var(--text);flex:1;">Choose user to email</div>
+          <button onclick="window._umClosePick()"
+            style="background:none;border:none;color:var(--text-gray);font-size:1.3rem;cursor:pointer;line-height:1;">✕</button>
+        </div>
+        <div style="padding:12px 16px 8px;">
+          <input id="umPickSearch" type="text" placeholder="Search name or email…" autocomplete="off"
+            oninput="window._umFilterPick(this.value)"
+            style="width:100%;box-sizing:border-box;background:rgba(0,0,0,0.3);color:var(--text);
+                   border:1px solid var(--border);border-radius:8px;padding:9px 11px;font-size:0.85rem;">
+        </div>
+        <div id="umPickList" style="overflow-y:auto;flex:1;padding:4px 10px 12px;"></div>
+      </div>`;
+    ov.addEventListener('click', e => { if (e.target === ov) window._umClosePick(); });
+    document.body.appendChild(ov);
+    ov._key = (e) => { if (e.key === 'Escape') window._umClosePick(); };
+    document.addEventListener('keydown', ov._key);
+    window._umFilterPick('');
+    const q = document.getElementById('umPickSearch');
+    if (q) q.focus();
+  };
+
+  window._umClosePick = function () {
+    const ov = document.getElementById('umPickOverlay');
+    if (!ov) return;
+    if (ov._key) document.removeEventListener('keydown', ov._key);
+    ov.remove();
+  };
+
+  window._umFilterPick = function (q) {
+    const list = document.getElementById('umPickList');
+    if (!list) return;
+    const needle = String(q || '').trim().toLowerCase();
+    const hits = (users || [])
+      .filter(u => !needle || _umLabel(u).toLowerCase().includes(needle))
+      .sort((a, b) => _umLabel(a).localeCompare(_umLabel(b)));
+    if (!hits.length) {
+      list.innerHTML = '<div style="color:var(--text-gray);font-size:0.8rem;padding:14px 6px;">Nobody matches that.</div>';
+      return;
+    }
+    list.innerHTML = hits.map(u => `
+      <div onclick="window._umChoose(${u.id})"
+        onmouseover="this.style.background='rgba(255,255,255,0.05)';"
+        onmouseout="this.style.background='';"
+        style="padding:9px 10px;border-radius:8px;cursor:pointer;font-size:0.84rem;color:var(--text);">
+        ${esc(((u.first_name || '') + ' ' + (u.last_name || '')).trim() || u.email)}
+        <span style="color:var(--text-gray);font-size:0.74rem;"> · ${esc(u.email || '')}</span>
+      </div>`).join('');
+  };
+
+  window._umChoose = function (id) {
+    chosen = (users || []).find(u => u.id === id) || null;
+    window._umClosePick();
+    const btn = document.getElementById('umPickBtn');
+    if (btn && chosen) {
+      btn.textContent = _umLabel(chosen);
+      btn.style.color = 'var(--text)';
+    }
+    const hint = document.getElementById('umNewHint');
+    if (hint) {
+      hint.textContent = 'Starts a separate conversation with its own subject.';
+      hint.style.color = 'var(--text-gray)';
+    }
+  };
+
   window._umSendNew = async function () {
-    const uid  = document.getElementById('umNewUser');
     const subj = document.getElementById('umNewSubject');
     const body = document.getElementById('umNewBody');
     const hint = document.getElementById('umNewHint');
-    if (!uid || !uid.value) { if (hint) { hint.textContent = 'Pick a user first.'; hint.style.color = '#fbbf24'; } return; }
+    if (!chosen) { if (hint) { hint.textContent = 'Choose who this goes to first.'; hint.style.color = '#fbbf24'; } return; }
     if (!body || !body.value.trim()) { if (hint) { hint.textContent = 'Write something first.'; hint.style.color = '#fbbf24'; } return; }
     if (hint) { hint.textContent = 'Sending…'; hint.style.color = 'var(--text-gray)'; }
     try {
-      await window.apiPostSafe(`/api/admin/users/${uid.value}/threads`,
+      await window.apiPostSafe(`/api/admin/users/${chosen.id}/threads`,
         { subject: subj ? subj.value : '', body: body.value });
       const box = document.getElementById('umNewBox');
       if (box) box.innerHTML = '';

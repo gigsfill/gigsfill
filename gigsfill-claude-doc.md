@@ -8,6 +8,12 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12x (A dropdown pre-selects; a picker asks):** The new-conversation `<select>` showed the first user by default, which is one careless click from mailing the wrong person — a dropdown has no empty state unless you build one.
+
+  Replaced with a button reading **"Choose user to email…"** that opens a searchable dialog: autofocused search, filtering on name and email together, click to choose, Esc or backdrop to leave without choosing. Nothing is selected until you say so, and `_umSendNew` refuses with "Choose who this goes to first." rather than quietly defaulting.
+
+  Verified in the browser: label starts unset, send refuses with nobody chosen, search narrows 11 → 1 on "larson", an unmatched query says so, choosing closes the dialog and labels the button, and Esc leaves the earlier choice intact. 820 passing. `admin-user-messages.js` → `?v=2`.
+
 - **2026-10-12w (Who is waiting on me — a question the per-user view could not answer):** Four asks that turned out to be one shape.
 
   **The per-user panel could only be reached by first knowing which user to look at.** That is fine for "what have I said to this person" and useless for "who is waiting on me", which is the question you open the Messages tab to ask. So there is now a fourth sub-tab, **User Messages**, listing every conversation across all users by last activity, with the same open/reply/delete/mark-read behaviour and a `+ New conversation` that picks the user from a dropdown. The Directory panel stays — it is the right place to write to a specific person while looking at their record — and both read and write the same rows, so a reply from either appears in the other.
