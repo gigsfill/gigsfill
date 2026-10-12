@@ -220,5 +220,36 @@
     };
   }
 
+  /* Hook ourselves onto openGigModal rather than relying only on the
+     call site inside venue.create-gigs.js.
+     
+     That file is 252KB and cached for a day, and the `?v=` on it was not
+     bumped when the call site was added — so returning browsers kept
+     serving the copy without it and the button never appeared for
+     anyone but a fresh session. Every headless test passed because a new
+     browser context has no cache.
+     
+     Wrapping the global here means this feature owns its own trigger:
+     changing it never requires touching the big file again, and a stale
+     copy of that file can no longer switch the feature off. The inline
+     call stays too — `sync()` is idempotent, so running twice is
+     harmless and either path alone is enough. */
+  (function hookOpenGigModal() {
+    let tries = 0;
+    (function look() {
+      const fn = window.openGigModal;
+      if (typeof fn === 'function' && !fn.__gigReminderWrapped) {
+        const wrapped = function (gig) {
+          try { sync(gig); } catch (e) { /* never block the modal */ }
+          return fn.apply(this, arguments);
+        };
+        wrapped.__gigReminderWrapped = true;
+        window.openGigModal = wrapped;
+        return;
+      }
+      if (++tries < 80) setTimeout(look, 150);   // ~12s, then give up
+    })();
+  })();
+
   window.GigReminder = { sync, openDialog };
 })();

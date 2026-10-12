@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12n (The button was invisible for one reason the whole time: a cache-bust I forgot):** Reported four times. Every fix I shipped was real, and none of them could have helped, because the call site that triggers the feature was never reaching the browser.
+
+  **`venue.create-gigs.js` is 252KB, served `public, max-age=86400`, and busted by `?v=` in the HTML. I added the `GigReminder.sync(gig)` hook to it and left `?v=272` alone.** Returning browsers kept the pre-hook copy for a day. Every headless test passed because a fresh browser context has no cache — the single most misleading property of the way I was verifying.
+
+  `user-profile.js` had the same problem (the email-preferences entry for `venue_gig_reminder`). Both bumped. An audit of all eight JS files touched in the day found exactly those two.
+
+  **The feature hooks itself now.** `gig-reminder.js` wraps `window.openGigModal` on load, so it owns its own trigger: changing it never requires touching the big cached file again, and a stale copy of that file can no longer switch the feature off. The inline call stays as well — `sync()` is idempotent. Proved by serving a copy of `venue.create-gigs.js` with the inline call stripped out: button still present.
+
+  **`tools/check_cache_busts.py`** compares changed JS against the `?v=` in the HTML that loads it, for the working tree or for `HEAD` vs `HEAD~1`, and exits non-zero when a number did not move. Verified against a reproduction of the original mistake. Worth running before any deploy that touches `app/static/js/`.
+
+  **The lesson is about the verification, not the code.** A fresh browser per test is the wrong instrument for a change shipped to people with warm caches, and it fails in the most expensive direction: everything green, nothing working.
+
 - **2026-10-12m (Escape or a backdrop click killed the gig modal until refresh — pre-existing):** Reported alongside the missing button: *"open a gig bubble, close it, and I can't open another without refreshing."*
 
   **`gf-modals.js`'s generic auto-dismiss calls `.remove()` on any overlay-shaped element.** That is right for an overlay built on the fly and rebuilt next time. It is fatal for the ones that live in the page's markup: `#gigModal` and the seven other `.modal-overlay` blocks on the venue calendar are shown by clearing `.hidden`, so removing the node means that modal can never open again. Open a gig, press Escape or click outside, and every gig on the calendar is dead until reload.
