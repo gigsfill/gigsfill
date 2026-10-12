@@ -49,20 +49,30 @@ def read_reply_token(token: str) -> int:
     return int(loads_rotating(_SALT, token, _MAX_AGE)["t"])
 
 
-def body_to_html(text_body: str) -> str:
+def body_to_html(text_body: str, color: str = "#4b5563", size: int = 15) -> str:
     """Plain text as a human typed it, in paragraphs.
 
     `white-space: pre-wrap` was the first attempt and Gmail strips it, so
     a message written with blank lines between paragraphs arrived as one
     run-on block. Real `<p>` and `<br>` survive every client.
+
+    `color`/`size` are arguments because the colour has to live on the
+    `<p>` itself — an inline colour on the paragraph beats anything set on
+    the block around it, so quoted history could not be darkened from the
+    outside.
     """
     out = []
     for para in (text_body or "").replace("\r\n", "\n").split("\n\n"):
         para = para.strip("\n")
         if not para.strip():
             continue
-        out.append('<p style="margin:0 0 16px 0;font-size:15px;line-height:1.6;'
-                   'color:#4b5563;">'
+        # Nothing in the send path sets a font, so a client without its own
+        # default renders the message in Times. Set it here rather than on
+        # the template, so the lead message and the quoted history below it
+        # always match.
+        out.append(f'<p style="margin:0 0 14px 0;font-size:{size}px;line-height:1.6;'
+                   f'color:{color};font-family:-apple-system,BlinkMacSystemFont,'
+                   f"'Segoe UI',Roboto,Helvetica,Arial,sans-serif;\">"
                    + _html.escape(para).replace("\n", "<br>") + "</p>")
     return "".join(out) or '<p style="margin:0;"></p>'
 
@@ -98,8 +108,11 @@ def _thread_html(db, thread_id: int) -> str:
         # Full width, matching the admin panel. Bubbles spend a quarter of
         # the line on an alignment gutter, which is the wrong trade for
         # messages that run to paragraphs.
+        skin = ('border-left:3px solid transparent;' if mine else
+                'background:rgba(139,92,246,0.10);'
+                'border-left:3px solid rgba(139,92,246,0.55);')
         out.append(
-            f'<div style="padding:10px 0;border-bottom:1px solid rgba(255,255,255,0.07);">'
+            f'<div style="padding:10px 12px;border-bottom:1px solid rgba(255,255,255,0.07);{skin}">'
             f'<div style="font-size:11px;margin-bottom:4px;font-weight:600;'
             f'color:{"#06b6d4" if mine else "#c4b5fd"};">{who}'
             f'<span style="color:#6b7280;font-weight:400;"> · {_html.escape(when)}</span></div>'

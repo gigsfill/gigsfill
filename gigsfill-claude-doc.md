@@ -8,6 +8,16 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12r (One rule for whose message it is, in all three views):** *"make the messages different colors so I know who is who... mine can stay black, make their reply a pleasant color"*, then the same for the emails and the reply page.
+
+  **The rule is "the other party is tinted; you are plain."** Their messages get a violet wash and a 3px accent rule down the left; yours sit on the plain background with a transparent left rule, so both left edges still line up. Read from the other side it inverts correctly on its own: in the admin panel the user is tinted, and in the email and on `/m/{token}` — where the reader *is* the user — GigsFill is tinted. Same rule, no second convention to remember.
+
+  **The email also needed the plain readability work.** Quoted history was one undifferentiated block of `#6b7280` behind a single grey rule; it is now `#4b5563` at 14px with each side's own skin, and the name line is bold in that side's accent (`#0e7490` / `#6d28d9`) rather than the same grey as the timestamp.
+
+  **Nothing in the send path sets a font** — not `scheduler.send_email`, not `email_service`, not the templates — so a client without its own default renders GigsFill mail in Times. `body_to_html()` now sets the stack, which covers the lead message and the quoted history together. The other ~80 templates still inherit this gap; worth fixing centrally one day, but not quietly as part of this.
+
+  Verified by building the mail through `_send_thread_email` with `scheduler.send_email` replaced by a capture — nothing was delivered — and by screenshotting all three views. 820 passing. `admin-directory.js` → `?v=14`.
+
 - **2026-10-12q (Full-width messages, and a panel that notices mail on its own):** Two asks on the admin↔user correspondence panel: drop the chat bubbles for plain full-width messages (same on the emailed Reply page), and stop making the user close and reopen the modal to see a new reply.
 
   **Bubbles were the wrong form for this content.** They spend roughly a quarter of the line on the alignment gutter and more on the rounded padding, which is a fair trade for one-line chat and a bad one for correspondence that runs to paragraphs. Sender and timestamp stay; who sent it is now carried by the name and the colour of the header line instead of by which side of the panel it sits on. Applied identically in `admin-directory.js` and in `_thread_html()` on the `/m/{token}` reply page, so the two views read the same.
@@ -4209,6 +4219,15 @@ rendered into `#dirCommsWrap` inside the user detail modal. Messages are
 full-width blocks, not chat bubbles. The panel polls every 15s while the modal
 is open (`_dirStartCommsPoll`); see Changelog 2026-10-12q for the draft-preservation
 rules that a background re-render has to honour.
+
+**Who said what is carried by one rule in all three views:** the other party's
+messages get a violet wash and an accent rule down the left, your own stay plain
+on the background. So in the admin panel the *user* is tinted, and in the email
+and on the `/m/{token}` page — where the reader is the user — *GigsFill* is
+tinted. `body_to_html(body, color, size)` takes its colour and size as arguments
+because an inline colour on the `<p>` beats anything set on the block around it;
+it also sets the font stack, since nothing in the send path does and a client
+without its own default renders the message in Times.
 
 ### `routes/waitlist.py` (7 endpoints)
 The sequential-offer waitlist. See section 4 for the data model. Key endpoints:

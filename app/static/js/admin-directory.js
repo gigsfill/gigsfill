@@ -425,8 +425,15 @@
     // side of the panel it sits on.
     const bubble = (m) => {
       const mine = m.kind === 'admin';
+      // Yours sits on the plain modal ground; theirs gets a violet wash and
+      // an accent rule down the left, so a long conversation can be read as
+      // alternating sides at a glance without going back to bubbles. The
+      // transparent left border on your own keeps both left edges aligned.
+      const skin = mine
+        ? 'border-left:3px solid transparent;'
+        : 'background:rgba(139,92,246,0.10);border-left:3px solid rgba(139,92,246,0.55);';
       return `
-        <div style="padding:10px 2px;border-bottom:1px solid rgba(255,255,255,0.05);">
+        <div style="padding:10px 12px;border-bottom:1px solid rgba(255,255,255,0.05);${skin}">
           <div style="font-size:0.68rem;margin-bottom:5px;color:${mine ? 'var(--cyan)' : '#c4b5fd'};font-weight:600;">
             ${mine ? 'You' : esc(m.sender_name || 'Them')}
             <span style="color:var(--text-gray);font-weight:400;"> · ${esc(when(m.created_at))}</span>

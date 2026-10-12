@@ -4155,19 +4155,29 @@ def _send_thread_email(db, user_row: dict, thread_id: int, subject: str,
     if history:
         rows_html = ""
         for m in history:
-            who = "You" if m["kind"] == "user" else "GigsFill"
+            # The reader is the user, so their own messages sit plain on the
+            # white card and ours carry the violet wash — the same rule as
+            # the admin panel and the reply page, read from the other side.
+            # The old treatment put every message behind one grey rule in
+            # #6b7280, which was both hard to read and gave no clue who was
+            # speaking.
+            mine = m["kind"] == "user"
+            who = "You" if mine else "GigsFill"
             when = str(m["created_at"] or "")[:16]
+            skin = ('background:#ffffff;border-left:3px solid #e5e7eb;' if mine else
+                    'background:#f5f3ff;border-left:3px solid #8b5cf6;')
             rows_html += (
-                '<div style="margin:0 0 14px;padding:0 0 0 12px;'
-                'border-left:2px solid #e5e7eb;">'
-                f'<div style="font-size:12px;color:#9ca3af;margin-bottom:3px;">'
-                f'{_html.escape(who)} · {_html.escape(when)}</div>'
-                f'<div style="font-size:14px;color:#6b7280;line-height:1.55;">'
-                f'{body_to_html(m["body"])}</div></div>')
+                f'<div style="margin:0 0 12px;padding:12px 14px;{skin}">'
+                f'<div style="font-size:12px;font-weight:700;margin-bottom:5px;'
+                f'font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;'
+                f'color:{"#0e7490" if mine else "#6d28d9"};">{_html.escape(who)}'
+                f'<span style="color:#9ca3af;font-weight:400;">'
+                f' · {_html.escape(when)}</span></div>'
+                f'{body_to_html(m["body"], color="#4b5563", size=14)}</div>')
         hist_html = (
             '<div style="margin:26px 0 0;padding:18px 0 0;border-top:1px solid #eee;">'
             '<div style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;'
-            'color:#9ca3af;font-weight:700;margin-bottom:12px;">Earlier in this conversation</div>'
+            'color:#9ca3af;font-weight:700;margin-bottom:14px;">Earlier in this conversation</div>'
             + rows_html + '</div>')
 
     variables = {
