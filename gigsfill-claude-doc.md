@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12ag (Security pass before onboarding real venues):** Asked "so everything is locked down?". Checked rather than answered. Most of it holds up; one thing did not.
+
+  **Fixed: `backend.db` was world-readable** (`-rw-rw-r--`). It holds the live Stripe secret key, the Stripe webhook secret, the bounce IMAP password and every user's PII, all in plaintext — `admin_stripe_secret_key` is `sk_live_…` in `platform_settings`. Now `660`, with `-wal` and `-shm` likewise. Safe because both units run as `www-data` and root reads regardless; verified afterwards with a 200 on the admin API, a 200 on the public page, an 11-row read, and no errors. Exposure was limited anyway — `root` is the only account on the box with a login shell — but the bit cost nothing to drop.
+
+  **What already holds up:** admin endpoints answer 401 unauthenticated and 403 to a signed-in non-admin; `.env` is `640 www-data`, the systemd secret drop-in is `600 root` and mirrored to both units; `.env` and `backend.db` are gitignored and nothing sensitive is tracked; HTTP 301s to HTTPS with HSTS (1 year, includeSubDomains), a real CSP (`object-src 'none'`, `base-uri 'self'`, `form-action 'self'`), `X-Frame-Options`, `nosniff` and a referrer policy.
+
+  **Backups are better than I first assumed.** Daily dump at 03:00 (`/backups`, `600 root`, dir `700`), AES-256 encrypted at 03:30 and **pushed to a private GitHub repo**, then a 04:30 job restores the encrypted copy and integrity-checks it — Oct 12: *"Restored … OK (28M, integrity_check=ok, row counts sane)"*. I initially read the offsite script as writing only to local disk; it does, and then `git push`es. Verified restore is the part most setups skip.
+
+  **Left alone, deliberately:** secrets in `platform_settings` are plaintext by design (the app reads them per request and there is no KMS here); encrypting them needs a key that would live next to the data, so the file permission is the control that actually helps. `GIGSFILL_SECRET_KEY_PREVIOUS` is still set and is due for removal after 2026-12-21.
+
+  820 passing.
+
 - **2026-10-12af (The two SMTP password fields are gone from the admin UI):** Once the guards no longer consulted them and the values were cleared, the inputs only showed an empty box that does nothing, so they were removed — Platform Communications Email and Support Email. The "Platform Communications" row went from three columns to two.
 
   `bounce_check_imap_password` **stays**, with its show/hide: that one is read every 30 minutes by the bounce poll.
