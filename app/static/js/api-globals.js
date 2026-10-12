@@ -31,7 +31,26 @@
 (function () {
   'use strict';
 
+  // A gateway error never came from the app, so its body is nginx's HTML
+  // page and says nothing a person can act on. What they need to know is
+  // whether their change went through, and that differs by status: 502/503
+  // mean the request never reached the app, while 504 means it did and the
+  // answer was lost — so the first is safe to retry and the second is not.
+  function _gatewayMessage(status) {
+    if (status === 502 || status === 503) {
+      return 'The server is unavailable right now — it may be restarting. ' +
+             'Nothing was saved. Try again in a moment.';
+    }
+    if (status === 504) {
+      return 'The server took too long to answer. The change may still have gone ' +
+             'through — refresh and check before retrying.';
+    }
+    return null;
+  }
+
   async function _readErrorMessage(res) {
+    const gateway = _gatewayMessage(res.status);
+    if (gateway) return gateway;
     try {
       const ct = res.headers.get('content-type') || '';
       if (ct.includes('application/json')) {
@@ -45,13 +64,18 @@
         if (typeof body.message === 'string') return body.message;
         if (typeof body.error === 'string') return body.error;
       } else {
-        const text = await res.text();
-        if (text) return text;
+        const text = (await res.text() || '').trim();
+        // An HTML body is an error page from something in front of the app
+        // (nginx, a proxy, a captive portal). Showing the markup to a person
+        // is worse than showing nothing — a user reported a dialog full of
+        // "<html><head><title>502 Bad Gateway</title>..." as its message.
+        const looksHtml = /^<(!doctype|html|head|body)\b/i.test(text) || /<html[\s>]/i.test(text);
+        if (text && !looksHtml) return text.slice(0, 300);
       }
     } catch (_e) {
       // Body wasn't readable — fall through
     }
-    return res.statusText || ('HTTP ' + res.status);
+    return res.statusText ? `${res.statusText} (HTTP ${res.status})` : ('HTTP ' + res.status);
   }
 
   // Audit fix (May 2026 part 6/7): wrap fetch with AbortController + timeout.

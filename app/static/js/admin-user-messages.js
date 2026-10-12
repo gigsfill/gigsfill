@@ -115,31 +115,96 @@
   }
 
   // ── Load ────────────────────────────────────────────────────────────────
-  // Captures the open thread's draft across a reload for the same reason the
-  // directory panel does: a refresh replaces the markup wholesale.
-  window.loadUserMessages = async function () {
+  //
+  // What the panel is currently showing, as one comparable string. A poll
+  // that matches it renders nothing — otherwise every 15 seconds would
+  // reset the page scroll and take the caret off someone mid-sentence.
+  let sig = null;
+  function signature(list) {
+    return (list || []).map(t => {
+      const ms = t.messages || [];
+      return [t.id, ms.length, (ms[0] || {}).id || 0, t.unread || 0, t.subject || ''].join(':');
+    }).join('|');
+  }
+
+  // A render replaces the list wholesale, so anything half-typed has to be
+  // carried across by hand: drafts, the caret, the page scroll, and the open
+  // compose box — which is restored as markup rather than rebuilt, because
+  // rebuilding it would clear the user already picked for it.
+  function capture() {
+    const el = document.getElementById('userMessagesList');
+    const st = { fields: {}, focus: null, caret: null, newBox: '', scrollY: window.scrollY };
+    if (!el) return st;
+    el.querySelectorAll('textarea[id], input[id]').forEach(n => { st.fields[n.id] = n.value; });
+    const box = el.querySelector('#umNewBox');
+    st.newBox = box ? box.innerHTML : '';
+    const act = document.activeElement;
+    if (act && act.id && el.contains(act)) {
+      st.focus = act.id;
+      try { st.caret = act.selectionStart; } catch (e) { st.caret = null; }
+    }
+    return st;
+  }
+
+  function restore(st) {
+    if (st.newBox) {
+      const box = document.getElementById('umNewBox');
+      if (box && !box.innerHTML.trim()) box.innerHTML = st.newBox;
+    }
+    Object.keys(st.fields).forEach(id => {
+      const n = document.getElementById(id);
+      if (n && !n.value) n.value = st.fields[id];
+    });
+    if (st.scrollY) window.scrollTo(0, st.scrollY);
+    if (st.focus) {
+      const n = document.getElementById(st.focus);
+      if (n) {
+        n.focus();
+        if (st.caret != null) { try { n.setSelectionRange(st.caret, st.caret); } catch (e) {} }
+      }
+    }
+  }
+
+  window.loadUserMessages = async function (quiet) {
     const el = document.getElementById('userMessagesList');
     if (!el) return;
-    const draft = openId ? (document.getElementById('umReply_' + openId) || {}).value : '';
-    if (!threads.length) {
+    if (!quiet && !threads.length) {
       el.innerHTML = '<div style="color:var(--text-gray);font-size:0.78rem;padding:8px 2px;">Loading…</div>';
     }
     let data;
     try {
       data = await window.apiGetSafe('/api/admin/user-threads');
     } catch (e) {
+      if (quiet) return;          // a dropped poll is no reason to wipe the list
       el.innerHTML = `<div style="color:#fca5a5;font-size:0.78rem;padding:8px 2px;">${esc(e.message || 'Could not load conversations.')}</div>`;
       return;
     }
-    threads = data.threads || [];
+    const next = data.threads || [];
+    const nextSig = signature(next);
+    if (quiet && nextSig === sig) return;
+    sig = nextSig;
+    const keep = capture();
+    threads = next;
     render();
-    if (draft) {
-      const box = document.getElementById('umReply_' + openId);
-      if (box && !box.value) box.value = draft;
-    }
+    restore(keep);
     _setBadge(data.unread_total || 0);
     _deepLink();
+    startPolling();
   };
+
+  // Replies arrive by email whenever the person gets round to writing one, so
+  // the list has to notice on its own. Idempotent: loadUserMessages calls it.
+  let timer = null;
+  function startPolling() {
+    if (timer) return;
+    timer = setInterval(() => {
+      const el = document.getElementById('userMessagesList');
+      if (!el) { clearInterval(timer); timer = null; return; }
+      if (document.hidden) return;              // nobody is looking
+      if (el.offsetParent === null) return;     // another tab is on top
+      window.loadUserMessages(true);
+    }, 15000);
+  }
 
   function _setBadge(n) {
     const b = document.getElementById('userMessagesBadge');

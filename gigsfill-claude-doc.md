@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12ac (Polling on the Messages tab, and an nginx error page shown to a human):** Two things, the second found by the first.
+
+  **The User Messages tab now polls every 15s**, same shape as the Directory panel: compare a signature (thread id, message count, newest id, unread, subject) and render nothing when it matches; otherwise carry drafts, caret position, page scroll and the open compose box across the re-render. The compose box is restored as **markup** rather than rebuilt, because rebuilding it calls the loader that clears the user already picked for it. Skips the fetch when the document is hidden or another sub-tab is on top.
+
+  Verified end to end: an inbound reply appeared without a reload while a half-written reply, a draft subject and body, a chosen recipient, the caret at offset 15 and a scroll position of 120 all survived intact.
+
+  **The 502 report.** Deleting a conversation during an API restart put nginx's entire HTML error page inside the confirm dialog as its message — `_readErrorMessage` in `api-globals.js` returned any non-JSON body verbatim. A gateway error never came from the app, so its body says nothing a person can act on, and what they need to know differs by status: **502/503 mean the request never reached the app** (safe to retry), **504 means it did and the answer was lost** (not safe). Those now get written sentences, HTML bodies are never shown, and any other plain-text body is capped at 300 characters.
+
+  That delete never ran — checked the journal, no `DELETE /api/admin/threads` reached the app — so the dialog staying open was correct. Worth remembering: **restarting `gigsfill` while someone is using the admin page gives them a 502**, and the two-worker unit has no overlap.
+
+  Verified by stubbing 502, 504 and a 500 with a real `{"detail":...}`: all three keep the dialog up, the first two show the new sentences, the third still shows the backend's own message. 820 passing. `admin-user-messages.js` → `?v=4`, `api-globals.js` → `?v=13` across all 7 pages.
+
 - **2026-10-12ab (The OK button closed a different modal):** Reported on the profile page — *"Password changed successfully!… the OK button didn't close the popup right away."*
 
   **`modals.js` built its modal with the same class the pages use for their own.** `.modal-overlay` is the class of modals written straight into page markup — 3 of them sitting hidden on `user-profile.html` (Add Artist, Add Venue, Delete Account). `_renderModal` opened with `querySelector('.modal-overlay').remove()` and `closeModal()` did `querySelector('.modal-overlay')` too, so both found a page modal before the one this file had appended to the end of `<body>`.
@@ -4308,6 +4320,11 @@ so a new unread surface must call that endpoint or it will stick forever. Every 
 the history quoted beneath under "Earlier in this conversation"; template
 `admin_user_message`. Newest-first ordering throughout — the list, each thread,
 and the quoted history — because that is the order mail is read in.
+
+**Both views poll every 15s** while visible (`_dirStartCommsPoll` in the panel,
+`startPolling` in the tab), compare a signature before re-rendering, and carry
+drafts, caret, scroll and the open compose box across a refresh. The tab also
+skips the fetch when `document.hidden` or when another sub-tab is on top.
 
 **Two UIs over the same rows.** `Messages → User Messages`
 (`app/static/js/admin-user-messages.js`) lists every conversation across all
