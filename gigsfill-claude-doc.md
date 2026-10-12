@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12m (Escape or a backdrop click killed the gig modal until refresh — pre-existing):** Reported alongside the missing button: *"open a gig bubble, close it, and I can't open another without refreshing."*
+
+  **`gf-modals.js`'s generic auto-dismiss calls `.remove()` on any overlay-shaped element.** That is right for an overlay built on the fly and rebuilt next time. It is fatal for the ones that live in the page's markup: `#gigModal` and the seven other `.modal-overlay` blocks on the venue calendar are shown by clearing `.hidden`, so removing the node means that modal can never open again. Open a gig, press Escape or click outside, and every gig on the calendar is dead until reload.
+
+  **Not caused by the reminder work** — reproduced identically with `gig-reminder.js` stubbed out. It would have been triggered by the 2026-09-17 note in `venue.create-gigs.js:1505`, which records a previous encounter with this same handler ("blew away the entire gig modal") and worked around it rather than fixing it.
+
+  `dismiss()` now hides anything carrying the app's `.modal-overlay` marker and removes everything else, so Escape and backdrop clicks keep working without destroying reusable markup. All five close paths verified: Close button, backdrop, Escape, and both with the reminder dialog in between. `gf-modals.js` bumped to `v=11` across all 15 pages that load it.
+
+  **And the button is static markup now** (`#gigRemindRow` in `venue-create-gigs.html`). Three injected versions failed three different ways — below the fold, attached to a doomed banner, absent where no banner renders. Living in the page ends the class: nothing races it, nothing rebuilds it, and `sync()` only decides whether to show it. Verified present on all five open gigs.
+
+  809 passing, including a source-level guard on `dismiss()`.
+
 - **2026-10-12l (Button on the first gig only — a stale-element bug):** After moving it into `#venue-blast-banner`, it appeared on the first open gig and never again until a reload. My own sweep across five gigs reproduced it immediately; a single-gig check never would have.
 
   **`sync()` runs at the top of `openGigModal`, while the *previous* gig's banner is still in the DOM.** `findHost()` saw a `#venue-blast-banner`, appended the button to it, and the modal then re-rendered and replaced the banner — taking the button with it. First open: no stale banner, so it waited for the real one and worked. Every open after: instant hit on the corpse. Fixed by capturing the banner element before waiting and refusing to resolve to that same node.

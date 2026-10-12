@@ -331,10 +331,29 @@
     if (r.width < vw * 0.7 || r.height < vh * 0.5) return false;
     return true;
   }
+  // Dismiss, without destroying something the page expects to reuse.
+  //
+  // `.remove()` is right for an overlay that was built on the fly and
+  // will be built again next time. It is fatal for the ones that live in
+  // the page's markup — `#gigModal` and the seven others on the venue
+  // calendar are shown by clearing `.hidden` and hidden by setting it,
+  // so removing the node means that modal can never open again without a
+  // page refresh. Symptom: open a gig, press Escape or click outside,
+  // and every gig on the calendar is dead until you reload.
+  //
+  // `.modal-overlay` is this app's marker for that kind: those get
+  // hidden, everything else still gets removed.
+  function dismiss(el) {
+    try {
+      if (el.classList && el.classList.contains('modal-overlay')) el.classList.add('hidden');
+      else el.remove();
+    } catch (_) {}
+  }
+
   document.addEventListener('click', function (e) {
     if (looksLikeModalOverlay(e.target)) {
       // Only when the click hits the overlay itself, not a child.
-      try { e.target.remove(); } catch (_) {}
+      dismiss(e.target);
     }
   }, true);
   document.addEventListener('keydown', function (e) {
@@ -344,7 +363,7 @@
     const candidates = Array.from(document.body.querySelectorAll('*')).reverse();
     for (const el of candidates) {
       if (looksLikeModalOverlay(el)) {
-        try { el.remove(); } catch (_) {}
+        dismiss(el);
         return;
       }
     }

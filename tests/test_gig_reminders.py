@@ -403,3 +403,25 @@ def test_preferred_only_cta_has_no_blast_token(rdb):
         "slots_html": "", "not_available_url": "u", "venue_address": "a"})
     href = re.search(r'href="([^"]*artist-book-gigs[^"]*)"', body).group(1)
     assert "blast_token" not in href
+
+
+# ── the generic modal auto-dismiss must not destroy static modals ──────
+
+def test_auto_dismiss_hides_static_overlays_instead_of_removing_them():
+    """`gf-modals.js` dismisses any overlay-shaped element on Escape or a
+    backdrop click. `.remove()` is right for one built on the fly, and
+    fatal for the ones that live in the page's markup: `#gigModal` and
+    the seven other `.modal-overlay` blocks on the venue calendar are
+    shown by clearing `.hidden`, so removing the node means that modal
+    can never open again without a page refresh.
+
+    Symptom when this regresses: open a gig, press Escape or click
+    outside, and every gig on the calendar is dead until you reload.
+    """
+    src = (Path(__file__).parent.parent / "app/static/js/gf-modals.js").read_text()
+    assert "function dismiss(" in src, "the dismiss() helper is gone"
+    assert "classList.contains('modal-overlay')" in src, (
+        "dismiss() no longer special-cases static .modal-overlay markup")
+    # The two call sites must go through it rather than removing directly.
+    assert "try { e.target.remove(); } catch (_) {}" not in src
+    assert "if (looksLikeModalOverlay(el)) {\n        dismiss(el);" in src

@@ -3660,6 +3660,22 @@
     </div>
     <div class="modal-separator"></div>
 
+    <!-- Remind Artists: static markup on purpose.
+         Earlier versions injected this button into #venue-blast-banner or
+         .modal-section after the modal's data arrived, and both hosts are
+         rebuilt per open — the button attached to the previous gig's
+         element and was destroyed by the re-render, so it appeared on one
+         gig and never again. Living in the page means nothing can take it
+         away; gig-reminder.js only toggles `hidden` and sets the label. -->
+    <div id="gigRemindRow" hidden style="margin: 0 0 16px 0;">
+      <button type="button" id="gigRemindBtn"
+        style="padding:8px 15px;font-size:0.8rem;font-weight:600;cursor:pointer;
+               border-radius:6px;background:rgba(6,182,212,0.18);color:#06b6d4;
+               border:1px solid rgba(6,182,212,0.45);">Remind Artists Now</button>
+      <span id="gigRemindHint"
+        style="margin-left:10px;font-size:0.72rem;color:var(--text-gray,#94a3b8);"></span>
+    </div>
+
     <section class="modal-section">
 
       <div class="modal-row">
@@ -4027,14 +4043,14 @@
 <script src="/app/static/js/artist-reviews.js?v=2"></script>
 <script src="/app/static/js/gig-modal.js?v=36"></script>
 <script src="/app/static/js/venue-gig-details-modal.js?v=4"></script>
-<script src="/app/static/js/gf-modals.js?v=10"></script>
+<script src="/app/static/js/gf-modals.js?v=11"></script>
 <script src="/app/static/js/hold-mgmt.js?v=13"></script>
 <script src="/app/static/js/gig-spec-overrides.js?v=7"></script>
 <script src="/app/static/js/venue.create-gigs.js?v=272"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/venue.contracts.js?v=4" defer></script>
 <script src="/app/static/js/flyer-editor.js?v=41" defer></script>
-<script src="/app/static/js/gig-reminder.js?v=9" defer></script>
+<script src="/app/static/js/gig-reminder.js?v=10" defer></script>
 
 <script src="/app/static/js/activity-center.js?v=5"></script>
 
