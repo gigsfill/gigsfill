@@ -109,15 +109,7 @@
     const p = _preview;
     const cp = p.cooldown.preferred, cr = p.cooldown.radius;
 
-    // Up to four names, then "and N more" — enough to recognise who is
-    // being contacted without turning the dialog into a list.
-    const nameList = (arr) => {
-      if (!arr || !arr.length) return '';
-      if (arr.length <= 4) return arr.join(', ');
-      return arr.slice(0, 4).join(', ') + ` and ${arr.length - 4} more`;
-    };
-
-    const row = (id, label, count, cool, sub, who) => `
+    const row = (id, label, count, cool, sub) => `
       <label style="display:flex;gap:10px;align-items:flex-start;padding:12px;
                     border:1px solid var(--border,#2d3548);border-radius:8px;
                     margin-bottom:10px;cursor:${cool.allowed ? 'pointer' : 'not-allowed'};
@@ -128,9 +120,6 @@
           <span style="display:block;color:#e2e8f0;font-size:0.9rem;font-weight:600;">
             ${label} <span style="color:#06b6d4;font-weight:500;">· ${count} artist${count === 1 ? '' : 's'}</span>
           </span>
-          ${who ? `<span style="display:block;color:#e2e8f0;font-size:0.76rem;margin-top:3px;">
-            ${esc(who)}
-          </span>` : ''}
           <span style="display:block;color:var(--text-gray,#94a3b8);font-size:0.76rem;margin-top:3px;">
             ${cool.allowed ? sub : (cool.last_source === 'cancellation'
                 ? `Already emailed when a slot opened up — you can send again ${relTime(cool.next_allowed)}.`
@@ -164,11 +153,9 @@
         </div>
 
         ${row('remPreferred', 'Your preferred artists', p.counts.preferred, cp,
-              'Artists you have already approved.',
-              nameList((p.names || {}).preferred))}
+              'Artists you have already approved.')}
         ${row('remRadius', `Every artist within ${p.radius_miles} miles`, p.counts.radius, cr,
-              'Artists near you who are not preferred yet. Opens this gig to all of them.',
-              nameList((p.names || {}).radius))}
+              'Artists near you who are not preferred yet. Opens this gig to all of them.')}
 
         ${/* Frequency limit — described, not invented.
               The reminder follows the venue's own notice window for this
@@ -180,20 +167,24 @@
           if (!fd) return '';                       // no limit configured
           if (p.frequency_already_waived) return note('grey',
             `This gig is already open to all artists, so your ${fd}-day frequency limit isn't in effect for it.`);
+          // Counts and reasons, never a list of names: the reason is what
+          // the bare number was missing, and a venue with thirty artists
+          // in range does not want them enumerated.
           const ex = p.excluded || {};
-          const freqWho = nameList(ex.frequency);
-          const offWho = nameList(ex.unavailable);
-          const offLine = offWho
-            ? ` <br><span style="opacity:.9;">${esc(offWho)} ${ex.unavailable.length === 1 ? 'has' : 'have'} nobody free that night, so they aren't counted either.</span>`
+          const nFreq = ex.frequency || 0, nOff = ex.unavailable || 0;
+          const act = (k) => `${k} artist${k === 1 ? '' : 's'}`;
+          const offLine = nOff
+            ? ` ${act(nOff)} ${nOff === 1 ? 'has' : 'have'} nobody free that night and `
+              + `${nOff === 1 ? "isn't" : "aren't"} counted above.`
             : '';
-          if (!w) return (p.frequency_blocked || offWho) ? note('amber',
-            `${freqWho ? `${esc(freqWho)} played here within ${fd} days and can't book this one, so they're not counted above. No notice window covers this date, so your frequency limit stands.` : ''}${offLine}`) : '';
+          if (!w) return (nFreq || nOff) ? note('amber',
+            `${nFreq ? `${act(nFreq)} played here within ${fd} days and can't book this one, so ${nFreq === 1 ? "they're" : "they're"} not counted above. No notice window covers this date, so your frequency limit stands.` : ''}${offLine}`) : '';
           if (w.waives) return note('grey',
-            `This gig is ${w.days_until} day${w.days_until === 1 ? '' : 's'} out, inside your ${w.label} notice. Those settings waive your ${fd}-day frequency limit, so an act that played here recently is still included.` + offLine);
+            `This gig is ${w.days_until} day${w.days_until === 1 ? '' : 's'} out, inside your ${w.label} notice. Those settings waive your ${fd}-day frequency limit, so artists who played here recently are still included.` + offLine);
           return note('amber',
             `This gig is ${w.days_until} day${w.days_until === 1 ? '' : 's'} out, inside your ${w.label} notice, and those settings keep your ${fd}-day frequency limit.` +
-            (freqWho
-              ? ` ${esc(freqWho)} played here within ${fd} days, so they can't book this one and aren't counted above. Reminding everyone nearby opens the gig to all artists, which lifts the limit.`
+            (nFreq
+              ? ` ${act(nFreq)} played here within ${fd} days, so they can't book this one and aren't counted above. Reminding everyone nearby opens the gig to all artists, which lifts the limit.`
               : '') + offLine);
         })()}
 

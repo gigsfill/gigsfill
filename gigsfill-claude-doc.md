@@ -12,7 +12,9 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Venue Demo has two: Fridays Past (booked 2026-10-31) and Fifty Proof. With a 30-day limit, "1 artist" meant three different things depending on the date — on Oct 16 it was Fridays Past waived in by the 1-week notice, on Oct 30 it was Fifty Proof while Fridays Past was excluded, and on Oct 23 it was 0 because Fridays Past was inside the limit *and* nobody in Fifty Proof was free that night. No number can carry that.
 
-  **The dialog names them now** — who is getting it, who is excluded by the frequency limit, and who has nobody free that night (tracked separately, because "0 artists" with only a frequency explanation leaves the second act unaccounted for). Up to four names then "and N more", and only for the venue's own preferred list: naming strangers in the radius list would be noise.
+  **The dialog gives the reasons, as counts** — how many are getting it, how many the frequency limit excludes, and how many have nobody free that night (tracked separately, because "0 artists" explained only by frequency leaves the second act unaccounted for).
+
+  Named artists were the first attempt and were wrong: a venue with thirty acts in range would get a wall of text. The thing the bare number was missing was the **reason**, not the identities — "0 artists · 1 inside your frequency limit · 1 with nobody free that night" answers the question at any scale, and a list of thirty names does not.
 
   Worth keeping in mind: a count is a summary of a judgement, and when the judgement has several possible reasons the summary cannot be checked by the person reading it. They were right to query it — the only way to find out was to ask.
 
