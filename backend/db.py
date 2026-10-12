@@ -3279,6 +3279,42 @@ def setup_database():
     """)
     c4.execute("CREATE INDEX IF NOT EXISTS idx_cancelled_artists_gig ON gig_cancelled_artists(gig_id)")
 
+    # Correspondence with a user, as a thread.
+    #
+    # Nothing recorded who we had actually emailed a *person*. Every email
+    # log in this schema is keyed to something else — `gig_email_log` to a
+    # gig (and stores only a recipient count, not an identity),
+    # `venue_email_history` to a venue, the digest tables to an artist.
+    # So "have I talked to this person, and what did I say" had no answer
+    # anywhere, which is exactly the question you ask before emailing
+    # somebody a second time.
+    #
+    # `kind` is what makes this worth having rather than a notes field:
+    #   'admin'  — we emailed them from the admin panel (body is verbatim)
+    #   'user'   — they replied
+    #   'note'   — an internal note, never sent
+    #   'system' — an automated send (digest, reminder, confirmation)
+    # Only the first three are written today. The fourth is why the column
+    # exists now rather than later: when a system sender starts logging
+    # here it is one INSERT, not a migration, and the thread stops lying
+    # by omission about what this person has received from us.
+    c4.execute("""
+        CREATE TABLE IF NOT EXISTS user_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            kind TEXT NOT NULL DEFAULT 'admin',
+            sender_name TEXT,
+            subject TEXT,
+            body TEXT NOT NULL,
+            emailed INTEGER DEFAULT 0,
+            admin_user_id INTEGER,
+            read_by_admin INTEGER DEFAULT 1,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+    """)
+    c4.execute("CREATE INDEX IF NOT EXISTS idx_user_messages_user ON user_messages(user_id, id)")
+
     # An artist telling a venue "I can't play that night", from the
     # Not Available button in a gig reminder email.
     #

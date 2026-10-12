@@ -683,12 +683,23 @@ var RECOMMEND_DEFAULT_NOTE_VENUE =
   "booking process much easier for everyone involved.";
 
 var RECOMMEND_DEFAULT_NOTE_ARTIST =
-  "I book through GigsFill with other venues I play. It will make the entire " +
-  "booking process much easier for everyone involved.";
+  "GigsFill is designed to eliminate all the back and forth when booking a " +
+  "single gig. Check it out \u2014 I think you'll love how much time it will " +
+  "save you.";
 
 function recommendDefaultNote() {
   var info = window._currentUserInfo || {};
   var hasVenue = Array.isArray(info.venues) && info.venues.length > 0;
+  // Which side you are ACTING as, not which you happen to own.
+  //
+  // Owning a venue is common for people who also gig — the founder's own
+  // account does — and keying only on ownership put "We moved our bookings
+  // to GigsFill" in front of an artist sitting on the artist calendar,
+  // offering to say something on behalf of a band that no band can say.
+  // The page you are on is the better signal: nobody opens the artist
+  // calendar while thinking as a venue.
+  if (/artist-book-gigs|artist-edit/.test(window.location.pathname || ''))
+    return RECOMMEND_DEFAULT_NOTE_ARTIST;
   return hasVenue ? RECOMMEND_DEFAULT_NOTE_VENUE : RECOMMEND_DEFAULT_NOTE_ARTIST;
 }
 
