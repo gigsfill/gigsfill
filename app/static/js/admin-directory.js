@@ -322,44 +322,45 @@
 
   // ── Correspondence with one user ───────────────────────────────────────
   //
-  // Lives inside the user detail modal rather than as its own screen: the
-  // question "have I talked to this person" is always asked while looking
-  // at the person. Styled after the support-ticket thread in
-  // admin-init.js — same avatar, chip, bubble and pinned composer — so it
-  // reads as the messages surface that already exists rather than a third
-  // convention.
+  // Threads, not a flat list: a back-and-forth from a year ago is not the
+  // same conversation as one started today, and the subject belongs to
+  // the thread — which is what lets a reply continue rather than open a
+  // second conversation beside the first.
   //
-  // Fetched on open, not folded into /api/admin/directory/users: that
-  // endpoint returns every user unpaginated, and carrying each one's
-  // thread would make a list page pay for a detail view.
+  // Newest first throughout, in the list and inside each thread, because
+  // that is the order you read mail in and the order the email itself
+  // quotes the history.
+  //
+  // Fetched on open rather than folded into /api/admin/directory/users:
+  // that endpoint returns every user unpaginated, and carrying each
+  // one's correspondence would make a list page pay for a detail view.
+  window._dirCommsOpenId = null;
+
   window._dirLoadComms = async function (userId) {
     const wrap = document.getElementById('dirCommsWrap');
     if (!wrap) return;
-    wrap.innerHTML = `<div style="margin-top:18px;color:var(--text-gray);font-size:0.78rem;">Loading messages…</div>`;
+    wrap.innerHTML = `<div style="margin-top:18px;color:var(--text-gray);font-size:0.78rem;">Loading…</div>`;
     let data;
     try {
-      data = await window.apiGetSafe(`/api/admin/users/${userId}/messages`);
+      data = await window.apiGetSafe(`/api/admin/users/${userId}/threads`);
     } catch (e) {
       wrap.innerHTML = `<div style="margin-top:18px;color:#fca5a5;font-size:0.78rem;">${esc(e.message || 'Could not load messages.')}</div>`;
       return;
     }
-    const msgs = data.messages || [];
     const to = (data.user || {}).email || '';
+    const threads = data.threads || [];
+    const when = (v) => v ? new Date(String(v).replace(' ', 'T') + 'Z')
+      .toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
 
     const bubble = (m) => {
-      const when = m.created_at
-        ? new Date(m.created_at.replace(' ', 'T') + 'Z').toLocaleString([], {
-            month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-        : '';
       const mine = m.kind === 'admin';
       return `
         <div style="display:flex;flex-direction:column;align-items:${mine ? 'flex-end' : 'flex-start'};margin-bottom:12px;">
           <div style="max-width:78%;">
             <div style="font-size:0.66rem;color:var(--text-gray);margin-bottom:3px;padding:0 4px;text-align:${mine ? 'right' : 'left'};">
-              ${mine ? 'You' : esc(m.sender_name || 'Them')} · ${esc(when)}
+              ${mine ? 'You' : esc(m.sender_name || 'Them')} · ${esc(when(m.created_at))}
               ${m.emailed === 0 && mine ? ' · <span style="color:#fbbf24;">not delivered</span>' : ''}
             </div>
-            ${m.subject ? `<div style="font-size:0.72rem;font-weight:700;color:var(--text);padding:0 4px 3px;text-align:${mine ? 'right' : 'left'};">${esc(m.subject)}</div>` : ''}
             <div style="background:${mine ? 'var(--cyan)' : 'var(--card)'};color:${mine ? '#06202a' : 'var(--text)'};
                         border:${mine ? 'none' : '1px solid var(--border)'};
                         border-radius:${mine ? '12px 12px 4px 12px' : '12px 12px 12px 4px'};
@@ -368,52 +369,128 @@
         </div>`;
     };
 
+    const threadBlock = (t) => {
+      const open = window._dirCommsOpenId === t.id;
+      const last = (t.messages || [])[0];
+      return `
+        <div style="border:1px solid var(--border);border-radius:10px;margin-bottom:10px;overflow:hidden;">
+          <div style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:rgba(255,255,255,0.02);">
+            <div style="flex:1;cursor:pointer;min-width:0;" onclick="window._dirToggleThread(${t.id}, ${userId})">
+              <div style="font-size:0.82rem;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(t.subject)}</div>
+              <div style="font-size:0.68rem;color:var(--text-gray);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                ${esc(when(t.last_message_at))} · ${(t.messages || []).length} message${(t.messages || []).length === 1 ? '' : 's'}
+                ${last ? ' · ' + esc(String(last.body).slice(0, 60)) : ''}
+              </div>
+            </div>
+            <button onclick="window._dirDeleteThread(${t.id}, ${userId})" title="Delete this conversation"
+              style="background:none;border:none;color:var(--text-gray);font-size:0.95rem;cursor:pointer;padding:2px 6px;">🗑</button>
+            <button onclick="window._dirToggleThread(${t.id}, ${userId})"
+              style="background:none;border:none;color:var(--cyan);font-size:0.75rem;cursor:pointer;">${open ? 'Hide' : 'Open'}</button>
+          </div>
+          ${open ? `
+          <div style="padding:12px;border-top:1px solid var(--border);">
+            <div style="max-height:280px;overflow-y:auto;">${(t.messages || []).map(bubble).join('')}</div>
+            <textarea id="dirReplyBody_${t.id}" rows="3" maxlength="8000" placeholder="Reply…"
+              style="width:100%;margin-top:10px;background:rgba(0,0,0,0.25);color:var(--text);
+                     border:1px solid var(--border);border-radius:8px;padding:9px 10px;
+                     font-size:0.82rem;font-family:inherit;resize:vertical;box-sizing:border-box;"></textarea>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px;">
+              <span id="dirReplyHint_${t.id}" style="font-size:0.7rem;color:var(--text-gray);">Emails the whole conversation${to ? ` to ${esc(to)}` : ''}.</span>
+              <button onclick="window._dirSendReply(${t.id}, ${userId})"
+                style="padding:7px 16px;border-radius:6px;background:rgba(6,182,212,0.2);
+                       border:1px solid rgba(6,182,212,0.5);color:var(--cyan);
+                       font-size:0.78rem;font-weight:600;cursor:pointer;">Send</button>
+            </div>
+          </div>` : ''}
+        </div>`;
+    };
+
     wrap.innerHTML = `
       <div style="margin-top:22px;padding-top:16px;border-top:1px solid var(--border);">
-        <div style="font-size:0.72rem;color:var(--cyan);text-transform:uppercase;letter-spacing:.05em;font-weight:700;margin-bottom:10px;">
-          Messages${to ? ` · ${esc(to)}` : ''}
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;">
+          <div style="font-size:0.72rem;color:var(--cyan);text-transform:uppercase;letter-spacing:.05em;font-weight:700;">
+            Messages${to ? ` · ${esc(to)}` : ''}
+          </div>
+          <button onclick="window._dirNewThread(${userId})"
+            style="padding:6px 13px;border-radius:6px;background:rgba(139,92,246,0.2);
+                   border:1px solid rgba(139,92,246,0.5);color:#c4b5fd;
+                   font-size:0.75rem;font-weight:600;cursor:pointer;">+ New conversation</button>
         </div>
-        <div id="dirCommsThread" style="max-height:300px;overflow-y:auto;padding:4px 2px;">
-          ${msgs.length ? msgs.map(bubble).join('')
-            : `<div style="color:var(--text-gray);font-size:0.78rem;padding:6px 2px;">No messages yet.</div>`}
-        </div>
-        <input id="dirCommsSubject" type="text" placeholder="Subject" maxlength="150"
-          style="width:100%;margin-top:12px;background:rgba(0,0,0,0.25);color:var(--text);
+        <div id="dirNewThreadBox"></div>
+        ${threads.length ? threads.map(threadBlock).join('')
+          : `<div style="color:var(--text-gray);font-size:0.78rem;padding:4px 2px;">No conversations yet.</div>`}
+      </div>`;
+  };
+
+  window._dirToggleThread = function (threadId, userId) {
+    window._dirCommsOpenId = (window._dirCommsOpenId === threadId) ? null : threadId;
+    window._dirLoadComms(userId);
+  };
+
+  window._dirNewThread = function (userId) {
+    const box = document.getElementById('dirNewThreadBox');
+    if (!box) return;
+    if (box.innerHTML.trim()) { box.innerHTML = ''; return; }
+    box.innerHTML = `
+      <div style="border:1px solid rgba(139,92,246,0.4);border-radius:10px;padding:12px;margin-bottom:12px;">
+        <input id="dirNewSubject" type="text" maxlength="150" placeholder="Subject"
+          style="width:100%;box-sizing:border-box;background:rgba(0,0,0,0.25);color:var(--text);
                  border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:0.82rem;">
-        <textarea id="dirCommsBody" rows="4" maxlength="8000" placeholder="Write to them…"
-          style="width:100%;margin-top:8px;background:rgba(0,0,0,0.25);color:var(--text);
+        <textarea id="dirNewBody" rows="4" maxlength="8000" placeholder="Write to them…"
+          style="width:100%;box-sizing:border-box;margin-top:8px;background:rgba(0,0,0,0.25);color:var(--text);
                  border:1px solid var(--border);border-radius:8px;padding:9px 10px;
                  font-size:0.82rem;font-family:inherit;resize:vertical;"></textarea>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px;">
-          <span id="dirCommsHint" style="font-size:0.7rem;color:var(--text-gray);">Sends as an email${to ? ` to ${esc(to)}` : ''}, and is kept here.</span>
-          <button id="dirCommsSend" onclick="window._dirSendComm(${userId})"
-            style="padding:7px 16px;border-radius:6px;background:rgba(6,182,212,0.2);
-                   border:1px solid rgba(6,182,212,0.5);color:var(--cyan);
+          <span id="dirNewHint" style="font-size:0.7rem;color:var(--text-gray);">Starts a separate conversation with its own subject.</span>
+          <button onclick="window._dirSendNewThread(${userId})"
+            style="padding:7px 16px;border-radius:6px;background:rgba(139,92,246,0.25);
+                   border:1px solid rgba(139,92,246,0.6);color:#c4b5fd;
                    font-size:0.78rem;font-weight:600;cursor:pointer;">Send</button>
         </div>
       </div>`;
-    const th = document.getElementById('dirCommsThread');
-    if (th) th.scrollTop = th.scrollHeight;
   };
 
-  window._dirSendComm = async function (userId) {
-    const subj = document.getElementById('dirCommsSubject');
-    const body = document.getElementById('dirCommsBody');
-    const btn = document.getElementById('dirCommsSend');
-    const hint = document.getElementById('dirCommsHint');
+  window._dirSendNewThread = async function (userId) {
+    const subj = document.getElementById('dirNewSubject');
+    const body = document.getElementById('dirNewBody');
+    const hint = document.getElementById('dirNewHint');
     if (!body || !body.value.trim()) {
       if (hint) { hint.textContent = 'Write something first.'; hint.style.color = '#fbbf24'; }
       return;
     }
-    btn.disabled = true; btn.textContent = 'Sending…';
     try {
-      await window.apiPostSafe(`/api/admin/users/${userId}/messages`,
+      const res = await window.apiPostSafe(`/api/admin/users/${userId}/threads`,
         { subject: subj ? subj.value : '', body: body.value });
+      window._dirCommsOpenId = (res.threads || [])[0] ? res.threads[0].id : null;
       await window._dirLoadComms(userId);
     } catch (e) {
-      btn.disabled = false; btn.textContent = 'Send';
       if (hint) { hint.textContent = e.message || 'Could not send.'; hint.style.color = '#fca5a5'; }
     }
+  };
+
+  window._dirSendReply = async function (threadId, userId) {
+    const body = document.getElementById(`dirReplyBody_${threadId}`);
+    const hint = document.getElementById(`dirReplyHint_${threadId}`);
+    if (!body || !body.value.trim()) {
+      if (hint) { hint.textContent = 'Write something first.'; hint.style.color = '#fbbf24'; }
+      return;
+    }
+    try {
+      await window.apiPostSafe(`/api/admin/threads/${threadId}/messages`, { body: body.value });
+      window._dirCommsOpenId = threadId;
+      await window._dirLoadComms(userId);
+    } catch (e) {
+      if (hint) { hint.textContent = e.message || 'Could not send.'; hint.style.color = '#fca5a5'; }
+    }
+  };
+
+  window._dirDeleteThread = async function (threadId, userId) {
+    if (!confirm('Delete this conversation and every message in it?')) return;
+    try {
+      await window.apiDeleteSafe(`/api/admin/threads/${threadId}`);
+      if (window._dirCommsOpenId === threadId) window._dirCommsOpenId = null;
+      await window._dirLoadComms(userId);
+    } catch (e) { alert(e.message || 'Could not delete.'); }
   };
 
   // ── Admin transfer-owner (bypasses team-member requirement) ─────────────

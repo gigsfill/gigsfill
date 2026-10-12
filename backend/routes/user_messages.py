@@ -37,13 +37,16 @@ def _serializer():
     return URLSafeTimedSerializer(signing_keys()[0], salt=_SALT)
 
 
-def sign_reply_token(user_id: int) -> str:
-    return _serializer().dumps({"u": int(user_id)})
+def sign_reply_token(thread_id: int) -> str:
+    """Addresses a conversation, not a person. A link in a year-old email
+    must continue the conversation it belonged to, not whatever the most
+    recent one happens to be."""
+    return _serializer().dumps({"t": int(thread_id)})
 
 
 def read_reply_token(token: str) -> int:
     from backend.utils import loads_rotating
-    return int(loads_rotating(_SALT, token, _MAX_AGE)["u"])
+    return int(loads_rotating(_SALT, token, _MAX_AGE)["t"])
 
 
 def body_to_html(text_body: str) -> str:
@@ -80,15 +83,15 @@ def _page(title: str, inner: str) -> str:
 </div></body></html>"""
 
 
-def _thread_html(db, user_id: int) -> str:
+def _thread_html(db, thread_id: int) -> str:
     rows = db.execute(text("""
-        SELECT kind, subject, body, created_at FROM user_messages
-        WHERE user_id = :u ORDER BY id DESC LIMIT 8
-    """), {"u": user_id}).mappings().all()
+        SELECT kind, body, created_at FROM user_messages
+        WHERE thread_id = :t ORDER BY id DESC LIMIT 10
+    """), {"t": thread_id}).mappings().all()
     if not rows:
         return ""
     out = []
-    for m in reversed(list(rows)):
+    for m in list(rows):          # newest first, as everywhere else
         mine = m["kind"] == "user"
         who = "You" if mine else "GigsFill"
         out.append(
@@ -103,25 +106,34 @@ def _thread_html(db, user_id: int) -> str:
             + "".join(out) + "</div>")
 
 
+def _thread_or_none(db, thread_id: int):
+    return db.execute(text("""
+        SELECT t.id, t.subject, t.user_id, u.first_name
+        FROM user_message_threads t JOIN users u ON u.id = t.user_id
+        WHERE t.id = :t
+    """), {"t": thread_id}).mappings().first()
+
+
 @router.get("/m/{token}", response_class=HTMLResponse)
 def reply_page(token: str, db=Depends(get_db)):
     try:
-        user_id = read_reply_token(token)
+        thread_id = read_reply_token(token)
     except Exception:
         return HTMLResponse(_page("Link expired",
             '<h1 style="font-size:20px;margin:0 0 10px;">This link has expired</h1>'
             '<p style="font-size:14px;color:#9ca3af;line-height:1.6;margin:0;">'
             'Sign in and send us a message from your account instead.</p>'), status_code=400)
-    u = db.execute(text("SELECT first_name FROM users WHERE id = :u"),
-                   {"u": user_id}).mappings().first()
-    if not u:
+    t = _thread_or_none(db, thread_id)
+    if not t:
         raise HTTPException(404, "Not found")
-    hi = f"Hi {_html.escape(u['first_name'])}," if u.get("first_name") else "Hi,"
+    hi = f"Hi {_html.escape(t['first_name'])}," if t["first_name"] else "Hi,"
     return HTMLResponse(_page("Reply", f"""
       <h1 style="font-size:20px;margin:0 0 6px;">{hi}</h1>
+      <p style="font-size:14px;color:#9ca3af;line-height:1.6;margin:0 0 4px;">
+        Re: {_html.escape(t["subject"] or "")}</p>
       <p style="font-size:14px;color:#9ca3af;line-height:1.6;margin:0 0 20px;">
         Write back below and it goes straight to us.</p>
-      {_thread_html(db, user_id)}
+      {_thread_html(db, thread_id)}
       <form method="post" action="/m/{_html.escape(token)}">
         <textarea name="body" rows="6" maxlength="{MAX_BODY}" required
           placeholder="Your reply…"
@@ -140,9 +152,12 @@ async def reply_submit(token: str, request: Request, db=Depends(get_db)):
     message before a person sees it, so a GET that wrote a reply would file
     empty ones nobody sent. routes/waitlist.py made the same call."""
     try:
-        user_id = read_reply_token(token)
+        thread_id = read_reply_token(token)
     except Exception:
         raise HTTPException(400, "This link is no longer valid.")
+    t = _thread_or_none(db, thread_id)
+    if not t:
+        raise HTTPException(404, "That conversation no longer exists.")
     form = await request.form()
     body = (form.get("body") or "").strip()[:MAX_BODY]
     if not body:
@@ -150,14 +165,16 @@ async def reply_submit(token: str, request: Request, db=Depends(get_db)):
             '<h1 style="font-size:20px;margin:0 0 10px;">Nothing to send</h1>'
             '<p style="font-size:14px;color:#9ca3af;margin:0;">Write something and try again.</p>'))
 
-    name = db.execute(text("SELECT first_name FROM users WHERE id = :u"),
-                      {"u": user_id}).scalar()
     db.execute(text("""
-        INSERT INTO user_messages (user_id, kind, sender_name, body, emailed, read_by_admin)
-        VALUES (:u, 'user', :n, :b, 0, 0)
-    """), {"u": user_id, "n": name or "Them", "b": body})
+        INSERT INTO user_messages
+            (user_id, thread_id, kind, sender_name, body, emailed, read_by_admin)
+        VALUES (:u, :t, 'user', :n, :b, 0, 0)
+    """), {"u": t["user_id"], "t": thread_id,
+           "n": t["first_name"] or "Them", "b": body})
+    db.execute(text("UPDATE user_message_threads SET last_message_at = CURRENT_TIMESTAMP "
+                    "WHERE id = :t"), {"t": thread_id})
     db.commit()
-    logger.info(f"[USER MSG] reply from user={user_id} ({len(body)} chars)")
+    logger.info(f"[USER MSG] reply on thread={thread_id} ({len(body)} chars)")
     return HTMLResponse(_page("Sent",
         '<h1 style="font-size:20px;margin:0 0 10px;">Thanks — got it</h1>'
         '<p style="font-size:14px;color:#9ca3af;line-height:1.6;margin:0;">'

@@ -1533,6 +1533,7 @@ TEMPLATES = {
 <tr>
 <td style="padding: 32px 40px;">
 {{body_html}}
+{{history_html}}
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 28px 0 6px 0;">
 <tbody>
 <tr>

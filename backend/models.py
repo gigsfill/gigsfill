@@ -979,6 +979,20 @@ class GigReminderLog(Base):
     sent_at = Column(DateTime, default=datetime.utcnow)
 
 
+class UserMessageThread(Base):
+    """One conversation with a user. The subject lives here, not on the
+    message — which is what lets a reply continue an exchange rather than
+    open a second one beside it, and what makes mail clients group them."""
+
+    __tablename__ = "user_message_threads"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    subject = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    last_message_at = Column(DateTime, default=datetime.utcnow)
+
+
 class UserMessage(Base):
     """Correspondence with a user, as a thread.
 
@@ -992,6 +1006,7 @@ class UserMessage(Base):
 
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    thread_id = Column(Integer)
     kind = Column(Text, nullable=False, default="admin")
     sender_name = Column(Text)
     subject = Column(Text)

@@ -3315,6 +3315,30 @@ def setup_database():
     """)
     c4.execute("CREATE INDEX IF NOT EXISTS idx_user_messages_user ON user_messages(user_id, id)")
 
+    # A conversation, so a back-and-forth from a year ago stays separate
+    # from one started today.
+    #
+    # Without this every send was its own subject line and its own
+    # beginning: replying to somebody opened a second conversation beside
+    # the first, and neither the admin panel nor the recipient's inbox
+    # could tell they were related. The subject belongs to the thread, not
+    # to the message — which is also what makes mail clients group them.
+    c4.execute("""
+        CREATE TABLE IF NOT EXISTS user_message_threads (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            subject TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            last_message_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+    """)
+    c4.execute("CREATE INDEX IF NOT EXISTS idx_user_threads_user "
+               "ON user_message_threads(user_id, last_message_at DESC)")
+    _add_columns(c4, "user_messages", ["thread_id INTEGER"])
+    c4.execute("CREATE INDEX IF NOT EXISTS idx_user_messages_thread "
+               "ON user_messages(thread_id, id)")
+
     # An artist telling a venue "I can't play that night", from the
     # Not Available button in a gig reminder email.
     #

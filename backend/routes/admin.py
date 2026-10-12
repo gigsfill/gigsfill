@@ -4097,79 +4097,84 @@ def set_venue_test_flag(venue_id: int, data: dict,
 # Nothing could answer that. Every email log in the schema is keyed to
 # something other than a person — `gig_email_log` to a gig (and it stores
 # a recipient *count*, not an identity), `venue_email_history` to a
-# venue, the digest tables to an artist. So reaching out to five new
-# signups meant remembering, in a fortnight, which four were actually
-# emailed and what was said.
+# venue, the digest tables to an artist.
 #
-# Sending is logging here: the row is written by the same call that
-# sends, so the record cannot drift from reality the way a notes field
-# does the first time someone is in a hurry.
+# Organised as threads rather than a flat list because a conversation
+# from a year ago is not the same conversation as one started today, and
+# the subject belongs to the thread: that is what lets a reply continue
+# rather than open a second conversation beside the first, and it is also
+# what makes mail clients group them.
+#
+# Sending is logging: the row is written by the same call that sends, so
+# the record cannot drift from reality the way a notes field does.
 
 _USER_MSG_MAX = 8000
 
 
-def _user_thread(db, user_id: int):
+def _thread_messages(db, thread_id: int):
+    """Newest first — the order the admin panel and the email both use."""
     rows = db.execute(text("""
-        SELECT id, kind, sender_name, subject, body, emailed, created_at
-        FROM user_messages WHERE user_id = :u ORDER BY id ASC
-    """), {"u": int(user_id)}).mappings().all()
+        SELECT id, kind, sender_name, body, emailed, created_at
+        FROM user_messages WHERE thread_id = :t ORDER BY id DESC
+    """), {"t": int(thread_id)}).mappings().all()
     return [dict(r) for r in rows]
 
 
-@router.get("/api/admin/users/{user_id}/messages")
-def admin_user_messages(user_id: int, admin=Depends(check_admin), db=Depends(get_db)):
-    """The correspondence thread for one user."""
-    u = db.execute(text("SELECT id, first_name, last_name, email FROM users WHERE id = :u"),
-                   {"u": user_id}).mappings().first()
-    if not u:
-        raise HTTPException(404, "User not found")
-    return {"user": dict(u), "messages": _user_thread(db, user_id)}
+def _user_threads(db, user_id: int):
+    rows = db.execute(text("""
+        SELECT id, subject, created_at, last_message_at
+        FROM user_message_threads WHERE user_id = :u
+        ORDER BY last_message_at DESC, id DESC
+    """), {"u": int(user_id)}).mappings().all()
+    out = []
+    for r in rows:
+        t = dict(r)
+        t["messages"] = _thread_messages(db, t["id"])
+        out.append(t)
+    return out
 
 
-@router.post("/api/admin/users/{user_id}/messages")
-def admin_send_user_message(user_id: int, data: dict,
-                            admin=Depends(check_admin), db=Depends(get_db)):
-    """Email a user and record it in the same breath.
+def _send_thread_email(db, user_row: dict, thread_id: int, subject: str,
+                       new_body: str) -> bool:
+    """Email the new message with the rest of the conversation beneath it.
 
-    Deliberately no unsubscribe header: this is one person writing to one
-    person about their own account, which is the one class of mail where
-    an opt-out link is wrong. Bulk sends elsewhere carry one.
+    The whole thread goes every time, newest first, the way a mail client
+    quotes a chain — so the recipient can answer without hunting for what
+    was said three weeks ago, and so a forwarded copy carries its own
+    context.
     """
-    u = db.execute(text("SELECT id, first_name, email FROM users WHERE id = :u"),
-                   {"u": user_id}).mappings().first()
-    if not u:
-        raise HTTPException(404, "User not found")
-
-    body = (data.get("body") or "").strip()
-    subject = (data.get("subject") or "").strip() or "A note from GigsFill"
-    if not body:
-        raise HTTPException(400, "Write something first.")
-    body = body[:_USER_MSG_MAX]
-
-    if not (u["email"] or "").strip():
-        raise HTTPException(400, "This user has no email address on file.")
-
     import html as _html
     from backend.scheduler import get_smtp_settings, send_email
     from backend.db import get_db_connection
     from backend.email_service import site_base_url
     from backend.routes.user_messages import body_to_html, sign_reply_token
 
-    # No injected salutation. The admin is writing this email; adding
-    # "Hi John," on top of the "Hi there," they typed greeted the person
-    # twice, and inventing words in somebody's personal note is the wrong
-    # default even when it reads fine.
     base = site_base_url(db)
+    history = _thread_messages(db, thread_id)[1:]   # [0] is the one just sent
+    hist_html = ""
+    if history:
+        rows_html = ""
+        for m in history:
+            who = "You" if m["kind"] == "user" else "GigsFill"
+            when = str(m["created_at"] or "")[:16]
+            rows_html += (
+                '<div style="margin:0 0 14px;padding:0 0 0 12px;'
+                'border-left:2px solid #e5e7eb;">'
+                f'<div style="font-size:12px;color:#9ca3af;margin-bottom:3px;">'
+                f'{_html.escape(who)} · {_html.escape(when)}</div>'
+                f'<div style="font-size:14px;color:#6b7280;line-height:1.55;">'
+                f'{body_to_html(m["body"])}</div></div>')
+        hist_html = (
+            '<div style="margin:26px 0 0;padding:18px 0 0;border-top:1px solid #eee;">'
+            '<div style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;'
+            'color:#9ca3af;font-weight:700;margin-bottom:12px;">Earlier in this conversation</div>'
+            + rows_html + '</div>')
+
     variables = {
         "subject": subject,
-        # Paragraphs, not `white-space: pre-wrap` — Gmail strips that, and
-        # a note typed with blank lines between paragraphs arrived as one
-        # run-on block.
-        "body_html": body_to_html(body),
-        # A link back into the thread. A plain "reply to this email" sends
-        # the answer to booking@gigsfill.com and splits the conversation
-        # across two systems, which is what this feature exists to stop.
-        "reply_url": f"{base}/m/{sign_reply_token(user_id)}",
+        "body_html": body_to_html(new_body),
+        "history_html": hist_html,
+        "reply_url": f"{base}/m/{sign_reply_token(thread_id)}",
     }
     tpl = db.execute(text("SELECT subject, body FROM email_templates "
                           "WHERE template_key = 'admin_user_message' LIMIT 1")).mappings().first()
@@ -4183,48 +4188,114 @@ def admin_send_user_message(user_id: int, data: dict,
             out = out.replace("{{%s}}" % k, str(v or ""))
         return out
 
-    subject_rendered = _render(tpl["subject"]) if tpl else subject
-    html_body = _render(tpl["body"]) if tpl else body_to_html(body)
-
     conn = get_db_connection()
     try:
         smtp = get_smtp_settings(conn.cursor())
     finally:
         conn.close()
-
-    sent_ok = False
     try:
-        sent_ok = bool(send_email(smtp, u["email"], subject_rendered, html_body))
+        return bool(send_email(smtp, user_row["email"],
+                               _render(tpl["subject"]) if tpl else subject,
+                               _render(tpl["body"]) if tpl else body_to_html(new_body)))
     except Exception as e:
-        logger.error(f"[USER MSG] send failed to {u['email']}: {e}")
+        logger.error(f"[USER MSG] send failed to {user_row['email']}: {e}")
+        return False
 
-    # Record it either way. A message that failed to send is still
-    # something the admin tried to say, and losing it would be worse than
-    # showing it as unsent.
+
+def _user_or_404(db, user_id: int):
+    u = db.execute(text("SELECT id, first_name, last_name, email FROM users WHERE id = :u"),
+                   {"u": user_id}).mappings().first()
+    if not u:
+        raise HTTPException(404, "User not found")
+    return dict(u)
+
+
+@router.get("/api/admin/users/{user_id}/threads")
+def admin_user_threads(user_id: int, admin=Depends(check_admin), db=Depends(get_db)):
+    return {"user": _user_or_404(db, user_id), "threads": _user_threads(db, user_id)}
+
+
+@router.post("/api/admin/users/{user_id}/threads")
+def admin_start_thread(user_id: int, data: dict,
+                       admin=Depends(check_admin), db=Depends(get_db)):
+    """Open a new conversation. The subject is set once, here."""
+    u = _user_or_404(db, user_id)
+    body = (data.get("body") or "").strip()[:_USER_MSG_MAX]
+    subject = (data.get("subject") or "").strip() or "A note from GigsFill"
+    if not body:
+        raise HTTPException(400, "Write something first.")
+    if not (u["email"] or "").strip():
+        raise HTTPException(400, "This user has no email address on file.")
+
+    db.execute(text("INSERT INTO user_message_threads (user_id, subject) VALUES (:u, :s)"),
+               {"u": user_id, "s": subject})
+    db.commit()
+    tid = db.execute(text("SELECT id FROM user_message_threads WHERE user_id = :u "
+                          "ORDER BY id DESC LIMIT 1"), {"u": user_id}).scalar()
+    return _append_and_send(db, admin, u, tid, subject, body)
+
+
+@router.post("/api/admin/threads/{thread_id}/messages")
+def admin_reply_thread(thread_id: int, data: dict,
+                       admin=Depends(check_admin), db=Depends(get_db)):
+    """Continue a conversation. No subject — it belongs to the thread."""
+    t = db.execute(text("SELECT id, user_id, subject FROM user_message_threads WHERE id = :t"),
+                   {"t": thread_id}).mappings().first()
+    if not t:
+        raise HTTPException(404, "Thread not found")
+    u = _user_or_404(db, t["user_id"])
+    body = (data.get("body") or "").strip()[:_USER_MSG_MAX]
+    if not body:
+        raise HTTPException(400, "Write something first.")
+    return _append_and_send(db, admin, u, t["id"], t["subject"], body)
+
+
+def _append_and_send(db, admin, user_row: dict, thread_id: int,
+                     subject: str, body: str):
+    # Written before the send so the email can quote the thread with this
+    # message at the top of it, which is the order everything else uses.
     db.execute(text("""
         INSERT INTO user_messages
-            (user_id, kind, sender_name, subject, body, emailed, admin_user_id)
-        VALUES (:u, 'admin', :sn, :subj, :body, :sent, :aid)
-    """), {"u": user_id, "sn": "You", "subj": subject, "body": body,
-           "sent": 1 if sent_ok else 0, "aid": getattr(admin, "id", None)})
+            (user_id, thread_id, kind, sender_name, subject, body, emailed, admin_user_id)
+        VALUES (:u, :t, 'admin', 'You', :subj, :body, 0, :aid)
+    """), {"u": user_row["id"], "t": thread_id, "subj": subject, "body": body,
+           "aid": getattr(admin, "id", None)})
+    db.execute(text("UPDATE user_message_threads SET last_message_at = CURRENT_TIMESTAMP "
+                    "WHERE id = :t"), {"t": thread_id})
+    db.commit()
+    msg_id = db.execute(text("SELECT id FROM user_messages WHERE thread_id = :t "
+                             "ORDER BY id DESC LIMIT 1"), {"t": thread_id}).scalar()
+
+    sent_ok = _send_thread_email(db, user_row, thread_id, subject, body)
+    db.execute(text("UPDATE user_messages SET emailed = :e WHERE id = :m"),
+               {"e": 1 if sent_ok else 0, "m": msg_id})
     db.commit()
     try:
         log_admin_action(db, admin, "user_message_sent", target_table="users",
-                         target_id=user_id, metadata_json=json.dumps({"subject": subject}))
+                         target_id=user_row["id"],
+                         metadata_json=json.dumps({"thread_id": thread_id,
+                                                   "subject": subject}))
     except Exception:
         pass
-
     if not sent_ok:
         raise HTTPException(502, "Saved to the thread, but the email could not be sent.")
-    return {"ok": True, "messages": _user_thread(db, user_id)}
+    return {"ok": True, "threads": _user_threads(db, user_row["id"])}
 
 
-@router.delete("/api/admin/users/{user_id}/messages/{message_id}")
-def admin_delete_user_message(user_id: int, message_id: int,
-                              admin=Depends(check_admin), db=Depends(get_db)):
-    """Remove a line from the thread. Scoped by both ids so a stray id
-    cannot delete somebody else's correspondence."""
-    db.execute(text("DELETE FROM user_messages WHERE id = :m AND user_id = :u"),
-               {"m": message_id, "u": user_id})
+@router.delete("/api/admin/threads/{thread_id}")
+def admin_delete_thread(thread_id: int, admin=Depends(check_admin), db=Depends(get_db)):
+    """Delete a conversation and everything in it."""
+    t = db.execute(text("SELECT user_id FROM user_message_threads WHERE id = :t"),
+                   {"t": thread_id}).mappings().first()
+    if not t:
+        raise HTTPException(404, "Thread not found")
+    db.execute(text("DELETE FROM user_messages WHERE thread_id = :t"), {"t": thread_id})
+    db.execute(text("DELETE FROM user_message_threads WHERE id = :t"), {"t": thread_id})
     db.commit()
-    return {"ok": True, "messages": _user_thread(db, user_id)}
+    try:
+        log_admin_action(db, admin, "user_thread_deleted", target_table="users",
+                         target_id=t["user_id"],
+                         metadata_json=json.dumps({"thread_id": thread_id}))
+    except Exception:
+        pass
+    return {"ok": True, "threads": _user_threads(db, t["user_id"])}
