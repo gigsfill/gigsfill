@@ -42,10 +42,37 @@ ACCENT_VIOLET = "#8b5cf6"
 ACCENT_CYAN = "#06b6d4"
 ACCENT_AMBER = "#f59e0b"
 
+# Two colours per design, and the second one does all the work: a rule, a
+# date, a block, and the tone the photograph is pulled toward. Posters that
+# commit to two colours read from across a room; posters that use five read
+# as a slide. These are far enough apart that the gallery looks like seven
+# designs rather than one design seven times.
+ACID = "#e4ff3d"
+HOT = "#ff2d6f"
+GOLD = "#e8b457"
+ICE = "#49d7ff"
+
+# The faces. Everything was Trebuchet and Georgia, which is most of why the
+# layouts read as templates however carefully they were set — a gig poster is
+# mostly one word at great size, and the character of it is the face that
+# word is in. Loaded from Google Fonts by the editor before anything renders.
+DISPLAY = "Anton"               # condensed heavy — the workhorse of the form
+DISPLAY_WIDE = "Archivo Black"  # wide heavy grotesque
+CONDENSED = "Bebas Neue"        # tall condensed caps, for kickers and dates
+DETAIL = "Oswald"               # the small print
+SERIF = "DM Serif Display"      # high-contrast serif, for the quiet one
+
+# Tracking is wide or it is nothing. Fabric draws text glyph by glyph as
+# soon as charSpacing is set, advancing by each character's own measured
+# width, which for a condensed face does not add up to the kerned string —
+# small values show as ragged gaps ("SAT UR D AY") rather than as tracking.
+# Above roughly 0.15em the intended gap swamps the error and it reads
+# correctly, which is exactly the range an all-caps kicker wants anyway.
+
 
 def _text(var, text, *, top, left=0, width=W, size=28, family="Trebuchet MS",
           fill="#ffffff", align="center", weight="normal", spacing=0, italic=False,
-          slot=None, group=None, anchor="top", alt=None):
+          slot=None, group=None, anchor="top", alt=None, line_height=1.1):
     o = {
         "type": "textbox", "version": "5.3.1", "originX": "left",
         # A headline grows downward from its top, so on a two-band bill it
@@ -58,7 +85,7 @@ def _text(var, text, *, top, left=0, width=W, size=28, family="Trebuchet MS",
         "fill": fill, "fontSize": size, "fontFamily": family, "textAlign": align,
         "fontWeight": weight, "fontStyle": "italic" if italic else "normal",
         "text": text, "charSpacing": spacing, "scaleX": 1, "scaleY": 1,
-        "angle": 0, "opacity": 1, "shadow": None, "lineHeight": 1.1,
+        "angle": 0, "opacity": 1, "shadow": None, "lineHeight": line_height,
         "splitByGrapheme": False,
         # How many lines this slot is drawn for. The editor's autoFitText()
         # otherwise measures the budget from whatever text it first finds in
@@ -139,7 +166,7 @@ def _fade(*, top, height, stops, left=0, width=W, x=False):
 
 
 def _photo_slot(var, *, top, left, width, height, label=None, slot=None, group=None,
-                prefer="photo", fit="cover", alt=None):
+                prefer="photo", fit="cover", alt=None, tone=None):
     """A zone the hydrator swaps for the real image.
 
     `_isZoneRect` is what the editor already understands: it fits the photo
@@ -174,6 +201,8 @@ def _photo_slot(var, *, top, left, width, height, label=None, slot=None, group=N
         o["_tplGroup"] = group
     if alt:
         o["_tplAlt"] = alt
+    if tone:
+        o["_tplTone"] = tone
     return o
 
 
@@ -200,200 +229,204 @@ def _mark(group, *, top, left, width, height, var="artist_logo", label="LOGO"):
                        alt="logo")
 
 
-def headline():
-    """Type-first, standing in a lit club. The band name is the whole flyer.
+def spotlight():
+    """One photograph, duotoned, with the name set across the bottom of it.
 
-    The one layout that is still good with no photo at all, which matters
-    because most venues have no usable image of the band.
+    The shape most gig posters take, and the one the whole rebuild was for.
+    Three things make it a poster rather than a photo with a caption: the
+    picture is reduced to two colours so the type can sit on it; the name is
+    set in condensed display type large enough to read across a room; and
+    everything hangs off one hard left margin.
+    """
+    return {
+        "background": INK,
+        "background_image": BG % "neon-night",
+        "objects": [
+            _photo_slot("artist_logo", top=0, left=0, width=W, height=H,
+                        label="BAND PHOTO", tone=ACID),
+            _fade(top=0, height=150, stops=[(0, "rgba(4,5,10,0.85)"), (1, "rgba(4,5,10,0)")]),
+            _fade(top=150, height=370,
+                  stops=[(0, "rgba(4,5,10,0)"), (0.36, "rgba(4,5,10,0.66)"),
+                         (0.64, "rgba(4,5,10,0.93)"), (1, "rgba(4,5,10,1)")]),
+            _mark("kicker", top=22, left=22, width=112, height=54,
+                  var="venue_logo", label="VENUE"),
+            _text("venue_name", "VENUE NAME", top=30, left=22, width=372,
+                  size=15, family=CONDENSED, fill=ACID, align="left", spacing=260,
+                  group="kicker", alt="text"),
+            _mark("hero", top=296, left=22, width=330, height=92),
+            _text("bill", "ARTIST NAME", top=388, left=20, width=376,
+                  size=84, family=DISPLAY, fill="#ffffff", align="left",
+                  spacing=-20, anchor="bottom", group="hero", alt="text",
+                  line_height=0.84),
+            _rect(top=402, left=22, width=72, height=7, fill=ACID),
+            _text("date", "DATE", top=420, left=22, width=250, size=30,
+                  family=CONDENSED, fill="#ffffff", align="left", spacing=0),
+            _text("time_span", "TIME", top=456, left=22, width=250, size=15,
+                  family=DETAIL, fill="rgba(255,255,255,0.72)", align="left"),
+            _text("address_line", "123 Main St  ·  City, State", top=486, left=22,
+                  width=372, size=11, family=DETAIL,
+                  fill="rgba(255,255,255,0.5)", align="left", spacing=0),
+        ],
+    }
+
+
+def headline():
+    """No photograph at all: the name is the whole poster.
+
+    Set as large as the longest word will allow and stacked tight, which is
+    what a band with nothing to show still deserves — and most rooms have no
+    usable picture of the act they booked. The date sits in a solid block of
+    the accent, because a flyer people act on is a flyer whose date they
+    could not miss.
     """
     return {
         "background": INK,
         "background_image": BG % "club-haze",
         "objects": [
-            _fade(top=0, height=200, stops=[(0, "rgba(6,7,14,0.88)"), (1, "rgba(6,7,14,0)")]),
-            _fade(top=300, height=220, stops=[(0, "rgba(6,7,14,0)"), (1, "rgba(6,7,14,0.92)")]),
-            _mark("kicker", top=28, left=153, width=110, height=54,
+            _fade(top=0, height=210, stops=[(0, "rgba(5,6,13,0.9)"), (1, "rgba(5,6,13,0)")]),
+            _fade(top=250, height=270, stops=[(0, "rgba(5,6,13,0)"), (1, "rgba(5,6,13,0.95)")]),
+            _mark("kicker", top=26, left=153, width=110, height=54,
                   var="venue_logo", label="VENUE"),
-            _text("venue_name", "VENUE NAME", top=52, left=40, width=336,
-                  size=15, fill="rgba(255,255,255,0.78)", spacing=360,
+            _text("venue_name", "VENUE NAME", top=36, left=30, width=356,
+                  size=16, family=CONDENSED, fill=ICE, spacing=300,
                   group="kicker", alt="text"),
-            _rect(top=86, left=168, width=80, height=1, fill="rgba(255,255,255,0.3)"),
-            _mark("hero", top=182, left=48, width=320, height=108),
-            _text("bill", "ARTIST NAME", top=296, left=24, width=368,
-                  size=62, weight="bold", fill="#ffffff", spacing=-20,
-                  anchor="bottom", group="hero", alt="text"),
-            _rect(top=316, left=180, width=56, height=3, fill=ACCENT_AMBER),
-            _text("date", "DATE", top=340, left=24, width=368, size=30,
-                  weight="bold", fill=ACCENT_AMBER),
-            _text("time_span", "TIME", top=380, left=24, width=368, size=20,
-                  fill="rgba(255,255,255,0.85)"),
-            _text("address_line", "123 Main St  ·  City, State", top=452, left=24, width=368,
-                  size=12, fill="rgba(255,255,255,0.5)", spacing=60),
-        ],
-    }
-
-
-def spotlight():
-    """One photograph, edge to edge, going dark at the bottom so the name can
-    sit on it. The shape nearly every good gig poster takes, and the reason
-    serving the band's actual photographs instead of their logo mattered.
-
-    Everything hangs off the left margin rather than being centred: centred
-    type over a photograph reads as a stock template, a hard left edge reads
-    as a poster.
-    """
-    return {
-        "background": INK,
-        # A floor under the photograph. When the band has a photo it covers
-        # this entirely; when all they have is a wordmark, the mark is fitted
-        # whole and the room shows round it instead of flat ink.
-        "background_image": BG % "neon-night",
-        "objects": [
-            _photo_slot("artist_logo", top=0, left=0, width=W, height=H,
-                        label="BAND PHOTO"),
-            _fade(top=0, height=170, stops=[(0, "rgba(6,7,14,0.88)"), (1, "rgba(6,7,14,0)")]),
-            _fade(top=150, height=370,
-                  stops=[(0, "rgba(6,7,14,0)"), (0.34, "rgba(6,7,14,0.62)"),
-                         (0.62, "rgba(6,7,14,0.9)"), (1, "rgba(6,7,14,0.99)")]),
-            _mark("kicker", top=22, left=24, width=112, height=54,
-                  var="venue_logo", label="VENUE"),
-            _text("venue_name", "VENUE NAME", top=34, left=24, width=368,
-                  size=13, weight="bold", fill="rgba(255,255,255,0.88)",
-                  align="left", spacing=300, group="kicker", alt="text"),
-            _mark("hero", top=288, left=24, width=330, height=96),
-            _text("bill", "ARTIST NAME", top=384, left=24, width=368,
-                  size=54, weight="bold", fill="#ffffff", align="left",
-                  spacing=-18, anchor="bottom", group="hero", alt="text"),
-            _rect(top=398, left=24, width=56, height=4, fill=ACCENT_AMBER),
-            _text("date", "DATE", top=414, left=24, width=368, size=26,
-                  weight="bold", fill="#ffffff", align="left"),
-            _text("time_span", "TIME", top=448, left=24, width=368, size=15,
-                  fill="rgba(255,255,255,0.72)", align="left"),
-            _text("address_line", "123 Main St  ·  City, State", top=482, left=24, width=368,
-                  size=11, fill="rgba(255,255,255,0.45)", align="left", spacing=60),
+            _rect(top=96, left=168, width=80, height=2, fill="rgba(255,255,255,0.28)"),
+            _mark("hero", top=150, left=38, width=340, height=146),
+            _text("bill", "ARTIST NAME", top=306, left=18, width=380,
+                  size=92, family=DISPLAY, fill="#ffffff", spacing=-22,
+                  anchor="bottom", group="hero", alt="text", line_height=0.82),
+            _rect(top=330, left=96, width=224, height=52, fill=ICE),
+            _text("date", "DATE", top=340, left=96, width=224, size=30,
+                  family=CONDENSED, fill=INK, spacing=0),
+            _text("time_span", "TIME", top=398, left=30, width=356, size=17,
+                  family=DETAIL, fill="rgba(255,255,255,0.86)"),
+            _text("address_line", "123 Main St  ·  City, State", top=460, left=30,
+                  width=356, size=11, family=DETAIL,
+                  fill="rgba(255,255,255,0.5)", spacing=0),
         ],
     }
 
 
 def marquee():
-    """The photograph inset inside a frame, the way a venue's own marquee or
-    a gig listing presents it: the room's name along the top, the act below
-    the picture. Reads as billing rather than as a poster."""
+    """Billing, not a poster: the room's name across the top, the picture
+    framed under it, the act below. What a venue's own listing looks like —
+    and the one here that puts the venue first on purpose, for rooms whose
+    regulars come for the room."""
     return {
         "background": INK,
         "background_image": BG % "oak-bar",
         "objects": [
-            _rect(top=0, height=H, fill="rgba(7,9,16,0.7)"),
-            _rect(top=18, left=18, width=380, height=2, fill="rgba(245,158,11,0.85)"),
-            _rect(top=500, left=18, width=380, height=2, fill="rgba(245,158,11,0.85)"),
-            _rect(top=18, left=18, width=2, height=484, fill="rgba(245,158,11,0.85)"),
-            _rect(top=18, left=396, width=2, height=484, fill="rgba(245,158,11,0.85)"),
-            _mark("kicker", top=28, left=153, width=110, height=52,
-                  var="venue_logo", label="VENUE"),
-            _text("venue_name", "VENUE NAME", top=44, left=40, width=336,
-                  size=14, weight="bold", fill=ACCENT_AMBER, spacing=340,
-                  group="kicker", alt="text"),
-            _photo_slot("artist_logo", top=86, left=40, width=336, height=196,
-                        label="BAND PHOTO"),
-            _fade(top=180, left=40, width=336, height=102,
-                  stops=[(0, "rgba(7,9,16,0)"), (0.55, "rgba(7,9,16,0.6)"),
-                         (1, "rgba(7,9,16,0.95)")]),
-            _mark("hero", top=292, left=60, width=296, height=66),
-            _text("bill", "ARTIST NAME", top=358, left=40, width=336,
-                  size=42, weight="bold", fill="#ffffff", spacing=-16,
-                  anchor="bottom", group="hero", alt="text"),
-            _rect(top=372, left=168, width=80, height=2, fill="rgba(255,255,255,0.3)"),
-            _text("date", "DATE", top=388, left=40, width=336, size=26,
-                  weight="bold", fill=ACCENT_AMBER),
-            _text("time_span", "TIME", top=424, left=40, width=336, size=17,
-                  fill="rgba(255,255,255,0.8)"),
-            _text("address_line", "123 Main St  ·  City, State", top=462, left=40, width=336,
-                  size=11, fill="rgba(255,255,255,0.45)", spacing=60),
-        ],
-    }
-
-
-def split():
-    """Photograph down one side, the facts down the other, on a back wall.
-
-    The asymmetric one. It survives a tight headshot, which a full-bleed
-    layout does not, and it is the only design here where the band's picture
-    and the band's name are read side by side rather than stacked.
-    """
-    return {
-        "background": INK,
-        "background_image": BG % "brick-dark",
-        "objects": [
-            _photo_slot("artist_logo", top=0, left=0, width=190, height=H,
-                        label="BAND PHOTO"),
-            _fade(top=0, left=0, width=190, height=H,
-                  stops=[(0, "rgba(6,7,14,0.1)"), (1, "rgba(6,7,14,0.72)")]),
-            _rect(top=0, left=190, width=226, height=H, fill="rgba(8,10,18,0.78)"),
-            _rect(top=0, left=190, width=3, height=H, fill=ACCENT_VIOLET),
-            _mark("kicker", top=32, left=208, width=108, height=50,
-                  var="venue_logo", label="VENUE"),
-            _text("venue_name", "VENUE NAME", top=48, left=208, width=184,
-                  size=11, weight="bold", fill="rgba(255,255,255,0.72)",
-                  align="left", spacing=180, group="kicker", alt="text"),
-            _mark("hero", top=142, left=208, width=184, height=82),
-            _text("bill", "ARTIST NAME", top=228, left=208, width=184,
-                  size=34, weight="bold", fill="#ffffff", align="left",
-                  spacing=-14, anchor="bottom", group="hero", alt="text"),
-            _rect(top=248, left=208, width=44, height=3, fill=ACCENT_AMBER),
-            _text("date", "DATE", top=268, left=208, width=184, size=22,
-                  weight="bold", fill=ACCENT_AMBER, align="left"),
-            _text("time_span", "TIME", top=302, left=208, width=184, size=15,
-                  fill="rgba(255,255,255,0.8)", align="left"),
-            _text("address_line", "123 Main St  ·  City, State", top=460, left=208, width=184,
-                  size=11, fill="rgba(255,255,255,0.45)", align="left"),
+            _rect(top=0, height=H, fill="rgba(6,8,14,0.72)"),
+            _rect(top=16, left=16, width=384, height=66, fill=GOLD),
+            _text("venue_name", "VENUE NAME", top=34, left=30, width=356,
+                  size=28, family=CONDENSED, fill=INK, spacing=180),
+            _photo_slot("artist_logo", top=98, left=16, width=384, height=206,
+                        label="BAND PHOTO", tone=GOLD),
+            _fade(top=228, left=16, width=384, height=76,
+                  stops=[(0, "rgba(6,8,14,0)"), (1, "rgba(6,8,14,0.92)")]),
+            _mark("hero", top=314, left=48, width=320, height=62),
+            _text("bill", "ARTIST NAME", top=378, left=18, width=380,
+                  size=52, family=DISPLAY_WIDE, fill="#ffffff", spacing=-14,
+                  anchor="bottom", group="hero", alt="text", line_height=0.9),
+            _rect(top=392, left=168, width=80, height=3, fill=GOLD),
+            _text("date", "DATE", top=408, left=30, width=356, size=28,
+                  family=CONDENSED, fill=GOLD, spacing=0),
+            _text("time_span", "TIME", top=444, left=30, width=356, size=16,
+                  family=DETAIL, fill="rgba(255,255,255,0.8)"),
+            _photo_slot("venue_logo", top=466, left=30, width=84, height=32,
+                        label="VENUE", group="footer", prefer="logo", fit="contain"),
+            _text("address_line", "123 Main St  ·  City, State", top=476, left=128,
+                  width=258, size=11, family=DETAIL, align="left",
+                  fill="rgba(255,255,255,0.5)", spacing=0, group="footer"),
         ],
     }
 
 
 def poster():
-    """A printed sheet pasted on the wall — in ink, not in amber.
+    """The date, enormous.
 
-    This was a bright yellow rectangle, which is a real flyposter idiom but
-    sat wrong beside six dark designs and blew out any phone feed it landed
-    in. The sheet is still a sheet: inset from the frame, wall showing round
-    it, a shadow under it, and no photograph anywhere, so it stays the one
-    design that needs nothing at all from the band. It is just printed dark
-    now, with the amber kept as a rule and a date rather than a field.
+    A printed sheet on a wall with the day's numeral used as the picture —
+    the oldest device in the form, and the only one of these that works with
+    nothing but a name and a date. It is what you reach for when the band
+    sent nothing and the gig is next Friday.
     """
-    SHEET_X, SHEET_Y, SHEET_W, SHEET_H = 30, 32, 356, 456
-    L, R = SHEET_X + 20, SHEET_W - 40
+    SX, SY, SW, SH = 26, 28, 364, 464
+    L, R = SX + 22, SW - 44
     return {
         "background": INK,
         "background_image": BG % "concrete",
         "objects": [
-            _rect(top=SHEET_Y, left=SHEET_X, width=SHEET_W, height=SHEET_H,
-                  fill="#0d0f18", shadow=("rgba(0,0,0,0.75)", 26, 0, 10)),
-            _rect(top=SHEET_Y + 14, left=SHEET_X + 14, width=SHEET_W - 28, height=2,
-                  fill="rgba(245,158,11,0.9)", flag="_isBorder"),
-            _rect(top=SHEET_Y + SHEET_H - 16, left=SHEET_X + 14, width=SHEET_W - 28,
-                  height=2, fill="rgba(245,158,11,0.9)", flag="_isBorder"),
-            _rect(top=SHEET_Y + 14, left=SHEET_X + 14, width=2, height=SHEET_H - 30,
-                  fill="rgba(245,158,11,0.9)", flag="_isBorder"),
-            _rect(top=SHEET_Y + 14, left=SHEET_X + SHEET_W - 16, width=2,
-                  height=SHEET_H - 30, fill="rgba(245,158,11,0.9)", flag="_isBorder"),
-            _mark("kicker", top=56, left=L + 98, width=110, height=50,
+            _rect(top=SY, left=SX, width=SW, height=SH, fill="#0a0b12",
+                  shadow=("rgba(0,0,0,0.8)", 28, 0, 10)),
+            _rect(top=SY, left=SX, width=SW, height=8, fill=HOT),
+            _rect(top=SY + SH - 8, left=SX, width=SW, height=8, fill=HOT),
+            _mark("kicker", top=52, left=153, width=110, height=54,
                   var="venue_logo", label="VENUE"),
-            _text("venue_name", "VENUE NAME", top=71, left=L, width=R,
-                  size=14, weight="bold", fill=ACCENT_AMBER, spacing=400,
+            _text("venue_name", "VENUE NAME", top=66, left=L, width=R,
+                  size=17, family=CONDENSED, fill=HOT, spacing=300,
                   group="kicker", alt="text"),
-            _rect(top=120, left=L + 98, width=120, height=1,
-                  fill="rgba(255,255,255,0.22)"),
-            _mark("hero", top=190, left=L + 12, width=R - 24, height=100),
-            _text("bill", "ARTIST NAME", top=298, left=L, width=R,
-                  size=64, weight="bold", fill="#ffffff", spacing=-26,
-                  anchor="bottom", group="hero", alt="text"),
-            _rect(top=314, left=SHEET_X + 110, width=136, height=3, fill=ACCENT_AMBER),
-            _text("date", "DATE", top=336, left=L, width=R, size=32,
-                  weight="bold", fill=ACCENT_AMBER),
-            _text("time_span", "TIME", top=380, left=L, width=R, size=20,
-                  fill="rgba(255,255,255,0.85)"),
-            _text("address_line", "123 Main St  ·  City, State", top=440, left=L,
-                  width=R, size=12, fill="rgba(255,255,255,0.5)", spacing=60),
+            _rect(top=124, left=L, width=R, height=1, fill="rgba(255,255,255,0.18)"),
+            # The numeral and the month share a baseline: the number is the
+            # picture, the month and weekday are a caption to it.
+            _text("day_num", "31", top=288, left=L - 4, width=168, size=150,
+                  family=DISPLAY, fill="#ffffff", align="left", spacing=-12,
+                  anchor="bottom"),
+            _text("month_year", "MONTH YEAR", top=196, left=L + 168, width=R - 168,
+                  size=30, family=CONDENSED, fill=HOT, align="left", spacing=0),
+            _text("weekday", "WEEKDAY", top=234, left=L + 170, width=R - 170,
+                  size=17, family=DETAIL, fill="rgba(255,255,255,0.75)",
+                  align="left", spacing=0),
+            _text("time_span", "TIME", top=260, left=L + 170, width=R - 170,
+                  size=15, family=DETAIL, fill="rgba(255,255,255,0.6)", align="left"),
+            _rect(top=312, left=L, width=R, height=2, fill="rgba(255,255,255,0.22)"),
+            _mark("hero", top=330, left=L, width=R, height=76),
+            _text("bill", "ARTIST NAME", top=394, left=L - 2, width=R + 4,
+                  size=56, family=DISPLAY, fill="#ffffff", align="left",
+                  spacing=-14, anchor="bottom", group="hero", alt="text",
+                  line_height=0.86),
+            _rect(top=410, left=L, width=56, height=5, fill=HOT),
+            _text("address_line", "123 Main St  ·  City, State", top=438, left=L,
+                  width=R, size=12, family=DETAIL,
+                  fill="rgba(255,255,255,0.5)", align="left", spacing=0),
+        ],
+    }
+
+
+def split():
+    """Photograph down one side, facts down the other.
+
+    The asymmetric one, and the only design here where the band's picture and
+    the band's name are read side by side rather than stacked. It survives a
+    tight headshot, which a full-bleed layout does not.
+    """
+    return {
+        "background": INK,
+        "background_image": BG % "brick-dark",
+        "objects": [
+            _photo_slot("artist_logo", top=0, left=0, width=186, height=H,
+                        label="BAND PHOTO", tone=ICE),
+            _fade(top=0, left=0, width=186, height=H,
+                  stops=[(0, "rgba(4,6,14,0.15)"), (1, "rgba(4,6,14,0.78)")]),
+            _rect(top=0, left=186, width=230, height=H, fill="rgba(5,7,14,0.82)"),
+            _rect(top=0, left=186, width=5, height=H, fill=ICE),
+            _mark("kicker", top=30, left=206, width=108, height=50,
+                  var="venue_logo", label="VENUE"),
+            _text("venue_name", "VENUE NAME", top=40, left=206, width=190,
+                  size=14, family=CONDENSED, fill=ICE, align="left", spacing=200,
+                  group="kicker", alt="text"),
+            _mark("hero", top=124, left=206, width=190, height=112),
+            _text("bill", "ARTIST NAME", top=248, left=204, width=196,
+                  size=46, family=DISPLAY, fill="#ffffff", align="left",
+                  spacing=-14, anchor="bottom", group="hero", alt="text",
+                  line_height=0.84),
+            _rect(top=264, left=206, width=48, height=5, fill=ICE),
+            _text("date", "DATE", top=282, left=206, width=190, size=24,
+                  family=CONDENSED, fill="#ffffff", align="left", spacing=0),
+            _text("time_span", "TIME", top=316, left=206, width=190, size=14,
+                  family=DETAIL, fill="rgba(255,255,255,0.75)", align="left"),
+            _text("address_line", "123 Main St  ·  City, State", top=452, left=206,
+                  width=190, size=11, family=DETAIL,
+                  fill="rgba(255,255,255,0.45)", align="left", spacing=0),
         ],
     }
 
@@ -401,61 +434,64 @@ def poster():
 def minimal():
     """Quiet, serif, low light.
 
-    The restaurant-and-wine-bar one, for rooms where a rock poster is the
-    wrong signal. It used to be near-white paper, which read as a wedding
-    invitation next to the rest and glared on a phone at night. The restraint
-    is the point, not the paper — so it keeps the serif, the hairlines and
-    the generous air, and sits in a dark room with the bar lit behind it.
+    For the restaurants and wine bars where a condensed rock face is the
+    wrong signal entirely. The restraint is the point: one high-contrast
+    serif, two hairlines, a great deal of air, and the room lit behind it.
     """
-    GOLD = "rgba(214,178,116,0.95)"
     return {
         "background": INK,
         "background_image": BG % "bar-bokeh",
         "objects": [
-            _rect(top=0, height=H, fill="rgba(8,7,10,0.72)"),
-            _rect(top=26, left=26, width=364, height=1, fill="rgba(214,178,116,0.4)"),
-            _rect(top=493, left=26, width=364, height=1, fill="rgba(214,178,116,0.4)"),
-            _mark("kicker", top=46, left=153, width=110, height=52,
+            _rect(top=0, height=H, fill="rgba(8,7,10,0.74)"),
+            _rect(top=24, left=24, width=368, height=1, fill="rgba(232,180,87,0.45)"),
+            _rect(top=495, left=24, width=368, height=1, fill="rgba(232,180,87,0.45)"),
+            _mark("kicker", top=50, left=153, width=110, height=52,
                   var="venue_logo", label="VENUE"),
-            _text("venue_name", "VENUE NAME", top=62, left=48, width=320,
-                  size=12, fill="rgba(255,255,255,0.6)", spacing=380,
+            _text("venue_name", "VENUE NAME", top=66, left=48, width=320,
+                  size=13, family=DETAIL, fill="rgba(255,255,255,0.6)", spacing=340,
                   group="kicker", alt="text"),
-            _rect(top=116, left=168, width=80, height=1, fill="rgba(214,178,116,0.5)"),
-            _mark("hero", top=160, left=68, width=280, height=88),
-            _text("bill", "Artist Name", top=250, left=38, width=340,
-                  size=48, family="Georgia", fill="#f2ece2", spacing=-10,
-                  anchor="bottom", group="hero", alt="text"),
-            _text("live_music", "an evening of live music", top=274, left=38,
-                  width=340, size=15, family="Georgia", italic=True,
-                  fill="rgba(255,255,255,0.55)"),
-            _rect(top=318, left=168, width=80, height=1, fill="rgba(214,178,116,0.5)"),
-            _text("date", "DATE", top=344, left=38, width=340, size=26,
-                  family="Georgia", fill=GOLD),
-            _text("time_span", "TIME", top=384, left=38, width=340, size=16,
-                  family="Georgia", fill="rgba(255,255,255,0.72)"),
-            _text("address_line", "123 Main St  ·  City, State", top=448, left=38,
-                  width=340, size=12, fill="rgba(255,255,255,0.45)", spacing=60),
+            _rect(top=122, left=188, width=40, height=1, fill="rgba(232,180,87,0.6)"),
+            _mark("hero", top=168, left=68, width=280, height=86),
+            _text("bill", "Artist Name", top=256, left=36, width=344,
+                  size=54, family=SERIF, fill="#f4efe6", spacing=-6,
+                  anchor="bottom", group="hero", alt="text", line_height=0.94),
+            _text("live_music", "an evening of live music", top=280, left=36,
+                  width=344, size=15, family=SERIF, italic=True,
+                  fill="rgba(255,255,255,0.5)"),
+            _rect(top=326, left=188, width=40, height=1, fill="rgba(232,180,87,0.6)"),
+            _text("date", "DATE", top=352, left=36, width=344, size=28,
+                  family=SERIF, fill=GOLD),
+            _text("time_span", "TIME", top=396, left=36, width=344, size=15,
+                  family=DETAIL, fill="rgba(255,255,255,0.68)"),
+            _text("address_line", "123 Main St  ·  City, State", top=452, left=36,
+                  width=344, size=11, family=DETAIL,
+                  fill="rgba(255,255,255,0.45)", spacing=0),
         ],
     }
 
 
 def lineup():
-    """A night with several acts. The one case the old template could not
-    express at all — it had a single artist slot, so a three-band bill
-    printed one name."""
+    """A night with several acts, billed in running order.
+
+    The one case the old template could not express at all — it had a single
+    artist slot, so a three-band bill printed one name. Set like a listing:
+    the date large at the top, then each act on its own line with its set
+    time, because on a multi-act night that is the information people are
+    actually reading for.
+    """
     objs = [
-        _fade(top=0, height=200, stops=[(0, "rgba(5,5,12,0.92)"), (1, "rgba(5,5,12,0)")]),
-        _fade(top=290, height=230, stops=[(0, "rgba(5,5,12,0)"), (1, "rgba(5,5,12,0.94)")]),
+        _fade(top=0, height=210, stops=[(0, "rgba(4,4,10,0.94)"), (1, "rgba(4,4,10,0)")]),
+        _fade(top=286, height=234, stops=[(0, "rgba(4,4,10,0)"), (1, "rgba(4,4,10,0.95)")]),
         _mark("kicker", top=18, left=158, width=100, height=48,
               var="venue_logo", label="VENUE"),
-        _text("venue_name", "VENUE NAME", top=44, left=30, width=356,
-              size=15, weight="bold", fill="#ffffff", spacing=320,
+        _text("venue_name", "VENUE NAME", top=28, left=30, width=356,
+              size=16, family=CONDENSED, fill="#ffffff", spacing=300,
               group="kicker", alt="text"),
-        _text("date", "DATE", top=78, left=30, width=356, size=30,
-              weight="bold", fill=ACCENT_AMBER),
-        _rect(top=126, left=30, width=356, height=1, fill="rgba(255,255,255,0.22)"),
-        _text("live_music", "LIVE  TONIGHT", top=142, left=30, width=356,
-              size=13, fill="rgba(255,255,255,0.6)", spacing=300),
+        _text("date", "DATE", top=72, left=30, width=356, size=42,
+              family=DISPLAY, fill=HOT, spacing=-6),
+        _rect(top=130, left=30, width=356, height=2, fill="rgba(255,255,255,0.25)"),
+        _text("live_music", "LIVE  TONIGHT", top=144, left=30, width=356,
+              size=14, family=DETAIL, fill="rgba(255,255,255,0.6)", spacing=300),
     ]
     # Three stacked rows, each bound to a slot by position: `_tplSlotIndex`
     # tells the hydrator which act on the bill this row is. Without it every
@@ -470,15 +506,16 @@ def lineup():
         objs.append(_photo_slot("artist_logo", top=top, left=30, width=104, height=70,
                                 label=f"ACT {i + 1}", slot=i, group=g,
                                 prefer="logo", fit="contain"))
-        objs.append(_text("artist_name", f"ARTIST {i + 1}", top=top + 8, left=148,
-                          width=238, size=28, weight="bold", fill="#ffffff",
+        objs.append(_text("artist_name", f"ARTIST {i + 1}", top=top + 4, left=148,
+                          width=238, size=36, family=DISPLAY, fill="#ffffff",
                           align="left", spacing=-8, slot=i, group=g))
-        objs.append(_text("slot_time", "TIME", top=top + 44, left=148, width=238,
-                          size=14, fill="rgba(255,255,255,0.65)", align="left",
-                          slot=i, group=g))
-    objs.append(_rect(top=440, left=30, width=356, height=1, fill="rgba(255,255,255,0.22)"))
-    objs.append(_text("address_line", "123 Main St  ·  City, State", top=464, left=30, width=356,
-                      size=12, fill="rgba(255,255,255,0.5)", spacing=60))
+        objs.append(_text("slot_time", "TIME", top=top + 46, left=148, width=238,
+                          size=15, family=DETAIL, fill="rgba(255,255,255,0.65)",
+                          align="left", slot=i, group=g))
+    objs.append(_rect(top=442, left=30, width=356, height=2, fill="rgba(255,255,255,0.25)"))
+    objs.append(_text("address_line", "123 Main St  ·  City, State", top=466, left=30,
+                      width=356, size=12, family=DETAIL,
+                      fill="rgba(255,255,255,0.5)", spacing=0))
     return {"background": INK,
             "background_image": BG % "stage-wash",
             "objects": objs}
@@ -499,8 +536,8 @@ def lineup():
 TEMPLATES = [
     ("Spotlight", "One photo, edge to edge", spotlight, True, 1),
     ("Headline", "Big name, no photo needed", headline, False, 1),
-    ("Marquee", "Framed, like a venue listing", marquee, True, 1),
-    ("Poster", "Printed sheet, no photo needed", poster, False, 1),
+    ("Marquee", "Billing, venue first", marquee, True, 1),
+    ("Poster", "The date, enormous", poster, False, 1),
     ("Split", "Photo beside the details", split, True, 1),
     ("Minimal", "Quiet serif, low light", minimal, False, 1),
     ("Lineup", "Several acts on one night", lineup, True, 2),

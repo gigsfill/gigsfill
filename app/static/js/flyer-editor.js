@@ -358,6 +358,10 @@
         <div id="flyerTextProps" style="display:none;">
           <div style="display:flex;gap:4px;margin-bottom:5px;">
             <select id="flyerFontFamily" onchange="FE.setProp('fontFamily',this.value)" class="fe-select" style="flex:1;min-width:0;">
+              <option value="Anton">Anton</option><option value="Archivo Black">Archivo Black</option>
+              <option value="Bebas Neue">Bebas Neue</option><option value="Oswald">Oswald</option>
+              <option value="DM Serif Display">DM Serif Display</option>
+              <option value="Space Grotesk">Space Grotesk</option>
               <option value="Arial">Arial</option><option value="Arial Black">Arial Black</option>
               <option value="Georgia">Georgia</option><option value="Impact">Impact</option>
               <option value="Courier New">Courier New</option><option value="Trebuchet MS">Trebuchet MS</option>
@@ -646,6 +650,7 @@
      OPEN / CLOSE
      ========================================================= */
   async function open(vId, gId) {
+    ensureFonts();                 // warm them while the gig data is fetched
     venueId = vId; gigId = gId; currentFlyer = null; gigInfo = null;
     buildModal();
     document.getElementById('flyerEditorOverlay').style.display = 'flex';
@@ -1176,6 +1181,7 @@
         if (jsonObj._tplPrefer)         fabricObj._tplPrefer = jsonObj._tplPrefer;
         if (jsonObj._tplPinned)         fabricObj._tplPinned = true;
         if (jsonObj._tplAlt)            fabricObj._tplAlt = jsonObj._tplAlt;
+        if (jsonObj._tplTone)           fabricObj._tplTone = jsonObj._tplTone;
         if (jsonObj._isZoneRect) {
           fabricObj._isZoneRect = true;
           fabricObj._zoneLabel = jsonObj._zoneLabel || 'ARTIST LOGO';
@@ -1336,7 +1342,9 @@
               });
             }
             // Preserve the artist tag so subsequent saves keep the multi-slot binding.
+            carryTplFlags(obj, img);
             if (artistTagId != null) img._tplArtistId = artistTagId;
+            if (obj._tplTone) applyDuotone(img, obj._tplTone);
             // Keep the zone's place in the stack. `canvas.add()` appends,
             // which puts the picture on top of everything — survivable when
             // a zone was a small badge, fatal for a full-bleed design, where
@@ -1475,6 +1483,70 @@
 
   function setProps(o, props) {
     if (typeof o.set === 'function') o.set(props); else Object.assign(o, props);
+  }
+
+  /* The typefaces the built-in designs are drawn in.
+
+     Everything here used to be Trebuchet MS and Georgia, which is most of
+     why the designs read as templates however well they were laid out: a
+     gig poster is mostly one word set very large, and the whole character
+     of it is the face that word is set in. Anton and Bebas Neue are the
+     condensed workhorses the form actually uses.
+
+     Fabric measures text against the 2D context, so a face that has not
+     finished loading is measured as its fallback and the line breaks and
+     auto-fit come out wrong — which is why everything waits on
+     `ensureFonts()` before a design is applied or a tile is drawn. The CSP
+     already admits fonts.googleapis.com and fonts.gstatic.com. */
+  const FE_FONTS = [
+    ['Anton', '400'], ['Archivo Black', '400'], ['Bebas Neue', '400'],
+    ['DM Serif Display', '400'], ['Oswald', '600'], ['Space Grotesk', '600'],
+  ];
+  const FE_FONTS_HREF = 'https://fonts.googleapis.com/css2?family=Anton'
+    + '&family=Archivo+Black&family=Bebas+Neue&family=DM+Serif+Display'
+    + '&family=Oswald:wght@500;600;700&family=Space+Grotesk:wght@500;700&display=swap';
+  let _fontsReady = null;
+
+  function ensureFonts() {
+    if (_fontsReady) return _fontsReady;
+    let link = document.getElementById('feGoogleFonts');
+    let sheetReady;
+    if (link) {
+      sheetReady = Promise.resolve();
+    } else {
+      link = document.createElement('link');
+      link.id = 'feGoogleFonts';
+      link.rel = 'stylesheet';
+      link.href = FE_FONTS_HREF;
+      // The stylesheet has to be parsed before the faces exist to be asked
+      // for. `document.fonts.load()` called any earlier finds no matching
+      // @font-face, resolves instantly with nothing loaded, and `fonts.ready`
+      // then resolves too — so everything appeared to succeed while the
+      // gallery quietly rendered every tile in Times.
+      sheetReady = new Promise((res) => {
+        link.onload = res;
+        link.onerror = res;         // blocked CDN: fall back, never hang
+        setTimeout(res, 5000);      // and never hang on a slow one either
+      });
+      document.head.appendChild(link);
+    }
+    _fontsReady = (document.fonts && document.fonts.load)
+      ? sheetReady
+          .then(() => Promise.all(
+            FE_FONTS.map(([f, w]) => document.fonts.load(`${w} 64px "${f}"`))))
+          .then(() => document.fonts.ready)
+          .then(() => {
+            // Fabric caches each character's width per family. Anything it
+            // measured before the face arrived was measured against the
+            // fallback, and those stale widths are then used to place
+            // glyphs — which is why a letterspaced date came out as
+            // "O CTOBER 31" with a hole after the O. Drop the cache once
+            // the real faces are in.
+            try { fabric.util.clearFabricFontCache(); } catch (e) {}
+          })
+          .catch(() => {})            // a blocked CDN falls back, never blocks
+      : Promise.resolve();
+    return _fontsReady;
   }
 
   function slotTimeText(act) {
@@ -1681,6 +1753,47 @@
     return (info.w * sc * info.h * sc) / (zw * zh) >= FILL_RATIO;
   }
 
+  /* Duotone: drop the photograph to grey, then pull it toward one colour.
+
+     This is the difference between a flyer with a snapshot on it and a
+     poster. A phone photo of a band carries every colour in the room and
+     fights whatever type is laid over it; reduced to two it becomes a
+     surface, the type sits on it, and the whole thing looks chosen. It is
+     also the cheapest way to make one set of layouts work with the very
+     uneven photographs artists actually upload.
+
+     Fabric serialises `filters` with the image, so a saved flyer keeps the
+     treatment without needing to know what produced it. */
+  /* Every template flag a zone carries, moved onto the image that replaces
+     it. Missing this is quiet and nasty: the image keeps working for the
+     rest of the session and only misbehaves after a save and reopen, when
+     hydration runs again and finds the flags gone. The venue's mark came
+     back as the venue's *photograph* — `_tplPrefer` was lost, so the
+     preference defaulted to "photo" — drawn at the mark's scale, three
+     times its size and half off the page. */
+  const TPL_FLAGS = ['_tplVar', '_tplArtistId', '_tplSlotIndex', '_tplGroup',
+                     '_tplAlt', '_tplFill', '_tplPrefer', '_tplTone', '_tplPinned'];
+
+  function carryTplFlags(src, dst) {
+    TPL_FLAGS.forEach((k) => { if (src[k] != null) dst[k] = src[k]; });
+  }
+
+  function applyDuotone(img, tone) {
+    if (!tone || !fabric.Image || !fabric.Image.filters) return;
+    const F = fabric.Image.filters;
+    if (!F.Grayscale || !F.BlendColor) return;
+    try {
+      img.filters = [
+        new F.Grayscale(),
+        new F.Contrast({ contrast: 0.12 }),
+        // Past about 0.45 the whole picture becomes the accent colour and
+        // stops reading as a photograph of anything.
+        new F.BlendColor({ color: tone, mode: 'tint', alpha: 0.42 }),
+      ];
+      img.applyFilters();
+    } catch (e) { /* an older Fabric build just shows the photo untreated */ }
+  }
+
   function zoneFit(imgW, imgH, zoneW, zoneH, mode, kind) {
     const contain = Math.min(zoneW / imgW, zoneH / imgH, 1);
     if (mode !== 'cover') return { scale: contain, clip: false };
@@ -1712,6 +1825,10 @@
       // built-in designs set their headline from this instead.
       bill: gigActs().map(a => String(a.artist_name).toUpperCase()).join('\n')
             || (gigInfo.artist_name || '').toUpperCase(),
+      day_num: _gigDate() ? String(_gigDate().getDate()) : '',
+      weekday: _fmtDate({ weekday: 'long' }),
+      month_year: _fmtDate({ month: 'long', year: 'numeric' }),
+      month_short: _fmtDate({ month: 'short' }),
       // Doors to last call, as one line. `time` lists every set
       // ("7-9 PM | 9-11 PM"), which wraps to three lines in a headline slot
       // and is more than anyone reading a flyer needs.
@@ -1725,6 +1842,19 @@
       // the town but will not get anyone to the door.
       address_line: addressOneLine()
     };
+  }
+
+  function _gigDate() {
+    if (!gigInfo || !gigInfo.date) return null;
+    const d = new Date(gigInfo.date + 'T00:00:00');
+    return isNaN(d) ? null : d;
+  }
+
+  /* A date numeral set 150px tall beside a small month is one of the oldest
+     devices in the form, and it needs the pieces separately. */
+  function _fmtDate(opts) {
+    const d = _gigDate();
+    return d ? d.toLocaleDateString('en-US', opts).toUpperCase() : '';
   }
 
   /* Street, suite and town in a single line: "1234 MAIN ST · LOS ANGELES, CA".
@@ -1761,7 +1891,7 @@
     return '';
   }
 
-  function getCanvasJSON() { return canvas ? JSON.stringify(canvas.toJSON(['_tplVar', '_tplArtistId', '_isBg', '_isBgColor', '_isBorder', '_isDarkOverlay', '_isLogoPlaceholderRect', '_isZoneRect', '_zoneLabel', '_layerLocked', '_tplTextOnly', '_tplFill', '_tplSlotIndex', '_tplGroup', '_tplLines', '_tplPrefer', '_tplPinned', '_tplAlt'])) : '{}'; }
+  function getCanvasJSON() { return canvas ? JSON.stringify(canvas.toJSON(['_tplVar', '_tplArtistId', '_isBg', '_isBgColor', '_isBorder', '_isDarkOverlay', '_isLogoPlaceholderRect', '_isZoneRect', '_zoneLabel', '_layerLocked', '_tplTextOnly', '_tplFill', '_tplSlotIndex', '_tplGroup', '_tplLines', '_tplPrefer', '_tplPinned', '_tplAlt', '_tplTone'])) : '{}'; }
   function getThumbnail() { return canvas ? canvas.toDataURL({format:'jpeg',quality:0.92,multiplier:1.5}) : ''; }
 
   /* =========================================================
@@ -2015,11 +2145,8 @@
     const isZone = target.type === 'rect';
     const zw = target.width * (target.scaleX || 1);
     const zh = target.height * (target.scaleY || 1);
-    const keep = {
-      _tplVar: target._tplVar, _tplArtistId: target._tplArtistId,
-      _tplSlotIndex: target._tplSlotIndex, _tplGroup: target._tplGroup,
-      _tplFill: target._tplFill, _tplPrefer: target._tplPrefer,
-    };
+    const keep = {};
+    carryTplFlags(target, keep);
     fabricLoadImage(url, (img) => {
       if (!img || !canvas) return;
       if (isZone) {
@@ -2045,6 +2172,7 @@
         if (target.clipPath) img.clipPath = target.clipPath;
       }
       Object.keys(keep).forEach(k => { if (keep[k] != null) img[k] = keep[k]; });
+      if (target._tplTone) { img._tplTone = target._tplTone; applyDuotone(img, target._tplTone); }
       // Somebody picked this one on purpose. Reopening a saved flyer
       // re-hydrates it — which is right, so a changed date or a re-booked
       // act updates — but hydration would otherwise go back to whichever
@@ -2147,6 +2275,7 @@
       if (jsonObj._previewUrl) fabricObj._previewUrl = jsonObj._previewUrl;
       if (jsonObj._tplVar) fabricObj._tplVar = jsonObj._tplVar;
       if (jsonObj._tplLines != null) fabricObj._tplLines = jsonObj._tplLines;
+      if (jsonObj._tplTone) fabricObj._tplTone = jsonObj._tplTone;
       if (jsonObj._tplFill) fabricObj._tplFill = jsonObj._tplFill;
       if (jsonObj._isZoneRect) {
         fabricObj._isZoneRect = true;
@@ -2184,6 +2313,7 @@
           if (fit.clip) img.clipPath = new fabric.Rect({
             left: z.left, top: z.top, width: zw, height: zh,
             originX: 'left', originY: 'top', absolutePositioned: true });
+          if (z._tplTone) { img._tplTone = z._tplTone; applyDuotone(img, z._tplTone); }
           const zi = sc.getObjects().indexOf(z);
           sc.remove(z); sc.add(img);
           if (zi >= 0) sc.moveTo(img, zi);
@@ -2196,6 +2326,7 @@
   async function renderDesignGallery() {
     const wrap = document.getElementById('flyerDesignGallery');
     if (!wrap) return;
+    await ensureFonts();
     const all = await fetchDesigns();
     // In admin mode there is no gig, so nothing is ruled out — the admin is
     // browsing the designs themselves, not making a flyer for one night.
@@ -2235,6 +2366,7 @@
      `hydrateVars` is true here — unlike a stored template, which is loaded
      as-is because its values were already filled in when it was saved. */
   async function applyDesign(name) {
+    await ensureFonts();
     const designs = await fetchDesigns();
     const d = designs.find(x => x.name === name);
     if (!d) { setStatus('That design is unavailable', '#f59e0b'); return; }

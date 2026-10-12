@@ -8,6 +8,23 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12c (Drawn like posters, not like templates):** The layouts were competently arranged and still read as a template, for one reason above all others: everything on them was set in **Trebuchet MS and Georgia**. A gig poster is mostly one word at great size, and the character of it is the face that word is in.
+
+  **Real display type.** Anton, Archivo Black, Bebas Neue, Oswald and DM Serif Display, loaded from Google Fonts (the CSP already admitted `fonts.googleapis.com` / `fonts.gstatic.com`, so no nginx change) and added to the editor's own font menu. The headliner went from 46–66px to **84–92px**, set tight, filling the width.
+
+  **Duotone photographs** (`_tplTone`, Fabric `Grayscale` + `Contrast` + `BlendColor`). A phone photo of a band carries every colour in the room and fights whatever type is laid over it; reduced to two it becomes a surface the type can sit on. It is also the cheapest way to make one set of layouts work with the very uneven photographs artists actually upload. Fabric serialises `filters` with the image, so a saved flyer keeps the treatment.
+
+  **Two colours per design, committed:** acid `#e4ff3d`, hot `#ff2d6f`, gold `#e8b457`, ice `#49d7ff` — the accent does the rule, the date, the block *and* the photo's tone.
+
+  **Poster is now the date, enormous** — the day's numeral in Anton at 150px with the month and weekday as a caption, which is the oldest device in the form and the only layout here that works with nothing but a name and a date.
+
+  **Three bugs, all found by rendering it.**
+  1. **Letterspacing came out ragged** — "SAT UR D AY", "O CTOBER". Fabric draws text glyph by glyph the moment `charSpacing` is non-zero, advancing by each character's own measured width, which for a condensed face does not add up to the kerned string. Above roughly 0.15em the intended gap swamps the error; below it, it reads as damage. Tracking is now wide or nothing.
+  2. **The gallery rendered every tile in Times** while the editor rendered correctly. `ensureFonts()` appended the stylesheet and called `document.fonts.load()` immediately — before the CSS had parsed, so there was no matching `@font-face`, the call resolved instantly having loaded nothing, and `fonts.ready` resolved too. It waits on the link's `load` event now (with a 5s ceiling and an `onerror` fallback). `fabric.util.clearFabricFontCache()` runs after, since anything measured against the fallback keeps those widths.
+  3. **A hydrated image dropped its template flags.** Quiet and nasty: fine for the rest of the session, wrong only after a save and reopen, when hydration ran again and found them gone. The venue's mark came back as the venue's *photograph* — `_tplPrefer` was missing so it defaulted to "photo" — drawn at the mark's scale, three times its size and half off the page. `carryTplFlags()` moves all nine onto the image that replaces a zone.
+
+  Verified on gigsfill.com against a one-act and a two-act gig, plus save → reopen with a swapped photo. Test flyer rows deleted. 778 tests passing.
+
 - **2026-10-12b (Nothing light left, the street on every flyer, and venue marks actually used):**
 
   **The two light designs went dark.** Poster was a bright amber field and Minimal was near-white paper — both real print idioms, but they sat wrong beside five dark layouts and blew out in a phone feed at night. Poster keeps the pasted-sheet idea (inset, wall behind, shadow under) and is printed in ink on `concrete`, with the amber kept as a rule and a date rather than a field. Minimal keeps the serif, the hairlines and the air — the restraint was the point, not the paper — and now sits in a dark room with `bar-bokeh` lit behind it and gold rules.
@@ -4023,6 +4040,9 @@ The editor's hydrator fills `_tplVar` slots from the gig. Beyond the long-standi
 | `_tplPrefer` | `photo` or `logo` — which of the artist's images this zone wants. Most artists have both a wide mark and pictures of the band; a zone that fills a composition wants the photograph, a badge wants the mark. Either stands in when only one exists. |
 | `_tplPinned` | Somebody chose this image from the Photos strip. Hydration must leave it alone, or reopening the flyer reverts the choice. |
 | `_tplAlt` | `logo` or `text` — the two halves of one slot, paired by `_tplGroup`. The hydrator keeps whichever the gig can actually fill and drops the other. |
+| `_tplTone` | Duotone the photograph toward this colour (grayscale + contrast + tint). Fabric serialises the filters, so a saved flyer keeps the treatment. |
+
+Every one of these must be carried onto the image that replaces a zone (`carryTplFlags`), or the flyer misbehaves only after a save and reopen. Tracking (`charSpacing`) is wide (≥0.15em) or zero — see the note in `flyer_templates.py`.
 | `_tplTextOnly` | Opt out of the legacy "swap an `artist_name` textbox for the artist's photo" behaviour, and out of the forced white-with-black-outline recolour. |
 
 All of these must stay in `getCanvasJSON()`'s `toJSON([...])` whitelist and in `loadCanvasData()`'s reviver, or a saved flyer loses its bindings on reopen.
