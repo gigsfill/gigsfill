@@ -8,6 +8,16 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12t (A button taller than its own words, and 62 logos that went nowhere):** Both reported from the mail itself.
+
+  **The Reply button sat high in its purple area.** The colour lives on the `<td>` and the link inside is `display: inline-block`, so the cell keeps room for descenders beneath it — the coloured box ends up taller than the link's own box and the word rides up in it. Zeroing the cell's font metrics (`line-height: 0; font-size: 0`) removes that strut and an explicit `line-height: 20px` on the anchor makes the purple area exactly the anchor's padding box: measured 46px cell, 46px link, 0px above, 0px below. Two templates were built this way (`admin_user_message`, `venue_gig_reminder`). The other 60 CTAs carry the background on the anchor itself and do not have the fault.
+
+  **None of the 62 logos were links.** All now wrap in `<a href="https://gigsfill.com" target="_blank">`. Matched on the `<img>` tag rather than its styling, since the same logo appears in six different style variants across the file.
+
+  Worth noting for future template work: `_populate_email_templates()` is a real upsert (`ON CONFLICT DO UPDATE`), so the file overwrites the DB on every startup and a `systemctl restart` is all that is needed to publish a template edit — confirmed by reading the row back out of `email_templates` afterwards.
+
+  820 passing.
+
 - **2026-10-12s (Write first, read beneath — and the delete dialog was opening behind the panel):** A run of small requests on the messaging views, taken together.
 
   **The reply box moved to the top** of both the `/m/{token}` page and the admin thread, directly above the newest message. With the thread reading newest-first beneath it, you land on the box and the latest message in one glance instead of scrolling a conversation to reach the thing you came to do. Both views also dropped their inner scrollers — a 260/280px box made sense when the form sat underneath it, but as the last element on the page it only truncated the conversation for no reason. On the reply page the history picked up the same "Earlier in this conversation" heading the email uses.
