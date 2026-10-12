@@ -8,7 +8,7 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
-- **2026-10-12y:** Dropped "Write back below and it goes straight to us." from the `/m/{token}` page. The reply box is now the first thing under the subject, so the sentence was describing what the reader could already see.
+- **2026-10-12y:** Two copy changes on the `/m/{token}` page. Dropped "Write back below and it goes straight to us." — the reply box is now the first thing under the subject, so the sentence described what the reader could already see. And the confirmation heading is "Thanks, we'll get back to you soon!" rather than "Thanks — got it", which acknowledged receipt without promising anything.
 
 - **2026-10-12x (A dropdown pre-selects; a picker asks):** The new-conversation `<select>` showed the first user by default, which is one careless click from mailing the wrong person — a dropdown has no empty state unless you build one.
 

@@ -269,4 +269,4 @@ async def reply_submit(token: str, request: Request, db=Depends(get_db)):
         # failure must not turn a successful reply into an error page.
         logger.exception("[USER MSG] admin notification failed thread=%s", thread_id)
     return HTMLResponse(_page("Sent",
-        '<h1 style="font-size:20px;margin:0;">Thanks — got it</h1>'))
+        '<h1 style="font-size:20px;margin:0;">Thanks, we&#39;ll get back to you soon!</h1>'))
