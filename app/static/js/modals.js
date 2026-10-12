@@ -19,14 +19,24 @@ function showModalHTML(title, messageHtml, buttons = [{ text: 'OK', onClick: nul
   return _renderModal(_modalEscape(title), messageHtml, buttons);
 }
 
+// The dynamic modal this file builds is tagged, because `.modal-overlay` is
+// also the class of modals written straight into page markup — 8 of them on
+// venue-create-gigs, 7 on artist-book-gigs, 3 on user-profile, all sitting
+// hidden near the top of the body. A bare `querySelector('.modal-overlay')`
+// finds one of those first, so this file used to delete a page's Add Artist
+// modal on open and, on OK, hide a hidden modal while leaving the real one
+// on screen — reported as "the OK button didn't close the popup".
+const _DYNAMIC = '.modal-overlay[data-legacy-modal]';
+
 function _renderModal(titleHtml, bodyHtml, buttons) {
-  // Remove any existing modals
-  const existing = document.querySelector('.modal-overlay');
+  // Remove a previous *dynamic* modal only; never the page's own markup.
+  const existing = document.querySelector(_DYNAMIC);
   if (existing) existing.remove();
 
   // Create modal
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
+  overlay.dataset.legacyModal = '1';
   overlay.onclick = (e) => { if (e.target === overlay) e.stopPropagation(); };
 
   const modal = document.createElement('div');
@@ -67,11 +77,20 @@ function _renderModal(titleHtml, bodyHtml, buttons) {
 }
 
 function closeModal() {
-  const modal = document.querySelector('.modal-overlay');
-  if (modal) {
-    modal.style.opacity = '0';
-    setTimeout(() => modal.remove(), 200);
+  // Prefer the modal this file built. Fall back to a *visible* overlay so the
+  // handful of callers that close a page's own modal still work — hidden
+  // markup is never touched, which is what caused the wrong-modal bug.
+  let modal = document.querySelector(_DYNAMIC);
+  if (!modal) {
+    modal = [...document.querySelectorAll('.modal-overlay')]
+      .find(el => el.offsetParent !== null || getComputedStyle(el).display !== 'none');
   }
+  if (!modal) return;
+  modal.style.opacity = '0';
+  setTimeout(() => {
+    if (modal.dataset.legacyModal) modal.remove();   // ours: built, so disposable
+    else { modal.style.display = 'none'; modal.style.opacity = ''; }  // theirs: reusable
+  }, 200);
 }
 
 // Convenience functions

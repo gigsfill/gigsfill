@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12ab (The OK button closed a different modal):** Reported on the profile page — *"Password changed successfully!… the OK button didn't close the popup right away."*
+
+  **`modals.js` built its modal with the same class the pages use for their own.** `.modal-overlay` is the class of modals written straight into page markup — 3 of them sitting hidden on `user-profile.html` (Add Artist, Add Venue, Delete Account). `_renderModal` opened with `querySelector('.modal-overlay').remove()` and `closeModal()` did `querySelector('.modal-overlay')` too, so both found a page modal before the one this file had appended to the end of `<body>`.
+
+  Two consequences, only one of which was reported. OK hid a hidden modal and left the real one on screen. And **every legacy modal shown on that page silently deleted one of the page's own modals from the DOM** — so changing a password broke the Add Artist button until a reload.
+
+  The dynamic modal now carries `data-legacy-modal` and both functions scope to it. `closeModal()` keeps a fallback for the handful of callers that close a page's own modal, but only matches a **visible** overlay, so hidden markup is never touched again; a page's own modal is hidden rather than removed, since it is meant to be reused.
+
+  Only 5 pages load `modals.js` (index, support-ticket, admin, reset_password, user-profile) and user-profile is the only one of those with static overlays, so that page carried the whole bug. `venue-create-gigs` (8 static overlays) and `artist-book-gigs` (7) do not load this file.
+
+  Verified on the real flow with the password API stubbed: all three static modals present before and after, OK closed the dialog in 356 ms, statics left hidden and intact. 820 passing. `modals.js` → `?v=3` on all five pages.
+
 - **2026-10-12aa (Reply notices go to the platform mailbox, not a person):** The first version routed a reply notice to the admin who started the thread, via the most recent `admin_user_id`. Changed on request to `admin_alert_email` (`jcarta@gigsfill.com`), which already carries the other admin notices.
 
   The original was wrong for a reason worth recording: routing to a human's own inbox scatters replies across mailboxes and strands a conversation the moment that person is away. A platform mailbox is the thing you can hand to someone else.
