@@ -2,11 +2,25 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** October 11, 2026.
+**Last updated:** October 12, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-10-12q (Full-width messages, and a panel that notices mail on its own):** Two asks on the admin↔user correspondence panel: drop the chat bubbles for plain full-width messages (same on the emailed Reply page), and stop making the user close and reopen the modal to see a new reply.
+
+  **Bubbles were the wrong form for this content.** They spend roughly a quarter of the line on the alignment gutter and more on the rounded padding, which is a fair trade for one-line chat and a bad one for correspondence that runs to paragraphs. Sender and timestamp stay; who sent it is now carried by the name and the colour of the header line instead of by which side of the panel it sits on. Applied identically in `admin-directory.js` and in `_thread_html()` on the `/m/{token}` reply page, so the two views read the same.
+
+  **Polling is the easy half; not destroying what is being typed is the rest of it.** A re-render replaces the panel's markup wholesale, so every 15 seconds would otherwise reset scroll, close the compose box, drop a half-written reply and steal focus mid-word. The refresh therefore:
+  - compares a signature (thread id, message count, newest message id, subject) and **re-renders nothing** when it matches — most polls change nothing, and a no-op poll must be invisible;
+  - carries drafts, caret position, scroll position in each thread and the open "+ New conversation" box across the re-render (`_dirCommsCapture` / `_dirCommsRestore`);
+  - leaves the panel alone when the request fails — a dropped poll is not a reason to wipe a conversation off the screen;
+  - skips the fetch while `document.hidden`, and clears itself when the modal goes (✕, Escape, or the wrap simply being gone).
+
+  Also documented the whole feature in section 9, which the three commits that built it never did — `routes/user_messages.py`, the two tables, the admin endpoints and the email behaviour.
+
+  Verified headless against production: new inbound message appeared without a reopen, the half-written draft and the open thread both survived it, and the timer stopped on close. 820 passing. `admin-directory.js` → `?v=13`.
 
 - **2026-10-12p (The counts were right; the dialog could not explain them):** Reported as a suspected bug — *"Fridays Past is inside the frequency limit but the preferred checkbox still says 1 artist, shouldn't it be 0?"* Audited artist-by-artist across all six upcoming open gigs: the calculation was correct everywhere. The dialog just showed a bare number, which is ambiguous the moment a venue has two preferred acts.
 
@@ -4158,6 +4172,43 @@ Per-gig venue↔artist chat.
 - `GET /api/me/messages/unread-count` — for header badge
 
 For multi-slot gigs, venue→artist messages can target a specific artist via `target_artist_id` (so when the venue messages "Artist A", "Artist B" doesn't see it).
+
+### `routes/user_messages.py` (2 endpoints) — admin ↔ user correspondence
+
+Separate from `messages.py`: that one is per-gig venue↔artist chat, this one is
+the admin writing to a user directly from the admin Users tab. Lives at `/m/...`
+rather than `/api/...` because it is a page the recipient opens from an email,
+not an app screen.
+
+- `GET  /m/{token}` — renders the whole conversation plus a reply box. **Writes nothing** — a mail client prefetching the link must not be able to post.
+- `POST /m/{token}` — appends the reply as `kind='user'`.
+
+`sign_reply_token(thread_id)` / `read_reply_token` use `itsdangerous` with salt
+`"user-msg-reply"` and a 180-day max age, so a thread stays answerable long after
+the mail is read. The link identifies the thread, which is what makes a reply
+continue the conversation instead of opening a new one — before this existed,
+replies went to the From address (`booking@gigsfill.com`) and fell out of the system.
+
+`body_to_html()` emits real `<p>`/`<br>` rather than relying on
+`white-space: pre-wrap` — Gmail strips that style, which collapsed every
+paragraph break in the first version.
+
+**Tables:** `user_message_threads` (the subject lives here, not on the message —
+that is what lets a reply continue a thread) and `user_messages`
+(`kind` is `'admin'` or `'user'`, `thread_id` ties it to the thread).
+
+**Admin side** is `backend/routes/admin.py` (end of file): `GET|POST
+/api/admin/users/{uid}/threads`, `POST /api/admin/threads/{tid}/messages`,
+`DELETE /api/admin/threads/{tid}`. Every send emails the **whole** thread, with
+the history quoted beneath under "Earlier in this conversation"; template
+`admin_user_message`. Newest-first ordering throughout — the list, each thread,
+and the quoted history — because that is the order mail is read in.
+
+**UI** is `app/static/js/admin-directory.js` (`_dirLoadComms` and friends),
+rendered into `#dirCommsWrap` inside the user detail modal. Messages are
+full-width blocks, not chat bubbles. The panel polls every 15s while the modal
+is open (`_dirStartCommsPoll`); see Changelog 2026-10-12q for the draft-preservation
+rules that a background re-render has to honour.
 
 ### `routes/waitlist.py` (7 endpoints)
 The sequential-offer waitlist. See section 4 for the data model. Key endpoints:

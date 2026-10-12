@@ -300,7 +300,7 @@
           </div>
           <div style="display:flex;align-items:center;gap:10px;">
             ${profileLink}
-            <button onclick="document.getElementById('dirDetailModal').remove()" style="background:none;border:none;color:var(--text-gray);font-size:1.4rem;cursor:pointer;line-height:1;">✕</button>
+            <button onclick="window._dirStopCommsPoll&&window._dirStopCommsPoll();document.getElementById('dirDetailModal').remove()" style="background:none;border:none;color:var(--text-gray);font-size:1.4rem;cursor:pointer;line-height:1;">✕</button>
           </div>
         </div>
         <div style="overflow-y:auto;flex:1;padding:8px 22px 22px;">
@@ -314,10 +314,17 @@
     document.body.appendChild(modal);
     // Escape to close.
     const escHandler = e => {
-      if (e.key === 'Escape') { modal.remove(); document.removeEventListener('keydown', escHandler); }
+      if (e.key === 'Escape') {
+        window._dirStopCommsPoll();
+        modal.remove();
+        document.removeEventListener('keydown', escHandler);
+      }
     };
     document.addEventListener('keydown', escHandler);
-    if (type === 'users') window._dirLoadComms(row.id);
+    if (type === 'users') {
+      window._dirLoadComms(row.id);
+      window._dirStartCommsPoll(row.id);
+    }
   };
 
   // ── Correspondence with one user ───────────────────────────────────────
@@ -335,37 +342,98 @@
   // that endpoint returns every user unpaginated, and carrying each
   // one's correspondence would make a list page pay for a detail view.
   window._dirCommsOpenId = null;
+  window._dirCommsSig = null;
+  window._dirCommsTimer = null;
 
-  window._dirLoadComms = async function (userId) {
+  // What the panel is currently showing, as one comparable string. A poll
+  // that matches it re-renders nothing — otherwise every 15 seconds would
+  // reset scroll and steal focus from someone mid-sentence.
+  function _dirCommsSignature(threads) {
+    return (threads || []).map(t => {
+      const ms = t.messages || [];
+      return [t.id, ms.length, (ms[0] || {}).id || 0, t.subject || ''].join(':');
+    }).join('|');
+  }
+
+  // A re-render replaces the panel's markup wholesale, so anything half
+  // typed has to be carried across it by hand — drafts, the caret, the
+  // open compose box, and where the reader had scrolled to.
+  function _dirCommsCapture(wrap) {
+    const st = { fields: {}, scroll: {}, focus: null, caret: null, newBox: false };
+    wrap.querySelectorAll('textarea[id], input[id]').forEach(el => { st.fields[el.id] = el.value; });
+    wrap.querySelectorAll('[id^="dirThreadScroll_"]').forEach(el => { st.scroll[el.id] = el.scrollTop; });
+    const box = wrap.querySelector('#dirNewThreadBox');
+    st.newBox = !!(box && box.innerHTML.trim());
+    const act = document.activeElement;
+    if (act && act.id && wrap.contains(act)) {
+      st.focus = act.id;
+      try { st.caret = act.selectionStart; } catch (e) { st.caret = null; }
+    }
+    return st;
+  }
+
+  function _dirCommsRestore(wrap, st, userId) {
+    if (st.newBox && !wrap.querySelector('#dirNewThreadBox').innerHTML.trim()) {
+      window._dirNewThread(userId);
+    }
+    Object.keys(st.fields).forEach(id => {
+      const el = document.getElementById(id);
+      if (el && !el.value) el.value = st.fields[id];
+    });
+    Object.keys(st.scroll).forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.scrollTop = st.scroll[id];
+    });
+    if (st.focus) {
+      const el = document.getElementById(st.focus);
+      if (el) {
+        el.focus();
+        if (st.caret != null) { try { el.setSelectionRange(st.caret, st.caret); } catch (e) {} }
+      }
+    }
+  }
+
+  window._dirLoadComms = async function (userId, quiet) {
     const wrap = document.getElementById('dirCommsWrap');
     if (!wrap) return;
-    wrap.innerHTML = `<div style="margin-top:18px;color:var(--text-gray);font-size:0.78rem;">Loading…</div>`;
+    if (!quiet) {
+      window._dirCommsSig = null;
+      wrap.innerHTML = `<div style="margin-top:18px;color:var(--text-gray);font-size:0.78rem;">Loading…</div>`;
+    }
     let data;
     try {
       data = await window.apiGetSafe(`/api/admin/users/${userId}/threads`);
     } catch (e) {
+      if (quiet) return;
       wrap.innerHTML = `<div style="margin-top:18px;color:#fca5a5;font-size:0.78rem;">${esc(e.message || 'Could not load messages.')}</div>`;
       return;
     }
     const to = (data.user || {}).email || '';
     const threads = data.threads || [];
+    const sig = _dirCommsSignature(threads);
+    if (quiet && sig === window._dirCommsSig) return;
+    window._dirCommsSig = sig;
+    const keep = quiet ? _dirCommsCapture(wrap) : null;
     const when = (v) => v ? new Date(String(v).replace(' ', 'T') + 'Z')
       .toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
 
+    // Full width, no bubbles. Chat bubbles cost roughly a quarter of the
+    // line length to the alignment gutter and another slice to the
+    // rounded padding, which is the wrong trade for correspondence that
+    // runs to paragraphs rather than one-liners. Who sent it is carried
+    // by the name and the colour of the header line instead of by which
+    // side of the panel it sits on.
     const bubble = (m) => {
       const mine = m.kind === 'admin';
       return `
-        <div style="display:flex;flex-direction:column;align-items:${mine ? 'flex-end' : 'flex-start'};margin-bottom:12px;">
-          <div style="max-width:78%;">
-            <div style="font-size:0.66rem;color:var(--text-gray);margin-bottom:3px;padding:0 4px;text-align:${mine ? 'right' : 'left'};">
-              ${mine ? 'You' : esc(m.sender_name || 'Them')} · ${esc(when(m.created_at))}
-              ${m.emailed === 0 && mine ? ' · <span style="color:#fbbf24;">not delivered</span>' : ''}
-            </div>
-            <div style="background:${mine ? 'var(--cyan)' : 'var(--card)'};color:${mine ? '#06202a' : 'var(--text)'};
-                        border:${mine ? 'none' : '1px solid var(--border)'};
-                        border-radius:${mine ? '12px 12px 4px 12px' : '12px 12px 12px 4px'};
-                        padding:9px 13px;font-size:0.82rem;line-height:1.55;white-space:pre-wrap;word-break:break-word;">${esc(m.body)}</div>
+        <div style="padding:10px 2px;border-bottom:1px solid rgba(255,255,255,0.05);">
+          <div style="font-size:0.68rem;margin-bottom:5px;color:${mine ? 'var(--cyan)' : '#c4b5fd'};font-weight:600;">
+            ${mine ? 'You' : esc(m.sender_name || 'Them')}
+            <span style="color:var(--text-gray);font-weight:400;"> · ${esc(when(m.created_at))}</span>
+            ${m.emailed === 0 && mine ? ' <span style="color:#fbbf24;font-weight:400;">· not delivered</span>' : ''}
           </div>
+          <div style="font-size:0.84rem;line-height:1.6;color:var(--text);
+                      white-space:pre-wrap;word-break:break-word;">${esc(m.body)}</div>
         </div>`;
     };
 
@@ -389,7 +457,7 @@
           </div>
           ${open ? `
           <div style="padding:12px;border-top:1px solid var(--border);">
-            <div style="max-height:280px;overflow-y:auto;">${(t.messages || []).map(bubble).join('')}</div>
+            <div id="dirThreadScroll_${t.id}" style="max-height:280px;overflow-y:auto;">${(t.messages || []).map(bubble).join('')}</div>
             <textarea id="dirReplyBody_${t.id}" rows="3" maxlength="8000" placeholder="Reply…"
               style="width:100%;margin-top:10px;background:rgba(0,0,0,0.25);color:var(--text);
                      border:1px solid var(--border);border-radius:8px;padding:9px 10px;
@@ -420,6 +488,24 @@
         ${threads.length ? threads.map(threadBlock).join('')
           : `<div style="color:var(--text-gray);font-size:0.78rem;padding:4px 2px;">No conversations yet.</div>`}
       </div>`;
+    if (keep) _dirCommsRestore(wrap, keep, userId);
+  };
+
+  // Poll while the detail modal is open. Replies arrive by email and land
+  // in the thread whenever the user gets round to writing one, so the
+  // panel has to notice on its own rather than only at open time.
+  window._dirStartCommsPoll = function (userId) {
+    window._dirStopCommsPoll();
+    window._dirCommsTimer = setInterval(() => {
+      if (!document.getElementById('dirCommsWrap')) { window._dirStopCommsPoll(); return; }
+      if (document.hidden) return;          // nobody is looking; don't spend the request
+      window._dirLoadComms(userId, true);
+    }, 15000);
+  };
+
+  window._dirStopCommsPoll = function () {
+    if (window._dirCommsTimer) clearInterval(window._dirCommsTimer);
+    window._dirCommsTimer = null;
   };
 
   window._dirToggleThread = function (threadId, userId) {

@@ -94,14 +94,17 @@ def _thread_html(db, thread_id: int) -> str:
     for m in list(rows):          # newest first, as everywhere else
         mine = m["kind"] == "user"
         who = "You" if mine else "GigsFill"
+        when = str(m["created_at"] or "")[:16]
+        # Full width, matching the admin panel. Bubbles spend a quarter of
+        # the line on an alignment gutter, which is the wrong trade for
+        # messages that run to paragraphs.
         out.append(
-            f'<div style="margin-bottom:12px;text-align:{"right" if mine else "left"};">'
-            f'<div style="font-size:11px;color:#6b7280;margin-bottom:3px;">{who}</div>'
-            f'<div style="display:inline-block;max-width:85%;text-align:left;'
-            f'background:{"#06b6d4" if mine else "#1f2937"};'
-            f'color:{"#06202a" if mine else "#e5e7eb"};border-radius:10px;'
-            f'padding:9px 13px;font-size:14px;line-height:1.5;white-space:pre-wrap;">'
-            f'{_html.escape(m["body"] or "")}</div></div>')
+            f'<div style="padding:10px 0;border-bottom:1px solid rgba(255,255,255,0.07);">'
+            f'<div style="font-size:11px;margin-bottom:4px;font-weight:600;'
+            f'color:{"#06b6d4" if mine else "#c4b5fd"};">{who}'
+            f'<span style="color:#6b7280;font-weight:400;"> · {_html.escape(when)}</span></div>'
+            f'<div style="font-size:14px;line-height:1.6;color:#e5e7eb;'
+            f'white-space:pre-wrap;">{_html.escape(m["body"] or "")}</div></div>')
     return ('<div style="max-height:260px;overflow-y:auto;margin:0 0 18px;">'
             + "".join(out) + "</div>")
 
