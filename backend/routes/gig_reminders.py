@@ -20,7 +20,7 @@ Three endpoints:
 import html
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import text
@@ -108,10 +108,24 @@ def _suggested_note(gig: dict) -> str:
 
 
 @router.get("/api/venues/{venue_id}/gigs/{gig_id}/reminder-preview")
-def reminder_preview(venue_id: int, gig_id: int,
+def reminder_preview(venue_id: int, gig_id: int, light: bool = False,
                      user=Depends(get_current_user), db=Depends(get_db)):
+    """`light=1` skips building the recipient list.
+
+    The gig modal calls this on every open just to put the decline count
+    on the button, and `build_recipients` is several queries per artist —
+    availability, entity users, a preference row each. At nine artists
+    that is 23ms and invisible; at three hundred it is a few hundred
+    milliseconds on every click, to compute two numbers nobody has asked
+    for yet. The dialog asks for the full version when it opens.
+    """
     check_venue_access(db, venue_id, user.id)
     gig = _gig_or_404(db, venue_id, gig_id)
+    if light:
+        return {"gig_id": gig_id, "date": gig.get("date"),
+                "is_past": _is_past(db, gig),
+                "declined_count": GR.decline_count(db, gig_id),
+                "cooldown": GR.cooldown_state(db, gig_id)}
     past = _is_past(db, gig)
     rec = ({"preferred": [], "radius": []} if past else
            GR.build_recipients(db, gig, want_preferred=True, want_radius=True))
@@ -146,13 +160,18 @@ class RemindBody(BaseModel):
 @router.post("/api/venues/{venue_id}/gigs/{gig_id}/remind")
 @limiter.limit("6/minute")
 async def send_reminder(venue_id: int, gig_id: int, body: RemindBody,
-                        request: Request,
+                        request: Request, background_tasks: BackgroundTasks,
                         user=Depends(get_current_user), db=Depends(get_db)):
-    """Send the reminder.
+    """Queue the reminder.
 
     The slowapi limit above is a flood guard only — it keys on remote IP,
     so it cannot express "this venue, this gig, this week". The real
     frequency cap is the cooldown, checked here against gig_reminder_log.
+
+    Sending happens in the background, as the batch blast already does.
+    Each message is an HTTPS call to Zoho; fifty of them inside the
+    request would hold it open for the better part of a minute and then
+    time out with the mail half sent and the venue told it failed.
     """
     check_venue_access(db, venue_id, user.id)
     gig = _gig_or_404(db, venue_id, gig_id)
@@ -166,7 +185,11 @@ async def send_reminder(venue_id: int, gig_id: int, body: RemindBody,
         raise HTTPException(400, "That date has already passed — there's nothing left to fill.")
     if str(gig.get("status") or "").lower() not in ("open", "pending", ""):
         raise HTTPException(400, "This gig isn't open any more.")
-    if _open_slot_count(db, gig_id) == 0 and gig.get("is_multi_slot"):
+    # No `and is_multi_slot` qualifier: every gig has slot rows post-
+    # backfill (verified — zero gigs without them), so a gig with nothing
+    # open has nothing to advertise whatever shape it is. The qualifier
+    # only let a single-slot gig through.
+    if _open_slot_count(db, gig_id) == 0:
         raise HTTPException(400, "Every slot on this gig is filled.")
 
     cool = GR.cooldown_state(db, gig_id)
@@ -197,16 +220,43 @@ async def send_reminder(venue_id: int, gig_id: int, body: RemindBody,
     rec = GR.build_recipients(db, gig,
                               want_preferred=body.preferred,
                               want_radius=body.radius)
-    sent = GR.send_reminder_emails(db, gig, rec, note)
-
+    recipients = rec["preferred"] + rec["radius"]
+    acts = len({r["artist_id"] for r in recipients})
     audience = ("both" if (body.preferred and body.radius)
                 else ("preferred" if body.preferred else "radius"))
-    GR.log_send(db, gig_id, venue_id, user.id, audience, sent)
-    logger.info(f"[REMIND] gig={gig_id} venue={venue_id} audience={audience} sent={sent}")
-    return {"ok": True, "sent": sent,
-            "artists": len({r["artist_id"] for b in ("preferred", "radius")
-                            for r in rec[b]}),
-            "cooldown": GR.cooldown_state(db, gig_id)}
+
+    # Log BEFORE dispatching, not after. Two things depend on it: the
+    # cooldown has to close the moment the send is accepted, or a second
+    # click a second later passes the same check and everyone is emailed
+    # twice; and the background task cannot write it, because by then the
+    # request's session is gone.
+    GR.log_send(db, gig_id, venue_id, user.id, audience, len(recipients))
+
+    def _dispatch():
+        from backend.db import SessionLocal
+        bg = SessionLocal()
+        try:
+            sent = GR.send_reminder_emails(bg, gig, rec, note)
+            logger.info(f"[REMIND] gig={gig_id} venue={venue_id} "
+                        f"audience={audience} sent={sent}/{len(recipients)}")
+            if sent == 0 and recipients:
+                # Nothing went out at all — almost always SMTP being
+                # unreachable. Leaving the log row would hold the venue
+                # off for two days over an outage that was ours.
+                GR.undo_last_send(bg, gig_id)
+                logger.warning(f"[REMIND] gig={gig_id} sent nothing — cooldown rolled back")
+        except Exception as e:
+            logger.error(f"[REMIND] background send failed for gig {gig_id}: {e}")
+        finally:
+            bg.close()
+
+    if recipients:
+        background_tasks.add_task(_dispatch)
+    else:
+        GR.undo_last_send(db, gig_id)
+
+    return {"ok": True, "queued": bool(recipients), "emails": len(recipients),
+            "artists": acts, "cooldown": GR.cooldown_state(db, gig_id)}
 
 
 # ── the artist's side ──────────────────────────────────────────────────
@@ -244,7 +294,16 @@ def gig_response_page(token: str, db=Depends(get_db)):
         JOIN venues v ON v.id = g.venue_id WHERE g.id = :g
     """), {"g": payload["g"]}).mappings().first()
     venue = html.escape(gig["venue_name"]) if gig else "the venue"
-    when = html.escape(str(gig["date"])) if gig else ""
+    # "Friday, October 16, 2026", the same form the email used. An ISO
+    # date here reads like a database row and makes a page an artist only
+    # ever sees once feel like an error screen.
+    when = ""
+    if gig:
+        try:
+            from backend.services.email_dispatch import format_email_date
+            when = html.escape(format_email_date(gig["date"]) or str(gig["date"]))
+        except Exception:
+            when = html.escape(str(gig["date"]))
     already = GR.has_declined(db, payload["g"], payload["a"])
 
     if already:

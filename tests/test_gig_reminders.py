@@ -335,3 +335,34 @@ def test_every_unsubscribe_type_is_one_some_sender_actually_checks():
     assert "notification_key" not in minted_names, (
         "unsub_type=notification_key — that is the window name, not the "
         "preference key the sender reads")
+
+
+# ── the cooldown row is written before the mail goes ───────────────────
+
+def test_undo_last_send_removes_only_the_latest_manual_row(rdb):
+    """The row is written before dispatch so a double click cannot get
+    through — which means it has to be removable when the send then
+    reaches nobody, or an SMTP outage locks the venue out for two days
+    over a failure that was ours."""
+    GR.log_send(rdb, 1, 2, 3, "preferred", 4)
+    GR.log_send(rdb, 1, 2, 3, "radius", 9)
+    GR.undo_last_send(rdb, 1)
+    rows = rdb.execute(text(
+        "SELECT audience, recipient_count FROM gig_reminder_log WHERE gig_id = 1"
+    )).fetchall()
+    assert [tuple(r) for r in rows] == [("preferred", 4)]
+
+
+def test_undo_last_send_never_touches_a_cancellation_row(rdb):
+    """A cancellation blast is not ours to roll back — those emails
+    really did go out, and removing the row would let a manual reminder
+    pile straight on top of them."""
+    GR.log_send(rdb, 1, 2, None, "both", 9, source="cancellation")
+    GR.undo_last_send(rdb, 1)
+    assert not GR.cancellation_blast_allowed(rdb, 1)
+    assert GR.last_blast_at(rdb, 1, source="cancellation") is not None
+
+
+def test_undo_last_send_on_a_gig_with_no_rows_is_harmless(rdb):
+    GR.undo_last_send(rdb, 999)
+    assert GR.cooldown_state(rdb, 999)["preferred"]["allowed"]

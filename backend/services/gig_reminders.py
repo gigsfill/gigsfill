@@ -556,3 +556,22 @@ def send_reminder_emails(db, gig: dict, recipients: dict, note: str) -> int:
             except Exception as e:
                 logger.error(f"[REMIND] send failed to {a.get('email')}: {e}")
     return sent
+
+
+def undo_last_send(db, gig_id: int) -> None:
+    """Remove the most recent manual send row for this gig.
+
+    The row is written before dispatch so the cooldown closes immediately
+    and a double click cannot get through. If the send then reaches
+    nobody — SMTP unreachable, or the recipient list emptied between the
+    preview and the click — holding the venue off for two days would be
+    punishing them for our outage.
+    """
+    db.execute(text("""
+        DELETE FROM gig_reminder_log WHERE id = (
+            SELECT id FROM gig_reminder_log
+            WHERE gig_id = :g AND COALESCE(source, 'manual') = 'manual'
+            ORDER BY sent_at DESC, id DESC LIMIT 1
+        )
+    """), {"g": int(gig_id)})
+    db.commit()

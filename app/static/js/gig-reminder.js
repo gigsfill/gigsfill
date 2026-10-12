@@ -66,11 +66,13 @@
     btn.style.display = '';
     btn.disabled = false;
 
-    // Load the counts in the background; the button works either way.
+    // `light=1`: just the decline count and the cooldown. Building the
+    // full recipient list is several queries per artist, and this runs on
+    // every gig-modal open — the dialog asks for the real thing when it
+    // actually opens.
     try {
       const r = await window.apiGetSafe(
-        `/api/venues/${window.venueId || gig.venue_id}/gigs/${gig.id}/reminder-preview`);
-      _preview = r;
+        `/api/venues/${window.venueId || gig.venue_id}/gigs/${gig.id}/reminder-preview?light=1`);
       if (r && r.is_past) { btn.style.display = 'none'; return; }
       if (r && r.declined_count > 0) {
         btn.textContent = `Remind Artists · ${r.declined_count} said no`;
@@ -90,14 +92,12 @@
     const vid = window.venueId || _gig.venue_id;
     closeDialog();
 
-    if (!_preview) {
-      try {
-        _preview = await window.apiGetSafe(
-          `/api/venues/${vid}/gigs/${_gig.id}/reminder-preview`);
-      } catch (e) {
-        alert(e.message || 'Could not load the reminder details.');
-        return;
-      }
+    try {
+      _preview = await window.apiGetSafe(
+        `/api/venues/${vid}/gigs/${_gig.id}/reminder-preview`);
+    } catch (e) {
+      alert(e.message || 'Could not load the reminder details.');
+      return;
     }
     const p = _preview;
     const cp = p.cooldown.preferred, cr = p.cooldown.radius;
@@ -195,12 +195,13 @@
           { preferred: pref, radius: rad, note: ov.querySelector('#remNote').value });
         closeDialog();
         _preview = null;
-        // `sent` is emails, `artists` is acts — a band with three people
-        // handling bookings is three emails and one act. Report the act
-        // count, since that is what the venue is actually asking about.
-        const acts = res.artists != null ? res.artists : (res.sent || 0);
+        // Sending runs in the background, so this reports what was
+        // queued. `artists` is acts, `emails` is inboxes — a band with
+        // three people handling bookings is one act and three emails,
+        // and the act count is what the venue is actually asking about.
+        const acts = res.artists || 0;
         const msg = acts
-          ? `Reminder sent to ${acts} artist${acts === 1 ? '' : 's'}.`
+          ? `Reminder on its way to ${acts} artist${acts === 1 ? '' : 's'}.`
           : 'Nobody was eligible for this reminder.';
         if (typeof window.showToast === 'function') window.showToast(msg);
         else alert(msg);

@@ -8,6 +8,20 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12i (Second audit pass — the request path):** Four more, found by looking at how the feature behaves rather than whether it is correct.
+
+  **The send blocked the request.** `send_reminder_emails` ran inline, and each message is an HTTPS call to Zoho — fifty of them would hold the request open for the better part of a minute, time out, and leave the venue told it failed with the mail half sent. The batch blast already backgrounds its send; this one does now too.
+
+  **The cooldown row is written *before* dispatch**, not after. Two things need that: the cooldown has to close the instant the send is accepted or a second click a second later passes the same check, and the background task cannot write it because the request's session is gone by then. `undo_last_send()` removes it again when the send reaches nobody — SMTP down, or the list emptied between preview and click — so an outage that was ours does not lock the venue out for two days. It deliberately never touches a `source='cancellation'` row: those emails really did go out.
+
+  **The preview built the full recipient list on every gig-modal open**, just to put the decline count on the button. `build_recipients` is several queries per artist (availability, entity users, a preference row each). At nine artists that is invisible; at three hundred it is a few hundred milliseconds on every click of every gig, to compute two numbers nobody has asked for. `?light=1` returns the decline count and cooldown only — O(1) instead of O(artists) — and the dialog fetches the real thing when it opens. Warm: 12ms vs 17ms today, and the gap only widens.
+
+  **`if open_slots == 0 and gig.is_multi_slot`** — the qualifier only let a *single*-slot gig with nothing open through. Verified zero gigs lack slot rows post-backfill, so the shape test was never needed; dropped.
+
+  Also: the decline page showed a raw `2026-10-16` where the email said "Friday, October 16, 2026". Rendered all three states (confirm / done / already-noted) in a browser — no console errors, and the API's CSP admits the inline styles and same-origin form it uses.
+
+  3 more tests (28 in the file); 806 passing.
+
 - **2026-10-12h (Audit of the reminder work — the unsubscribe links did nothing):** Reviewing my own change found a bug worse than the gap it was meant to close.
 
   **An unsubscribe token carries a `notification_type`, and the click writes `email_preferences(user, that_type, 0)`. Two of the four senders minted a string no sender reads.** The scheduler minted `notification_key` (`open_gig_1w`) while checking `template_key` (`venue_open_gig_1w`); the batch blast minted `new_gig_blast` while checking `cancelled_gig_preferred_blast`. In both cases the recipient was shown a confirmation page saying they were unsubscribed, the row was written, nothing ever read it, and the mail kept coming. That is **worse than shipping no unsubscribe at all** — the person explicitly asked to stop, and "unsubscribed but still receiving" is one of the strongest spam signals there is, against the domain that also carries contracts and payout notices.
