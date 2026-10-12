@@ -45,7 +45,7 @@ ACCENT_AMBER = "#f59e0b"
 
 def _text(var, text, *, top, left=0, width=W, size=28, family="Trebuchet MS",
           fill="#ffffff", align="center", weight="normal", spacing=0, italic=False,
-          slot=None, group=None, anchor="top"):
+          slot=None, group=None, anchor="top", alt=None):
     o = {
         "type": "textbox", "version": "5.3.1", "originX": "left",
         # A headline grows downward from its top, so on a two-band bill it
@@ -90,15 +90,21 @@ def _text(var, text, *, top, left=0, width=W, size=28, family="Trebuchet MS",
         o["_tplSlotIndex"] = slot
     if group:
         o["_tplGroup"] = group
+    if alt:
+        o["_tplAlt"] = alt
     return o
 
 
-def _rect(*, top, left=0, width=W, height=2, fill="#ffffff", opacity=1, var=None, flag=None):
+def _rect(*, top, left=0, width=W, height=2, fill="#ffffff", opacity=1, var=None,
+          flag=None, shadow=None):
     o = {
         "type": "rect", "version": "5.3.1", "originX": "left", "originY": "top",
         "left": left, "top": top, "width": width, "height": height,
         "fill": fill, "scaleX": 1, "scaleY": 1, "angle": 0, "opacity": opacity,
-        "rx": 0, "ry": 0, "stroke": None, "strokeWidth": 0, "shadow": None,
+        "rx": 0, "ry": 0, "stroke": None, "strokeWidth": 0,
+        "shadow": ({"color": shadow[0], "blur": shadow[1],
+                    "offsetX": shadow[2], "offsetY": shadow[3],
+                    "affectStroke": False, "nonScaling": False} if shadow else None),
     }
     if var:
         o["_tplVar"] = var
@@ -133,7 +139,7 @@ def _fade(*, top, height, stops, left=0, width=W, x=False):
 
 
 def _photo_slot(var, *, top, left, width, height, label=None, slot=None, group=None,
-                prefer="photo"):
+                prefer="photo", fit="cover", alt=None):
     """A zone the hydrator swaps for the real image.
 
     `_isZoneRect` is what the editor already understands: it fits the photo
@@ -154,7 +160,10 @@ def _photo_slot(var, *, top, left, width, height, label=None, slot=None, group=N
     o["strokeDashArray"] = [6, 5]
     o["_isZoneRect"] = True
     o["_zoneLabel"] = label or ("VENUE LOGO" if var == "venue_logo" else "ARTIST PHOTO")
-    o["_tplFill"] = "cover"
+    # cover crops to fill; contain keeps every edge. A photograph wants the
+    # first, a wordmark the second — crop a logo and you have cut the band's
+    # name in half.
+    o["_tplFill"] = fit
     # Which of the artist's images this zone wants. A composition-filling
     # zone wants a photograph of the band; a badge beside the venue's name
     # wants their mark. Either stands in when only one exists.
@@ -163,6 +172,8 @@ def _photo_slot(var, *, top, left, width, height, label=None, slot=None, group=N
         o["_tplSlotIndex"] = slot
     if group:
         o["_tplGroup"] = group
+    if alt:
+        o["_tplAlt"] = alt
     return o
 
 
@@ -170,6 +181,23 @@ def _scrim(top=0, height=H, opacity=0.45):
     """Darkens the photo so type stays readable whatever someone uploads."""
     return _rect(top=top, height=height, fill=f"rgba(8,10,20,{opacity})",
                  flag="_isDarkOverlay")
+
+
+def _mark(group, *, top, left, width, height, var="artist_logo", label="LOGO"):
+    """The logo half of an either/or pair.
+
+    Bands and venues who have a wordmark have usually paid for it, and it
+    is better than anything we can set in Trebuchet. So where one exists it
+    takes the slot, and the typeset name beside it is dropped; where one
+    does not, the type stays and this is dropped. The hydrator decides,
+    because only it knows what this gig actually has.
+
+    A multi-act bill always keeps the type: a single band's mark cannot
+    stand for three names.
+    """
+    return _photo_slot(var, top=top, left=left, width=width, height=height,
+                       label=label, group=group, prefer="logo", fit="contain",
+                       alt="logo")
 
 
 def headline():
@@ -184,12 +212,16 @@ def headline():
         "objects": [
             _fade(top=0, height=200, stops=[(0, "rgba(6,7,14,0.88)"), (1, "rgba(6,7,14,0)")]),
             _fade(top=300, height=220, stops=[(0, "rgba(6,7,14,0)"), (1, "rgba(6,7,14,0.92)")]),
+            _mark("kicker", top=34, left=133, width=150, height=40,
+                  var="venue_logo", label="VENUE"),
             _text("venue_name", "VENUE NAME", top=52, left=40, width=336,
-                  size=15, fill="rgba(255,255,255,0.78)", spacing=360),
-            _rect(top=80, left=168, width=80, height=1, fill="rgba(255,255,255,0.3)"),
+                  size=15, fill="rgba(255,255,255,0.78)", spacing=360,
+                  group="kicker", alt="text"),
+            _rect(top=86, left=168, width=80, height=1, fill="rgba(255,255,255,0.3)"),
+            _mark("hero", top=182, left=48, width=320, height=108),
             _text("bill", "ARTIST NAME", top=296, left=24, width=368,
                   size=62, weight="bold", fill="#ffffff", spacing=-20,
-                  anchor="bottom"),
+                  anchor="bottom", group="hero", alt="text"),
             _rect(top=316, left=180, width=56, height=3, fill=ACCENT_AMBER),
             _text("date", "DATE", top=340, left=24, width=368, size=30,
                   weight="bold", fill=ACCENT_AMBER),
@@ -212,6 +244,10 @@ def spotlight():
     """
     return {
         "background": INK,
+        # A floor under the photograph. When the band has a photo it covers
+        # this entirely; when all they have is a wordmark, the mark is fitted
+        # whole and the room shows round it instead of flat ink.
+        "background_image": BG % "neon-night",
         "objects": [
             _photo_slot("artist_logo", top=0, left=0, width=W, height=H,
                         label="BAND PHOTO"),
@@ -219,12 +255,15 @@ def spotlight():
             _fade(top=150, height=370,
                   stops=[(0, "rgba(6,7,14,0)"), (0.34, "rgba(6,7,14,0.62)"),
                          (0.62, "rgba(6,7,14,0.9)"), (1, "rgba(6,7,14,0.99)")]),
+            _mark("kicker", top=24, left=24, width=140, height=40,
+                  var="venue_logo", label="VENUE"),
             _text("venue_name", "VENUE NAME", top=34, left=24, width=368,
                   size=13, weight="bold", fill="rgba(255,255,255,0.88)",
-                  align="left", spacing=300),
+                  align="left", spacing=300, group="kicker", alt="text"),
+            _mark("hero", top=288, left=24, width=330, height=96),
             _text("bill", "ARTIST NAME", top=384, left=24, width=368,
                   size=54, weight="bold", fill="#ffffff", align="left",
-                  spacing=-18, anchor="bottom"),
+                  spacing=-18, anchor="bottom", group="hero", alt="text"),
             _rect(top=398, left=24, width=56, height=4, fill=ACCENT_AMBER),
             _text("date", "DATE", top=414, left=24, width=368, size=26,
                   weight="bold", fill="#ffffff", align="left"),
@@ -244,31 +283,32 @@ def marquee():
         "background": INK,
         "background_image": BG % "oak-bar",
         "objects": [
-            _rect(top=0, height=H, fill="rgba(7,9,16,0.84)"),
+            _rect(top=0, height=H, fill="rgba(7,9,16,0.7)"),
             _rect(top=18, left=18, width=380, height=2, fill="rgba(245,158,11,0.85)"),
             _rect(top=500, left=18, width=380, height=2, fill="rgba(245,158,11,0.85)"),
             _rect(top=18, left=18, width=2, height=484, fill="rgba(245,158,11,0.85)"),
             _rect(top=18, left=396, width=2, height=484, fill="rgba(245,158,11,0.85)"),
+            _mark("kicker", top=34, left=133, width=150, height=38,
+                  var="venue_logo", label="VENUE"),
             _text("venue_name", "VENUE NAME", top=44, left=40, width=336,
-                  size=14, weight="bold", fill=ACCENT_AMBER, spacing=340),
+                  size=14, weight="bold", fill=ACCENT_AMBER, spacing=340,
+                  group="kicker", alt="text"),
             _photo_slot("artist_logo", top=86, left=40, width=336, height=196,
                         label="BAND PHOTO"),
             _fade(top=180, left=40, width=336, height=102,
                   stops=[(0, "rgba(7,9,16,0)"), (0.55, "rgba(7,9,16,0.6)"),
                          (1, "rgba(7,9,16,0.95)")]),
+            _mark("hero", top=292, left=60, width=296, height=66),
             _text("bill", "ARTIST NAME", top=358, left=40, width=336,
                   size=42, weight="bold", fill="#ffffff", spacing=-16,
-                  anchor="bottom"),
+                  anchor="bottom", group="hero", alt="text"),
             _rect(top=372, left=168, width=80, height=2, fill="rgba(255,255,255,0.3)"),
             _text("date", "DATE", top=388, left=40, width=336, size=26,
                   weight="bold", fill=ACCENT_AMBER),
             _text("time_span", "TIME", top=424, left=40, width=336, size=17,
                   fill="rgba(255,255,255,0.8)"),
-            _photo_slot("venue_logo", top=452, left=40, width=90, height=34,
-                        label="VENUE", group="footer", prefer="logo"),
-            _text("city_state", "City, State", top=462, left=146, width=230,
-                  size=11, fill="rgba(255,255,255,0.45)", align="left",
-                  spacing=120, group="footer"),
+            _text("city_state", "City, State", top=462, left=40, width=336,
+                  size=11, fill="rgba(255,255,255,0.45)", spacing=120),
         ],
     }
 
@@ -288,14 +328,17 @@ def split():
                         label="BAND PHOTO"),
             _fade(top=0, left=0, width=190, height=H,
                   stops=[(0, "rgba(6,7,14,0.1)"), (1, "rgba(6,7,14,0.72)")]),
-            _rect(top=0, left=190, width=226, height=H, fill="rgba(8,10,18,0.88)"),
+            _rect(top=0, left=190, width=226, height=H, fill="rgba(8,10,18,0.78)"),
             _rect(top=0, left=190, width=3, height=H, fill=ACCENT_VIOLET),
+            _mark("kicker", top=38, left=208, width=140, height=36,
+                  var="venue_logo", label="VENUE"),
             _text("venue_name", "VENUE NAME", top=48, left=208, width=184,
                   size=11, weight="bold", fill="rgba(255,255,255,0.72)",
-                  align="left", spacing=180),
+                  align="left", spacing=180, group="kicker", alt="text"),
+            _mark("hero", top=142, left=208, width=184, height=82),
             _text("bill", "ARTIST NAME", top=228, left=208, width=184,
                   size=34, weight="bold", fill="#ffffff", align="left",
-                  spacing=-14, anchor="bottom"),
+                  spacing=-14, anchor="bottom", group="hero", alt="text"),
             _rect(top=248, left=208, width=44, height=3, fill=ACCENT_AMBER),
             _text("date", "DATE", top=268, left=208, width=184, size=22,
                   weight="bold", fill=ACCENT_AMBER, align="left"),
@@ -308,28 +351,48 @@ def split():
 
 
 def poster():
-    """Loud, printed-poster feel. No photo anywhere — for the rooms whose
-    bands send nothing usable, and for bills that are better named than
-    pictured. One flat ink is what a printed poster has instead of a
-    photograph, so it keeps a flat ink."""
+    """A printed sheet, pasted on the wall.
+
+    This was a flat amber rectangle — the one design with nothing behind
+    it, and it looked it. The amber is still the point: a flyposter's
+    whole idea is one loud ink and no photograph, which is also why it
+    stays the design that needs nothing from the band. But a sheet of
+    paper has a wall behind it and an edge you can see, so it is inset
+    from the frame with the brick showing round it and a shadow under it.
+    """
+    # Enough wall showing that it reads as a sheet on brick rather than as
+    # a border drawn on amber.
+    SHEET_X, SHEET_Y, SHEET_W, SHEET_H = 30, 32, 356, 456
+    L, R = SHEET_X + 20, SHEET_W - 40
     return {
-        "background": ACCENT_AMBER,
+        "background": INK,
+        "background_image": BG % "brick-dark",
         "objects": [
-            _rect(top=0, height=H, fill=ACCENT_AMBER),
-            _rect(top=26, left=26, width=364, height=4, fill=INK, flag="_isBorder"),
-            _rect(top=490, left=26, width=364, height=4, fill=INK, flag="_isBorder"),
-            _rect(top=26, left=26, width=4, height=468, fill=INK, flag="_isBorder"),
-            _rect(top=26, left=386, width=4, height=468, fill=INK, flag="_isBorder"),
-            _rect(top=56, left=46, width=324, height=34, fill=INK),
-            _text("venue_name", "VENUE NAME", top=65, left=46, width=324,
-                  size=14, weight="bold", fill=ACCENT_AMBER, spacing=400),
-            _text("bill", "ARTIST NAME", top=296, left=40, width=336,
-                  size=66, weight="bold", fill=INK, spacing=-26, anchor="bottom"),
-            _rect(top=312, left=140, width=136, height=3, fill=INK),
-            _text("date", "DATE", top=334, left=40, width=336, size=32,
+            _rect(top=SHEET_Y, left=SHEET_X, width=SHEET_W, height=SHEET_H,
+                  fill=ACCENT_AMBER, shadow=("rgba(0,0,0,0.65)", 22, 0, 8)),
+            _rect(top=SHEET_Y + 14, left=SHEET_X + 14, width=SHEET_W - 28, height=3,
+                  fill=INK, flag="_isBorder"),
+            _rect(top=SHEET_Y + SHEET_H - 17, left=SHEET_X + 14, width=SHEET_W - 28,
+                  height=3, fill=INK, flag="_isBorder"),
+            _rect(top=SHEET_Y + 14, left=SHEET_X + 14, width=3, height=SHEET_H - 28,
+                  fill=INK, flag="_isBorder"),
+            _rect(top=SHEET_Y + 14, left=SHEET_X + SHEET_W - 17, width=3,
+                  height=SHEET_H - 28, fill=INK, flag="_isBorder"),
+            _rect(top=62, left=L, width=R, height=34, fill=INK),
+            _mark("kicker", top=64, left=L + 60, width=R - 120, height=30,
+                  var="venue_logo", label="VENUE"),
+            _text("venue_name", "VENUE NAME", top=71, left=L, width=R,
+                  size=14, weight="bold", fill=ACCENT_AMBER, spacing=400,
+                  group="kicker", alt="text"),
+            _mark("hero", top=190, left=L + 12, width=R - 24, height=100),
+            _text("bill", "ARTIST NAME", top=298, left=L, width=R,
+                  size=64, weight="bold", fill=INK, spacing=-26, anchor="bottom",
+                  group="hero", alt="text"),
+            _rect(top=314, left=SHEET_X + 110, width=136, height=3, fill=INK),
+            _text("date", "DATE", top=336, left=L, width=R, size=32,
                   weight="bold", fill=INK),
-            _text("time_span", "TIME", top=378, left=40, width=336, size=20, fill=INK),
-            _text("city_state", "City, State", top=440, left=40, width=336,
+            _text("time_span", "TIME", top=380, left=L, width=R, size=20, fill=INK),
+            _text("city_state", "City, State", top=440, left=L, width=R,
                   size=12, fill="rgba(11,13,20,0.6)", spacing=120),
         ],
     }
@@ -342,11 +405,16 @@ def minimal():
         "background": PAPER,
         "background_image": BG % "letterpress",
         "objects": [
+            _mark("kicker", top=44, left=133, width=150, height=36,
+                  var="venue_logo", label="VENUE"),
             _text("venue_name", "VENUE NAME", top=58, left=48, width=320,
-                  size=12, fill="rgba(11,13,20,0.55)", spacing=380),
-            _rect(top=92, left=168, width=80, height=1, fill="rgba(11,13,20,0.25)"),
+                  size=12, fill="rgba(11,13,20,0.55)", spacing=380,
+                  group="kicker", alt="text"),
+            _rect(top=96, left=168, width=80, height=1, fill="rgba(11,13,20,0.25)"),
+            _mark("hero", top=146, left=68, width=280, height=88),
             _text("bill", "Artist Name", top=236, left=38, width=340,
-                  size=48, family="Georgia", fill=INK, spacing=-10, anchor="bottom"),
+                  size=48, family="Georgia", fill=INK, spacing=-10, anchor="bottom",
+                  group="hero", alt="text"),
             _text("live_music", "an evening of live music", top=262, left=38,
                   width=340, size=15, family="Georgia", italic=True,
                   fill="rgba(11,13,20,0.6)"),
@@ -368,8 +436,11 @@ def lineup():
     objs = [
         _fade(top=0, height=190, stops=[(0, "rgba(5,5,12,0.9)"), (1, "rgba(5,5,12,0.2)")]),
         _fade(top=300, height=220, stops=[(0, "rgba(5,5,12,0.2)"), (1, "rgba(5,5,12,0.92)")]),
+        _mark("kicker", top=34, left=133, width=150, height=38,
+              var="venue_logo", label="VENUE"),
         _text("venue_name", "VENUE NAME", top=44, left=30, width=356,
-              size=15, weight="bold", fill="#ffffff", spacing=320),
+              size=15, weight="bold", fill="#ffffff", spacing=320,
+              group="kicker", alt="text"),
         _text("date", "DATE", top=78, left=30, width=356, size=30,
               weight="bold", fill=ACCENT_AMBER),
         _rect(top=126, left=30, width=356, height=1, fill="rgba(255,255,255,0.22)"),
@@ -387,7 +458,8 @@ def lineup():
     for i, top in enumerate((184, 268, 352)):
         g = f"act{i}"
         objs.append(_photo_slot("artist_logo", top=top, left=30, width=104, height=70,
-                                label=f"ACT {i + 1}", slot=i, group=g))
+                                label=f"ACT {i + 1}", slot=i, group=g,
+                                prefer="logo", fit="contain"))
         objs.append(_text("artist_name", f"ARTIST {i + 1}", top=top + 8, left=148,
                           width=238, size=28, weight="bold", fill="#ffffff",
                           align="left", spacing=-8, slot=i, group=g))

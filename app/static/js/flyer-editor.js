@@ -1175,6 +1175,7 @@
         if (jsonObj._tplLines != null)  fabricObj._tplLines = jsonObj._tplLines;
         if (jsonObj._tplPrefer)         fabricObj._tplPrefer = jsonObj._tplPrefer;
         if (jsonObj._tplPinned)         fabricObj._tplPinned = true;
+        if (jsonObj._tplAlt)            fabricObj._tplAlt = jsonObj._tplAlt;
         if (jsonObj._isZoneRect) {
           fabricObj._isZoneRect = true;
           fabricObj._zoneLabel = jsonObj._zoneLabel || 'ARTIST LOGO';
@@ -1565,7 +1566,31 @@
       });
     });
 
-    // 2. Every photo zone either finds a photo or gets out of the way. An
+    // 2. Either/or: a mark where one exists, type where it does not.
+    //
+    // A band or venue with a wordmark has usually paid for it, and it beats
+    // anything we can set in Trebuchet — so where one exists it takes the
+    // slot and the typeset name is dropped. A multi-act bill is the
+    // exception and always keeps the type: one band's mark cannot stand for
+    // three names, and `bill` is the only thing on the flyer that lists
+    // everybody playing.
+    const pairs = new Map();
+    objs.forEach((o) => {
+      if (!o._tplAlt || !o._tplGroup) return;
+      const p = pairs.get(o._tplGroup) || {};
+      p[o._tplAlt] = o;
+      pairs.set(o._tplGroup, p);
+    });
+    pairs.forEach((p) => {
+      if (!p.logo || !p.text) return;
+      const url = p.logo._tplVar === 'venue_logo'
+        ? (gigInfo && (gigInfo.venue_logo_url || gigInfo.venue_picture_url))
+        : (acts.length === 1 ? acts[0].artist_logo_url : '');
+      if (url && markFillsSlot(url, p.logo)) { drop.add(p.text); urls.set(p.logo, url); }
+      else { drop.add(p.logo); }
+    });
+
+    // 3. Every photo zone either finds a photo or gets out of the way. An
     //    empty zone still carries the editor's "resize to set logo area"
     //    label, which on a finished flyer reads as a broken image.
     objs.forEach((o) => {
@@ -1583,7 +1608,7 @@
       if (!url) { drop.add(o); closeRowGap(groups.get(o._tplGroup) || [], o); }
     });
 
-    // 3. Two acts in a design drawn for three would sit in the top half
+    // 4. Two acts in a design drawn for three would sit in the top half
     //    with a third of the page blank under them. Centre what is left in
     //    the space the full set would have occupied.
     if (kept.length && kept.length < rows.size) {
@@ -1616,16 +1641,44 @@
      The media lists say so outright; the fallbacks cover gigs whose only
      picture predates them. Unknown counts as a photograph, because a zone
      that fills a composition would rather crop than letterbox. */
-  function mediaKind(url) {
-    if (!url || !gigInfo) return 'photo';
+  function mediaInfo(url) {
+    if (!url || !gigInfo) return null;
     const lists = [gigInfo.artist_media, gigInfo.venue_media].concat(
       (Array.isArray(gigInfo.slots) ? gigInfo.slots : []).map(sl => sl && sl.media));
     for (const list of lists) {
       const hit = (list || []).find(m => m && m.url === url);
-      if (hit) return hit.kind === 'logo' ? 'logo' : 'photo';
+      if (hit) return hit;
     }
-    if (url === gigInfo.artist_logo_url || url === gigInfo.venue_logo_url) return 'logo';
+    return null;
+  }
+
+  function mediaKind(url) {
+    const hit = mediaInfo(url);
+    if (hit) return hit.kind === 'logo' ? 'logo' : 'photo';
+    if (gigInfo && (url === gigInfo.artist_logo_url || url === gigInfo.venue_logo_url))
+      return 'logo';
     return 'photo';
+  }
+
+  /* Can this mark actually hold the slot it is being offered?
+
+     A wordmark is fitted whole, never cropped, so a square badge dropped
+     into a wide strip shrinks to the strip's height and sits there like a
+     postage stamp with air either side — which looks worse than simply
+     setting the name in type. The test is therefore not "is it a logo" but
+     "does it fill the space": a mark takes the slot when fitting it covers
+     at least FILL_RATIO of the slot. Unknown dimensions pass, because an
+     older upload with no size recorded should not be silently refused. */
+  const FILL_RATIO = 0.55;
+
+  function markFillsSlot(url, zone) {
+    const info = mediaInfo(url);
+    if (!info || !info.w || !info.h) return true;
+    const zw = zone.width * (zone.scaleX || 1);
+    const zh = zone.height * (zone.scaleY || 1);
+    if (!zw || !zh) return true;
+    const sc = Math.min(zw / info.w, zh / info.h, 1);
+    return (info.w * sc * info.h * sc) / (zw * zh) >= FILL_RATIO;
   }
 
   function zoneFit(imgW, imgH, zoneW, zoneH, mode, kind) {
@@ -1693,7 +1746,7 @@
     return '';
   }
 
-  function getCanvasJSON() { return canvas ? JSON.stringify(canvas.toJSON(['_tplVar', '_tplArtistId', '_isBg', '_isBgColor', '_isBorder', '_isDarkOverlay', '_isLogoPlaceholderRect', '_isZoneRect', '_zoneLabel', '_layerLocked', '_tplTextOnly', '_tplFill', '_tplSlotIndex', '_tplGroup', '_tplLines', '_tplPrefer', '_tplPinned'])) : '{}'; }
+  function getCanvasJSON() { return canvas ? JSON.stringify(canvas.toJSON(['_tplVar', '_tplArtistId', '_isBg', '_isBgColor', '_isBorder', '_isDarkOverlay', '_isLogoPlaceholderRect', '_isZoneRect', '_zoneLabel', '_layerLocked', '_tplTextOnly', '_tplFill', '_tplSlotIndex', '_tplGroup', '_tplLines', '_tplPrefer', '_tplPinned', '_tplAlt'])) : '{}'; }
   function getThumbnail() { return canvas ? canvas.toDataURL({format:'jpeg',quality:0.92,multiplier:1.5}) : ''; }
 
   /* =========================================================

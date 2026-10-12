@@ -13,6 +13,11 @@ from backend.routes.auth import get_current_user
 
 router = APIRouter()
 UPLOAD_DIR = "app/static/uploads/flyers"
+
+# Repo root, for turning a stored web path like "/app/static/..." back into a
+# file on disk. The app is started from the repo root in both systemd units,
+# but deriving it from __file__ survives being run from anywhere else.
+APP_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 def check_venue_access(db, venue_id: int, user_id: int):
@@ -312,11 +317,23 @@ async def get_gig_info_for_flyer(venue_id: int, gig_id: int, user=Depends(get_cu
             if path in seen:
                 continue            # the same file is often both profile and picture
             seen.add(path)
-            out.append({
+            item = {
                 "url": path,
                 "kind": "photo" if m["media_type"] == "picture" else "logo",
                 "title": m["title"],
-            })
+            }
+            # Dimensions, so the editor can decide whether a mark can
+            # actually fill a slot before it loads anything. Pillow parses
+            # only the header here, and these lists run to a handful of rows.
+            try:
+                from PIL import Image as _PILImage
+                disk = os.path.join(APP_ROOT, path.lstrip("/")) if path.startswith("/app/") else None
+                if disk and os.path.exists(disk):
+                    with _PILImage.open(disk) as im:
+                        item["w"], item["h"] = im.size
+            except Exception:
+                pass
+            out.append(item)
         return out
 
     artist_ids = [s["artist_id"] for s in result["slots"] if s.get("artist_id")]

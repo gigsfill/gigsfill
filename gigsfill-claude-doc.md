@@ -8,6 +8,16 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12 (Marks where they exist, and nothing flat left):** Two gaps. Artists and venues upload wordmarks and no design used them; and Poster was still a flat amber rectangle — the one layout with nothing behind it, and it looked it.
+
+  **Either/or slots.** A design now carries both halves of a slot: a logo zone (`_tplAlt: "logo"`) and the typeset name (`_tplAlt: "text"`) in the same `_tplGroup`. The hydrator keeps exactly one. Where a band has a wordmark it becomes the hero — they have usually paid for it and it beats anything we can set in Trebuchet. **A multi-act bill always keeps the type**: one band's mark cannot stand for three names, and `bill` is the only element that lists everyone playing. Same pairing for the venue kicker. Lineup's per-act thumbnails prefer the mark too — at 104×70 a cropped photograph is mush and a wordmark is still legible.
+
+  **A mark takes a slot only if it can fill it** (`markFillsSlot`, `FILL_RATIO` 0.55). The test is not "is this a logo" but "does it hold the space": Venue Demo's mark is 420×280, and fitted into a 150×40 strip it covers 40% of it and reads as a postage stamp with air either side — worse than simply setting the name. So that one keeps the type while Fridays Past's 2132×711 takes the slot. Needed image dimensions, now returned per media item (`w`/`h`, Pillow parses only the header). Unknown dimensions pass, so an older upload is never silently refused.
+
+  **Nothing is flat any more.** Poster is a printed sheet **pasted on a brick wall** — inset with the wall showing round it and a shadow under it. The amber stays, because a flyposter's whole idea is one loud ink and no photograph, which is also why it remains the design that needs nothing from the band. Spotlight gained a background too: the full-bleed photo covers it, but when a band has only a wordmark the mark is fitted whole and a room shows round it instead of flat ink. Marquee's and Split's near-opaque panels (0.84/0.88) came down to 0.7/0.78 — at those values they were solid backgrounds in disguise.
+
+  Verified on gigsfill.com against a one-act gig (mark becomes the hero on all six) and a two-act gig (type retained on all seven, Lineup showing act one's mark and closing act two's gap). 778 tests passing.
+
 - **2026-10-11e (The editor could not reach the band's actual photographs):** `/flyers/gig-info` asked for `media_type IN ('profile','logo')` and returned one url per artist. For most artists that is a **wide band logo** — so every photo design was being handed a mark where it wanted a photograph, and had no choice but to letterbox it. The band's real pictures were sitting in the same table under `media_type='picture'`, and the flyer editor had no way to ask for them.
 
   **Every image is served now**, tagged `photo` or `logo`, for each booked act and for the venue: `artist_media`, `venue_media`, `slots[].media`, plus `*_photo_url` / `*_logo_url` conveniences. A zone declares `_tplPrefer` — a composition-filling zone wants the photograph, a badge beside the venue's name wants the mark — and either stands in when only one exists.
@@ -3999,6 +4009,7 @@ The editor's hydrator fills `_tplVar` slots from the gig. Beyond the long-standi
 | `_tplLines` | How many lines the slot was drawn for, so `autoFitText()` has a budget it did not measure off oversized text. |
 | `_tplPrefer` | `photo` or `logo` — which of the artist's images this zone wants. Most artists have both a wide mark and pictures of the band; a zone that fills a composition wants the photograph, a badge wants the mark. Either stands in when only one exists. |
 | `_tplPinned` | Somebody chose this image from the Photos strip. Hydration must leave it alone, or reopening the flyer reverts the choice. |
+| `_tplAlt` | `logo` or `text` — the two halves of one slot, paired by `_tplGroup`. The hydrator keeps whichever the gig can actually fill and drops the other. |
 | `_tplTextOnly` | Opt out of the legacy "swap an `artist_name` textbox for the artist's photo" behaviour, and out of the forced white-with-black-outline recolour. |
 
 All of these must stay in `getCanvasJSON()`'s `toJSON([...])` whitelist and in `loadCanvasData()`'s reviver, or a saved flyer loses its bindings on reopen.
