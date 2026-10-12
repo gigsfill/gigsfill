@@ -51,14 +51,35 @@
     return '<span style="color:#f59e0b;">' + '★'.repeat(rounded) + '<span style="color:var(--text-muted);">' + '☆'.repeat(5 - rounded) + '</span></span> <span style="color:var(--text-muted);font-size:0.7rem;">' + r.toFixed(1) + '</span>';
   };
 
-  // Column definitions per type. Each entry: [key, label, renderer?, sortAccessor?]
+  // "2 (Fridays Past, Fifty Proof)" — the count alone makes you go and
+  // look. Detail view only: the table column would get very wide for a
+  // user with half a dozen acts.
+  const entityNames = (list, kind) => {
+    const items = list || [];
+    if (!items.length) return '';
+    const q = kind === 'artist' ? 'artist_id' : 'venue_id';
+    const col = kind === 'artist' ? '#c4b5fd' : 'var(--cyan)';
+    const links = items.map(e =>
+      `<a href="/app/${kind}-profile.html?${q}=${e.id}" target="_blank"` +
+      ` onclick="event.stopPropagation();"` +
+      ` style="color:${col};text-decoration:none;border-bottom:1px solid rgba(255,255,255,0.18);">` +
+      `${esc(e.name || 'Unnamed')}</a>`).join(', ');
+    return ` <span style="color:var(--text-gray);font-weight:400;">(${links})</span>`;
+  };
+
+  // Column definitions per type.
+  //   [key, label, renderer?, sortAccessor?, detailRenderer?]
+  // detailRenderer, when present, replaces renderer inside the detail
+  // modal — for columns that want more room than a table cell allows.
   const COLS = {
     users: [
       ['last_name',   'Name',       r => esc(((r.first_name || '') + ' ' + (r.last_name || '')).trim() || '—') + (r.is_admin ? ' <span style="color:#a78bfa;font-size:0.68rem;font-weight:700;">ADMIN</span>' : ''), r => (r.last_name || '') + ' ' + (r.first_name || '')],
       ['email',       'Email',      r => `<a href="mailto:${esc(r.email)}" onclick="event.stopPropagation();" style="color:var(--cyan);text-decoration:none;">${esc(r.email)}</a>`],
       ['phone',       'Phone',      r => esc(r.phone || '—')],
-      ['artist_count','Artists',    r => `<span style="color:${r.artist_count ? '#a78bfa' : 'var(--text-muted)'};font-weight:600;">${r.artist_count || 0}</span>`, r => r.artist_count || 0],
-      ['venue_count', 'Venues',     r => `<span style="color:${r.venue_count ? 'var(--cyan)' : 'var(--text-muted)'};font-weight:600;">${r.venue_count || 0}</span>`, r => r.venue_count || 0],
+      ['artist_count','Artists',    r => `<span style="color:${r.artist_count ? '#a78bfa' : 'var(--text-muted)'};font-weight:600;">${r.artist_count || 0}</span>`, r => r.artist_count || 0,
+        r => `<span style="color:${r.artist_count ? '#a78bfa' : 'var(--text-muted)'};font-weight:600;">${r.artist_count || 0}</span>` + entityNames(r.artists, 'artist')],
+      ['venue_count', 'Venues',     r => `<span style="color:${r.venue_count ? 'var(--cyan)' : 'var(--text-muted)'};font-weight:600;">${r.venue_count || 0}</span>`, r => r.venue_count || 0,
+        r => `<span style="color:${r.venue_count ? 'var(--cyan)' : 'var(--text-muted)'};font-weight:600;">${r.venue_count || 0}</span>` + entityNames(r.venues, 'venue')],
       ['gigs_booked_as_artist', 'Gigs (A)', r => r.gigs_booked_as_artist || 0, r => r.gigs_booked_as_artist || 0],
       ['gigs_posted_as_venue',  'Gigs (V)', r => r.gigs_posted_as_venue  || 0, r => r.gigs_posted_as_venue  || 0],
       ['lifetime_venue_spend_cents', 'Lifetime Spend',    r => `<span style="color:#10b981;">${dollars(r.lifetime_venue_spend_cents)}</span>`,   r => r.lifetime_venue_spend_cents || 0],
@@ -267,8 +288,9 @@
     }
     // Build field list — one row per key, formatted per column definitions.
     const cols = COLS[type];
-    const rowsHtml = cols.map(([key, label, render]) => {
-      const val = render ? render(row) : esc(String(row[key] ?? '—'));
+    const rowsHtml = cols.map(([key, label, render, _sort, detailRender]) => {
+      const fn = detailRender || render;
+      const val = fn ? fn(row) : esc(String(row[key] ?? '—'));
       return `<div style="display:grid;grid-template-columns:180px 1fr;gap:12px;padding:8px 0;border-bottom:1px solid rgba(255,255,255,0.04);">
         <div style="font-size:0.72rem;color:var(--text-gray);text-transform:uppercase;letter-spacing:0.04em;font-weight:600;">${label}</div>
         <div style="font-size:0.85rem;color:var(--text);">${val}</div>

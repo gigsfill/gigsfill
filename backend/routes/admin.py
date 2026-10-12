@@ -3736,6 +3736,23 @@ def directory_users(admin=Depends(check_admin), db=Depends(get_db)):
         FROM users u
         ORDER BY u.created_at DESC
     """)).mappings().all()
+
+    # Names for the entities behind the counts, so the detail view can say
+    # *which* two artists rather than just "2". Two grouped queries rather
+    # than a per-user lookup — this endpoint returns every user unpaginated.
+    # The filters match the count subqueries above exactly, or the names
+    # and the number they sit beside would disagree.
+    ents = {}
+    for tbl, name_col, key in (("artists", "name", "artists"),
+                               ("venues", "venue_name", "venues")):
+        for e in db.execute(text(f"""
+            SELECT user_id, id, {name_col} AS nm FROM {tbl}
+            WHERE user_id IS NOT NULL AND deleted_at IS NULL
+            ORDER BY {name_col}
+        """)).mappings().all():
+            ents.setdefault(e["user_id"], {"artists": [], "venues": []})[key].append(
+                {"id": e["id"], "name": e["nm"] or ""})
+
     return [
         {
             "id": r["id"],
@@ -3748,6 +3765,8 @@ def directory_users(admin=Depends(check_admin), db=Depends(get_db)):
             "last_login": r["last_login"],
             "artist_count": r["artist_count"] or 0,
             "venue_count":  r["venue_count"] or 0,
+            "artists": ents.get(r["id"], {}).get("artists", []),
+            "venues":  ents.get(r["id"], {}).get("venues", []),
             "gigs_booked_as_artist": r["gigs_booked_as_artist"] or 0,
             "gigs_posted_as_venue":  r["gigs_posted_as_venue"] or 0,
             "lifetime_venue_spend_cents":    r["lifetime_venue_spend_cents"] or 0,

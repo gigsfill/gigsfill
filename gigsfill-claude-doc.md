@@ -8,6 +8,16 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12u (Which two artists, not just "2"):** The user detail view showed `Artists 2` and `Venues 2`, which tells you there is something to go and look at without telling you what. It now reads `2 (Fifty Proof, Fridays Past)`, each name linking to that entity's public profile in a new tab.
+
+  **Detail view only.** `COLS` entries grew an optional fifth slot, `detailRenderer`, used by `_dirShowDetail` in place of the table renderer — the directory column stays a bare count, since a user with six acts would otherwise blow the table's width apart.
+
+  **The names come from two grouped queries, not one per user.** `/api/admin/directory/users` returns every user unpaginated, so a per-row lookup would be a query per user. The two queries carry the same `deleted_at IS NULL` filter as the count subqueries they sit beside — if those two ever drift the number and the names shown next to it disagree, which is worse than showing neither.
+
+  Names are alphabetical, which is simply what the query orders by.
+
+  Also removed, on request: the "Your reply comes straight back to us…" line under the email's Reply button. 820 passing. `admin-directory.js` → `?v=18`.
+
 - **2026-10-12t (A button taller than its own words, and 62 logos that went nowhere):** Both reported from the mail itself.
 
   **The Reply button sat high in its purple area.** The colour lives on the `<td>` and the link inside is `display: inline-block`, so the cell keeps room for descenders beneath it — the coloured box ends up taller than the link's own box and the word rides up in it. Zeroing the cell's font metrics (`line-height: 0; font-size: 0`) removes that strut and an explicit `line-height: 20px` on the anchor makes the purple area exactly the anchor's padding box: measured 46px cell, 46px link, 0px above, 0px below. Two templates were built this way (`admin_user_message`, `venue_gig_reminder`). The other 60 CTAs carry the background on the anchor itself and do not have the fault.

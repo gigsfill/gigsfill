@@ -1541,7 +1541,6 @@ TEMPLATES = {
 </tr>
 </tbody>
 </table>
-<p style="margin: 14px 0 0 0; font-size: 13px; line-height: 1.6; color: #9ca3af;">Your reply comes straight back to us and stays with the rest of this conversation.</p>
 </td>
 </tr>
 </tbody>
