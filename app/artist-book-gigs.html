@@ -1356,7 +1356,7 @@
 <script src="/app/static/js/gf-modals.js?v=11"></script>
 <script src="/app/static/js/activity-center.js?v=103"></script>
 <script src="https://js.stripe.com/v3/" async></script>
-<script src="/app/static/js/artist-stripe-payment.js?v=22" defer></script>
+<script src="/app/static/js/artist-stripe-payment.js?v=23" defer></script>
 <script src="/app/static/js/hold-offers-banner.js?v=19" defer></script>
 <script src="/app/static/js/series-hold-modal.js?v=9" defer></script>
 <script src="/app/static/js/flyer-overlay.js"></script>
@@ -1758,7 +1758,7 @@
 <section class="panel">
   <!-- Payout Info Notice -->
   <div style="margin-bottom: 16px; padding: 14px 18px; border-radius: 8px; background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.3); font-size: 0.8rem; line-height: 1.6; color: var(--text-gray); text-align: left;">
-    <strong style="color: #10b981;">💰 How Payouts Work:</strong> Your Gig Fee (minus the GigsFill service fee of <span id="artistFeePercent">…</span>%) is transferred to your Stripe account the day after the gig. Stripe holds the funds while the venue's card payment settles, then releases to your bank — typically <strong>5&ndash;7 business days</strong> after the gig.
+    <strong style="color: #10b981;">💰 How Payouts Work:</strong> Your Gig Fee<span id="artistFeeClause"> (minus the GigsFill service fee of <span id="artistFeePercent">…</span>%)</span> is transferred to your Stripe account the day after the gig. Stripe holds the funds while the venue's card payment settles, then releases to your bank — typically <strong>5&ndash;7 business days</strong> after the gig.
   </div>
 
   <!-- Stripe Connect Onboarding -->

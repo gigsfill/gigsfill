@@ -1086,6 +1086,7 @@ def get_payment_settings(admin=Depends(check_admin), db=Depends(get_db)):
         'platform_fee_percent',
         'platform_fee_split',
         'platform_min_fee',
+        'platform_max_fee',
         'admin_stripe_publishable_key',
         'admin_stripe_secret_key',
         'admin_stripe_webhook_secret',
@@ -1125,6 +1126,7 @@ async def update_payment_settings(request: Request, admin=Depends(check_admin), 
         'platform_fee_percent',
         'platform_fee_split',
         'platform_min_fee',
+        'platform_max_fee',
         'admin_stripe_publishable_key',
         'admin_stripe_secret_key',
         'admin_stripe_webhook_secret',
@@ -1156,13 +1158,25 @@ async def update_payment_settings(request: Request, admin=Depends(check_admin), 
                 raise HTTPException(400, f"{key} must be a number 0-100")
             if not (0.0 <= f <= 100.0):
                 raise HTTPException(400, f"{key} must be between 0 and 100")
-        elif key == 'platform_min_fee':
+        elif key in ('platform_min_fee', 'platform_max_fee'):
             try:
                 f = float(s)
             except ValueError:
                 raise HTTPException(400, f"{key} must be a non-negative number")
             if f < 0:
                 raise HTTPException(400, f"{key} must be >= 0")
+            # A cap below the floor would make every fee the cap and silently
+            # override the minimum, so refuse it rather than pick a winner.
+            if key == 'platform_max_fee' and f > 0:
+                try:
+                    _min = float(db.execute(text(
+                        "SELECT setting_value FROM platform_settings "
+                        "WHERE setting_key = 'platform_min_fee'")).scalar() or 0)
+                except Exception:
+                    _min = 0.0
+                if f < _min:
+                    raise HTTPException(
+                        400, f"Max fee (${f:.2f}) cannot be below the minimum fee (${_min:.2f}).")
         elif key == 'stripe_processing_fee_percent':
             try:
                 f = float(s)

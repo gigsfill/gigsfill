@@ -103,3 +103,60 @@ def test_garbage_values_fall_back_rather_than_crashing_a_charge():
     assert pf.resolve_percents({"platform_fee_venue_percent": "abc",
                                 "platform_fee_artist_percent": "3"}) == (0.0, 3.0)
     assert pf.compute(20000, {}) == (1000, 1000)   # defaults: 5 / 5
+
+
+# ── Per-gig cap (2026-10-12) ────────────────────────────────────────────────
+# Added with the move to artists-free (venue 5%, min $5, cap $30). The cap
+# lives in `apply_bounds` because five call sites compute their own total —
+# booking, settle, reinstate, cancel-audit and the pay-increase path — and a
+# cap applied in four of them is a venue charged one number while the
+# transaction records another.
+
+CAPPED = {"platform_fee_venue_percent": "5", "platform_fee_artist_percent": "0",
+          "platform_min_fee": "5", "platform_max_fee": "30"}
+
+
+@pytest.mark.parametrize("pay_dollars,expected_fee", [
+    (0,    5.00),   # a $0 pure-door gig still earns the floor, as it always has
+    (50,   5.00),   # below the floor
+    (100,  5.00),   # exactly the floor
+    (150,  7.50),   # straight percentage
+    (600, 30.00),   # exactly the cap
+    (800, 30.00),   # above the cap
+    (5000, 30.00),  # far above it
+])
+def test_the_cap_and_the_floor_bound_the_total(pay_dollars, expected_fee):
+    venue, artist = pf.compute(pay_dollars * 100, CAPPED)
+    assert venue + artist == int(round(expected_fee * 100))
+    assert artist == 0, "artists are free under this configuration"
+
+
+def test_no_cap_when_the_setting_is_absent_or_zero():
+    """An un-migrated database must charge exactly what it charged before."""
+    uncapped = dict(CAPPED); uncapped.pop("platform_max_fee")
+    assert sum(pf.compute(100_000, uncapped)) == 5000          # 5% of $1000
+    zeroed = dict(CAPPED, platform_max_fee="0")
+    assert sum(pf.compute(100_000, zeroed)) == 5000
+
+
+def test_the_cap_never_resurrects_a_fee_on_a_free_platform():
+    free = {"platform_fee_venue_percent": "0", "platform_fee_artist_percent": "0",
+            "platform_min_fee": "5", "platform_max_fee": "30"}
+    assert pf.compute(100_000, free) == (0, 0)
+
+
+def test_the_floor_is_applied_before_the_cap():
+    """Order matters: flooring after capping would let the floor exceed the cap."""
+    assert pf.apply_bounds(100, min_fee_cents=5000, max_fee_cents=3000) == 3000
+
+
+def test_the_cap_survives_the_split_and_the_two_sides_still_sum():
+    both = dict(CAPPED, platform_fee_artist_percent="5")
+    venue, artist = pf.compute(100_000, both)      # $1000 at 10%, capped
+    assert venue + artist == 3000
+    assert venue == 1500 and artist == 1500
+
+
+def test_bounds_cents_reads_both_settings():
+    assert pf.bounds_cents(CAPPED) == (500, 3000)
+    assert pf.bounds_cents({}) == (0, 0)

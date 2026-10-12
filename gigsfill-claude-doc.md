@@ -8,6 +8,22 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12ah (Artists are free; the venue pays 5%, floor $5, cap $30):** A pricing change, and the audit it forced.
+
+  **New model:** `platform_fee_venue_percent=5`, `platform_fee_artist_percent=0`, `platform_min_fee=5`, `platform_max_fee=30` (new key). Artists net their full gig pay. The venue pays 5%, never less than $5, never more than $30 — so the floor bites below $100 and the cap above $600. Previous values are in the Changelog history if this needs reverting: venue 5 / artist 5 / percent 10 / min 10.
+
+  **The cap had to go somewhere that could not be forgotten.** Five call sites compute their own total — booking, settle, reinstate, cancel-audit, pay-increase — each with slightly different percentage handling (one applies a per-venue `fee_pct_override`). None of them called `platform_fees.total_fee_cents()`; the module that exists to be the one source of truth was supplying only `split_total`. A cap written into four of five is a venue charged one number while the transaction records another. New `platform_fees.apply_bounds()` centralises the floor-then-ceiling, and all five now call it, keeping their own percentage logic intact.
+
+  **Two live bugs surfaced while checking the copy, both the same shape — a reader that never migrated to the two-percentage model:**
+  - `/api/pricing` re-derived the sides from `platform_fee_percent` and the legacy `platform_fee_split`, so on a 5%/0% platform it reported **2.5% each**. The public pricing modal was telling artists they pay a fee they do not pay. It now calls `resolve_percents()` and splits the minimum with `split_total()`.
+  - `/api/stripe/config` looked correct — it calls `resolve_percents(keys)` — but `get_stripe_keys()` *fetched* both percentages and then dropped them from the dict it returns, so the lookup fell through to the legacy path and also reported 2.5%. Fixed at the source, which helps every caller of that function.
+
+  **Copy that would have been true but useless:** the homepage artist block would have read "0% per booked gig … deducted from your final gig payout", and the artist payout notice "minus the GigsFill service fee of 0%". A side paying nothing now gets "Always free for artists / You keep your full gig pay", its minimum and cap are suppressed, and the payout sentence drops the clause entirely. The venue line states both bounds in one parenthetical: "5% per booked gig ($5 minimum, $30 cap)".
+
+  **Still true and worth not breaking:** a $0 pure-door gig still earns the floor — that is deliberate and long-standing (`gigs.py:424`), and the new tests pin it. A platform set to 0% stays free; the minimum must never resurrect a fee.
+
+  12 new tests in `test_platform_fees.py` covering floor, cap, ordering, the no-cap default and the zero-rate guard. 832 passing. `admin-platform.js` → `?v=19`, `artist-stripe-payment.js` → `?v=23`.
+
 - **2026-10-12ag (Security pass before onboarding real venues):** Asked "so everything is locked down?". Checked rather than answered. Most of it holds up; one thing did not.
 
   **Fixed: `backend.db` was world-readable** (`-rw-rw-r--`). It holds the live Stripe secret key, the Stripe webhook secret, the bounce IMAP password and every user's PII, all in plaintext — `admin_stripe_secret_key` is `sk_live_…` in `platform_settings`. Now `660`, with `-wal` and `-shm` likewise. Safe because both units run as `www-data` and root reads regardless; verified afterwards with a 200 on the admin API, a 200 on the public page, an 11-row read, and no errors. Exposure was limited anyway — `root` is the only account on the box with a login shell — but the bit cost nothing to drop.

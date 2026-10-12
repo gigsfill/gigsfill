@@ -126,7 +126,7 @@ def get_stripe_keys(db):
     that still branches on it — those branches now always take the live
     path."""
     rows = db.execute(
-        text("SELECT setting_key, setting_value FROM platform_settings WHERE setting_key LIKE 'admin_stripe%' OR setting_key IN ('platform_fee_percent', 'platform_min_fee', 'platform_fee_split', 'platform_fee_venue_percent', 'platform_fee_artist_percent')")
+        text("SELECT setting_key, setting_value FROM platform_settings WHERE setting_key LIKE 'admin_stripe%' OR setting_key IN ('platform_fee_percent', 'platform_min_fee', 'platform_max_fee', 'platform_fee_split', 'platform_fee_venue_percent', 'platform_fee_artist_percent')")
     ).fetchall()
     keys = {r[0]: r[1] for r in rows}
     return {
@@ -135,7 +135,15 @@ def get_stripe_keys(db):
         'webhook_secret': keys.get('admin_stripe_webhook_secret', ''),
         'platform_fee_percent': float(keys.get('platform_fee_percent', '10')),
         'platform_min_fee': float(keys.get('platform_min_fee', '20')),
+        'platform_max_fee': float(keys.get('platform_max_fee', '0')),
         'platform_fee_split': keys.get('platform_fee_split', 'split'),
+        # The SELECT above reads both per-side percentages but this dict used
+        # to drop them, so `platform_fees.resolve_percents()` fell through to
+        # the legacy percent+split path and reported 2.5%/2.5% on a platform
+        # configured 5%/0% — /api/stripe/config told artists they pay a fee
+        # they do not pay. Pass them through.
+        'platform_fee_venue_percent': keys.get('platform_fee_venue_percent'),
+        'platform_fee_artist_percent': keys.get('platform_fee_artist_percent'),
         'payments_enabled': True,
     }
 
@@ -1161,11 +1169,13 @@ def cancel_gig_payment(data: dict, user=Depends(get_current_user), db=Depends(ge
             raise HTTPException(404, "Artist not found")
         # Calculate platform fee so it shows correctly on billing page
         _fee_settings = {}
-        for _r in db.execute(text("SELECT setting_key, setting_value FROM platform_settings WHERE setting_key IN ('platform_fee_venue_percent', 'platform_fee_artist_percent', 'platform_fee_percent','platform_fee_split','platform_min_fee')")).fetchall():
+        for _r in db.execute(text("SELECT setting_key, setting_value FROM platform_settings WHERE setting_key IN ('platform_fee_venue_percent', 'platform_fee_artist_percent', 'platform_fee_percent','platform_fee_split','platform_min_fee', 'platform_max_fee')")).fetchall():
             _fee_settings[_r[0]] = _r[1]
         _fee_pct = float(_fee_settings.get('platform_fee_percent', '10')) / 100
         _min_fee = int(float(_fee_settings.get('platform_min_fee', '0')) * 100)
-        _commission = max(int(amount_cents * _fee_pct), _min_fee)
+        _max_fee = int(float(_fee_settings.get('platform_max_fee', '0')) * 100)
+        from backend.services import platform_fees as _pf_mod
+        _commission = _pf_mod.apply_bounds(int(amount_cents * _fee_pct), _min_fee, _max_fee)
         _fee_split = _fee_settings.get('platform_fee_split', 'split')
         from backend.services import platform_fees as _pf
         _vp2, _ap2 = _pf.resolve_percents(_fee_settings)
@@ -2071,13 +2081,15 @@ def reinstate_gig_payment(data: dict, user=Depends(get_current_user), db=Depends
             amount_cents = override_cents
     # Recalculate fees from current Admin platform settings (Platform Fee & Payout Schedule)
     settings = {}
-    for r in db.execute(text("SELECT setting_key, setting_value FROM platform_settings WHERE setting_key IN ('platform_fee_venue_percent', 'platform_fee_artist_percent', 'platform_fee_percent', 'platform_fee_split', 'platform_min_fee')")).fetchall():
+    for r in db.execute(text("SELECT setting_key, setting_value FROM platform_settings WHERE setting_key IN ('platform_fee_venue_percent', 'platform_fee_artist_percent', 'platform_fee_percent', 'platform_fee_split', 'platform_min_fee', 'platform_max_fee')")).fetchall():
         settings[r[0]] = r[1]
     fee_pct = float(settings.get('platform_fee_percent', '10')) / 100
     min_fee_cents = int(float(settings.get('platform_min_fee', '0')) * 100)
+    max_fee_cents = int(float(settings.get('platform_max_fee', '0')) * 100)
     fee_split = settings.get('platform_fee_split', 'split')
-    total_fee_cents = max(int(amount_cents * fee_pct), min_fee_cents)
     from backend.services import platform_fees
+    total_fee_cents = platform_fees.apply_bounds(int(amount_cents * fee_pct),
+                                                 min_fee_cents, max_fee_cents)
     _vp, _ap = platform_fees.resolve_percents(settings)
     venue_fee_cents, artist_fee_cents = platform_fees.split_total(
         total_fee_cents, _vp, _ap)
@@ -2589,12 +2601,15 @@ def _correct_transaction_amount_if_needed(db, txn, venue_id, artist_id, gig_pay)
     if amount_cents <= txn.get("amount_cents", 0):
         return
     settings = {}
-    for r in db.execute(text("SELECT setting_key, setting_value FROM platform_settings WHERE setting_key IN ('platform_fee_venue_percent', 'platform_fee_artist_percent', 'platform_fee_percent', 'platform_fee_split', 'platform_min_fee')")).fetchall():
+    for r in db.execute(text("SELECT setting_key, setting_value FROM platform_settings WHERE setting_key IN ('platform_fee_venue_percent', 'platform_fee_artist_percent', 'platform_fee_percent', 'platform_fee_split', 'platform_min_fee', 'platform_max_fee')")).fetchall():
         settings[r[0]] = r[1]
     fee_pct = float(settings.get("platform_fee_percent", "10")) / 100
     min_fee_cents = int(float(settings.get("platform_min_fee", "0")) * 100)
+    max_fee_cents = int(float(settings.get("platform_max_fee", "0")) * 100)
     fee_split = settings.get("platform_fee_split", "split")
-    total_fee_cents = max(int(amount_cents * fee_pct), min_fee_cents)
+    from backend.services import platform_fees as _pf3
+    total_fee_cents = _pf3.apply_bounds(int(amount_cents * fee_pct),
+                                        min_fee_cents, max_fee_cents)
     if fee_split == "venue_only":
         venue_fee, artist_fee = total_fee_cents, 0
     elif fee_split == "artist_only":

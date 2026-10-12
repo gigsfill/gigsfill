@@ -506,6 +506,11 @@ async function loadArtistPaymentSettings() {
       if (feeEl && cfg.artist_fee_percent != null) {
         feeEl.textContent = Number(cfg.artist_fee_percent) % 1 === 0 ? cfg.artist_fee_percent : Number(cfg.artist_fee_percent).toFixed(1);
       }
+      // At 0% the sentence would read "minus the GigsFill service fee of 0%",
+      // which describes a deduction that never happens — drop the clause so
+      // the artist simply reads that their gig fee is transferred.
+      var clauseEl = document.getElementById('artistFeeClause');
+      if (clauseEl && Number(cfg.artist_fee_percent || 0) <= 0) clauseEl.remove();
     }
   } catch(e) {}
   await loadArtistConnectStatus();

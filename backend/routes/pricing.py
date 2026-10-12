@@ -32,13 +32,14 @@ def get_public_pricing(request: Request, venue_id: int | None = None, db=Depends
 
     Response shape:
       {
-        "fee_percent":         10,           // total platform fee %
-        "min_fee_dollars":     10.0,         // total minimum fee $
-        "fee_split":           "split",      // "split" | "venue_only" | "artist_only"
+        "fee_percent":         5,            // total platform fee %
+        "min_fee_dollars":     5.0,          // total minimum fee $
+        "max_fee_dollars":     30.0,         // per-gig cap, 0 = none
+        "fee_split":           "split",      // legacy mode, kept for callers
         "venue_fee_percent":   5,            // what the venue actually pays
-        "artist_fee_percent":  5,            // what the artist actually pays
+        "artist_fee_percent":  0,            // what the artist actually pays
         "venue_min_fee_dollars": 5.0,
-        "artist_min_fee_dollars": 5.0,
+        "artist_min_fee_dollars": 0.0,
       }
     """
     settings = {}
@@ -46,7 +47,8 @@ def get_public_pricing(request: Request, venue_id: int | None = None, db=Depends
         for r in db.execute(text(
             "SELECT setting_key, setting_value FROM platform_settings "
             "WHERE setting_key IN ('platform_fee_percent', "
-            "'platform_fee_split', 'platform_min_fee')"
+            "'platform_fee_split', 'platform_min_fee', 'platform_max_fee', "
+            "'platform_fee_venue_percent', 'platform_fee_artist_percent')"
         )).fetchall():
             settings[r[0]] = r[1]
     except Exception:
@@ -80,32 +82,27 @@ def get_public_pricing(request: Request, venue_id: int | None = None, db=Depends
     if venue_absorbs:
         fee_split = "venue_only"
 
-    # Same math the payout scheduler uses. Kept in sync so what the
-    # marketing page shows matches what the artist/venue actually pays.
-    if fee_split == "venue_only":
-        venue_pct = fee_percent
-        artist_pct = 0.0
-        venue_min = min_fee_dollars
-        artist_min = 0.0
-    elif fee_split == "artist_only":
-        venue_pct = 0.0
-        artist_pct = fee_percent
-        venue_min = 0.0
-        artist_min = min_fee_dollars
-    else:  # 'split' (default) — half each, integer division on cents matches production
-        venue_pct = fee_percent / 2.0
-        artist_pct = fee_percent - venue_pct
-        # min-fee split mirrors the cents-based integer split
-        # payout_scheduler does: venue = min//2, artist = min - venue
-        _min_cents = int(round(min_fee_dollars * 100))
-        _v_min_cents = _min_cents // 2
-        _a_min_cents = _min_cents - _v_min_cents
-        venue_min = _v_min_cents / 100.0
-        artist_min = _a_min_cents / 100.0
+    # 2026-10-12: this used to re-derive the two sides from `fee_percent`
+    # and the legacy three-way `platform_fee_split`, which stopped being the
+    # truth on 2026-10-06 when the venue and artist percentages became
+    # independent. With venue 5% / artist 0% it reported 2.5% each — this
+    # page told artists they pay a fee they do not pay. It now asks the same
+    # module production charges from, and splits the minimum with the same
+    # function, so marketing copy cannot drift from the invoice again.
+    from backend.services import platform_fees as _pf
+    venue_pct, artist_pct = _pf.resolve_percents(settings)
+    if venue_absorbs:
+        venue_pct, artist_pct = (venue_pct or 0.0) + (artist_pct or 0.0), 0.0
+    _min_cents = int(round(min_fee_dollars * 100))
+    _v_min_cents, _a_min_cents = _pf.split_total(_min_cents, venue_pct, artist_pct)
+    venue_min = _v_min_cents / 100.0
+    artist_min = _a_min_cents / 100.0
+    max_fee_dollars = _f("platform_max_fee", 0.0)
 
     return {
         "fee_percent":            fee_percent,
         "min_fee_dollars":        min_fee_dollars,
+        "max_fee_dollars":        max_fee_dollars,
         "fee_split":              fee_split,
         "venue_fee_percent":      venue_pct,
         "artist_fee_percent":     artist_pct,

@@ -1233,6 +1233,11 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
               <small style="color:var(--text-gray);font-size:0.62rem;">Floor per gig</small>
             </div>
             <div class="field">
+              <label style="font-size:0.68rem;">Max Fee ($)</label>
+              <input type="number" id="platformMaxFee" min="0" max="5000" step="1" placeholder="0" onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }" style="padding:7px;">
+              <small style="color:var(--text-gray);font-size:0.62rem;">Cap per gig — 0 = none</small>
+            </div>
+            <div class="field">
               <label style="font-size:0.68rem;">Payout Delay</label>
               <input type="number" id="paymentDelayDays" min="0" max="7" step="1" placeholder="1" onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }" style="padding:7px;">
               <small style="color:var(--text-gray);font-size:0.62rem;">Days after gig</small>
@@ -2631,7 +2636,7 @@ function switchTemplatesSubTab(tab) {
 </script>
 <script src="/app/static/js/admin-logs.js"></script>
 <script src="/app/static/js/admin-db.js?v=4"></script>
-<script src="/app/static/js/admin-platform.js?v=18"></script>
+<script src="/app/static/js/admin-platform.js?v=19"></script>
 <script src="/app/static/js/admin-payments.js?v=39"></script>
 <script src="/app/static/js/admin-templates.js?v=2"></script>
 <script src="/app/static/js/admin-affiliate.js?v=3"></script>

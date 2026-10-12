@@ -778,6 +778,7 @@ window._adminConfirm = function(opts) {
       set('platformFeeArtistPercent', d.platform_fee_artist_percent);
       set('platformFeePercent',   d.platform_fee_percent);
       set('platformMinFee',       d.platform_min_fee);
+      set('platformMaxFee',       d.platform_max_fee);
       set('paymentDelayDays',     d.payment_processing_delay_days);
 
 
@@ -823,11 +824,13 @@ window._adminConfirm = function(opts) {
     const venuePct  = get('platformFeeVenuePercent');
     const artistPct = get('platformFeeArtistPercent');
     const minFee     = get('platformMinFee');
+    const maxFee     = get('platformMaxFee');
     const delayDays  = get('paymentDelayDays');
     const payHour    = get('paymentProcessingHour');
     if (venuePct !== '')    payload.platform_fee_venue_percent     = venuePct;
     if (artistPct !== '')   payload.platform_fee_artist_percent    = artistPct;
     if (minFee !== '')      payload.platform_min_fee               = minFee;
+    if (maxFee !== '')      payload.platform_max_fee               = maxFee;
     if (delayDays !== '')   payload.payment_processing_delay_days  = delayDays;
     if (payHour)            payload.payment_processing_hour        = payHour;
     // Only include Stripe keys if they are non-empty and not masked (avoid overwriting with blanks)
@@ -1070,6 +1073,7 @@ window._adminConfirm = function(opts) {
       setField('platformFeeArtistPercent', pay.platform_fee_artist_percent);
       setField('platformFeePercent',   pay.platform_fee_percent);
       setField('platformMinFee',       pay.platform_min_fee);
+      setField('platformMaxFee',       pay.platform_max_fee);
       setField('paymentDelayDays',     pay.payment_processing_delay_days);
       const hour = document.getElementById('paymentProcessingHour');
       if (hour && pay.payment_processing_hour) hour.value = pay.payment_processing_hour;

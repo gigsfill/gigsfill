@@ -31,6 +31,7 @@ SETTING_KEYS = (
     "platform_fee_percent",
     "platform_fee_split",
     "platform_min_fee",
+    "platform_max_fee",
 )
 
 
@@ -93,7 +94,34 @@ def split_total(total_fee_cents, venue_pct, artist_pct, venue_absorbs=False):
     return venue_fee, total_fee_cents - venue_fee
 
 
-def total_fee_cents(amount_cents, venue_pct, artist_pct, min_fee_cents):
+def apply_bounds(total_cents, min_fee_cents=0, max_fee_cents=0):
+    """Floor a computed total by the minimum, then ceiling it by the cap.
+
+    Exists because five call sites compute their own total — booking, settle,
+    reinstate, cancel-audit and the pay-increase path — each with its own
+    percentage handling (one applies a per-venue `fee_pct_override`).
+    Centralising the *bounds* rather than the whole calculation keeps those
+    differences intact while making the cap impossible to apply in four
+    places and forget in the fifth, which is how a venue ends up charged one
+    number while the transaction records another.
+
+    A `max_fee_cents` of 0 or absent means no cap, so an un-migrated database
+    keeps charging exactly what it charged yesterday.
+    """
+    total = max(int(total_cents or 0), int(min_fee_cents or 0))
+    if max_fee_cents and int(max_fee_cents) > 0:
+        total = min(total, int(max_fee_cents))
+    return total
+
+
+def bounds_cents(settings):
+    """(min_fee_cents, max_fee_cents) from a settings dict."""
+    return (int(_f(settings, "platform_min_fee", 0.0) * 100),
+            int(_f(settings, "platform_max_fee", 0.0) * 100))
+
+
+def total_fee_cents(amount_cents, venue_pct, artist_pct, min_fee_cents=0,
+                    max_fee_cents=0):
     """Commission on `amount_cents`, floored by the platform minimum.
 
     A configuration charging nothing charges nothing — the minimum must not
@@ -103,12 +131,13 @@ def total_fee_cents(amount_cents, venue_pct, artist_pct, min_fee_cents):
     denom = (venue_pct or 0.0) + (artist_pct or 0.0)
     if denom <= 0:
         return 0
-    return max(int(int(amount_cents or 0) * denom / 100.0), int(min_fee_cents or 0))
+    return apply_bounds(int(int(amount_cents or 0) * denom / 100.0),
+                        min_fee_cents, max_fee_cents)
 
 
 def compute(amount_cents, settings, venue_absorbs=False):
     """One call: amount + settings → (venue_fee_cents, artist_fee_cents)."""
     venue_pct, artist_pct = resolve_percents(settings)
-    min_cents = int(_f(settings, "platform_min_fee", 0.0) * 100)
-    total = total_fee_cents(amount_cents, venue_pct, artist_pct, min_cents)
+    min_cents, max_cents = bounds_cents(settings)
+    total = total_fee_cents(amount_cents, venue_pct, artist_pct, min_cents, max_cents)
     return split_total(total, venue_pct, artist_pct, venue_absorbs)

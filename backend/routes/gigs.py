@@ -317,7 +317,7 @@ def _recompute_gig_fees(db, gig_id):
 
     settings = {}
     for r in db.execute(
-        text("SELECT setting_key, setting_value FROM platform_settings WHERE setting_key IN ('platform_fee_venue_percent', 'platform_fee_artist_percent', 'platform_fee_percent', 'platform_fee_split', 'platform_min_fee')")
+        text("SELECT setting_key, setting_value FROM platform_settings WHERE setting_key IN ('platform_fee_venue_percent', 'platform_fee_artist_percent', 'platform_fee_percent', 'platform_fee_split', 'platform_min_fee', 'platform_max_fee')")
     ).fetchall():
         settings[r[0]] = r[1]
     fee_pct       = float(settings.get('platform_fee_percent', '10')) / 100
@@ -338,9 +338,12 @@ def _recompute_gig_fees(db, gig_id):
     except Exception:
         pass
     min_fee_cents = int(float(settings.get('platform_min_fee', '0')) * 100)
+    max_fee_cents = int(float(settings.get('platform_max_fee', '0')) * 100)
     fee_split     = settings.get('platform_fee_split', 'split')
+    from backend.services import platform_fees
 
-    total_fee = max(int(total_amount * fee_pct), min_fee_cents)
+    total_fee = platform_fees.apply_bounds(int(total_amount * fee_pct),
+                                           min_fee_cents, max_fee_cents)
     # Read the venue's fee-absorption election from the PARENT ROW's
     # snapshot, not from venues.absorbs_artist_fee. Adding a slot to an
     # existing gig recomputes the whole gig's fees — if we re-read the live
@@ -615,8 +618,10 @@ def _create_booking_transaction(db, gig_id, venue_id, artist_id, pay_amount, gig
         except Exception:
             pass
         min_fee_cents = int(float(settings.get('platform_min_fee', '0')) * 100)
+        max_fee_cents = int(float(settings.get('platform_max_fee', '0')) * 100)
         fee_split     = settings.get('platform_fee_split', 'split')
         tx_status     = 'scheduled'
+        from backend.services import platform_fees
 
         amount_cents = int(float(pay_amount or 0) * 100)
         # Pure-door deals (guarantee_cents=0, door_pct>0) legitimately
@@ -657,7 +662,8 @@ def _create_booking_transaction(db, gig_id, venue_id, artist_id, pay_amount, gig
         # could advertise it, win the booking, then toggle it off before
         # the payout fires.
         _venue_absorbs = _venue_absorbs_artist_fee(db, venue_id)
-        total_fee_cents = max(int(amount_cents * fee_pct), min_fee_cents)
+        total_fee_cents = platform_fees.apply_bounds(int(amount_cents * fee_pct),
+                                                     min_fee_cents, max_fee_cents)
         venue_fee, artist_fee = _apply_fee_split(total_fee_cents, fee_split,
                                                  _venue_absorbs, settings)
 

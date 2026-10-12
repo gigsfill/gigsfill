@@ -576,12 +576,12 @@
     </ul>
     <div class="gf-pricing-block" id="artistPricingBlock">
       <div class="gf-pricing-header">Pricing</div>
-      <div class="gf-pricing-headline">No monthly fees, just per-gig pricing</div>
+      <div class="gf-pricing-headline" data-role="artist-headline">No monthly fees, just per-gig pricing</div>
       <div class="gf-pricing-detail">
         <span class="gf-pricing-fee" data-role="artist-fee">Loading…</span>
         <span class="gf-pricing-min" data-role="artist-min"></span>
       </div>
-      <div class="gf-pricing-note">Deducted from your final gig payout. No signup or subscription fees and never any hidden costs.</div>
+      <div class="gf-pricing-note" data-role="artist-note">Deducted from your final gig payout. No signup or subscription fees and never any hidden costs.</div>
     </div>
     <div class="gf-feature-modal-footer">
       <a class="btn primary" href="/app/signup-new.html">Create Artist Account</a>
@@ -612,12 +612,12 @@
     </ul>
     <div class="gf-pricing-block" id="venuePricingBlock">
       <div class="gf-pricing-header">Pricing</div>
-      <div class="gf-pricing-headline">No monthly fees, just per-gig pricing</div>
+      <div class="gf-pricing-headline" data-role="venue-headline">No monthly fees, just per-gig pricing</div>
       <div class="gf-pricing-detail">
         <span class="gf-pricing-fee" data-role="venue-fee">Loading…</span>
         <span class="gf-pricing-min" data-role="venue-min"></span>
       </div>
-      <div class="gf-pricing-note">Added to your gig fee and charged after gig completes. No signup or subscription fees and never any hidden costs.</div>
+      <div class="gf-pricing-note" data-role="venue-note">Added to your gig fee and charged after gig completes. No signup or subscription fees and never any hidden costs.</div>
     </div>
     <div class="gf-feature-modal-footer">
       <a class="btn primary" href="/app/signup-new.html?role=venue">Create Venue Account</a>
@@ -764,19 +764,40 @@
     if (n <= 0) return 'No fee';
     return n % 1 === 0 ? `${Math.round(n)}% per booked gig` : `${n.toFixed(1)}% per booked gig`;
   }
+  // One parenthetical, not two — "($5 minimum) (capped at $30)" reads like
+  // two separate caveats when it is one range.
+  function _money(d) {
+    const n = Number(d) || 0;
+    return n % 1 === 0 ? `$${Math.round(n)}` : `$${n.toFixed(2)}`;
+  }
+  function _fmtBounds(minD, maxD) {
+    const lo = Number(minD) || 0, hi = Number(maxD) || 0;
+    const parts = [];
+    if (lo > 0) parts.push(`${_money(lo)} minimum`);
+    if (hi > 0) parts.push(`${_money(hi)} cap`);
+    return parts.length ? `(${parts.join(', ')})` : '';
+  }
   async function _renderPricing(which) {
     const p = await _loadPricing();
     if (!p) return;  // silent — the "Loading…" placeholder stays but the modal is still usable
-    if (which === 'artist') {
-      const fee = document.querySelector('#artistPricingBlock [data-role="artist-fee"]');
-      const min = document.querySelector('#artistPricingBlock [data-role="artist-min"]');
-      if (fee) fee.textContent = _fmtPct(p.artist_fee_percent);
-      if (min) min.textContent = _fmtMin(p.artist_min_fee_dollars);
-    } else {
-      const fee = document.querySelector('#venuePricingBlock [data-role="venue-fee"]');
-      const min = document.querySelector('#venuePricingBlock [data-role="venue-min"]');
-      if (fee) fee.textContent = _fmtPct(p.venue_fee_percent);
-      if (min) min.textContent = _fmtMin(p.venue_min_fee_dollars);
+    const side = which === 'artist' ? 'artist' : 'venue';
+    const root = document.getElementById(side === 'artist' ? 'artistPricingBlock' : 'venuePricingBlock');
+    if (!root) return;
+    const pick = (role) => root.querySelector(`[data-role="${side}-${role}"]`);
+    const pct = Number(side === 'artist' ? p.artist_fee_percent : p.venue_fee_percent) || 0;
+    const minD = side === 'artist' ? p.artist_min_fee_dollars : p.venue_min_fee_dollars;
+
+    const fee = pick('fee'), min = pick('min'), head = pick('headline'), note = pick('note');
+    if (fee) fee.textContent = _fmtPct(pct);
+    // A side that pays nothing has no minimum and no cap to state, and the
+    // stock copy ("deducted from your payout") would describe a deduction
+    // that never happens.
+    if (min) min.textContent = pct > 0 ? _fmtBounds(minD, p.max_fee_dollars) : '';
+    if (pct <= 0) {
+      if (head) head.textContent = side === 'artist'
+        ? 'Always free for artists' : 'Always free for venues';
+      if (note) note.textContent = 'No per-gig fee, no signup fee, no subscription. '
+        + (side === 'artist' ? 'You keep your full gig pay.' : 'You pay only the artist.');
     }
   }
 

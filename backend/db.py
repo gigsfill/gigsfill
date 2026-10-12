@@ -1858,6 +1858,7 @@ def setup_database():
         ("platform_fee_percent", "10", "DERIVED: venue % + artist %. Maintained automatically; do not set directly."),
         ("platform_fee_split", "split", "LEGACY (pre-2026-10-06). Only read when the two percent keys are absent."),
         ("platform_min_fee", "20", "Minimum platform fee in dollars"),
+        ("platform_max_fee", "0", "Maximum platform fee per gig in dollars (0 = no cap)"),
         ("payments_enabled", "1", "DEPRECATED (Jul 1 2026 — Test Mode removed). Kept for historical rows; code always treats payments as live."),
         ("payout_time", "17:00", "Daily payout time in 24hr format (HH:MM)"),
         ("platform_timezone", "America/Los_Angeles", "Platform timezone for scheduling (IANA format)"),
