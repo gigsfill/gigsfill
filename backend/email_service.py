@@ -163,6 +163,23 @@ def decorate_unsubscribe(msg, body_html, user_id, notification_type,
     return body_html
 
 
+def transport_needs_password() -> bool:
+    """Does the live transport actually require an SMTP password?
+
+    The Zoho Mail HTTPS API authenticates with OAuth tokens from `.env` and
+    never looks at `platform_email_password`; only the SMTP fallback below
+    does. Several call sites used to refuse to send when the password was
+    blank, which was correct in the SMTP era and became a trap afterwards:
+    clearing an unused credential would have silently stopped all platform
+    mail, with the Zoho path never reached.
+    """
+    try:
+        from backend.services import zoho_mail
+        return not zoho_mail.is_configured()
+    except Exception:
+        return True
+
+
 def _smtp_send(server_host, port, username, password, msg):
     """Single chokepoint for outbound mail.
 
@@ -453,7 +470,8 @@ class EmailService:
         try:
             from email.mime.text import MIMEText
             from email.mime.multipart import MIMEMultipart
-            if not self.smtp_username or not self.smtp_password:
+            if not self.smtp_username or (transport_needs_password()
+                                          and not self.smtp_password):
                 return
             recipients = [self.smtp_username]
             try:

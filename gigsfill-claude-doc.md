@@ -8,6 +8,23 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12ae (Clearing a dead credential would have stopped all platform mail):** Asked to delete the two SMTP passwords since nothing uses them. Nothing does — and deleting them would have killed every outbound email on the platform.
+
+  **Four call sites refused to send on a blank password**, `send_email` (`scheduler.py:313`) first among them:
+
+      if not smtp_config['username'] or not smtp_config['password']:
+          return False
+
+  That guard runs *before* `_smtp_send`, which is where the Zoho handoff lives. So a blank password short-circuits to `return False` and the HTTPS transport is never reached. Correct in the SMTP era, a trap the moment the transport moved — the field is labelled "fallback only" in the UI while still gating the path that does not use it.
+
+  `email_service.transport_needs_password()` now answers the real question — it is False whenever `zoho_mail.is_configured()` — and the three *sending* guards consult it (`scheduler.py` 313 and 1806, `email_service.py` 456). A blank **username** is still refused, since the From address is not optional. The fourth guard (`scheduler.py:2823`) is the IMAP bounce poll, which genuinely needs its own password and is untouched.
+
+  Then `platform_email_password` and `support_email_password` were cleared. `bounce_check_imap_password` stays: `bounce_check_enabled` is true and the scheduler polls `booking@gigsfill.com` over IMAP every 30 minutes (IMAP is not blocked, only SMTP).
+
+  **Watch for this shape elsewhere:** a precondition written for an old transport, left in front of the new one. It fails closed and silently — nothing throws, mail just stops.
+
+  Verified by sending one real message through the live service with both passwords blank: delivered, over Zoho, From `jcarta@gigsfill.com`. The `platform_email` change also retired the *"no account can send as john@johncarta.com; sending as booking@gigsfill.com"* fallback — zero such warnings since. 820 passing.
+
 - **2026-10-12ad (Show/hide on the admin password fields — and why it cannot show the stored one):** Asked for an eyeball on the Platform Settings passwords, to check what they are set to.
 
   **The stored value never reaches the browser.** `GET /api/admin/settings` returns `••••••••` for the three sensitive keys (`_mask`) and the PUT skips any value starting with `•` so a save cannot overwrite a real secret with the placeholder. That is a deliberate control and the reason a plain type-toggle would have revealed dots and taught nobody anything.

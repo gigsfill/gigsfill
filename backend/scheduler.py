@@ -310,7 +310,9 @@ def send_email(smtp_config, to_email, subject, body_html,
     lands on the sending domain — which is the same domain that carries
     contracts and payout notices.
     """
-    if not smtp_config['username'] or not smtp_config['password']:
+    from backend.email_service import transport_needs_password
+    if not smtp_config['username'] or (transport_needs_password()
+                                       and not smtp_config['password']):
         return False
 
     try:
@@ -1803,7 +1805,9 @@ def run_scheduled_emails():
         cursor = conn.cursor()
 
         smtp_config = get_smtp_settings(cursor)
-        if not smtp_config['username'] or not smtp_config['password']:
+        from backend.email_service import transport_needs_password
+        if not smtp_config['username'] or (transport_needs_password()
+                                           and not smtp_config['password']):
             # Audit fix (May 2026 part 3): elevate to ERROR (was WARNING)
             # so the gap is visible in journalctl filters that admins use
             # to look for failures. The previous WARNING blended in with
