@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12w (Who is waiting on me — a question the per-user view could not answer):** Four asks that turned out to be one shape.
+
+  **The per-user panel could only be reached by first knowing which user to look at.** That is fine for "what have I said to this person" and useless for "who is waiting on me", which is the question you open the Messages tab to ask. So there is now a fourth sub-tab, **User Messages**, listing every conversation across all users by last activity, with the same open/reply/delete/mark-read behaviour and a `+ New conversation` that picks the user from a dropdown. The Directory panel stays — it is the right place to write to a specific person while looking at their record — and both read and write the same rows, so a reply from either appears in the other.
+
+  **The badge chain is the existing one.** `unread_total` from `GET /api/admin/user-threads` → `#userMessagesBadge` → `_updateMessagesTotalBadge()` → the top-level Messages badge, exactly as the other three sub-tabs do it.
+
+  **Unread pins a user to the top of the Directory**, with an amber wash and an inset bar down the row. Applied *after* the sort rather than folded into it, so the column arrows keep meaning what they say — this is a pin, not a different ordering — and the pinned block keeps the chosen sort inside itself. Once read, the user drops back into the normal order on its own.
+
+  **An inbound reply now emails us.** Nothing did before: a user could answer and nobody found out until someone happened to open the admin page. It routes to the admin who started the thread (most recent `admin_user_id`), falling back to `support_email` then `support@gigsfill.com`, and the CTA deep-links to `#usermsg-<id>` — `_messagesActivate` reads that hash and lands on the right sub-tab instead of snapping to Demo Requests. The send is wrapped in try/except: the reply is already committed and the page is about to say so, so a mail failure must not turn a successful reply into an error page.
+
+  Verified by running the real `reply_submit` coroutine with the transport stubbed (exactly one mail, to the thread's admin, with the right subject, body and deep link — nothing delivered), and in the browser: the unread row pinned first with the amber wash, both badges showing 1 and both clearing on open. 820 passing. `admin-directory.js` → `?v=20`, `admin-user-messages.js` new at `?v=1`.
+
 - **2026-10-12v (A Messages column, and links a human would recognise):** Two asks on the Users tab.
 
   **Messages column**, total plus an amber "N new" badge, sorted so unread floats to the top (`unread * 100000 + total`). Collapsed threads in the detail panel carry the same badge.
@@ -4258,6 +4270,23 @@ so a new unread surface must call that endpoint or it will stick forever. Every 
 the history quoted beneath under "Earlier in this conversation"; template
 `admin_user_message`. Newest-first ordering throughout — the list, each thread,
 and the quoted history — because that is the order mail is read in.
+
+**Two UIs over the same rows.** `Messages → User Messages`
+(`app/static/js/admin-user-messages.js`) lists every conversation across all
+users, newest activity first — "who is waiting on me". The Directory's
+user-detail panel answers "what have I said to this person". Both read and
+write the same `user_message_threads` rows, so a reply sent from either shows
+up in the other; a change to one usually belongs in both.
+`GET /api/admin/user-threads` backs the aggregated view and returns
+`unread_total` for the sub-tab badge, which feeds the top-level Messages badge
+through `_updateMessagesTotalBadge()`.
+
+**An inbound reply emails the admin** (`_notify_admin_of_reply` in
+`routes/user_messages.py`, template `admin_user_reply_notice`). Recipient is
+the admin who started the thread — the most recent `admin_user_id` on it —
+falling back to the `support_email` platform setting, then
+`support@gigsfill.com`. The link is `/app/admin.html#usermsg-<id>`, which opens
+the User Messages sub-tab with that conversation expanded.
 
 **UI** is `app/static/js/admin-directory.js` (`_dirLoadComms` and friends),
 rendered into `#dirCommsWrap` inside the user detail modal. Messages are

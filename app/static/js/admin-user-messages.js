@@ -1,0 +1,284 @@
+/* ──────────────────────────────────────────────────────────────────────────
+ * Admin → "Messages" tab → "User Messages" sub-tab
+ *
+ * The same admin<->user conversations the Directory's user-detail modal
+ * shows, gathered across every user and ordered by who is waiting longest.
+ * The detail modal answers "what have I said to this person"; this answers
+ * "who is waiting on me", which is the question you open the Messages tab
+ * to ask. Both read and write the same `user_message_threads` rows, so a
+ * reply sent from either place shows up in the other.
+ *
+ * Endpoints (all in backend/routes/admin.py):
+ *   GET    /api/admin/user-threads            every thread, newest first
+ *   POST   /api/admin/threads/{id}/messages   reply (emails the whole thread)
+ *   POST   /api/admin/threads/{id}/read       opening a thread is reading it
+ *   DELETE /api/admin/threads/{id}            delete thread + messages
+ *   POST   /api/admin/users/{uid}/threads     start a new conversation
+ * ────────────────────────────────────────────────────────────────────────── */
+(function () {
+  'use strict';
+
+  const esc = (v) => String(v == null ? '' : v)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+  const when = (v) => v
+    ? new Date(String(v).replace(' ', 'T') + 'Z')
+        .toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+    : '';
+
+  let threads = [];
+  let openId = null;
+  let users = null;          // lazily loaded, only for the new-conversation picker
+
+  // ── Message block ───────────────────────────────────────────────────────
+  // Full width, no bubbles; the other party carries a violet wash and an
+  // accent rule, your own sits plain. Same rule as the user-detail panel,
+  // the email and the /m/ reply page.
+  function message(m) {
+    const mine = m.kind === 'admin';
+    const skin = mine
+      ? 'border-left:3px solid transparent;'
+      : 'background:rgba(139,92,246,0.10);border-left:3px solid rgba(139,92,246,0.55);';
+    return `
+      <div style="padding:10px 12px;border-bottom:1px solid rgba(255,255,255,0.05);${skin}">
+        <div style="font-size:0.68rem;margin-bottom:5px;font-weight:600;color:${mine ? 'var(--cyan)' : '#c4b5fd'};">
+          ${mine ? 'You' : esc(m.sender_name || 'Them')}
+          <span style="color:var(--text-gray);font-weight:400;"> · ${esc(when(m.created_at))}</span>
+          ${m.emailed === 0 && mine ? ' <span style="color:#fbbf24;font-weight:400;">· not delivered</span>' : ''}
+        </div>
+        <div style="font-size:0.84rem;line-height:1.6;color:var(--text);
+                    white-space:pre-wrap;word-break:break-word;">${esc(m.body)}</div>
+      </div>`;
+  }
+
+  function threadBlock(t) {
+    const open = openId === t.id;
+    const last = (t.messages || [])[0];
+    const badge = (!open && t.unread)
+      ? ` <span style="background:#fbbf24;color:#1a1200;border-radius:9px;padding:1px 7px;font-size:0.62rem;font-weight:800;vertical-align:middle;">${t.unread} new</span>`
+      : '';
+    return `
+      <div id="umThread_${t.id}" style="border:1px solid rgba(148,163,184,0.32);border-radius:10px;margin-bottom:10px;overflow:hidden;">
+        <div style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:rgba(255,255,255,0.02);">
+          <div style="flex:1;cursor:pointer;min-width:0;" onclick="window._umToggle(${t.id})">
+            <div style="font-size:0.82rem;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+              ${esc(t.user_name)}<span style="color:var(--text-gray);font-weight:400;"> · ${esc(t.subject)}</span>${badge}
+            </div>
+            <div style="font-size:0.68rem;color:var(--text-gray);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+              ${esc(t.email || '')} · ${esc(when(t.last_message_at))} · ${(t.messages || []).length} message${(t.messages || []).length === 1 ? '' : 's'}
+              ${last ? ' · ' + esc(String(last.body).slice(0, 60)) : ''}
+            </div>
+          </div>
+          <button onclick="window._umDelete(${t.id})" title="Delete this conversation"
+            style="background:none;border:none;color:var(--text-gray);font-size:0.95rem;cursor:pointer;padding:2px 6px;">🗑</button>
+          <button onclick="window._umToggle(${t.id})"
+            style="background:none;border:none;color:var(--cyan);font-size:0.75rem;cursor:pointer;">${open ? 'Hide' : 'Open'}</button>
+        </div>
+        ${open ? `
+        <div style="padding:12px;border-top:1px solid rgba(148,163,184,0.32);">
+          <textarea id="umReply_${t.id}" rows="3" maxlength="8000" placeholder="Reply…"
+            style="width:100%;background:rgba(0,0,0,0.25);color:var(--text);
+                   border:1px solid var(--border);border-radius:8px;padding:9px 10px;
+                   font-size:0.82rem;font-family:inherit;resize:vertical;box-sizing:border-box;"></textarea>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px;">
+            <span id="umHint_${t.id}" style="font-size:0.7rem;color:var(--text-gray);">Emails the whole conversation to ${esc(t.email || '')}.</span>
+            <button onclick="window._umSendReply(${t.id})"
+              style="padding:7px 16px;border-radius:6px;background:rgba(6,182,212,0.2);
+                     border:1px solid rgba(6,182,212,0.5);color:var(--cyan);
+                     font-size:0.78rem;font-weight:600;cursor:pointer;">Send</button>
+          </div>
+          <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border);">
+            ${(t.messages || []).map(message).join('')}
+          </div>
+        </div>` : ''}
+      </div>`;
+  }
+
+  function render() {
+    const el = document.getElementById('userMessagesList');
+    if (!el) return;
+    el.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;">
+        <div style="font-size:0.72rem;color:var(--text-gray);">
+          ${threads.length} conversation${threads.length === 1 ? '' : 's'}
+        </div>
+        <button onclick="window._umNewThread()"
+          style="padding:6px 13px;border-radius:6px;background:rgba(139,92,246,0.2);
+                 border:1px solid rgba(139,92,246,0.5);color:#c4b5fd;
+                 font-size:0.75rem;font-weight:600;cursor:pointer;">+ New conversation</button>
+      </div>
+      <div id="umNewBox"></div>
+      ${threads.length ? threads.map(threadBlock).join('')
+        : '<div style="color:var(--text-gray);font-size:0.78rem;padding:8px 2px;">No conversations with users yet.</div>'}`;
+  }
+
+  // ── Load ────────────────────────────────────────────────────────────────
+  // Captures the open thread's draft across a reload for the same reason the
+  // directory panel does: a refresh replaces the markup wholesale.
+  window.loadUserMessages = async function () {
+    const el = document.getElementById('userMessagesList');
+    if (!el) return;
+    const draft = openId ? (document.getElementById('umReply_' + openId) || {}).value : '';
+    if (!threads.length) {
+      el.innerHTML = '<div style="color:var(--text-gray);font-size:0.78rem;padding:8px 2px;">Loading…</div>';
+    }
+    let data;
+    try {
+      data = await window.apiGetSafe('/api/admin/user-threads');
+    } catch (e) {
+      el.innerHTML = `<div style="color:#fca5a5;font-size:0.78rem;padding:8px 2px;">${esc(e.message || 'Could not load conversations.')}</div>`;
+      return;
+    }
+    threads = data.threads || [];
+    render();
+    if (draft) {
+      const box = document.getElementById('umReply_' + openId);
+      if (box && !box.value) box.value = draft;
+    }
+    _setBadge(data.unread_total || 0);
+    _deepLink();
+  };
+
+  function _setBadge(n) {
+    const b = document.getElementById('userMessagesBadge');
+    if (b) {
+      b.textContent = n || '';
+      b.style.display = n ? 'inline-block' : 'none';
+    }
+    if (typeof window._updateMessagesTotalBadge === 'function') window._updateMessagesTotalBadge();
+  }
+
+  // The notification email links to #usermsg-<id>; open that thread once.
+  let _deepLinked = false;
+  function _deepLink() {
+    if (_deepLinked) return;
+    const m = /^#usermsg-(\d+)$/.exec(window.location.hash || '');
+    if (!m) return;
+    _deepLinked = true;
+    const id = parseInt(m[1], 10);
+    if (!threads.some(t => t.id === id)) return;
+    window._umToggle(id);
+    const node = document.getElementById('umThread_' + id);
+    if (node) node.scrollIntoView({ block: 'center' });
+  }
+
+  // ── Actions ─────────────────────────────────────────────────────────────
+  window._umToggle = function (id) {
+    const opening = openId !== id;
+    openId = opening ? id : null;
+    render();
+    if (opening) _markRead(id);
+  };
+
+  async function _markRead(id) {
+    const t = threads.find(x => x.id === id);
+    if (!t || !t.unread) return;
+    try {
+      await window.apiPostSafe(`/api/admin/threads/${id}/read`, {});
+      (t.messages || []).forEach(m => { if (m.kind === 'user') m.read_by_admin = 1; });
+      t.unread = 0;
+      _setBadge(threads.reduce((n, x) => n + (x.unread || 0), 0));
+    } catch (e) { /* corrects itself on the next load */ }
+  }
+
+  window._umSendReply = async function (id) {
+    const box  = document.getElementById('umReply_' + id);
+    const hint = document.getElementById('umHint_' + id);
+    if (!box || !box.value.trim()) {
+      if (hint) { hint.textContent = 'Write something first.'; hint.style.color = '#fbbf24'; }
+      return;
+    }
+    if (hint) { hint.textContent = 'Sending…'; hint.style.color = 'var(--text-gray)'; }
+    try {
+      await window.apiPostSafe(`/api/admin/threads/${id}/messages`, { body: box.value });
+      box.value = '';
+      await window.loadUserMessages();
+    } catch (e) {
+      if (hint) { hint.textContent = e.message || 'Could not send.'; hint.style.color = '#fca5a5'; }
+    }
+  };
+
+  window._umDelete = function (id) {
+    const go = async () => {
+      try {
+        await window.apiDeleteSafe(`/api/admin/threads/${id}`);
+        if (openId === id) openId = null;
+        await window.loadUserMessages();
+      } catch (e) {
+        if (window.showErrorModal) window.showErrorModal('Could not delete', e.message || 'Please try again.');
+        else alert(e.message || 'Could not delete.');
+      }
+    };
+    if (window.showConfirm) {
+      window.showConfirm('Delete conversation',
+        'This removes the conversation and every message in it. It cannot be undone.',
+        go, null, { tone: 'warning', confirmLabel: 'Delete', confirmStyle: 'danger' });
+      return;
+    }
+    if (confirm('Delete this conversation and every message in it?')) go();
+  };
+
+  // ── New conversation ────────────────────────────────────────────────────
+  window._umNewThread = async function () {
+    const box = document.getElementById('umNewBox');
+    if (!box) return;
+    if (box.innerHTML.trim()) { box.innerHTML = ''; return; }
+    if (!users) {
+      box.innerHTML = '<div style="color:var(--text-gray);font-size:0.78rem;padding:6px 2px;">Loading users…</div>';
+      try {
+        users = await window.apiGetSafe('/api/admin/directory/users');
+      } catch (e) {
+        box.innerHTML = `<div style="color:#fca5a5;font-size:0.78rem;">${esc(e.message || 'Could not load users.')}</div>`;
+        return;
+      }
+    }
+    const opts = users
+      .slice()
+      .sort((a, b) => String(a.email || '').localeCompare(String(b.email || '')))
+      .map(u => {
+        const nm = ((u.first_name || '') + ' ' + (u.last_name || '')).trim();
+        return `<option value="${u.id}">${esc(nm ? nm + ' — ' + u.email : u.email)}</option>`;
+      }).join('');
+    box.innerHTML = `
+      <div style="border:1px solid rgba(139,92,246,0.4);border-radius:10px;padding:12px;margin-bottom:12px;">
+        <select id="umNewUser" style="width:100%;box-sizing:border-box;background:rgba(0,0,0,0.25);color:var(--text);
+                 border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:0.82rem;">
+          ${opts}
+        </select>
+        <input id="umNewSubject" type="text" maxlength="150" placeholder="Subject"
+          style="width:100%;box-sizing:border-box;margin-top:8px;background:rgba(0,0,0,0.25);color:var(--text);
+                 border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:0.82rem;">
+        <textarea id="umNewBody" rows="4" maxlength="8000" placeholder="Write to them…"
+          style="width:100%;box-sizing:border-box;margin-top:8px;background:rgba(0,0,0,0.25);color:var(--text);
+                 border:1px solid var(--border);border-radius:8px;padding:9px 10px;
+                 font-size:0.82rem;font-family:inherit;resize:vertical;"></textarea>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px;">
+          <span id="umNewHint" style="font-size:0.7rem;color:var(--text-gray);">Starts a separate conversation with its own subject.</span>
+          <button onclick="window._umSendNew()"
+            style="padding:7px 16px;border-radius:6px;background:rgba(139,92,246,0.25);
+                   border:1px solid rgba(139,92,246,0.6);color:#c4b5fd;
+                   font-size:0.78rem;font-weight:600;cursor:pointer;">Send</button>
+        </div>
+      </div>`;
+  };
+
+  window._umSendNew = async function () {
+    const uid  = document.getElementById('umNewUser');
+    const subj = document.getElementById('umNewSubject');
+    const body = document.getElementById('umNewBody');
+    const hint = document.getElementById('umNewHint');
+    if (!uid || !uid.value) { if (hint) { hint.textContent = 'Pick a user first.'; hint.style.color = '#fbbf24'; } return; }
+    if (!body || !body.value.trim()) { if (hint) { hint.textContent = 'Write something first.'; hint.style.color = '#fbbf24'; } return; }
+    if (hint) { hint.textContent = 'Sending…'; hint.style.color = 'var(--text-gray)'; }
+    try {
+      await window.apiPostSafe(`/api/admin/users/${uid.value}/threads`,
+        { subject: subj ? subj.value : '', body: body.value });
+      const box = document.getElementById('umNewBox');
+      if (box) box.innerHTML = '';
+      await window.loadUserMessages();
+    } catch (e) {
+      if (hint) { hint.textContent = e.message || 'Could not send.'; hint.style.color = '#fca5a5'; }
+    }
+  };
+})();

@@ -1551,6 +1551,41 @@ TEMPLATES = {
 </table>'''
     },
 
+    # Inbound side of admin_user_message: the user wrote back, and without
+    # this nobody on our side finds out until they next open the admin page.
+    "admin_user_reply_notice": {
+        "subject": '{{user_name}} replied — {{subject}}',
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<p style="margin: 0 0 6px 0; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; color: #9ca3af; font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif;">Reply from {{user_name}}</p>
+<p style="margin: 0 0 20px 0; font-size: 15px; color: #111827; font-weight: 600; font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif;">{{subject}}</p>
+<div style="background: #f5f3ff; border-left: 3px solid #8b5cf6; padding: 12px 14px; margin: 0 0 24px;">{{body_html}}</div>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 0 0 6px 0;">
+<tbody>
+<tr>
+<td style="border-radius: 6px; background-color: #8b5cf6; line-height: 0; font-size: 0;"><a href="{{thread_url}}" style="display: inline-block; padding: 13px 26px; font-size: 15px; line-height: 20px; font-weight: 600; color: #ffffff; text-decoration: none;">Open in admin</a></td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>'''
+    },
+
     "venue_gig_reminder": {
         "subject": '{{venue_name}} still needs an artist on {{date}}',
         "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">

@@ -133,6 +133,76 @@ def _thread_or_none(db, thread_id: int):
     """), {"t": thread_id}).mappings().first()
 
 
+ADMIN_FALLBACK_EMAIL = "support@gigsfill.com"
+
+
+def _admin_recipient(db, thread_id: int) -> str:
+    """Whoever started this conversation, else the support mailbox.
+
+    The thread belongs to the admin who opened it — routing the reply
+    anywhere else makes the answer somebody else's problem. `admin_user_id`
+    is stamped on each outbound message, so the most recent one names the
+    person actually in the exchange.
+    """
+    row = db.execute(text("""
+        SELECT u.email FROM user_messages m
+          JOIN users u ON u.id = m.admin_user_id
+         WHERE m.thread_id = :t AND m.kind = 'admin' AND m.admin_user_id IS NOT NULL
+         ORDER BY m.id DESC LIMIT 1
+    """), {"t": int(thread_id)}).scalar()
+    if row:
+        return row
+    setting = db.execute(text(
+        "SELECT setting_value FROM platform_settings WHERE setting_key = 'support_email'"
+    )).scalar()
+    return setting or ADMIN_FALLBACK_EMAIL
+
+
+def _notify_admin_of_reply(db, thread_id: int, thread_row, body: str) -> bool:
+    """Tell our side that the user wrote back."""
+    from backend.scheduler import get_smtp_settings, send_email
+    from backend.db import get_db_connection
+    from backend.email_service import site_base_url
+
+    to = _admin_recipient(db, thread_id)
+    base = site_base_url(db)
+    who = db.execute(text("""
+        SELECT COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '') AS nm, u.email
+        FROM users u WHERE u.id = :u
+    """), {"u": thread_row["user_id"]}).mappings().first()
+    name = ((who["nm"] or "").strip() if who else "") or (who["email"] if who else "Someone")
+
+    variables = {
+        "user_name": name,
+        "subject": thread_row["subject"] or "(no subject)",
+        "body_html": body_to_html(body, color="#374151", size=15),
+        # Lands on the User Messages sub-tab with this conversation open.
+        "thread_url": f"{base}/app/admin.html#usermsg-{thread_id}",
+    }
+    tpl = db.execute(text("SELECT subject, body FROM email_templates "
+                          "WHERE template_key = 'admin_user_reply_notice' LIMIT 1")).mappings().first()
+    if not tpl:
+        from backend.email_templates import TEMPLATES as _T
+        tpl = _T.get("admin_user_reply_notice")
+    if not tpl:
+        return False
+
+    def _render(src):
+        out = src or ""
+        for k, v in variables.items():
+            out = out.replace("{{%s}}" % k, str(v or ""))
+        return out
+
+    conn = get_db_connection()
+    try:
+        smtp = get_smtp_settings(conn.cursor())
+    finally:
+        conn.close()
+    ok = bool(send_email(smtp, to, _render(tpl["subject"]), _render(tpl["body"])))
+    logger.info("[USER MSG] admin notice thread=%s to=%s ok=%s", thread_id, to, ok)
+    return ok
+
+
 @router.get("/m/{token}", response_class=HTMLResponse)
 def reply_page(token: str, db=Depends(get_db)):
     try:
@@ -194,5 +264,11 @@ async def reply_submit(token: str, request: Request, db=Depends(get_db)):
                     "WHERE id = :t"), {"t": thread_id})
     db.commit()
     logger.info(f"[USER MSG] reply on thread={thread_id} ({len(body)} chars)")
+    try:
+        _notify_admin_of_reply(db, thread_id, t, body)
+    except Exception:
+        # The reply is already saved and the page is about to say so. A mail
+        # failure must not turn a successful reply into an error page.
+        logger.exception("[USER MSG] admin notification failed thread=%s", thread_id)
     return HTMLResponse(_page("Sent",
         '<h1 style="font-size:20px;margin:0;">Thanks — got it</h1>'))

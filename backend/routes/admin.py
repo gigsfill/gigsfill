@@ -4344,6 +4344,38 @@ def _append_and_send(db, admin, user_row: dict, thread_id: int,
     return {"ok": True, "threads": _user_threads(db, user_row["id"])}
 
 
+@router.get("/api/admin/user-threads")
+def admin_all_user_threads(limit: int = 200, admin=Depends(check_admin), db=Depends(get_db)):
+    """Every admin<->user conversation, newest activity first.
+
+    The per-user view in the Directory detail modal answers "what have I said
+    to this person"; this one answers "who is waiting on me", which is the
+    question you actually open the Messages tab to ask.
+    """
+    rows = db.execute(text("""
+        SELECT t.id, t.subject, t.created_at, t.last_message_at,
+               t.user_id,
+               COALESCE(u.first_name, '') AS first_name,
+               COALESCE(u.last_name, '')  AS last_name,
+               u.email
+          FROM user_message_threads t
+          JOIN users u ON u.id = t.user_id
+         ORDER BY t.last_message_at DESC, t.id DESC
+         LIMIT :lim
+    """), {"lim": max(1, min(int(limit or 200), 1000))}).mappings().all()
+    out, unread_total = [], 0
+    for r in rows:
+        t = dict(r)
+        t["user_name"] = (f"{r['first_name']} {r['last_name']}".strip()
+                          or r["email"] or f"User {r['user_id']}")
+        t["messages"] = _thread_messages(db, t["id"])
+        t["unread"] = sum(1 for m in t["messages"]
+                          if m["kind"] == "user" and not m["read_by_admin"])
+        unread_total += t["unread"]
+        out.append(t)
+    return {"threads": out, "unread_total": unread_total}
+
+
 @router.post("/api/admin/threads/{thread_id}/read")
 def admin_mark_thread_read(thread_id: int, admin=Depends(check_admin), db=Depends(get_db)):
     """Opening a thread is what marks it read — nothing else ever cleared the

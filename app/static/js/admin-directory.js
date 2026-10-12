@@ -196,6 +196,13 @@
         return s.sort.dir * String(av).localeCompare(String(bv));
       });
     }
+    // Unread mail pins a user to the top whatever the sort is, and the
+    // pinned block keeps the chosen sort inside itself. Applied after the
+    // sort rather than folded into it so the column arrows keep meaning
+    // what they say — this is a pin, not a different ordering.
+    if (type === 'users') {
+      s.filtered.sort((a, b) => ((b.messages_unread || 0) > 0) - ((a.messages_unread || 0) > 0));
+    }
     _renderTable(type);
   }
 
@@ -239,9 +246,15 @@
     if (type === 'users') head += `<th style="${hdr}text-align:right;"></th>`;
     const td = 'padding:6px 8px;font-size:0.72rem;color:var(--text);border-bottom:1px solid rgba(255,255,255,0.04);white-space:nowrap;';
     const body = slice.map(row => {
-      const cells = cols.map(([key, , render]) => {
+      const unread = type === 'users' && (row.messages_unread || 0) > 0;
+      const rowTd = unread
+        ? td + 'background:rgba(251,191,36,0.10);box-shadow:inset 3px 0 0 #fbbf24;'
+        : td;
+      const cells = cols.map(([key, , render], i) => {
         const html = render ? render(row) : esc(String(row[key] ?? '—'));
-        return `<td style="${td}">${html}</td>`;
+        // The inset bar is drawn once, on the first cell, so it reads as one
+        // stripe down the row rather than a repeat on every column.
+        return `<td style="${i === 0 ? rowTd : rowTd.replace('box-shadow:inset 3px 0 0 #fbbf24;', '')}">${html}</td>`;
       }).join('');
       let actions = '';
       if (type === 'users') {
