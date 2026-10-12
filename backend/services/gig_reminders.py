@@ -537,8 +537,15 @@ def send_reminder_emails(db, gig: dict, recipients: dict, note: str) -> int:
                 "date": format_email_date(gig.get("date")) or gig.get("date") or "",
                 "venue_note": note_html,
                 "slots_html": slots_html,
+                # `blast_token` is what lets a non-preferred artist book a
+                # gig they were emailed about — see the note in
+                # routes/gig_reminders.py. Appended only when the gig
+                # carries one; a preferred-only reminder does not need it
+                # and should not imply the gig is open to all.
                 "booking_url": (f'{base}/app/artist-book-gigs.html'
-                                f'?artist_id={a["artist_id"]}&open_gig={gig["id"]}'),
+                                f'?artist_id={a["artist_id"]}&open_gig={gig["id"]}'
+                                + (f'&blast_token={gig["radius_blast_token"]}'
+                                   if gig.get("radius_blast_token") else '')),
                 "not_available_url": f"{base}/api/gig-response/{token}",
             }
             try:

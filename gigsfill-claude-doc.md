@@ -8,6 +8,16 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12j (The radius reminder was not actionable):** Asked whether the feature was finished, found that half of it did not work.
+
+  **A radius recipient could not book the gig they were emailed about.** `book_slot` and `book_gig` let a non-preferred artist through only on a blast token — one matching `gigs.radius_blast_token` in the query string, or simply that column being non-NULL. Every other blast stamps the token and puts `&blast_token=` in its CTA (`email_templates.py:1641, 1684, 2594, 2703`). The reminder did neither, and all six upcoming open gigs had `radius_blast_token IS NULL`. So "Every artist within 20 miles" would have emailed people who then hit a refusal on the booking page — the entire point of that checkbox.
+
+  Now the token is stamped when — and only when — the radius audience is selected, and the CTA carries it. **Not** for a preferred-only reminder: stamping opens the gig to everyone, and a venue nudging its own approved list has not asked for that. Two tests pin both halves.
+
+  This is the second time the same shape of bug has turned up in this feature: a value that looks like a detail (`notification_key` vs `template_key`, then a missing `blast_token`) quietly decides whether the thing works at all, and nothing fails loudly when it is wrong.
+
+  2 more tests (30 in the file); 808 passing.
+
 - **2026-10-12i (Second audit pass — the request path):** Four more, found by looking at how the feature behaves rather than whether it is correct.
 
   **The send blocked the request.** `send_reminder_emails` ran inline, and each message is an HTTPS call to Zoho — fifty of them would hold the request open for the better part of a minute, time out, and leave the venue told it failed with the mail half sent. The batch blast already backgrounds its send; this one does now too.

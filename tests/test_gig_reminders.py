@@ -366,3 +366,40 @@ def test_undo_last_send_never_touches_a_cancellation_row(rdb):
 def test_undo_last_send_on_a_gig_with_no_rows_is_harmless(rdb):
     GR.undo_last_send(rdb, 999)
     assert GR.cooldown_state(rdb, 999)["preferred"]["allowed"]
+
+
+# ── a radius reminder has to be actionable ─────────────────────────────
+
+def test_radius_cta_carries_the_blast_token(rdb):
+    """`book_slot` lets a non-preferred artist through only on a blast
+    token — one matching `gigs.radius_blast_token`, or simply that column
+    being non-NULL. Every other blast stamps it and puts `&blast_token=`
+    in the CTA. Without it a radius recipient opens the gig, tries to
+    book, and is refused: the entire point of that checkbox, gone.
+    """
+    import re
+    from backend.services.gig_reminders import _render
+    from backend.email_templates import TEMPLATES
+    tpl = TEMPLATES["venue_gig_reminder"]["body"]
+    url = ("https://gigsfill.com/app/artist-book-gigs.html"
+           "?artist_id=1&open_gig=7&blast_token=abc123")
+    body = _render(tpl, {"booking_url": url, "artist_name": "x", "venue_name": "v",
+                         "date": "d", "venue_note": "n", "slots_html": "",
+                         "not_available_url": "u", "venue_address": "a"})
+    href = re.search(r'href="([^"]*artist-book-gigs[^"]*)"', body).group(1)
+    assert "blast_token=abc123" in href
+
+
+def test_preferred_only_cta_has_no_blast_token(rdb):
+    """Stamping the token opens the gig to everyone. A venue nudging its
+    own preferred list has not asked for that, so the link must not imply
+    it either."""
+    import re
+    from backend.services.gig_reminders import _render
+    from backend.email_templates import TEMPLATES
+    body = _render(TEMPLATES["venue_gig_reminder"]["body"], {
+        "booking_url": "https://gigsfill.com/app/artist-book-gigs.html?artist_id=1&open_gig=7",
+        "artist_name": "x", "venue_name": "v", "date": "d", "venue_note": "n",
+        "slots_html": "", "not_available_url": "u", "venue_address": "a"})
+    href = re.search(r'href="([^"]*artist-book-gigs[^"]*)"', body).group(1)
+    assert "blast_token" not in href

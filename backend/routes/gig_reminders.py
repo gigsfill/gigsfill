@@ -42,6 +42,7 @@ def _gig_or_404(db, venue_id: int, gig_id: int) -> dict:
                COALESCE(g.is_multi_slot, 0) AS is_multi_slot,
                v.venue_name, v.city, v.state,
                v.address_line_1, v.address_line_2, v.postal_code,
+               g.radius_blast_token,
                v.latitude AS v_lat, v.longitude AS v_lon,
                COALESCE(ven.blast_all_radius, 20) AS blast_radius
         FROM gigs g
@@ -216,6 +217,28 @@ async def send_reminder(venue_id: int, gig_id: int, body: RemindBody,
     note = (body.note or "").strip() or _suggested_note(gig)
     if len(note) > 1200:
         note = note[:1200]
+
+    # Reminding artists in radius means nothing unless they can act on it.
+    #
+    # `book_slot` / `book_gig` let a non-preferred artist through only on
+    # a blast token — either one matching `gigs.radius_blast_token` in the
+    # query string, or simply that column being non-NULL. Every existing
+    # blast stamps it and puts `&blast_token=` in the CTA. This one did
+    # neither, so a radius recipient could open the gig, try to book, and
+    # be refused — which is the whole point of that checkbox gone.
+    #
+    # Only when radius is actually selected: stamping the token opens the
+    # gig to everyone, and a venue nudging their own preferred list has
+    # not asked for that.
+    blast_token = gig.get("radius_blast_token")
+    if body.radius and not blast_token:
+        import secrets as _secrets
+        blast_token = _secrets.token_urlsafe(32)
+        db.execute(text("UPDATE gigs SET radius_blast_token = :t WHERE id = :g"),
+                   {"t": blast_token, "g": gig_id})
+        db.commit()
+        logger.info(f"[REMIND] stamped radius_blast_token on gig {gig_id}")
+    gig["radius_blast_token"] = blast_token
 
     rec = GR.build_recipients(db, gig,
                               want_preferred=body.preferred,
