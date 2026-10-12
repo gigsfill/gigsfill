@@ -91,6 +91,17 @@ def _open_slot_count(db, gig_id: int) -> int:
     return int(r[0]) if r else 0
 
 
+def _date_label(gig: dict) -> str:
+    """"Friday, October 16, 2026" — the same form the email and the
+    decline page use. A raw ISO date in a dialog reads like a database
+    row, and this one is asking someone to commit to sending mail."""
+    try:
+        from backend.services.email_dispatch import format_email_date
+        return format_email_date(gig.get("date")) or str(gig.get("date") or "")
+    except Exception:
+        return str(gig.get("date") or "")
+
+
 def _suggested_note(gig: dict) -> str:
     """A note the venue can send as-is. Deliberately plain: this arrives as
     a message from a room to a musician, and marketing voice in that slot
@@ -124,6 +135,7 @@ def reminder_preview(venue_id: int, gig_id: int, light: bool = False,
     gig = _gig_or_404(db, venue_id, gig_id)
     if light:
         return {"gig_id": gig_id, "date": gig.get("date"),
+                "date_label": _date_label(gig),
                 "is_past": _is_past(db, gig),
                 "declined_count": GR.decline_count(db, gig_id),
                 "cooldown": GR.cooldown_state(db, gig_id)}
@@ -140,6 +152,7 @@ def reminder_preview(venue_id: int, gig_id: int, light: bool = False,
     return {
         "gig_id": gig_id,
         "date": gig.get("date"),
+        "date_label": _date_label(gig),
         "is_past": past,
         "open_slots": _open_slot_count(db, gig_id),
         "suggested_note": _suggested_note(gig),

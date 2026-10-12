@@ -37,64 +37,96 @@
    *
    * Not `.modal-actions`: for an OPEN gig the modal is the long "Edit
    * Gig" form, and that container sits at the very bottom of it — the
-   * button was being created correctly and rendered a screen and a half
-   * below the fold, which is indistinguishable from not existing.
+   * button rendered a screen and a half below the fold, which is
+   * indistinguishable from not existing.
    *
-   * `#venue-blast-banner` is the right home. It is the block already
-   * telling the venue what went out and when the next automatic blast
-   * fires, which is exactly the moment someone decides they want to do
-   * something now instead of waiting. It is built after the modal's data
-   * arrives, so this waits for it rather than assuming.
+   * `#venue-blast-banner` is the nicest home when there is one: it is the
+   * block already telling the venue what went out and when the next
+   * automatic blast fires, which is exactly the moment someone decides
+   * not to wait. But it is conditional — no banner on a held gig, a gig
+   * with a live waitlist, or one with no blast sent and none scheduled —
+   * so it cannot be the only host or the button vanishes on most gigs.
+   *
+   * `.modal-section` is the anchor the banner itself is positioned
+   * against, and it is present for every gig. Falling back to it means
+   * the button lands in the same place either way.
    */
-  function findHost(timeoutMs = 5000) {
+  function findHost(staleBanner, timeoutMs = 6000) {
     const start = Date.now();
     return new Promise((resolve) => {
       (function look() {
         const banner = document.getElementById('venue-blast-banner');
-        if (banner) return resolve(banner);
+        // Must be a banner built for THIS gig. `sync()` runs at the top of
+        // openGigModal, while the previous gig's banner is still on the
+        // page — attaching to that one worked exactly once, because the
+        // modal then re-rendered and replaced the banner, taking the
+        // button with it. Hence: button on the first gig you open, and
+        // never again until a reload.
+        if (banner && banner !== staleBanner) return resolve({ el: banner, mode: 'append' });
+        const section = document.querySelector('#gigModal .modal-section');
+        // Give the banner a moment to appear before settling for the
+        // section — it is rendered after the modal's data arrives.
+        if (section && Date.now() - start > 1200)
+          return resolve({ el: section, mode: 'before' });
         if (Date.now() - start > timeoutMs) {
-          // Held gigs and gigs with a live waitlist get no banner.
-          resolve(document.querySelector('#gigModal .modal-actions'));
-          return;
+          const actions = document.querySelector('#gigModal .modal-actions');
+          return resolve(actions ? { el: actions, mode: 'prepend' } : null);
         }
         setTimeout(look, 120);
       })();
     });
   }
 
-  /* Called from openGigModal. Shows the button only for a gig that is
-     actually open and still has somewhere to put an artist. */
+  /* Called from openGigModal.
+   *
+   * Shown on EVERY open gig. Cooldowns are explained in the dialog, not
+   * expressed by hiding the control: a button that is sometimes missing
+   * teaches people it is unreliable, where a button that opens and says
+   * "you reminded them yesterday, you can send again tomorrow" teaches
+   * them how it works.
+   */
   async function sync(gig) {
     _gig = gig || null;
     const old = document.getElementById(BTN_ID);
     if (old) old.remove();
+    const wrap = document.getElementById(BTN_ID + 'Wrap');
+    if (wrap) wrap.remove();
 
     // `status === 'open'` is not enough on its own: a gig nobody booked
     // stays open until the scheduler prunes it two days after the date.
-    // The server decides, since only it knows the venue's timezone — but
-    // the obvious case is caught here so the button doesn't flash up and
-    // then disappear.
     const stale = gig && gig.date &&
       String(gig.date).slice(0, 10) < new Date(Date.now() - 864e5).toISOString().slice(0, 10);
     if (!gig || !gig.id || stale ||
         String(gig.status || '').toLowerCase() !== 'open') return;
 
     const gigAtCall = gig.id;
-    const host = await findHost();
+    const host = await findHost(document.getElementById('venue-blast-banner'));
     // The venue clicked a different gig while we were waiting.
     if (!host || !_gig || _gig.id !== gigAtCall) return;
+    if (document.getElementById(BTN_ID)) return;
 
     const btn = document.createElement('button');
     btn.id = BTN_ID;
     btn.type = 'button';
     btn.textContent = 'Remind Artists Now';
     btn.style.cssText =
-      'margin-top:10px;padding:7px 14px;font-size:0.78rem;font-weight:600;' +
-      'cursor:pointer;border-radius:6px;background:rgba(6,182,212,0.18);' +
-      'color:#06b6d4;border:1px solid rgba(6,182,212,0.45);';
+      'padding:7px 14px;font-size:0.78rem;font-weight:600;cursor:pointer;' +
+      'border-radius:6px;background:rgba(6,182,212,0.18);color:#06b6d4;' +
+      'border:1px solid rgba(6,182,212,0.45);';
     btn.onclick = openDialog;
-    if (host.id === 'venue-blast-banner') host.appendChild(btn);
-    else host.insertBefore(btn, host.firstChild);
+
+    if (host.mode === 'append') {
+      btn.style.marginTop = '10px';
+      host.el.appendChild(btn);
+    } else if (host.mode === 'prepend') {
+      host.el.insertBefore(btn, host.el.firstChild);
+    } else {
+      const box = document.createElement('div');
+      box.id = BTN_ID + 'Wrap';
+      box.style.cssText = 'margin: 0 0 16px 0;';
+      box.appendChild(btn);
+      host.el.insertAdjacentElement('beforebegin', box);
+    }
 
     // `light=1`: just the decline count and the cooldown. Building the
     // full recipient list is several queries per artist, and this runs on
@@ -104,7 +136,14 @@
       const r = await window.apiGetSafe(
         `/api/venues/${window.venueId || gig.venue_id}/gigs/${gig.id}/reminder-preview?light=1`);
       if (!document.getElementById(BTN_ID)) return;
-      if (r && r.is_past) { btn.remove(); return; }
+      // A date already gone is the one case worth hiding for: there is
+      // nothing left to fill and no message that would make sense.
+      if (r && r.is_past) {
+        btn.remove();
+        const w = document.getElementById(BTN_ID + 'Wrap');
+        if (w) w.remove();
+        return;
+      }
       if (r && r.declined_count > 0) {
         btn.textContent = `Remind Artists Now · ${r.declined_count} said no`;
         btn.title = `${r.declined_count} artist${r.declined_count === 1 ? ' has' : 's have'} ` +
@@ -164,7 +203,7 @@
           Remind artists about this gig
         </div>
         <div style="font-size:0.78rem;color:var(--text-gray,#94a3b8);margin-bottom:16px;">
-          ${esc(p.date)} · ${p.open_slots} open slot${p.open_slots === 1 ? '' : 's'}
+          ${esc(p.date_label || p.date)} · ${p.open_slots} open slot${p.open_slots === 1 ? '' : 's'}
         </div>
 
         ${row('remPreferred', 'Your preferred artists', p.counts.preferred, cp,

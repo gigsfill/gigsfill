@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12l (Button on the first gig only — a stale-element bug):** After moving it into `#venue-blast-banner`, it appeared on the first open gig and never again until a reload. My own sweep across five gigs reproduced it immediately; a single-gig check never would have.
+
+  **`sync()` runs at the top of `openGigModal`, while the *previous* gig's banner is still in the DOM.** `findHost()` saw a `#venue-blast-banner`, appended the button to it, and the modal then re-rendered and replaced the banner — taking the button with it. First open: no stale banner, so it waited for the real one and worked. Every open after: instant hit on the corpse. Fixed by capturing the banner element before waiting and refusing to resolve to that same node.
+
+  **The button now shows on every open gig, and the cooldown is explained rather than enforced by hiding.** Per the product call: a control that is sometimes missing teaches people it is unreliable; one that opens and says *"Already reminded — you can send again in 2 days"* teaches them how it works. The only case still hidden is a date that has already passed, where there is nothing to fill and no message that would make sense.
+
+  `.modal-section` is the fallback host — the same anchor the banner positions itself against, present for every gig — so held gigs and gigs with a live waitlist, which get no banner, still get the button.
+
+  Also: the dialog header showed a raw `2026-10-16`. `date_label` now carries the same "Friday, October 16, 2026" the email and the decline page use.
+
+  **Lesson: verify across several instances, not one.** Everything about the single-gig test was green.
+
 - **2026-10-12k (The button was rendering a screen and a half below the fold):** Reported as "don't see it on open gigs". It was being created correctly every time — `sync()` received the right gig, `#gigRemindBtn` existed, `display` was default. It was just nowhere anyone would look.
 
   **For an OPEN gig the modal is the long "Edit Gig" form**, not the compact detail modal. `#gigModal .modal-actions` sits at the very bottom of it, past the slots, the notes, the setup toggle, the Hold and Recurring blocks. A button rendered there is indistinguishable from a button that does not exist.
