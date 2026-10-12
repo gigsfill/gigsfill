@@ -941,3 +941,39 @@ class AffiliatePayout(Base):
     __table_args__ = (UniqueConstraint("affiliate_user_id", "quarter"),)
 
     affiliate_user = relationship("User")
+
+
+class GigArtistDecline(Base):
+    """An artist saying "I can't play that night", from a reminder email.
+
+    The only artist-initiated suppression in the system — every other
+    exclusion belongs to the venue or is implied by the schedule. Honoured
+    by every path that emails about a gig; see backend/db.py.
+    """
+
+    __tablename__ = "gig_artist_declines"
+
+    id = Column(Integer, primary_key=True)
+    gig_id = Column(Integer, ForeignKey("gigs.id", ondelete="CASCADE"), nullable=False)
+    artist_id = Column(Integer, ForeignKey("artists.id", ondelete="CASCADE"), nullable=False)
+    user_id = Column(Integer)
+    source = Column(Text, default="email")
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (UniqueConstraint("gig_id", "artist_id"),)
+
+
+class GigReminderLog(Base):
+    """One row per manual reminder a venue fires, so the cooldown has a
+    history to measure against. `gig_email_log` is UNIQUE(gig_id,
+    notification_key) and can only say sent / not sent."""
+
+    __tablename__ = "gig_reminder_log"
+
+    id = Column(Integer, primary_key=True)
+    gig_id = Column(Integer, ForeignKey("gigs.id", ondelete="CASCADE"), nullable=False)
+    venue_id = Column(Integer, nullable=False)
+    user_id = Column(Integer)
+    audience = Column(Text)
+    recipient_count = Column(Integer, default=0)
+    sent_at = Column(DateTime, default=datetime.utcnow)

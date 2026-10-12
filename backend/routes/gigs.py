@@ -7369,6 +7369,12 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
               SELECT artist_id FROM gig_waitlist
               WHERE gig_id = :gid AND offer_declined = 1
           )
+          -- An artist who answered "can't play that night" from a reminder
+          -- email never hears about this gig again, from any path. See
+          -- backend/services/gig_reminders.py.
+          AND a.id NOT IN (
+              SELECT artist_id FROM gig_artist_declines WHERE gig_id = :gid
+          )
           AND a.id NOT IN (
               -- Audit fix (May 2026 part 6): include awaiting_venue_contract +
               -- pending_venue_approval so an artist who already signed (or is
@@ -7639,6 +7645,14 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
             msg["From"] = smtp_from
             msg["To"]   = artist["email"]
             msg["Subject"] = subject
+            # These are unsolicited notices about a gig the artist never
+            # asked about — exactly the class of mail Gmail and Yahoo
+            # require an unsubscribe on. The blasts build their own MIME,
+            # so they never passed through EmailService, which was the
+            # only place that added it.
+            from backend.email_service import decorate_unsubscribe
+            body = decorate_unsubscribe(msg, body, artist.get("user_id"),
+                                        "cancelled_gig_preferred_blast", smtp_from)
             msg.attach(MIMEText(body, "html"))
             # Shared transport (Zoho HTTPS API in prod; DO blocks outbound SMTP).
             from backend.email_service import _smtp_send
@@ -7711,6 +7725,12 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
           AND a.id NOT IN (
               SELECT artist_id FROM gig_waitlist
               WHERE gig_id = :gid AND offer_declined = 1
+          )
+          -- An artist who answered "can't play that night" from a reminder
+          -- email never hears about this gig again, from any path. See
+          -- backend/services/gig_reminders.py.
+          AND a.id NOT IN (
+              SELECT artist_id FROM gig_artist_declines WHERE gig_id = :gid
           )
           AND a.id NOT IN (
               -- Audit fix (May 2026 part 6): include awaiting_venue_contract +
@@ -7846,6 +7866,9 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
             msg["From"]    = smtp_from
             msg["To"]      = ra["email"]
             msg["Subject"] = subject
+            from backend.email_service import decorate_unsubscribe
+            body = decorate_unsubscribe(msg, body, ra.get("user_id"),
+                                        "cancelled_gig_radius_blast", smtp_from)
             msg.attach(MIMEText(body, "html"))
             # Shared transport (Zoho HTTPS API in prod; DO blocks outbound SMTP).
             from backend.email_service import _smtp_send
@@ -8145,7 +8168,8 @@ def batch_blast(request: Request, venue_id: int, data: dict, background_tasks: B
                 parts.append(_row("Notes", g["notes"]))
         return f'<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%"><tbody>{"".join(parts)}</tbody></table>'
 
-    def _send(artist_email, artist_name, artist_id, gig_subset, pay_overrides=None):
+    def _send(artist_email, artist_name, artist_id, gig_subset, pay_overrides=None,
+              artist_user_id=None):
         gigs_html = _build_gigs_html(gig_subset, pay_overrides=pay_overrides)
         artist_booking_url = f"{booking_url}?artist_id={artist_id}"
         variables = {
@@ -8164,6 +8188,9 @@ def batch_blast(request: Request, venue_id: int, data: dict, background_tasks: B
             msg["From"] = smtp_from
             msg["To"]   = artist_email
             msg["Subject"] = subject
+            from backend.email_service import decorate_unsubscribe
+            body = decorate_unsubscribe(msg, body, artist_user_id,
+                                        "new_gig_blast", smtp_from)
             msg.attach(MIMEText(body, "html"))
             # Shared transport (Zoho HTTPS API in prod; DO blocks outbound SMTP).
             from backend.email_service import _smtp_send
@@ -8192,7 +8219,9 @@ def batch_blast(request: Request, venue_id: int, data: dict, background_tasks: B
             if pref is not None and not pref:
                 continue
             if p["id"] not in artist_gigs:
-                artist_gigs[p["id"]] = {"email": p["email"], "name": p["name"], "gigs": [], "pay_overrides": {}}
+                artist_gigs[p["id"]] = {"email": p["email"], "name": p["name"],
+                                        "user_id": p.get("user_id"),
+                                        "gigs": [], "pay_overrides": {}}
             # Look up this artist's pay override for this venue
             override_row = db.execute(text(
                 "SELECT pay_dollars_override, pay_cents_override FROM preferred_artists WHERE venue_id = :vid AND artist_id = :aid AND status = 'approved'"
@@ -8212,7 +8241,7 @@ def batch_blast(request: Request, venue_id: int, data: dict, background_tasks: B
         # Use the smallest radius among radius-blast gigs (most conservative)
         radius = min(g["blast_radius"] for g in radius_gigs)
         nearby = db.execute(text("""
-            SELECT DISTINCT a.id, a.name, u.email
+            SELECT DISTINCT a.id, a.name, u.email, u.id as user_id
             FROM artists a
             JOIN users u ON u.id = a.user_id
             WHERE a.id NOT IN (
@@ -8232,7 +8261,9 @@ def batch_blast(request: Request, venue_id: int, data: dict, background_tasks: B
         """), {"vid": venue_id, "lat": venue["latitude"], "lng": venue["longitude"], "radius": radius}).mappings().all()
         for a in nearby:
             if a["id"] not in artist_gigs:
-                artist_gigs[a["id"]] = {"email": a["email"], "name": a["name"], "gigs": [], "pay_overrides": {}}
+                artist_gigs[a["id"]] = {"email": a["email"], "name": a["name"],
+                                        "user_id": a.get("user_id"),
+                                        "gigs": [], "pay_overrides": {}}
             # Only add radius gigs they don't already have from preferred
             existing_ids = {g["id"] for g in artist_gigs[a["id"]]["gigs"]}
             for rg in radius_gigs:
@@ -8256,8 +8287,19 @@ def batch_blast(request: Request, venue_id: int, data: dict, background_tasks: B
                 _subset = sorted(_info["gigs"], key=lambda g: g["date"])
                 _seen = set()
                 _subset = [g for g in _subset if g["id"] not in _seen and not _seen.add(g["id"])]
+                # This email lists several gigs, so a per-gig decline drops
+                # the gig from this artist's list rather than the artist from
+                # the send — they said no to one Tuesday, not to the venue.
+                _declined = {r[0] for r in _bg_db.execute(text(
+                    "SELECT gig_id FROM gig_artist_declines WHERE artist_id = :a"
+                ), {"a": _aid}).fetchall()}
+                if _declined:
+                    _subset = [g for g in _subset if g["id"] not in _declined]
+                if not _subset:
+                    continue
                 _send(_info["email"], _info["name"], _aid, _subset,
-                      pay_overrides=_info.get("pay_overrides"))
+                      pay_overrides=_info.get("pay_overrides"),
+                      artist_user_id=_info.get("user_id"))
                 _sent += 1
             # Log blast
             for _g in gig_infos_snapshot:

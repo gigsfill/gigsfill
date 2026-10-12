@@ -1,0 +1,485 @@
+"""Venue-fired gig reminders, and the artist's way of stopping them.
+
+**Why this exists.** Open gigs already generate three automatic emails —
+`venue_open_gig_4w`, `_2w`, `_1w` — plus a cancellation blast and a daily
+digest. What a venue could not do was send one *now*: the only manual
+blast fires immediately after bulk gig creation and never again, and the
+calendar bubble tells venues to "check Email Center to blast this gig",
+which the Email Center cannot do. This closes that.
+
+**Why an artist can stop it.** Letting a venue send on demand only works
+if the recipient can get out of it, and the global per-type opt-out in
+`email_preferences` is too blunt: switching off open-gig mail to escape
+one Tuesday costs the artist every other gig in town. `gig_artist_declines`
+is per gig. It is honoured by every path that emails about a gig, because
+honouring it in only some of them would make the button a lie.
+
+**Why there is a cooldown.** "Send whenever you like" and a shared sending
+domain do not mix. The cost of annoying artists is not the annoyance — it
+is that spam complaints land on the domain that also carries booking
+confirmations, contracts and payout notices. The existing `4/minute` limit
+on the batch blast is keyed on remote IP (`rate_limiter.py`), which is 240
+an hour and doubles with a second person on a second connection; it is a
+flood guard, not a frequency cap.
+
+The two audiences get very different limits on purpose. Preferred artists
+have an existing relationship with the venue and have opted into hearing
+from them, so a short gap is enough. Everyone within radius has not: they
+are being contacted because of where they live. A venue that has already
+asked every artist in twenty miles and got nothing does not need to ask
+again — they need to change the pay or the date, which is what the decline
+count is there to tell them.
+"""
+
+import logging
+from datetime import datetime, timedelta
+
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+from sqlalchemy import text
+
+logger = logging.getLogger("gigsfill.gig_reminders")
+
+# Hours a venue must wait before reminding the same audience about the same
+# gig again.
+PREFERRED_COOLDOWN_HOURS = 48
+RADIUS_COOLDOWN_HOURS = 24 * 7
+
+# How long a Book / Not available link in an email stays good. Longer than
+# any reasonable gig lead time would let someone decline a gig from an email
+# about a different night months earlier; shorter and the links in a
+# four-week-out reminder expire before the gig does.
+RESPONSE_TOKEN_MAX_AGE = 60 * 60 * 24 * 120
+
+NOTIFICATION_TYPE = "venue_gig_reminder"
+
+_SALT = "gig-response"
+
+
+def _serializer():
+    from backend.utils import signing_keys
+    return URLSafeTimedSerializer(signing_keys()[0], salt=_SALT)
+
+
+def sign_response_token(gig_id: int, artist_id: int, user_id: int) -> str:
+    """A link in an email has to carry who it is for; the recipient is not
+    logged in when they click it."""
+    return _serializer().dumps({"g": int(gig_id), "a": int(artist_id),
+                                "u": int(user_id)})
+
+
+def read_response_token(token: str) -> dict:
+    """Verify against the previous signing key too — these live in mail
+    already sent, so a key rotation must not break them."""
+    from backend.utils import loads_rotating
+    return loads_rotating(_SALT, token, RESPONSE_TOKEN_MAX_AGE)
+
+
+def record_decline(db, gig_id: int, artist_id: int, user_id=None,
+                   source: str = "email") -> bool:
+    """Mark this artist as unavailable for this gig. Idempotent."""
+    db.execute(text("""
+        INSERT INTO gig_artist_declines (gig_id, artist_id, user_id, source)
+        VALUES (:g, :a, :u, :s)
+        ON CONFLICT(gig_id, artist_id) DO NOTHING
+    """), {"g": int(gig_id), "a": int(artist_id),
+           "u": int(user_id) if user_id else None, "s": source})
+    db.commit()
+    logger.info(f"[REMIND] decline gig={gig_id} artist={artist_id} via {source}")
+    return True
+
+
+def clear_decline(db, gig_id: int, artist_id: int) -> None:
+    """Undo one, for the "changed my mind" link on the confirmation page."""
+    db.execute(text("DELETE FROM gig_artist_declines "
+                    "WHERE gig_id = :g AND artist_id = :a"),
+               {"g": int(gig_id), "a": int(artist_id)})
+    db.commit()
+
+
+def has_declined(db, gig_id: int, artist_id: int) -> bool:
+    return bool(db.execute(text(
+        "SELECT 1 FROM gig_artist_declines WHERE gig_id = :g AND artist_id = :a"
+    ), {"g": int(gig_id), "a": int(artist_id)}).fetchone())
+
+
+def decline_count(db, gig_id: int) -> int:
+    """How many artists have said they can't play this one.
+
+    Worth surfacing to the venue: eight declines on a Saturday says the pay
+    or the date is wrong far more usefully than another blast would.
+    """
+    row = db.execute(text("SELECT COUNT(*) FROM gig_artist_declines WHERE gig_id = :g"),
+                     {"g": int(gig_id)}).fetchone()
+    return int(row[0]) if row else 0
+
+
+# The SQL fragment every recipient query needs. Mirrors the shape of the
+# existing `gig_waitlist ... offer_declined` exclusion so it reads the same.
+DECLINE_EXCLUSION_SQL = """
+          AND a.id NOT IN (
+              SELECT artist_id FROM gig_artist_declines WHERE gig_id = :gid
+          )"""
+
+
+def _last_sent(db, gig_id: int, audience: str):
+    row = db.execute(text("""
+        SELECT sent_at FROM gig_reminder_log
+        WHERE gig_id = :g AND (audience = :a OR audience = 'both')
+        ORDER BY sent_at DESC LIMIT 1
+    """), {"g": int(gig_id), "a": audience}).fetchone()
+    if not row or not row[0]:
+        return None
+    val = row[0]
+    if isinstance(val, datetime):
+        return val
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%dT%H:%M:%S"):
+        try:
+            return datetime.strptime(str(val)[:26], fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def cooldown_state(db, gig_id: int) -> dict:
+    """What each audience is allowed right now, and when it next will be.
+
+    Returned to the UI so the dialog can disable a checkbox and say why,
+    rather than letting someone write a note and then refusing to send it.
+    """
+    from backend.utils import utcnow_naive
+    now = utcnow_naive()
+    out = {}
+    for audience, hours in (("preferred", PREFERRED_COOLDOWN_HOURS),
+                            ("radius", RADIUS_COOLDOWN_HOURS)):
+        last = _last_sent(db, gig_id, audience)
+        if last is None:
+            out[audience] = {"allowed": True, "last_sent": None,
+                             "next_allowed": None, "cooldown_hours": hours}
+            continue
+        ready = last + timedelta(hours=hours)
+        out[audience] = {
+            "allowed": now >= ready,
+            "last_sent": last.isoformat(),
+            "next_allowed": ready.isoformat(),
+            "cooldown_hours": hours,
+        }
+    return out
+
+
+def log_send(db, gig_id: int, venue_id: int, user_id, audience: str,
+             recipient_count: int) -> None:
+    db.execute(text("""
+        INSERT INTO gig_reminder_log
+            (gig_id, venue_id, user_id, audience, recipient_count)
+        VALUES (:g, :v, :u, :a, :n)
+    """), {"g": int(gig_id), "v": int(venue_id),
+           "u": int(user_id) if user_id else None,
+           "a": audience, "n": int(recipient_count)})
+    db.commit()
+
+
+# ── who gets it ────────────────────────────────────────────────────────
+
+def _email_enabled(db, user_id, ntype=NOTIFICATION_TYPE) -> bool:
+    """Mirrors EmailService.user_has_email_enabled: a missing row means
+    enabled, except for the types in BLAST_OFF_DEFAULTS."""
+    from backend.email_service import BLAST_OFF_DEFAULTS
+    row = db.execute(text("SELECT enabled FROM email_preferences "
+                          "WHERE user_id = :u AND notification_type = :t"),
+                     {"u": int(user_id), "t": ntype}).fetchone()
+    if row is None:
+        return ntype not in BLAST_OFF_DEFAULTS
+    return row[0] not in (0, "0", False)
+
+
+# Every exclusion a reminder shares with the existing blasts, so the
+# manual path can never reach someone the automatic one would skip. Named
+# binds (`:gid`, `:vid`, `:gdate`) because this is spliced into text()
+# queries, not the scheduler's positional ones.
+_SHARED_EXCLUSIONS = """
+          AND a.deleted_at IS NULL
+          AND a.id NOT IN (SELECT artist_id FROM venue_artist_bans WHERE venue_id = :vid)
+          AND a.id NOT IN (SELECT artist_id FROM gig_artist_declines WHERE gig_id = :gid)
+          AND a.id NOT IN (SELECT artist_id FROM gig_cancelled_artists WHERE gig_id = :gid)
+          AND a.id NOT IN (
+              SELECT artist_id FROM gig_waitlist
+              WHERE gig_id = :gid AND offer_declined = 1
+          )
+          AND a.id NOT IN (
+              SELECT artist_id FROM gig_slots
+              WHERE gig_id = :gid AND artist_id IS NOT NULL
+                AND status IN ('booked','pending_contract',
+                               'awaiting_venue_contract','pending_venue_approval')
+          )"""
+
+_ARTIST_COLS = """a.id AS artist_id, a.name, u.email, u.id AS user_id,
+                  a.artist_type, a.band_formats, a.styles,
+                  COALESCE(a.has_own_equipment, 0) AS has_own_equipment"""
+
+
+def _open_slots(db, gig_id: int, gig: dict) -> list:
+    """Open slots, falling back to the gig's own fields where a slot
+    inherits them — the same inherit rule the booking page uses."""
+    rows = db.execute(text("""
+        SELECT slot_number, artist_type, band_formats, styles,
+               COALESCE(requires_equipment, 0) AS requires_equipment
+        FROM gig_slots WHERE gig_id = :g AND status = 'open'
+        ORDER BY slot_number
+    """), {"g": int(gig_id)}).mappings().all()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["artist_type"] = d.get("artist_type") or gig.get("artist_type")
+        d["band_formats"] = d.get("band_formats") or gig.get("band_formats")
+        d["styles"] = d.get("styles") or gig.get("styles")
+        out.append(d)
+    if not out and gig.get("artist_type"):
+        out.append({"slot_number": 1, "artist_type": gig.get("artist_type"),
+                    "band_formats": gig.get("band_formats"),
+                    "styles": gig.get("styles"), "requires_equipment": 0})
+    return out
+
+
+def _eligible(db, artist: dict, slots: list, gig: dict) -> bool:
+    """Can this artist actually take one of the open slots, and is anyone
+    in the band free that night?
+
+    Reuses `gig_hold._artist_matches_slot` rather than restating the rule:
+    type, lineup, style and the equipment gate all live there, and a second
+    copy would drift from the booking page the first time one changed.
+    """
+    from backend.services.gig_hold import _artist_matches_slot
+    if slots and not any(_artist_matches_slot(artist, s) for s in slots):
+        return False
+    try:
+        from backend.services.member_availability import everyone_off
+        if gig.get("date") and everyone_off(db, int(artist["artist_id"]), gig["date"]):
+            return False
+    except Exception:
+        pass
+    return True
+
+
+def build_recipients(db, gig: dict, want_preferred: bool, want_radius: bool) -> dict:
+    """Who should hear about this gig, split by audience.
+
+    Preferred and radius are kept separate all the way through because the
+    cooldowns differ and because an artist must never appear in both — a
+    venue's preferred artist being counted again as "someone nearby" would
+    double their mail and double the complaint risk.
+    """
+    gid, vid = int(gig["id"]), int(gig["venue_id"])
+    slots = _open_slots(db, gid, gig)
+    params = {"gid": gid, "vid": vid, "gdate": gig.get("date")}
+    out = {"preferred": [], "radius": []}
+    seen_users = set()
+
+    def _collect(rows, bucket):
+        for r in rows:
+            a = dict(r)
+            if not a.get("email") or a["user_id"] in seen_users:
+                continue
+            if not _eligible(db, a, slots, gig):
+                continue
+            if not _email_enabled(db, a["user_id"]):
+                continue
+            seen_users.add(a["user_id"])
+            out[bucket].append(a)
+
+    if want_preferred:
+        _collect(db.execute(text(f"""
+            SELECT {_ARTIST_COLS}
+            FROM preferred_artists pa
+            JOIN artists a ON a.id = pa.artist_id
+            JOIN users u ON u.id = a.user_id
+            WHERE pa.venue_id = :vid AND pa.status = 'approved'
+            {_SHARED_EXCLUSIONS}
+        """), params).mappings().all(), "preferred")
+
+    if want_radius and gig.get("v_lat") is not None and gig.get("v_lon") is not None:
+        import math
+        radius = float(gig.get("blast_radius") or 20)
+        lat, lon = float(gig["v_lat"]), float(gig["v_lon"])
+        dlat = radius / 69.0
+        dlon = radius / (69.0 * max(0.01, math.cos(math.radians(lat))))
+        box = dict(params, lat_min=lat - dlat, lat_max=lat + dlat,
+                   lon_min=lon - dlon, lon_max=lon + dlon)
+        rows = db.execute(text(f"""
+            SELECT {_ARTIST_COLS}, a.latitude, a.longitude
+            FROM artists a
+            JOIN users u ON u.id = a.user_id
+            WHERE a.latitude BETWEEN :lat_min AND :lat_max
+              AND a.longitude BETWEEN :lon_min AND :lon_max
+              AND a.latitude IS NOT NULL AND a.longitude IS NOT NULL
+              AND a.id NOT IN (
+                  SELECT artist_id FROM preferred_artists
+                  WHERE venue_id = :vid AND status = 'approved'
+              )
+            {_SHARED_EXCLUSIONS}
+        """), box).mappings().all()
+        # The box is a square; the radius is a circle. Trim the corners.
+        near = []
+        for r in rows:
+            d = _miles(lat, lon, float(r["latitude"]), float(r["longitude"]))
+            if d <= radius:
+                near.append(r)
+        _collect(near, "radius")
+
+    return out
+
+
+def _miles(lat1, lon1, lat2, lon2) -> float:
+    import math
+    R = 3958.8
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    h = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * R * math.asin(min(1.0, math.sqrt(h)))
+
+
+# ── sending ────────────────────────────────────────────────────────────
+
+def _render(s: str, vars_: dict) -> str:
+    """Same mini-template the blasts use: {{var}} plus {{#var}}…{{/var}}
+    conditional blocks."""
+    import re
+    s = re.sub(r"\{\{#(\w+)\}\}(.*?)\{\{/\1\}\}",
+               lambda m: m.group(2) if vars_.get(m.group(1)) else "",
+               s, flags=re.DOTALL)
+    for k, v in vars_.items():
+        s = s.replace("{{%s}}" % k, str(v if v is not None else ""))
+    return s
+
+
+def _smtp(db) -> dict:
+    rows = db.execute(text("""
+        SELECT setting_key, setting_value FROM platform_settings
+        WHERE setting_key LIKE '%smtp%' OR setting_key LIKE '%email%'
+    """)).mappings().all()
+    s = {r["setting_key"]: r["setting_value"] for r in rows}
+    user = s.get("platform_email") or s.get("smtp_email") or ""
+    pwd = s.get("platform_email_password") or s.get("smtp_password") or ""
+    if not user or not pwd:
+        return {}
+    from email.utils import formataddr
+    name = s.get("platform_email_from_name") or ""
+    return {
+        "server": s.get("platform_smtp_server") or s.get("smtp_server") or "smtp.gmail.com",
+        "port": int(s.get("platform_smtp_port") or s.get("smtp_port") or 587),
+        "user": user, "password": pwd,
+        "from": formataddr((name, user)) if name else user,
+        "from_email": user,
+    }
+
+
+def _slots_html(db, gig: dict) -> str:
+    """The open slots as a small table. Only open ones: a reminder listing
+    a slot that is already booked invites an artist to click through to
+    something they cannot take."""
+    from backend.services.email_dispatch import format_email_date
+    rows = db.execute(text("""
+        SELECT slot_number, start_time, end_time, pay, artist_type
+        FROM gig_slots WHERE gig_id = :g AND status = 'open'
+        ORDER BY slot_number
+    """), {"g": int(gig["id"])}).mappings().all()
+
+    def _fmt(t):
+        if not t:
+            return ""
+        try:
+            h, m = str(t).split(":")[:2]
+            h = int(h)
+            return f"{h - 12 if h > 12 else (h or 12)}:{m} {'PM' if h >= 12 else 'AM'}"
+        except Exception:
+            return str(t)
+
+    def _row(label, value):
+        return (f'<tr><td style="padding:6px 12px 6px 0;font-size:13px;color:#9ca3af;'
+                f'white-space:nowrap;">{label}</td>'
+                f'<td style="padding:6px 0;font-size:14px;color:#374151;">{value}</td></tr>')
+
+    parts = [_row("Date", format_email_date(gig.get("date")) or gig.get("date") or "")]
+    if rows:
+        for r in rows:
+            when = f'{_fmt(r["start_time"])} – {_fmt(r["end_time"])}'
+            pay = f' · ${int(float(r["pay"]))}' if r["pay"] else ""
+            kind = f' · {r["artist_type"]}' if r["artist_type"] else ""
+            parts.append(_row(f'Slot {r["slot_number"]}', when + pay + kind))
+    else:
+        parts.append(_row("Time", f'{_fmt(gig.get("start_time"))} – {_fmt(gig.get("end_time"))}'))
+        if gig.get("pay"):
+            try:
+                parts.append(_row("Pay", f'${int(float(gig["pay"]))}'))
+            except (TypeError, ValueError):
+                pass
+    return ('<table role="presentation" cellspacing="0" cellpadding="0" border="0" '
+            'style="margin:4px 0 0 0;border-top:1px solid #eee;border-bottom:1px solid #eee;">'
+            f'<tbody>{"".join(parts)}</tbody></table>')
+
+
+def send_reminder_emails(db, gig: dict, recipients: dict, note: str) -> int:
+    """Send to everyone in `recipients`. Returns how many went out.
+
+    Best-effort per artist: one bad address must not stop the rest, which
+    is how every other blast here behaves.
+    """
+    import html as _html
+    from email.mime.multipart import MIMEMultipart
+    from email.mime.text import MIMEText
+
+    smtp = _smtp(db)
+    if not smtp:
+        logger.warning("[REMIND] SMTP not configured — nothing sent")
+        return 0
+
+    tpl = db.execute(text("SELECT subject, body FROM email_templates "
+                          "WHERE template_key = 'venue_gig_reminder' LIMIT 1")).mappings().first()
+    if not tpl:
+        from backend.email_templates import TEMPLATES
+        tpl = TEMPLATES.get("venue_gig_reminder")
+    if not tpl:
+        logger.error("[REMIND] template venue_gig_reminder missing")
+        return 0
+
+    from backend.email_service import _smtp_send, decorate_unsubscribe, site_base_url
+    from backend.services.email_dispatch import format_email_date
+    base = site_base_url(db)
+    slots_html = _slots_html(db, gig)
+    address = ", ".join(x for x in (gig.get("address_line_1"), gig.get("city"),
+                                    gig.get("state")) if x)
+    # The venue's own words, escaped. It is pasted into an HTML email and
+    # goes to many people, so it is text, never markup.
+    note_html = _html.escape(note or "")
+
+    sent = 0
+    for bucket in ("preferred", "radius"):
+        for a in recipients.get(bucket, []):
+            token = sign_response_token(gig["id"], a["artist_id"], a["user_id"])
+            variables = {
+                "artist_name": a.get("name") or "there",
+                "artist_id": str(a["artist_id"]),
+                "venue_name": gig.get("venue_name") or "",
+                "venue_address": address,
+                "date": format_email_date(gig.get("date")) or gig.get("date") or "",
+                "venue_note": note_html,
+                "slots_html": slots_html,
+                "booking_url": (f'{base}/app/artist-book-gigs.html'
+                                f'?artist_id={a["artist_id"]}&open_gig={gig["id"]}'),
+                "not_available_url": f"{base}/api/gig-response/{token}",
+            }
+            try:
+                msg = MIMEMultipart("alternative")
+                msg["From"] = smtp["from"]
+                msg["To"] = a["email"]
+                msg["Subject"] = _render(tpl["subject"], variables)
+                body = _render(tpl["body"], variables)
+                body = decorate_unsubscribe(msg, body, a["user_id"],
+                                            NOTIFICATION_TYPE, smtp["from_email"], base)
+                msg.attach(MIMEText(body, "html"))
+                _smtp_send(smtp["server"], smtp["port"], smtp["user"],
+                           smtp["password"], msg)
+                sent += 1
+            except Exception as e:
+                logger.error(f"[REMIND] send failed to {a.get('email')}: {e}")
+    return sent

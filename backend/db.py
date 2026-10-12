@@ -3279,6 +3279,56 @@ def setup_database():
     """)
     c4.execute("CREATE INDEX IF NOT EXISTS idx_cancelled_artists_gig ON gig_cancelled_artists(gig_id)")
 
+    # An artist telling a venue "I can't play that night", from the
+    # Not Available button in a gig reminder email.
+    #
+    # This is the only artist-initiated suppression in the system. Every
+    # other exclusion is something the venue did (a ban), something the
+    # schedule implies (already booked, cancelled), or a global per-type
+    # opt-out. Without it the only way to stop hearing about one gig is to
+    # switch that whole class of email off, which costs the artist every
+    # other gig in town.
+    #
+    # It must be honoured by EVERY path that emails about a gig — the
+    # manual reminder, the cancellation blast, the scheduler's 4w/2w/1w
+    # windows and the daily digest. Honouring it in only some of them
+    # makes the button a lie, which is worse than not offering it.
+    c4.execute("""
+        CREATE TABLE IF NOT EXISTS gig_artist_declines (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            gig_id INTEGER NOT NULL,
+            artist_id INTEGER NOT NULL,
+            user_id INTEGER,
+            source TEXT DEFAULT 'email',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(gig_id, artist_id),
+            FOREIGN KEY (gig_id) REFERENCES gigs(id) ON DELETE CASCADE,
+            FOREIGN KEY (artist_id) REFERENCES artists(id) ON DELETE CASCADE
+        )
+    """)
+    c4.execute("CREATE INDEX IF NOT EXISTS idx_gig_declines_gig ON gig_artist_declines(gig_id)")
+    c4.execute("CREATE INDEX IF NOT EXISTS idx_gig_declines_artist ON gig_artist_declines(artist_id)")
+
+    # Every manual reminder a venue fires, so the cooldown has something to
+    # measure against.
+    #
+    # `gig_email_log` cannot do this job: it is UNIQUE(gig_id,
+    # notification_key), which allows exactly one row ever and so can only
+    # express "sent / not sent". A cooldown needs the history.
+    c4.execute("""
+        CREATE TABLE IF NOT EXISTS gig_reminder_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            gig_id INTEGER NOT NULL,
+            venue_id INTEGER NOT NULL,
+            user_id INTEGER,
+            audience TEXT,
+            recipient_count INTEGER DEFAULT 0,
+            sent_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (gig_id) REFERENCES gigs(id) ON DELETE CASCADE
+        )
+    """)
+    c4.execute("CREATE INDEX IF NOT EXISTS idx_gig_reminder_gig ON gig_reminder_log(gig_id, sent_at)")
+
     # waitlist_offered: persists token after artist is removed from gig_waitlist
     # so respond_to_offer still works after the row is deleted
     c4.execute("""

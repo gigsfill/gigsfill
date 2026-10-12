@@ -3370,6 +3370,9 @@ async function renderCalendar() {
     }
     selectedGig = gig;
     selectedDate = gig.date;
+    // Remind Artists — shows only for an open gig, and loads its own
+    // counts. See app/static/js/gig-reminder.js.
+    try { window.GigReminder && window.GigReminder.sync(gig); } catch (_) {}
 
     // Per-gig room spec. Called for EVERY path through this modal, not just
     // the booked-gig editor: the save always posts ovr_enabled, so a gig with

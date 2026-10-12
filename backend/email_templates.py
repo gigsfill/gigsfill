@@ -1505,6 +1505,53 @@ TEMPLATES = {
 </table>'''
     },
 
+    # Venue-fired reminder about one open gig. Unlike the 4w/2w/1w windows
+    # this is sent on demand, carries a note the venue writes, and offers
+    # the recipient a way out: `not_available_url` records a decline for
+    # this gig and nothing — manual, scheduled or digest — mentions it to
+    # them again. See backend/services/gig_reminders.py.
+    "venue_gig_reminder": {
+        "subject": '{{venue_name}} still needs an artist on {{date}}',
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">{{venue_name}} is still looking</h1>
+<p style="margin: 0 0 20px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}},</p>
+<div style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563; white-space: pre-wrap;">{{venue_note}}</div>
+{{slots_html}}
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 28px 0 8px 0;">
+<tbody>
+<tr>
+<td style="border-radius: 6px; background-color: #8b5cf6;"><a href="{{booking_url}}" style="display: inline-block; padding: 13px 26px; font-size: 15px; font-weight: 600; color: #ffffff; text-decoration: none;">See the gig</a></td>
+<td style="width: 12px;">&#160;</td>
+<td style="border-radius: 6px; border: 1px solid #d1d5db;"><a href="{{not_available_url}}" style="display: inline-block; padding: 12px 22px; font-size: 15px; font-weight: 500; color: #6b7280; text-decoration: none;">Can&#8217;t play this one</a></td>
+</tr>
+</tbody>
+</table>
+<p style="margin: 14px 0 0 0; font-size: 13px; line-height: 1.6; color: #9ca3af;">&#8220;Can&#8217;t play this one&#8221; stops every further email about this date &#8212; from this reminder, the automatic ones and the daily digest. It won&#8217;t affect any other gig.</p>
+</td>
+</tr>
+<tr>
+<td style="padding: 0 40px 32px 40px;">
+<p style="margin: 0; font-size: 13px; line-height: 1.6; color: #9ca3af;">{{venue_name}} &#183; {{venue_address}}</p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>'''
+    },
+
     "venue_open_gig_1w": {
         "subject": 'Last chance: Open gig at {{venue_name}} on {{date}}!',
         "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">

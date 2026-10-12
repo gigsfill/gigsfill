@@ -298,8 +298,18 @@ def render_template(template_str, variables):
     return result
 
 
-def send_email(smtp_config, to_email, subject, body_html):
-    """Send a single email"""
+def send_email(smtp_config, to_email, subject, body_html,
+               unsub_user_id=None, unsub_type=None):
+    """Send a single email.
+
+    `unsub_user_id` + `unsub_type` add the RFC 8058 one-click unsubscribe
+    header and a visible footer link. They are optional because this
+    function also carries operational mail nobody can opt out of, but any
+    bulk notification MUST pass them: Gmail and Yahoo have required a
+    working unsubscribe from bulk senders since Feb 2024, and the penalty
+    lands on the sending domain — which is the same domain that carries
+    contracts and payout notices.
+    """
     if not smtp_config['username'] or not smtp_config['password']:
         return False
 
@@ -313,6 +323,11 @@ def send_email(smtp_config, to_email, subject, body_html):
             msg['From'] = smtp_config['from_email']
         msg['To'] = to_email
         msg['Subject'] = subject
+        if unsub_user_id and unsub_type:
+            from backend.email_service import decorate_unsubscribe
+            body_html = decorate_unsubscribe(
+                msg, body_html, unsub_user_id, unsub_type,
+                smtp_config['from_email'])
         msg.attach(MIMEText(body_html, 'html'))
 
         # Shared transport. In production this goes out over the Zoho Mail
@@ -899,6 +914,20 @@ def process_open_gig_notifications(cursor, smtp_config, notification_key):
 
             _MC_TYPES_LC = {"open mic mc", "karaoke mc"}
 
+            # Artists who answered "can't play that night" from a reminder
+            # email. Filtered in Python rather than bolted onto the SQL
+            # below: these queries bind positionally, and inserting a
+            # parameter mid-clause is how you silently shift every bind
+            # after it. See backend/services/gig_reminders.py.
+            try:
+                cursor.execute(
+                    "SELECT artist_id FROM gig_artist_declines WHERE gig_id = ?",
+                    (gig_id,)
+                )
+                _declined_ids = {r[0] for r in cursor.fetchall()}
+            except Exception:
+                _declined_ids = set()
+
             def _pfx_csv_set(s):
                 if not s:
                     return set()
@@ -927,6 +956,8 @@ def process_open_gig_notifications(cursor, smtp_config, notification_key):
             preferred = []
             for _row in _preferred_pretype:
                 _a_id, _a_name, _a_email, _u_id, _a_type, _a_fmts, _a_styles, _a_equip = _row
+                if _a_id in _declined_ids:
+                    continue
                 if _open_slots_for_filter:
                     if not any(_pfx_slot_matches(_a_type, _a_fmts, _a_styles, bool(_a_equip), s)
                                for s in _open_slots_for_filter):
@@ -1020,7 +1051,8 @@ def process_open_gig_notifications(cursor, smtp_config, notification_key):
                     body    = render_template(template['body'], variables)
                     _ok = False
                     for _uid, _uemail in _recips:
-                        if send_email(smtp_config, _uemail, subject, body):
+                        if send_email(smtp_config, _uemail, subject, body,
+                                      unsub_user_id=_uid, unsub_type=notification_key):
                             _ok = True
                     if _ok:
                         sent_count += 1
@@ -1146,6 +1178,8 @@ def process_open_gig_notifications(cursor, smtp_config, notification_key):
                 for a_id, a_name, a_type, alat, alon, a_email, user_id, a_fmts, a_styles, a_equip in all_artists:
                     if user_id in notified_user_ids:
                         continue
+                    if a_id in _declined_ids:
+                        continue
                     # Type filter — at least one of gig-level / slot-level
                     # accepted types must match the artist's type.
                     if not a_type:
@@ -1216,7 +1250,8 @@ def process_open_gig_notifications(cursor, smtp_config, notification_key):
                     else:
                         subject = render_template(template['subject'], variables)
                         body    = render_template(template['body'], variables)
-                        if send_email(smtp_config, a_email, subject, body):
+                        if send_email(smtp_config, a_email, subject, body,
+                                      unsub_user_id=user_id, unsub_type=notification_key):
                             sent_count += 1
 
             cursor.execute("""
@@ -1470,7 +1505,8 @@ def process_radius_blast(cursor, smtp_config):
                 }
                 subject = render_template(template['subject'], variables)
                 body = render_template(template['body'], variables)
-                if send_email(smtp_config, a_email, subject, body):
+                if send_email(smtp_config, a_email, subject, body,
+                              unsub_user_id=user_id, unsub_type='radius_blast'):
                     sent_count += 1
 
             cursor.execute("""

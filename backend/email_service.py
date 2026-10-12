@@ -80,6 +80,89 @@ def _html_to_text(html: str) -> str:
     return t.strip()
 
 
+def site_base_url(db=None) -> str:
+    """The public base URL, from platform_settings when we can reach it."""
+    base = "https://gigsfill.com"
+    try:
+        if db is not None:
+            from sqlalchemy import text as _t
+            row = db.execute(_t("SELECT setting_value FROM platform_settings "
+                                "WHERE setting_key='site_url'")).scalar()
+        else:
+            from backend.db import get_db_connection
+            conn = get_db_connection()
+            try:
+                r = conn.execute("SELECT setting_value FROM platform_settings "
+                                 "WHERE setting_key='site_url'").fetchone()
+                row = r[0] if r else None
+            finally:
+                conn.close()
+        if row:
+            base = str(row).rstrip("/")
+    except Exception:
+        pass
+    return base
+
+
+def decorate_unsubscribe(msg, body_html, user_id, notification_type,
+                         from_email, base_url=None):
+    """Put the unsubscribe header and footer on a hand-built MIME message.
+
+    `EmailService.send_notification_email` has done this since the Jul 2026
+    audit, but the blasts don't go through it — `fire_cancelled_gig_blast`,
+    `batch_blast` and `scheduler.send_email` each assemble their own
+    MIMEMultipart and hand it straight to `_smtp_send`. So the one class of
+    mail that most needs an unsubscribe — unsolicited notices about gigs an
+    artist never asked about — was the only class shipping without one.
+
+    Gmail and Yahoo have required one-click unsubscribe from bulk senders
+    since February 2024, and the penalty does not land on the blasts: it
+    lands on the sending domain, which also carries booking confirmations,
+    contracts and payout notices.
+
+    Returns the body with the footer injected. Never raises — a flyer blast
+    failing because a token could not be minted would be a worse outcome
+    than one sent without the header.
+    """
+    if not user_id or not notification_type:
+        return body_html
+    try:
+        from backend.routes.unsubscribe import sign_unsubscribe_token
+        token = sign_unsubscribe_token(int(user_id), str(notification_type))
+    except Exception as e:
+        logger.warning(f"unsub token mint failed user={user_id} "
+                       f"type={notification_type}: {e}")
+        token = None
+
+    base = (base_url or site_base_url()).rstrip("/")
+    if token:
+        url = f"{base}/api/unsubscribe/{token}"
+        msg["List-Unsubscribe"] = f"<{url}>, <mailto:{from_email}?subject=unsubscribe>"
+        msg["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
+        if "/api/unsubscribe/" not in (body_html or ""):
+            label = str(notification_type).replace("_", " ")
+            footer = (
+                '<div style="margin-top:32px;padding-top:20px;'
+                'border-top:1px solid #e5e7eb;font-size:12px;color:#94a3b8;'
+                'text-align:center;line-height:1.6;">'
+                f'You are receiving this because you have <em>{label}</em> '
+                'emails switched on in your GigsFill preferences. '
+                f'<a href="{url}" style="color:#64748b;text-decoration:underline;">'
+                'Unsubscribe from this type</a> · '
+                f'<a href="{base}/app/user-profile.html?tab=email" '
+                'style="color:#64748b;text-decoration:underline;">'
+                'Manage all preferences</a></div>'
+            )
+            body_html = (body_html.replace("</body>", footer + "</body>", 1)
+                         if "</body>" in (body_html or "")
+                         else (body_html or "") + footer)
+    else:
+        msg["List-Unsubscribe"] = f"<mailto:{from_email}?subject=unsubscribe>"
+        msg["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
+    msg["X-Mailer"] = "GigsFill"
+    return body_html
+
+
 def _smtp_send(server_host, port, username, password, msg):
     """Single chokepoint for outbound mail.
 

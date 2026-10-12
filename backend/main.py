@@ -1693,3 +1693,8 @@ app.include_router(venue_prospects.router)
 app.include_router(venue_prospects.public_router)
 from backend.routes import hero_video as hero_video_routes
 app.include_router(hero_video_routes.router)
+
+# Venue-fired reminders for one open gig, plus the artist's
+# "can't play this one" response. See services/gig_reminders.py.
+from backend.routes import gig_reminders as gig_reminder_routes
+app.include_router(gig_reminder_routes.router)

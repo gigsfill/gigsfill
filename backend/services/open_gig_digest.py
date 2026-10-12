@@ -440,6 +440,26 @@ def _fetch_artist_open_gigs_live(cursor, artist_id: int, window_days: int = 28,
     # "$15 + 50% door" — and so we can apply this artist's standing
     # per-venue pay override to each slot's displayed pay.
     gig_ids = [r[0] for r in rows]
+
+    # Drop any gig this artist has already answered "can't play that night"
+    # about. The digest recomputes its list live every morning, so without
+    # this a decline would be undone by tomorrow's run — and the whole
+    # point of the button is that one answer is final.
+    # See backend/services/gig_reminders.py.
+    if gig_ids:
+        try:
+            _ph = ",".join("?" * len(gig_ids))
+            _declined = {r[0] for r in cursor.execute(
+                f"SELECT gig_id FROM gig_artist_declines "
+                f"WHERE artist_id = ? AND gig_id IN ({_ph})",
+                (int(artist_id), *gig_ids)
+            ).fetchall()}
+        except Exception:
+            _declined = set()
+        if _declined:
+            rows = [r for r in rows if r[0] not in _declined]
+            gig_ids = [r[0] for r in rows]
+
     slot_types_by_gig: dict[int, list[str]] = {}
     slots_by_gig: dict[int, list[dict]] = {}
     if gig_ids:

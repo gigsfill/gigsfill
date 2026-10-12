@@ -8,6 +8,24 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12e (Venue-fired gig reminders, and the artist's way out):** A venue could blast gigs only in the modal that appears right after bulk creation, never again — while the calendar bubble has been telling them to *"check Email Center to blast this gig"*, which the Email Center cannot do (it is a free-text broadcast to hand-picked preferred artists, not a gig blast). **Remind Artists** on the open-gig modal closes that: a dialog with the audience counts, a pre-filled note, and two checkboxes.
+
+  **Three pre-existing problems had to be fixed first, and two of them matter more than the feature.**
+
+  1. **Blast mail carried no `List-Unsubscribe` header at all.** `fire_cancelled_gig_blast`, `batch_blast` and `scheduler.send_email` each assemble their own MIME and hand it to `_smtp_send`, bypassing `EmailService.send_notification_email` — the only place that added it. So the one class of mail that most needs an unsubscribe shipped without one. New `email_service.decorate_unsubscribe()` is now called from all four senders. Gmail and Yahoo have required one-click unsubscribe from bulk senders since Feb 2024 and the penalty lands on the *domain*, which also carries contracts and payout notices.
+  2. **The existing throttle was keyed on remote IP** (`4/minute`, `rate_limiter.py`) — 240/hour, and it doubles with a second person on a second connection. That is a flood guard, not a frequency cap. `gig_reminder_log` + `cooldown_state()` give a real per-venue, per-gig one: **48h for preferred, 7 days for radius**. `gig_email_log` could not do this job — it is `UNIQUE(gig_id, notification_key)` and can only say sent / not sent.
+  3. **`fire_cancelled_gig_blast` still has no pre-send dedupe**, so repeat cancellations re-email the same artists about the same gig. Noted, not fixed here.
+
+  **`gig_artist_declines` is the only artist-initiated suppression in the system** — every other exclusion belongs to the venue or is implied by the schedule. It is honoured by **every** path that emails about a gig: the manual reminder, both cancellation-blast queries, the scheduler's 4w/2w/1w windows and the daily digest's live recompute. Honouring it in only some would make the button a lie. The scheduler and digest filter in Python rather than in SQL on purpose — those queries bind positionally, and inserting a parameter mid-clause silently shifts every bind after it.
+
+  **The decline link is a POST, never a GET.** Mail clients and link scanners fetch every URL in a message before a human sees it, so a one-click GET would mark artists unavailable who never clicked. `routes/waitlist.py:455` made exactly this call for the same reason. The GET renders a confirmation page and records nothing; only the form POST writes.
+
+  **"Book" does not commit.** It is a normal deep link to the booking page — a mis-tap in an email must not create a contract.
+
+  **The decline count is surfaced to the venue**, on the button and in the dialog. Eight declines on a Saturday tells a venue the pay or the date is wrong far more usefully than another blast would, which is also the thing that stops them wanting to send one.
+
+  New: `services/gig_reminders.py`, `routes/gig_reminders.py`, `app/static/js/gig-reminder.js`, template `venue_gig_reminder`, tables `gig_artist_declines` + `gig_reminder_log` (mirrored in `models.py`). 15 new tests; 793 passing. Verified on the live box: preview, the dialog, a rendered email with both buttons and the unsubscribe footer, a GET that records nothing, a POST that does, the suppression taking effect across all three paths, and a 429 from the cooldown.
+
 - **2026-10-12d (A mark is not a photograph of a mark; blending; the void in the middle):** Three things were still wrong, and the first was on every single design.
 
   **A rectangular thumbnail of the venue's sign, pasted at the top of all seven.** Both a wordmark and a snapshot of the sign above the door arrive as `media_type='profile'`, and nothing but the **alpha channel** tells them apart. A mark is cut out, which is what lets it sit on a photograph or a block of colour; an opaque JPEG is a rectangle and reads as a pasted screenshot. `gig-info` now reports `alpha` per image (Pillow, and only when the mode suggests it), and `markFillsSlot` refuses anything opaque — those keep the typeset name. Fridays Past's mark is RGBA and 50% transparent, so it is still the hero everywhere; Venue Demo's 420×280 JPEG is not, so the venue name is set in type again.

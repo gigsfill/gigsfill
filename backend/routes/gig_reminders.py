@@ -1,0 +1,242 @@
+"""Venue-fired reminders for one open gig, and the artist's way out.
+
+Three endpoints:
+
+  GET  /api/venues/{vid}/gigs/{gid}/reminder-preview
+        What the dialog needs before anything is sent — how many artists
+        each audience would reach, whether each is off cooldown, the
+        suggested note, and how many artists have already said no.
+
+  POST /api/venues/{vid}/gigs/{gid}/remind
+        Sends it. Refuses an audience that is still cooling down.
+
+  GET|POST /api/gig-response/{token}
+        The Can't-play-this-one link. GET renders a confirmation page;
+        only POST records anything, because mail clients fetch every link
+        in a message before a human sees it — the waitlist decline learnt
+        this the hard way (routes/waitlist.py).
+"""
+
+import html
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse
+from pydantic import BaseModel
+from sqlalchemy import text
+
+from backend.db import get_db
+from backend.rate_limiter import limiter
+from backend.routes.auth import get_current_user
+from backend.services import gig_reminders as GR
+from backend.utils import check_venue_access
+
+logger = logging.getLogger("gigsfill.gig_reminders")
+router = APIRouter()
+
+
+def _gig_or_404(db, venue_id: int, gig_id: int) -> dict:
+    row = db.execute(text("""
+        SELECT g.id, g.venue_id, g.date, g.start_time, g.end_time, g.pay,
+               g.title, g.artist_type, g.band_formats, g.styles, g.status,
+               COALESCE(g.is_multi_slot, 0) AS is_multi_slot,
+               v.venue_name, v.city, v.state,
+               v.address_line_1, v.address_line_2, v.postal_code,
+               v.latitude AS v_lat, v.longitude AS v_lon,
+               COALESCE(ven.blast_all_radius, 20) AS blast_radius
+        FROM gigs g
+        JOIN venues v ON v.id = g.venue_id
+        LEFT JOIN venue_email_notifications ven ON ven.venue_id = v.id
+        WHERE g.id = :gid AND g.venue_id = :vid
+    """), {"gid": gig_id, "vid": venue_id}).mappings().first()
+    if not row:
+        raise HTTPException(404, "Gig not found")
+    return dict(row)
+
+
+def _open_slot_count(db, gig_id: int) -> int:
+    r = db.execute(text("SELECT COUNT(*) FROM gig_slots "
+                        "WHERE gig_id = :g AND status = 'open'"),
+                   {"g": gig_id}).fetchone()
+    return int(r[0]) if r else 0
+
+
+def _suggested_note(gig: dict) -> str:
+    """A note the venue can send as-is. Deliberately plain: this arrives as
+    a message from a room to a musician, and marketing voice in that slot
+    reads as a mailshot, which is what we are trying not to be."""
+    from backend.services.email_dispatch import format_email_date
+    when = format_email_date(gig.get("date")) or gig.get("date") or ""
+    name = gig.get("venue_name") or "We"
+    pay = gig.get("pay")
+    line = f"{name} still has {when} open and we'd love to fill it."
+    if pay:
+        try:
+            line += f" It pays ${int(float(pay))}."
+        except (TypeError, ValueError):
+            pass
+    return line + " If you're free, the details are below."
+
+
+@router.get("/api/venues/{venue_id}/gigs/{gig_id}/reminder-preview")
+def reminder_preview(venue_id: int, gig_id: int,
+                     user=Depends(get_current_user), db=Depends(get_db)):
+    check_venue_access(db, venue_id, user.id)
+    gig = _gig_or_404(db, venue_id, gig_id)
+    rec = GR.build_recipients(db, gig, want_preferred=True, want_radius=True)
+    return {
+        "gig_id": gig_id,
+        "date": gig.get("date"),
+        "open_slots": _open_slot_count(db, gig_id),
+        "suggested_note": _suggested_note(gig),
+        "counts": {"preferred": len(rec["preferred"]),
+                   "radius": len(rec["radius"])},
+        "radius_miles": int(gig.get("blast_radius") or 20),
+        "cooldown": GR.cooldown_state(db, gig_id),
+        "declined_count": GR.decline_count(db, gig_id),
+    }
+
+
+class RemindBody(BaseModel):
+    preferred: bool = True
+    radius: bool = False
+    note: str = ""
+
+
+@router.post("/api/venues/{venue_id}/gigs/{gig_id}/remind")
+@limiter.limit("6/minute")
+async def send_reminder(venue_id: int, gig_id: int, body: RemindBody,
+                        request: Request,
+                        user=Depends(get_current_user), db=Depends(get_db)):
+    """Send the reminder.
+
+    The slowapi limit above is a flood guard only — it keys on remote IP,
+    so it cannot express "this venue, this gig, this week". The real
+    frequency cap is the cooldown, checked here against gig_reminder_log.
+    """
+    check_venue_access(db, venue_id, user.id)
+    gig = _gig_or_404(db, venue_id, gig_id)
+
+    if not (body.preferred or body.radius):
+        raise HTTPException(400, "Pick at least one group to remind.")
+    if str(gig.get("status") or "").lower() not in ("open", "pending", ""):
+        raise HTTPException(400, "This gig isn't open any more.")
+    if _open_slot_count(db, gig_id) == 0 and gig.get("is_multi_slot"):
+        raise HTTPException(400, "Every slot on this gig is filled.")
+
+    cool = GR.cooldown_state(db, gig_id)
+    for aud, wanted in (("preferred", body.preferred), ("radius", body.radius)):
+        if wanted and not cool[aud]["allowed"]:
+            raise HTTPException(429, {
+                "preferred": "You reminded your preferred artists about this gig recently. "
+                             "You can send another in a couple of days.",
+                "radius": "You've already reminded every artist in range about this gig this week. "
+                          "If nobody's biting, changing the pay or the date will do more than "
+                          "another email.",
+            }[aud])
+
+    note = (body.note or "").strip() or _suggested_note(gig)
+    if len(note) > 1200:
+        note = note[:1200]
+
+    rec = GR.build_recipients(db, gig,
+                              want_preferred=body.preferred,
+                              want_radius=body.radius)
+    sent = GR.send_reminder_emails(db, gig, rec, note)
+
+    audience = ("both" if (body.preferred and body.radius)
+                else ("preferred" if body.preferred else "radius"))
+    GR.log_send(db, gig_id, venue_id, user.id, audience, sent)
+    logger.info(f"[REMIND] gig={gig_id} venue={venue_id} audience={audience} sent={sent}")
+    return {"ok": True, "sent": sent,
+            "counts": {"preferred": len(rec["preferred"]),
+                       "radius": len(rec["radius"])},
+            "cooldown": GR.cooldown_state(db, gig_id)}
+
+
+# ── the artist's side ──────────────────────────────────────────────────
+
+_PAGE = """<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GigsFill</title></head>
+<body style="margin:0;background:#f8f9fa;font-family:system-ui,-apple-system,Segoe UI,sans-serif;">
+<div style="max-width:460px;margin:60px auto;background:#fff;border-radius:10px;
+            box-shadow:0 1px 3px rgba(0,0,0,.08);padding:32px;">
+%s
+</div></body></html>"""
+
+
+@router.get("/api/gig-response/{token}", response_class=HTMLResponse)
+def gig_response_page(token: str, db=Depends(get_db)):
+    """Confirmation page. Deliberately does not record anything.
+
+    Mail clients and link scanners fetch every URL in a message before the
+    recipient has seen it, so a GET that recorded the decline would mark
+    artists unavailable who never clicked. routes/waitlist.py made exactly
+    this decision for the same reason.
+    """
+    try:
+        payload = GR.read_response_token(token)
+    except Exception:
+        return HTMLResponse(_PAGE % (
+            '<h2 style="margin:0 0 10px;font-size:19px;color:#111827;">Link expired</h2>'
+            '<p style="margin:0;color:#6b7280;font-size:15px;line-height:1.6;">'
+            'This link is no longer valid. You can still find the gig by signing in.</p>'
+        ), status_code=400)
+
+    gig = db.execute(text("""
+        SELECT g.id, g.date, v.venue_name FROM gigs g
+        JOIN venues v ON v.id = g.venue_id WHERE g.id = :g
+    """), {"g": payload["g"]}).mappings().first()
+    venue = html.escape(gig["venue_name"]) if gig else "the venue"
+    when = html.escape(str(gig["date"])) if gig else ""
+    already = GR.has_declined(db, payload["g"], payload["a"])
+
+    if already:
+        return HTMLResponse(_PAGE % (
+            f'<h2 style="margin:0 0 10px;font-size:19px;color:#111827;">Already noted</h2>'
+            f'<p style="margin:0 0 20px;color:#6b7280;font-size:15px;line-height:1.6;">'
+            f'We\'ve got you down as unavailable for {venue} on {when}, and you won\'t '
+            f'hear about this one again.</p>'
+            f'<form method="post" action="/api/gig-response/{html.escape(token)}">'
+            f'<input type="hidden" name="action" value="undo">'
+            f'<button type="submit" style="background:none;border:0;padding:0;'
+            f'color:#8b5cf6;font-size:14px;text-decoration:underline;cursor:pointer;">'
+            f'Actually, keep me posted</button></form>'
+        ))
+
+    return HTMLResponse(_PAGE % (
+        f'<h2 style="margin:0 0 10px;font-size:19px;color:#111827;">Can\'t play this one?</h2>'
+        f'<p style="margin:0 0 22px;color:#6b7280;font-size:15px;line-height:1.6;">'
+        f'{venue} on {when}. Confirm and we\'ll stop emailing you about this date — '
+        f'every other gig carries on as normal.</p>'
+        f'<form method="post" action="/api/gig-response/{html.escape(token)}">'
+        f'<input type="hidden" name="action" value="decline">'
+        f'<button type="submit" style="background:#111827;color:#fff;border:0;'
+        f'border-radius:6px;padding:12px 22px;font-size:15px;font-weight:600;'
+        f'cursor:pointer;">Yes, I\'m not available</button></form>'
+    ))
+
+
+@router.post("/api/gig-response/{token}", response_class=HTMLResponse)
+@limiter.limit("20/minute")
+async def gig_response_submit(token: str, request: Request, db=Depends(get_db)):
+    try:
+        payload = GR.read_response_token(token)
+    except Exception:
+        raise HTTPException(400, "This link is no longer valid.")
+    form = await request.form()
+    action = (form.get("action") or "decline").strip()
+
+    if action == "undo":
+        GR.clear_decline(db, payload["g"], payload["a"])
+        msg = ("You're back on the list for this one.", "")
+    else:
+        GR.record_decline(db, payload["g"], payload["a"], payload.get("u"))
+        msg = ("Thanks — noted.",
+               "You won't get any more email about this date. Other gigs are unaffected.")
+    return HTMLResponse(_PAGE % (
+        f'<h2 style="margin:0 0 10px;font-size:19px;color:#111827;">{html.escape(msg[0])}</h2>'
+        f'<p style="margin:0;color:#6b7280;font-size:15px;line-height:1.6;">'
+        f'{html.escape(msg[1])}</p>'
+    ))
