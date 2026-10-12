@@ -8,6 +8,16 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12ad (Show/hide on the admin password fields — and why it cannot show the stored one):** Asked for an eyeball on the Platform Settings passwords, to check what they are set to.
+
+  **The stored value never reaches the browser.** `GET /api/admin/settings` returns `••••••••` for the three sensitive keys (`_mask`) and the PUT skips any value starting with `•` so a save cannot overwrite a real secret with the placeholder. That is a deliberate control and the reason a plain type-toggle would have revealed dots and taught nobody anything.
+
+  So the button behaves in two ways: on a field still holding the mask it says *"Stored value is never sent to the browser. Type a new one to replace it."* and leaves the type alone; once a replacement is typed it toggles `password`/`text` so you can check what you typed, which is the case where seeing it helps. A true reveal would need a new endpoint that serves the secret, which is worth doing only if someone asks for it.
+
+  **Worth knowing:** `platform_email_password` and `support_email_password` are inert in production. Outbound mail goes over the Zoho Mail HTTPS API because DigitalOcean blocks SMTP ports 25/465/587 from the droplet; the fields are labelled "fallback only" for local development. `bounce_check_imap_password` is the one that is really used, since IMAP is not blocked.
+
+  820 passing. `admin-platform.js` → `?v=17`.
+
 - **2026-10-12ac (Polling on the Messages tab, and an nginx error page shown to a human):** Two things, the second found by the first.
 
   **The User Messages tab now polls every 15s**, same shape as the Directory panel: compare a signature (thread id, message count, newest id, unread, subject) and render nothing when it matches; otherwise carry drafts, caret position, page scroll and the open compose box across the re-render. The compose box is restored as **markup** rather than rebuilt, because rebuilding it calls the loader that clears the user already picked for it. Skips the fetch when the document is hidden or another sub-tab is on top.

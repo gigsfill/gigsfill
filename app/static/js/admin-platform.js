@@ -1234,3 +1234,33 @@ window.testSmtp = async function () {
     if (btn) { btn.disabled = false; btn.textContent = origText; }
   }
 };
+
+// ── Show/hide on the password fields ────────────────────────────────────
+// These fields are loaded with a mask, never the real value: the GET
+// endpoint returns "••••••••" and the PUT skips anything starting with "•"
+// so a save cannot overwrite a stored secret with the placeholder. So
+// revealing a field that still holds the mask would show dots and teach
+// nobody anything — the button says so instead of pretending. Once you
+// type a replacement, it shows what you typed, which is the case where
+// seeing it actually helps.
+window._togglePw = function (id, btn) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const masked = !el.value || /^[•*]+$/.test(el.value);
+  if (masked) {
+    let note = btn.parentNode.querySelector('.pw-note');
+    if (!note) {
+      note = document.createElement('div');
+      note.className = 'pw-note';
+      note.style.cssText = 'font-size:0.68rem;color:var(--text-muted);margin-top:4px;';
+      btn.parentNode.appendChild(note);
+    }
+    note.textContent = 'Stored value is never sent to the browser. Type a new one to replace it.';
+    setTimeout(() => { if (note.parentNode) note.remove(); }, 6000);
+    return;
+  }
+  const showing = el.type === 'text';
+  el.type = showing ? 'password' : 'text';
+  btn.textContent = showing ? '👁' : '🙈';
+  btn.style.opacity = showing ? '0.65' : '1';
+};

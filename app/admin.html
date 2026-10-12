@@ -921,7 +921,12 @@ ZOHO_ACCOUNT_REGION=com</pre>
             </div>
             <div class="field">
               <label style="font-size:0.7rem;">Email Password <span style="color:var(--text-muted);font-weight:400;" title="Not used in production — mail goes out over the Zoho Mail HTTPS API. Kept only as a fallback for local development.">(fallback only)</span></label>
-              <input type="password" id="platformEmailPassword" placeholder="Email password" onblur="autoSaveSettings()" onkeypress="if(event.key==='Enter'){ autoSaveSettings(); this.blur(); }" style="padding:7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;">
+              <div style="position:relative;">
+                <input type="password" id="platformEmailPassword" placeholder="Email password" onblur="autoSaveSettings()" onkeypress="if(event.key==='Enter'){ autoSaveSettings(); this.blur(); }" style="padding:7px 38px 7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;">
+                <button type="button" onclick="window._togglePw('platformEmailPassword', this)"
+                  title="Show or hide" aria-label="Show or hide"
+                  style="position:absolute;right:4px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;font-size:0.95rem;line-height:1;padding:4px 6px;opacity:0.65;">👁</button>
+              </div>
             </div>
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;max-width:66%;">
@@ -962,7 +967,12 @@ ZOHO_ACCOUNT_REGION=com</pre>
             </div>
             <div class="field">
               <label style="font-size:0.7rem;">Email Password <span style="color:var(--text-muted);font-weight:400;" title="Not used in production — mail goes out over the Zoho Mail HTTPS API. Kept only as a fallback for local development.">(fallback only)</span></label>
-              <input type="password" id="supportEmailPassword" placeholder="Email password" onblur="autoSaveSettings()" onkeypress="if(event.key==='Enter'){ autoSaveSettings(); this.blur(); }" style="padding:7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;">
+              <div style="position:relative;">
+                <input type="password" id="supportEmailPassword" placeholder="Email password" onblur="autoSaveSettings()" onkeypress="if(event.key==='Enter'){ autoSaveSettings(); this.blur(); }" style="padding:7px 38px 7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;">
+                <button type="button" onclick="window._togglePw('supportEmailPassword', this)"
+                  title="Show or hide" aria-label="Show or hide"
+                  style="position:absolute;right:4px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;font-size:0.95rem;line-height:1;padding:4px 6px;opacity:0.65;">👁</button>
+              </div>
             </div>
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;max-width:66%;">
@@ -1065,7 +1075,12 @@ ZOHO_ACCOUNT_REGION=com</pre>
             </div>
             <div class="field" id="bounceCheckCustomCredsRow" style="grid-column:1/3;">
               <label style="font-size:0.7rem;" title="IMAP login password. Used only when Credentials Source is set to 'Custom'. For Gmail/Outlook, generate an app-specific password (16 chars). Stored encrypted at rest and never echoed back to the browser.">IMAP Password</label>
-              <input type="password" id="bounceImapPassword" placeholder="" onblur="autoSaveSettings()" onkeypress="if(event.key==='Enter'){ autoSaveSettings(); this.blur(); }" style="padding:7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;">
+              <div style="position:relative;">
+                <input type="password" id="bounceImapPassword" placeholder="" onblur="autoSaveSettings()" onkeypress="if(event.key==='Enter'){ autoSaveSettings(); this.blur(); }" style="padding:7px 38px 7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;">
+                <button type="button" onclick="window._togglePw('bounceImapPassword', this)"
+                  title="Show or hide" aria-label="Show or hide"
+                  style="position:absolute;right:4px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;font-size:0.95rem;line-height:1;padding:4px 6px;opacity:0.65;">👁</button>
+              </div>
             </div>
             <div class="field" style="display:flex;align-items:flex-end;">
               <button type="button" onclick="bounceCheckTestNow()" style="background:#06b6d4;color:white;border:none;padding:7px 14px;border-radius:4px;font-size:0.78rem;cursor:pointer;width:100%;font-weight:600;" title="Connect to IMAP right now and poll for bounces. Updates the artist_invitations table for any matched DSN messages and reports the result here. Same code path the scheduler runs every 30 minutes.">Test &amp; Poll Now</button>
@@ -2634,7 +2649,7 @@ function switchTemplatesSubTab(tab) {
 </script>
 <script src="/app/static/js/admin-logs.js"></script>
 <script src="/app/static/js/admin-db.js?v=4"></script>
-<script src="/app/static/js/admin-platform.js?v=16"></script>
+<script src="/app/static/js/admin-platform.js?v=17"></script>
 <script src="/app/static/js/admin-payments.js?v=39"></script>
 <script src="/app/static/js/admin-templates.js?v=2"></script>
 <script src="/app/static/js/admin-affiliate.js?v=3"></script>
