@@ -34,7 +34,8 @@ def rdb(db):
         CREATE TABLE IF NOT EXISTS gig_reminder_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             gig_id INTEGER NOT NULL, venue_id INTEGER NOT NULL,
-            user_id INTEGER, audience TEXT, recipient_count INTEGER DEFAULT 0,
+            user_id INTEGER, audience TEXT, source TEXT DEFAULT 'manual',
+            recipient_count INTEGER DEFAULT 0,
             sent_at DATETIME DEFAULT CURRENT_TIMESTAMP)"""))
     db.commit()
     return db
@@ -176,3 +177,45 @@ def test_unsubscribe_decoration_never_raises_without_a_user():
     msg = MIMEMultipart("alternative")
     body = decorate_unsubscribe(msg, "<p>x</p>", None, None, "a@b.com")
     assert body == "<p>x</p>"
+
+
+# ── cancellation blasts share the budget ───────────────────────────────
+
+def test_cancellation_blast_allowed_when_never_sent(rdb):
+    assert GR.cancellation_blast_allowed(rdb, 1)
+
+
+def test_second_cancellation_blast_is_held_off(rdb):
+    """`fire_cancelled_gig_blast` had no pre-send check at all, so two
+    artists dropping off the same Saturday meant two identical blasts to
+    the same list within the hour."""
+    GR.log_send(rdb, 1, 2, None, "both", 9, source="cancellation")
+    assert not GR.cancellation_blast_allowed(rdb, 1)
+
+
+def test_cancellation_blast_reopens_after_the_cooldown(rdb):
+    """A gig that re-opens weeks later is genuine news — this is a
+    cooldown, not the once-ever key the other gig_email_log rows use."""
+    old = datetime.utcnow() - timedelta(hours=GR.CANCELLATION_COOLDOWN_HOURS + 1)
+    rdb.execute(text("""INSERT INTO gig_reminder_log
+        (gig_id, venue_id, audience, source, sent_at)
+        VALUES (1, 2, 'both', 'cancellation', :t)"""),
+        {"t": old.strftime("%Y-%m-%d %H:%M:%S")})
+    rdb.commit()
+    assert GR.cancellation_blast_allowed(rdb, 1)
+
+
+def test_manual_reminder_never_blocks_a_cancellation_blast(rdb):
+    """News must not be suppressed by a nudge. A venue nudging on Monday
+    cannot stop artists being told on Tuesday that a slot opened up."""
+    GR.log_send(rdb, 1, 2, 3, "both", 4, source="manual")
+    assert GR.cancellation_blast_allowed(rdb, 1)
+
+
+def test_cancellation_blast_does_block_a_manual_reminder(rdb):
+    """...but the reverse holds: those artists were just emailed about
+    this gig, so a nudge on top of it is noise."""
+    GR.log_send(rdb, 1, 2, None, "both", 9, source="cancellation")
+    state = GR.cooldown_state(rdb, 1)
+    assert not state["preferred"]["allowed"]
+    assert state["preferred"]["last_source"] == "cancellation"

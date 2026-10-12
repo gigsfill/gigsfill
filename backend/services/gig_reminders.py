@@ -44,6 +44,14 @@ logger = logging.getLogger("gigsfill.gig_reminders")
 PREFERRED_COOLDOWN_HOURS = 48
 RADIUS_COOLDOWN_HOURS = 24 * 7
 
+# How long after one cancellation blast before the same gig may blast
+# again. Deliberately a cooldown rather than the once-ever dedupe the
+# other `gig_email_log` keys use: a gig that re-opens three weeks later
+# because a second artist pulled out is genuine news and the room still
+# needs filling. Two cancellations on the same Saturday are not — the
+# second mail says exactly what the first one said, to the same list.
+CANCELLATION_COOLDOWN_HOURS = 24
+
 # How long a Book / Not available link in an email stays good. Longer than
 # any reasonable gig lead time would let someone decline a gig from an email
 # about a different night months earlier; shorter and the links in a
@@ -121,15 +129,9 @@ DECLINE_EXCLUSION_SQL = """
           )"""
 
 
-def _last_sent(db, gig_id: int, audience: str):
-    row = db.execute(text("""
-        SELECT sent_at FROM gig_reminder_log
-        WHERE gig_id = :g AND (audience = :a OR audience = 'both')
-        ORDER BY sent_at DESC LIMIT 1
-    """), {"g": int(gig_id), "a": audience}).fetchone()
-    if not row or not row[0]:
+def _parse_ts(val):
+    if val is None:
         return None
-    val = row[0]
     if isinstance(val, datetime):
         return val
     for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%dT%H:%M:%S"):
@@ -138,6 +140,49 @@ def _last_sent(db, gig_id: int, audience: str):
         except ValueError:
             continue
     return None
+
+
+def last_blast_at(db, gig_id: int, source: str = None):
+    """When artists were last emailed about this gig, optionally by one
+    source. `None` means never."""
+    sql = ("SELECT sent_at FROM gig_reminder_log WHERE gig_id = :g"
+           + (" AND source = :s" if source else "")
+           + " ORDER BY sent_at DESC LIMIT 1")
+    params = {"g": int(gig_id)}
+    if source:
+        params["s"] = source
+    row = db.execute(text(sql), params).fetchone()
+    return _parse_ts(row[0]) if row else None
+
+
+def cancellation_blast_allowed(db, gig_id: int) -> bool:
+    """Has a cancellation blast for this gig gone out too recently?
+
+    Checks only cancellation rows. A venue's manual nudge must never
+    suppress this one: a cancellation blast is *news* — the gig just
+    became available — and withholding news because someone sent a
+    reminder yesterday is a different and worse failure than sending one
+    email too many. The asymmetry is deliberate and runs the other way
+    too: `cooldown_state`, which gates the manual nudge, looks at every
+    row including these.
+    """
+    last = last_blast_at(db, gig_id, source="cancellation")
+    if last is None:
+        return True
+    from backend.utils import utcnow_naive
+    return utcnow_naive() >= last + timedelta(hours=CANCELLATION_COOLDOWN_HOURS)
+
+
+def _last_sent(db, gig_id: int, audience: str):
+    """(when, source) of the last mail this audience got about this gig."""
+    row = db.execute(text("""
+        SELECT sent_at, COALESCE(source, 'manual') FROM gig_reminder_log
+        WHERE gig_id = :g AND (audience = :a OR audience = 'both')
+        ORDER BY sent_at DESC LIMIT 1
+    """), {"g": int(gig_id), "a": audience}).fetchone()
+    if not row or not row[0]:
+        return None, None
+    return _parse_ts(row[0]), row[1]
 
 
 def cooldown_state(db, gig_id: int) -> dict:
@@ -151,10 +196,11 @@ def cooldown_state(db, gig_id: int) -> dict:
     out = {}
     for audience, hours in (("preferred", PREFERRED_COOLDOWN_HOURS),
                             ("radius", RADIUS_COOLDOWN_HOURS)):
-        last = _last_sent(db, gig_id, audience)
+        last, source = _last_sent(db, gig_id, audience)
         if last is None:
             out[audience] = {"allowed": True, "last_sent": None,
-                             "next_allowed": None, "cooldown_hours": hours}
+                             "next_allowed": None, "cooldown_hours": hours,
+                             "last_source": None}
             continue
         ready = last + timedelta(hours=hours)
         out[audience] = {
@@ -162,19 +208,30 @@ def cooldown_state(db, gig_id: int) -> dict:
             "last_sent": last.isoformat(),
             "next_allowed": ready.isoformat(),
             "cooldown_hours": hours,
+            # So the UI can say what actually went out. "You already
+            # reminded them" is wrong and confusing when what really
+            # happened is that an artist cancelled and everyone was told.
+            "last_source": source,
         }
     return out
 
 
 def log_send(db, gig_id: int, venue_id: int, user_id, audience: str,
-             recipient_count: int) -> None:
+             recipient_count: int, source: str = "manual") -> None:
+    """One row per batch of mail about this gig, whoever sent it.
+
+    Cancellation blasts land here too, so the two systems share one
+    frequency budget — otherwise the cap is dodged simply by alternating
+    channels, and the artist's inbox cannot tell which subsystem sent
+    what.
+    """
     db.execute(text("""
         INSERT INTO gig_reminder_log
-            (gig_id, venue_id, user_id, audience, recipient_count)
-        VALUES (:g, :v, :u, :a, :n)
+            (gig_id, venue_id, user_id, audience, source, recipient_count)
+        VALUES (:g, :v, :u, :a, :s, :n)
     """), {"g": int(gig_id), "v": int(venue_id),
            "u": int(user_id) if user_id else None,
-           "a": audience, "n": int(recipient_count)})
+           "a": audience, "s": source, "n": int(recipient_count)})
     db.commit()
 
 

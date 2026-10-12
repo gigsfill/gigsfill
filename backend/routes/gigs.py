@@ -7196,6 +7196,27 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
     db.commit()
     logger.info(f"[BLAST] radius_blast_token{' + frequency_exempt' if waive_freq_own else ''} set for gig {gig_id}")
 
+    # Don't re-email the same list about the same gig.
+    #
+    # This function had no pre-send check at all: it touches gig_email_log
+    # exactly once, at the very end, and only to stop the startup cleanup
+    # wiping the token — the unique-constraint collision is swallowed. So
+    # N cancellations on one gig meant N identical blasts to the same
+    # artists, and a multi-slot Saturday could fire several in an hour.
+    #
+    # A cooldown rather than a once-ever key, because a gig that re-opens
+    # weeks later really is news and the room still needs filling. The
+    # token and the calendar blink above are deliberately left in place
+    # when this trips: the venue's own calendar should still show the gig
+    # re-opened, and that costs nobody an email.
+    from backend.services.gig_reminders import (
+        cancellation_blast_allowed, log_send as _log_gig_blast,
+        CANCELLATION_COOLDOWN_HOURS as _CBC)
+    if not cancellation_blast_allowed(db, gig_id):
+        logger.info(f"[BLAST] Gig {gig_id} already blasted within {_CBC}h — "
+                    f"token stamped, emails skipped")
+        return
+
     # Load SMTP settings — emails are best-effort after token is stamped
     smtp_row = db.execute(text("""
         SELECT setting_key, setting_value FROM platform_settings
@@ -7897,6 +7918,18 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
         # unique(gig_id, key) collision → row already there, safe to ignore
         try: db.rollback()
         except Exception: pass
+
+    # And a row with a timestamp, which gig_email_log cannot give us: it is
+    # UNIQUE(gig_id, notification_key), so after the first cancellation its
+    # sent_at never moves again. The cooldown above needs the real history,
+    # and logging it here also means a venue's manual "Remind Artists"
+    # respects the fact that these artists were just emailed — the two
+    # systems share one frequency budget rather than taking turns.
+    try:
+        _log_gig_blast(db, gig_id, venue_id, None, "both",
+                       sent_count + radius_sent, source="cancellation")
+    except Exception as _e:
+        logger.warning(f"[BLAST] reminder-log write failed for gig {gig_id}: {_e}")
 
 
 @router.post("/api/gigs/{gig_id}/new-gig-blast")

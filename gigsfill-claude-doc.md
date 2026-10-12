@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12f (The cancellation blast had no pre-send check):** `fire_cancelled_gig_blast` touched `gig_email_log` exactly once, at the very end, and only to stop the startup cleanup wiping the blast token — the unique-constraint collision was swallowed by a bare `except`. There was **no pre-send check at all**, so N cancellations on one gig meant N identical blasts to the same artists, and a multi-slot Saturday losing two acts could fire two within the hour.
+
+  **A cooldown, not a once-ever key.** `gig_email_log` is `UNIQUE(gig_id, notification_key)`, so after the first cancellation its `sent_at` never moves again — it can only say sent / not sent. A gig that re-opens three weeks later because a second artist pulled out is genuine news and the room still needs filling, so the guard is `CANCELLATION_COOLDOWN_HOURS` (24) measured against `gig_reminder_log`, which has the history.
+
+  **One frequency budget per gig, shared between the two systems.** Cancellation blasts now log to `gig_reminder_log` with `source='cancellation'`, so a venue's manual "Remind Artists" respects the fact that those artists were just emailed. Without that the cap is dodged by alternating channels, and the artist's inbox cannot tell which subsystem sent what.
+
+  **The asymmetry is deliberate and runs one way only.** A cancellation blast is *news* — the gig just became available — so a manual nudge must never suppress it (`cancellation_blast_allowed` looks only at `source='cancellation'` rows). A manual reminder is a nudge, and a nudge on top of news is noise, so `cooldown_state` looks at every row. Withholding news because somebody sent a reminder yesterday would be a worse failure than one email too many.
+
+  The token stamp and the calendar blink are deliberately left in place when the cooldown trips: the venue's own calendar should still show the gig re-opened, and that costs nobody an email. `cooldown_state` also returns `last_source` so the UI and the 429 name what actually went out — "you already reminded them" is untrue and confusing when what happened is that an artist cancelled and everyone was told.
+
+  5 more tests (20 in the file); 798 passing. Verified live: a logged cancellation blast closes the manual cooldown and the 429 gives the cancellation wording.
+
 - **2026-10-12e (Venue-fired gig reminders, and the artist's way out):** A venue could blast gigs only in the modal that appears right after bulk creation, never again — while the calendar bubble has been telling them to *"check Email Center to blast this gig"*, which the Email Center cannot do (it is a free-text broadcast to hand-picked preferred artists, not a gig blast). **Remind Artists** on the open-gig modal closes that: a dialog with the audience counts, a pre-filled note, and two checkboxes.
 
   **Three pre-existing problems had to be fixed first, and two of them matter more than the feature.**

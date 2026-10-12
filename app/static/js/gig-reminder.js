@@ -105,7 +105,9 @@
             ${label} <span style="color:#06b6d4;font-weight:500;">· ${count} artist${count === 1 ? '' : 's'}</span>
           </span>
           <span style="display:block;color:var(--text-gray,#94a3b8);font-size:0.76rem;margin-top:3px;">
-            ${cool.allowed ? sub : `Already reminded — you can send again ${relTime(cool.next_allowed)}.`}
+            ${cool.allowed ? sub : (cool.last_source === 'cancellation'
+                ? `Already emailed when a slot opened up — you can send again ${relTime(cool.next_allowed)}.`
+                : `Already reminded — you can send again ${relTime(cool.next_allowed)}.`)}
           </span>
         </span>
       </label>`;

@@ -127,6 +127,16 @@ async def send_reminder(venue_id: int, gig_id: int, body: RemindBody,
     cool = GR.cooldown_state(db, gig_id)
     for aud, wanted in (("preferred", body.preferred), ("radius", body.radius)):
         if wanted and not cool[aud]["allowed"]:
+            # Name what actually went out. When the recent mail was a
+            # cancellation blast, "you already reminded them" is simply
+            # untrue and leaves the venue thinking the button is broken.
+            cancelled = cool[aud].get("last_source") == "cancellation"
+            who = ("your preferred artists" if aud == "preferred"
+                   else "every artist in range")
+            if cancelled:
+                raise HTTPException(429,
+                    f"A slot opened up on this gig recently and {who} were already "
+                    f"emailed about it. Give them a little time before nudging again.")
             raise HTTPException(429, {
                 "preferred": "You reminded your preferred artists about this gig recently. "
                              "You can send another in a couple of days.",

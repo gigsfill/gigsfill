@@ -3322,12 +3322,15 @@ def setup_database():
             venue_id INTEGER NOT NULL,
             user_id INTEGER,
             audience TEXT,
+            source TEXT DEFAULT 'manual',
             recipient_count INTEGER DEFAULT 0,
             sent_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (gig_id) REFERENCES gigs(id) ON DELETE CASCADE
         )
     """)
     c4.execute("CREATE INDEX IF NOT EXISTS idx_gig_reminder_gig ON gig_reminder_log(gig_id, sent_at)")
+    # `source` arrived after the table did (2026-10-12).
+    _add_columns(c4, "gig_reminder_log", ["source TEXT DEFAULT 'manual'"])
 
     # waitlist_offered: persists token after artist is removed from gig_waitlist
     # so respond_to_offer still works after the row is deleted
