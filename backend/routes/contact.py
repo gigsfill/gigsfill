@@ -290,7 +290,7 @@ def _brand_page(title: str, subtitle: str, body_html: str = "") -> str:
   <p style="font-size:14px;color:#9ca3af;line-height:1.6;margin:0 0 20px;">{subtitle}</p>
   {body_html}
   <hr style="border:0;border-top:1px solid rgba(255,255,255,0.08);margin:28px 0 18px;">
-  <p style="font-size:12px;color:#6b7280;margin:0;text-align:center;">GigsFill — live music, booked right.</p>
+  <p style="font-size:12px;color:#6b7280;margin:0;text-align:center;">GigsFill — Live music, booked right.</p>
 </div></body></html>"""
 
 
@@ -914,7 +914,7 @@ The GigsFill Team
   {thread_html}
 </td></tr>
 <tr><td style="padding:14px 30px;background:#f9fafb;border-top:1px solid #e5e7eb;text-align:center;font-size:12px;color:#94a3b8;">
-  GigsFill — live music, booked right.
+  GigsFill — Live music, booked right.
 </td></tr>
 </table></td></tr></table></body></html>"""
 

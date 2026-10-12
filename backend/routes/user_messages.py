@@ -89,7 +89,7 @@ def _page(title: str, inner: str) -> str:
        style="display:block;margin:0 0 22px;height:auto;">
   {inner}
   <hr style="border:0;border-top:1px solid rgba(255,255,255,0.08);margin:28px 0 16px;">
-  <p style="font-size:12px;color:#6b7280;margin:0;">GigsFill — live music, booked right.</p>
+  <p style="font-size:12px;color:#6b7280;margin:0;">GigsFill — Live music, booked right.</p>
 </div></body></html>"""
 
 
@@ -118,7 +118,10 @@ def _thread_html(db, thread_id: int) -> str:
             f'<span style="color:#6b7280;font-weight:400;"> · {_html.escape(when)}</span></div>'
             f'<div style="font-size:14px;line-height:1.6;color:#e5e7eb;'
             f'white-space:pre-wrap;">{_html.escape(m["body"] or "")}</div></div>')
-    return ('<div style="max-height:260px;overflow-y:auto;margin:0 0 18px;">'
+    return ('<div style="margin:26px 0 0;padding:16px 0 0;'
+            'border-top:1px solid rgba(255,255,255,0.08);">'
+            '<div style="font-size:11px;text-transform:uppercase;letter-spacing:.06em;'
+            'color:#6b7280;font-weight:700;margin-bottom:10px;">Earlier in this conversation</div>'
             + "".join(out) + "</div>")
 
 
@@ -149,7 +152,6 @@ def reply_page(token: str, db=Depends(get_db)):
         Re: {_html.escape(t["subject"] or "")}</p>
       <p style="font-size:14px;color:#9ca3af;line-height:1.6;margin:0 0 20px;">
         Write back below and it goes straight to us.</p>
-      {_thread_html(db, thread_id)}
       <form method="post" action="/m/{_html.escape(token)}">
         <textarea name="body" rows="6" maxlength="{MAX_BODY}" required
           placeholder="Your reply…"
@@ -159,7 +161,8 @@ def reply_page(token: str, db=Depends(get_db)):
         <button type="submit" style="margin-top:12px;background:#8b5cf6;color:#fff;
           border:0;border-radius:8px;padding:12px 24px;font-size:15px;font-weight:600;
           cursor:pointer;">Send reply</button>
-      </form>"""))
+      </form>
+      {_thread_html(db, thread_id)}"""))
 
 
 @router.post("/m/{token}", response_class=HTMLResponse)
@@ -192,6 +195,4 @@ async def reply_submit(token: str, request: Request, db=Depends(get_db)):
     db.commit()
     logger.info(f"[USER MSG] reply on thread={thread_id} ({len(body)} chars)")
     return HTMLResponse(_page("Sent",
-        '<h1 style="font-size:20px;margin:0 0 10px;">Thanks — got it</h1>'
-        '<p style="font-size:14px;color:#9ca3af;line-height:1.6;margin:0;">'
-        'Your reply is with us and sits alongside the rest of this conversation.</p>'))
+        '<h1 style="font-size:20px;margin:0;">Thanks — got it</h1>'))

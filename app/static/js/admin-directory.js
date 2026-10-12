@@ -303,7 +303,7 @@
             <button onclick="window._dirStopCommsPoll&&window._dirStopCommsPoll();document.getElementById('dirDetailModal').remove()" style="background:none;border:none;color:var(--text-gray);font-size:1.4rem;cursor:pointer;line-height:1;">✕</button>
           </div>
         </div>
-        <div style="overflow-y:auto;flex:1;padding:8px 22px 22px;">
+        <div id="dirDetailBody" style="overflow-y:auto;flex:1;padding:8px 22px 22px;">
           ${rowsHtml}
           ${extrasHtml}
           ${type === 'users' ? `<div id="dirCommsWrap" data-user="${row.id}"></div>` : ''}
@@ -359,9 +359,13 @@
   // typed has to be carried across it by hand — drafts, the caret, the
   // open compose box, and where the reader had scrolled to.
   function _dirCommsCapture(wrap) {
-    const st = { fields: {}, scroll: {}, focus: null, caret: null, newBox: false };
+    const st = { fields: {}, bodyScroll: null, focus: null, caret: null, newBox: false };
     wrap.querySelectorAll('textarea[id], input[id]').forEach(el => { st.fields[el.id] = el.value; });
-    wrap.querySelectorAll('[id^="dirThreadScroll_"]').forEach(el => { st.scroll[el.id] = el.scrollTop; });
+    // The thread no longer scrolls inside its own box — the modal body is
+    // the scroller, and it is an ancestor of the markup being replaced, so
+    // its position has to be put back by hand after the content reflows.
+    const body = document.getElementById('dirDetailBody');
+    st.bodyScroll = body ? body.scrollTop : null;
     const box = wrap.querySelector('#dirNewThreadBox');
     st.newBox = !!(box && box.innerHTML.trim());
     const act = document.activeElement;
@@ -380,10 +384,8 @@
       const el = document.getElementById(id);
       if (el && !el.value) el.value = st.fields[id];
     });
-    Object.keys(st.scroll).forEach(id => {
-      const el = document.getElementById(id);
-      if (el) el.scrollTop = st.scroll[id];
-    });
+    const body = document.getElementById('dirDetailBody');
+    if (body && st.bodyScroll != null) body.scrollTop = st.bodyScroll;
     if (st.focus) {
       const el = document.getElementById(st.focus);
       if (el) {
@@ -448,7 +450,7 @@
       const open = window._dirCommsOpenId === t.id;
       const last = (t.messages || [])[0];
       return `
-        <div style="border:1px solid var(--border);border-radius:10px;margin-bottom:10px;overflow:hidden;">
+        <div style="border:1px solid rgba(148,163,184,0.32);border-radius:10px;margin-bottom:10px;overflow:hidden;">
           <div style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:rgba(255,255,255,0.02);">
             <div style="flex:1;cursor:pointer;min-width:0;" onclick="window._dirToggleThread(${t.id}, ${userId})">
               <div style="font-size:0.82rem;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(t.subject)}</div>
@@ -463,10 +465,9 @@
               style="background:none;border:none;color:var(--cyan);font-size:0.75rem;cursor:pointer;">${open ? 'Hide' : 'Open'}</button>
           </div>
           ${open ? `
-          <div style="padding:12px;border-top:1px solid var(--border);">
-            <div id="dirThreadScroll_${t.id}" style="max-height:280px;overflow-y:auto;">${(t.messages || []).map(bubble).join('')}</div>
+          <div style="padding:12px;border-top:1px solid rgba(148,163,184,0.32);">
             <textarea id="dirReplyBody_${t.id}" rows="3" maxlength="8000" placeholder="Reply…"
-              style="width:100%;margin-top:10px;background:rgba(0,0,0,0.25);color:var(--text);
+              style="width:100%;background:rgba(0,0,0,0.25);color:var(--text);
                      border:1px solid var(--border);border-radius:8px;padding:9px 10px;
                      font-size:0.82rem;font-family:inherit;resize:vertical;box-sizing:border-box;"></textarea>
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px;">
@@ -476,6 +477,7 @@
                        border:1px solid rgba(6,182,212,0.5);color:var(--cyan);
                        font-size:0.78rem;font-weight:600;cursor:pointer;">Send</button>
             </div>
+            <div id="dirThreadScroll_${t.id}" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border);">${(t.messages || []).map(bubble).join('')}</div>
           </div>` : ''}
         </div>`;
     };
@@ -577,13 +579,34 @@
     }
   };
 
-  window._dirDeleteThread = async function (threadId, userId) {
-    if (!confirm('Delete this conversation and every message in it?')) return;
-    try {
-      await window.apiDeleteSafe(`/api/admin/threads/${threadId}`);
-      if (window._dirCommsOpenId === threadId) window._dirCommsOpenId = null;
-      await window._dirLoadComms(userId);
-    } catch (e) { alert(e.message || 'Could not delete.'); }
+  window._dirDeleteThread = function (threadId, userId) {
+    const go = async () => {
+      try {
+        await window.apiDeleteSafe(`/api/admin/threads/${threadId}`);
+        if (window._dirCommsOpenId === threadId) window._dirCommsOpenId = null;
+        await window._dirLoadComms(userId);
+      } catch (e) {
+        if (window.showErrorModal) window.showErrorModal('Could not delete', e.message || 'Please try again.');
+        else alert(e.message || 'Could not delete.');
+      }
+    };
+    // The site's own modal, not the browser's — gf-modals.js is already
+    // loaded on admin.html. Native confirm() is also the one dialog the
+    // user cannot style, and it sits on top of the detail modal looking
+    // like it came from somewhere else.
+    if (window.showConfirm) {
+      const ov = window.showConfirm(
+        'Delete conversation',
+        'This removes the conversation and every message in it. It cannot be undone.',
+        go, null,
+        { tone: 'warning', confirmLabel: 'Delete', confirmStyle: 'danger' });
+      // `.modal-overlay` sits at z-index 10000 and the detail modal at
+      // 10009, so the confirmation opens *behind* the panel that raised it
+      // and the page just looks frozen. Raise it above its opener.
+      if (ov && ov.style) ov.style.zIndex = '10020';
+      return;
+    }
+    if (confirm('Delete this conversation and every message in it?')) go();
   };
 
   // ── Admin transfer-owner (bypasses team-member requirement) ─────────────

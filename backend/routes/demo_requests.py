@@ -814,7 +814,7 @@ def _brand_page(icon: str, color: str, title: str, subtitle: str, cta_html: str 
   <p style="font-size:15px;color:#9ca3af;line-height:1.6;margin:0 0 24px;">{subtitle}</p>
   {cta_html}
   <hr style="border:0;border-top:1px solid rgba(255,255,255,0.08);margin:32px 0 20px;">
-  <p style="font-size:12px;color:#6b7280;margin:0;">GigsFill — live music, booked right.</p>
+  <p style="font-size:12px;color:#6b7280;margin:0;">GigsFill — Live music, booked right.</p>
 </div>
 </body></html>"""
 
@@ -1066,7 +1066,7 @@ def _build_prospect_confirmation_html(req_row: dict, slot: dict, site_url: str =
 </td></tr>
 
 <tr><td style="padding:16px 32px;background:#0f172a;border-top:1px solid rgba(255,255,255,0.06);font-size:12px;color:#6b7280;">
-  GigsFill — live music, booked right.
+  GigsFill — Live music, booked right.
 </td></tr>
 
 </table></td></tr></table></body></html>"""
@@ -1261,7 +1261,7 @@ def _build_decline_email_html(req_row: dict, message: str, site_url: str = "",
   <p style="margin:20px 0 0;color:#94a3b8;font-size:13px;">— The GigsFill Team</p>
 </td></tr>
 <tr><td style="padding:16px 32px;background:#0f172a;border-top:1px solid rgba(255,255,255,0.06);font-size:12px;color:#6b7280;">
-  GigsFill — live music, booked right.
+  GigsFill — Live music, booked right.
 </td></tr>
 </table></td></tr></table></body></html>"""
 
@@ -1800,7 +1800,7 @@ def _build_admin_side_cancel_email_html(req_row: dict, prior_slot: dict | None,
   <p style="margin:20px 0 0;color:#94a3b8;font-size:13px;">— The GigsFill Team</p>
 </td></tr>
 <tr><td style="padding:16px 32px;background:#0f172a;border-top:1px solid rgba(255,255,255,0.06);font-size:12px;color:#6b7280;">
-  GigsFill — live music, booked right.
+  GigsFill — Live music, booked right.
 </td></tr>
 </table></td></tr></table></body></html>"""
 
@@ -2341,7 +2341,7 @@ def _build_prospect_cancel_ack_html(req_row: dict, site_url: str = "") -> str:
   <p style="margin:20px 0 0;color:#94a3b8;font-size:13px;">— The GigsFill Team</p>
 </td></tr>
 <tr><td style="padding:16px 32px;background:#0f172a;border-top:1px solid rgba(255,255,255,0.06);font-size:12px;color:#6b7280;">
-  GigsFill — live music, booked right.
+  GigsFill — Live music, booked right.
 </td></tr>
 </table></td></tr></table></body></html>"""
 
@@ -2984,7 +2984,7 @@ def _build_prospect_reminder_html(req_row: dict, slot: dict, local_tz_label: str
 </td></tr>
 
 <tr><td style="padding:16px 32px;background:#0f172a;border-top:1px solid rgba(255,255,255,0.06);font-size:12px;color:#6b7280;">
-  GigsFill — live music, booked right.
+  GigsFill — Live music, booked right.
 </td></tr>
 
 </table></td></tr></table></body></html>"""

@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12s (Write first, read beneath — and the delete dialog was opening behind the panel):** A run of small requests on the messaging views, taken together.
+
+  **The reply box moved to the top** of both the `/m/{token}` page and the admin thread, directly above the newest message. With the thread reading newest-first beneath it, you land on the box and the latest message in one glance instead of scrolling a conversation to reach the thing you came to do. Both views also dropped their inner scrollers — a 260/280px box made sense when the form sat underneath it, but as the last element on the page it only truncated the conversation for no reason. On the reply page the history picked up the same "Earlier in this conversation" heading the email uses.
+
+  **That move broke scroll restoration quietly.** The poll's capture/restore tracked `[id^="dirThreadScroll_"]`, which no longer scrolls; the real scroller is now the modal body, an *ancestor* of the markup being replaced, so it was outside everything the refresh knew about. `#dirDetailBody` now gets an id and its `scrollTop` is carried across explicitly.
+
+  **The delete confirmation was opening behind the panel that raised it.** Swapped the browser `confirm()` for `window.showConfirm` with `tone:'warning'` and a danger-styled Delete — then found nothing appeared on screen: `.modal-overlay` is z-index 10000 and `#dirDetailModal` is 10009. Any modal raised from inside the detail panel lands underneath it and the page looks frozen rather than broken, which is the kind of failure that gets reported as "the button does nothing". `_dirDeleteThread` raises the overlay it gets back to 10020. **Worth remembering for any other modal opened from `#dirDetailModal`.**
+
+  Also: brighter border on the conversation card (`var(--border)` is `rgba(148,163,184,0.1)`, which all but vanishes against the modal — now `0.32`); dropped the "Your reply is with us and sits alongside the rest of this conversation" line from the sent page; and capitalised the tagline to "GigsFill — Live music, booked right." in all nine places it appears (`user_messages.py`, `demo_requests.py`, `contact.py`), not only the reply page, so the brand line is not inconsistent across pages.
+
+  Verified headless: layout and border screenshotted, the confirmation rendered at z-index 10020 and its Delete actually removed the thread. 820 passing. `admin-directory.js` → `?v=17`.
+
 - **2026-10-12r (One rule for whose message it is, in all three views):** *"make the messages different colors so I know who is who... mine can stay black, make their reply a pleasant color"*, then the same for the emails and the reply page.
 
   **The rule is "the other party is tinted; you are plain."** Their messages get a violet wash and a 3px accent rule down the left; yours sit on the plain background with a transparent left rule, so both left edges still line up. Read from the other side it inverts correctly on its own: in the admin panel the user is tinted, and in the email and on `/m/{token}` — where the reader *is* the user — GigsFill is tinted. Same rule, no second convention to remember.
@@ -4219,6 +4231,19 @@ rendered into `#dirCommsWrap` inside the user detail modal. Messages are
 full-width blocks, not chat bubbles. The panel polls every 15s while the modal
 is open (`_dirStartCommsPoll`); see Changelog 2026-10-12q for the draft-preservation
 rules that a background re-render has to honour.
+
+**The reply box sits above the conversation**, in the admin panel and on the
+`/m/{token}` page alike — you write first and the thread reads newest-first
+beneath it, so the latest message is the one directly under the box. Neither
+view scrolls the thread in its own box any more; the modal body (`#dirDetailBody`)
+and the page do the scrolling, which is why a quiet refresh has to put
+`#dirDetailBody.scrollTop` back by hand — it is an ancestor of the markup being
+replaced.
+
+**Deleting a conversation uses `window.showConfirm`**, not the browser's
+`confirm()`. Note the z-index: `.modal-overlay` is 10000 and `#dirDetailModal`
+is 10009, so a modal raised *from* the detail panel opens behind it and the page
+just looks frozen. `_dirDeleteThread` raises the returned overlay to 10020.
 
 **Who said what is carried by one rule in all three views:** the other party's
 messages get a violet wash and an accent rule down the left, your own stay plain
