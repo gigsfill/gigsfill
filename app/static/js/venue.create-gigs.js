@@ -4431,7 +4431,7 @@ async function renderCalendar() {
       // NEW GIG - CREATE MODE
       modalTitle.textContent = "Create Gig";
       // Templates UI is create-mode-only (sits in the modal header — see
-      // gigsfill-claude-doc.md / venue-create-gigs.html header block).
+      // the project reference doc / venue-create-gigs.html header block).
       const _tplRow = document.getElementById('gigTemplatesRow');
       if (_tplRow) _tplRow.style.display = 'flex';
 
