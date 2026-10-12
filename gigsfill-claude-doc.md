@@ -8,6 +8,16 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12p (The counts were right; the dialog could not explain them):** Reported as a suspected bug — *"Fridays Past is inside the frequency limit but the preferred checkbox still says 1 artist, shouldn't it be 0?"* Audited artist-by-artist across all six upcoming open gigs: the calculation was correct everywhere. The dialog just showed a bare number, which is ambiguous the moment a venue has two preferred acts.
+
+  Venue Demo has two: Fridays Past (booked 2026-10-31) and Fifty Proof. With a 30-day limit, "1 artist" meant three different things depending on the date — on Oct 16 it was Fridays Past waived in by the 1-week notice, on Oct 30 it was Fifty Proof while Fridays Past was excluded, and on Oct 23 it was 0 because Fridays Past was inside the limit *and* nobody in Fifty Proof was free that night. No number can carry that.
+
+  **The dialog names them now** — who is getting it, who is excluded by the frequency limit, and who has nobody free that night (tracked separately, because "0 artists" with only a frequency explanation leaves the second act unaccounted for). Up to four names then "and N more", and only for the venue's own preferred list: naming strangers in the radius list would be noise.
+
+  Worth keeping in mind: a count is a summary of a judgement, and when the judgement has several possible reasons the summary cannot be checked by the person reading it. They were right to query it — the only way to find out was to ask.
+
+  820 passing.
+
 - **2026-10-12o (Frequency limits: borrow the venue's own policy, then say what it is):** The dialog said nothing about frequency, and the reminder got it wrong in both directions.
 
   **A blast token *is* a frequency waiver.** Booking skips the frequency check when the gig is `frequency_exempt` **or** `token_valid` (`gigs.py:2757`), and `token_valid` is satisfied by `gigs.radius_blast_token` merely being non-NULL (`:2699`). So stamping a token to make a radius reminder bookable also lifts a limit the venue configured — silently. Long-standing behaviour: any gig that has ever been radius-blasted has had its limit waived ever since.

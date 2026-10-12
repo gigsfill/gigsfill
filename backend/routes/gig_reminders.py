@@ -153,6 +153,15 @@ def reminder_preview(venue_id: int, gig_id: int, light: bool = False,
     # told something untrue about their reach.
     def _acts(bucket):
         return len({r["artist_id"] for r in rec[bucket]})
+
+    def _names(bucket):
+        seen, out = set(), []
+        for r in rec[bucket]:
+            if r["artist_id"] in seen:
+                continue
+            seen.add(r["artist_id"])
+            out.append(r.get("name") or "Artist")
+        return out
     return {
         "gig_id": gig_id,
         "date": gig.get("date"),
@@ -161,6 +170,8 @@ def reminder_preview(venue_id: int, gig_id: int, light: bool = False,
         "open_slots": _open_slot_count(db, gig_id),
         "suggested_note": _suggested_note(gig),
         "counts": {"preferred": _acts("preferred"), "radius": _acts("radius")},
+        "names": {"preferred": _names("preferred"), "radius": _names("radius")},
+        "excluded": rec.get("excluded", {"frequency": [], "unavailable": []}),
         "frequency_days": GR.frequency_days(db, gig, 0),
         "frequency_blocked": rec.get("frequency_blocked", 0),
         "frequency_already_waived": bool(gig.get("frequency_exempt")

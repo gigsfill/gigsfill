@@ -467,7 +467,12 @@ def build_recipients(db, gig: dict, want_preferred: bool, want_radius: bool,
     gid, vid = int(gig["id"]), int(gig["venue_id"])
     slots = _open_slots(db, gid, gig)
     params = {"gid": gid, "vid": vid, "gdate": gig.get("date")}
-    out = {"preferred": [], "radius": [], "frequency_blocked": 0}
+    # Names, not just counts. "1 artist" is ambiguous the moment a venue
+    # has two preferred acts — on one date it means the band inside the
+    # frequency limit got waived in, on another it means the *other* band.
+    # Saying who removes the whole question.
+    out = {"preferred": [], "radius": [], "frequency_blocked": 0,
+           "excluded": {"frequency": [], "unavailable": []}}
     seen_users = set()
 
     waive = frequency_waived(db, gig, explicit=waive_frequency)
@@ -476,6 +481,18 @@ def build_recipients(db, gig: dict, want_preferred: bool, want_radius: bool,
         for r in rows:
             a = dict(r)
             if not _eligible(db, a, slots, gig):
+                # Worth naming separately: an act with nobody free that
+                # night is a different fact from one inside the frequency
+                # limit, and a venue reading "0 artists" deserves to know
+                # which. Only for the venue's own preferred list — the
+                # radius list is strangers and naming them is noise.
+                if bucket == "preferred" and gig.get("date"):
+                    try:
+                        from backend.services.member_availability import everyone_off
+                        if everyone_off(db, int(a["artist_id"]), gig["date"]):
+                            out["excluded"]["unavailable"].append(a.get("name"))
+                    except Exception:
+                        pass
                 continue
             # Don't email someone the booking page will then refuse.
             # Booking skips the frequency check when the gig is
@@ -484,6 +501,8 @@ def build_recipients(db, gig: dict, want_preferred: bool, want_radius: bool,
             # take the gig however nicely they are asked.
             if not waive and over_frequency_limit(db, gig, int(a["artist_id"])):
                 out["frequency_blocked"] += 1
+                if a.get("name") not in out["excluded"]["frequency"]:
+                    out["excluded"]["frequency"].append(a.get("name"))
                 continue
             # Every user on the artist, not just whoever owns the account.
             # A band's bookings are often handled by someone other than the
