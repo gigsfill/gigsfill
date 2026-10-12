@@ -8,6 +8,22 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12o (Frequency limits: borrow the venue's own policy, then say what it is):** The dialog said nothing about frequency, and the reminder got it wrong in both directions.
+
+  **A blast token *is* a frequency waiver.** Booking skips the frequency check when the gig is `frequency_exempt` **or** `token_valid` (`gigs.py:2757`), and `token_valid` is satisfied by `gigs.radius_blast_token` merely being non-NULL (`:2699`). So stamping a token to make a radius reminder bookable also lifts a limit the venue configured — silently. Long-standing behaviour: any gig that has ever been radius-blasted has had its limit waived ever since.
+
+  **And a preferred-only reminder ignored the limit while not waiving it** — emailing artists the booking page would then refuse. On gig 625 that was the venue's only preferred artist. Same shape as the missing `blast_token`: a reminder nobody can act on.
+
+  **The rule now comes from the venue, not from me.** `owning_window()` finds the tightest enabled notice window covering the gig's lead time — the same ordering `fire_cancelled_gig_blast` uses — and `frequency_waived()` takes that window's `waive_frequency`. Venue Demo's settings read: 36h and 1w waive, 2w and 4w keep. So a gig 5 days out includes artists who played recently; one 13 days out excludes them, and the dialog says which and why in the venue's own terms:
+
+  > *This gig is 5 days out, inside your 1-week notice. Those settings waive your 30-day frequency limit, so artists who played here recently are included.*
+
+  > *This gig is 13 days out, inside your 2-week notice, and those settings keep your 30-day frequency limit. 1 preferred artist has played here within 30 days, so they can't book this one and aren't counted above. Reminding everyone nearby opens the gig to all artists, which lifts the limit.*
+
+  Excluded artists are **counted, not silently dropped** (`frequency_blocked`) — otherwise the reach number looks wrong for no visible reason.
+
+  11 new tests (42 in the file); 820 passing. `frequency_waived()` was extracted from `build_recipients` so the decision could be tested without standing up the whole gig/slot schema, which is also the better shape.
+
 - **2026-10-12n (The button was invisible for one reason the whole time: a cache-bust I forgot):** Reported four times. Every fix I shipped was real, and none of them could have helped, because the call site that triggers the feature was never reaching the browser.
 
   **`venue.create-gigs.js` is 252KB, served `public, max-age=86400`, and busted by `?v=` in the HTML. I added the `GigReminder.sync(gig)` hook to it and left `?v=272` alone.** Returning browsers kept the pre-hook copy for a day. Every headless test passed because a fresh browser context has no cache — the single most misleading property of the way I was verifying.

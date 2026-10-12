@@ -317,7 +317,146 @@ def _eligible(db, artist: dict, slots: list, gig: dict) -> bool:
     return True
 
 
-def build_recipients(db, gig: dict, want_preferred: bool, want_radius: bool) -> dict:
+# The lead-time windows a venue configures in Notification Settings, in
+# the order the blast code considers them: tightest first, so the first
+# one that still covers the gig is the one that owns it.
+_WINDOW_KEYS = ("open_gig_36h", "open_gig_1w", "open_gig_2w", "open_gig_4w")
+_WINDOW_LABEL = {"open_gig_36h": "36-hour", "open_gig_1w": "1-week",
+                 "open_gig_2w": "2-week", "open_gig_4w": "4-week"}
+
+
+def days_until(db, gig: dict):
+    """Days from the venue's today to the gig. None if unknowable."""
+    from datetime import date as _date, datetime as _dt
+    if not gig.get("date"):
+        return None
+    try:
+        d = _dt.strptime(str(gig["date"])[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return None
+    try:
+        import pytz
+        from backend.utils import get_venue_timezone_str
+        today = _dt.now(pytz.timezone(
+            get_venue_timezone_str(db, int(gig["venue_id"])))).date()
+    except Exception:
+        today = _date.today()
+    return (d - today).days
+
+
+def owning_window(db, gig: dict):
+    """Which of the venue's notice windows covers this gig, and what it says.
+
+    A manual reminder should behave like the automatic blast that would
+    fire for this lead time, rather than inventing its own policy. The
+    venue has already decided, per window, whether a notice at that range
+    waives their frequency limit — typically yes close to the date (fill
+    the night) and no further out (don't let one act take every week).
+    Reading that here means the popup can explain what is about to happen
+    in the venue's own terms instead of announcing a rule nobody set.
+
+    Returns None when nothing covers it — no enabled window reaches this
+    far out, so there is no configured intent to borrow.
+    """
+    du = days_until(db, gig)
+    if du is None or du < 0:
+        return None
+    rows = db.execute(text("""
+        SELECT notification_key, time_value, time_unit,
+               COALESCE(waive_frequency, 1) AS waives,
+               COALESCE(blast_all_enabled, 0) AS blast_all,
+               COALESCE(blast_all_radius, 20) AS radius
+        FROM venue_email_notifications
+        WHERE venue_id = :vid AND enabled = 1
+          AND notification_key IN ('open_gig_36h','open_gig_1w',
+                                   'open_gig_2w','open_gig_4w')
+    """), {"vid": int(gig["venue_id"])}).mappings().all()
+    by_key = {r["notification_key"]: r for r in rows}
+
+    def _span_days(r):
+        tv = float(r["time_value"] or 1)
+        tu = (r["time_unit"] or "weeks").lower()
+        return tv / 24 if tu == "hours" else (tv if tu == "days" else tv * 7)
+
+    for key in _WINDOW_KEYS:
+        r = by_key.get(key)
+        if not r:
+            continue
+        if du <= _span_days(r):
+            return {"key": key, "label": _WINDOW_LABEL.get(key, key),
+                    "waives": bool(r["waives"]), "blast_all": bool(r["blast_all"]),
+                    "radius": int(r["radius"]), "days_until": du}
+    return None
+
+
+def frequency_waived(db, gig: dict, explicit: bool = False) -> bool:
+    """Is this venue's frequency limit in force for this gig right now?
+
+    Three ways it is not:
+      * the gig is `frequency_exempt`, or carries a `radius_blast_token`
+        — booking treats those as the same thing (gigs.py:2757), so a gig
+        that has ever been blasted has no limit left to apply;
+      * the caller is about to stamp a token (`explicit`);
+      * the venue's own notice window for this lead time waives it.
+
+    The last is the interesting one: rather than inventing a policy for
+    manual reminders, this follows whatever the venue already decided an
+    automatic notice at this range should do.
+    """
+    if explicit or gig.get("frequency_exempt") or gig.get("radius_blast_token"):
+        return True
+    win = owning_window(db, gig)
+    return bool(win and win["waives"])
+
+
+def frequency_days(db, gig: dict, artist_id: int) -> int:
+    """This venue's minimum gap between bookings for this artist, in days.
+    A per-artist override on `preferred_artists` beats the venue default;
+    0 means no limit."""
+    row = db.execute(text("""
+        SELECT COALESCE(pa.frequency_days_override, v.artist_frequency_days) AS fd
+        FROM venues v
+        LEFT JOIN preferred_artists pa
+               ON pa.venue_id = v.id AND pa.artist_id = :aid
+        WHERE v.id = :vid
+    """), {"vid": int(gig["venue_id"]), "aid": int(artist_id)}).mappings().first()
+    try:
+        return int((row or {}).get("fd") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def over_frequency_limit(db, gig: dict, artist_id: int) -> bool:
+    """Has this artist played here too recently to take this gig?
+
+    Mirrors `_artist_under_freq_limit` in routes/gigs.py — the same rule
+    the cancellation blast uses to decide who to leave out.
+    """
+    fd = frequency_days(db, gig, artist_id)
+    if fd <= 0:
+        return False
+    row = db.execute(text("""
+        SELECT g2.date FROM gigs g2
+        JOIN gig_slots gs2 ON gs2.gig_id = g2.id AND gs2.artist_id = :aid
+        WHERE g2.venue_id = :vid AND g2.id != :gid
+          AND gs2.status IN ('booked','pending_contract',
+                             'awaiting_venue_contract','pending_venue_approval')
+        ORDER BY ABS(JULIANDAY(g2.date) - JULIANDAY(:d)) LIMIT 1
+    """), {"vid": int(gig["venue_id"]), "aid": int(artist_id),
+           "gid": int(gig["id"]), "d": str(gig.get("date"))[:10]}).mappings().first()
+    if not row:
+        return False
+    try:
+        from datetime import datetime as _dt
+        a = _dt.strptime(str(gig["date"])[:10], "%Y-%m-%d")
+        b = _dt.strptime(str(row["date"])[:10], "%Y-%m-%d")
+        return abs((a - b).days) <= fd
+    except Exception:
+        return False
+
+
+def build_recipients(db, gig: dict, want_preferred: bool, want_radius: bool,
+                     waive_frequency: bool = False) -> dict:
     """Who should hear about this gig, split by audience.
 
     Preferred and radius are kept separate all the way through because the
@@ -328,13 +467,23 @@ def build_recipients(db, gig: dict, want_preferred: bool, want_radius: bool) -> 
     gid, vid = int(gig["id"]), int(gig["venue_id"])
     slots = _open_slots(db, gid, gig)
     params = {"gid": gid, "vid": vid, "gdate": gig.get("date")}
-    out = {"preferred": [], "radius": []}
+    out = {"preferred": [], "radius": [], "frequency_blocked": 0}
     seen_users = set()
+
+    waive = frequency_waived(db, gig, explicit=waive_frequency)
 
     def _collect(rows, bucket):
         for r in rows:
             a = dict(r)
             if not _eligible(db, a, slots, gig):
+                continue
+            # Don't email someone the booking page will then refuse.
+            # Booking skips the frequency check when the gig is
+            # `frequency_exempt` or carries a blast token (gigs.py:2757);
+            # until then the limit is real and an artist inside it cannot
+            # take the gig however nicely they are asked.
+            if not waive and over_frequency_limit(db, gig, int(a["artist_id"])):
+                out["frequency_blocked"] += 1
                 continue
             # Every user on the artist, not just whoever owns the account.
             # A band's bookings are often handled by someone other than the

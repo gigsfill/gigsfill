@@ -425,3 +425,123 @@ def test_auto_dismiss_hides_static_overlays_instead_of_removing_them():
     # The two call sites must go through it rather than removing directly.
     assert "try { e.target.remove(); } catch (_) {}" not in src
     assert "if (looksLikeModalOverlay(el)) {\n        dismiss(el);" in src
+
+
+# ── frequency limits follow the venue's own notice windows ────────────
+
+@pytest.fixture
+def freqdb(rdb):
+    """A venue with a 30-day frequency limit and the four notice windows."""
+    # conftest's `db` fixture already defines `venues`, so CREATE IF NOT
+    # EXISTS is a no-op — add the column this feature reads.
+    rdb.execute(text("""CREATE TABLE IF NOT EXISTS venues (
+        id INTEGER PRIMARY KEY, state TEXT)"""))
+    try:
+        rdb.execute(text("ALTER TABLE venues ADD COLUMN artist_frequency_days INTEGER"))
+    except Exception:
+        rdb.rollback()
+    rdb.execute(text("""CREATE TABLE IF NOT EXISTS venue_email_notifications (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, venue_id INTEGER,
+        notification_key TEXT, enabled INTEGER DEFAULT 1,
+        time_value INTEGER, time_unit TEXT, waive_frequency INTEGER,
+        blast_all_enabled INTEGER DEFAULT 0, blast_all_radius INTEGER DEFAULT 20)"""))
+    rdb.execute(text("DELETE FROM venues WHERE id = 2"))
+    # conftest's venues table has NOT NULL columns of its own; fill the
+    # ones it requires rather than fighting the shared fixture.
+    # venues.user_id has a FK to users — create the owner first.
+    # users.password_hash is NOT NULL, and `INSERT OR IGNORE` swallows the
+    # failure — which then shows up as a FK error on venues instead.
+    rdb.execute(text("""INSERT OR IGNORE INTO users (id, email, password_hash)
+                        VALUES (901, 'freq@test', 'x')"""))
+    rdb.execute(text("""INSERT INTO venues (id, user_id, venue_name, artist_frequency_days)
+                        VALUES (2, 901, 'Freq Test', 30)"""))
+    for key, tv, tu, waives in (("open_gig_36h", 36, "hours", 1),
+                                ("open_gig_1w", 1, "weeks", 1),
+                                ("open_gig_2w", 2, "weeks", 0),
+                                ("open_gig_4w", 4, "weeks", 0)):
+        rdb.execute(text("""INSERT INTO venue_email_notifications
+            (venue_id, notification_key, enabled, time_value, time_unit, waive_frequency)
+            VALUES (2, :k, 1, :tv, :tu, :w)"""),
+            {"k": key, "tv": tv, "tu": tu, "w": waives})
+    rdb.commit()
+    return rdb
+
+
+def _gig(days_out, **kw):
+    from datetime import date, timedelta
+    return dict({"id": 1, "venue_id": 2,
+                 "date": (date.today() + timedelta(days=days_out)).isoformat()}, **kw)
+
+
+def test_near_gig_takes_the_window_that_waives(freqdb):
+    """A manual reminder should behave like the automatic blast that would
+    fire at this lead time, not invent its own policy. Five days out is
+    inside the 1-week notice, and this venue has that set to waive."""
+    w = GR.owning_window(freqdb, _gig(5))
+    assert w["key"] == "open_gig_1w" and w["waives"] is True
+
+
+def test_distant_gig_takes_the_window_that_keeps_the_limit(freqdb):
+    """Thirteen days out is the 2-week notice, which this venue has set
+    NOT to waive — typically because they do not want one act taking
+    every week when there is still time to find somebody else."""
+    w = GR.owning_window(freqdb, _gig(13))
+    assert w["key"] == "open_gig_2w" and w["waives"] is False
+
+
+def test_tightest_covering_window_wins(freqdb):
+    """One day out is covered by all four; the 36-hour notice owns it,
+    mirroring the ordering in fire_cancelled_gig_blast."""
+    assert GR.owning_window(freqdb, _gig(1))["key"] == "open_gig_36h"
+
+
+def test_no_window_reaches_far_enough(freqdb):
+    """Past every configured window there is no venue intent to borrow,
+    so the limit simply stands."""
+    assert GR.owning_window(freqdb, _gig(90)) is None
+
+
+def test_a_disabled_window_is_skipped(freqdb):
+    freqdb.execute(text("UPDATE venue_email_notifications SET enabled = 0 "
+                        "WHERE notification_key = 'open_gig_1w'"))
+    freqdb.commit()
+    assert GR.owning_window(freqdb, _gig(5))["key"] == "open_gig_2w"
+
+
+def test_past_gig_has_no_window(freqdb):
+    assert GR.owning_window(freqdb, _gig(-2)) is None
+
+
+def test_frequency_days_reads_the_venue_default(freqdb):
+    assert GR.frequency_days(freqdb, {"venue_id": 2}, 7) == 30
+
+
+def test_no_limit_configured_blocks_nobody(freqdb):
+    freqdb.execute(text("UPDATE venues SET artist_frequency_days = 0 WHERE id = 2"))
+    freqdb.commit()
+    assert GR.frequency_days(freqdb, {"venue_id": 2}, 7) == 0
+    assert not GR.over_frequency_limit(freqdb, _gig(5), 7)
+
+
+def test_a_blast_token_already_waives_the_limit(freqdb):
+    """Booking skips the frequency check when the gig is
+    `frequency_exempt` OR carries a blast token (gigs.py:2757), and
+    `token_valid` is satisfied by that column merely being non-NULL. So a
+    gig that has ever been blasted has no limit left to apply, and the
+    dialog says so rather than pretending otherwise."""
+    assert GR.frequency_waived(freqdb, _gig(13, radius_blast_token="abc"))
+    assert GR.frequency_waived(freqdb, _gig(13, frequency_exempt=1))
+
+
+def test_the_window_decides_when_nothing_else_has(freqdb):
+    """13 days out is the 2-week notice, which this venue keeps; 5 days
+    is the 1-week notice, which it waives. Same gig, same venue, opposite
+    answers — entirely from settings the venue already made."""
+    assert not GR.frequency_waived(freqdb, _gig(13))
+    assert GR.frequency_waived(freqdb, _gig(5))
+
+
+def test_stamping_a_token_waives_it_explicitly(freqdb):
+    """Choosing the radius audience stamps a token, so the artists the
+    limit was excluding become reachable in the same send."""
+    assert GR.frequency_waived(freqdb, _gig(13), explicit=True)

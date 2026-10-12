@@ -140,7 +140,11 @@ def reminder_preview(venue_id: int, gig_id: int, light: bool = False,
                 "declined_count": GR.decline_count(db, gig_id),
                 "cooldown": GR.cooldown_state(db, gig_id)}
     past = _is_past(db, gig)
-    rec = ({"preferred": [], "radius": []} if past else
+    # Preview the preferred-only case: no token stamped, so the venue's
+    # frequency limit still applies and some artists are excluded by it.
+    # Choosing the radius audience stamps a token, which booking treats as
+    # a frequency waiver — so the dialog has to say so before they click.
+    rec = ({"preferred": [], "radius": [], "frequency_blocked": 0} if past else
            GR.build_recipients(db, gig, want_preferred=True, want_radius=True))
 
     # Count acts, not inboxes. A four-piece whose bookings are handled by
@@ -157,6 +161,15 @@ def reminder_preview(venue_id: int, gig_id: int, light: bool = False,
         "open_slots": _open_slot_count(db, gig_id),
         "suggested_note": _suggested_note(gig),
         "counts": {"preferred": _acts("preferred"), "radius": _acts("radius")},
+        "frequency_days": GR.frequency_days(db, gig, 0),
+        "frequency_blocked": rec.get("frequency_blocked", 0),
+        "frequency_already_waived": bool(gig.get("frequency_exempt")
+                                         or gig.get("radius_blast_token")),
+        # The venue's own notice window for this lead time. The reminder
+        # follows whatever it says about waiving the frequency limit, so
+        # the dialog can describe what will happen in their own terms
+        # rather than announcing a rule nobody configured.
+        "window": GR.owning_window(db, gig),
         "emails": {"preferred": len(rec["preferred"]),
                    "radius": len(rec["radius"])},
         "radius_miles": int(gig.get("blast_radius") or 20),
@@ -253,9 +266,12 @@ async def send_reminder(venue_id: int, gig_id: int, body: RemindBody,
         logger.info(f"[REMIND] stamped radius_blast_token on gig {gig_id}")
     gig["radius_blast_token"] = blast_token
 
+    # Stamping the token above waived the limit for this gig, so the
+    # preferred artists it was excluding can now book and should be told.
     rec = GR.build_recipients(db, gig,
                               want_preferred=body.preferred,
-                              want_radius=body.radius)
+                              want_radius=body.radius,
+                              waive_frequency=bool(blast_token))
     recipients = rec["preferred"] + rec["radius"]
     acts = len({r["artist_id"] for r in recipients})
     audience = ("both" if (body.preferred and body.radius)

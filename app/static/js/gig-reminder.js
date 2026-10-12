@@ -128,6 +128,15 @@
         </span>
       </label>`;
 
+    const note = (tone, text) => {
+      const c = tone === 'amber'
+        ? ['rgba(245,158,11,0.1)', 'rgba(245,158,11,0.3)', '#fbbf24']
+        : ['rgba(148,163,184,0.1)', 'rgba(148,163,184,0.25)', '#94a3b8'];
+      return `<div style="margin:-2px 0 12px;padding:10px 12px;border-radius:8px;
+                   background:${c[0]};border:1px solid ${c[1]};font-size:0.76rem;
+                   color:${c[2]};line-height:1.5;">${text}</div>`;
+    };
+
     const ov = document.createElement('div');
     ov.id = 'gigRemindOverlay';
     ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.65);z-index:20000;' +
@@ -146,7 +155,29 @@
         ${row('remPreferred', 'Your preferred artists', p.counts.preferred, cp,
               'Artists you have already approved.')}
         ${row('remRadius', `Every artist within ${p.radius_miles} miles`, p.counts.radius, cr,
-              'Artists near you who are not preferred yet.')}
+              'Artists near you who are not preferred yet. Opens this gig to all of them.')}
+
+        ${/* Frequency limit — described, not invented.
+              The reminder follows the venue's own notice window for this
+              lead time: if their 1-week notice waives the limit, so does
+              this, and if their 4-week notice keeps it, so does this.
+              All the popup has to do is say which one is in force. */''}
+        ${(() => {
+          const w = p.window, fd = p.frequency_days;
+          if (!fd) return '';                       // no limit configured
+          if (p.frequency_already_waived) return note('grey',
+            `This gig is already open to all artists, so your ${fd}-day frequency limit isn't in effect for it.`);
+          if (!w) return p.frequency_blocked ? note('amber',
+            `${p.frequency_blocked} preferred artist${p.frequency_blocked === 1 ? ' has' : 's have'} played here within ${fd} days and can't book this one, so they're not counted above. No notice window covers this date, so your frequency limit stands.`) : '';
+          if (w.waives) return note('grey',
+            `This gig is ${w.days_until} day${w.days_until === 1 ? '' : 's'} out, inside your ${w.label} notice. Those settings waive your ${fd}-day frequency limit, so artists who played here recently are included.`);
+          return note('amber',
+            `This gig is ${w.days_until} day${w.days_until === 1 ? '' : 's'} out, inside your ${w.label} notice, and those settings keep your ${fd}-day frequency limit.` +
+            (p.frequency_blocked
+              ? ` ${p.frequency_blocked} preferred artist${p.frequency_blocked === 1 ? ' has' : 's have'} played here within ${fd} days, so they can't book this one and aren't counted above.`
+              : '') +
+            ` Reminding everyone nearby opens the gig to all artists, which lifts the limit.`);
+        })()}
 
         <div style="font-size:0.7rem;font-weight:700;color:var(--cyan,#06b6d4);
                     text-transform:uppercase;letter-spacing:.05em;margin:16px 0 6px;">
