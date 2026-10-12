@@ -8,6 +8,20 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12h (Audit of the reminder work — the unsubscribe links did nothing):** Reviewing my own change found a bug worse than the gap it was meant to close.
+
+  **An unsubscribe token carries a `notification_type`, and the click writes `email_preferences(user, that_type, 0)`. Two of the four senders minted a string no sender reads.** The scheduler minted `notification_key` (`open_gig_1w`) while checking `template_key` (`venue_open_gig_1w`); the batch blast minted `new_gig_blast` while checking `cancelled_gig_preferred_blast`. In both cases the recipient was shown a confirmation page saying they were unsubscribed, the row was written, nothing ever read it, and the mail kept coming. That is **worse than shipping no unsubscribe at all** — the person explicitly asked to stop, and "unsubscribed but still receiving" is one of the strongest spam signals there is, against the domain that also carries contracts and payout notices.
+
+  `test_every_unsubscribe_type_is_one_some_sender_actually_checks` parses all four senders with `ast`, collects every `notification_type = '...'` the code checks, and asserts every minted literal is one of them — plus that no sender passes the variable `notification_key`. Verified against the real bug by reintroducing it. (Written with `ast` after a regex version kept capturing `user_id` out of `artist.get("user_id")` two arguments earlier.)
+
+  **The reminder reached only the account owner.** `build_recipients` emailed `users.id = artists.user_id`, while the scheduler's open-gig blast has fanned out to every `entity_users` member since 2026-10-09 — so the manual reminder quietly reached fewer people than the automatic one beside it. On the test band that was **1 of 4**. Now uses `get_all_entity_users`, with the preference checked per user and the decline still recorded per *artist* (it is the band's availability, so any member answering settles it).
+
+  **The counts said "4 artists" when one act would hear about it.** `counts` is now distinct acts — what a venue is actually asking — and `emails` carries the recipient count separately.
+
+  **`venue_gig_reminder` was missing from the email-preferences UI** (`user-profile.js`), so an artist could only opt out from a link inside the mail. Added, defaulting ON — it is infrequent, addressed, and carries a per-gig opt-out of its own.
+
+  803 tests passing.
+
 - **2026-10-12g (A gig nobody ever booked):** `status='open'` does not mean "still fillable". A never-filled gig keeps that status until the scheduler's `_prune_expired_unbooked_gigs` hard-deletes it **two days after the date** (venue-tz-safe buffer, `scheduler.py:1966`) — so there is always a 2–3 day window where a gig is open and already over.
 
   **The new Remind Artists button walked straight into it.** It gated on status and open slots but not the date, so a venue could email every artist in range asking them to play a night that had already been and gone. Confirmed by sending one — the endpoint returned `200 sent:1` for a gig two days past. Now `_is_past()` (venue timezone, date-level so a gig starting in three hours still counts as fillable) returns 400, the preview reports `is_past`, and the button hides itself.

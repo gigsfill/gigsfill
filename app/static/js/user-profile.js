@@ -857,10 +857,14 @@ async function loadEmailPreferences() {
       'venue_open_gig_4w':   { title: '4-Week Gig Notice',    desc: 'Include open gigs 4 weeks out in your daily digest' },
       'cancelled_gig_preferred_blast': { title: 'Cancellation Blast (Preferred)',  desc: 'When a booked gig is cancelled and re-opened for preferred artists. Sent immediately, not via digest.' },
       'cancelled_gig_radius_blast':    { title: 'Cancellation Blast (All Artists)', desc: 'When a booked gig is cancelled and blasted to all nearby artists. Sent immediately, not via digest.' },
+      'venue_gig_reminder':  { title: 'Venue Reminders', desc: 'When a venue sends a reminder about one of their open gigs. Each one also has a "can\u2019t play this one" button that stops emails about that date only.' },
     };
 
     // Defaults: digest master ON; 1w and 36h ON, 2w/4w OFF.
     const blastDefaults = {
+      // Default ON: a venue reminder is infrequent (cooldown-limited),
+      // addressed, and every one carries a per-gig opt-out of its own.
+      'venue_gig_reminder': true,
       'open_gig_daily_digest': true,
       'venue_open_gig_1w':   true,
       'venue_open_gig_36h':  true,

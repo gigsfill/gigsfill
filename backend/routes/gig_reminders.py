@@ -115,13 +115,21 @@ def reminder_preview(venue_id: int, gig_id: int,
     past = _is_past(db, gig)
     rec = ({"preferred": [], "radius": []} if past else
            GR.build_recipients(db, gig, want_preferred=True, want_radius=True))
+
+    # Count acts, not inboxes. A four-piece whose bookings are handled by
+    # three different people is four recipients but one artist, and a
+    # venue reading "4 artists" when one act will hear about it is being
+    # told something untrue about their reach.
+    def _acts(bucket):
+        return len({r["artist_id"] for r in rec[bucket]})
     return {
         "gig_id": gig_id,
         "date": gig.get("date"),
         "is_past": past,
         "open_slots": _open_slot_count(db, gig_id),
         "suggested_note": _suggested_note(gig),
-        "counts": {"preferred": len(rec["preferred"]),
+        "counts": {"preferred": _acts("preferred"), "radius": _acts("radius")},
+        "emails": {"preferred": len(rec["preferred"]),
                    "radius": len(rec["radius"])},
         "radius_miles": int(gig.get("blast_radius") or 20),
         "cooldown": GR.cooldown_state(db, gig_id),
@@ -196,8 +204,8 @@ async def send_reminder(venue_id: int, gig_id: int, body: RemindBody,
     GR.log_send(db, gig_id, venue_id, user.id, audience, sent)
     logger.info(f"[REMIND] gig={gig_id} venue={venue_id} audience={audience} sent={sent}")
     return {"ok": True, "sent": sent,
-            "counts": {"preferred": len(rec["preferred"]),
-                       "radius": len(rec["radius"])},
+            "artists": len({r["artist_id"] for b in ("preferred", "radius")
+                            for r in rec[b]}),
             "cooldown": GR.cooldown_state(db, gig_id)}
 
 

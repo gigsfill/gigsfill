@@ -195,14 +195,15 @@
           { preferred: pref, radius: rad, note: ov.querySelector('#remNote').value });
         closeDialog();
         _preview = null;
-        const n = res.sent || 0;
-        if (typeof window.showToast === 'function') {
-          window.showToast(n ? `Reminder sent to ${n} artist${n === 1 ? '' : 's'}.`
-                             : 'Nobody was eligible for this reminder.');
-        } else {
-          alert(n ? `Reminder sent to ${n} artist${n === 1 ? '' : 's'}.`
-                  : 'Nobody was eligible for this reminder.');
-        }
+        // `sent` is emails, `artists` is acts — a band with three people
+        // handling bookings is three emails and one act. Report the act
+        // count, since that is what the venue is actually asking about.
+        const acts = res.artists != null ? res.artists : (res.sent || 0);
+        const msg = acts
+          ? `Reminder sent to ${acts} artist${acts === 1 ? '' : 's'}.`
+          : 'Nobody was eligible for this reminder.';
+        if (typeof window.showToast === 'function') window.showToast(msg);
+        else alert(msg);
       } catch (e) {
         btn.disabled = false;
         btn.textContent = 'Send Reminder';

@@ -334,14 +334,30 @@ def build_recipients(db, gig: dict, want_preferred: bool, want_radius: bool) -> 
     def _collect(rows, bucket):
         for r in rows:
             a = dict(r)
-            if not a.get("email") or a["user_id"] in seen_users:
-                continue
             if not _eligible(db, a, slots, gig):
                 continue
-            if not _email_enabled(db, a["user_id"]):
-                continue
-            seen_users.add(a["user_id"])
-            out[bucket].append(a)
+            # Every user on the artist, not just whoever owns the account.
+            # A band's bookings are often handled by someone other than the
+            # owner, each has their own email_preferences row, and the
+            # scheduler's open-gig blast has fanned out this way since
+            # 2026-10-09 (scheduler.py). Emailing only the owner here would
+            # have made the manual reminder quietly reach fewer people than
+            # the automatic one it sits beside.
+            try:
+                from backend.utils import get_all_entity_users
+                members = get_all_entity_users(db, "artist", int(a["artist_id"]))
+            except Exception:
+                members = []
+            if not members:
+                members = [{"user_id": a.get("user_id"), "email": a.get("email")}]
+            for m in members:
+                uid, email = m.get("user_id"), m.get("email")
+                if not uid or not email or uid in seen_users:
+                    continue
+                if not _email_enabled(db, uid):
+                    continue
+                seen_users.add(uid)
+                out[bucket].append(dict(a, user_id=uid, email=email))
 
     if want_preferred:
         _collect(db.execute(text(f"""

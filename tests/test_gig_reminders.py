@@ -263,3 +263,75 @@ def test_is_past_tolerates_a_missing_or_broken_date(rdb):
     from backend.routes.gig_reminders import _is_past
     assert not _is_past(rdb, {"date": None, "venue_id": 1})
     assert not _is_past(rdb, {"date": "not-a-date", "venue_id": 1})
+
+
+# ── the unsubscribe link has to control the pref the sender reads ───────
+
+def test_every_unsubscribe_type_is_one_some_sender_actually_checks():
+    """An unsubscribe token carries a `notification_type`, and the click
+    writes `email_preferences(user, that_type, 0)`. If the sender then
+    reads a *different* string, the row is never looked at: the recipient
+    is told they are unsubscribed and the mail keeps arriving.
+
+    That is worse than shipping no unsubscribe at all — the person
+    explicitly asked to stop, and Gmail treats "unsubscribed but still
+    receiving" as a strong spam signal against the whole domain.
+
+    It shipped twice: the scheduler minted `notification_key`
+    ('open_gig_1w') while checking `template_key` ('venue_open_gig_1w'),
+    and the batch blast minted 'new_gig_blast' while checking
+    'cancelled_gig_preferred_blast'.
+
+    Parsed rather than grepped — a regex for the call kept capturing
+    `user_id` out of `artist.get("user_id")` a couple of arguments
+    earlier, which is its own small lesson about matching code by eye.
+    """
+    import ast
+    import re
+
+    root = Path(__file__).parent.parent
+    files = ("backend/scheduler.py", "backend/routes/gigs.py",
+             "backend/services/gig_reminders.py", "backend/email_service.py")
+    sources = {p: (root / p).read_text() for p in files}
+
+    checked = set()
+    for src in sources.values():
+        checked |= set(re.findall(r"notification_type\s*=\s*['\"]([a-z_0-9]+)['\"]", src))
+        checked |= set(re.findall(r"NOTIFICATION_TYPE\s*=\s*['\"]([a-z_0-9]+)['\"]", src))
+    assert checked, "found no preference keys at all — the test is not looking in the right place"
+
+    minted_literals, minted_names = set(), set()
+    for src in sources.values():
+        for node in ast.walk(ast.parse(src)):
+            if not isinstance(node, ast.Call):
+                continue
+            fn = node.func
+            name = fn.id if isinstance(fn, ast.Name) else getattr(fn, "attr", "")
+            # decorate_unsubscribe(msg, body, user_id, notification_type, ...)
+            if name == "decorate_unsubscribe" and len(node.args) >= 4:
+                arg = node.args[3]
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                    minted_literals.add(arg.value)
+                elif isinstance(arg, ast.Name):
+                    minted_names.add(arg.id)
+            for kw in node.keywords:
+                if kw.arg != "unsub_type":
+                    continue
+                if isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                    minted_literals.add(kw.value.value)
+                elif isinstance(kw.value, ast.Name):
+                    minted_names.add(kw.value.id)
+
+    assert minted_literals or minted_names, "no unsubscribe types minted anywhere — did the call move?"
+
+    unknown = minted_literals - checked
+    assert not unknown, (
+        f"unsubscribe types nothing reads: {sorted(unknown)} — the link "
+        f"would write a preference row no sender ever checks")
+
+    # `notification_key` is the scheduler's internal window name
+    # ('open_gig_1w'); the preference is keyed on the template
+    # ('venue_open_gig_1w'). They are never interchangeable.
+    assert "notification_key" not in minted_names, (
+        "unsub_type=notification_key — that is the window name, not the "
+        "preference key the sender reads")

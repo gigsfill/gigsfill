@@ -8240,8 +8240,14 @@ def batch_blast(request: Request, venue_id: int, data: dict, background_tasks: B
             msg["To"]   = artist_email
             msg["Subject"] = subject
             from backend.email_service import decorate_unsubscribe
+            # Must match the key this sender actually checks a few lines
+            # below (`cancelled_gig_preferred_blast` — the batch blast has
+            # always been governed by that pref, oddly named as it is for
+            # a new-gigs mail). Minting 'new_gig_blast' here wrote a row
+            # nothing reads, so the unsubscribe looked like it worked and
+            # the mail kept coming.
             body = decorate_unsubscribe(msg, body, artist_user_id,
-                                        "new_gig_blast", smtp_from)
+                                        "cancelled_gig_preferred_blast", smtp_from)
             msg.attach(MIMEText(body, "html"))
             # Shared transport (Zoho HTTPS API in prod; DO blocks outbound SMTP).
             from backend.email_service import _smtp_send
