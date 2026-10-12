@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12af (The two SMTP password fields are gone from the admin UI):** Once the guards no longer consulted them and the values were cleared, the inputs only showed an empty box that does nothing, so they were removed — Platform Communications Email and Support Email. The "Platform Communications" row went from three columns to two.
+
+  `bounce_check_imap_password` **stays**, with its show/hide: that one is read every 30 minutes by the bounce poll.
+
+  The settings keys themselves are left in `platform_settings` and in `key_mapping`, so a local-dev environment with no Zoho credentials can still set them directly in the DB and have `transport_needs_password()` require them again. Removing the UI is not removing the capability.
+
+  `set()`/`push()` in `admin-platform.js` are null-safe, but the four now-dead lines were removed rather than left to no-op.
+
+  Verified after the change: the two ids are gone and `bounceImapPassword` remains, the other email settings still populate, a save round-trips without blanking `bounce_check_imap_password`, no console errors, and `<div>` tags still balance 450/450. 820 passing. `admin-platform.js` → `?v=18`.
+
+  One scare worth recording: immediately after the restart the Email Settings header read *"Zoho Mail API — 1 account(s) failing · support → unreachable"*. It was transient. Resolving all three accounts directly succeeded, three consecutive polls of `/api/admin/settings` returned `booking=OK, support=OK, default=OK`, and there are no Zoho errors in the log. The health probe calls `_a.resolve()` per account on every settings GET, so a page loaded while a token refresh is in flight can show a false red.
+
 - **2026-10-12ae (Clearing a dead credential would have stopped all platform mail):** Asked to delete the two SMTP passwords since nothing uses them. Nothing does — and deleting them would have killed every outbound email on the platform.
 
   **Four call sites refused to send on a blank password**, `send_email` (`scheduler.py:313`) first among them:

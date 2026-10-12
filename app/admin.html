@@ -910,7 +910,7 @@ ZOHO_ACCOUNT_REGION=com</pre>
 
         <div class="content-card" style="padding:14px;">
           <div style="font-size:0.75rem;font-weight:700;color:var(--cyan);text-transform:uppercase;letter-spacing:.05em;margin-bottom:10px;">Platform Communications Email</div>
-          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:10px;">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;max-width:66%;">
             <div class="field">
               <label style="font-size:0.7rem;">Email From Name</label>
               <input type="text" id="platformEmailFromName" placeholder="GigsFill Booking" onblur="autoSaveSettings()" onkeypress="if(event.key==='Enter'){ autoSaveSettings(); this.blur(); }" style="padding:7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;">
@@ -918,15 +918,6 @@ ZOHO_ACCOUNT_REGION=com</pre>
             <div class="field">
               <label style="font-size:0.7rem;">Email Address</label>
               <input type="email" id="platformEmail" placeholder="noreply@gigsfill.com" onblur="autoSaveSettings()" onkeypress="if(event.key==='Enter'){ autoSaveSettings(); this.blur(); }" style="padding:7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;">
-            </div>
-            <div class="field">
-              <label style="font-size:0.7rem;">Email Password <span style="color:var(--text-muted);font-weight:400;" title="Not used in production — mail goes out over the Zoho Mail HTTPS API. Kept only as a fallback for local development.">(fallback only)</span></label>
-              <div style="position:relative;">
-                <input type="password" id="platformEmailPassword" placeholder="Email password" onblur="autoSaveSettings()" onkeypress="if(event.key==='Enter'){ autoSaveSettings(); this.blur(); }" style="padding:7px 38px 7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;">
-                <button type="button" onclick="window._togglePw('platformEmailPassword', this)"
-                  title="Show or hide" aria-label="Show or hide"
-                  style="position:absolute;right:4px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;font-size:0.95rem;line-height:1;padding:4px 6px;opacity:0.65;">👁</button>
-              </div>
             </div>
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;max-width:66%;">
@@ -964,15 +955,6 @@ ZOHO_ACCOUNT_REGION=com</pre>
             <div class="field">
               <label style="font-size:0.7rem;">Email Address</label>
               <input type="email" id="supportEmail" placeholder="support@gigsfill.com" onblur="autoSaveSettings()" onkeypress="if(event.key==='Enter'){ autoSaveSettings(); this.blur(); }" style="padding:7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;">
-            </div>
-            <div class="field">
-              <label style="font-size:0.7rem;">Email Password <span style="color:var(--text-muted);font-weight:400;" title="Not used in production — mail goes out over the Zoho Mail HTTPS API. Kept only as a fallback for local development.">(fallback only)</span></label>
-              <div style="position:relative;">
-                <input type="password" id="supportEmailPassword" placeholder="Email password" onblur="autoSaveSettings()" onkeypress="if(event.key==='Enter'){ autoSaveSettings(); this.blur(); }" style="padding:7px 38px 7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;">
-                <button type="button" onclick="window._togglePw('supportEmailPassword', this)"
-                  title="Show or hide" aria-label="Show or hide"
-                  style="position:absolute;right:4px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;font-size:0.95rem;line-height:1;padding:4px 6px;opacity:0.65;">👁</button>
-              </div>
             </div>
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;max-width:66%;">
@@ -2649,7 +2631,7 @@ function switchTemplatesSubTab(tab) {
 </script>
 <script src="/app/static/js/admin-logs.js"></script>
 <script src="/app/static/js/admin-db.js?v=4"></script>
-<script src="/app/static/js/admin-platform.js?v=17"></script>
+<script src="/app/static/js/admin-platform.js?v=18"></script>
 <script src="/app/static/js/admin-payments.js?v=39"></script>
 <script src="/app/static/js/admin-templates.js?v=2"></script>
 <script src="/app/static/js/admin-affiliate.js?v=3"></script>

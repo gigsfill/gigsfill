@@ -556,12 +556,10 @@ window._adminConfirm = function(opts) {
       const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
       set('platformEmailFromName', d.platform_email_from_name);
       set('platformEmail',         d.platform_email);
-      set('platformEmailPassword', d.platform_email_password);
       set('platformSmtpServer',    d.platform_smtp_server);
       set('platformSmtpPort',      d.platform_smtp_port);
       set('supportEmailFromName',  d.support_email_from_name);
       set('supportEmail',          d.support_email);
-      set('supportEmailPassword',  d.support_email_password);
       set('supportSmtpServer',     d.support_smtp_server);
       set('supportSmtpPort',       d.support_smtp_port);
       set('adminAlertEmail',       d.admin_alert_email);
@@ -690,12 +688,10 @@ window._adminConfirm = function(opts) {
     const payload = {};
     push(payload, 'platformEmailFromName', 'platform_email_from_name');
     push(payload, 'platformEmail',         'platform_email');
-    push(payload, 'platformEmailPassword', 'platform_email_password', { isPassword: true });
     push(payload, 'platformSmtpServer',    'platform_smtp_server');
     push(payload, 'platformSmtpPort',      'platform_smtp_port');
     push(payload, 'supportEmailFromName',  'support_email_from_name');
     push(payload, 'supportEmail',          'support_email');
-    push(payload, 'supportEmailPassword',  'support_email_password', { isPassword: true });
     push(payload, 'supportSmtpServer',     'support_smtp_server');
     push(payload, 'supportSmtpPort',       'support_smtp_port');
     push(payload, 'adminAlertEmail',       'admin_alert_email');
