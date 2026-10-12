@@ -58,7 +58,7 @@
     row.hidden = true;
     btn.textContent = 'Remind Artists Now';
     btn.title = '';
-    if (hint) hint.textContent = '';
+    if (hint) { hint.textContent = ''; hint.style.color = ''; }
     btn.onclick = openDialog;
 
     // `status === 'open'` is not enough on its own: a gig nobody booked
@@ -202,16 +202,15 @@
           { preferred: pref, radius: rad, note: ov.querySelector('#remNote').value });
         closeDialog();
         _preview = null;
-        // Sending runs in the background, so this reports what was
-        // queued. `artists` is acts, `emails` is inboxes — a band with
-        // three people handling bookings is one act and three emails,
-        // and the act count is what the venue is actually asking about.
-        const acts = res.artists || 0;
-        const msg = acts
-          ? `Reminder on its way to ${acts} artist${acts === 1 ? '' : 's'}.`
-          : 'Nobody was eligible for this reminder.';
-        if (typeof window.showToast === 'function') window.showToast(msg);
-        else alert(msg);
+        // Confirm next to the button that was clicked, not in a toast.
+        // The dialog is gone by now, so the acknowledgement has to live
+        // where the person's attention already is — and it stays put
+        // rather than timing out, so it is still there if they look back.
+        const hint = document.getElementById('gigRemindHint');
+        if (hint) {
+          hint.textContent = (res.artists || 0) ? '\u2713 Sent' : 'Nobody was eligible';
+          hint.style.color = (res.artists || 0) ? '#22c55e' : 'var(--text-gray,#94a3b8)';
+        }
       } catch (e) {
         btn.disabled = false;
         btn.textContent = 'Send Reminder';
