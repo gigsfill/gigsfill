@@ -1669,7 +1669,7 @@
      "does it fill the space": a mark takes the slot when fitting it covers
      at least FILL_RATIO of the slot. Unknown dimensions pass, because an
      older upload with no size recorded should not be silently refused. */
-  const FILL_RATIO = 0.55;
+  const FILL_RATIO = 0.45;
 
   function markFillsSlot(url, zone) {
     const info = mediaInfo(url);
@@ -1719,8 +1719,23 @@
       // `location` is the full street address over several lines. The
       // built-in designs want the town on one quiet line instead — a suite
       // number is the least important thing on a gig flyer.
-      city_state: [gigInfo.city, gigInfo.state].filter(Boolean).join(', ').toUpperCase()
+      city_state: [gigInfo.city, gigInfo.state].filter(Boolean).join(', ').toUpperCase(),
+      // The street, on one line. `location` stacks the address over three or
+      // four lines, which is a letterhead, not a flyer; `city_state` names
+      // the town but will not get anyone to the door.
+      address_line: addressOneLine()
     };
+  }
+
+  /* Street, suite and town in a single line: "1234 MAIN ST · LOS ANGELES, CA".
+     Falls back to whatever exists, so a venue with no street on file still
+     gets its town rather than a stray separator. */
+  function addressOneLine() {
+    if (!gigInfo) return '';
+    const street = [gigInfo.address_line_1, gigInfo.address_line_2]
+      .filter(Boolean).join(', ');
+    const town = [gigInfo.city, gigInfo.state].filter(Boolean).join(', ');
+    return [street, town].filter(Boolean).join('  ·  ').toUpperCase();
   }
 
   function buildLocationText() {

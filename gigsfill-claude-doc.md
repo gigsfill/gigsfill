@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12b (Nothing light left, the street on every flyer, and venue marks actually used):**
+
+  **The two light designs went dark.** Poster was a bright amber field and Minimal was near-white paper — both real print idioms, but they sat wrong beside five dark layouts and blew out in a phone feed at night. Poster keeps the pasted-sheet idea (inset, wall behind, shadow under) and is printed in ink on `concrete`, with the amber kept as a rule and a date rather than a field. Minimal keeps the serif, the hairlines and the air — the restraint was the point, not the paper — and now sits in a dark room with `bar-bokeh` lit behind it and gold rules.
+
+  **The street, not just the town.** New `address_line` var: `"1234 MAIN ST · LOS ANGELES, CA"` on one line, replacing `city_state` in all seven. `location` stacks the address over three or four lines, which is a letterhead; `city_state` names the town but will not get anyone to the door. `city_state` and `location` both remain for flyers saved before this.
+
+  **Venue marks are used now.** They were being dropped everywhere by `markFillsSlot`, and the rule was not wrong — the slots were. A venue badge is usually squarish, not a wide wordmark, and a 3.75:1 strip can only ever be filled by a wordmark. The kicker slots are ~110×52 now, which both shapes fill, and `FILL_RATIO` came down to 0.45.
+
+  **Two artifacts fixed in Lineup:** its scrims faded to `0.2` rather than `0`, leaving two hard horizontal edges straight across the flyer where they met the background; and the venue mark sat hard against the date.
+
+  Verified on gigsfill.com against a one-act and a two-act gig. 778 tests passing.
+
 - **2026-10-12 (Marks where they exist, and nothing flat left):** Two gaps. Artists and venues upload wordmarks and no design used them; and Poster was still a flat amber rectangle — the one layout with nothing behind it, and it looked it.
 
   **Either/or slots.** A design now carries both halves of a slot: a logo zone (`_tplAlt: "logo"`) and the typeset name (`_tplAlt: "text"`) in the same `_tplGroup`. The hydrator keeps exactly one. Where a band has a wordmark it becomes the hero — they have usually paid for it and it beats anything we can set in Trebuchet. **A multi-act bill always keeps the type**: one band's mark cannot stand for three names, and `bill` is the only element that lists everyone playing. Same pairing for the venue kicker. Lineup's per-act thumbnails prefer the mark too — at 104×70 a cropped photograph is mush and a wordmark is still legible.
@@ -4003,6 +4015,7 @@ The editor's hydrator fills `_tplVar` slots from the gig. Beyond the long-standi
 | `time_span` | First start to last end, one line. `time` lists every set. |
 | `city_state` | The town. `location` is the full street address over several lines. |
 | `slot_time` | One act's set times, used with `_tplSlotIndex`. |
+| `address_line` | Street, suite and town on one line. What every design uses; `location` (multi-line) and `city_state` stay for older flyers. |
 | `_tplSlotIndex` | Binds a row to the Nth booked act. Rows with no act are deleted. |
 | `_tplGroup` | Objects that move together when a missing photo's zone is removed. |
 | `_tplFill: "cover"` | Fill the zone and clip, rather than fit inside it — unless the crop would exceed `MAX_CROP` (1.8×), in which case the photo is fitted whole. Artists upload wide band logos as often as square headshots. |
