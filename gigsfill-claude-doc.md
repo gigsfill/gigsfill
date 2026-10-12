@@ -8,6 +8,16 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12v (A Messages column, and links a human would recognise):** Two asks on the Users tab.
+
+  **Messages column**, total plus an amber "N new" badge, sorted so unread floats to the top (`unread * 100000 + total`). Collapsed threads in the detail panel carry the same badge.
+
+  **The flag had no way back down.** `read_by_admin` was set to 0 by the `/m/{token}` reply and *nothing in the codebase ever set it to 1* — the column would have stuck on the first reply forever. Opening a thread now marks it read (`POST /api/admin/threads/{tid}/read`), including when a poll drops a new message into a thread already open on screen. The cached directory row is adjusted in place rather than refetched; the table is sitting right behind the modal and reloading every user is a lot of work to move one number. **Anything else that surfaces unread must call that endpoint too.**
+
+  **The profile links now use the vanity slug** — `/fiftyproof`, not `/app/artist-profile.html?artist_id=3`. `vanity_urls` has existed since May 2026 (see `routes/vanity.py`); the admin directory simply was not joining it. Not every entity has a slug, and the legacy query-string URL keeps working forever by design, so it stays the fallback rather than an error.
+
+  Verified against production data: John Carta showed `8 · 3 new` (genuinely three unread replies, left untouched), a throwaway thread on another user cleared from `2 · 1 new` to `2` on open, and the four profile links resolved to `/fiftyproof`, `/fridayspast`, `/venuedemo`, `/venuedemo-2`. 820 passing. `admin-directory.js` → `?v=19`.
+
 - **2026-10-12u (Which two artists, not just "2"):** The user detail view showed `Artists 2` and `Venues 2`, which tells you there is something to go and look at without telling you what. It now reads `2 (Fifty Proof, Fridays Past)`, each name linking to that entity's public profile in a new tab.
 
   **Detail view only.** `COLS` entries grew an optional fifth slot, `detailRenderer`, used by `_dirShowDetail` in place of the table renderer — the directory column stays a bare count, since a user with six acts would otherwise blow the table's width apart.
@@ -4241,7 +4251,10 @@ that is what lets a reply continue a thread) and `user_messages`
 
 **Admin side** is `backend/routes/admin.py` (end of file): `GET|POST
 /api/admin/users/{uid}/threads`, `POST /api/admin/threads/{tid}/messages`,
-`DELETE /api/admin/threads/{tid}`. Every send emails the **whole** thread, with
+`POST /api/admin/threads/{tid}/read`, `DELETE /api/admin/threads/{tid}`.
+`read_by_admin` is set to 0 by the `/m/{token}` reply and cleared only by
+opening the thread in the panel — **nothing else in the codebase clears it**,
+so a new unread surface must call that endpoint or it will stick forever. Every send emails the **whole** thread, with
 the history quoted beneath under "Earlier in this conversation"; template
 `admin_user_message`. Newest-first ordering throughout — the list, each thread,
 and the quoted history — because that is the order mail is read in.

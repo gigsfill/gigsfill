@@ -59,8 +59,12 @@
     if (!items.length) return '';
     const q = kind === 'artist' ? 'artist_id' : 'venue_id';
     const col = kind === 'artist' ? '#c4b5fd' : 'var(--cyan)';
+    // /fiftyproof when the entity has a vanity slug, the legacy query-string
+    // URL when it does not — that one keeps working forever by design.
+    const href = e => e.slug ? `/${encodeURIComponent(e.slug)}`
+                             : `/app/${kind}-profile.html?${q}=${e.id}`;
     const links = items.map(e =>
-      `<a href="/app/${kind}-profile.html?${q}=${e.id}" target="_blank"` +
+      `<a href="${href(e)}" target="_blank"` +
       ` onclick="event.stopPropagation();"` +
       ` style="color:${col};text-decoration:none;border-bottom:1px solid rgba(255,255,255,0.18);">` +
       `${esc(e.name || 'Unnamed')}</a>`).join(', ');
@@ -76,6 +80,14 @@
       ['last_name',   'Name',       r => esc(((r.first_name || '') + ' ' + (r.last_name || '')).trim() || '—') + (r.is_admin ? ' <span style="color:#a78bfa;font-size:0.68rem;font-weight:700;">ADMIN</span>' : ''), r => (r.last_name || '') + ' ' + (r.first_name || '')],
       ['email',       'Email',      r => `<a href="mailto:${esc(r.email)}" onclick="event.stopPropagation();" style="color:var(--cyan);text-decoration:none;">${esc(r.email)}</a>`],
       ['phone',       'Phone',      r => esc(r.phone || '—')],
+      ['messages_unread', 'Messages', r => {
+        const n = r.messages_unread || 0, tot = r.messages_total || 0;
+        if (!tot) return '<span style="color:var(--text-muted);">—</span>';
+        if (!n) return `<span style="color:var(--text-gray);">${tot}</span>`;
+        return `<span style="color:var(--text-gray);">${tot}</span>` +
+          ` <span style="background:#fbbf24;color:#1a1200;border-radius:9px;` +
+          `padding:1px 7px;font-size:0.66rem;font-weight:800;">${n} new</span>`;
+      }, r => (r.messages_unread || 0) * 100000 + (r.messages_total || 0)],
       ['artist_count','Artists',    r => `<span style="color:${r.artist_count ? '#a78bfa' : 'var(--text-muted)'};font-weight:600;">${r.artist_count || 0}</span>`, r => r.artist_count || 0,
         r => `<span style="color:${r.artist_count ? '#a78bfa' : 'var(--text-muted)'};font-weight:600;">${r.artist_count || 0}</span>` + entityNames(r.artists, 'artist')],
       ['venue_count', 'Venues',     r => `<span style="color:${r.venue_count ? 'var(--cyan)' : 'var(--text-muted)'};font-weight:600;">${r.venue_count || 0}</span>`, r => r.venue_count || 0,
@@ -475,7 +487,7 @@
         <div style="border:1px solid rgba(148,163,184,0.32);border-radius:10px;margin-bottom:10px;overflow:hidden;">
           <div style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:rgba(255,255,255,0.02);">
             <div style="flex:1;cursor:pointer;min-width:0;" onclick="window._dirToggleThread(${t.id}, ${userId})">
-              <div style="font-size:0.82rem;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(t.subject)}</div>
+              <div style="font-size:0.82rem;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(t.subject)}${(!open && t.unread) ? ` <span style="background:#fbbf24;color:#1a1200;border-radius:9px;padding:1px 7px;font-size:0.62rem;font-weight:800;vertical-align:middle;">${t.unread} new</span>` : ''}</div>
               <div style="font-size:0.68rem;color:var(--text-gray);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
                 ${esc(when(t.last_message_at))} · ${(t.messages || []).length} message${(t.messages || []).length === 1 ? '' : 's'}
                 ${last ? ' · ' + esc(String(last.body).slice(0, 60)) : ''}
@@ -520,6 +532,8 @@
           : `<div style="color:var(--text-gray);font-size:0.78rem;padding:4px 2px;">No conversations yet.</div>`}
       </div>`;
     if (keep) _dirCommsRestore(wrap, keep, userId);
+    const openT = threads.find(t => t.id === window._dirCommsOpenId && t.unread);
+    if (openT) window._dirMarkThreadRead(openT.id, userId);
   };
 
   // Poll while the detail modal is open. Replies arrive by email and land
@@ -540,8 +554,26 @@
   };
 
   window._dirToggleThread = function (threadId, userId) {
-    window._dirCommsOpenId = (window._dirCommsOpenId === threadId) ? null : threadId;
+    const opening = window._dirCommsOpenId !== threadId;
+    window._dirCommsOpenId = opening ? threadId : null;
     window._dirLoadComms(userId);
+    if (opening) window._dirMarkThreadRead(threadId, userId);
+  };
+
+  // Nothing else ever cleared read_by_admin, so without this the Messages
+  // column would stick on the first reply and never go back down. The cached
+  // directory row is adjusted in place rather than refetched — the table is
+  // sitting right behind the modal and a reload of every user is a lot of
+  // work to move one number.
+  window._dirMarkThreadRead = async function (threadId, userId) {
+    try {
+      const res = await window.apiPostSafe(`/api/admin/threads/${threadId}/read`, {});
+      if (!res || !res.cleared) return;
+      const row = (state.users.data || []).find(r => r.id === userId);
+      if (!row) return;
+      row.messages_unread = Math.max(0, (row.messages_unread || 0) - res.cleared);
+      _applyAndRender('users');
+    } catch (e) { /* the count corrects itself on the next load */ }
   };
 
   window._dirNewThread = function (userId) {

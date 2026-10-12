@@ -3743,15 +3743,32 @@ def directory_users(admin=Depends(check_admin), db=Depends(get_db)):
     # The filters match the count subqueries above exactly, or the names
     # and the number they sit beside would disagree.
     ents = {}
-    for tbl, name_col, key in (("artists", "name", "artists"),
-                               ("venues", "venue_name", "venues")):
+    for tbl, name_col, key, ent in (("artists", "name", "artists", "artist"),
+                                    ("venues", "venue_name", "venues", "venue")):
         for e in db.execute(text(f"""
-            SELECT user_id, id, {name_col} AS nm FROM {tbl}
-            WHERE user_id IS NOT NULL AND deleted_at IS NULL
-            ORDER BY {name_col}
+            SELECT t.user_id, t.id, t.{name_col} AS nm, v.slug
+              FROM {tbl} t
+              LEFT JOIN vanity_urls v
+                     ON v.entity_type = '{ent}' AND v.entity_id = t.id
+             WHERE t.user_id IS NOT NULL AND t.deleted_at IS NULL
+             ORDER BY t.{name_col}
         """)).mappings().all():
+            # The slug is what a human should see: /fiftyproof, not
+            # /app/artist-profile.html?artist_id=3. Not every entity has one,
+            # and the legacy URL keeps working forever, so it is the fallback
+            # rather than an error.
             ents.setdefault(e["user_id"], {"artists": [], "venues": []})[key].append(
-                {"id": e["id"], "name": e["nm"] or ""})
+                {"id": e["id"], "name": e["nm"] or "", "slug": e["slug"] or ""})
+
+    # One grouped pass for the Messages column, same reason as above: this
+    # endpoint returns every user, so a per-row count would be a query each.
+    msgs = {m["user_id"]: m for m in db.execute(text("""
+        SELECT user_id,
+               COUNT(*) AS total,
+               SUM(CASE WHEN kind = 'user' AND COALESCE(read_by_admin, 1) = 0
+                        THEN 1 ELSE 0 END) AS unread
+        FROM user_messages GROUP BY user_id
+    """)).mappings().all()}
 
     return [
         {
@@ -3767,6 +3784,8 @@ def directory_users(admin=Depends(check_admin), db=Depends(get_db)):
             "venue_count":  r["venue_count"] or 0,
             "artists": ents.get(r["id"], {}).get("artists", []),
             "venues":  ents.get(r["id"], {}).get("venues", []),
+            "messages_total":  (msgs.get(r["id"]) or {}).get("total") or 0,
+            "messages_unread": (msgs.get(r["id"]) or {}).get("unread") or 0,
             "gigs_booked_as_artist": r["gigs_booked_as_artist"] or 0,
             "gigs_posted_as_venue":  r["gigs_posted_as_venue"] or 0,
             "lifetime_venue_spend_cents":    r["lifetime_venue_spend_cents"] or 0,
@@ -4133,7 +4152,7 @@ _USER_MSG_MAX = 8000
 def _thread_messages(db, thread_id: int):
     """Newest first — the order the admin panel and the email both use."""
     rows = db.execute(text("""
-        SELECT id, kind, sender_name, body, emailed, created_at
+        SELECT id, kind, sender_name, body, emailed, read_by_admin, created_at
         FROM user_messages WHERE thread_id = :t ORDER BY id DESC
     """), {"t": int(thread_id)}).mappings().all()
     return [dict(r) for r in rows]
@@ -4149,8 +4168,22 @@ def _user_threads(db, user_id: int):
     for r in rows:
         t = dict(r)
         t["messages"] = _thread_messages(db, t["id"])
+        # Unread means *they* wrote it and nobody on this side has opened
+        # the thread since. Our own sends are never unread to us.
+        t["unread"] = sum(1 for m in t["messages"]
+                          if m["kind"] == "user" and not m["read_by_admin"])
         out.append(t)
     return out
+
+
+def _mark_thread_read(db, thread_id: int) -> int:
+    """Clear the unread flag on a thread. Returns rows touched."""
+    res = db.execute(text("""
+        UPDATE user_messages SET read_by_admin = 1
+        WHERE thread_id = :t AND kind = 'user' AND read_by_admin = 0
+    """), {"t": int(thread_id)})
+    db.commit()
+    return res.rowcount or 0
 
 
 def _send_thread_email(db, user_row: dict, thread_id: int, subject: str,
@@ -4309,6 +4342,19 @@ def _append_and_send(db, admin, user_row: dict, thread_id: int,
     if not sent_ok:
         raise HTTPException(502, "Saved to the thread, but the email could not be sent.")
     return {"ok": True, "threads": _user_threads(db, user_row["id"])}
+
+
+@router.post("/api/admin/threads/{thread_id}/read")
+def admin_mark_thread_read(thread_id: int, admin=Depends(check_admin), db=Depends(get_db)):
+    """Opening a thread is what marks it read — nothing else ever cleared the
+    flag, so before this the Messages column would have stuck on the first
+    reply forever."""
+    t = db.execute(text("SELECT user_id FROM user_message_threads WHERE id = :t"),
+                   {"t": thread_id}).mappings().first()
+    if not t:
+        raise HTTPException(404, "Thread not found")
+    n = _mark_thread_read(db, thread_id)
+    return {"ok": True, "cleared": n}
 
 
 @router.delete("/api/admin/threads/{thread_id}")
