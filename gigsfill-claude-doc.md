@@ -8,6 +8,16 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12k (The button was rendering a screen and a half below the fold):** Reported as "don't see it on open gigs". It was being created correctly every time — `sync()` received the right gig, `#gigRemindBtn` existed, `display` was default. It was just nowhere anyone would look.
+
+  **For an OPEN gig the modal is the long "Edit Gig" form**, not the compact detail modal. `#gigModal .modal-actions` sits at the very bottom of it, past the slots, the notes, the setup toggle, the Hold and Recurring blocks. A button rendered there is indistinguishable from a button that does not exist.
+
+  It now mounts into **`#venue-blast-banner`** — the block already telling the venue *"1-Week Notice Sent · Preferred artists and all artists within 20 miles were notified · Next scheduled blast: 36 hours notice"*. That is precisely the moment a venue decides it does not want to wait for the next automatic one, so the control belongs in that paragraph. The banner is built after the modal's data arrives, so `findHost()` waits for it (5s ceiling) and falls back to `.modal-actions` for held gigs and gigs with a live waitlist, which get no banner.
+
+  Two things the wait made necessary: the button is removed and rebuilt on every `sync()` rather than reused (the banner is recreated per open, taking any child with it), and the resolved host is discarded if the venue clicked a different gig while we were waiting.
+
+  **Lesson for the next feature: "the element exists and is visible" is not the same as "a person can find it".** Every check I had run said the button was fine.
+
 - **2026-10-12j (The radius reminder was not actionable):** Asked whether the feature was finished, found that half of it did not work.
 
   **A radius recipient could not book the gig they were emailed about.** `book_slot` and `book_gig` let a non-preferred artist through only on a blast token — one matching `gigs.radius_blast_token` in the query string, or simply that column being non-NULL. Every other blast stamps the token and puts `&blast_token=` in its CTA (`email_templates.py:1641, 1684, 2594, 2703`). The reminder did neither, and all six upcoming open gigs had `radius_blast_token IS NULL`. So "Every artist within 20 miles" would have emailed people who then hit a refusal on the booking page — the entire point of that checkbox.

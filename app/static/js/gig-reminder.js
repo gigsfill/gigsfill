@@ -33,12 +33,42 @@
     return `in ${Math.round(hrs / 24)} days`;
   }
 
+  /* Where the button goes.
+   *
+   * Not `.modal-actions`: for an OPEN gig the modal is the long "Edit
+   * Gig" form, and that container sits at the very bottom of it — the
+   * button was being created correctly and rendered a screen and a half
+   * below the fold, which is indistinguishable from not existing.
+   *
+   * `#venue-blast-banner` is the right home. It is the block already
+   * telling the venue what went out and when the next automatic blast
+   * fires, which is exactly the moment someone decides they want to do
+   * something now instead of waiting. It is built after the modal's data
+   * arrives, so this waits for it rather than assuming.
+   */
+  function findHost(timeoutMs = 5000) {
+    const start = Date.now();
+    return new Promise((resolve) => {
+      (function look() {
+        const banner = document.getElementById('venue-blast-banner');
+        if (banner) return resolve(banner);
+        if (Date.now() - start > timeoutMs) {
+          // Held gigs and gigs with a live waitlist get no banner.
+          resolve(document.querySelector('#gigModal .modal-actions'));
+          return;
+        }
+        setTimeout(look, 120);
+      })();
+    });
+  }
+
   /* Called from openGigModal. Shows the button only for a gig that is
      actually open and still has somewhere to put an artist. */
   async function sync(gig) {
     _gig = gig || null;
-    const actions = document.querySelector('#gigModal .modal-actions');
-    let btn = document.getElementById(BTN_ID);
+    const old = document.getElementById(BTN_ID);
+    if (old) old.remove();
+
     // `status === 'open'` is not enough on its own: a gig nobody booked
     // stays open until the scheduler prunes it two days after the date.
     // The server decides, since only it knows the venue's timezone — but
@@ -46,25 +76,25 @@
     // then disappear.
     const stale = gig && gig.date &&
       String(gig.date).slice(0, 10) < new Date(Date.now() - 864e5).toISOString().slice(0, 10);
-    const wanted = !!(gig && gig.id && !stale &&
-                      String(gig.status || '').toLowerCase() === 'open');
-    if (!actions || !wanted) {
-      if (btn) btn.style.display = 'none';
-      return;
-    }
-    if (!btn) {
-      btn = document.createElement('button');
-      btn.id = BTN_ID;
-      btn.className = 'btn';
-      btn.type = 'button';
-      btn.style.cssText = 'background:rgba(6,182,212,0.15);color:#06b6d4;' +
-                          'border:1px solid rgba(6,182,212,0.4);';
-      btn.onclick = openDialog;
-      actions.insertBefore(btn, actions.firstChild);
-    }
-    btn.textContent = 'Remind Artists';
-    btn.style.display = '';
-    btn.disabled = false;
+    if (!gig || !gig.id || stale ||
+        String(gig.status || '').toLowerCase() !== 'open') return;
+
+    const gigAtCall = gig.id;
+    const host = await findHost();
+    // The venue clicked a different gig while we were waiting.
+    if (!host || !_gig || _gig.id !== gigAtCall) return;
+
+    const btn = document.createElement('button');
+    btn.id = BTN_ID;
+    btn.type = 'button';
+    btn.textContent = 'Remind Artists Now';
+    btn.style.cssText =
+      'margin-top:10px;padding:7px 14px;font-size:0.78rem;font-weight:600;' +
+      'cursor:pointer;border-radius:6px;background:rgba(6,182,212,0.18);' +
+      'color:#06b6d4;border:1px solid rgba(6,182,212,0.45);';
+    btn.onclick = openDialog;
+    if (host.id === 'venue-blast-banner') host.appendChild(btn);
+    else host.insertBefore(btn, host.firstChild);
 
     // `light=1`: just the decline count and the cooldown. Building the
     // full recipient list is several queries per artist, and this runs on
@@ -73,13 +103,14 @@
     try {
       const r = await window.apiGetSafe(
         `/api/venues/${window.venueId || gig.venue_id}/gigs/${gig.id}/reminder-preview?light=1`);
-      if (r && r.is_past) { btn.style.display = 'none'; return; }
+      if (!document.getElementById(BTN_ID)) return;
+      if (r && r.is_past) { btn.remove(); return; }
       if (r && r.declined_count > 0) {
-        btn.textContent = `Remind Artists · ${r.declined_count} said no`;
+        btn.textContent = `Remind Artists Now · ${r.declined_count} said no`;
         btn.title = `${r.declined_count} artist${r.declined_count === 1 ? ' has' : 's have'} ` +
                     `said they can't play this date.`;
       }
-    } catch (e) { _preview = null; }
+    } catch (e) { /* the button still works without the badge */ }
   }
 
   function closeDialog() {
