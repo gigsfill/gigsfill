@@ -200,16 +200,37 @@
     }
   };
 
+
+  // gf-modals keeps a confirm open when the handler returns a Promise: an
+  // async handler owns closing it, so that a failure can be shown in place
+  // instead of the modal vanishing over a delete that did not happen. Ours
+  // were async and closed nothing, so a successful delete left the dialog
+  // sitting there with no sign anything had occurred.
+  function _confirmError(msg) {
+    const ovs = document.querySelectorAll('.gfm-modal-overlay');
+    const body = ovs.length ? ovs[ovs.length - 1].querySelector('.gfm-modal-body') : null;
+    if (!body) { alert(msg); return; }
+    let line = body.querySelector('.gfm-inline-error');
+    if (!line) {
+      line = document.createElement('p');
+      line.className = 'gfm-inline-error';
+      line.style.cssText = 'color:#fca5a5;font-size:0.82rem;margin:10px 0 0;';
+      body.appendChild(line);
+    }
+    line.textContent = msg;
+  }
+
   window._umDelete = function (id) {
     const go = async () => {
       try {
         await window.apiDeleteSafe(`/api/admin/threads/${id}`);
-        if (openId === id) openId = null;
-        await window.loadUserMessages();
       } catch (e) {
-        if (window.showErrorModal) window.showErrorModal('Could not delete', e.message || 'Please try again.');
-        else alert(e.message || 'Could not delete.');
+        _confirmError(e.message || 'Could not delete. Please try again.');
+        return;                                   // leave the dialog up to retry
       }
+      if (window.closeAllModals) window.closeAllModals();
+      if (openId === id) openId = null;
+      await window.loadUserMessages();
     };
     if (window.showConfirm) {
       window.showConfirm('Delete conversation',

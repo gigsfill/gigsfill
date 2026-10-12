@@ -139,7 +139,12 @@ async function rotateCalendarFeed() {
       }
       input.dataset.loaded = '0';
       await loadCalendarFeedUrl();
+      // gf-modals keeps a confirm open when the handler returns a Promise —
+      // an async handler owns closing it. Without this the URL rotated and
+      // the dialog just sat there, giving no sign anything had happened.
+      if (typeof window.closeAllModals === 'function') window.closeAllModals();
     } catch (e) {
+      if (typeof window.closeAllModals === 'function') window.closeAllModals();
       if (typeof window.showErrorModal === 'function') {
         window.showErrorModal('Rotate Failed', (e && e.message) || 'Could not rotate calendar URL.');
       } else {

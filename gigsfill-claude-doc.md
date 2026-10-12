@@ -8,6 +8,16 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12z (Delete worked; the dialog never admitted it):** Reported as *"the popup modal stays open, doesn't tell me if anything happened — then closing the modal, the conversation did get deleted."* Exactly right, and the cause is a documented rule I walked straight past.
+
+  **gf-modals keeps a confirm open when the handler returns a Promise.** `_buildModal` sets `stayOpen` on a thenable and leaves closing to the handler — deliberately, so an async failure can be shown in place instead of the dialog vanishing over a save that did not happen (the comment cites the contract-sign regression of Jun 2026). Both delete handlers were `async` and closed nothing, so the thread was deleted behind a dialog that looked inert.
+
+  Both now close the confirm on success and, on failure, **leave it up with the real backend message** written into `.gfm-modal-body` — which is the behaviour the rule exists to enable, rather than a workaround for it.
+
+  **One other call site had the same bug:** `rotateCalendarFeed()` in `user-profile.js` — the calendar URL rotated and the dialog sat there. Fixed the same way. The other four async confirms in the codebase (`venue.edit.js`, `hold-mgmt.js`, `artist-setlist-edit.js`, and `artist.edit.js` which `venue.edit.js` cites) already handle it, either by wrapping the async work in a sync fire-and-forget or by resolving a Promise from a sync handler. Worth knowing both shapes are in use.
+
+  Verified in the browser across all three flows: confirm closes and the row disappears on success; with the DELETE stubbed to a 500, the dialog stays up showing "Database is locked" and Cancel still works; the Directory detail modal underneath is left open. The rotate test stubbed the POST so no live calendar token was touched. 820 passing. `admin-directory.js` → `?v=21`, `admin-user-messages.js` → `?v=3`, `user-profile.js` → `?v=23`.
+
 - **2026-10-12y:** Two copy changes on the `/m/{token}` page. Dropped "Write back below and it goes straight to us." — the reply box is now the first thing under the subject, so the sentence described what the reader could already see. And the confirmation heading is "Thanks, we'll get back to you soon!" rather than "Thanks — got it", which acknowledged receipt without promising anything.
 
 - **2026-10-12x (A dropdown pre-selects; a picker asks):** The new-conversation `<select>` showed the first user by default, which is one careless click from mailing the wrong person — a dropdown has no empty state unless you build one.
