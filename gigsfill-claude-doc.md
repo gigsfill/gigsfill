@@ -8,6 +8,14 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12aa (Reply notices go to the platform mailbox, not a person):** The first version routed a reply notice to the admin who started the thread, via the most recent `admin_user_id`. Changed on request to `admin_alert_email` (`jcarta@gigsfill.com`), which already carries the other admin notices.
+
+  The original was wrong for a reason worth recording: routing to a human's own inbox scatters replies across mailboxes and strands a conversation the moment that person is away. A platform mailbox is the thing you can hand to someone else.
+
+  Worth knowing when testing this: the admin account and a thread's user can be **the same person** (user 1 is both an admin and a user), and then the notice and the thread email land in the same inbox and the routing looks broken when it is not. Prove it with a thread owned by a *different* user.
+
+  Verified with the transport stubbed: thread owned by user 3, started by admin user 1, notice went to `jcarta@gigsfill.com`. 820 passing.
+
 - **2026-10-12z (Delete worked; the dialog never admitted it):** Reported as *"the popup modal stays open, doesn't tell me if anything happened — then closing the modal, the conversation did get deleted."* Exactly right, and the cause is a documented rule I walked straight past.
 
   **gf-modals keeps a confirm open when the handler returns a Promise.** `_buildModal` sets `stayOpen` on a thenable and leaves closing to the handler — deliberately, so an async failure can be shown in place instead of the dialog vanishing over a save that did not happen (the comment cites the contract-sign regression of Jun 2026). Both delete handlers were `async` and closed nothing, so the thread was deleted behind a dialog that looked inert.
@@ -4301,10 +4309,10 @@ through `_updateMessagesTotalBadge()`.
 
 **An inbound reply emails the admin** (`_notify_admin_of_reply` in
 `routes/user_messages.py`, template `admin_user_reply_notice`). Recipient is
-the admin who started the thread — the most recent `admin_user_id` on it —
-falling back to the `support_email` platform setting, then
-`support@gigsfill.com`. The link is `/app/admin.html#usermsg-<id>`, which opens
-the User Messages sub-tab with that conversation expanded.
+the `admin_alert_email` platform setting (`jcarta@gigsfill.com`), the same
+mailbox the other admin notices use — **not** the personal address of whichever
+admin started the thread. The link is `/app/admin.html#usermsg-<id>`, which
+opens the User Messages sub-tab with that conversation expanded.
 
 **UI** is `app/static/js/admin-directory.js` (`_dirLoadComms` and friends),
 rendered into `#dirCommsWrap` inside the user detail modal. Messages are

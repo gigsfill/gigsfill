@@ -133,29 +133,23 @@ def _thread_or_none(db, thread_id: int):
     """), {"t": thread_id}).mappings().first()
 
 
-ADMIN_FALLBACK_EMAIL = "support@gigsfill.com"
+ADMIN_FALLBACK_EMAIL = "jcarta@gigsfill.com"
 
 
-def _admin_recipient(db, thread_id: int) -> str:
-    """Whoever started this conversation, else the support mailbox.
+def _admin_recipient(db) -> str:
+    """The platform admin mailbox — `admin_alert_email`, which already
+    carries the other admin notices.
 
-    The thread belongs to the admin who opened it — routing the reply
-    anywhere else makes the answer somebody else's problem. `admin_user_id`
-    is stamped on each outbound message, so the most recent one names the
-    person actually in the exchange.
+    Deliberately *not* the personal address of whichever admin account
+    started the thread. That routed replies to a human's own inbox, which
+    scatters them across mailboxes and strands a conversation the moment
+    that person is away; a platform mailbox is the thing you can actually
+    hand to someone else.
     """
-    row = db.execute(text("""
-        SELECT u.email FROM user_messages m
-          JOIN users u ON u.id = m.admin_user_id
-         WHERE m.thread_id = :t AND m.kind = 'admin' AND m.admin_user_id IS NOT NULL
-         ORDER BY m.id DESC LIMIT 1
-    """), {"t": int(thread_id)}).scalar()
-    if row:
-        return row
     setting = db.execute(text(
-        "SELECT setting_value FROM platform_settings WHERE setting_key = 'support_email'"
+        "SELECT setting_value FROM platform_settings WHERE setting_key = 'admin_alert_email'"
     )).scalar()
-    return setting or ADMIN_FALLBACK_EMAIL
+    return (setting or "").strip() or ADMIN_FALLBACK_EMAIL
 
 
 def _notify_admin_of_reply(db, thread_id: int, thread_row, body: str) -> bool:
@@ -164,7 +158,7 @@ def _notify_admin_of_reply(db, thread_id: int, thread_row, body: str) -> bool:
     from backend.db import get_db_connection
     from backend.email_service import site_base_url
 
-    to = _admin_recipient(db, thread_id)
+    to = _admin_recipient(db)
     base = site_base_url(db)
     who = db.execute(text("""
         SELECT COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '') AS nm, u.email
