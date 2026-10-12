@@ -4088,3 +4088,120 @@ def set_venue_test_flag(venue_id: int, data: dict,
             "message": (f"{name} is now a test venue — hidden from everyone but you."
                         if is_test else
                         f"{name} is live — visible to the public again.")}
+
+
+# ── ADMIN → USER CORRESPONDENCE ───────────────────────────────────────
+#
+# "Have I talked to this person, and what did I say."
+#
+# Nothing could answer that. Every email log in the schema is keyed to
+# something other than a person — `gig_email_log` to a gig (and it stores
+# a recipient *count*, not an identity), `venue_email_history` to a
+# venue, the digest tables to an artist. So reaching out to five new
+# signups meant remembering, in a fortnight, which four were actually
+# emailed and what was said.
+#
+# Sending is logging here: the row is written by the same call that
+# sends, so the record cannot drift from reality the way a notes field
+# does the first time someone is in a hurry.
+
+_USER_MSG_MAX = 8000
+
+
+def _user_thread(db, user_id: int):
+    rows = db.execute(text("""
+        SELECT id, kind, sender_name, subject, body, emailed, created_at
+        FROM user_messages WHERE user_id = :u ORDER BY id ASC
+    """), {"u": int(user_id)}).mappings().all()
+    return [dict(r) for r in rows]
+
+
+@router.get("/api/admin/users/{user_id}/messages")
+def admin_user_messages(user_id: int, admin=Depends(check_admin), db=Depends(get_db)):
+    """The correspondence thread for one user."""
+    u = db.execute(text("SELECT id, first_name, last_name, email FROM users WHERE id = :u"),
+                   {"u": user_id}).mappings().first()
+    if not u:
+        raise HTTPException(404, "User not found")
+    return {"user": dict(u), "messages": _user_thread(db, user_id)}
+
+
+@router.post("/api/admin/users/{user_id}/messages")
+def admin_send_user_message(user_id: int, data: dict,
+                            admin=Depends(check_admin), db=Depends(get_db)):
+    """Email a user and record it in the same breath.
+
+    Deliberately no unsubscribe header: this is one person writing to one
+    person about their own account, which is the one class of mail where
+    an opt-out link is wrong. Bulk sends elsewhere carry one.
+    """
+    u = db.execute(text("SELECT id, first_name, email FROM users WHERE id = :u"),
+                   {"u": user_id}).mappings().first()
+    if not u:
+        raise HTTPException(404, "User not found")
+
+    body = (data.get("body") or "").strip()
+    subject = (data.get("subject") or "").strip() or "A note from GigsFill"
+    if not body:
+        raise HTTPException(400, "Write something first.")
+    body = body[:_USER_MSG_MAX]
+
+    if not (u["email"] or "").strip():
+        raise HTTPException(400, "This user has no email address on file.")
+
+    import html as _html
+    from backend.scheduler import get_smtp_settings, send_email
+    from backend.db import get_db_connection
+
+    greeting = f"Hi {u['first_name']}," if u.get("first_name") else "Hi,"
+    html_body = (
+        '<div style="font-family:system-ui,-apple-system,Segoe UI,sans-serif;'
+        'font-size:15px;line-height:1.6;color:#1f2937;max-width:560px;">'
+        f'<p style="margin:0 0 16px;">{_html.escape(greeting)}</p>'
+        f'<div style="white-space:pre-wrap;">{_html.escape(body)}</div>'
+        '<p style="margin:24px 0 0;font-size:13px;color:#6b7280;">'
+        'Reply to this email and it comes straight back to us.</p></div>'
+    )
+
+    conn = get_db_connection()
+    try:
+        smtp = get_smtp_settings(conn.cursor())
+    finally:
+        conn.close()
+
+    sent_ok = False
+    try:
+        sent_ok = bool(send_email(smtp, u["email"], subject, html_body))
+    except Exception as e:
+        logger.error(f"[USER MSG] send failed to {u['email']}: {e}")
+
+    # Record it either way. A message that failed to send is still
+    # something the admin tried to say, and losing it would be worse than
+    # showing it as unsent.
+    db.execute(text("""
+        INSERT INTO user_messages
+            (user_id, kind, sender_name, subject, body, emailed, admin_user_id)
+        VALUES (:u, 'admin', :sn, :subj, :body, :sent, :aid)
+    """), {"u": user_id, "sn": "You", "subj": subject, "body": body,
+           "sent": 1 if sent_ok else 0, "aid": getattr(admin, "id", None)})
+    db.commit()
+    try:
+        log_admin_action(db, admin, "user_message_sent", target_table="users",
+                         target_id=user_id, metadata_json=json.dumps({"subject": subject}))
+    except Exception:
+        pass
+
+    if not sent_ok:
+        raise HTTPException(502, "Saved to the thread, but the email could not be sent.")
+    return {"ok": True, "messages": _user_thread(db, user_id)}
+
+
+@router.delete("/api/admin/users/{user_id}/messages/{message_id}")
+def admin_delete_user_message(user_id: int, message_id: int,
+                              admin=Depends(check_admin), db=Depends(get_db)):
+    """Remove a line from the thread. Scoped by both ids so a stray id
+    cannot delete somebody else's correspondence."""
+    db.execute(text("DELETE FROM user_messages WHERE id = :m AND user_id = :u"),
+               {"m": message_id, "u": user_id})
+    db.commit()
+    return {"ok": True, "messages": _user_thread(db, user_id)}

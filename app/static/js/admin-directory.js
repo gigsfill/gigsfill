@@ -306,6 +306,7 @@
         <div style="overflow-y:auto;flex:1;padding:8px 22px 22px;">
           ${rowsHtml}
           ${extrasHtml}
+          ${type === 'users' ? `<div id="dirCommsWrap" data-user="${row.id}"></div>` : ''}
         </div>
       </div>
     `;
@@ -316,6 +317,103 @@
       if (e.key === 'Escape') { modal.remove(); document.removeEventListener('keydown', escHandler); }
     };
     document.addEventListener('keydown', escHandler);
+    if (type === 'users') window._dirLoadComms(row.id);
+  };
+
+  // ── Correspondence with one user ───────────────────────────────────────
+  //
+  // Lives inside the user detail modal rather than as its own screen: the
+  // question "have I talked to this person" is always asked while looking
+  // at the person. Styled after the support-ticket thread in
+  // admin-init.js — same avatar, chip, bubble and pinned composer — so it
+  // reads as the messages surface that already exists rather than a third
+  // convention.
+  //
+  // Fetched on open, not folded into /api/admin/directory/users: that
+  // endpoint returns every user unpaginated, and carrying each one's
+  // thread would make a list page pay for a detail view.
+  window._dirLoadComms = async function (userId) {
+    const wrap = document.getElementById('dirCommsWrap');
+    if (!wrap) return;
+    wrap.innerHTML = `<div style="margin-top:18px;color:var(--text-gray);font-size:0.78rem;">Loading messages…</div>`;
+    let data;
+    try {
+      data = await window.apiGetSafe(`/api/admin/users/${userId}/messages`);
+    } catch (e) {
+      wrap.innerHTML = `<div style="margin-top:18px;color:#fca5a5;font-size:0.78rem;">${esc(e.message || 'Could not load messages.')}</div>`;
+      return;
+    }
+    const msgs = data.messages || [];
+    const to = (data.user || {}).email || '';
+
+    const bubble = (m) => {
+      const when = m.created_at
+        ? new Date(m.created_at.replace(' ', 'T') + 'Z').toLocaleString([], {
+            month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+        : '';
+      const mine = m.kind === 'admin';
+      return `
+        <div style="display:flex;flex-direction:column;align-items:${mine ? 'flex-end' : 'flex-start'};margin-bottom:12px;">
+          <div style="max-width:78%;">
+            <div style="font-size:0.66rem;color:var(--text-gray);margin-bottom:3px;padding:0 4px;text-align:${mine ? 'right' : 'left'};">
+              ${mine ? 'You' : esc(m.sender_name || 'Them')} · ${esc(when)}
+              ${m.emailed === 0 && mine ? ' · <span style="color:#fbbf24;">not delivered</span>' : ''}
+            </div>
+            ${m.subject ? `<div style="font-size:0.72rem;font-weight:700;color:var(--text);padding:0 4px 3px;text-align:${mine ? 'right' : 'left'};">${esc(m.subject)}</div>` : ''}
+            <div style="background:${mine ? 'var(--cyan)' : 'var(--card)'};color:${mine ? '#06202a' : 'var(--text)'};
+                        border:${mine ? 'none' : '1px solid var(--border)'};
+                        border-radius:${mine ? '12px 12px 4px 12px' : '12px 12px 12px 4px'};
+                        padding:9px 13px;font-size:0.82rem;line-height:1.55;white-space:pre-wrap;word-break:break-word;">${esc(m.body)}</div>
+          </div>
+        </div>`;
+    };
+
+    wrap.innerHTML = `
+      <div style="margin-top:22px;padding-top:16px;border-top:1px solid var(--border);">
+        <div style="font-size:0.72rem;color:var(--cyan);text-transform:uppercase;letter-spacing:.05em;font-weight:700;margin-bottom:10px;">
+          Messages${to ? ` · ${esc(to)}` : ''}
+        </div>
+        <div id="dirCommsThread" style="max-height:300px;overflow-y:auto;padding:4px 2px;">
+          ${msgs.length ? msgs.map(bubble).join('')
+            : `<div style="color:var(--text-gray);font-size:0.78rem;padding:6px 2px;">No messages yet.</div>`}
+        </div>
+        <input id="dirCommsSubject" type="text" placeholder="Subject" maxlength="150"
+          style="width:100%;margin-top:12px;background:rgba(0,0,0,0.25);color:var(--text);
+                 border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:0.82rem;">
+        <textarea id="dirCommsBody" rows="4" maxlength="8000" placeholder="Write to them…"
+          style="width:100%;margin-top:8px;background:rgba(0,0,0,0.25);color:var(--text);
+                 border:1px solid var(--border);border-radius:8px;padding:9px 10px;
+                 font-size:0.82rem;font-family:inherit;resize:vertical;"></textarea>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px;">
+          <span id="dirCommsHint" style="font-size:0.7rem;color:var(--text-gray);">Sends as an email${to ? ` to ${esc(to)}` : ''}, and is kept here.</span>
+          <button id="dirCommsSend" onclick="window._dirSendComm(${userId})"
+            style="padding:7px 16px;border-radius:6px;background:rgba(6,182,212,0.2);
+                   border:1px solid rgba(6,182,212,0.5);color:var(--cyan);
+                   font-size:0.78rem;font-weight:600;cursor:pointer;">Send</button>
+        </div>
+      </div>`;
+    const th = document.getElementById('dirCommsThread');
+    if (th) th.scrollTop = th.scrollHeight;
+  };
+
+  window._dirSendComm = async function (userId) {
+    const subj = document.getElementById('dirCommsSubject');
+    const body = document.getElementById('dirCommsBody');
+    const btn = document.getElementById('dirCommsSend');
+    const hint = document.getElementById('dirCommsHint');
+    if (!body || !body.value.trim()) {
+      if (hint) { hint.textContent = 'Write something first.'; hint.style.color = '#fbbf24'; }
+      return;
+    }
+    btn.disabled = true; btn.textContent = 'Sending…';
+    try {
+      await window.apiPostSafe(`/api/admin/users/${userId}/messages`,
+        { subject: subj ? subj.value : '', body: body.value });
+      await window._dirLoadComms(userId);
+    } catch (e) {
+      btn.disabled = false; btn.textContent = 'Send';
+      if (hint) { hint.textContent = e.message || 'Could not send.'; hint.style.color = '#fca5a5'; }
+    }
   };
 
   // ── Admin transfer-owner (bypasses team-member requirement) ─────────────

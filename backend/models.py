@@ -977,3 +977,26 @@ class GigReminderLog(Base):
     audience = Column(Text)
     recipient_count = Column(Integer, default=0)
     sent_at = Column(DateTime, default=datetime.utcnow)
+
+
+class UserMessage(Base):
+    """Correspondence with a user, as a thread.
+
+    Nothing recorded who we had emailed a *person*: every other email log
+    is keyed to a gig or a venue, and `gig_email_log` stores a recipient
+    count rather than an identity. Sending writes the row, so the record
+    cannot drift from reality the way a notes field does.
+    """
+
+    __tablename__ = "user_messages"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    kind = Column(Text, nullable=False, default="admin")
+    sender_name = Column(Text)
+    subject = Column(Text)
+    body = Column(Text, nullable=False)
+    emailed = Column(Integer, default=0)
+    admin_user_id = Column(Integer)
+    read_by_admin = Column(Integer, default=1)
+    created_at = Column(DateTime, default=datetime.utcnow)
