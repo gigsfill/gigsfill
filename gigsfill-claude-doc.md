@@ -8,6 +8,8 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12y:** Dropped "Write back below and it goes straight to us." from the `/m/{token}` page. The reply box is now the first thing under the subject, so the sentence was describing what the reader could already see.
+
 - **2026-10-12x (A dropdown pre-selects; a picker asks):** The new-conversation `<select>` showed the first user by default, which is one careless click from mailing the wrong person — a dropdown has no empty state unless you build one.
 
   Replaced with a button reading **"Choose user to email…"** that opens a searchable dialog: autofocused search, filtering on name and email together, click to choose, Esc or backdrop to leave without choosing. Nothing is selected until you say so, and `_umSendNew` refuses with "Choose who this goes to first." rather than quietly defaulting.

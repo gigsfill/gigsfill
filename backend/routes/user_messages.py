@@ -218,10 +218,8 @@ def reply_page(token: str, db=Depends(get_db)):
     hi = f"Hi {_html.escape(t['first_name'])}," if t["first_name"] else "Hi,"
     return HTMLResponse(_page("Reply", f"""
       <h1 style="font-size:20px;margin:0 0 6px;">{hi}</h1>
-      <p style="font-size:14px;color:#9ca3af;line-height:1.6;margin:0 0 4px;">
-        Re: {_html.escape(t["subject"] or "")}</p>
       <p style="font-size:14px;color:#9ca3af;line-height:1.6;margin:0 0 20px;">
-        Write back below and it goes straight to us.</p>
+        Re: {_html.escape(t["subject"] or "")}</p>
       <form method="post" action="/m/{_html.escape(token)}">
         <textarea name="body" rows="6" maxlength="{MAX_BODY}" required
           placeholder="Your reply…"
