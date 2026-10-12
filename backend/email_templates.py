@@ -1510,6 +1510,47 @@ TEMPLATES = {
     # the recipient a way out: `not_available_url` records a decline for
     # this gig and nothing — manual, scheduled or digest — mentions it to
     # them again. See backend/services/gig_reminders.py.
+    # A note from a human at GigsFill to one user, sent from the admin
+    # Users tab. Same chrome as every other email here — logo, white card,
+    # one button — because a bare <div> from the founder looked like a
+    # phishing attempt next to the rest of the platform's mail.
+    #
+    # `reply_url` is a signed link to a page that writes straight back
+    # into the thread. Without it a reply lands in booking@gigsfill.com
+    # and the conversation is split across two systems, which is the
+    # problem this feature exists to solve.
+    "admin_user_message": {
+        "subject": '{{subject}}',
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+{{body_html}}
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 28px 0 6px 0;">
+<tbody>
+<tr>
+<td style="border-radius: 6px; background-color: #8b5cf6;"><a href="{{reply_url}}" style="display: inline-block; padding: 13px 26px; font-size: 15px; font-weight: 600; color: #ffffff; text-decoration: none;">Reply</a></td>
+</tr>
+</tbody>
+</table>
+<p style="margin: 14px 0 0 0; font-size: 13px; line-height: 1.6; color: #9ca3af;">Your reply comes straight back to us and stays with the rest of this conversation.</p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>'''
+    },
+
     "venue_gig_reminder": {
         "subject": '{{venue_name}} still needs an artist on {{date}}',
         "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">

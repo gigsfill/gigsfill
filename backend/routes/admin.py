@@ -4152,16 +4152,39 @@ def admin_send_user_message(user_id: int, data: dict,
     import html as _html
     from backend.scheduler import get_smtp_settings, send_email
     from backend.db import get_db_connection
+    from backend.email_service import site_base_url
+    from backend.routes.user_messages import body_to_html, sign_reply_token
 
-    greeting = f"Hi {u['first_name']}," if u.get("first_name") else "Hi,"
-    html_body = (
-        '<div style="font-family:system-ui,-apple-system,Segoe UI,sans-serif;'
-        'font-size:15px;line-height:1.6;color:#1f2937;max-width:560px;">'
-        f'<p style="margin:0 0 16px;">{_html.escape(greeting)}</p>'
-        f'<div style="white-space:pre-wrap;">{_html.escape(body)}</div>'
-        '<p style="margin:24px 0 0;font-size:13px;color:#6b7280;">'
-        'Reply to this email and it comes straight back to us.</p></div>'
-    )
+    # No injected salutation. The admin is writing this email; adding
+    # "Hi John," on top of the "Hi there," they typed greeted the person
+    # twice, and inventing words in somebody's personal note is the wrong
+    # default even when it reads fine.
+    base = site_base_url(db)
+    variables = {
+        "subject": subject,
+        # Paragraphs, not `white-space: pre-wrap` — Gmail strips that, and
+        # a note typed with blank lines between paragraphs arrived as one
+        # run-on block.
+        "body_html": body_to_html(body),
+        # A link back into the thread. A plain "reply to this email" sends
+        # the answer to booking@gigsfill.com and splits the conversation
+        # across two systems, which is what this feature exists to stop.
+        "reply_url": f"{base}/m/{sign_reply_token(user_id)}",
+    }
+    tpl = db.execute(text("SELECT subject, body FROM email_templates "
+                          "WHERE template_key = 'admin_user_message' LIMIT 1")).mappings().first()
+    if not tpl:
+        from backend.email_templates import TEMPLATES as _T
+        tpl = _T.get("admin_user_message")
+
+    def _render(src):
+        out = src or ""
+        for k, v in variables.items():
+            out = out.replace("{{%s}}" % k, str(v or ""))
+        return out
+
+    subject_rendered = _render(tpl["subject"]) if tpl else subject
+    html_body = _render(tpl["body"]) if tpl else body_to_html(body)
 
     conn = get_db_connection()
     try:
@@ -4171,7 +4194,7 @@ def admin_send_user_message(user_id: int, data: dict,
 
     sent_ok = False
     try:
-        sent_ok = bool(send_email(smtp, u["email"], subject, html_body))
+        sent_ok = bool(send_email(smtp, u["email"], subject_rendered, html_body))
     except Exception as e:
         logger.error(f"[USER MSG] send failed to {u['email']}: {e}")
 

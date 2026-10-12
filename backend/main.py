@@ -1698,3 +1698,8 @@ app.include_router(hero_video_routes.router)
 # "can't play this one" response. See services/gig_reminders.py.
 from backend.routes import gig_reminders as gig_reminder_routes
 app.include_router(gig_reminder_routes.router)
+
+# The user's side of an admin conversation: a signed reply page, so a
+# reply lands in the thread instead of in booking@gigsfill.com.
+from backend.routes import user_messages as user_message_routes
+app.include_router(user_message_routes.router)

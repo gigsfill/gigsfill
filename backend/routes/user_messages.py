@@ -1,0 +1,164 @@
+"""The user's side of an admin conversation: a signed reply link.
+
+Without this, the thread only works in one direction. An admin writes
+from the Users tab, the user hits Reply in their mail client, and the
+answer lands in booking@gigsfill.com — split across two systems, which is
+the exact problem the thread was built to end.
+
+The link is a signed token rather than a login, for the same reason the
+demo-request and waitlist links are: the person is in their inbox, not in
+the product, and asking them to sign in to answer a question we asked
+them is how you get no answer.
+"""
+
+import html as _html
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse
+from itsdangerous import URLSafeTimedSerializer
+from sqlalchemy import text
+
+from backend.db import get_db
+
+logger = logging.getLogger("gigsfill.user_messages")
+router = APIRouter()
+
+_SALT = "user-msg-reply"
+# Long enough that a reply to a months-old note still works; these links
+# reach one person about their own account and grant nothing but the
+# ability to write into that conversation.
+_MAX_AGE = 60 * 60 * 24 * 180
+MAX_BODY = 8000
+
+
+def _serializer():
+    from backend.utils import signing_keys
+    return URLSafeTimedSerializer(signing_keys()[0], salt=_SALT)
+
+
+def sign_reply_token(user_id: int) -> str:
+    return _serializer().dumps({"u": int(user_id)})
+
+
+def read_reply_token(token: str) -> int:
+    from backend.utils import loads_rotating
+    return int(loads_rotating(_SALT, token, _MAX_AGE)["u"])
+
+
+def body_to_html(text_body: str) -> str:
+    """Plain text as a human typed it, in paragraphs.
+
+    `white-space: pre-wrap` was the first attempt and Gmail strips it, so
+    a message written with blank lines between paragraphs arrived as one
+    run-on block. Real `<p>` and `<br>` survive every client.
+    """
+    out = []
+    for para in (text_body or "").replace("\r\n", "\n").split("\n\n"):
+        para = para.strip("\n")
+        if not para.strip():
+            continue
+        out.append('<p style="margin:0 0 16px 0;font-size:15px;line-height:1.6;'
+                   'color:#4b5563;">'
+                   + _html.escape(para).replace("\n", "<br>") + "</p>")
+    return "".join(out) or '<p style="margin:0;"></p>'
+
+
+def _page(title: str, inner: str) -> str:
+    return f"""<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{_html.escape(title)} — GigsFill</title></head>
+<body style="margin:0;background:#0f1419;font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;color:#e5e7eb;">
+<div style="max-width:560px;margin:48px auto;padding:32px;background:#151b28;
+            border:1px solid rgba(255,255,255,0.08);border-radius:12px;
+            box-shadow:0 4px 24px rgba(0,0,0,0.4);">
+  <img src="/app/static/img/gigsfill-logo.png" alt="GigsFill" width="150"
+       style="display:block;margin:0 0 22px;height:auto;">
+  {inner}
+  <hr style="border:0;border-top:1px solid rgba(255,255,255,0.08);margin:28px 0 16px;">
+  <p style="font-size:12px;color:#6b7280;margin:0;">GigsFill — live music, booked right.</p>
+</div></body></html>"""
+
+
+def _thread_html(db, user_id: int) -> str:
+    rows = db.execute(text("""
+        SELECT kind, subject, body, created_at FROM user_messages
+        WHERE user_id = :u ORDER BY id DESC LIMIT 8
+    """), {"u": user_id}).mappings().all()
+    if not rows:
+        return ""
+    out = []
+    for m in reversed(list(rows)):
+        mine = m["kind"] == "user"
+        who = "You" if mine else "GigsFill"
+        out.append(
+            f'<div style="margin-bottom:12px;text-align:{"right" if mine else "left"};">'
+            f'<div style="font-size:11px;color:#6b7280;margin-bottom:3px;">{who}</div>'
+            f'<div style="display:inline-block;max-width:85%;text-align:left;'
+            f'background:{"#06b6d4" if mine else "#1f2937"};'
+            f'color:{"#06202a" if mine else "#e5e7eb"};border-radius:10px;'
+            f'padding:9px 13px;font-size:14px;line-height:1.5;white-space:pre-wrap;">'
+            f'{_html.escape(m["body"] or "")}</div></div>')
+    return ('<div style="max-height:260px;overflow-y:auto;margin:0 0 18px;">'
+            + "".join(out) + "</div>")
+
+
+@router.get("/m/{token}", response_class=HTMLResponse)
+def reply_page(token: str, db=Depends(get_db)):
+    try:
+        user_id = read_reply_token(token)
+    except Exception:
+        return HTMLResponse(_page("Link expired",
+            '<h1 style="font-size:20px;margin:0 0 10px;">This link has expired</h1>'
+            '<p style="font-size:14px;color:#9ca3af;line-height:1.6;margin:0;">'
+            'Sign in and send us a message from your account instead.</p>'), status_code=400)
+    u = db.execute(text("SELECT first_name FROM users WHERE id = :u"),
+                   {"u": user_id}).mappings().first()
+    if not u:
+        raise HTTPException(404, "Not found")
+    hi = f"Hi {_html.escape(u['first_name'])}," if u.get("first_name") else "Hi,"
+    return HTMLResponse(_page("Reply", f"""
+      <h1 style="font-size:20px;margin:0 0 6px;">{hi}</h1>
+      <p style="font-size:14px;color:#9ca3af;line-height:1.6;margin:0 0 20px;">
+        Write back below and it goes straight to us.</p>
+      {_thread_html(db, user_id)}
+      <form method="post" action="/m/{_html.escape(token)}">
+        <textarea name="body" rows="6" maxlength="{MAX_BODY}" required
+          placeholder="Your reply…"
+          style="width:100%;box-sizing:border-box;background:#0f1419;color:#e5e7eb;
+                 border:1px solid rgba(255,255,255,0.14);border-radius:8px;padding:11px;
+                 font-size:14px;font-family:inherit;resize:vertical;"></textarea>
+        <button type="submit" style="margin-top:12px;background:#8b5cf6;color:#fff;
+          border:0;border-radius:8px;padding:12px 24px;font-size:15px;font-weight:600;
+          cursor:pointer;">Send reply</button>
+      </form>"""))
+
+
+@router.post("/m/{token}", response_class=HTMLResponse)
+async def reply_submit(token: str, request: Request, db=Depends(get_db)):
+    """POST, never GET: mail clients and link scanners fetch every URL in a
+    message before a person sees it, so a GET that wrote a reply would file
+    empty ones nobody sent. routes/waitlist.py made the same call."""
+    try:
+        user_id = read_reply_token(token)
+    except Exception:
+        raise HTTPException(400, "This link is no longer valid.")
+    form = await request.form()
+    body = (form.get("body") or "").strip()[:MAX_BODY]
+    if not body:
+        return HTMLResponse(_page("Nothing sent",
+            '<h1 style="font-size:20px;margin:0 0 10px;">Nothing to send</h1>'
+            '<p style="font-size:14px;color:#9ca3af;margin:0;">Write something and try again.</p>'))
+
+    name = db.execute(text("SELECT first_name FROM users WHERE id = :u"),
+                      {"u": user_id}).scalar()
+    db.execute(text("""
+        INSERT INTO user_messages (user_id, kind, sender_name, body, emailed, read_by_admin)
+        VALUES (:u, 'user', :n, :b, 0, 0)
+    """), {"u": user_id, "n": name or "Them", "b": body})
+    db.commit()
+    logger.info(f"[USER MSG] reply from user={user_id} ({len(body)} chars)")
+    return HTMLResponse(_page("Sent",
+        '<h1 style="font-size:20px;margin:0 0 10px;">Thanks — got it</h1>'
+        '<p style="font-size:14px;color:#9ca3af;line-height:1.6;margin:0;">'
+        'Your reply is with us and sits alongside the rest of this conversation.</p>'))
