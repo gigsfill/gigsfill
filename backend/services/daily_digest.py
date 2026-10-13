@@ -208,10 +208,17 @@ def build_html(d, site_url="https://gigsfill.com"):
         parts.append(_section("Asked to be told when we launch", "#0e7490", rows))
 
     if d["places"]:
-        rows = ", ".join(f'{_place(r)} ({r["n"]})' for r in d["places"])
+        # Was one comma-joined run-on line. Eight places in a sentence is a
+        # paragraph you have to parse; eight rows is a list you can scan, and
+        # it matches the number-left shape used everywhere else in the email.
+        rows = "".join(
+            f'<tr><td width="28" style="padding:3px 10px 3px 0;text-align:right;'
+            f'font-size:14px;color:#6b7280;font-weight:700;">{r["n"]}</td>'
+            f'<td style="padding:3px 0;font-size:14px;color:#111827;">{_place(r)}</td></tr>'
+            for r in d["places"])
         parts.append(_section(
             "Where they came from", "#6b7280",
-            f'<div style="font-size:13px;color:#4b5563;line-height:1.7;">{rows}</div>'))
+            f'<table role="presentation" width="100%" style="border-collapse:collapse;">{rows}</table>'))
 
     if d["trailer_starts"]:
         watched = (f' and {d["trailer_finished"]} watched it to the end'
@@ -241,9 +248,9 @@ def build_html(d, site_url="https://gigsfill.com"):
 
 {"".join(parts)}
 
-<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:28px 0 0;">
-<tbody><tr><td style="border-radius:6px;background-color:#8b5cf6;line-height:0;font-size:0;">
-<a href="{site_url}/app/admin.html" style="display:inline-block;padding:13px 26px;font-size:15px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none;">Open the admin panel</a>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:34px 0 0;">
+<tbody><tr><td height="46" align="center" valign="middle" bgcolor="#8b5cf6" style="border-radius:6px;background-color:#8b5cf6;text-align:center;mso-padding-alt:13px 26px;">
+<a href="{site_url}/app/admin.html" style="display:block;padding:13px 26px;font-size:15px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none;text-align:center;white-space:nowrap;">Open the admin panel</a>
 </td></tr></tbody></table>
 
 <p style="font-size:12px;color:#9ca3af;margin:20px 0 0;line-height:1.6;">Sent only on days something happened \u2014 a silent morning means a quiet day, not a broken scheduler. Your own browsing isn't counted.</p>
