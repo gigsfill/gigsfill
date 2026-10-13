@@ -118,23 +118,28 @@ def has_anything(d):
 
 
 def _stat(label, value, colour="#111827", note=""):
-    """One stat per ROW, label and value on the same line.
+    """One stat per ROW, number first, then the label.
 
     Was a single-row four-column table with the number stacked over its label.
     When a mail client wrapped that row the pairs separated, and the eye read
     each label against the NEXT cell's number — a day with 30 visits and 1
     empty search rendered as "VISITS 1". Wrong numbers are worse than ugly
     ones, and a row per stat cannot come apart.
+
+    The number sits in its own narrow column, right-aligned inside it, so the
+    digits line up with each other (1 under 412) while every label still
+    starts at the same x. Left-aligning the figures would stagger the labels
+    by the width of the number.
     """
     dim = "#9ca3af" if not value else colour
     return (f'<tr>'
+            f'<td width="52" style="padding:7px 12px 7px 0;border-bottom:1px solid #f0f1f4;'
+            f'text-align:right;font-size:20px;font-weight:700;color:{dim};'
+            f'white-space:nowrap;vertical-align:middle;">{value}</td>'
             f'<td style="padding:7px 0;border-bottom:1px solid #f0f1f4;'
-            f'font-size:14px;color:#4b5563;">{label}'
+            f'font-size:14px;color:#4b5563;vertical-align:middle;">{label}'
             + (f'<span style="color:#9ca3af;font-size:12px;"> · {note}</span>' if note else "")
-            + f'</td>'
-            f'<td style="padding:7px 0;border-bottom:1px solid #f0f1f4;text-align:right;'
-            f'font-size:20px;font-weight:700;color:{dim};white-space:nowrap;">{value}</td>'
-            f'</tr>')
+            + f'</td></tr>')
 
 
 def _section(title, colour, body, footnote=""):
@@ -164,10 +169,13 @@ def build_html(d, site_url="https://gigsfill.com"):
     empty_total = sum(r["n"] for r in d["empty_searches"])
 
     if d["empty_searches"]:
+        # Same shape as the stat rows above: count first in its own narrow
+        # right-aligned column, place second, so the whole email reads down
+        # one column of figures instead of two.
         rows = "".join(
-            f'<tr><td style="padding:4px 0;font-size:14px;color:#111827;">{_place(r)}</td>'
-            f'<td style="padding:4px 0;text-align:right;font-size:14px;color:#b45309;'
-            f'font-weight:700;">{r["n"]}</td></tr>'
+            f'<tr><td width="28" style="padding:4px 10px 4px 0;text-align:right;'
+            f'font-size:14px;color:#b45309;font-weight:700;">{r["n"]}</td>'
+            f'<td style="padding:4px 0;font-size:14px;color:#111827;">{_place(r)}</td></tr>'
             for r in d["empty_searches"])
         parts.append(_section(
             "Looked here, found nothing", "#b45309",
