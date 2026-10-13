@@ -8,6 +8,16 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-13e (Coverage finally ran, and named the gap):** `coverage run --source=backend` reports "No data to report" on this suite; `--include="backend/*"` works. Worth knowing before anyone burns time on it again.
+
+  The numbers: `platform_fees.py` **98%**, `gigs.py` **9%**, `stripe_connect.py` **7%** (94 of 1,384 statements). All three Stripe-adjacent fee paths — cancel-audit, reinstate and pay-increase — were at **0%**, which is precisely why the pay-increase split survived a careful read: nothing executed it.
+
+  `tests/test_pay_increase_fees.py` now covers the one of those three that is reachable without Stripe. `_correct_transaction_amount_if_needed()` takes `(db, txn, venue_id, artist_id, gig_pay)` and touches no payment API, so it tests directly against the in-memory fixture: the artist is not charged when pay is raised, the cap applies, the floor applies, a two-sided configuration still splits both ways (the fix must read settings, not hard-code artists to free), and a *lower* pay is left alone — the corrector only ever raises.
+
+  **The tests were verified by planting the bug.** Restoring the hand-rolled `venue_fee = total // 2` fails three of the five; restoring the fix passes all five. A test that has never been seen to fail proves nothing.
+
+  Two notes on writing these: the fixture pre-seeds `platform_settings`, so settings must be upserted rather than inserted; and `transactions` has real foreign keys, so reuse `seed_booked_gig` rather than inventing rows. Cancel-audit and reinstate remain uncovered — both are route handlers that call Stripe, and stubbing that is a larger piece of work than it is worth today. 841 passing.
+
 - **2026-10-13d (An invariant test found a fourth instance of the same bug — in the booking path):** Rather than keep chasing a coverage report that would not produce data, wrote `tests/test_fee_settings_invariants.py` to guard the failure mode that had already appeared three times: a reader of the fee settings that never migrated when the model changed under it.
 
   Four guards, all static analysis over `backend/`:
