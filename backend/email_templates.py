@@ -1991,11 +1991,7 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Gig Pay</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">${{pay}}</td>
 </tr>
-<tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Platform Fee</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">${{artist_fee}}</td>
-</tr>
-<tr>
+{{fee_row}}<tr>
 <td colspan="2" style="padding: 8px 0 0 0; border-top: 1px solid #e5e7eb;"></td>
 </tr>
 <tr>

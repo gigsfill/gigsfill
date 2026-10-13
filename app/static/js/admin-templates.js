@@ -16,7 +16,7 @@
     artist_preferred_approved:         '{{artist_name}}, {{venue_name}}',
     artist_preferred_denied:           '{{artist_name}}, {{venue_name}}',
     artist_preferred_revoked:          '{{artist_name}}, {{venue_name}}',
-    artist_payment_sent:               '{{artist_name}}, {{venue_name}}, {{gig_date}}, {{amount}}, {{platform_fee}}, {{net_pay}}',
+    artist_payment_sent:               '{{artist_name}}, {{venue_name}}, {{date}}, {{slot_times}}, {{pay}}, {{artist_fee}}, {{fee_row}}, {{payout_amount}}',
     artist_venue_payment_issue:        '{{artist_name}}, {{venue_name}}, {{gig_date}}, {{amount}}',
     transfer_failed_artist:            '{{artist_name}}, {{venue_name}}, {{gig_date}}, {{amount}}',
     venue_gig_booked:                  '{{venue_name}}, {{artist_name}}, {{gig_date}}, {{gig_time}}, {{gig_pay}}, {{city}}, {{state}}',

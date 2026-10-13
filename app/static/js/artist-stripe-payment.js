@@ -502,15 +502,17 @@ async function loadArtistPaymentSettings() {
     var cfgRes = await fetch('/api/stripe/config', { credentials: 'include' });
     if (cfgRes.ok) {
       var cfg = await cfgRes.json();
-      var feeEl = document.getElementById('artistFeePercent');
-      if (feeEl && cfg.artist_fee_percent != null) {
-        feeEl.textContent = Number(cfg.artist_fee_percent) % 1 === 0 ? cfg.artist_fee_percent : Number(cfg.artist_fee_percent).toFixed(1);
-      }
-      // At 0% the sentence would read "minus the GigsFill service fee of 0%",
-      // which describes a deduction that never happens — drop the clause so
-      // the artist simply reads that their gig fee is transferred.
+      // The clause is ADDED when a fee exists rather than removed when it
+      // does not. Built the other way round, a failed config fetch left the
+      // static markup asserting a deduction — the page would tell an artist
+      // they are charged precisely when it could not find out whether they
+      // are. Failing to the simpler true sentence is the safe direction.
       var clauseEl = document.getElementById('artistFeeClause');
-      if (clauseEl && Number(cfg.artist_fee_percent || 0) <= 0) clauseEl.remove();
+      var pct = Number(cfg.artist_fee_percent || 0);
+      if (clauseEl && pct > 0) {
+        var shown = pct % 1 === 0 ? String(pct) : pct.toFixed(1);
+        clauseEl.textContent = ' (minus the GigsFill service fee of ' + shown + '%)';
+      }
     }
   } catch(e) {}
   await loadArtistConnectStatus();

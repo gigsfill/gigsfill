@@ -1752,6 +1752,14 @@ def _send_payout_email(conn, txn):
             'date': format_email_date(gig_info['date']),
             'pay': _pay_str,
             'artist_fee': f"{fee/100:.2f}",
+            # The whole row, not just the number: at a 0% artist fee the line
+            # "Platform Fee $0.00" announces a deduction that does not exist.
+            # Email templates have no conditionals, so the sender decides.
+            'fee_row': ('' if (fee or 0) <= 0 else
+                        '<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280;">'
+                        'Platform Fee</td>'
+                        '<td style="padding: 6px 0; font-size: 14px; color: #111827; '
+                        f'font-weight: 500;">${fee/100:.2f}</td></tr>'),
             'payout_amount': f"{payout/100:.2f}",
             # gig_info is a sqlite3.Row, not a dict — bracket-index with
             # explicit fallback. Check keys() to tolerate either schema.

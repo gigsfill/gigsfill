@@ -3,7 +3,7 @@
 GigsFill deliberately does **not** process tips. A $5 tip costs 2.9% + $0.30
 to run through Stripe (8.9%), plus ~$2/month per active Connect account, and
 a single chargeback on a $10 tip costs the $10 plus a ~$15 dispute fee. The
-platform fee model assumes large transactions — `platform_min_fee` is $20 —
+platform fee model assumes large transactions — `platform_min_fee` is $5 —
 so small-dollar pass-through is structurally unprofitable. Rather than take a
 cut of tips (which artists rightly resent), we surface the artist's own Venmo
 and PayPal so the money goes direct and we touch none of it: no fees, no

@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-13b (Language sweep — nothing tells an artist they pay):** Swept every text surface: all 64 email templates, every app page and script, SMS, contracts and notifications.
+
+  **The payout email announced a fee of $0.00.** `artist_payment_sent` had a hard-coded "Platform Fee ${{artist_fee}}" row. Templates have no conditionals, so the row itself is now a variable — `{{fee_row}}` — that `payout_scheduler.py` fills with the markup only when the fee is above zero. At 0% the artist reads "Gig Pay $300.00 / Your Payout $300.00" with no fee line at all; a non-zero fee still renders the row exactly as before. Verified both ways with no placeholders left behind.
+
+  **Two places failed the wrong way when an API was down.** The artist payout notice and the homepage artist pricing block both carried the fee claim in their *static* markup and relied on script to remove it. If `/api/stripe/config` or `/api/pricing` failed, the renderer returned early and the page asserted a deduction — it told artists they are charged precisely when it could not find out whether they are. Both now carry the fee-free sentence statically and *add* the clause when a fee exists. Confirmed by aborting each endpoint in the browser: the copy stays correct.
+
+  **Checked and correct, no change:** contracts carry no fee language at all; `venue_payment_charged` and `transfer_failed_venue` are venue-facing and right; "Artist Payout" as a label across the admin console and venue screens is a payment direction, not a fee; the admin's "Artist Fee (%) — deducted from payout" field label describes a real setting that is simply 0 today. Also fixed a stale `platform_min_fee is $20` comment in `tip_jar.py` and the admin template editor's variable hint for `artist_payment_sent`, which had listed variables the template never used.
+
+  **Known cost of static fallbacks:** the homepage artist block now says "Always free for artists / No fee" in its markup. If artists are ever charged again, that copy must be updated with the setting — the script will override it in normal operation, but not when the pricing API is unreachable.
+
+  832 passing. `artist-stripe-payment.js` → `?v=24`, `admin-templates.js` → `?v=3`.
+
 - **2026-10-13 (Re-apply current fees to gigs not yet charged):** Past gigs keep what they were charged; upcoming ones should reflect the new pricing. `tools/recompute_upcoming_fees.py` does it, dry-run by default, `--apply` to commit.
 
   **Two independent guards keep history frozen.** The script selects only parent transactions with status `scheduled` whose gig date is today or later; and `_recompute_gig_fees()` independently refuses any parent that is not `scheduled`, logging the refusal — real money has moved or is committed on those. Neither guard relies on the other.
