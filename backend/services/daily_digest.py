@@ -249,19 +249,19 @@ def build_html(d, site_url="https://gigsfill.com"):
 {"".join(parts)}
 
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:34px 0 0;">
-<tbody><tr><td align="center" bgcolor="#8b5cf6" style="border-radius:6px;background-color:#8b5cf6;font-size:0;line-height:0;mso-padding-alt:13px 26px;">
-<a href="{site_url}/app/admin.html" target="_blank" style="display:inline-block;padding:13px 26px;border:1px solid #8b5cf6;border-radius:6px;font-size:15px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none;white-space:nowrap;">Open the admin panel</a>
+<tbody><tr><td align="center" bgcolor="#8b5cf6" style="background-color:#8b5cf6;border-radius:6px;padding:14px 28px;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:18px;font-weight:600;">
+<a href="{site_url}/app/admin.html" target="_blank" style="color:#ffffff;text-decoration:none;font-size:15px;line-height:18px;font-weight:600;white-space:nowrap;">Open the admin panel</a>
 </td></tr></tbody></table>
 
-<!-- Button: the standard bulletproof shape. Three things are load-bearing
-     and look redundant: font-size:0 + line-height:0 on the cell (kills the
-     invisible text strut that otherwise sits ABOVE the link, growing the
-     coloured box and pushing the label to its bottom edge — exactly what a
-     height attribute plus a valign the client ignores also produces, so
-     neither is used); the border on the anchor matching the background
-     (clients that drop the cell's bgcolor still render a filled button);
-     and inline-block rather than block (block in a table cell is the form
-     clients disagree about most). -->
+<!-- Button: the padding lives on the CELL and the link is plain inline
+     text. Two earlier shapes failed in Zoho. An inline-block link inside a
+     cell with line-height:0 sits on a zero-height baseline, so its box hangs
+     below the line and the label was clipped by the bottom edge; adding a
+     height attribute with a valign the client ignored grew the box the same
+     way. Nothing here can do either: no inline-block, no zeroed metrics, no
+     height. The cell paints the colour and provides the padding, which every
+     client understands. Trade-off accepted: the clickable area is the text,
+     not the whole rectangle. -->
 <p style="font-size:12px;color:#9ca3af;margin:20px 0 0;line-height:1.6;">Sent only on days something happened \u2014 a silent morning means a quiet day, not a broken scheduler. Your own browsing isn't counted.</p>
 
 </td></tr>
