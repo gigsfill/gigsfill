@@ -1165,13 +1165,7 @@ TEMPLATES = {
 <p style="margin: 0 0 20px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{member_name}} &mdash; {{horizon_sentence}}</p>
 <p style="margin: 0 0 20px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Your bandmates in <strong>{{band_names}}</strong> see these days on the band calendar, so marking them keeps everyone from booking a date you can&rsquo;t play.</p>
 {{marked_days_html}}
-<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 8px 0 28px 0;">
-<tbody>
-<tr>
-<td style="border-radius: 6px; background-color: #1d4ed8;"><a href="{{calendar_url}}" style="display: inline-block; padding: 12px 24px; font-size: 15px; font-weight: 600; color: #ffffff; text-decoration: none;">Update my availability</a></td>
-</tr>
-</tbody>
-</table>
+<a href="{{calendar_url}}" target="_blank" style="display:inline-block;background:#1d4ed8;color:#ffffff;padding:12px 24px;border-radius:6px;text-decoration:none;font-size:15px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">Update my availability</a>
 <p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6;"><a href="{{all_clear_url}}" style="color: #1d4ed8;">I&rsquo;m all clear &mdash; don&rsquo;t remind me for a month</a></p>
 <p style="margin: 0; font-size: 13px; line-height: 1.6; color: #9ca3af;">You&rsquo;re getting this because you play in a band on GigsFill. <a href="{{prefs_url}}" style="color: #9ca3af;">Email settings</a></p>
 </td>
@@ -1534,13 +1528,7 @@ TEMPLATES = {
 <td style="padding: 32px 40px;">
 {{body_html}}
 {{history_html}}
-<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 28px 0 6px 0;">
-<tbody>
-<tr>
-<td style="border-radius: 6px; background-color: #8b5cf6; line-height: 0; font-size: 0;"><a href="{{reply_url}}" style="display: inline-block; padding: 13px 26px; font-size: 15px; line-height: 20px; font-weight: 600; color: #ffffff; text-decoration: none;">Reply</a></td>
-</tr>
-</tbody>
-</table>
+<a href="{{reply_url}}" target="_blank" style="display:inline-block;background:#8b5cf6;color:#ffffff;padding:13px 26px;border-radius:6px;text-decoration:none;font-size:15px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">Reply</a>
 </td>
 </tr>
 </tbody>
@@ -1569,13 +1557,7 @@ TEMPLATES = {
 <p style="margin: 0 0 6px 0; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; color: #9ca3af; font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif;">Reply from {{user_name}}</p>
 <p style="margin: 0 0 20px 0; font-size: 15px; color: #111827; font-weight: 600; font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif;">{{subject}}</p>
 <div style="background: #f5f3ff; border-left: 3px solid #8b5cf6; padding: 12px 14px; margin: 0 0 24px;">{{body_html}}</div>
-<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 0 0 6px 0;">
-<tbody>
-<tr>
-<td style="border-radius: 6px; background-color: #8b5cf6; line-height: 0; font-size: 0;"><a href="{{thread_url}}" style="display: inline-block; padding: 13px 26px; font-size: 15px; line-height: 20px; font-weight: 600; color: #ffffff; text-decoration: none;">Open in admin</a></td>
-</tr>
-</tbody>
-</table>
+<a href="{{thread_url}}" target="_blank" style="display:inline-block;background:#8b5cf6;color:#ffffff;padding:13px 26px;border-radius:6px;text-decoration:none;font-size:15px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">Open in admin</a>
 </td>
 </tr>
 </tbody>
@@ -1606,7 +1588,7 @@ TEMPLATES = {
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 28px 0 8px 0;">
 <tbody>
 <tr>
-<td style="border-radius: 6px; background-color: #8b5cf6; line-height: 0; font-size: 0;"><a href="{{booking_url}}" style="display: inline-block; padding: 13px 26px; font-size: 15px; line-height: 20px; font-weight: 600; color: #ffffff; text-decoration: none;">See the gig</a></td>
+<td><a href="{{booking_url}}" target="_blank" style="display:inline-block;background:#8b5cf6;color:#ffffff;padding:13px 26px;border-radius:6px;text-decoration:none;font-size:15px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">See the gig</a></td>
 <td style="width: 12px;">&#160;</td>
 <td style="border-radius: 6px; border: 1px solid #d1d5db;"><a href="{{not_available_url}}" style="display: inline-block; padding: 12px 22px; font-size: 15px; font-weight: 500; color: #6b7280; text-decoration: none;">Can&#8217;t play this one</a></td>
 </tr>
@@ -3130,11 +3112,7 @@ Hi {{artist_name}}, <strong>{{venue_name}}</strong> has just added new gig dates
 </table>
 </td></tr></tbody>
 </table>
-<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 0 auto 24px;">
-<tbody><tr><td style="background-color: #635bff; border-radius: 6px; text-align: center;">
-<a href="{{booking_url}}" style="display:inline-block;padding:14px 32px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;">View &amp; Book Gigs</a>
-</td></tr></tbody>
-</table>
+<a href="{{booking_url}}" target="_blank" style="display:inline-block;background:#635bff;color:#ffffff;padding:14px 32px;border-radius:6px;text-decoration:none;font-size:15px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">View &amp; Book Gigs</a>
 <p style="margin: 0; font-size: 13px; color: #6b7280; line-height: 1.6;">
 You're receiving this because you're a preferred artist at {{venue_name}} or within their blast radius. Book fast - these fill up quickly!
 </p>

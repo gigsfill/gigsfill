@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-13g (Email buttons: stop reinventing the one that works):** Four rounds on the digest button before the user asked the right question — why struggle when the other emails look fine? Because I never looked at them.
+
+  **The house shape is a bare anchor carrying its own background**, no table and no cell colour:
+  `<a style="display:inline-block;background:#8b5cf6;padding:12px 26px;border-radius:6px;...">`.
+  The coloured area *is* the link's padding box, so nothing can enlarge it and the label cannot sit wrong inside it — there is nothing else in the box. Most templates already did this: waitlist, support tickets, reviews, approvals, affiliate, holds.
+
+  **The table-wrapped form failed in Zoho three different ways** while measuring perfectly in Chromium, which is why two attempts shipped broken: a cell with `line-height:0; font-size:0` puts an inline-block link on a zero-height baseline so its box hangs below the line and the label is **clipped**; a `height` attribute with a `valign` the client ignores grows the box; cell padding grows it further. Chromium grows the cell to contain the overflow and renders all of them identically.
+
+  All five table-wrapped buttons converted — `admin_user_message`, `admin_user_reply_notice`, `venue_gig_reminder`, `member_availability_reminder`, `new_gigs_batch_blast`. Zero templates now carry zeroed cell metrics. The two-button reminder row keeps its table for the side-by-side layout but the primary is now an anchor; both buttons measure aligned within 1px.
+
+  **The lesson, recorded because it cost four rounds:** when a codebase already has a working example of the thing you are about to build, copy it before reaching for the convention. The table-wrapped "bulletproof button" is the standard advice and it was wrong here. 841 passing.
+
 - **2026-10-13f (The daily digest was not just ugly, it reported the wrong numbers):** Reported as "impossible to read". It was worse than that.
 
   The four headline stats were one table row of four cells, each with the number stacked above its label. When a mail client wrapped that row the pairs came apart and the eye read every label against the *next* cell's number — a day with **30 visits and 1 empty search** rendered as `VISITS 1`. A layout that can separate a number from its label is a layout that can lie.
