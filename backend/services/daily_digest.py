@@ -248,20 +248,18 @@ def build_html(d, site_url="https://gigsfill.com"):
 
 {"".join(parts)}
 
-<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:34px 0 0;">
-<tbody><tr><td align="center" bgcolor="#8b5cf6" style="background-color:#8b5cf6;border-radius:6px;padding:14px 28px;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:18px;font-weight:600;">
-<a href="{site_url}/app/admin.html" target="_blank" style="color:#ffffff;text-decoration:none;font-size:15px;line-height:18px;font-weight:600;white-space:nowrap;">Open the admin panel</a>
-</td></tr></tbody></table>
+<div style="margin:34px 0 0;">
+<a href="{site_url}/app/admin.html" target="_blank" style="display:inline-block;background:#8b5cf6;color:#ffffff;padding:12px 26px;border-radius:6px;text-decoration:none;font-size:14px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">Open the admin panel \u2192</a>
+</div>
 
-<!-- Button: the padding lives on the CELL and the link is plain inline
-     text. Two earlier shapes failed in Zoho. An inline-block link inside a
-     cell with line-height:0 sits on a zero-height baseline, so its box hangs
-     below the line and the label was clipped by the bottom edge; adding a
-     height attribute with a valign the client ignored grew the box the same
-     way. Nothing here can do either: no inline-block, no zeroed metrics, no
-     height. The cell paints the colour and provides the padding, which every
-     client understands. Trade-off accepted: the clickable area is the text,
-     not the whole rectangle. -->
+<!-- Button: the shape the demo-request emails already use, which renders
+     correctly in Zoho. The anchor carries its own background — there is no
+     table and no cell colour — so the coloured area IS the link's padding
+     box and nothing can enlarge it or shift the label inside it. Three
+     table-wrapped "bulletproof" variants failed here first: a cell with
+     zeroed metrics clipped the label, a height attribute with an ignored
+     valign grew the box, and cell padding made it larger still. Copy this
+     one; do not reinvent it. -->
 <p style="font-size:12px;color:#9ca3af;margin:20px 0 0;line-height:1.6;">Sent only on days something happened \u2014 a silent morning means a quiet day, not a broken scheduler. Your own browsing isn't counted.</p>
 
 </td></tr>
