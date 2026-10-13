@@ -8,6 +8,16 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-13f (The daily digest was not just ugly, it reported the wrong numbers):** Reported as "impossible to read". It was worse than that.
+
+  The four headline stats were one table row of four cells, each with the number stacked above its label. When a mail client wrapped that row the pairs came apart and the eye read every label against the *next* cell's number — a day with **30 visits and 1 empty search** rendered as `VISITS 1`. A layout that can separate a number from its label is a layout that can lie.
+
+  Each stat is now its own row, label and value on one line, which cannot come apart however the client reflows it. Stripped of every tag it still reads "Visits 30". Zero values are greyed; non-zero ones carry the colour of what they mean — amber for gaps in coverage, cyan for sign-ups, green for venue leads, which also get "This is the one to act on today".
+
+  **The dark panel is gone.** `#0f1419` with light text is the single thing mail clients mangle most, inverting some colours and not others, and it was most of why the text was unreadable. The digest now uses the same white card, logo header and purple CTA as every other GigsFill email.
+
+  Rendered at 700px and 380px, and through a busy-day fixture so the lead and sign-up sections were actually exercised rather than assumed — the quiet day the user received shows neither. Sent to the owner's own mailbox for a check in Zoho's renderer, since Chromium is not the client that matters. 841 passing.
+
 - **2026-10-13e (Coverage finally ran, and named the gap):** `coverage run --source=backend` reports "No data to report" on this suite; `--include="backend/*"` works. Worth knowing before anyone burns time on it again.
 
   The numbers: `platform_fees.py` **98%**, `gigs.py` **9%**, `stripe_connect.py` **7%** (94 of 1,384 statements). All three Stripe-adjacent fee paths — cancel-audit, reinstate and pay-increase — were at **0%**, which is precisely why the pay-increase split survived a careful read: nothing executed it.

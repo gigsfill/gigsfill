@@ -117,95 +117,132 @@ def has_anything(d):
     return bool(d["visits"] or d["notify"] or d["leads"] or d["demo_requests"])
 
 
-def _chip(label, value, colour="#06b6d4"):
-    return (f'<td style="padding:0 14px 0 0;">'
-            f'<div style="font-size:22px;font-weight:800;color:{colour};line-height:1.1;">{value}</div>'
-            f'<div style="font-size:10px;letter-spacing:.07em;text-transform:uppercase;'
-            f'color:#959aab;margin-top:2px;">{label}</div></td>')
+def _stat(label, value, colour="#111827", note=""):
+    """One stat per ROW, label and value on the same line.
+
+    Was a single-row four-column table with the number stacked over its label.
+    When a mail client wrapped that row the pairs separated, and the eye read
+    each label against the NEXT cell's number — a day with 30 visits and 1
+    empty search rendered as "VISITS 1". Wrong numbers are worse than ugly
+    ones, and a row per stat cannot come apart.
+    """
+    dim = "#9ca3af" if not value else colour
+    return (f'<tr>'
+            f'<td style="padding:7px 0;border-bottom:1px solid #f0f1f4;'
+            f'font-size:14px;color:#4b5563;">{label}'
+            + (f'<span style="color:#9ca3af;font-size:12px;"> · {note}</span>' if note else "")
+            + f'</td>'
+            f'<td style="padding:7px 0;border-bottom:1px solid #f0f1f4;text-align:right;'
+            f'font-size:20px;font-weight:700;color:{dim};white-space:nowrap;">{value}</td>'
+            f'</tr>')
+
+
+def _section(title, colour, body, footnote=""):
+    return (f'<div style="margin:24px 0 0;">'
+            f'<div style="font-size:11px;letter-spacing:.07em;text-transform:uppercase;'
+            f'color:{colour};font-weight:700;margin-bottom:8px;">{title}</div>'
+            f'{body}'
+            + (f'<div style="font-size:12px;color:#6b7280;margin-top:7px;line-height:1.5;">'
+               f'{footnote}</div>' if footnote else "")
+            + '</div>')
 
 
 def _place(row):
     city = (row.get("city") or "").strip()
     state = (row.get("state") or "").strip()
-    return f"{city}, {state.upper()}" if city and state else (city or state.upper() or "—")
+    return f"{city}, {state.upper()}" if city and state else (city or state.upper() or "\u2014")
 
 
 def build_html(d, site_url="https://gigsfill.com"):
-    """The email. Empty searches lead, because they are the only line that
-    names something to go and do."""
+    """The email. Light card in the house style, one stat per line.
+
+    Everything readable on a white background: the dark panel this used to
+    use is the one thing mail clients mangle most, inverting some colours and
+    not others, and it was the reason the numbers were unreadable.
+    """
     parts = []
+    empty_total = sum(r["n"] for r in d["empty_searches"])
 
     if d["empty_searches"]:
         rows = "".join(
-            f'<tr><td style="padding:3px 0;color:#e9eaf0;">{_place(r)}</td>'
-            f'<td style="padding:3px 0;text-align:right;color:#fbbf24;font-weight:700;">{r["n"]}</td></tr>'
+            f'<tr><td style="padding:4px 0;font-size:14px;color:#111827;">{_place(r)}</td>'
+            f'<td style="padding:4px 0;text-align:right;font-size:14px;color:#b45309;'
+            f'font-weight:700;">{r["n"]}</td></tr>'
             for r in d["empty_searches"])
-        parts.append(
-            '<div style="margin:22px 0 0;"><div style="font-size:11px;letter-spacing:.08em;'
-            'text-transform:uppercase;color:#fbbf24;font-weight:700;">Looked here, found nothing</div>'
-            f'<table style="width:100%;margin-top:6px;border-collapse:collapse;font-size:14px;">{rows}</table>'
-            '<div style="font-size:12px;color:#6b7280;margin-top:5px;">'
-            'Each one is someone who wanted live music in that town.</div></div>')
+        parts.append(_section(
+            "Looked here, found nothing", "#b45309",
+            f'<table role="presentation" width="100%" style="border-collapse:collapse;'
+            f'background:#fffbeb;border-left:3px solid #f59e0b;padding:0;">'
+            f'<tr><td style="padding:8px 12px;"><table role="presentation" width="100%" '
+            f'style="border-collapse:collapse;">{rows}</table></td></tr></table>',
+            "Each one is someone who wanted live music in that town."))
 
     if d["leads"]:
         rows = "".join(
-            f'<div style="padding:4px 0;color:#e9eaf0;font-size:14px;">'
-            f'<b>{r.get("name") or "A venue"}</b> · {r.get("city") or "—"} · '
-            f'{r.get("phone") or r.get("email") or "no contact"}</div>'
+            f'<div style="padding:5px 0;font-size:14px;color:#111827;">'
+            f'<b>{r.get("name") or "A venue"}</b>'
+            f'<span style="color:#6b7280;"> \u00b7 {r.get("city") or "\u2014"} \u00b7 '
+            f'{r.get("phone") or r.get("email") or "no contact"}</span></div>'
             for r in d["leads"])
-        parts.append(
-            '<div style="margin:22px 0 0;"><div style="font-size:11px;letter-spacing:.08em;'
-            'text-transform:uppercase;color:#34d399;font-weight:700;">A venue raised its hand</div>'
-            f'<div style="margin-top:6px;">{rows}</div></div>')
+        parts.append(_section(
+            "A venue raised its hand", "#047857",
+            f'<table role="presentation" width="100%" style="border-collapse:collapse;'
+            f'background:#ecfdf5;border-left:3px solid #10b981;">'
+            f'<tr><td style="padding:8px 12px;">{rows}</td></tr></table>',
+            "This is the one to act on today."))
 
     if d["notify"]:
         rows = "".join(
-            f'<div style="padding:3px 0;color:#e9eaf0;font-size:14px;">{r["email"]} · {_place(r)}'
-            + (f' · {r["role"]}' if r.get("role") else "") + "</div>"
+            f'<div style="padding:4px 0;font-size:14px;color:#111827;">{r["email"]}'
+            f'<span style="color:#6b7280;"> \u00b7 {_place(r)}'
+            + (f' \u00b7 {r["role"]}' if r.get("role") else "") + "</span></div>"
             for r in d["notify"])
-        parts.append(
-            '<div style="margin:22px 0 0;"><div style="font-size:11px;letter-spacing:.08em;'
-            'text-transform:uppercase;color:#06b6d4;font-weight:700;">Asked to be told</div>'
-            f'<div style="margin-top:6px;">{rows}</div></div>')
+        parts.append(_section("Asked to be told when we launch", "#0e7490", rows))
 
     if d["places"]:
         rows = ", ".join(f'{_place(r)} ({r["n"]})' for r in d["places"])
-        parts.append(
-            '<div style="margin:22px 0 0;font-size:13px;color:#959aab;">'
-            f'<b style="color:#e9eaf0;">Where from:</b> {rows}</div>')
+        parts.append(_section(
+            "Where they came from", "#6b7280",
+            f'<div style="font-size:13px;color:#4b5563;line-height:1.7;">{rows}</div>'))
 
-    trailer = ""
     if d["trailer_starts"]:
-        trailer = (f'<div style="margin:10px 0 0;font-size:13px;color:#959aab;">'
-                   f'Trailer started {d["trailer_starts"]}×'
-                   + (f', watched to the end {d["trailer_finished"]}×' if d["trailer_finished"] else "")
-                   + "</div>")
+        watched = (f' and {d["trailer_finished"]} watched it to the end'
+                   if d["trailer_finished"] else "")
+        parts.append(_section(
+            "Trailer", "#6b7280",
+            f'<div style="font-size:14px;color:#111827;">'
+            f'{d["trailer_starts"]} started it{watched}.</div>'))
 
-    return f"""
-    <div style="background:#0f1419;padding:28px 18px;font-family:system-ui,-apple-system,Segoe UI,sans-serif;">
-      <div style="max-width:560px;margin:0 auto;background:#161b22;border:1px solid #2c3140;
-                  border-radius:12px;padding:24px;">
-        <div style="font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:#06b6d4;
-                    font-weight:700;">GigsFill · yesterday</div>
-        <table style="margin:14px 0 0;border-collapse:collapse;"><tr>
-          {_chip("Visits", d["visits"])}
-          {_chip("Empty searches", sum(r["n"] for r in d["empty_searches"]), "#fbbf24")}
-          {_chip("Asked to be told", len(d["notify"]))}
-          {_chip("Venue leads", len(d["leads"]), "#34d399")}
-        </tr></table>
-        {"".join(parts)}
-        {trailer}
-        <table style="margin:22px 0 0;border-collapse:collapse;"><tr>
-          <td bgcolor="#8b5cf6" style="border-radius:8px;">
-            <a href="{site_url}/app/admin.html" style="display:inline-block;padding:11px 20px;
-               color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;">Open the admin panel</a>
-          </td>
-        </tr></table>
-        <p style="font-size:11px;color:#6b7280;margin:18px 0 0;line-height:1.5;">
-          Sent only on days something happened — a silent morning means a quiet day,
-          not a broken scheduler. Your own browsing isn't counted.</p>
-      </div>
-    </div>"""
+    return f"""<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color:#f8f9fa;">
+<tbody><tr><td style="padding:40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width:560px;margin:0 auto;background-color:#ffffff;border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr><td style="padding:32px 40px 20px 40px;border-bottom:1px solid #eee;">
+<a href="{site_url}" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height:40px;width:160px;max-width:160px;display:block;border:0;outline:none;"></a>
+</td></tr>
+<tr><td style="padding:28px 40px 32px 40px;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">
+
+<div style="font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#9ca3af;font-weight:700;">Yesterday on GigsFill</div>
+
+<table role="presentation" width="100%" style="border-collapse:collapse;margin:14px 0 0;">
+{_stat("Visits", d["visits"])}
+{_stat("Searches that found nothing", empty_total, "#b45309")}
+{_stat("Asked to be told when we launch", len(d["notify"]), "#0e7490")}
+{_stat("Venue leads", len(d["leads"]), "#047857")}
+</table>
+
+{"".join(parts)}
+
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:28px 0 0;">
+<tbody><tr><td style="border-radius:6px;background-color:#8b5cf6;line-height:0;font-size:0;">
+<a href="{site_url}/app/admin.html" style="display:inline-block;padding:13px 26px;font-size:15px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none;">Open the admin panel</a>
+</td></tr></tbody></table>
+
+<p style="font-size:12px;color:#9ca3af;margin:20px 0 0;line-height:1.6;">Sent only on days something happened \u2014 a silent morning means a quiet day, not a broken scheduler. Your own browsing isn't counted.</p>
+
+</td></tr>
+</tbody></table>
+</td></tr></tbody></table>"""
 
 
 def send_daily_digest(db_path, force=False):
