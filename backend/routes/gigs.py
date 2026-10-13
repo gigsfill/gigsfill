@@ -597,7 +597,7 @@ def _create_booking_transaction(db, gig_id, venue_id, artist_id, pay_amount, gig
         # reads `payments_enabled`; every booking writes status='scheduled').
         settings = {}
         for r in db.execute(
-            text("SELECT setting_key, setting_value FROM platform_settings WHERE setting_key IN ('platform_fee_venue_percent', 'platform_fee_artist_percent', 'platform_fee_percent', 'platform_fee_split', 'platform_min_fee', 'payment_processing_hour')")
+            text("SELECT setting_key, setting_value FROM platform_settings WHERE setting_key IN ('platform_fee_venue_percent', 'platform_fee_artist_percent', 'platform_fee_percent', 'platform_fee_split', 'platform_min_fee', 'platform_max_fee', 'payment_processing_hour')")
         ).fetchall():
             settings[r[0]] = r[1]
 

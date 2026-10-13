@@ -8,6 +8,20 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-13d (An invariant test found a fourth instance of the same bug — in the booking path):** Rather than keep chasing a coverage report that would not produce data, wrote `tests/test_fee_settings_invariants.py` to guard the failure mode that had already appeared three times: a reader of the fee settings that never migrated when the model changed under it.
+
+  Four guards, all static analysis over `backend/`:
+  - no hand-rolled `max(int(amount * fee_pct), min_fee)` outside `platform_fees.py` — a total computed locally cannot honour the cap;
+  - every settings SELECT that reads `platform_min_fee` also reads `platform_max_fee` — fetching the floor without the ceiling applies half the bounds;
+  - no branching on the legacy `platform_fee_split` modes outside the service — it re-derives the sides from a total and ignores an asymmetric configuration;
+  - no hand-rolled `fee = total // 2`.
+
+  **It failed immediately, on `gigs.py:600` — the booking path's own settings query.** It read `platform_min_fee` and `payment_processing_hour` but not `platform_max_fee`, so `max_fee_cents` resolved to 0 and **the cap was not applied when a gig was booked**. A $1,000 booking would have charged the venue $50 instead of $30. My earlier end-to-end booking test used $400, below the cap, so it could not have seen this; the earlier sed that added the key to the other queries matched on a trailing `'platform_min_fee')` and this one has another key after it.
+
+  Fixed and re-verified by booking a $1,000 gig through `_create_booking_transaction`: commission $30.00, venue charged $1,030.00, artist receives the full $1,000.00. Rows deleted explicitly afterwards, since that function commits internally.
+
+  836 passing. **The lesson worth keeping: a test that asserts the shape of the code caught what four careful reads and a passing end-to-end test did not.**
+
 - **2026-10-13c (Verification pass over the whole session):** Checked rather than asserted. Everything holds; two notes worth keeping.
 
   **What was verified.** 832 tests green; every Python and JS file parses; cache busts consistent; no errors or tracebacks in either unit's journal; git clean. An AST pass over all **27** fee call sites in the five money files confirms every argument and module alias resolves in its own scope — relevant because `max_fee_cents` was newly introduced at five of them and an undefined local there fails only at runtime, in a payment path. Fee invariants asserted across the standard path, the `absorbs_artist_fee` election, a per-venue `fee_pct_override` of 8% and a 0% promo venue: the artist is never charged, the floor never drops below $5, the cap never exceeds $30, and 0% stays free. Ten pages smoke-tested with zero JS errors (two 404s, both pre-existing and external — a YouTube thumbnail that does not exist, and `/api/vanity-lookup/venue/9` for a venue with no slug, which is the correct answer). Messaging re-verified 9/9: listing, reply box above the thread, polling, draft survival, branded confirm, delete, no stray sends.
