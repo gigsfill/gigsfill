@@ -8,6 +8,14 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-13 (Re-apply current fees to gigs not yet charged):** Past gigs keep what they were charged; upcoming ones should reflect the new pricing. `tools/recompute_upcoming_fees.py` does it, dry-run by default, `--apply` to commit.
+
+  **Two independent guards keep history frozen.** The script selects only parent transactions with status `scheduled` whose gig date is today or later; and `_recompute_gig_fees()` independently refuses any parent that is not `scheduled`, logging the refusal — real money has moved or is committed on those. Neither guard relies on the other.
+
+  **This stays a manual action on purpose.** Fees are snapshotted at booking time by design (the same reason `absorbs_artist_fee` is read at booking and never again at payout): a venue that booked under one rate should not quietly be charged another because the rate moved the week before the show. Re-applying is safe when the change favours both sides — a lower fee, or a side going free, which is what happened here. It is not automatically safe in the other direction, so the script asks rather than the payout sweep deciding.
+
+  Applied to the one qualifying gig: #598 on 2026-10-31, $300 pay. Commission $30 → $15, artist payout $285 → **$300** (keeps the full fee), venue charge unchanged at $315 — 5% of $300 is the same $15 the venue paid as its half of the old 10%. Settled rows on gigs 587 and 591 verified untouched, and both payment screens re-rendered to confirm. 832 passing.
+
 - **2026-10-12ai (Payment-screen audit — three more readers of the old model):** Swept every payment surface after the pricing change. Three bugs, one of which moved money.
 
   **`stripe_connect.py` pay-increase path split the fee 50/50 by the legacy mode.** I had already replaced its *total* with `apply_bounds`, and the hand-rolled split sat three lines below untouched. On a platform configured venue 5% / artist 0% with `platform_fee_split` still reading `'split'`, raising a gig's pay would have halved the fee and **deducted half from an artist who pays nothing**. Now uses `resolve_percents` + `split_total`, the same as booking.
