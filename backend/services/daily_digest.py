@@ -249,10 +249,19 @@ def build_html(d, site_url="https://gigsfill.com"):
 {"".join(parts)}
 
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:34px 0 0;">
-<tbody><tr><td height="46" align="center" valign="middle" bgcolor="#8b5cf6" style="border-radius:6px;background-color:#8b5cf6;text-align:center;mso-padding-alt:13px 26px;">
-<a href="{site_url}/app/admin.html" style="display:block;padding:13px 26px;font-size:15px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none;text-align:center;white-space:nowrap;">Open the admin panel</a>
+<tbody><tr><td align="center" bgcolor="#8b5cf6" style="border-radius:6px;background-color:#8b5cf6;font-size:0;line-height:0;mso-padding-alt:13px 26px;">
+<a href="{site_url}/app/admin.html" target="_blank" style="display:inline-block;padding:13px 26px;border:1px solid #8b5cf6;border-radius:6px;font-size:15px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none;white-space:nowrap;">Open the admin panel</a>
 </td></tr></tbody></table>
 
+<!-- Button: the standard bulletproof shape. Three things are load-bearing
+     and look redundant: font-size:0 + line-height:0 on the cell (kills the
+     invisible text strut that otherwise sits ABOVE the link, growing the
+     coloured box and pushing the label to its bottom edge — exactly what a
+     height attribute plus a valign the client ignores also produces, so
+     neither is used); the border on the anchor matching the background
+     (clients that drop the cell's bgcolor still render a filled button);
+     and inline-block rather than block (block in a table cell is the form
+     clients disagree about most). -->
 <p style="font-size:12px;color:#9ca3af;margin:20px 0 0;line-height:1.6;">Sent only on days something happened \u2014 a silent morning means a quiet day, not a broken scheduler. Your own browsing isn't counted.</p>
 
 </td></tr>
