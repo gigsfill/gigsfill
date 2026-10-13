@@ -2345,7 +2345,7 @@ def get_accounting(admin=Depends(check_admin), db=Depends(get_db)):
     settings = {}
     for r in db.execute(text("""
         SELECT setting_key, setting_value FROM platform_settings
-        WHERE setting_key IN ('platform_fee_percent', 'platform_fee_split', 'platform_min_fee', 'stripe_processing_fee_percent', 'stripe_per_transaction_fee')
+        WHERE setting_key IN ('platform_fee_percent', 'platform_fee_split', 'platform_min_fee', 'platform_max_fee', 'platform_fee_venue_percent', 'platform_fee_artist_percent', 'stripe_processing_fee_percent', 'stripe_per_transaction_fee')
     """)).fetchall():
         settings[r[0]] = r[1]
 
@@ -2363,16 +2363,24 @@ def get_accounting(admin=Depends(check_admin), db=Depends(get_db)):
         platform_fee_on_cancel = r.get("platform_fee_charged_cents") or 0
         status = r.get("status") or ""
 
-        # Calculate fee split
-        if fee_split == "venue_only":
-            venue_fee = commission
-            artist_fee = 0
-        elif fee_split == "artist_only":
-            venue_fee = 0
-            artist_fee = commission
+        # Per-side fee for the report. Derived from what this transaction
+        # ACTUALLY recorded — venue_charge is pay + venue_fee and
+        # artist_payout is pay - artist_fee — not from today's settings.
+        # Re-deriving from settings restated every historical row under the
+        # current configuration, so the day the split changed, every past gig
+        # in this report silently changed what it claimed to have charged.
+        # Falls back to a proportional split only when the stored amounts are
+        # missing (older rows that predate those columns).
+        if venue_charge and amount:
+            venue_fee = max(0, venue_charge - amount)
+            artist_fee = max(0, commission - venue_fee)
+        elif artist_payout and amount:
+            artist_fee = max(0, amount - artist_payout)
+            venue_fee = max(0, commission - artist_fee)
         else:
-            venue_fee = commission // 2
-            artist_fee = commission - venue_fee
+            from backend.services import platform_fees as _pf_rep
+            venue_fee, artist_fee = _pf_rep.split_total(
+                commission, *_pf_rep.resolve_percents(settings))
 
         # Stripe processing fee:
         #   1. PREFER the real fee captured from balance_transaction at charge time

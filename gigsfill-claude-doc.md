@@ -8,6 +8,20 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-12ai (Payment-screen audit — three more readers of the old model):** Swept every payment surface after the pricing change. Three bugs, one of which moved money.
+
+  **`stripe_connect.py` pay-increase path split the fee 50/50 by the legacy mode.** I had already replaced its *total* with `apply_bounds`, and the hand-rolled split sat three lines below untouched. On a platform configured venue 5% / artist 0% with `platform_fee_split` still reading `'split'`, raising a gig's pay would have halved the fee and **deducted half from an artist who pays nothing**. Now uses `resolve_percents` + `split_total`, the same as booking.
+
+  **The admin transactions report restated history.** It derived each side's fee from *today's* settings, so the moment the split changed, every past row in the financial report silently changed what it claimed to have charged. It now derives each side from what the transaction actually recorded — `venue_fee = venue_charge − pay`, `artist_fee = commission − venue_fee` — falling back to a proportional split only for older rows missing those columns.
+
+  **The fresh-database seeds still said 10% / $20 min / no cap.** Updated to 5 / 0 / $5 / $30. Seeds insert only when a key is absent, so no existing install is touched — confirmed by restarting and re-reading the live rows.
+
+  **Checked and found correct, no change:** the admin Payments console reconciles (`#374` +$315 on $300 pay, `#375` −$285, multi-slot payouts $2.78 + $2.22 = $5.00 distributed proportionally); the Commission stat of $145 is $140 of cleared commission **plus a $5 cancellation fee** retained on txn #33, which is documented behaviour and not the bug it looked like; `artist-stripe-payment.js` derives the fee from stored amounts rather than settings; the venue's booking-time preview reads `/api/stripe/config`, now correct; `db.py`'s backfill migration only fires when the two percentages are absent; and no user-facing file hardcodes a percentage.
+
+  **New-model display verified end to end** by temporarily restating gig 598's pair, then restoring the originals exactly: artist screen showed `$300.00 / $0.00 fee / $300.00 paid`, venue screen `$300.00 / $15.00 / $315.00`, admin both sides. The artist payout notice correctly drops its fee clause at 0%.
+
+  Worth remembering: `transactions.gig_id` is UNIQUE, so a gig has exactly one parent row — you cannot add a second pair to an existing gig to test with. 832 passing.
+
 - **2026-10-12ah (Artists are free; the venue pays 5%, floor $5, cap $30):** A pricing change, and the audit it forced.
 
   **New model:** `platform_fee_venue_percent=5`, `platform_fee_artist_percent=0`, `platform_min_fee=5`, `platform_max_fee=30` (new key). Artists net their full gig pay. The venue pays 5%, never less than $5, never more than $30 — so the floor bites below $100 and the cap above $600. Previous values are in the Changelog history if this needs reverting: venue 5 / artist 5 / percent 10 / min 10.

@@ -1853,12 +1853,16 @@ def setup_database():
         # because ~20 call sites legitimately only want the total.
         # `platform_fee_split` is legacy; it is still read as a fallback for
         # databases that have not been backfilled yet.
+        # 2026-10-12: artists are free. The venue carries the whole fee, and
+        # it is bounded both ways — floor $5, cap $30 per gig. These are the
+        # seeds for a fresh database only; an existing install keeps whatever
+        # admin has set.
         ("platform_fee_venue_percent", "5", "Platform fee % charged to the venue (added on top of gig pay)"),
-        ("platform_fee_artist_percent", "5", "Platform fee % deducted from the artist's payout"),
-        ("platform_fee_percent", "10", "DERIVED: venue % + artist %. Maintained automatically; do not set directly."),
+        ("platform_fee_artist_percent", "0", "Platform fee % deducted from the artist's payout"),
+        ("platform_fee_percent", "5", "DERIVED: venue % + artist %. Maintained automatically; do not set directly."),
         ("platform_fee_split", "split", "LEGACY (pre-2026-10-06). Only read when the two percent keys are absent."),
-        ("platform_min_fee", "20", "Minimum platform fee in dollars"),
-        ("platform_max_fee", "0", "Maximum platform fee per gig in dollars (0 = no cap)"),
+        ("platform_min_fee", "5", "Minimum platform fee in dollars"),
+        ("platform_max_fee", "30", "Maximum platform fee per gig in dollars (0 = no cap)"),
         ("payments_enabled", "1", "DEPRECATED (Jul 1 2026 — Test Mode removed). Kept for historical rows; code always treats payments as live."),
         ("payout_time", "17:00", "Daily payout time in 24hr format (HH:MM)"),
         ("platform_timezone", "America/Los_Angeles", "Platform timezone for scheduling (IANA format)"),

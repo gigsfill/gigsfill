@@ -2610,13 +2610,12 @@ def _correct_transaction_amount_if_needed(db, txn, venue_id, artist_id, gig_pay)
     from backend.services import platform_fees as _pf3
     total_fee_cents = _pf3.apply_bounds(int(amount_cents * fee_pct),
                                         min_fee_cents, max_fee_cents)
-    if fee_split == "venue_only":
-        venue_fee, artist_fee = total_fee_cents, 0
-    elif fee_split == "artist_only":
-        venue_fee, artist_fee = 0, total_fee_cents
-    else:
-        venue_fee = total_fee_cents // 2
-        artist_fee = total_fee_cents - venue_fee
+    # Was a hand-rolled copy of the pre-2026-10-06 split modes, so on a
+    # platform configured venue 5% / artist 0% with the legacy mode still
+    # reading 'split' it halved the fee and deducted half from an artist who
+    # pays nothing. Raising a gig's pay must use the same split as booking it.
+    _vp4, _ap4 = _pf3.resolve_percents(settings)
+    venue_fee, artist_fee = _pf3.split_total(total_fee_cents, _vp4, _ap4)
     venue_charge_cents = amount_cents + venue_fee
     artist_payout_cents = amount_cents - artist_fee
     db.execute(
