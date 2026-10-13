@@ -8,6 +8,14 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-13c (Verification pass over the whole session):** Checked rather than asserted. Everything holds; two notes worth keeping.
+
+  **What was verified.** 832 tests green; every Python and JS file parses; cache busts consistent; no errors or tracebacks in either unit's journal; git clean. An AST pass over all **27** fee call sites in the five money files confirms every argument and module alias resolves in its own scope — relevant because `max_fee_cents` was newly introduced at five of them and an undefined local there fails only at runtime, in a payment path. Fee invariants asserted across the standard path, the `absorbs_artist_fee` election, a per-venue `fee_pct_override` of 8% and a 0% promo venue: the artist is never charged, the floor never drops below $5, the cap never exceeds $30, and 0% stays free. Ten pages smoke-tested with zero JS errors (two 404s, both pre-existing and external — a YouTube thumbnail that does not exist, and `/api/vanity-lookup/venue/9` for a venue with no slug, which is the correct answer). Messaging re-verified 9/9: listing, reply box above the thread, polling, draft survival, branded confirm, delete, no stray sends.
+
+  **`_create_booking_transaction()` commits internally.** Calling it inside a session and then rolling back does *not* undo it — a throwaway $400 gig and its two transaction rows persisted through `db.rollback()` and had to be deleted by hand. Worth knowing before anyone tests a booking against the live database; a `scheduled` transaction left on a future gig is something the payout sweep would eventually act on. (The booking path itself was correct: $400 → venue charged $420, artist receives the full $400, commission $20, artist fee 0.)
+
+  **Coverage tooling was a dead end** — `coverage json` produced nothing usable here twice. Executing the real functions proved more than the report would have, so that is what the fee paths were checked with.
+
 - **2026-10-13b (Language sweep — nothing tells an artist they pay):** Swept every text surface: all 64 email templates, every app page and script, SMS, contracts and notifications.
 
   **The payout email announced a fee of $0.00.** `artist_payment_sent` had a hard-coded "Platform Fee ${{artist_fee}}" row. Templates have no conditionals, so the row itself is now a variable — `{{fee_row}}` — that `payout_scheduler.py` fills with the markup only when the fee is above zero. At 0% the artist reads "Gig Pay $300.00 / Your Payout $300.00" with no fee line at all; a non-zero fee still renders the row exactly as before. Verified both ways with no placeholders left behind.
