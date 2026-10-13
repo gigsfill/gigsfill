@@ -20,8 +20,8 @@ sys.path.insert(0, "/opt/gigsfill")
 SIZE = 1080
 LOGO = "/opt/gigsfill/app/static/img/gigsfill-logo.png"
 OUT = "/opt/gigsfill/app/static/img/social"
-BAND = "/opt/gigsfill/app/static/uploads/artist/1/picture/cc53c3a4-45ba-4be2-8038-98ace2272c7a.jpg"
-VENUE = "/opt/gigsfill/app/static/uploads/venue/1/picture/6180462f-9f76-490b-930f-517b7d5e2693.jpg"
+BAND = "/opt/gigsfill/app/static/img/social/src/stage-drummer.png"
+VENUE = "/opt/gigsfill/app/static/img/social/src/venue-brewery.png"
 
 
 def logo_img(width_frac=0.80, alpha=1.0):
@@ -39,11 +39,16 @@ def paste_centre(canvas, img, cy):
     canvas.alpha_composite(img, ((SIZE - img.width) // 2, cy - img.height // 2))
 
 
-def cover(path, box_w, box_h, crop_top_frac=None):
-    """Fill a box, optionally using only the top slice of the source."""
+def cover(path, box_w, box_h, y0=0.0, y1=1.0):
+    """Fill a box from a vertical slice of the source, given as fractions.
+
+    The slice is explicit because both source images carry something that
+    must not ship: the brewery has a CapCut watermark in its top-left, and
+    the drummer still has a 238px letterbox bar across its bottom.
+    """
     im = Image.open(path).convert("RGB")
-    if crop_top_frac:
-        im = im.crop((0, 0, im.width, int(im.height * crop_top_frac)))
+    if (y0, y1) != (0.0, 1.0):
+        im = im.crop((0, int(im.height * y0), im.width, int(im.height * y1)))
     scale = max(box_w / im.width, box_h / im.height)
     im = im.resize((int(im.width * scale), int(im.height * scale)), Image.LANCZOS)
     left = (im.width - box_w) // 2
@@ -51,11 +56,11 @@ def cover(path, box_w, box_h, crop_top_frac=None):
     return im.crop((left, top, left + box_w, top + box_h))
 
 
-def fade_to_black(tile, from_top):
+def fade_to_black(tile, from_top, run_frac=0.68):
     """Fade a tile into black at the edge nearest the centre of the card."""
     mask = Image.new("L", tile.size, 255)
     d = ImageDraw.Draw(mask)
-    run = int(tile.height * 0.68)
+    run = int(tile.height * run_frac)
     for i in range(run):
         v = int(255 * (i / run) ** 0.8)
         y = tile.height - 1 - i if from_top else i
@@ -90,17 +95,17 @@ def option_glow():
     return c
 
 
-def option_photos(darken=0.24):
+def option_photos(darken=0.24, fade=0.68, half_frac=0.42):
     c = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 255))
-    half = int(SIZE * 0.42)
+    half = int(SIZE * half_frac)
     # Top: the brewery interior, using only its upper slice — the lower half
     # of that photo has "VENUE DEMO" stamped across it.
-    top = cover(VENUE, SIZE, half, crop_top_frac=0.38)
-    bot = cover(BAND, SIZE, half)
+    top = cover(VENUE, SIZE, half, y0=0.06, y1=0.78)   # below the watermark
+    bot = cover(BAND, SIZE, half, y0=0.02, y1=0.88)    # above the letterbox bar
     top = ImageEnhance.Brightness(top).enhance(darken)
     bot = ImageEnhance.Brightness(bot).enhance(darken)
-    top = fade_to_black(top, from_top=True)
-    bot = fade_to_black(bot, from_top=False)
+    top = fade_to_black(top, from_top=True, run_frac=fade)
+    bot = fade_to_black(bot, from_top=False, run_frac=fade)
     c.paste(top, (0, 0))
     c.paste(bot, (0, SIZE - half))
     paste_centre(c, logo_img(0.80), SIZE // 2)
@@ -114,7 +119,10 @@ def main():
     for name, fn in (("a-black", option_black),
                      ("b-ghost", option_ghost),
                      ("c-glow", option_glow),
-                     ("d-photos", option_photos)):
+                     ("d-photos", option_photos),
+                     # Same composition, photographs carrying more of the frame.
+                     ("e-photos-bright", lambda: option_photos(darken=0.46, fade=0.46)),
+                     ("f-photos-tall", lambda: option_photos(darken=0.40, fade=0.52, half_frac=0.47))):
         img = fn().convert("RGB")
         p = f"{OUT}/ig-{name}.jpg"
         img.save(p, "JPEG", quality=94, optimize=True)
