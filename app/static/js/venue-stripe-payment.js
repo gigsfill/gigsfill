@@ -507,6 +507,13 @@ function venueRemoveCard() {
 }
 
 function checkVenuePaymentMethod() {
+  // A demo venue has no card and never will — it exists to be shown to a
+  // real business, and it cannot charge anyone. Blocking gig creation on it
+  // blocks the single thing the demo is for. `_venuePaymentStatus` is set by
+  // venue-payment-guard.js from /api/stripe/venue/{id}/payment-status on
+  // every page load. 2026-10-14.
+  if (window._venuePaymentStatus && window._venuePaymentStatus.is_test) return true;
+
   var cardDisplay = document.getElementById('venueCurrentCard');
   if (cardDisplay && cardDisplay.style.display !== 'none') {
     return true;

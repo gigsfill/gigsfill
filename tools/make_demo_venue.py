@@ -153,6 +153,26 @@ def _upsert_venue(db, uid, v):
     return db.execute(text("SELECT id FROM venues WHERE user_id = :u"), {"u": uid}).scalar(), True
 
 
+def _add_preferred(db, vid, artist_ids):
+    """Put the placeholder acts on the venue's My Artists list.
+
+    A venue owner opening the demo should meet the thing the whole pitch is
+    about -- "you already know who fills your room" -- not a tab reading (0).
+    Approved outright: a demo has nobody to do the approving.
+    """
+    added = 0
+    for aid in artist_ids:
+        if db.execute(text("SELECT 1 FROM preferred_artists WHERE venue_id=:v "
+                           "AND artist_id=:a"), {"v": vid, "a": aid}).first():
+            continue
+        db.execute(text(
+            "INSERT INTO preferred_artists (venue_id, artist_id, status, created_at) "
+            "VALUES (:v, :a, 'approved', CURRENT_TIMESTAMP)"), {"v": vid, "a": aid})
+        added += 1
+    return added
+
+
+
 def _clear_setup_gates(db, vid):
     """Satisfy the onboarding checklist and the payment-suspension guard."""
     for key in ("email_notifications", "contract_settings", "edit_profile"):
@@ -343,12 +363,16 @@ def main():
         db, vid, spec["nights"], args.weeks, spec["venue"]["default_pay_dollars"],
         until=until, booked_ratio=args.booked, start=args.start, end_time=args.end,
         city=spec["venue"]["city"], state=spec["venue"]["state"])
+    pref = _add_preferred(db, vid,
+                          _ensure_fake_artists(db, spec["venue"]["city"],
+                                               spec["venue"]["state"]))
     db.commit()
 
     print(f"  {spec['venue']['venue_name']}")
     print(f"    user  #{uid} {'(created)' if new_u else '(existing)'}  {spec['email']}")
     print(f"    venue #{vid} {'(created)' if new_v else '(existing)'}")
     print(f"    posted {len(made)} new night(s) — {booked} booked, {len(made)-booked} open")
+    print(f"    added {pref} act(s) to My Artists")
     print("    privacy audit:")
     ok = _audit(db, vid)
     print(f"\n    login: {spec['email']} / {spec['password']}")

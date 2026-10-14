@@ -2815,7 +2815,8 @@ def get_venue_payment_status(venue_id: int, user=Depends(get_current_user), db=D
     from backend.utils import check_venue_access
     check_venue_access(db, venue_id, user.id)
     venue = db.execute(
-        text("""SELECT id, venue_name, payment_status, payment_suspended_at, payment_suspension_reason 
+        text("""SELECT id, venue_name, payment_status, payment_suspended_at,
+                       payment_suspension_reason, COALESCE(is_test, 0) AS is_test
                 FROM venues WHERE id = :vid"""),
         {"vid": venue_id}
     ).mappings().first()
@@ -2846,9 +2847,17 @@ def get_venue_payment_status(venue_id: int, user=Depends(get_current_user), db=D
         {"vid": venue_id}
     ).mappings().first()
     
-    # Auto-suspend if no card and status is active
+    # Auto-suspend if no card and status is active.
+    #
+    # Never a demo venue. These exist to be shown to a real business, and a
+    # mockup that opens on "Venue Suspended — you cannot create new gigs" is
+    # worse than no mockup. Nothing can be charged on one anyway: a demo has
+    # no payment method attached, every gig on it is ours, and `is_test`
+    # keeps it out of search and out of every artist-facing email. 2026-10-14.
     status = venue["payment_status"] or "active"
-    if not has_card and status == "active":
+    if venue["is_test"]:
+        status = "active"
+    elif not has_card and status == "active":
         db.execute(
             text("""UPDATE venues SET payment_status = 'suspended', 
                     payment_suspended_at = :now, payment_suspension_reason = 'No payment card on file'
@@ -2860,6 +2869,9 @@ def get_venue_payment_status(venue_id: int, user=Depends(get_current_user), db=D
     
     return {
         "payment_status": status,
+        # The page uses this to skip the "add a card before creating gigs"
+        # gate, which a demo venue can never satisfy.
+        "is_test": bool(venue["is_test"]),
         "has_card": bool(has_card),
         "suspended_at": str(venue["payment_suspended_at"]) if venue["payment_suspended_at"] else None,
         "suspension_reason": venue["payment_suspension_reason"],
