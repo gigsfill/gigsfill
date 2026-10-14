@@ -568,12 +568,37 @@
   // not resolved — so the separator only appears when there are two sides to
   // separate. The cell ellipsises what will not fit; the tooltip keeps it all.
   function calLabel(g, name) {
-    var t = g.start_time && window.formatTime12Hour
-              ? window.formatTime12Hour(g.start_time) : "";
+    // The whole slot, not just the start. A venue reading its own public page
+    // wants to see "7:00 PM \u2013 10:00 PM", which is what it posted; a bare
+    // start time makes an artist guess how long the night runs. Falls back to
+    // the start alone when no end time was set, rather than inventing one.
+    var fmt = window.formatTime12Hour;
+    var st = g.start_time && fmt ? fmt(g.start_time) : "";
+    var en = g.end_time && fmt ? fmt(g.end_time) : "";
+    var t = (st && en) ? (st + " \u2013 " + en) : (st || en);
     var who = (name || "").trim();
     var icon = (CAL_ICONS[g.artist_type] || "\ud83c\udfb5") + " ";
     if (t && who) return icon + t + " \u00b7 " + who;
     return icon + (t || who || "Booked");
+  }
+
+  // The chip is two lines: the slot, then who is playing.
+  //
+  // One line was enough while it showed only a start time. The full slot
+  // ("7:00 PM – 10:00 PM") is longer than a calendar column — 163px on a
+  // 1300px screen, 46px on a phone — so the band name became the part the
+  // ellipsis ate, which is the half a visitor most wants. Stacking keeps
+  // both, and each line truncates on its own. Each half is escaped
+  // separately, so a band name can never inject markup.
+  function calChipHtml(g, who) {
+    var fmt = window.formatTime12Hour;
+    var st = g.start_time && fmt ? fmt(g.start_time) : "";
+    var en = g.end_time && fmt ? fmt(g.end_time) : "";
+    var t = (st && en) ? (st + " – " + en) : (st || en);
+    var icon = (CAL_ICONS[g.artist_type] || "\ud83c\udfb5") + " ";
+    var name = (who || "").trim();
+    return '<span class="v2-gig-time">' + esc(icon + (t || "Booked")) + "</span>" +
+           (name ? '<span class="v2-gig-who">' + esc(name) + "</span>" : "");
   }
 
   function renderCal() {
@@ -603,12 +628,12 @@
         // bare time said a night had something on it without saying that the
         // something is a slot an artist can still take, which is the only
         // thing on this calendar a visitor can act on.
-        var label = isOpen ? calLabel(g, "Open") : calLabel(g, bookedArtists(g));
-        // Same resolution as the label, or the tooltip reads "Booked — " with
-        // nothing after it on every multi-slot night.
+        var who = isOpen ? "Open" : (bookedArtists(g) || "Artist TBC");
+        // The tooltip keeps the one-line form: it has room, and hovering is
+        // how you read a name in full when a narrow column truncates it.
         html += '<div class="v2-cal-gig' + (isOpen ? " ext" : "") + '" title="' +
-                esc(isOpen ? "Open" : ("Booked — " + (bookedArtists(g) || "artist TBC"))) + '">' +
-                esc(label) + "</div>";
+                esc(isOpen ? calLabel(g, "Open") : ("Booked — " + who)) + '">' +
+                calChipHtml(g, who) + "</div>";
       });
       html += "</div>";
     }

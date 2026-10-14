@@ -22,6 +22,16 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified without sending anything: `send_email` intercepted in-process (1 message captured, nothing left the machine), idempotence confirmed on a second call, `notified_at` restored afterwards; the admin card driven against stubbed data in Chromium, covering render, the confirm text, the POST body and the result note.
 
+- **2026-10-14p (Public calendar: equal columns, real colours, both lines):** Three asks on the public venue page, all about the calendar.
+
+  **Days got wider when they held a gig.** Measured: `137px 137px 137px 137px 137px 226px 233px` — Friday and Saturday swollen by their chips. The CSS already said `repeat(7, 1fr)`, which looks right and is not: **a bare `1fr` is `minmax(auto, 1fr)`**, and that auto floor refuses to shrink a column below its content's min-content width. A chip with `white-space: nowrap` therefore pushed its whole column wider. Now `repeat(7, minmax(0, 1fr))` plus `min-width: 0` on the grid items — the same fix one level down. Measured after: seven equal columns at 1300px (163), 760px (99) and 390px (46), header row aligned, no horizontal scroll. Applied to `artist-profile.html` as well, which carried the identical rule and the identical latent bug.
+
+  **The chips now look like the real ones.** They were violet for booked and muted grey for open — grey reading as "nothing here" on the one thing a visiting artist can act on. They now use the venue calendar's own colours: `linear-gradient(135deg,#ef4444,#b91c1c)` booked, `#10b981→#059669` open, with matching `--gig-edge` borders. The legend keys were repainted to match, or the key would have described a colour the calendar no longer used.
+
+  **Two lines, so the band name survives.** Adding the full slot ("7:00 PM – 10:00 PM" instead of a bare start) made the label longer than a column, and the ellipsis ate the band name — the half a visitor most wants. The chip is now a flex column: slot on top, who is playing underneath, each line truncating on its own. Both halves are escaped separately so a band name can never inject markup. Verified at 1300px and 390px: both lines present, nothing clipped.
+
+  **Still inconsistent, not changed:** `.v2-cal-cell.booked` tints any day holding a gig violet, open nights included, and the class is called `booked`. It predates this work and is now the only violet left on the calendar.
+
 - **2026-10-14o (A demo venue could not see its own gigs on its own public page):** Reported as "not seeing the website and instagram link nor any of the gigs on the public page". One of those was a real bug and the other was not.
 
   **The gigs were my own privacy work biting back.** `venue-profile-v2.js:760` sources the public calendar from **`/api/gigs/public`** — the site-wide listing — and narrows to the venue in the browser. That endpoint's `show_test` flag was `1` only for an admin, so a demo venue's *own owner* got an empty calendar on their *own* page. A private mockup built to show a real business is worthless if the page you are showing them is blank.

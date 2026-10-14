@@ -545,7 +545,21 @@ try {
   .v2-cal-month { font-family: 'Oswald', sans-serif; letter-spacing: 0.06em;
                   min-width: 165px; text-align: center; font-size: 0.95rem; }
   .v2-cal-body { padding: 16px 20px 22px; }
-  .v2-cal-dow, .v2-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+  /* `minmax(0, 1fr)`, not `1fr`. A bare `1fr` is `minmax(auto, 1fr)`, and that
+     auto floor refuses to shrink a column below its content's min-content
+     width — so a day holding a gig chip (`white-space: nowrap`) pushed its
+     whole column wider and the week stopped being seven equal days. Measured
+     2026-10-14 on the venue page: 137px for the five empty weekdays against
+     226px and 233px for the Friday and Saturday that had gigs. The chip
+     already truncates with an ellipsis; it just never got the chance.
+     `min-width: 0` on the cell is the same fix one level down, for the grid
+     item itself. */
+  .v2-cal-dow, .v2-cal-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .v2-cal-dow > *, .v2-cal-grid > * { min-width: 0; }
   .v2-cal-dow div {
     text-align: center; font-size: 0.66rem; letter-spacing: 0.1em; text-transform: uppercase;
     color: var(--v2-dimmer); padding-bottom: 7px; font-family: 'Oswald', sans-serif;

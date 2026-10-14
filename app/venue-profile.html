@@ -609,7 +609,21 @@ try {
   .v2-cal-month { font-family: 'Oswald', sans-serif; letter-spacing: 0.06em;
                   min-width: 165px; text-align: center; font-size: 0.95rem; }
   .v2-cal-body { padding: 16px 20px 22px; }
-  .v2-cal-dow, .v2-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+  /* `minmax(0, 1fr)`, not `1fr`. A bare `1fr` is `minmax(auto, 1fr)`, and that
+     auto floor refuses to shrink a column below its content's min-content
+     width — so a day holding a gig chip (`white-space: nowrap`) pushed its
+     whole column wider and the week stopped being seven equal days. Measured
+     2026-10-14 on the venue page: 137px for the five empty weekdays against
+     226px and 233px for the Friday and Saturday that had gigs. The chip
+     already truncates with an ellipsis; it just never got the chance.
+     `min-width: 0` on the cell is the same fix one level down, for the grid
+     item itself. */
+  .v2-cal-dow, .v2-cal-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .v2-cal-dow > *, .v2-cal-grid > * { min-width: 0; }
   .v2-cal-dow div {
     text-align: center; font-size: 0.66rem; letter-spacing: 0.1em; text-transform: uppercase;
     color: var(--v2-dimmer); padding-bottom: 7px; font-family: 'Oswald', sans-serif;
@@ -627,29 +641,45 @@ try {
   .v2-cal-cell.today { border-color: var(--cyan); }
   .v2-cal-num { color: var(--v2-dim); font-variant-numeric: tabular-nums; margin-bottom: 4px; }
   .v2-cal-cell.booked { background: rgba(139,92,246,0.14); border-color: rgba(139,92,246,0.45); }
+  /* Booked \u2014 the same dusk red the venue's own calendar uses
+     (venue-create-gigs.html:555), so a chip means the same thing on the public
+     page as it does on the page the venue works in. Asked for 2026-10-14:
+     "make them look just like the real gigs on normal pages". */
   .v2-cal-gig {
-    background: rgba(139,92,246,0.35); border-radius: 4px; padding: 2px 5px;
+    background: linear-gradient(135deg, #ef4444, #b91c1c);
+    box-shadow: 0 2px 8px rgba(239, 68, 68, 0.3);
+    color: #ffffff;
+    border-radius: 4px; padding: 2px 5px;
     font-size: 0.66rem; line-height: 1.3; margin-bottom: 3px;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    /* The fill's own violet, two steps brighter — the same treatment the
-       artist and venue booking calendars use (2026-10-04). Lifting the hue
-       towards white instead desaturates it towards grey, which made every
-       edge in the app read as the same white. `.ext` below keeps its dashed
-       grey border: it is a different kind of entry, not a brighter one. */
-    border: 1px solid #c4b5fd;
+    /* The chip stacks; each LINE truncates on its own, so the band name is
+       never eaten by a long timeslot. */
+    display: flex; flex-direction: column; gap: 1px;
+    /* The fill's own hue, two steps brighter — the same treatment the venue's
+       booking calendar gives its chips (`--gig-edge`, venue-create-gigs.html:
+       679). Lifting towards white instead desaturates towards grey, which made
+       every edge in the app read as the same white. */
+    border: 1px solid #fca5a5;
   }
-  /* On THIS page `.ext` is an open night, not an external gig — the class is
+  /* On THIS page `.ext` is an OPEN night, not an external gig — the class is
      shared with the artist profile, where it means a date the artist listed
-     elsewhere. Muted and greyed either way: it is a night with no booking
-     behind it, so it has no detail view to open. */
+     elsewhere. Open is the green the venue's own calendar uses, because it is
+     the one thing on this page a visiting artist can act on; it was previously
+     muted grey, which read as "nothing here". */
   .v2-cal-gig.ext {
-    background: rgba(148,163,184,0.22); color: var(--v2-dim);
-    border: 1px dashed rgba(148,163,184,0.35);
+    background: linear-gradient(135deg, #10b981, #059669);
+    box-shadow: 0 2px 8px rgba(16, 185, 129, 0.3);
+    color: #000000;
+    border: 1px solid #6ee7b7;
   }
-  .v2-cal-key.ext { background: rgba(148,163,184,0.3); border: 1px dashed rgba(148,163,184,0.5); }
+  .v2-cal-key.ext { background: #10b981; border: 1px solid #6ee7b7; }
   .v2-cal-legend { display: flex; gap: 16px; margin-top: 14px; font-size: 0.74rem; color: var(--v2-dim); }
+  .v2-gig-time, .v2-gig-who {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block;
+  }
+  .v2-gig-who { font-weight: 700; }
   .v2-cal-key { display: inline-block; width: 11px; height: 11px; border-radius: 3px;
-                background: rgba(139,92,246,0.45); margin-right: 6px; vertical-align: -1px; }
+                background: #ef4444; border: 1px solid #fca5a5;
+                margin-right: 6px; vertical-align: -1px; }
 
   .v2-status {
     display: inline-flex; align-items: center; gap: 8px;
@@ -947,7 +977,7 @@ try {
 <script src="/app/static/js/artist-reviews.js?v=2"></script>
 <script src="/app/static/js/public-gigs-list-modal.js?v=12"></script>
 <script src="/app/static/js/gf-hero-video.js?v=2"></script>
-<script src="/app/static/js/venue-profile-v2.js?v=29"></script>
+<script src="/app/static/js/venue-profile-v2.js?v=30"></script>
 <script src="/app/static/js/gf-analytics.js?v=1"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/gf-logo-link.js?v=1"></script>
