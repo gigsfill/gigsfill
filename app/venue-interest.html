@@ -51,13 +51,55 @@
       position: relative; line-height: 1.5;
     }
     .vi-points li::before { content: "✓"; position: absolute; left: 0; color: var(--cyan); font-weight: 700; }
+
+    /* The 44px house logo is 188px wide, which leaves "Back to Homepage"
+       flush against it at 390px — measured at 0px of gap, and overflowing
+       at 320px. Other public pages get away with the same header because
+       their button says "Home". Shrinking the logo rather than the label:
+       the label is the instruction, the logo is repeated on the page it
+       links to anyway. The height lives here and not as an inline style
+       (which is how the house markup carries it) because an inline style
+       beats a media query. */
+    .vi-logo-img { height: 44px; width: auto; }
+    .vi-logo-mark { display: none; height: 34px; width: auto; }
+    .app-header .logo { min-width: 0; }
+    @media (max-width: 520px) {
+      .vi-logo-img { height: 34px; }
+      .header-actions { gap: 6px; padding-left: 12px; }
+    }
+    /* Below 360px the 188px wordmark and a 151px button cannot share a
+       288px header: measured 1.6px of clearance at 320px, which reads as
+       touching the screen edge. The button cannot give the space back —
+       `mobile.css` sets `.btn { padding: 10px 16px !important }` for every
+       button on the site, so its width is fixed by its label — and the
+       label is the instruction the user asked for. So the wordmark gives
+       way to the brandmark, which is the usual move and costs nothing:
+       the page it links to opens with the wordmark anyway. */
+    @media (max-width: 360px) {
+      .vi-logo-img { display: none; }
+      .vi-logo-mark { display: block; }
+    }
   </style>
 </head>
 <body>
 
+<!-- The house public-page header (same markup as public-gigs.html and
+     support-ticket.html). Until 2026-10-14 this page had no branding at
+     all — a visitor arriving from the homepage lost the logo the moment
+     they clicked, which on a lead-capture page reads as having been
+     handed off to somebody else. The "← GigsFill" text link that used
+     to sit here is replaced by the header's own button. -->
+<header class="app-header">
+  <div class="header-inner">
+    <a href="/" style="text-decoration:none;"><div class="logo"><img src="/app/static/img/gigsfill-logo.png" alt="GigsFill" class="vi-logo-img"><img src="/app/static/img/GIGSFILL-LOGO-BRANDMARK-FULLCOLOR.svg" alt="GigsFill" class="vi-logo-mark"></div></a>
+    <div class="header-actions">
+      <a class="btn ghost-outline" href="/">Back to Homepage</a>
+    </div>
+  </div>
+</header>
+
 <div class="vi-wrap">
-  <a href="/" style="font-size:0.8rem;color:var(--cyan);text-decoration:none;">&larr; GigsFill</a>
-  <h1 class="gradient-title" style="margin:12px 0 0;font-size:1.7rem;">Run a venue?</h1>
+  <h1 class="gradient-title" style="margin:0;font-size:1.7rem;">Run a venue?</h1>
   <p class="vi-lede">Tell us about it and we'll call you — a short walkthrough of how you fill your
     calendar now, and whether GigsFill makes it quicker.</p>
 

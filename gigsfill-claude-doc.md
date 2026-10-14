@@ -8,6 +8,17 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-14c (The venue-interest page had no header at all):** `app/venue-interest.html` opened with a 0.8rem `← GigsFill` text link and nothing else — a visitor who clicked the homepage pitch lost every piece of branding at the moment they were being asked for a phone number.
+
+  It now carries the house public-page header, the same markup `public-gigs.html` and `support-ticket.html` use: `header.app-header > .header-inner > .logo + .header-actions`. It is `position: sticky`, so it stays on screen down the whole form. The arrow link is gone; `.btn.ghost-outline` in the header actions reads **Back to Homepage**. `ghost-outline` rather than `ghost` because the CSS says so in a comment at `gigsfill.css:200` — plain `.btn.ghost` is deliberately borderless text and reads as bare for a standalone action.
+
+  **The narrow-width work is the part worth recording.** The 44px wordmark is 188px wide and the button is 151px; inside a 288px header at 320px that left **1.6px of clearance**, which reads as touching the screen edge. Two things could not give:
+
+  - `mobile.css:351` sets `.btn { padding: 10px 16px !important; font-size: 0.8rem !important }` for **every button on the site** under its phone media query, so a page-level padding rule loses and the button's width is fixed by its label.
+  - The house markup carries the logo height as an **inline** `style="height:44px"`, which beats any media query. Moving it to a class (`.vi-logo-img`) was what made the responsive rules work at all — the first attempt silently did nothing.
+
+  So the wordmark gives way below 360px to the brandmark SVG, 42px wide. Measured at 1000 / 700 / 520 / 390 / 375 / 360 / 320px: at least 31px of edge clearance at every width, no horizontal scroll, no JS errors.
+
 - **2026-10-14b (Homepage: one width, one pitch per line):** Follow-ups to the venues section, all in `app/index.html`.
 
   **All five `auth-panel` boxes widened 420px → 640px** to match the new venues panel, so the column has one edge instead of two. Kept at 640 rather than narrowing the new box because the prose measures **74 characters per line** there, inside the comfortable range; a 420px panel would have set the venues copy at roughly 48 and made it three times taller. Verified 640px at a 1000px viewport and 366px at 390px, no JS errors.
