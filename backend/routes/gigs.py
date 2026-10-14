@@ -1500,10 +1500,24 @@ def list_gigs(request: Request, user=Depends(get_current_user), db=Depends(get_d
                 LEFT JOIN venue_email_notifications ven ON ven.venue_id = g.venue_id AND ven.notification_key = 'radius_blast'
                 -- Test venues are invisible to everyone but an admin, who
                 -- still needs them bookable to exercise the real flow.
-                WHERE (:show_test = 1 OR COALESCE(v.is_test, 0) = 0)
+                WHERE (:show_test = 1
+                       OR COALESCE(v.is_test, 0) = 0
+                       -- ...and to the demo venue's OWN people. A private
+                       -- mockup built to show a real business is useless if
+                       -- its own public page shows an empty calendar, which is
+                       -- exactly what happened on 2026-10-14. Ownership is
+                       -- checked the same way check_venue_access does it, so
+                       -- team members on a multi-user account count too.
+                       OR (:uid IS NOT NULL AND (
+                             v.user_id = :uid
+                             OR EXISTS (SELECT 1 FROM entity_users eu
+                                         WHERE eu.entity_type = 'venue'
+                                           AND eu.entity_id = v.id
+                                           AND eu.user_id = :uid))))
                 ORDER BY g.date ASC
             """),
-            {"show_test": 1 if to_admin_bool(getattr(user, "is_admin", None)) else 0}
+            {"show_test": 1 if to_admin_bool(getattr(user, "is_admin", None)) else 0,
+             "uid": getattr(user, "id", None)}
         ).mappings().all()
 
         # Enrich all gigs with their slots
@@ -1571,11 +1585,25 @@ def list_artist_gigs_public(artist_id: int, request: Request, db=Depends(get_db)
                   -- test venue is not part of an artist's public history.
                   -- Without this the gig list went empty while the artist
                   -- profile still advertised 18 shows at "Venue Demo".
-                  AND (:show_test = 1 OR COALESCE(v.is_test, 0) = 0)
+                  AND (:show_test = 1
+                       OR COALESCE(v.is_test, 0) = 0
+                       -- ...and to the demo venue's OWN people. A private
+                       -- mockup built to show a real business is useless if
+                       -- its own public page shows an empty calendar, which is
+                       -- exactly what happened on 2026-10-14. Ownership is
+                       -- checked the same way check_venue_access does it, so
+                       -- team members on a multi-user account count too.
+                       OR (:uid IS NOT NULL AND (
+                             v.user_id = :uid
+                             OR EXISTS (SELECT 1 FROM entity_users eu
+                                         WHERE eu.entity_type = 'venue'
+                                           AND eu.entity_id = v.id
+                                           AND eu.user_id = :uid))))
                 ORDER BY g.date ASC
             """),
             {"aid": artist_id,
-             "show_test": 1 if to_admin_bool(getattr(user, "is_admin", None)) else 0}
+             "show_test": 1 if to_admin_bool(getattr(user, "is_admin", None)) else 0,
+             "uid": getattr(user, "id", None)}
         ).mappings().all()
 
         result = [dict(r) for r in slot_gigs]
@@ -1716,7 +1744,20 @@ def list_public_gigs(request: Request, db=Depends(get_db),
                   -- Test venues never reach a stranger. An admin who is
                   -- signed in does see them, on every surface — flagging a
                   -- venue must not blind the one person testing with it.
-                  AND (:show_test = 1 OR COALESCE(v.is_test, 0) = 0)
+                  AND (:show_test = 1
+                       OR COALESCE(v.is_test, 0) = 0
+                       -- ...and to the demo venue's OWN people. A private
+                       -- mockup built to show a real business is useless if
+                       -- its own public page shows an empty calendar, which is
+                       -- exactly what happened on 2026-10-14. Ownership is
+                       -- checked the same way check_venue_access does it, so
+                       -- team members on a multi-user account count too.
+                       OR (:uid IS NOT NULL AND (
+                             v.user_id = :uid
+                             OR EXISTS (SELECT 1 FROM entity_users eu
+                                         WHERE eu.entity_type = 'venue'
+                                           AND eu.entity_id = v.id
+                                           AND eu.user_id = :uid))))
                   AND g.date >= date('now', '-7 days')
                   AND g.date <= date('now', '+90 days')
                   -- Hide active/exhausted holds from artist search.
@@ -1729,7 +1770,8 @@ def list_public_gigs(request: Request, db=Depends(get_db),
                 -- cancelled ones naturally don't clutter their booking view.
                 ORDER BY g.date ASC
             """),
-            {"show_test": 1 if to_admin_bool(getattr(user, "is_admin", None)) else 0}
+            {"show_test": 1 if to_admin_bool(getattr(user, "is_admin", None)) else 0,
+             "uid": getattr(user, "id", None)}
         ).mappings().all()
 
         # Public listing is gig-level only (door deals are per-slot). Enrich

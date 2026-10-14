@@ -22,6 +22,16 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified without sending anything: `send_email` intercepted in-process (1 message captured, nothing left the machine), idempotence confirmed on a second call, `notified_at` restored afterwards; the admin card driven against stubbed data in Chromium, covering render, the confirm text, the POST body and the result note.
 
+- **2026-10-14o (A demo venue could not see its own gigs on its own public page):** Reported as "not seeing the website and instagram link nor any of the gigs on the public page". One of those was a real bug and the other was not.
+
+  **The gigs were my own privacy work biting back.** `venue-profile-v2.js:760` sources the public calendar from **`/api/gigs/public`** — the site-wide listing — and narrows to the venue in the browser. That endpoint's `show_test` flag was `1` only for an admin, so a demo venue's *own owner* got an empty calendar on their *own* page. A private mockup built to show a real business is worthless if the page you are showing them is blank.
+
+  Three queries in `routes/gigs.py` (1503, 1574, 1719) now admit a test venue's gigs to **the venue's own people** as well as admins — `v.user_id = :uid` or an `entity_users` row, matching how `check_venue_access` decides it, so team members on a multi-user account count too. Measured after the change: **anonymous still gets `[]`; the demo account gets all 21 gigs.**
+
+  **The links were never broken.** `/api/venues/19/public` returned both all along, and both render under **FIND THEM** in the contact section — at y=2350 on a 2638px page, so they are the last thing above the footer. Nothing to fix; worth knowing they are that far down if a venue owner is expected to find them.
+
+  846 passing.
+
 - **2026-10-14n (`artists.is_test`, and a half-booked demo calendar through December):** The Wolfe Canyon demo now shows 21 nights, Fri/Sat 7–10pm, through 2026-12-31 — **11 booked, 10 open**.
 
   **This forced the artist flag.** A booked chip gets its name from a join on `artists` (`routes/gigs.py:1491`), so placeholder bands cannot be free text: they have to be real rows. Which is exactly the pollution that argued against them in 14l. So `artists.is_test` now exists, mirroring `venues.is_test` — added in `db.py` via `_add_columns`, mirrored by hand in `models.py`, and filtered in **`/api/artists/search`**, the one listing a real user can reach (it backs both the Find Artists browse page and the venue calendar's artist search). `ensure_slug_for` refuses test artists too, so none of them can mint a public URL. Verified: the directory returns 13 real artists and **0** placeholders, while 8 placeholders exist.
