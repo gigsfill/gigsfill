@@ -8,6 +8,12 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-14d (The empty-search panel now asks the artist for something too):** The "No gigs in {City} yet" panel on `/app/public-gigs.html` made one ask — *"Run a venue nearby? Create an account and post your gigs!"* — which is addressed to the one visitor least likely to be reading it. A second line now follows it: *"Artist? Tell the venues you play at about us — it'll make both your lives easier!"*
+
+  Same size and colour as the venue line, at the user's direction. The first version set the artist line smaller and in `--text-gray` on the reasoning that the venue ask is the one that fixes the empty calendar; the user's call is that neither ask is a footnote to the other, and it reads better — the two lines now mirror the two buttons directly below them (Create a Venue Account / Create an Artist Account).
+
+  `renderEmptyState()` in `app/static/js/public-gigs.js` (~line 930) switched from `textContent` to `innerHTML` for the body. Both strings are static; `pretty` — the city the visitor typed — is the only user input in the panel and it stays in `title.textContent`. Cache bust `public-gigs.js?v=26 → v=28`. Verified against the live site by searching Placentia at 1000px and 390px: both lines computed identical (13.76px, `rgb(248,250,252)`, Inter), no horizontal scroll, no JS errors.
+
 - **2026-10-14c (The venue-interest page had no header at all):** `app/venue-interest.html` opened with a 0.8rem `← GigsFill` text link and nothing else — a visitor who clicked the homepage pitch lost every piece of branding at the moment they were being asked for a phone number.
 
   It now carries the house public-page header, the same markup `public-gigs.html` and `support-ticket.html` use: `header.app-header > .header-inner > .logo + .header-actions`. It is `position: sticky`, so it stays on screen down the whole form. The arrow link is gone; `.btn.ghost-outline` in the header actions reads **Back to Homepage**. `ghost-outline` rather than `ghost` because the CSS says so in a comment at `gigsfill.css:200` — plain `.btn.ghost` is deliberately borderless text and reads as bare for a standalone action.

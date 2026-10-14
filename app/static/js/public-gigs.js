@@ -930,7 +930,16 @@ document.addEventListener("DOMContentLoaded", async () => {
     // the calendar further below the fold.
     if (pretty) {
       title.textContent = `No gigs in ${pretty} yet.`;
-      body.textContent = 'Run a venue nearby? Create an account and post your gigs!';
+      // Two asks, because two different people hit this screen: the venue
+      // who can post a gig, and the artist who already has the relationship
+      // with the room that we don't. Same size and colour — neither ask is
+      // a footnote to the other. Static strings, so innerHTML is safe here;
+      // `pretty` is the one piece of user input and it stays in textContent.
+      body.innerHTML =
+        'Run a venue nearby? Create an account and post your gigs!' +
+        '<div style="margin-top:5px;">' +
+        "Artist? Tell the venues you play at about us — it'll make both your lives easier!" +
+        '</div>';
     } else {
       title.textContent = 'Nothing matches those filters.';
       body.textContent = 'Try a wider radius, or clear the filters.';
