@@ -26,6 +26,8 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   **Placement was the only real decision.** First attempt put it in the footer beside the Create Account button, which measured as *below the visible area* — `.gf-feature-modal` is `max-height: 86vh; overflow-y: auto` and the footer does not stick, so anything after the eleven-item feature list is reachable only by scrolling. An invitation to look before deciding that you meet after deciding is worthless. Moved above the list; verified on screen without scrolling at 1000px and 390px.
 
+  Copy is **"Example: Venue Public Profile Page →"** / **"Example: Artist Public Profile Page →"** (2026-10-14, user's wording, replacing "Want to see one first? Look at a real venue page"). Shorter by enough to matter: the original wrapped to two lines at 390px, and this sits on one line at every width — the panel went 63px → 44px tall on a phone.
+
   New tab on purpose: the modal and the visitor's scroll position survive the look. Both links carry a `gfTrack('home_click', {target: 'demo_artist'|'demo_venue'})` so the Analytics tab can show whether anyone takes them up on it.
 
   Both slugs verified live (200, `vanity_urls` → artist #1 and venue #1) before linking.
