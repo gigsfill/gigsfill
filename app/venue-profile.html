@@ -651,9 +651,7 @@ try {
     color: #ffffff;
     border-radius: 4px; padding: 2px 5px;
     font-size: 0.66rem; line-height: 1.3; margin-bottom: 3px;
-    /* The chip stacks; each LINE truncates on its own, so the band name is
-       never eaten by a long timeslot. */
-    display: flex; flex-direction: column; gap: 1px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     /* The fill's own hue, two steps brighter — the same treatment the venue's
        booking calendar gives its chips (`--gig-edge`, venue-create-gigs.html:
        679). Lifting towards white instead desaturates towards grey, which made
@@ -673,10 +671,6 @@ try {
   }
   .v2-cal-key.ext { background: #10b981; border: 1px solid #6ee7b7; }
   .v2-cal-legend { display: flex; gap: 16px; margin-top: 14px; font-size: 0.74rem; color: var(--v2-dim); }
-  .v2-gig-time, .v2-gig-who {
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block;
-  }
-  .v2-gig-who { font-weight: 700; }
   .v2-cal-key { display: inline-block; width: 11px; height: 11px; border-radius: 3px;
                 background: #ef4444; border: 1px solid #fca5a5;
                 margin-right: 6px; vertical-align: -1px; }
@@ -977,7 +971,7 @@ try {
 <script src="/app/static/js/artist-reviews.js?v=2"></script>
 <script src="/app/static/js/public-gigs-list-modal.js?v=12"></script>
 <script src="/app/static/js/gf-hero-video.js?v=2"></script>
-<script src="/app/static/js/venue-profile-v2.js?v=30"></script>
+<script src="/app/static/js/venue-profile-v2.js?v=32"></script>
 <script src="/app/static/js/gf-analytics.js?v=1"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/gf-logo-link.js?v=1"></script>

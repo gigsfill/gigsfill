@@ -241,12 +241,29 @@ def _post_nights(db, vid, nights, weeks, pay, until=None, booked_ratio=0.0,
         if True:
             take = d in take_dates
             aid = rnd.choice(acts) if take else None
-            db.execute(text(
+            # Built the way create_gig builds one, because a gig the app did
+            # not create does not behave like one. The first version inserted
+            # into `gigs` alone: no `gig_slots` row and `is_multi_slot = 0`,
+            # so the Edit Gig dialog had no slot to read and showed neither
+            # the timeslot nor the band. Every gig on this platform carries at
+            # least one slot ("Always create slots" — routes/gigs.py:1223) and
+            # `is_multi_slot` is hardcoded to 1 there, so match both.
+            gid = db.execute(text(
                 "INSERT INTO gigs (venue_id, date, start_time, end_time, pay, status, "
-                "artist_id, artist_type, band_formats, styles, created_at) "
+                "artist_id, artist_type, band_formats, styles, is_multi_slot, created_at) "
                 "VALUES (:v, :d, :st, :et, :p, :status, :aid, 'Live Band', "
-                "'Solo,Duo,Trio,Full Band', 'Rock,Country,Pop', CURRENT_TIMESTAMP)"),
+                "'Solo,Duo,Trio,Full Band', 'Rock,Country,Pop', 1, CURRENT_TIMESTAMP) "
+                "RETURNING id"),
                 {"v": vid, "d": d.isoformat(), "st": start, "et": end_time, "p": pay,
+                 "status": "booked" if take else "open", "aid": aid}).scalar()
+            db.execute(text(
+                "INSERT INTO gig_slots (gig_id, slot_number, start_time, end_time, pay, "
+                "status, artist_id, artist_type, band_formats, styles, deal_type, "
+                "door_pct, guarantee_cents, apply_override, created_at) "
+                "VALUES (:g, 1, :st, :et, :p, :status, :aid, 'Live Band', "
+                "'Solo,Duo,Trio,Full Band', 'Rock,Country,Pop', 'flat', 0, 0, 0, "
+                "CURRENT_TIMESTAMP)"),
+                {"g": gid, "st": start, "et": end_time, "p": pay,
                  "status": "booked" if take else "open", "aid": aid})
             made.append(d)
             booked += 1 if take else 0

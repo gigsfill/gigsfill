@@ -22,13 +22,21 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified without sending anything: `send_email` intercepted in-process (1 message captured, nothing left the machine), idempotence confirmed on a second call, `notified_at` restored afterwards; the admin card driven against stubbed data in Chromium, covering render, the confirm text, the POST body and the result note.
 
+- **2026-10-14q (Demo gigs had no slot rows, so the Gig Details dialog was empty):** The Edit Gig popup on a booked demo gig showed no timeslot and no band. Cause: `tools/make_demo_venue.py` inserted into `gigs` alone.
+
+  **Every gig on this platform carries at least one `gig_slots` row.** `create_gig` says so in a comment — *"Always create slots (every gig uses slots)"* (`routes/gigs.py:1223`) — and hardcodes `is_multi_slot: 1` even for a single slot. The demo gigs had `is_multi_slot = 0` and zero slots, so the dialog had nothing to read. Confirmed against venue #1's real gigs: `multi=1, slots=1` on every one.
+
+  Verified by creating one gig through the live endpoint and reading back what it produced, then making the script match: `is_multi_slot = 1`, one slot per gig carrying start, end, pay, status, artist, type, formats, styles and `deal_type='flat'`. All 21 rebuilt; **0 gigs now missing a slot or the flag**. The dialog shows Date, Event, `Slot 1 — 7:00 PM – 10:00 PM — $300.00`, the band, Message/Rate Artist, and Flyer / Edit Gig / Cancel Gig.
+
+  **The general point:** a row the application did not create does not behave like one the application created. Writing demo data straight to the tables is faster and gets the shape subtly wrong; the fix was to make one through the real endpoint and copy what came out.
+
 - **2026-10-14p (Public calendar: equal columns, real colours, both lines):** Three asks on the public venue page, all about the calendar.
 
   **Days got wider when they held a gig.** Measured: `137px 137px 137px 137px 137px 226px 233px` — Friday and Saturday swollen by their chips. The CSS already said `repeat(7, 1fr)`, which looks right and is not: **a bare `1fr` is `minmax(auto, 1fr)`**, and that auto floor refuses to shrink a column below its content's min-content width. A chip with `white-space: nowrap` therefore pushed its whole column wider. Now `repeat(7, minmax(0, 1fr))` plus `min-width: 0` on the grid items — the same fix one level down. Measured after: seven equal columns at 1300px (163), 760px (99) and 390px (46), header row aligned, no horizontal scroll. Applied to `artist-profile.html` as well, which carried the identical rule and the identical latent bug.
 
   **The chips now look like the real ones.** They were violet for booked and muted grey for open — grey reading as "nothing here" on the one thing a visiting artist can act on. They now use the venue calendar's own colours: `linear-gradient(135deg,#ef4444,#b91c1c)` booked, `#10b981→#059669` open, with matching `--gig-edge` borders. The legend keys were repainted to match, or the key would have described a colour the calendar no longer used.
 
-  **Two lines, so the band name survives.** Adding the full slot ("7:00 PM – 10:00 PM" instead of a bare start) made the label longer than a column, and the ellipsis ate the band name — the half a visitor most wants. The chip is now a flex column: slot on top, who is playing underneath, each line truncating on its own. Both halves are escaped separately so a band name can never inject markup. Verified at 1300px and 390px: both lines present, nothing clipped.
+  **One line, and the full slot was a mistake.** The chip briefly carried "7:00 PM – 10:00 PM" stacked over the band name, to stop the ellipsis eating the name. Rejected the same day: *"make these look exactly like real calendar gig bubbles, they are one line"*. The public chip is now byte-identical to the venue's own — `${icon} ${start} · ${artist}`, uppercase `OPEN` included — and the full slot lives in the tooltip and the day view instead. A long band name truncates exactly as it does on the real calendar. **The lesson: "make it look like X" means copy X, not improve on X.**
 
   **Still inconsistent, not changed:** `.v2-cal-cell.booked` tints any day holding a gig violet, open nights included, and the class is called `booked`. It predates this work and is now the only violet left on the calendar.
 
