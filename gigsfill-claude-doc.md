@@ -22,6 +22,14 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified without sending anything: `send_email` intercepted in-process (1 message captured, nothing left the machine), idempotence confirmed on a second call, `notified_at` restored afterwards; the admin card driven against stubbed data in Chromium, covering render, the confirm text, the POST body and the result note.
 
+- **2026-10-14j (The feature modals now show a real page):** Both homepage modals listed features and asked for a signup without ever showing the product. Each now carries a dashed purple panel directly under its sub-heading: **For Artists → `/fridayspast`**, **For Venues → `/venuedemo`**, both `target="_blank"`.
+
+  **Placement was the only real decision.** First attempt put it in the footer beside the Create Account button, which measured as *below the visible area* — `.gf-feature-modal` is `max-height: 86vh; overflow-y: auto` and the footer does not stick, so anything after the eleven-item feature list is reachable only by scrolling. An invitation to look before deciding that you meet after deciding is worthless. Moved above the list; verified on screen without scrolling at 1000px and 390px.
+
+  New tab on purpose: the modal and the visitor's scroll position survive the look. Both links carry a `gfTrack('home_click', {target: 'demo_artist'|'demo_venue'})` so the Analytics tab can show whether anyone takes them up on it.
+
+  Both slugs verified live (200, `vanity_urls` → artist #1 and venue #1) before linking.
+
 - **2026-10-14i (Affiliate commission is 1% of the GIG, and the fee cap is $50):** Prompted by the right question from the user — *"we also have a 1% affiliate fee built in, so I can lose money with all this, right?"* The answer was yes in two places, and the setting was not 1% at all.
 
   **The rate was 10, not 1.** `affiliate_rate_percent = 10` against a base of `commission_cents`, i.e. 10% of the platform fee — the code's own default is 1.0 and its docstring says "typically 1.0%", so the live value was the default times ten. Now **1% of the gig pay**: a $300 booking pays the affiliate $3. Reduced rate 5 → 0.5.

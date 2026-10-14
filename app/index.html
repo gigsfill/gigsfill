@@ -272,6 +272,23 @@
       color: #94a3b8;
       line-height: 1.45;
     }
+    .gf-fm-peek {
+      margin: 14px 0 4px;
+      padding: 11px 14px;
+      border: 1px dashed rgba(139,92,246,0.45);
+      border-radius: 8px;
+      background: rgba(139,92,246,0.07);
+      font-size: 0.82rem;
+      color: var(--text-gray);
+      text-align: center;
+    }
+    .gf-fm-peek a {
+      color: #a78bfa;
+      font-weight: 700;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .gf-fm-peek a:hover { text-decoration: underline; }
     .gf-feature-modal-footer {
       margin-top: 18px;
       padding-top: 14px;
@@ -588,6 +605,17 @@
     <button type="button" class="gf-feature-modal-close" aria-label="Close" onclick="closeFeatureModal('artist')">×</button>
     <h2 id="fmaTitle">For Artists</h2>
     <div class="gf-fm-sub">Everything GigsFill gives you as a working musician.</div>
+    <!-- A real page beats a feature list: everything below is a claim, this
+         is the thing itself. Placed above the list, not in the footer, because
+         the modal scrolls and the footer does not stick — an invitation to look
+         before deciding has to arrive before the deciding. Opens in a new tab
+         so the modal and the visitor's place on the homepage survive the look. -->
+    <div class="gf-fm-peek">
+      Want to see one first?
+      <a href="/fridayspast" target="_blank" rel="noopener"
+         onclick="window.gfTrack &amp;&amp; window.gfTrack('home_click', { target: 'demo_artist' });">
+        Look at a real artist page →</a>
+    </div>
     <ul>
       <li><strong>Find gigs in your area.</strong> Interactive calendar with city, distance, gig-type, and pay filters.</li>
       <li><strong>One-click booking.</strong> No back-and-forth emails. See an open slot, book it, you're done.</li>
@@ -623,6 +651,12 @@
     <button type="button" class="gf-feature-modal-close" aria-label="Close" onclick="closeFeatureModal('venue')">×</button>
     <h2 id="fmvTitle">For Venues</h2>
     <div class="gf-fm-sub">Fill your calendar without the phone tag — self-service for the bands, full control for you.</div>
+    <div class="gf-fm-peek">
+      Want to see one first?
+      <a href="/venuedemo" target="_blank" rel="noopener"
+         onclick="window.gfTrack &amp;&amp; window.gfTrack('home_click', { target: 'demo_venue' });">
+        Look at a real venue page →</a>
+    </div>
     <ul>
       <li><strong>Post gigs in seconds.</strong> Single-slot, multi-slot, or recurring weekly — all from one calendar view.</li>
       <li><strong>Auto-blast open gigs.</strong> Notify every qualified artist within a radius you choose — fill open nights fast.</li>
