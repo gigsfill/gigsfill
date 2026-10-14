@@ -22,6 +22,18 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified without sending anything: `send_email` intercepted in-process (1 message captured, nothing left the machine), idempotence confirmed on a second call, `notified_at` restored afterwards; the admin card driven against stubbed data in Chromium, covering render, the confirm text, the POST body and the result note.
 
+- **2026-10-14h (The new-conversation user picker: newest first, paged, and it says who you already wrote to):** Three changes to the picker behind **Messages → User Messages → + New Conversation**, in `app/static/js/admin-user-messages.js`.
+
+  **Sorted by join date, newest first.** It was alphabetical, which was fine at 11 users and is the wrong order now: the people worth writing to are the ones who just signed up, and sorting by name scatters them through the list. Each row carries a right-aligned `joined today` / `joined 3d ago` / `joined Sep 12`.
+
+  **15 per page**, with Prev/Next and a `16–23 of 23 · page 2/2` readout. The nav only renders when there is more than one page, so at today's 15 users nothing changes visually — it appears the moment a 16th person signs up. A search resets to page 1; paging keeps the search.
+
+  **A purple `Sent` badge** beside the address for anyone already written to, plus an amber `N new` badge for unread replies, which was free given the data was already in the payload.
+
+  **The badge is backed by a new field, not inferred.** `/api/admin/directory/users` now returns `messages_sent` — `SUM(CASE WHEN kind = 'admin' ...)` — alongside `messages_total`. Today every thread is admin-started so the two agree and `messages_total > 0` would have worked; the separate count is there so the badge cannot quietly change meaning the day a user can open a thread themselves.
+
+  Verified by driving the real picker against 23 stubbed users in Chromium: page 1 shows 15 newest-first, page 2 shows the remaining 8, the nav readout is right at both ends, searching collapses to 4 hits and drops the nav, badges land on the right rows, no JS errors. The live aggregation was checked against the database directly — users #38–#44 have `sent = 1`.
+
 - **2026-10-14g (Making the mail outage impossible to miss next time):** The 40-hour outage in 14f was not caused by the bug alone. It was caused by the bug being **quiet**: the only trace was `logger.info("SKIPPED - email not enabled")`, and nothing watched for it.
 
   **Every refusal to send now logs at ERROR**, and names what was lost: `EMAIL DROPPED - 'email_verification' to alex@… was not sent: EmailService is disabled`. Four sites — the `__init__` enablement branch (which now reports `username`, `password_set` and `zoho_configured`, and says outright that a configured Zoho with a blank password means the check is buggy rather than the config), `send_notification_email`, `_send_raw` and `_send_raw_email`. A platform that cannot send mail cannot verify a signup, confirm a booking or announce a cancellation; that is not INFO.

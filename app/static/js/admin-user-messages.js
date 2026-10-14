@@ -398,25 +398,112 @@
     ov.remove();
   };
 
-  window._umFilterPick = function (q) {
+  // Picker paging state. Alphabetical order was fine at 11 users and is the
+  // wrong order now: the people worth writing to are the ones who just
+  // joined, and sorting by name scatters them through the list. Newest first,
+  // 15 to a page.
+  const UM_PAGE_SIZE = 15;
+  let _umPage = 0;
+  let _umQuery = '';
+
+  function _umJoined(u) {
+    const t = Date.parse(String(u.created_at || '').replace(' ', 'T') + 'Z');
+    return isNaN(t) ? 0 : t;
+  }
+
+  function _umJoinedLabel(u) {
+    const t = _umJoined(u);
+    if (!t) return '';
+    const days = Math.floor((Date.now() - t) / 86400000);
+    if (days <= 0) return 'joined today';
+    if (days === 1) return 'joined yesterday';
+    if (days < 30) return 'joined ' + days + 'd ago';
+    return 'joined ' + new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' });
+  }
+
+  function _umMatches(u, needle) {
+    return !needle || _umLabel(u).toLowerCase().includes(needle);
+  }
+
+  window._umFilterPick = function (q, keepPage) {
     const list = document.getElementById('umPickList');
     if (!list) return;
-    const needle = String(q || '').trim().toLowerCase();
+    if (!keepPage) _umPage = 0;              // a new search starts at page 1
+    if (q !== undefined) _umQuery = String(q || '').trim().toLowerCase();
+
     const hits = (users || [])
-      .filter(u => !needle || _umLabel(u).toLowerCase().includes(needle))
-      .sort((a, b) => _umLabel(a).localeCompare(_umLabel(b)));
+      .filter(u => _umMatches(u, _umQuery))
+      .sort((a, b) => _umJoined(b) - _umJoined(a) || _umLabel(a).localeCompare(_umLabel(b)));
+
     if (!hits.length) {
       list.innerHTML = '<div style="color:var(--text-gray);font-size:0.8rem;padding:14px 6px;">Nobody matches that.</div>';
       return;
     }
-    list.innerHTML = hits.map(u => `
+
+    const pages = Math.max(1, Math.ceil(hits.length / UM_PAGE_SIZE));
+    if (_umPage > pages - 1) _umPage = pages - 1;
+    if (_umPage < 0) _umPage = 0;
+    const start = _umPage * UM_PAGE_SIZE;
+    const page = hits.slice(start, start + UM_PAGE_SIZE);
+
+    const rows = page.map(u => {
+      // "Sent" rather than "Sent Message": the badge sits inside a 520px
+      // dialog beside a name and an address, and the one word carries the
+      // whole meaning. Title text holds the detail.
+      const sent = Number(u.messages_sent || 0);
+      const badge = sent
+        ? `<span title="${sent} message${sent === 1 ? '' : 's'} sent to this user"
+                 style="margin-left:7px;padding:1px 7px;border-radius:999px;font-size:0.66rem;
+                        font-weight:700;background:rgba(139,92,246,0.18);color:#a78bfa;
+                        border:1px solid rgba(139,92,246,0.4);white-space:nowrap;">Sent</span>`
+        : '';
+      const unread = Number(u.messages_unread || 0);
+      const unreadBadge = unread
+        ? `<span title="${unread} unread repl${unread === 1 ? 'y' : 'ies'}"
+                 style="margin-left:5px;padding:1px 7px;border-radius:999px;font-size:0.66rem;
+                        font-weight:700;background:rgba(245,158,11,0.18);color:#fbbf24;
+                        border:1px solid rgba(245,158,11,0.45);white-space:nowrap;">${unread} new</span>`
+        : '';
+      return `
       <div onclick="window._umChoose(${u.id})"
         onmouseover="this.style.background='rgba(255,255,255,0.05)';"
         onmouseout="this.style.background='';"
-        style="padding:9px 10px;border-radius:8px;cursor:pointer;font-size:0.84rem;color:var(--text);">
-        ${esc(((u.first_name || '') + ' ' + (u.last_name || '')).trim() || u.email)}
-        <span style="color:var(--text-gray);font-size:0.74rem;"> · ${esc(u.email || '')}</span>
-      </div>`).join('');
+        style="padding:9px 10px;border-radius:8px;cursor:pointer;font-size:0.84rem;color:var(--text);
+               display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+        <span style="min-width:0;">
+          ${esc(((u.first_name || '') + ' ' + (u.last_name || '')).trim() || u.email)}
+          <span style="color:var(--text-gray);font-size:0.74rem;"> · ${esc(u.email || '')}</span>
+        </span>
+        ${badge}${unreadBadge}
+        <span style="margin-left:auto;color:var(--text-muted);font-size:0.68rem;white-space:nowrap;">
+          ${esc(_umJoinedLabel(u))}</span>
+      </div>`;
+    }).join('');
+
+    const nav = pages > 1 ? `
+      <div style="display:flex;align-items:center;gap:8px;padding:10px 10px 2px;
+                  border-top:1px solid var(--border);margin-top:8px;">
+        <button onclick="window._umPickPage(-1)" ${_umPage === 0 ? 'disabled' : ''}
+          style="padding:4px 11px;border-radius:6px;font-size:0.72rem;font-weight:600;cursor:pointer;
+                 background:rgba(255,255,255,0.06);border:1px solid var(--border);
+                 color:${_umPage === 0 ? 'var(--text-muted)' : 'var(--text)'};">← Prev</button>
+        <span style="flex:1;text-align:center;color:var(--text-gray);font-size:0.72rem;">
+          ${start + 1}–${start + page.length} of ${hits.length}
+          <span style="color:var(--text-muted);"> &middot; page ${_umPage + 1}/${pages}</span></span>
+        <button onclick="window._umPickPage(1)" ${_umPage >= pages - 1 ? 'disabled' : ''}
+          style="padding:4px 11px;border-radius:6px;font-size:0.72rem;font-weight:600;cursor:pointer;
+                 background:rgba(255,255,255,0.06);border:1px solid var(--border);
+                 color:${_umPage >= pages - 1 ? 'var(--text-muted)' : 'var(--text)'};">Next →</button>
+      </div>` : '';
+
+    list.innerHTML = rows + nav;
+  };
+
+  window._umPickPage = function (delta) {
+    _umPage += delta;
+    window._umFilterPick(undefined, true);   // keep the query, keep the new page
+    const l = document.getElementById('umPickList');
+    if (l) l.scrollTop = 0;                  // page 2 should start at the top
   };
 
   window._umChoose = function (id) {

@@ -3788,7 +3788,13 @@ def directory_users(admin=Depends(check_admin), db=Depends(get_db)):
         SELECT user_id,
                COUNT(*) AS total,
                SUM(CASE WHEN kind = 'user' AND COALESCE(read_by_admin, 1) = 0
-                        THEN 1 ELSE 0 END) AS unread
+                        THEN 1 ELSE 0 END) AS unread,
+               -- Counted separately from `total` so the picker's "Sent" badge
+               -- means we actually wrote to this person, not that a thread
+               -- exists. Today every thread is admin-started so the two agree,
+               -- but a badge that silently changes meaning later is worse than
+               -- one extra SUM.
+               SUM(CASE WHEN kind = 'admin' THEN 1 ELSE 0 END) AS sent
         FROM user_messages GROUP BY user_id
     """)).mappings().all()}
 
@@ -3808,6 +3814,7 @@ def directory_users(admin=Depends(check_admin), db=Depends(get_db)):
             "venues":  ents.get(r["id"], {}).get("venues", []),
             "messages_total":  (msgs.get(r["id"]) or {}).get("total") or 0,
             "messages_unread": (msgs.get(r["id"]) or {}).get("unread") or 0,
+            "messages_sent":   (msgs.get(r["id"]) or {}).get("sent") or 0,
             "gigs_booked_as_artist": r["gigs_booked_as_artist"] or 0,
             "gigs_posted_as_venue":  r["gigs_posted_as_venue"] or 0,
             "lifetime_venue_spend_cents":    r["lifetime_venue_spend_cents"] or 0,
