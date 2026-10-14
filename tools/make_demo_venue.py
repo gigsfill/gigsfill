@@ -89,7 +89,7 @@ VENUES = {
     # Craft House 805, which is why the venue is named for it rather than for
     # the brewery alone.
     "enegren": {
-        "email": "thealley@demo.gigsfill.com",
+        "email": "enegren@demo.gigsfill.com",
         "password": "TheAlley2026!",
         "first_name": "The Alley", "last_name": "Enegren",
         "nights": FRI_SAT,
