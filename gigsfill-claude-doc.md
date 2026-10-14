@@ -8,6 +8,20 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-14e (Keeping the promise the empty-search panel makes):** The panel tells people *"we'll email you when GigsFill reaches {city}"*. Nothing kept it: `coverage_requests.notified_at` existed and **no code in the repository ever wrote to it**. The only readers were the insert, the duplicate check, the admin list and the daily digest.
+
+  Now there is an admin action. `POST /api/coverage/notify-town` (admin-only) mails everyone still waiting on one town with the new `coverage_town_live` template and stamps `notified_at`; the demand-map card in the Analytics tab grows a **Notify N** button per town, a confirm, and a `✓ told` marker once a town is done. `GET /api/coverage/requests` now returns `pending` and `notified` per town.
+
+  **Why manual and not a nightly sweep.** The obvious build is a job that mails everyone the moment a gig lands within their radius. That is the wrong trigger at this stage: one gig three weeks out, which may yet be cancelled, is not "GigsFill reached your town", and the promise can only be spent once per person. A human looks at the town and decides. Recorded in the endpoint's docstring so the next person doesn't "fix" it.
+
+  Idempotent by construction — stamped rows are skipped, so a second press mails nobody twice; a failed send leaves `notified_at` NULL so that person returns to the queue instead of being dropped.
+
+  **Two defects the rehearsal caught**, both of which would have shipped:
+  - The endpoint built the display name from the caller's input, so a lookup for `placentia` put a lowercase town in a customer-facing subject line. It now takes the name from the stored row.
+  - The admin card appended its "Sent to N people" note and *then* called `load()`, which rewrites the card — so the note was destroyed and a successful send looked like it had done nothing. Reload now happens first.
+
+  Verified without sending anything: `send_email` intercepted in-process (1 message captured, nothing left the machine), idempotence confirmed on a second call, `notified_at` restored afterwards; the admin card driven against stubbed data in Chromium, covering render, the confirm text, the POST body and the result note.
+
 - **2026-10-14f (ALL OUTBOUND MAIL WAS OFF FOR 40 HOURS — the fourth copy of the blank-password trap):** Found by accident while verifying an unrelated feature: `journalctl` was full of `SKIPPED - email not enabled`.
 
   **Cause.** `platform_email_password` is empty (correctly — the Zoho HTTPS API authenticates with OAuth from `.env` and never reads it). `EmailService.__init__` set `self.enabled = True` only `if self.smtp_username and self.smtp_password`, so the whole service went dead and every send through it logged a line at INFO and returned. Earlier the same day three copies of this exact guard were fixed with `transport_needs_password()` — `email_service:473`, `scheduler:314`, `scheduler:1809`. **This fourth one was missed, and it was the one that gated the most traffic**, because `email_dispatch` and the signup path both go through `EmailService`.

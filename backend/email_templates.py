@@ -11,6 +11,42 @@ logger = logging.getLogger("gigsfill.admin")
 
 TEMPLATES = {
 
+    # The promise made on the empty-search panel: "we'll email you when
+    # GigsFill reaches {city}". Sent by hand from the admin demand map, once
+    # per person, never automatically — see routes/coverage.py:notify_town
+    # for why the obvious nightly sweep is the wrong trigger.
+    "coverage_town_live": {
+        "subject": "Live music is being booked in {{city}}",
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">GigsFill is in {{city}}</h1>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">A while back you searched {{place}} on GigsFill, found nothing, and asked us to tell you when that changed. It has.</p>
+<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">There are open nights near you now. Venues post the dates they need filled, artists book them directly, and the contract and the payment are handled in between &#8211; so nobody spends a week texting to lock down one Saturday.</p>
+<a href="{{gigs_url}}" target="_blank" style="display:inline-block;background:#8b5cf6;color:#ffffff;padding:12px 26px;border-radius:6px;text-decoration:none;font-size:14px;font-weight:600;">See what&#39;s open in {{city}}</a></td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0 0 8px 0; color: #6b7280; font-size: 12px; text-align: center;">You asked to hear about {{place}}, and this is that one email. We will not add you to a list.</p>
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>'''
+    },
+
     "artist_gig_booked": {
         "subject": "You're booked at {{venue_name}}!",
         "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">

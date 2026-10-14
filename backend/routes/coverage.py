@@ -25,6 +25,7 @@ from fastapi import APIRouter, Request, Depends, HTTPException
 from pydantic import BaseModel, EmailStr
 from sqlalchemy import text
 from typing import Optional
+from urllib.parse import quote
 
 from backend.db import get_db
 from backend.rate_limiter import limiter
@@ -112,6 +113,8 @@ async def list_coverage_requests(admin=Depends(check_admin), db=Depends(get_db))
     towns = db.execute(text("""
         SELECT city, state, COUNT(*) AS people,
                SUM(CASE WHEN role = 'venue' THEN 1 ELSE 0 END) AS venues,
+               SUM(CASE WHEN notified_at IS NULL THEN 1 ELSE 0 END) AS pending,
+               SUM(CASE WHEN notified_at IS NOT NULL THEN 1 ELSE 0 END) AS notified,
                MAX(created_at) AS latest
         FROM coverage_requests
         GROUP BY LOWER(COALESCE(city, '')), LOWER(COALESCE(state, ''))
@@ -130,3 +133,94 @@ async def list_coverage_requests(admin=Depends(check_admin), db=Depends(get_db))
         "requests": [dict(r) for r in recent],
         "total": len(recent),
     }
+
+
+class NotifyTown(BaseModel):
+    city: str
+    state: Optional[str] = None
+
+
+@router.post("/notify-town")
+async def notify_town(body: NotifyTown, admin=Depends(check_admin), db=Depends(get_db)):
+    """Email everyone still waiting on one town, and stamp `notified_at`.
+
+    **Deliberately manual, and the reason matters.** The empty-search panel
+    promises "we'll email you when GigsFill reaches {city}", and until
+    2026-10-14 nothing kept that promise — `notified_at` existed and no code
+    ever wrote to it. The obvious fix is a nightly sweep that mails everyone
+    the moment a gig appears within their radius. That is the wrong trigger
+    at this stage: one gig three weeks out, which may yet be cancelled, is
+    not "GigsFill reached your town", and the promise can only be kept once
+    per person. Spending it on a single listing that evaporates is worse
+    than being a week late. So a human looks at the town and decides.
+
+    Idempotent by construction: rows already stamped are skipped, so a second
+    press mails nobody twice. A send that fails leaves `notified_at` NULL,
+    which puts that person back in the queue for the next press rather than
+    silently dropping them.
+    """
+    from backend.db import get_db_connection
+    from backend.scheduler import get_smtp_settings, get_template, render_template, send_email
+
+    city = _clean(body.city, MAX_CITY)
+    state = _clean(body.state, 8)
+    if not city:
+        raise HTTPException(400, "Which town?")
+
+    rows = db.execute(text(
+        "SELECT id, email, city, state FROM coverage_requests "
+        "WHERE LOWER(COALESCE(city,'')) = :c AND LOWER(COALESCE(state,'')) = :s "
+        "AND notified_at IS NULL ORDER BY created_at"
+    ), {"c": city.lower(), "s": (state or "").lower()}).mappings().all()
+
+    if not rows:
+        return {"ok": True, "sent": 0, "failed": 0,
+                "message": "Everyone in that town has already been told."}
+
+    conn = get_db_connection()
+    try:
+        cur = conn.cursor()
+        smtp = get_smtp_settings(cur)
+        template = get_template(cur, "coverage_town_live")
+    finally:
+        conn.close()
+    if not template:
+        raise HTTPException(500, "The coverage_town_live email template is missing.")
+
+    # Display name comes from the STORED row, never from what the caller
+    # typed: the lookup is deliberately case-insensitive, so a request for
+    # "placentia" would otherwise put a lowercase town into a customer-facing
+    # subject line. Caught in rehearsal, 2026-10-14.
+    city = (rows[0]["city"] or city).strip()
+    state = (rows[0]["state"] or state or "").strip() or None
+    place = f"{city}, {state.upper()}" if state else city
+    # The town's own page. public-gigs.js reads ?city= on load, so this lands
+    # on their search already run rather than on an empty box they have to
+    # retype the town into.
+    gigs_url = f"https://gigsfill.com/app/public-gigs.html?city={quote(city)}"
+
+    sent, failed = 0, []
+    for r in rows:
+        variables = {"city": city, "place": place, "gigs_url": gigs_url,
+                     "email": r["email"]}
+        try:
+            ok = send_email(smtp, r["email"],
+                            render_template(template["subject"], variables),
+                            render_template(template["body"], variables))
+        except Exception as e:
+            logger.warning(f"[COVERAGE] send to {r['email']} raised: {e}")
+            ok = False
+        if ok:
+            # Stamped only on a confirmed send. A failure stays NULL so the
+            # next press retries that person instead of losing them.
+            db.execute(text("UPDATE coverage_requests SET notified_at = CURRENT_TIMESTAMP "
+                            "WHERE id = :i"), {"i": r["id"]})
+            sent += 1
+        else:
+            failed.append(r["email"])
+    db.commit()
+
+    logger.info(f"[COVERAGE] notified {sent}/{len(rows)} for {place}"
+                + (f"; failed: {', '.join(failed)}" if failed else ""))
+    return {"ok": True, "sent": sent, "failed": len(failed),
+            "failed_emails": failed, "place": place}

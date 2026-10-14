@@ -47,18 +47,45 @@
     var rows = towns.map(function (t) {
       var people = Number(t.people) || 0;
       var venues = Number(t.venues) || 0;
-      return '<div style="display:flex;gap:10px;align-items:baseline;padding:6px 0;' +
+      var pending = Number(t.pending) || 0;
+      var notified = Number(t.notified) || 0;
+
+      // The panel on public-gigs.html promises these people an email when
+      // GigsFill reaches their town. This is where that promise gets kept,
+      // by hand: nothing sends it automatically, on purpose (the reasoning
+      // is in routes/coverage.py:notify_town). So the state of that promise
+      // has to be visible per town, not buried.
+      var action;
+      if (pending > 0) {
+        action = '<button type="button" class="cov-notify" ' +
+          'data-city="' + esc(t.city || "") + '" data-state="' + esc(t.state || "") + '" ' +
+          'data-pending="' + pending + '" data-place="' + esc(place(t)) + '" ' +
+          'style="padding:3px 10px;background:rgba(139,92,246,0.15);' +
+          'border:1px solid rgba(139,92,246,0.45);border-radius:5px;color:#a78bfa;' +
+          'cursor:pointer;font-size:0.68rem;font-weight:700;white-space:nowrap;">' +
+          "Notify " + pending + "</button>";
+      } else {
+        action = '<span style="color:#34d399;font-size:0.68rem;font-weight:600;' +
+          'white-space:nowrap;">&#10003; told</span>';
+      }
+
+      return '<div style="display:flex;gap:10px;align-items:center;padding:6px 0;' +
         'border-bottom:1px solid rgba(255,255,255,0.05);">' +
         '<span style="flex:0 0 auto;min-width:2.2rem;font-weight:800;color:var(--cyan);' +
         'font-variant-numeric:tabular-nums;">' + people + "</span>" +
-        '<span style="flex:1 1 auto;color:var(--text-white);">' + esc(place(t)) +
+        '<span style="flex:1 1 auto;min-width:0;color:var(--text-white);">' + esc(place(t)) +
         // A venue asking is worth far more than an artist asking, so it is
         // called out rather than folded into the count.
         (venues ? ' <span style="color:#34d399;font-weight:700;font-size:0.7rem;">' +
                   venues + " venue" + (venues === 1 ? "" : "s") + "</span>" : "") +
+        (notified && pending
+          ? ' <span style="color:var(--text-muted);font-size:0.68rem;">' +
+            notified + " already told</span>"
+          : "") +
         "</span>" +
         '<span style="flex:0 0 auto;color:var(--text-muted);font-size:0.7rem;">last ' +
-        esc(when(t.latest)) + "</span></div>";
+        esc(when(t.latest)) + "</span>" +
+        '<span style="flex:0 0 auto;">' + action + "</span></div>";
     }).join("");
 
     var emails = reqs.slice(0, 12).map(function (r) {
@@ -89,8 +116,68 @@
     }
   }
 
+  // Keeping the promise. Confirmed first because it cannot be taken back:
+  // every address here was given once, for one email, and a misfire spends
+  // it on nothing.
+  function notifyTown(btn) {
+    var place = btn.getAttribute("data-place") || "that town";
+    var pending = btn.getAttribute("data-pending") || "0";
+    var payload = { city: btn.getAttribute("data-city"),
+                    state: btn.getAttribute("data-state") || null };
+
+    var go = async function () {
+      try {
+        var r = await window.apiPostSafe("/api/coverage/notify-town", payload);
+        if (window.closeAllModals) window.closeAllModals();
+        // Reload BEFORE reporting: load() rewrites the whole card, so a note
+        // appended first is wiped by the refresh and the send looks like it
+        // did nothing. Caught in rehearsal, 2026-10-14.
+        await load();
+        var box = document.getElementById("coverageBody");
+        if (box) {
+          var note = document.createElement("p");
+          note.style.cssText = "margin:8px 0 0;font-size:0.73rem;color:" +
+            (r.failed ? "#fbbf24" : "#34d399") + ";";
+          note.textContent = r.failed
+            ? "Sent " + r.sent + ", " + r.failed + " did not go through: " +
+              (r.failed_emails || []).join(", ")
+            : (r.sent ? "Sent to " + r.sent + " " + (r.sent === 1 ? "person" : "people") +
+                        " in " + (r.place || place) + "."
+                      : (r.message || "Nobody was waiting."));
+          box.appendChild(note);
+        }
+      } catch (err) {
+        // Leave the dialog up so the failure is readable and retryable —
+        // gf-modals keeps a confirm open while the handler is a Promise.
+        var ovs = document.querySelectorAll(".gfm-modal-overlay");
+        var body = ovs.length ? ovs[ovs.length - 1].querySelector(".gfm-modal-body") : null;
+        if (!body) { alert((err && err.message) || "Could not send."); return; }
+        var line = body.querySelector(".gfm-inline-error");
+        if (!line) {
+          line = document.createElement("p");
+          line.className = "gfm-inline-error";
+          line.style.cssText = "color:#fca5a5;font-size:0.82rem;margin:10px 0 0;";
+          body.appendChild(line);
+        }
+        line.textContent = (err && err.message) || "Could not send.";
+      }
+    };
+
+    var msg = "Email " + pending + " " + (pending === "1" ? "person" : "people") +
+      " that GigsFill has reached " + place + ". They each get this once, so " +
+      "send it when there is actually something for them to see.";
+    if (window.showConfirm) {
+      window.showConfirm("Tell " + place + "?", msg, go, null,
+        { tone: "warning", confirmLabel: "Send " + pending, confirmStyle: "primary" });
+      return;
+    }
+    if (confirm(msg)) go();
+  }
+
   document.addEventListener("click", function (e) {
-    if (e.target && e.target.id === "covRefresh") load();
+    if (!e.target) return;
+    if (e.target.id === "covRefresh") load();
+    if (e.target.classList && e.target.classList.contains("cov-notify")) notifyTown(e.target);
   });
 
   // The Analytics tab is rendered once on load; this lives inside it.
