@@ -19,6 +19,18 @@ import sys
 
 sys.path.insert(0, "/opt/gigsfill")
 
+# The services get their environment from /opt/gigsfill/.env via systemd's
+# EnvironmentFile; a plain shell does not. Without this the Zoho credentials
+# are absent here and MAIL reports a failure that is not real — which is
+# exactly what happened on 2026-10-14, when a genuine 40-hour mail outage was
+# sitting behind a check that cried wolf. A monitor that is wrong when healthy
+# is worse than no monitor.
+try:
+    from dotenv import load_dotenv
+    load_dotenv("/opt/gigsfill/.env")
+except Exception:
+    pass
+
 RESULTS = []
 
 
@@ -73,17 +85,45 @@ def fees():
     return f"venue {v_pct}% / artist {a_pct}%, floor ${lo/100:.0f}{cap}"
 
 
-@check("MAIL — transport can resolve every sending identity")
+@check("MAIL — the platform can actually send")
 def mail():
+    """Checks the thing that broke, not a thing near it.
+
+    Checking the Zoho transport alone was not enough: on 2026-10-13 the
+    transport was configured and working the whole time, and mail was still
+    completely off, because `EmailService.enabled` — a separate gate, keyed
+    off an SMTP password the HTTPS transport never reads — was False. Every
+    send through it was dropped for 40 hours, including four signup
+    verifications. So this asserts the gate the sending code actually
+    consults, and only then the transport underneath it.
+    """
+    from backend.db import SessionLocal
+    from backend.email_service import EmailService, transport_needs_password
     from backend.services import zoho_mail
-    assert zoho_mail.is_configured(), "Zoho transport not configured — outbound mail would fail"
+
+    db = SessionLocal()
+    try:
+        svc = EmailService(db)
+        enabled, user, has_pw = svc.enabled, svc.smtp_username, bool(svc.smtp_password)
+    finally:
+        db.close()
+
+    assert enabled, (
+        f"EmailService is DISABLED — every email is being dropped. "
+        f"username={user or '(none)'} password_set={has_pw} "
+        f"zoho_configured={not transport_needs_password()}. A configured Zoho "
+        f"with a blank password must still be enabled; see "
+        f"email_service.transport_needs_password()")
+
+    assert zoho_mail.is_configured(), "Zoho transport not configured — sends would fail"
     names = []
     for acct in zoho_mail.transport.accounts():
         acct.resolve()
         assert acct.account_id, f"account {acct.name!r} did not resolve"
         names.append(acct.name)
     assert names, "no sending identities at all"
-    return f"{len(names)} identities: {', '.join(names)}"
+    return (f"EmailService enabled as {user}; {len(names)} identities: "
+            f"{', '.join(names)}")
 
 
 @check("TEMPLATES — every file template reached the database")

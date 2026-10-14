@@ -311,10 +311,23 @@ class EmailService:
                                        or not transport_needs_password()):
                 self.enabled = True
             else:
-                pass  # Email not configured
-                
+                # Loud on purpose. The 40-hour outage on 2026-10-13/14 was not
+                # caused by the bug alone but by the bug being quiet: the only
+                # trace was an INFO line nobody greps. A platform that cannot
+                # send mail cannot verify a signup, confirm a booking or tell
+                # anyone a gig was cancelled, so this is an ERROR.
+                logger.error(
+                    "EMAIL DISABLED - nothing will be sent. username=%s "
+                    "password_set=%s zoho_configured=%s. If zoho_configured is "
+                    "True this is a bug in the enablement check, not a config "
+                    "problem: the Zoho HTTPS API does not use the password.",
+                    self.smtp_username or "(none)",
+                    bool(self.smtp_password),
+                    not transport_needs_password())
+
         except Exception as e:
             self.enabled = False
+            logger.error("EMAIL DISABLED - EmailService failed to configure: %s", e)
     
     def get_template(self, notification_type: str) -> Optional[Dict[str, str]]:
         """Get email template for notification type"""
@@ -542,7 +555,10 @@ class EmailService:
         
         # Check if email is enabled
         if not self.enabled:
-            logger.info(f"SKIPPED - email not enabled (server={self.smtp_server}, port={self.smtp_port}, user={self.smtp_username})")
+            logger.error("EMAIL DROPPED - '%s' to %s was not sent: EmailService "
+                         "is disabled (server=%s, port=%s, user=%s)",
+                         notification_type, user_email, self.smtp_server,
+                         self.smtp_port, self.smtp_username)
             return False
         
         # Check user preferences
@@ -698,6 +714,8 @@ class EmailService:
     def _send_raw(self, to_email: str, subject: str, html_body: str) -> bool:
         """Send a raw HTML email (bypasses user preference checks). For non-registered users."""
         if not self.enabled:
+            logger.error("EMAIL DROPPED - raw send to %s: EmailService is disabled",
+                         to_email)
             return False
         try:
             from email.mime.multipart import MIMEMultipart as _MIME
@@ -730,7 +748,8 @@ class EmailService:
         from email.mime.multipart import MIMEMultipart
 
         if not self.enabled:
-            logger.info(f"SKIPPED raw email - not enabled")
+            logger.error("EMAIL DROPPED - raw email to %s was not sent: "
+                         "EmailService is disabled", to_email)
             return False
 
         msg = MIMEMultipart('alternative')

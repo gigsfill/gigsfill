@@ -22,6 +22,16 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified without sending anything: `send_email` intercepted in-process (1 message captured, nothing left the machine), idempotence confirmed on a second call, `notified_at` restored afterwards; the admin card driven against stubbed data in Chromium, covering render, the confirm text, the POST body and the result note.
 
+- **2026-10-14g (Making the mail outage impossible to miss next time):** The 40-hour outage in 14f was not caused by the bug alone. It was caused by the bug being **quiet**: the only trace was `logger.info("SKIPPED - email not enabled")`, and nothing watched for it.
+
+  **Every refusal to send now logs at ERROR**, and names what was lost: `EMAIL DROPPED - 'email_verification' to alex@… was not sent: EmailService is disabled`. Four sites — the `__init__` enablement branch (which now reports `username`, `password_set` and `zoho_configured`, and says outright that a configured Zoho with a blank password means the check is buggy rather than the config), `send_notification_email`, `_send_raw` and `_send_raw_email`. A platform that cannot send mail cannot verify a signup, confirm a booking or announce a cancellation; that is not INFO.
+
+  **`tools/healthcheck.py` now checks the gate that actually broke.** Two changes, both of which were the reason it missed this:
+  - It `load_dotenv("/opt/gigsfill/.env")` first. The services get their environment from systemd's `EnvironmentFile`; a plain shell does not, so MAIL used to report a failure that was not real — and a monitor that cries wolf when healthy is how a genuine failure gets waved away. That is exactly what nearly happened on 2026-10-14.
+  - It asserts **`EmailService.enabled`**, not just `zoho_mail.is_configured()`. The transport was configured and working for the entire outage. The dead gate was a *different* flag, keyed off an SMTP password the HTTPS transport never reads. Checking a thing near the thing that breaks is not a check.
+
+  **Proven to fail**: with the pre-fix rule monkey-patched back in, MAIL goes red and the message names the cause — `EmailService is DISABLED — every email is being dropped. username=jcarta@gigsfill.com password_set=False zoho_configured=True`. All 6 checks pass against the fixed code.
+
 - **2026-10-14f (ALL OUTBOUND MAIL WAS OFF FOR 40 HOURS — the fourth copy of the blank-password trap):** Found by accident while verifying an unrelated feature: `journalctl` was full of `SKIPPED - email not enabled`.
 
   **Cause.** `platform_email_password` is empty (correctly — the Zoho HTTPS API authenticates with OAuth from `.env` and never reads it). `EmailService.__init__` set `self.enabled = True` only `if self.smtp_username and self.smtp_password`, so the whole service went dead and every send through it logged a line at INFO and returned. Earlier the same day three copies of this exact guard were fixed with `transport_needs_password()` — `email_service:473`, `scheduler:314`, `scheduler:1809`. **This fourth one was missed, and it was the one that gated the most traffic**, because `email_dispatch` and the signup path both go through `EmailService`.
