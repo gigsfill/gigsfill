@@ -14,7 +14,9 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   **The hero's pain line is gone** — *"No more back-and-forth texting to lock down one Saturday."* The venues section now says the same thing at length and better, and saying it twice in the first screen read as a site with one idea. What survives is the sentence that explains what GigsFill *is* to someone who arrives knowing nothing, and the only one that speaks to artists too: *"Venues post their open nights, artists book them — contracts and payment handled."*
 
-  **The hero link's tooltip** now offers a demo rather than an interview: "Schedule a live demo — we'll walk you through booking your regulars. No account, no card." **Note the mismatch this leaves**: the page it lands on (`app/venue-interest.html`) still opens "Run a venue? Tell us about it and we'll call you." A tooltip promising a walkthrough should land on a page offering one.
+  **The hero link's tooltip** now offers a demo rather than an interview: "Schedule a live demo — we'll walk you through booking your regulars, start to finish." `app/venue-interest.html` was rewritten to match, so the promise and the landing page agree — its lede is now "a short walkthrough of how you fill your calendar now, and whether GigsFill makes it quicker."
+
+  **"No account, no card" is deleted from the codebase**, per the user: lame. It appeared three times (the hero tooltip, the venue-interest meta description, its lede) along with "nothing to set up" in the same breath. The whole reassurance run went with it rather than being reworded — a lede that spends its first clause on what the visitor *won't* have to do is answering an objection nobody raised yet. `grep -ri "no account, no card" app/ backend/` returns nothing.
 
 - **2026-10-14 (The venue pitch was aimed at the wrong fear):** Everything venue-facing led with *"notify every qualified artist within a radius you choose"*. To a room owner that reads as **strangers turning up**, which is the single thing they are most afraid of — and it is not even what they would use the product for.
 
