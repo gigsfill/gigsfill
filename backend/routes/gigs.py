@@ -1648,7 +1648,8 @@ def list_artist_gigs_public(artist_id: int, request: Request, db=Depends(get_db)
 @router.get("/api/gigs/public")
 @limiter.limit("30/minute")
 def list_public_gigs(request: Request, db=Depends(get_db),
-                     user=Depends(get_optional_user)):
+                     user=Depends(get_optional_user),
+                     venue_id: int = None):
     """Get all gigs (open and booked) for public discovery page.
 
     Audit fix (May 2026 part 5): added a date filter so this only returns
@@ -1757,7 +1758,18 @@ def list_public_gigs(request: Request, db=Depends(get_db),
                              OR EXISTS (SELECT 1 FROM entity_users eu
                                          WHERE eu.entity_type = 'venue'
                                            AND eu.entity_id = v.id
-                                           AND eu.user_id = :uid))))
+                                           AND eu.user_id = :uid)))
+                       -- ...and to anyone who asked for this ONE venue by id, which
+                       -- is the "special link" case. Never in the site-wide listing,
+                       -- where only_venue is NULL. NOTE the names in these
+                       -- comments carry no leading colon on purpose:
+                       -- SQLAlchemy's text() treats a colon-prefixed word as a
+                       -- bind parameter even inside a SQL comment, so writing
+                       -- one here invents a parameter nobody supplies. That
+                       -- mistake 500'd this endpoint twice on 2026-10-14 --
+                       -- the second time in the comment explaining the first.
+                       OR :only_venue IS NOT NULL)
+                  AND (:only_venue IS NULL OR g.venue_id = :only_venue)
                   AND g.date >= date('now', '-7 days')
                   AND g.date <= date('now', '+90 days')
                   -- Hide active/exhausted holds from artist search.
@@ -1771,7 +1783,8 @@ def list_public_gigs(request: Request, db=Depends(get_db),
                 ORDER BY g.date ASC
             """),
             {"show_test": 1 if to_admin_bool(getattr(user, "is_admin", None)) else 0,
-             "uid": getattr(user, "id", None)}
+             "uid": getattr(user, "id", None),
+             "only_venue": int(venue_id) if venue_id else None}
         ).mappings().all()
 
         # Public listing is gig-level only (door deals are per-slot). Enrich

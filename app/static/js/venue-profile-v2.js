@@ -770,7 +770,12 @@
     var results = await Promise.all([
       getJSON("/api/venues/" + venueId + "/public"),
       getJSON("/api/venues/" + venueId + "/media"),
-      getJSON("/api/gigs/public")
+      // Scoped to this venue, not the whole site. Two reasons: it is the
+      // only form that returns a demo venue's gigs to a visitor holding the
+      // link (see list_public_gigs), and a profile page has no business
+      // pulling every gig on the platform to then throw almost all of them
+      // away.
+      getJSON("/api/gigs/public?venue_id=" + encodeURIComponent(venueId))
     ]);
     var venue = results[0], media = results[1] || [], allGigs = results[2] || [];
 
