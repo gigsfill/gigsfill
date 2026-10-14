@@ -8,6 +8,14 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-14b (Homepage: one width, one pitch per line):** Follow-ups to the venues section, all in `app/index.html`.
+
+  **All five `auth-panel` boxes widened 420px → 640px** to match the new venues panel, so the column has one edge instead of two. Kept at 640 rather than narrowing the new box because the prose measures **74 characters per line** there, inside the comfortable range; a 420px panel would have set the venues copy at roughly 48 and made it three times taller. Verified 640px at a 1000px viewport and 366px at 390px, no JS errors.
+
+  **The hero's pain line is gone** — *"No more back-and-forth texting to lock down one Saturday."* The venues section now says the same thing at length and better, and saying it twice in the first screen read as a site with one idea. What survives is the sentence that explains what GigsFill *is* to someone who arrives knowing nothing, and the only one that speaks to artists too: *"Venues post their open nights, artists book them — contracts and payment handled."*
+
+  **The hero link's tooltip** now offers a demo rather than an interview: "Schedule a live demo — we'll walk you through booking your regulars. No account, no card." **Note the mismatch this leaves**: the page it lands on (`app/venue-interest.html`) still opens "Run a venue? Tell us about it and we'll call you." A tooltip promising a walkthrough should land on a page offering one.
+
 - **2026-10-14 (The venue pitch was aimed at the wrong fear):** Everything venue-facing led with *"notify every qualified artist within a radius you choose"*. To a room owner that reads as **strangers turning up**, which is the single thing they are most afraid of — and it is not even what they would use the product for.
 
   The real shape of the business, from the user: a venue books the same **ten or twenty acts for about 90% of its year**. It does not want discovery. It wants to stop doing what it already does by text message. `preferred_artists` — with approval status, per-artist pay overrides, frequency limits and a priority notification window — *is* that product, and it was buried as feature three of eleven on a panel most visitors never open.

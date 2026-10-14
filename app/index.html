@@ -338,7 +338,6 @@
 </script>
 <body>
 
-
   <div class="hero" style="padding-top: 25px; padding-bottom: 0;">
     <img src="/app/static/img/gigsfill-logo.png" alt="GigsFill" style="height:72px;width:auto;margin-bottom:4px;display:block;margin-left:auto;margin-right:auto;">
     <p class="tagline" style="margin-bottom: 8px;">Live music, booked right.</p>
@@ -354,16 +353,15 @@
            click, because an artist reading this sentence would otherwise
            land on a page addressed to somebody else. -->
       <a id="heroPitch" href="/app/venue-interest.html"
-         title="Run a venue? Tell us how you book live music now and we'll call you — no account, no card."
+         title="Schedule a live demo — we'll walk you through booking your regulars. No account, no card."
          style="color: inherit; text-decoration: none; border-bottom: 1px dotted rgba(255,255,255,0.28);
                 padding-bottom: 1px;">
-        No more back-and-forth texting to lock down one Saturday.
         <span style="color: #e8ecf5; font-weight: 600;">Venues post their open nights, artists book them</span>
         — contracts and payment handled.
       </a>
     </p>
 
-    <div class="auth-panel" style="max-width: 420px; margin: 0 auto 20px auto;">
+    <div class="auth-panel" style="max-width: 640px; margin: 0 auto 20px auto;">
       <div class="field">
         <label style="text-align: left;">Email</label>
         <input type="email" id="email" placeholder="you@email.com" autocomplete="email">
@@ -388,7 +386,7 @@
          order reads sign in (returning users) → see what this is (new
          visitors) → ask for a demo. Someone who has just watched it is
          the person most likely to press the demo button. -->
-    <div class="auth-panel" style="max-width: 420px; margin: 0 auto 20px auto;">
+    <div class="auth-panel" style="max-width: 640px; margin: 0 auto 20px auto;">
       <!-- Same gradient treatment as the "Search for live music" panel below,
            copied verbatim so the two card headings cannot drift apart. -->
       <h3 style="text-align: center; margin-bottom: 12px; font-size: clamp(1rem, 3.6vw, 1.25rem); font-weight: 800; letter-spacing: -0.01em; background: linear-gradient(135deg, var(--purple) 0%, var(--cyan) 100%); background-clip: text; -webkit-background-clip: text; -webkit-text-fill-color: transparent;">GigsFill - Summary of Features</h3>
@@ -404,36 +402,6 @@
       </button>
     </div>
 
-    <!-- Request Live Demo — new prospects (venues + artists) submit
-         3 preferred time slots; Jonathan confirms one within 24h.
-         2026-08-12: wrapped in .auth-panel to match the "Search for
-         live music" panel below — same card treatment, gives the
-         section clear separation from adjacent content. -->
-    <div class="auth-panel" id="demo" style="max-width: 420px; margin: 0 auto 20px auto; text-align: center;">
-      <button id="requestDemoBtn" onclick="showDemoRequestModal()"
-        style="display:inline-flex;align-items:center;gap:8px;padding:12px 24px;background:transparent;border:1px solid rgba(139,92,246,0.4);border-radius:8px;color:transparent;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);background-clip:text;-webkit-background-clip:text;-webkit-text-fill-color:transparent;font-size:0.95rem;font-weight:600;cursor:pointer;transition:all 0.2s;letter-spacing:0.01em;"
-        onmouseover="this.style.borderColor='rgba(6,182,212,0.6)';this.style.boxShadow='0 0 0 3px rgba(139,92,246,0.08)';"
-        onmouseout="this.style.borderColor='rgba(139,92,246,0.4)';this.style.boxShadow='none';">
-        📅 Request a Live Demo
-      </button>
-      <div style="margin-top:10px;font-size:0.78rem;color:var(--text-gray);">
-        Not ready for a demo? <a href="#" onclick="event.preventDefault();showContactModal();" style="color:#7dd3fc;text-decoration:none;border-bottom:1px dashed rgba(125,211,252,0.5);">Send us a note</a>
-      </div>
-    </div>
-
-    <!-- Search for Live Music Section -->
-    <div class="auth-panel" style="max-width: 420px; margin: 0 auto 20px auto;">
-      <h3 style="text-align: center; margin-bottom: 12px; font-size: clamp(1rem, 3.6vw, 1.25rem); font-weight: 800; letter-spacing: -0.01em; background: linear-gradient(135deg, var(--purple) 0%, var(--cyan) 100%); background-clip: text; -webkit-background-clip: text; -webkit-text-fill-color: transparent;">Search for live music in your town.</h3>
-      <div class="field" style="position: relative;">
-        <label style="text-align: left;">City</label>
-        <input type="text" id="searchCity" placeholder="Enter city name..." autocomplete="off">
-      </div>
-
-      <div class="btn-group" style="grid-template-columns: 1fr; max-width: 200px; margin: 16px auto 8px auto;">
-        <button class="btn primary" onclick="findMusic()">Find Music</button>
-      </div>
-    </div>
-
       <!-- 2026-10-14: the venue pitch, stated plainly and high on the page.
            Everything venue-facing led with "notify every qualified artist
            within a radius", which reads to a room owner as strangers turning
@@ -443,6 +411,7 @@
            left to be discovered on the features panel. -->
       <div class="auth-panel" style="max-width: 640px; margin: 0 auto 20px auto; text-align: left;">
         <h3 style="text-align:center;margin-bottom:14px;font-size:clamp(1.05rem,3.8vw,1.35rem);font-weight:800;letter-spacing:-0.01em;background:linear-gradient(135deg,var(--purple) 0%,var(--cyan) 100%);background-clip:text;-webkit-background-clip:text;-webkit-text-fill-color:transparent;">
+          <span style="-webkit-text-fill-color:#a78bfa;color:#a78bfa;font-size:0.78em;letter-spacing:0.08em;">VENUES &mdash;</span>
           You already know who fills your room.
         </h3>
         <p style="margin:0 0 12px;font-size:0.95rem;line-height:1.65;color:var(--text-gray);">
@@ -462,6 +431,37 @@
              style="display:inline-block;background:#8b5cf6;color:#ffffff;padding:11px 24px;border-radius:6px;text-decoration:none;font-size:0.9rem;font-weight:600;">See how it works for venues &rarr;</a>
         </div>
       </div>
+
+    <!-- Request Live Demo — new prospects (venues + artists) submit
+         3 preferred time slots; Jonathan confirms one within 24h.
+         2026-08-12: wrapped in .auth-panel to match the "Search for
+         live music" panel below — same card treatment, gives the
+         section clear separation from adjacent content. -->
+    <div class="auth-panel" id="demo" style="max-width: 640px; margin: 0 auto 20px auto; text-align: center;">
+      <button id="requestDemoBtn" onclick="showDemoRequestModal()"
+        style="display:inline-flex;align-items:center;gap:8px;padding:12px 24px;background:transparent;border:1px solid rgba(139,92,246,0.4);border-radius:8px;color:transparent;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);background-clip:text;-webkit-background-clip:text;-webkit-text-fill-color:transparent;font-size:0.95rem;font-weight:600;cursor:pointer;transition:all 0.2s;letter-spacing:0.01em;"
+        onmouseover="this.style.borderColor='rgba(6,182,212,0.6)';this.style.boxShadow='0 0 0 3px rgba(139,92,246,0.08)';"
+        onmouseout="this.style.borderColor='rgba(139,92,246,0.4)';this.style.boxShadow='none';">
+        📅 Request a Live Demo
+      </button>
+      <div style="margin-top:10px;font-size:0.78rem;color:var(--text-gray);">
+        Not ready for a demo? <a href="#" onclick="event.preventDefault();showContactModal();" style="color:#7dd3fc;text-decoration:none;border-bottom:1px dashed rgba(125,211,252,0.5);">Send us a note</a>
+      </div>
+    </div>
+
+    <!-- Search for Live Music Section -->
+    <div class="auth-panel" style="max-width: 640px; margin: 0 auto 20px auto;">
+      <h3 style="text-align: center; margin-bottom: 12px; font-size: clamp(1rem, 3.6vw, 1.25rem); font-weight: 800; letter-spacing: -0.01em; background: linear-gradient(135deg, var(--purple) 0%, var(--cyan) 100%); background-clip: text; -webkit-background-clip: text; -webkit-text-fill-color: transparent;">Search for live music in your town.</h3>
+      <div class="field" style="position: relative;">
+        <label style="text-align: left;">City</label>
+        <input type="text" id="searchCity" placeholder="Enter city name..." autocomplete="off">
+      </div>
+
+      <div class="btn-group" style="grid-template-columns: 1fr; max-width: 200px; margin: 16px auto 8px auto;">
+        <button class="btn primary" onclick="findMusic()">Find Music</button>
+      </div>
+    </div>
+
   </div>
 
   <div class="container">
@@ -863,7 +863,6 @@
 <script src="/app/static/js/contact-modal.js?v=3"></script>
 <script src="/app/static/js/maintenance-banner.js"></script>
 <script src="/app/static/js/sw-register.js"></script>
-
 
 <!-- 2026-10-09: homepage traffic. Until now every tracked page_view came
      from the public gigs pages, so "who is looking at the homepage?" had no
