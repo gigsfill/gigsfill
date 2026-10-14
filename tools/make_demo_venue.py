@@ -82,8 +82,12 @@ VENUES = {
             "auto_flyers": 1, "require_same_day_approval": 1, "is_test": 1,
         },
     },
-    # Enegren Brewing's taproom, Moorpark. Address and details confirmed before
-    # showing it to them — a mockup with the wrong address sells nothing.
+    # Enegren Brewing's taproom, Moorpark. Address, suite, phone, website and
+    # Instagram all checked against their own site and listings on 2026-10-14
+    # — a mockup with the wrong address sells nothing. "The Alley" is their
+    # outdoor space, shared with Hearth Woodfire, Lucas Sellers Winery and The
+    # Craft House 805, which is why the venue is named for it rather than for
+    # the brewery alone.
     "enegren": {
         "email": "thealley@demo.gigsfill.com",
         "password": "TheAlley2026!",
@@ -91,20 +95,32 @@ VENUES = {
         "nights": FRI_SAT,
         "venue": {
             "venue_name": "The Alley at Enegren Brewing",
-            "description": ("German-style lagers and live music in the Alley, "
-                            "Enegren Brewing Company's outdoor taproom."),
-            "address_line_1": "444 Zachary St",
+            "description": ("German-style craft lagers and live music in The Alley, "
+                            "Enegren Brewing Company's outdoor taproom and biergarten. "
+                            "Twelve taps, food from the neighbouring kitchens, and a "
+                            "family-friendly yard built for a band."),
+            "address_line_1": "444 Zachary St #120",
             "city": "Moorpark", "state": "CA", "postal_code": "93021",
             "latitude": 34.2886, "longitude": -118.8814,
+            "website_url": "https://enegrenbrewing.com/",
+            "website_public": 1,
+            "instagram_url": "https://www.instagram.com/enegrenbrewing/",
             "timezone": "America/Los_Angeles",
-            "venue_size": 100, "has_stage": 1,
-            "stage_width_ft": 12, "stage_depth_ft": 8,
-            "load_in_out_details": "Load in through the roll-up door into the Alley.",
+            # These mirror what the user tuned on the Wolfe Canyon demo on
+            # 2026-10-14, so the two mockups are configured the same way.
+            # `has_stage = 0` is also the cautious reading: claiming a stage a
+            # venue may not have is a claim about their room, and "no stage"
+            # is the one a band can plan around either way.
+            "venue_size": 100, "has_stage": 0,
+            "stage_width_ft": 10, "stage_depth_ft": 8,
+            "load_in_out_details": "Load in/out through the Alley gate.",
             "arrival_time_type": "no_earlier_than",
-            "arrival_no_earlier_than_hour": 5, "arrival_no_earlier_than_period": "PM",
-            "default_pay_dollars": 300,
+            "arrival_no_earlier_than_hour": 3, "arrival_no_earlier_than_period": "PM",
+            "default_pay_dollars": 200,
             "bar_tab_details": "2 drinks per performer.",
-            "food_tab_details": "Food truck most nights.",
+            # True of The Alley: Enegren shares the yard with Hearth Woodfire,
+            # Lucas Sellers Winery and The Craft House 805.
+            "food_tab_details": "No food tab — food available from the kitchens in the Alley.",
             "artist_frequency_days": 30, "payment_status": "active",
             "auto_flyers": 1, "require_same_day_approval": 1, "is_test": 1,
         },

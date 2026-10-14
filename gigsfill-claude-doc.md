@@ -22,6 +22,14 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified without sending anything: `send_email` intercepted in-process (1 message captured, nothing left the machine), idempotence confirmed on a second call, `notified_at` restored afterwards; the admin card driven against stubbed data in Chromium, covering render, the confirm text, the POST body and the result note.
 
+- **2026-10-14r (The second demo venue: The Alley at Enegren Brewing):** `python tools/make_demo_venue.py --venue enegren --until 2026-12-31 --booked 0.5 --start 19:00 --end 22:00` — venue #20, user #48, login `thealley@demo.gigsfill.com`. Structurally identical to Wolfe Canyon: **21 nights, 11 booked, 10 open, every one carrying `is_multi_slot = 1` and a `gig_slots` row**, Fri/Sat 7–10pm through 2026-12-31, six distinct placeholder bands, privacy audit PRIVATE AND SILENT.
+
+  **Details checked rather than guessed.** The earlier config had "444 Zachary St"; it is **444 Zachary St #120**, and the suite matters on a mockup whose whole job is to look like the venue's own record. Website and Instagram verified from their own site and pre-filled, so this one does not need the manual edit Wolfe Canyon did. "The Alley" is their outdoor yard, shared with Hearth Woodfire, Lucas Sellers Winery and The Craft House 805 — which is why the venue is named for the space rather than the brewery.
+
+  **The settings the user tuned on Wolfe Canyon were mirrored into the script's defaults** — arrival from 3pm, $200 default pay, no stage, no food tab — so the two demos are configured the same way and a rebuild keeps it. `has_stage = 0` is also the cautious reading: claiming a stage a venue may not have is a claim about their room.
+
+  **The one real difference, and it cannot be scripted: media.** Wolfe Canyon has a logo and three photos because the user uploaded them; The Alley has none, so its hero is a flat gradient and its gallery is empty. Everything else matches.
+
 - **2026-10-14q (Demo gigs had no slot rows, so the Gig Details dialog was empty):** The Edit Gig popup on a booked demo gig showed no timeslot and no band. Cause: `tools/make_demo_venue.py` inserted into `gigs` alone.
 
   **Every gig on this platform carries at least one `gig_slots` row.** `create_gig` says so in a comment — *"Always create slots (every gig uses slots)"* (`routes/gigs.py:1223`) — and hardcodes `is_multi_slot: 1` even for a single slot. The demo gigs had `is_multi_slot = 0` and zero slots, so the dialog had nothing to read. Confirmed against venue #1's real gigs: `multi=1, slots=1` on every one.
