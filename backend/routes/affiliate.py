@@ -953,30 +953,26 @@ def accrue_affiliate_earnings(db, transaction_id: int):
         return
 
     rate = _current_rate(db, referral)
-    # Audit fix (May 2026 part 9): the affiliate referral commission is a
-    # split of the gigsfill PLATFORM FEE — not a slice of the artist's pay.
-    # Previously this multiplied by `txn.amount_cents` (the artists' total
-    # pay), so a 5% rate on a $100 gig accrued $5 to the affiliate when the
-    # platform only earned $10 commission to begin with — a 10× overpay.
-    # Fee base is now `commission_cents` (the platform's actual revenue on
-    # that txn).
+    # THE COMMISSION BASE IS THE GIG PAY. 2026-10-14, by decision: "1% of the
+    # gig fee, not the platform fee — gig is $300, affiliate gets $3."
     #
-    # Audit fix (May 2026 part 9c): the fallback to amount_cents must ONLY
-    # fire for LEGACY rows where commission_cents was never populated
-    # (NULL). For free-trial / promo venues where platform_fee_percent=0,
-    # commission_cents legitimately = 0, and the old `<= 0` fallback
-    # re-triggered the 10× overpay we just fixed. Use `is None` to detect
-    # truly-unpopulated rows; treat real-zero as "no platform revenue → no
-    # affiliate commission."
-    _comm_raw = txn["commission_cents"]
-    if _comm_raw is None:
-        fee_base = int(txn["amount_cents"] or 0)
-        logger.warning(
-            f"[AFFILIATE] txn {transaction_id}: commission_cents is NULL (legacy row?); "
-            f"falling back to amount_cents={fee_base}. This row should be backfilled."
-        )
-    else:
-        fee_base = int(_comm_raw)
+    # This deliberately reverses the May 2026 part 9 fix, which moved the base
+    # from `amount_cents` to `commission_cents` because a *5%* rate against the
+    # gig was paying the affiliate half of everything GigsFill earned. The
+    # problem then was the rate, not the base. At 1% the base can be the gig
+    # again and the sentence an affiliate reads — "you earn 1% of every gig
+    # they book" — is literally what the code does, with no conversion in
+    # between.
+    #
+    # KNOW WHAT THIS COSTS. The platform fee is 5% of the gig, so 1% of the gig
+    # is **20% of GigsFill's revenue on that booking**, before Stripe. If the
+    # rate is ever raised, check `tools/affiliate_economics.py` first: at 2% of
+    # the gig, a typical $200 booking nets GigsFill under a dollar.
+    #
+    # Zero-fee bookings (free-trial or promo venues, platform_fee_percent = 0)
+    # still accrue, because the commission no longer depends on there being a
+    # platform fee. That is intended: the affiliate brought the venue either way.
+    fee_base = int(txn["amount_cents"] or 0)
     earned_cents = int(fee_base * rate / 100)
     if earned_cents <= 0:
         return
@@ -1504,6 +1500,26 @@ async def update_affiliate_settings(request: Request, user=Depends(get_current_u
             except: raise HTTPException(400, f"{key}: must be a number")
             if f < 0 or f > 50:
                 raise HTTPException(400, f"{key}: must be between 0 and 50 (percent)")
+            # 2026-10-14: the commission base became the GIG PAY, not the
+            # platform fee, so this number is now directly comparable with
+            # the platform fee percent — and must stay below it. At equal
+            # rates GigsFill hands the affiliate every cent it collects and
+            # still pays Stripe; above it, every booking loses money. The
+            # old 0–50 bound was harmless when the base was the fee itself
+            # and is a loaded gun now.
+            fee_pct = 0.0
+            try:
+                row = db.execute(text(
+                    "SELECT setting_value FROM platform_settings "
+                    "WHERE setting_key = 'platform_fee_percent'")).scalar()
+                fee_pct = float(row or 0)
+            except Exception:
+                fee_pct = 0.0
+            if fee_pct > 0 and f >= fee_pct:
+                raise HTTPException(400, (
+                    f"{key}: {f}% of the gig would be at or above the {fee_pct}% platform "
+                    f"fee — GigsFill would pay out more than it collects on every booking. "
+                    f"Keep it below {fee_pct}%; 1% is the intended rate."))
             return str(f)
         if key == "affiliate_reduced_after_days":
             try: i = int(float(raw))

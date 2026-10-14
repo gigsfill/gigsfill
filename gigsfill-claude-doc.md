@@ -22,6 +22,22 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified without sending anything: `send_email` intercepted in-process (1 message captured, nothing left the machine), idempotence confirmed on a second call, `notified_at` restored afterwards; the admin card driven against stubbed data in Chromium, covering render, the confirm text, the POST body and the result note.
 
+- **2026-10-14i (Affiliate commission is 1% of the GIG, and the fee cap is $50):** Prompted by the right question from the user — *"we also have a 1% affiliate fee built in, so I can lose money with all this, right?"* The answer was yes in two places, and the setting was not 1% at all.
+
+  **The rate was 10, not 1.** `affiliate_rate_percent = 10` against a base of `commission_cents`, i.e. 10% of the platform fee — the code's own default is 1.0 and its docstring says "typically 1.0%", so the live value was the default times ten. Now **1% of the gig pay**: a $300 booking pays the affiliate $3. Reduced rate 5 → 0.5.
+
+  **This reverses the May 2026 part 9 fix** that moved the base from `amount_cents` to `commission_cents`. That fix was right at the time: a *5%* rate against the gig was paying out half of GigsFill's revenue. The problem then was the rate, not the base. At 1% the base can be the gig again, and the sentence an affiliate reads is literally what the code does, with no conversion in between. Note the consequence: zero-fee bookings (free-trial venues) now accrue, because the commission no longer depends on a platform fee existing. Intended — the affiliate brought the venue either way.
+
+  **Cap raised $30 → $50.** The $30 cap meant a gig paying over ~$900 cost GigsFill money, because the fee froze while Stripe's 2.9% kept climbing. $50 moves break-even to about **$1,157 with an affiliate, $1,524 without**. The largest gig ever posted on the site is $300, so this was a future problem; it would have bitten the first wedding or corporate booking.
+
+  **The real cost nobody had counted: Stripe's $2/month per active Express account.** Separate charges + transfers means platform-handled Connect pricing, so every artist who receives a payout in a month costs $2. At the site's median $200 gig, one booking nets about $0.86 after the affiliate — so **an artist who plays once a month loses money**; two a month is fine. The economics only work on artists who play repeatedly, which is precisely what the Preferred-artist pitch is built to produce.
+
+  **Wording made consistent**, because the ambiguity is what let a 10 get typed in. The admin field is now "Initial Rate (% of gig pay)" with the consequence spelled out underneath; the affiliate dashboard prints the rate directly instead of deriving it from the platform fee (the old `rate × fee ÷ 100` would now read 0.05%); both dashboard sentences share one `affiliateRateText()` helper; `legal.html` names the gig pay as the base.
+
+  **A guard, server-side**: the rate must stay **below** `platform_fee_percent`. At or above it GigsFill pays out everything it collects and still owes Stripe. Tested live — 1% and 0.5% accepted, 5% and 10% rejected with an explanation. The form max went 10 → 3. The old 0–50 bound was harmless when the base was the fee itself and is a loaded gun now.
+
+  841 passing; no upcoming transactions needed re-pricing.
+
 - **2026-10-14h (The new-conversation user picker: newest first, paged, and it says who you already wrote to):** Three changes to the picker behind **Messages → User Messages → + New Conversation**, in `app/static/js/admin-user-messages.js`.
 
   **Sorted by join date, newest first.** It was alphabetical, which was fine at 11 users and is the wrong order now: the people worth writing to are the ones who just signed up, and sorting by name scatters them through the list. Each row carries a right-aligned `joined today` / `joined 3d ago` / `joined Sep 12`.

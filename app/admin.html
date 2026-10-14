@@ -2017,13 +2017,16 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
               <div style="font-size:0.75rem;font-weight:700;color:var(--cyan);text-transform:uppercase;letter-spacing:.05em;margin-bottom:12px;">Payout Rates</div>
               <div style="display:flex;flex-direction:column;gap:10px;">
                 <div style="display:flex;align-items:center;gap:16px;padding:10px 14px;background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:6px;">
-                  <span style="font-size:0.78rem;color:var(--text-gray);flex:1;">Initial Rate (%)</span>
-                  <input type="number" id="affRatePercent" step="0.1" min="0" max="10" placeholder="1.0" onblur="saveAffSettings()"
+                  <span style="font-size:0.78rem;color:var(--text-gray);flex:1;">Initial Rate (% of gig pay)
+                    <span style="display:block;font-size:0.68rem;color:var(--text-muted);margin-top:2px;">
+                      1% of a $300 gig pays the affiliate $3. The platform fee is 5% of the gig,
+                      so 1% here is 20% of GigsFill's revenue on that booking.</span></span>
+                  <input type="number" id="affRatePercent" step="0.1" min="0" max="3" placeholder="1.0" onblur="saveAffSettings()"
                     style="width:80px;padding:5px 8px;font-size:0.78rem;background:#151b28;border:1px solid var(--border);border-radius:5px;color:var(--text-white);text-align:right;">
                 </div>
                 <div style="display:flex;align-items:center;gap:16px;padding:10px 14px;background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:6px;">
-                  <span style="font-size:0.78rem;color:var(--text-gray);flex:1;">Reduced Rate After Cutoff (%)</span>
-                  <input type="number" id="affReducedRate" step="0.1" min="0" max="10" placeholder="0.5" onblur="saveAffSettings()"
+                  <span style="font-size:0.78rem;color:var(--text-gray);flex:1;">Reduced Rate After Cutoff (% of gig pay)</span>
+                  <input type="number" id="affReducedRate" step="0.1" min="0" max="3" placeholder="0.5" onblur="saveAffSettings()"
                     style="width:80px;padding:5px 8px;font-size:0.78rem;background:#151b28;border:1px solid var(--border);border-radius:5px;color:var(--text-white);text-align:right;">
                 </div>
                 <div style="display:flex;align-items:center;gap:16px;padding:10px 14px;background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:6px;">

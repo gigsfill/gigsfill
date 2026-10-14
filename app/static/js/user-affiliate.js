@@ -77,32 +77,34 @@ async function loadAffChecklist() {
 
 // What the affiliate link actually earns.
 //
-// This used to read "you'll earn a commission on every gig they book",
-// which names no rate and no base — so people filled in their own number,
-// and the number they imagine is a percentage of the gig. It isn't: the
-// commission is a share of GigsFill's platform fee, which is a fraction of
-// a fraction. Saying so plainly is the difference between an affiliate who
-// is pleased and one who feels misled.
+// This used to read "you'll earn a commission on every gig they book", which
+// names no rate and no base — so people filled in their own number. Then it
+// derived a share-of-the-gig from the platform fee, because the commission
+// used to be a cut of that fee.
 //
-// The rate is read from platform_settings via /program-settings rather than
-// written into the sentence, so changing the setting can never leave this
-// copy lying.
+// Since 2026-10-14 the commission IS a percentage of the gig (see
+// routes/affiliate.py). So the rate is printed as it stands, with no
+// conversion: `affiliate_rate_percent` of 1 means 1% of the gig, and a $300
+// booking pays the affiliate $3. The old `rate × fee ÷ 100` arithmetic would
+// now say 0.05%, which is both wrong and insulting.
+//
+// Still read from platform_settings via /program-settings rather than written
+// into the sentence, so changing the setting cannot leave this copy lying.
 var _affSettings = null;
 
-function affiliateExplainerText() {
-  // Stated as a share of the GIG, because that is how everyone reads
-  // "commission" anyway and it is the number that means something. It is
-  // computed, not written down: the commission is a cut of the platform
-  // fee, so its value as a share of the gig is rate × fee ÷ 100. Change
-  // either setting and this sentence follows instead of quietly lying.
+// The rate as a phrase, so every sentence on this page says the same thing.
+function affiliateRateText() {
   var rate = _affSettings && _affSettings.rate_percent;
-  var fee  = _affSettings && _affSettings.platform_fee_percent;
-  var share = null;
-  if (typeof rate === "number" && typeof fee === "number" && rate > 0 && fee > 0) {
-    share = rate * fee / 100;
-    // 1 not 1.0, but 0.25 keeps its decimals.
-    share = (Math.round(share * 100) / 100).toString();
-  }
+  return (typeof rate === "number" && rate > 0)
+    ? (Math.round(rate * 100) / 100) + "%"
+    : "a commission";
+}
+
+function affiliateExplainerText() {
+  var rate = _affSettings && _affSettings.rate_percent;
+  var share = (typeof rate === "number" && rate > 0)
+    ? (Math.round(rate * 100) / 100).toString()    // 1 not 1.0; 0.5 keeps its decimal
+    : null;
   return "Share this link with venue owners. When they sign up using it, " +
          "they're permanently linked to your affiliate account and you'll earn " +
          (share ? share + "% of every gig they book" : "a share of every gig they book") +
@@ -1158,7 +1160,7 @@ async function checkAffW9Prompt() {
       <div style="background:#1a1f2e;border:1px solid rgba(16,185,129,0.4);border-radius:14px;padding:32px 36px;max-width:480px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,0.6);text-align:center;">
         <h2 style="margin:0 0 10px;font-size:1.2rem;font-weight:700;color:#10b981;">You're now affiliated with ${d.referral_count} venue${d.referral_count>1?'s':''}!</h2>
         <p style="margin:0 0 20px;font-size:0.88rem;line-height:1.6;color:var(--text-gray);">
-          Congrats — you'll earn a commission on every gig booked at the venue${d.referral_count>1?'s':''} you referred.<br><br>
+          Congrats — you'll earn ${affiliateRateText()} of every gig booked at the venue${d.referral_count>1?'s':''} you referred.<br><br>
           <strong style="color:#f59e0b;">Before we can pay you:</strong> Please complete your ${missingNames}. We can't release affiliate payouts until ${missing.length === 1 ? 'this is' : 'these are'} on file.
         </p>
         <div style="display:flex;flex-direction:column;gap:10px;">
