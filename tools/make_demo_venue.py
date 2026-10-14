@@ -19,12 +19,14 @@ them were not true of `is_test` when this was written:
   3. No vanity slug, so there is no guessable friendly URL.
   4. An account on a domain that receives no mail.
 
-WHY NO PLACEHOLDER ARTISTS. The obvious version of this seeds fake bands so
-the calendar looks busy. Don't: `artists` has no `is_test` column, so every
-invented band would appear in the public artist directory, and a real artist
-browsing would find "Whisky Kick" listed at a venue that never booked them.
-An all-open calendar is also the better demo — it is what a venue's first
-week on GigsFill actually looks like.
+PLACEHOLDER BANDS. A calendar of nothing but open nights shows the product
+but not the point; half-booked shows both. The calendar reads a booked gig's
+name from a join on `artists` (routes/gigs.py:1491), so the bands have to be
+real rows — which is why `artists.is_test` was added on 2026-10-14, mirroring
+`venues.is_test`. Without it every invented band would turn up in the
+directory real venues browse. The placeholders carry no `user_id`, so nothing
+can email them, and `(Fake Artist)` is in the name so nobody is confused about
+what they are looking at.
 
 THE SETUP GATES. A new venue meets two blockers before it can be shown:
 the onboarding checklist (which *hard-gates the Add Gig modal* —
@@ -40,6 +42,7 @@ and Stripe would reject the ids cleanly if it ever saw them.
     python tools/make_demo_venue.py --venue enegren --weeks 8
 """
 import argparse
+import random
 import sys
 from datetime import date, timedelta
 
@@ -156,23 +159,99 @@ def _clear_setup_gates(db, vid):
                     "payment_suspension_reason=NULL WHERE id=:v"), {"v": vid})
 
 
-def _post_nights(db, vid, nights, weeks, pay):
-    """Post open nights, skipping any date already on the calendar."""
+# Placeholder acts. Every name says "(Fake Artist)" so a venue owner reading
+# the calendar over your shoulder is never misled about what they are seeing.
+FAKE_BANDS = [
+    "80s Cover Band (Fake Artist)",
+    "90s Cover Band (Fake Artist)",
+    "Taylor Swift (Fake Artist)",
+    "Bon Jovi (Fake Artist)",
+    "The Tribute Kings (Fake Artist)",
+    "Acoustic Duo (Fake Artist)",
+    "Classic Rock Revival (Fake Artist)",
+    "Country Road Band (Fake Artist)",
+]
+
+
+def _ensure_fake_artists(db, city, state):
+    """Create the placeholder acts once. `is_test = 1` keeps them out of the
+    artist directory; no `user_id` means nothing can ever email them."""
+    ids = []
+    for name in FAKE_BANDS:
+        aid = db.execute(text("SELECT id FROM artists WHERE name = :n"),
+                         {"n": name}).scalar()
+        if not aid:
+            db.execute(text(
+                "INSERT INTO artists (name, city, state, artist_type, band_formats, "
+                "styles, is_test, created_at) VALUES (:n, :c, :s, 'Live Band', "
+                "'Solo,Duo,Trio,Full Band', 'Rock,Country,Pop', 1, CURRENT_TIMESTAMP)"),
+                {"n": name, "c": city, "s": state})
+            aid = db.execute(text("SELECT id FROM artists WHERE name = :n"),
+                             {"n": name}).scalar()
+        ids.append(aid)
+    return ids
+
+
+def _post_nights(db, vid, nights, weeks, pay, until=None, booked_ratio=0.0,
+                 start="20:00", end_time="23:00", city="", state=""):
+    """Post nights, skipping any date already on the calendar.
+
+    `booked_ratio` of them are marked booked against a placeholder act, so the
+    calendar shows both states.
+
+    Seeded-random, not alternating. Strict alternation was tried first and it
+    lined up exactly with the Friday/Saturday pairing — every Friday booked,
+    every Saturday open — which reads as "this venue never books Saturdays",
+    and it used only half the band list. Seeding on the venue id keeps the
+    result stable across re-runs so the demo does not reshuffle itself between
+    showings.
+    """
     have = {r[0] for r in db.execute(text("SELECT date FROM gigs WHERE venue_id=:v"),
                                      {"v": vid}).fetchall()}
-    made = []
-    d, end = date.today() + timedelta(days=1), date.today() + timedelta(weeks=weeks)
-    while d <= end:
-        if d.weekday() in nights and d.isoformat() not in have:
+    acts = _ensure_fake_artists(db, city, state) if booked_ratio > 0 else []
+    rnd = random.Random(vid)
+
+    # Collect the candidate dates first, then choose the booked ones per
+    # MONTH. A flat random draw left the first month entirely open, and the
+    # month the venue owner lands on is the only one some of them will look
+    # at. Stratifying guarantees every month reads as half covered.
+    cands = []
+    d = date.today() + timedelta(days=1)
+    last = until or (date.today() + timedelta(weeks=weeks))
+    while d <= last:
+        # Nobody books a band on Christmas Eve or Christmas Day; leaving them
+        # on the calendar is the kind of detail a venue owner notices.
+        if (d.month, d.day) not in ((12, 24), (12, 25)) \
+                and d.weekday() in nights and d.isoformat() not in have:
+            cands.append(d)
+        d += timedelta(days=1)
+
+    take_dates = set()
+    if acts and booked_ratio > 0:
+        by_month = {}
+        for c in cands:
+            by_month.setdefault((c.year, c.month), []).append(c)
+        for _m, days in sorted(by_month.items()):
+            k = max(1, round(len(days) * booked_ratio)) if days else 0
+            for c in rnd.sample(days, min(k, len(days))):
+                take_dates.add(c)
+
+    made, booked, n = [], 0, 0
+    for d in cands:
+        if True:
+            take = d in take_dates
+            aid = rnd.choice(acts) if take else None
             db.execute(text(
                 "INSERT INTO gigs (venue_id, date, start_time, end_time, pay, status, "
-                "artist_type, band_formats, styles, created_at) "
-                "VALUES (:v, :d, '20:00', '23:00', :p, 'open', 'Live Band', "
+                "artist_id, artist_type, band_formats, styles, created_at) "
+                "VALUES (:v, :d, :st, :et, :p, :status, :aid, 'Live Band', "
                 "'Solo,Duo,Trio,Full Band', 'Rock,Country,Pop', CURRENT_TIMESTAMP)"),
-                {"v": vid, "d": d.isoformat(), "p": pay})
+                {"v": vid, "d": d.isoformat(), "st": start, "et": end_time, "p": pay,
+                 "status": "booked" if take else "open", "aid": aid})
             made.append(d)
-        d += timedelta(days=1)
-    return made
+            booked += 1 if take else 0
+            n += 1
+    return made, booked
 
 
 def _audit(db, vid):
@@ -198,6 +277,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--venue", choices=sorted(VENUES), help="which demo to build")
     ap.add_argument("--weeks", type=int, default=6, help="how many weeks of nights to post")
+    ap.add_argument("--until", help="post through this date instead (YYYY-MM-DD)")
+    ap.add_argument("--booked", type=float, default=0.0,
+                    help="> 0 books every other night against a placeholder act")
+    ap.add_argument("--start", default="20:00", help="gig start time (HH:MM)")
+    ap.add_argument("--end", default="23:00", help="gig end time (HH:MM)")
     ap.add_argument("--list", action="store_true", help="show the existing demo venues")
     args = ap.parse_args()
 
@@ -219,13 +303,19 @@ def main():
     uid, new_u = _upsert_user(db, spec)
     vid, new_v = _upsert_venue(db, uid, spec["venue"])
     _clear_setup_gates(db, vid)
-    made = _post_nights(db, vid, spec["nights"], args.weeks, spec["venue"]["default_pay_dollars"])
+    until = None
+    if args.until:
+        until = date.fromisoformat(args.until)
+    made, booked = _post_nights(
+        db, vid, spec["nights"], args.weeks, spec["venue"]["default_pay_dollars"],
+        until=until, booked_ratio=args.booked, start=args.start, end_time=args.end,
+        city=spec["venue"]["city"], state=spec["venue"]["state"])
     db.commit()
 
     print(f"  {spec['venue']['venue_name']}")
     print(f"    user  #{uid} {'(created)' if new_u else '(existing)'}  {spec['email']}")
     print(f"    venue #{vid} {'(created)' if new_v else '(existing)'}")
-    print(f"    posted {len(made)} new open night(s)")
+    print(f"    posted {len(made)} new night(s) — {booked} booked, {len(made)-booked} open")
     print("    privacy audit:")
     ok = _audit(db, vid)
     print(f"\n    login: {spec['email']} / {spec['password']}")

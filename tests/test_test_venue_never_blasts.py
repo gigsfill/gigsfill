@@ -83,3 +83,46 @@ def test_blast_sql_excludes_a_test_venue(db):
     picked = [r[0] for r in db.execute(sql).fetchall()]
     assert 9001 not in picked, "a test venue's open gig was selected for blasting"
     assert 9002 in picked, "a real venue's open gig was wrongly excluded"
+
+
+def test_artist_directory_excludes_test_artists(db):
+    """Placeholder bands exist as real rows but must not be browsable.
+
+    A demo venue's calendar can only show a booked gig by joining `artists`
+    for the name (routes/gigs.py:1491), so the fake acts have to be real
+    rows. `artists.is_test` keeps them out of the directory real venues
+    search. Without this filter a venue looking for a band would find
+    "Taylor Swift (Fake Artist)".
+    """
+    cols = [r[1] for r in db.execute(text("PRAGMA table_info(artists)")).fetchall()]
+    if "is_test" not in cols:
+        db.execute(text("ALTER TABLE artists ADD COLUMN is_test INTEGER DEFAULT 0"))
+
+    # The in-memory schema declares artists.user_id NOT NULL; the live SQLite
+    # database has it nullable, which is why the real placeholder bands carry
+    # no owner at all. Supply one here rather than depend on either shape.
+    db.execute(text("INSERT INTO users (id, email, password_hash) "
+                    "VALUES (9100, 'fake@example.invalid', 'x')"))
+    db.execute(text("INSERT INTO artists (id, user_id, name, city, state, is_test) "
+                    "VALUES (9101, 9100, 'Placeholder Band (Fake Artist)', 'X', 'CA', 1)"))
+    db.execute(text("INSERT INTO artists (id, user_id, name, city, state, is_test) "
+                    "VALUES (9102, 9100, 'A Real Band', 'X', 'CA', 0)"))
+
+    # The query /api/artists/search runs.
+    names = [r[0] for r in db.execute(text(
+        "SELECT name FROM artists WHERE deleted_at IS NULL "
+        "AND COALESCE(is_test, 0) = 0 AND id IN (9101, 9102)")).fetchall()]
+    assert "Placeholder Band (Fake Artist)" not in names, \
+        "a test artist is visible in the artist directory"
+    assert "A Real Band" in names, "a real artist was wrongly excluded"
+
+
+def test_artist_search_endpoint_filters_is_test():
+    """The filter is in the endpoint's source, not only in this test's SQL."""
+    src = (ROOT / "backend/routes/artists.py").read_text()
+    i = src.find('@router.get("/api/artists/search")')
+    assert i > 0, "artist search endpoint not found"
+    body = src[i:i + 2000]
+    assert "is_test" in body, (
+        "/api/artists/search lost its is_test filter — placeholder bands from "
+        "demo venues would appear in the directory real venues browse")

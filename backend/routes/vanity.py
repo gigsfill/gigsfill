@@ -223,14 +223,19 @@ def ensure_slug_for(db, entity_type: str, entity_id: int, name_hint: str = '') -
     # from gig search and silent on email, and still leaked via its own
     # vanity URL. Returning the internal path keeps every caller working
     # (they want a link; they get one that needs a session).
-    if entity_type == 'venue':
+    _table = 'venues' if entity_type == 'venue' else 'artists'
+    try:
         is_test = db.execute(
-            text("SELECT COALESCE(is_test, 0) FROM venues WHERE id = :i"),
+            text(f"SELECT COALESCE(is_test, 0) FROM {_table} WHERE id = :i"),
             {"i": entity_id},
         ).scalar()
-        if is_test:
-            logger.info(f"[VANITY] refusing to mint a public slug for test venue #{entity_id}")
-            return f"/app/venue-profile.html?venue_id={entity_id}"
+    except Exception:
+        is_test = 0          # column not present yet on an un-migrated database
+    if is_test:
+        logger.info(f"[VANITY] refusing to mint a public slug for test "
+                    f"{entity_type} #{entity_id}")
+        page = 'venue-profile' if entity_type == 'venue' else 'artist-profile'
+        return f"/app/{page}.html?{entity_type}_id={entity_id}"
 
     base = slugify(name_hint) or f"{entity_type}{entity_id}"
     if not is_valid_slug(base):

@@ -148,6 +148,11 @@ def search_artists(user=Depends(get_current_user), db=Depends(get_db)):
                     COALESCE(styles, '') as styles
                 FROM artists
                 WHERE deleted_at IS NULL
+                  -- Placeholder bands on a demo venue's calendar are real rows
+                  -- (the calendar reads the name from a join), so they must be
+                  -- kept out of the directory real venues browse. Same flag and
+                  -- same reasoning as venues.is_test. 2026-10-14.
+                  AND COALESCE(is_test, 0) = 0
                 ORDER BY name ASC
             """)
         ).mappings().all()

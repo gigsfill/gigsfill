@@ -22,6 +22,18 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified without sending anything: `send_email` intercepted in-process (1 message captured, nothing left the machine), idempotence confirmed on a second call, `notified_at` restored afterwards; the admin card driven against stubbed data in Chromium, covering render, the confirm text, the POST body and the result note.
 
+- **2026-10-14n (`artists.is_test`, and a half-booked demo calendar through December):** The Wolfe Canyon demo now shows 21 nights, Fri/Sat 7–10pm, through 2026-12-31 — **11 booked, 10 open**.
+
+  **This forced the artist flag.** A booked chip gets its name from a join on `artists` (`routes/gigs.py:1491`), so placeholder bands cannot be free text: they have to be real rows. Which is exactly the pollution that argued against them in 14l. So `artists.is_test` now exists, mirroring `venues.is_test` — added in `db.py` via `_add_columns`, mirrored by hand in `models.py`, and filtered in **`/api/artists/search`**, the one listing a real user can reach (it backs both the Find Artists browse page and the venue calendar's artist search). `ensure_slug_for` refuses test artists too, so none of them can mint a public URL. Verified: the directory returns 13 real artists and **0** placeholders, while 8 placeholders exist.
+
+  The bands carry **no `user_id`**, so nothing can email them, and every name ends in **"(Fake Artist)"** so a venue owner reading over your shoulder is never misled.
+
+  **Two distribution bugs, both caught by looking at the output rather than the code.** Strict alternation lined up exactly with the Friday/Saturday pairing — every Friday booked, every Saturday open, which reads as *"this venue never books Saturdays"* — and it used only half the band list. A flat seeded random fixed that but left **October entirely open**, and the month the owner lands on is the only one some of them will look at. The fill is now **stratified per month**: Oct 3/3, Nov 4/4, Dec 4/3. Seeded on the venue id so re-runs do not reshuffle the demo between showings. Christmas Eve and Christmas Day are skipped.
+
+  Red chips are correct, not an error state — `.gig.booked { background: #dc3545 }` is the app's site-wide colour for booked.
+
+  **Noted, not fixed:** `models.py` declares `artists.user_id` NOT NULL while the live SQLite database has it nullable. The placeholder bands rely on the live shape. 846 passing.
+
 - **2026-10-14m (The background-image picker: an upload you could not use, and a dialog Escape destroyed):** Reported as two things — "uploaded two pictures but had to refresh the page to use them in background image" and "I can't add logo on top of background image". They turned out to be one real bug each, and the second was not what it looked like.
 
   **The upload.** `cover-picker.js` has a `reload()` carrying the comment *"Called again after an upload or delete so the tiles stay current"* — and **nothing ever called it**. Its tiles were whatever had been fetched at page load. Fixed in two places: `open()` now re-fetches (paints the cached list first so it never opens empty), and `loadVenueMedia()` / the artist `loadMedia()` call `reload()` when they finish — hooked at the loader rather than at each upload site, so deletes and caption edits are covered too.

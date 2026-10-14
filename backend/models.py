@@ -89,6 +89,7 @@ class Artist(Base):
     # Bumped to revoke calendar-feed URLs (see services/calendar_feed.py).
     calendar_feed_rev = Column(Integer, default=0)
     created_at = Column(DateTime, default=datetime.utcnow)
+    is_test = Column(Integer, default=0)  # mirrors venues.is_test
 
     user = relationship("User")
 

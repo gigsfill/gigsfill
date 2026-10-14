@@ -2108,6 +2108,12 @@ def setup_database():
     # were bookable by any artist who signed up, which would have had a real
     # musician arranging a Saturday around a test record.
     _add_columns(cursor, "venues", ["is_test INTEGER DEFAULT 0"])
+    # Mirrors venues.is_test. Needed because a demo venue's calendar can only
+    # show a booked gig by joining a real `artists` row for the name
+    # (routes/gigs.py:1491), so placeholder bands have to exist — and without
+    # this flag they would appear in the artist directory that real venues
+    # browse. 2026-10-14.
+    _add_columns(cursor, "artists", ["is_test INTEGER DEFAULT 0"])
 
     _add_columns(cursor, "venue_prospects", [
         "source TEXT DEFAULT 'seed'",
