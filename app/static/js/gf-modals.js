@@ -343,10 +343,52 @@
   //
   // `.modal-overlay` is this app's marker for that kind: those get
   // hidden, everything else still gets removed.
+  // 2026-10-14: `.modal-overlay` was too narrow a test. The cover picker's
+  // dialog is `.gf-cover-modal`, lives in venue-edit.html and artist-edit.html
+  // as page markup, and is shown/hidden by toggling `.open` — so Escape
+  // removed the node and "Set Background Image" was dead until a page reload,
+  // throwing "Cannot read properties of null" from its own close(). Exactly
+  // the failure the comment above describes for #gigModal, in a modal that
+  // happened not to use that one class name.
+  //
+  // The general rule is not a class name: **anything that was in the page's
+  // HTML is page markup and must never be removed**, because the page expects
+  // to reuse it. Everything the app injects at runtime is built again next
+  // time and is safe to remove. So the set is captured once, as soon as this
+  // script runs, and membership decides.
+  var _pageMarkup = (typeof WeakSet === 'function') ? new WeakSet() : null;
+  function _snapshotPageMarkup() {
+    if (!_pageMarkup) return;
+    try {
+      // Class-based, not geometry-based: a hidden dialog has no size yet, so
+      // looksLikeModalOverlay() would not recognise it at this point.
+      var nodes = document.querySelectorAll(
+        '.modal-overlay, .gf-cover-modal, [class*="modal"], dialog');
+      for (var i = 0; i < nodes.length; i++) _pageMarkup.add(nodes[i]);
+    } catch (_) {}
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', _snapshotPageMarkup);
+  } else {
+    _snapshotPageMarkup();
+  }
+
   function dismiss(el) {
     try {
-      if (el.classList && el.classList.contains('modal-overlay')) el.classList.add('hidden');
-      else el.remove();
+      var keep = (el.classList && el.classList.contains('modal-overlay')) ||
+                 (_pageMarkup && _pageMarkup.has(el));
+      if (keep) {
+        // Hide it the way the page hides it. Two mechanisms are in use and
+        // they do not mix: most modals here are hidden by ADDING `.hidden`,
+        // while the cover dialog is shown by ADDING `.open`. Adding `.hidden`
+        // to the latter wins over `.open` forever after, so the dialog stays
+        // in the DOM and still never reopens — a quieter version of the same
+        // bug. Use whichever marker the element is actually using.
+        if (el.classList.contains('open')) el.classList.remove('open');
+        else el.classList.add('hidden');
+      } else {
+        el.remove();
+      }
     } catch (_) {}
   }
 

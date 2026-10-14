@@ -230,7 +230,22 @@
   function refresh() { renderTiles(); applyPreview(); renderSummary(); }
 
   // ── dialog ──────────────────────────────────────────────────────────
-  function open() { $("gfCoverModal").classList.add("open"); refresh(); }
+  // Opening re-fetches. `reload()` carried the comment "Called again after an
+  // upload or delete so the tiles stay current" and **nothing ever called it**
+  // — so a photo uploaded on the Edit page did not appear here until the
+  // whole page was reloaded by hand. Reported 2026-10-14: "uploaded two
+  // pictures, but had to refresh page to use them in background image".
+  //
+  // Paint from the cached list first so the dialog never opens empty, then
+  // repaint when the fetch lands. Host pages also call reload() straight after
+  // an upload, which makes the tile appear without reopening; this is the
+  // net that catches every other way the media list can change (a delete, a
+  // second tab, a caption edit).
+  function open() {
+    $("gfCoverModal").classList.add("open");
+    refresh();
+    if (window.gfCoverPicker) window.gfCoverPicker.reload();
+  }
   function close() { $("gfCoverModal").classList.remove("open"); }
 
   async function selectMedia(id) {

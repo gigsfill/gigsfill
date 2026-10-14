@@ -979,6 +979,13 @@ async function loadVenueMedia(venueId) {
   // synchronously (Vimeo, TikTok). Swaps in real thumbnails when
   // resolved. Added 2026-07-25.
   _refreshMissingVideoThumbs();
+
+  // Keep the Set Background Image picker in step. Without this the tiles in
+  // that dialog are whatever was fetched at page load, so a photo uploaded a
+  // moment ago is missing from it until the page is reloaded by hand —
+  // reported 2026-10-14. Hooked here rather than at each upload site so a
+  // delete, a caption edit and any future mutation are covered too.
+  if (window.gfCoverPicker) window.gfCoverPicker.reload();
 }
 
 // -----------------------------

@@ -1406,6 +1406,11 @@ async function loadArtist() {
     // thumbnail in place when the API responds. YouTube already resolved
     // synchronously above; Instagram/Facebook keep the placeholder.
     _refreshMissingThumbnails();
+
+    // Same fix as venue.edit.js: keep the Set Background Image picker's tiles
+    // in step with the media list, or a just-uploaded photo cannot be chosen
+    // as the hero until the page is reloaded by hand.
+    if (window.gfCoverPicker) window.gfCoverPicker.reload();
   }
   
   
