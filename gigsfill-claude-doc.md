@@ -8,6 +8,16 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-14f (ALL OUTBOUND MAIL WAS OFF FOR 40 HOURS — the fourth copy of the blank-password trap):** Found by accident while verifying an unrelated feature: `journalctl` was full of `SKIPPED - email not enabled`.
+
+  **Cause.** `platform_email_password` is empty (correctly — the Zoho HTTPS API authenticates with OAuth from `.env` and never reads it). `EmailService.__init__` set `self.enabled = True` only `if self.smtp_username and self.smtp_password`, so the whole service went dead and every send through it logged a line at INFO and returned. Earlier the same day three copies of this exact guard were fixed with `transport_needs_password()` — `email_service:473`, `scheduler:314`, `scheduler:1809`. **This fourth one was missed, and it was the one that gated the most traffic**, because `email_dispatch` and the signup path both go through `EmailService`.
+
+  **Cost.** Oct 13 02:15 → Oct 14 17:49. Eight sends dropped, including **four signup verification emails to real people** — users #43 `markhellermail@gmail.com`, #44 `katluna2727@gmail.com`, #45 `alex@a-dubentertainment.com`, #46 `nrdyer12@gmail.com`, all still `email_verified = 0`. The outage began at 02:15:17 on Oct 13, which is #43's signup timestamp to the second. Four people tried to join and were handed a dead end.
+
+  **Fix.** `email_service.py:309` now reads `if self.smtp_username and (self.smtp_password or not transport_needs_password())`. Proven in the live environment: `EmailService.enabled` is `True` with the fix and `False` under the old rule, against the same settings row; one `_send_raw` to the admin address returned True; zero `SKIPPED` lines since the restart.
+
+  **The lesson, and it is the same one as 2026-10-13g:** when you fix a pattern, grep for the pattern, not for the file you happened to be in. Three of four is a silent outage. A guard that disables mail should also be loud — this one logged at INFO, which is why forty hours passed unnoticed.
+
 - **2026-10-14d (The empty-search panel now asks the artist for something too):** The "No gigs in {City} yet" panel on `/app/public-gigs.html` made one ask — *"Run a venue nearby? Create an account and post your gigs!"* — which is addressed to the one visitor least likely to be reading it. A second line now follows it: *"Artist? Tell the venues you play at about us — it'll make both your lives easier!"*
 
   Same size and colour as the venue line, at the user's direction. The first version set the artist line smaller and in `--text-gray` on the reasoning that the venue ask is the one that fixes the empty calendar; the user's call is that neither ask is a footnote to the other, and it reads better — the two lines now mirror the two buttons directly below them (Create a Venue Account / Create an Artist Account).

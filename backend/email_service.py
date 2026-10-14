@@ -295,8 +295,20 @@ class EmailService:
             elif settings.get('smtp_port'):
                 self.smtp_port = int(settings['smtp_port'])
             
-            # Enable if we have username and password
-            if self.smtp_username and self.smtp_password:
+            # Enable if we have a username, and a password only when the
+            # live transport actually needs one.
+            #
+            # 2026-10-14: this was the FOURTH copy of the blank-password trap
+            # and the one that mattered. Three guards were fixed earlier the
+            # same day (email_service:473, scheduler:314, scheduler:1809) and
+            # this one was missed, so with `platform_email_password` empty the
+            # whole EmailService went `enabled = False` and every send through
+            # it logged "SKIPPED - email not enabled" and returned True-ish
+            # silence. That is the path email_dispatch uses, which is booking
+            # and cancellation mail. The Zoho HTTPS API authenticates with
+            # OAuth from .env and never reads this password.
+            if self.smtp_username and (self.smtp_password
+                                       or not transport_needs_password()):
                 self.enabled = True
             else:
                 pass  # Email not configured
