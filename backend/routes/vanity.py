@@ -215,6 +215,23 @@ def ensure_slug_for(db, entity_type: str, entity_id: int, name_hint: str = '') -
     if row:
         return row[0]
 
+    # A test venue must never acquire a public URL. 2026-10-14: building a
+    # private demo for a real business (Wolfe Canyon Taphouse), merely
+    # *viewing* its profile called through to here and minted
+    # gigsfill.com/wolfecanyontaphouse — a live, world-readable page for a
+    # business that had agreed to nothing. The venue was `is_test`, hidden
+    # from gig search and silent on email, and still leaked via its own
+    # vanity URL. Returning the internal path keeps every caller working
+    # (they want a link; they get one that needs a session).
+    if entity_type == 'venue':
+        is_test = db.execute(
+            text("SELECT COALESCE(is_test, 0) FROM venues WHERE id = :i"),
+            {"i": entity_id},
+        ).scalar()
+        if is_test:
+            logger.info(f"[VANITY] refusing to mint a public slug for test venue #{entity_id}")
+            return f"/app/venue-profile.html?venue_id={entity_id}"
+
     base = slugify(name_hint) or f"{entity_type}{entity_id}"
     if not is_valid_slug(base):
         # Trim further or fall back
