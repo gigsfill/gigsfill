@@ -183,7 +183,10 @@
       -webkit-background-clip: text;
       -webkit-text-fill-color: transparent;
     }
-    .gf-feature-modal .gf-fm-sub {
+    .gf-feature-modal /* Unused since 2026-10-14 — both feature modals had their sub-headings
+       removed. Kept because the rule is the house style for a modal sub-line
+       if one is ever wanted back; delete if it is still orphaned later. */
+    .gf-fm-sub {
       color: var(--text-gray);
       font-size: 0.78rem;
       margin-bottom: 14px;
@@ -604,7 +607,6 @@
   <div class="gf-feature-modal" role="dialog" aria-modal="true" aria-labelledby="fmaTitle" onclick="event.stopPropagation()">
     <button type="button" class="gf-feature-modal-close" aria-label="Close" onclick="closeFeatureModal('artist')">×</button>
     <h2 id="fmaTitle">For Artists</h2>
-    <div class="gf-fm-sub">Everything GigsFill gives you as a working musician.</div>
     <!-- A real page beats a feature list: everything below is a claim, this
          is the thing itself. Placed above the list, not in the footer, because
          the modal scrolls and the footer does not stick — an invitation to look
@@ -650,7 +652,6 @@
   <div class="gf-feature-modal" role="dialog" aria-modal="true" aria-labelledby="fmvTitle" onclick="event.stopPropagation()">
     <button type="button" class="gf-feature-modal-close" aria-label="Close" onclick="closeFeatureModal('venue')">×</button>
     <h2 id="fmvTitle">For Venues</h2>
-    <div class="gf-fm-sub">Fill your calendar without the phone tag — self-service for the bands, full control for you.</div>
     <div class="gf-fm-peek">
       Example:
       <a href="/venuedemo" target="_blank" rel="noopener"

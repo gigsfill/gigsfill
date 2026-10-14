@@ -28,6 +28,8 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Copy is **"Example: Venue Public Profile Page →"** / **"Example: Artist Public Profile Page →"** (2026-10-14, user's wording, replacing "Want to see one first? Look at a real venue page"). Shorter by enough to matter: the original wrapped to two lines at 390px, and this sits on one line at every width — the panel went 63px → 44px tall on a phone.
 
+  **Both sub-headings removed** (2026-10-14, user's call): "Fill your calendar without the phone tag — self-service for the bands, full control for you." from the venue modal and "Everything GigsFill gives you as a working musician." from the artist one. The title now sits 14px above the Example panel, and the feature list starts higher up the dialog. `.gf-fm-sub` is left in the stylesheet with a comment marking it orphaned — it is the house style for a modal sub-line if one is ever wanted back.
+
   New tab on purpose: the modal and the visitor's scroll position survive the look. Both links carry a `gfTrack('home_click', {target: 'demo_artist'|'demo_venue'})` so the Analytics tab can show whether anyone takes them up on it.
 
   Both slugs verified live (200, `vanity_urls` → artist #1 and venue #1) before linking.
