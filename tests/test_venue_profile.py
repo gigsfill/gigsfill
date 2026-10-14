@@ -48,13 +48,54 @@ def test_newly_exposed_fields_are_not_sensitive():
     assert "artist_frequency_days" in gate
 
 
+def _function_body(js, name):
+    """The whole function, brace-matched.
+
+    A fixed-width slice was used here and it broke on 2026-10-14 for the
+    worst reason: a COMMENT grew and pushed the real check past the window,
+    so a correct file failed. A test that depends on how much prose sits
+    above the code is testing the prose.
+    """
+    i = js.index("function " + name)
+    j = js.index("{", i)
+    depth = 0
+    for k in range(j, len(js)):
+        if js[k] == "{":
+            depth += 1
+        elif js[k] == "}":
+            depth -= 1
+            if depth == 0:
+                return js[i:k + 1]
+    raise AssertionError(f"unbalanced braces in {name}")
+
+
+def _code_only(js):
+    """Drop `//` line comments, so assertions test code and not prose.
+
+    Written immediately after the first version of this test matched the
+    phrase it was forbidding inside a comment that explained the rule.
+    """
+    out = []
+    for line in js.split("\n"):
+        i = line.find("//")
+        out.append(line if i < 0 else line[:i])
+    return "\n".join(out)
+
+
 def test_page_renders_only_what_the_server_sent():
     """No client-side re-request of gated data, and no pretending."""
     js = PAGE_JS.read_text()
-    idx = js.index("function renderSpecs")
-    block = js[idx:idx + 600]
+    block = _code_only(_function_body(js, "renderSpecs"))
+    # The gate itself.
     assert "viewer_is_artist" in block
-    assert "v2SpecsLocked" in block
+    # Non-artists get nothing at all: no teaser element, and crucially the
+    # section is not marked present before the early return, which would
+    # leave a nav link pointing at an empty section. 2026-10-14.
+    gate = block[:block.index("viewer_is_artist")]
+    assert "present[" not in gate, "a section is marked present before the artist gate"
+    assert "v2SpecsLocked" not in block, (
+        "the 'Sign in as an artist' teaser is back; non-artists should see "
+        "no Room section at all")
 
 
 def test_venue_hero_media_is_ownership_checked():

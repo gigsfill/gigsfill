@@ -210,18 +210,11 @@
   // Only what the server sent. Fields the artist-only gate stripped are
   // simply absent, so nothing has to be hidden client-side.
   function renderSpecs(v) {
-    // Not an artist? The section does not exist for you.
-    //
-    // It used to render "Sign in as an artist to see stage size, sound,
-    // lighting and load-in details" and keep its nav link. That is an
-    // advert for a door the reader may have no reason to walk through: a
-    // fan looking up who is playing on Friday does not want stage
-    // dimensions, and telling them what they cannot see makes the page
-    // feel locked rather than public. An artist who signs in gets the
-    // whole block anyway. 2026-10-14.
-    //
-    // Leaving `present["sec-specs"]` unset removes the section AND its nav
-    // link — see renderNav, which hides anything not marked present.
+    // Not an artist? The section does not exist for you. It used to show
+    // "Sign in as an artist to see stage size..." and keep its nav link,
+    // which advertises a door most readers have no reason to open and
+    // makes a public page feel locked. Leaving `present["sec-specs"]`
+    // unset drops the section AND the nav link (see renderNav). 2026-10-14.
     if (!v.viewer_is_artist) return;
 
     var rows = [];
