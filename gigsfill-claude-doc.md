@@ -22,6 +22,16 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified without sending anything: `send_email` intercepted in-process (1 message captured, nothing left the machine), idempotence confirmed on a second call, `notified_at` restored afterwards; the admin card driven against stubbed data in Chromium, covering render, the confirm text, the POST body and the result note.
 
+- **2026-10-14k (`is_test` hid demo venues from search but still emailed real artists):** Found while scoping private venue mockups for two real businesses (Wolfe Canyon Taphouse, The Alley at Enegren). The mockups would have blasted those venues' own artists about gigs that do not exist.
+
+  **`is_test` was half a flag.** It filtered the public gig listings (`routes/gigs.py:1503, 1574`) and nothing else: `scheduler.py` carried 107 blast references and **zero** `is_test` checks, and the open-gig digest filtered `payment_status` but not `is_test`. `gig_email_log` proves blasts were firing for venue #1 — which *is* `is_test = 1` — as late as 2026-10-10. It looked harmless only because every recipient so far was `artist_id 1`, the admin's own band. The platform now has **13 artists**, several real and in Southern California, so that luck had run out.
+
+  **Three soliciting queries now carry `AND COALESCE(v.is_test, 0) = 0`**, on the JOIN rather than the WHERE so a later WHERE edit cannot drop it: the open-gig blast (`scheduler.py:741`), the radius blast (`scheduler.py:1334`) and the open-gig digest (`open_gig_digest.py:425`).
+
+  **Three transactional queries are deliberately left alone** — booked-slot confirmations (`scheduler.py:462`), review requests (`scheduler.py:1587`) and an artist's own upcoming-gig digest (`open_gig_digest.py:212`). If a gig does get booked, both sides still need to hear about it. `tests/test_test_venue_never_blasts.py` asserts **both** counts, so someone "fixing" the inconsistency has to read the reasoning first.
+
+  Measured against the live database: the blast's own selection SQL returned **24 open gigs before the filter and 0 after**, all 24 at test venues. 844 passing. The tests were proven to fail by removing one guard and restoring it.
+
 - **2026-10-14j (The feature modals now show a real page):** Both homepage modals listed features and asked for a signup without ever showing the product. Each now carries a dashed purple panel directly under its sub-heading: **For Artists → `/fridayspast`**, **For Venues → `/venuedemo`**, both `target="_blank"`.
 
   **Placement was the only real decision.** First attempt put it in the footer beside the Create Account button, which measured as *below the visible area* — `.gf-feature-modal` is `max-height: 86vh; overflow-y: auto` and the footer does not stick, so anything after the eleven-item feature list is reachable only by scrolling. An invitation to look before deciding that you meet after deciding is worthless. Moved above the list; verified on screen without scrolling at 1000px and 390px.

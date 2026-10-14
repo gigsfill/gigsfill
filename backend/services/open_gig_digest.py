@@ -420,7 +420,9 @@ def _fetch_artist_open_gigs_live(cursor, artist_id: int, window_days: int = 28,
                (SELECT COUNT(*) FROM gig_slots gs
                   WHERE gs.gig_id = g.id AND gs.status = 'open') as open_slot_count
         FROM gigs g
-        JOIN venues v ON v.id = g.venue_id
+        -- A test venue never solicits real artists; see the note in
+        -- scheduler.process_open_gig_notifications.
+        JOIN venues v ON v.id = g.venue_id AND COALESCE(v.is_test, 0) = 0
         WHERE g.status = 'open'
           AND g.date >= date('now')
           AND g.date <= date('now', '+{int(window_days)} days')

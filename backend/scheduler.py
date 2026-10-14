@@ -728,7 +728,17 @@ def process_open_gig_notifications(cursor, smtp_config, notification_key):
                    v.venue_name, v.city, v.state, v.latitude, v.longitude,
                    g.last_cancelled_artist_id
             FROM gigs g
-            JOIN venues v ON v.id = g.venue_id
+            -- A test venue never solicits real artists. `is_test` hid these venues from
+            -- public gig search (routes/gigs.py:1503,1574) but nothing in the email
+            -- layer honoured it, so demo gigs were blasted anyway — harmless only
+            -- while the one artist in range was the admin's own band. Found
+            -- 2026-10-14, before building venue mockups named after real
+            -- businesses, which would have emailed those venues' own artists about
+            -- gigs that do not exist. On the JOIN rather than the WHERE so it
+            -- cannot be lost when a WHERE clause is next edited. TRANSACTIONAL mail
+            -- (booking confirmations, reminders, review requests) is deliberately
+            -- NOT filtered: if a gig does get booked, both sides must still hear.
+            JOIN venues v ON v.id = g.venue_id AND COALESCE(v.is_test, 0) = 0
             WHERE g.venue_id = ?
               AND g.date = ?
               AND g.status = 'open'
@@ -1319,7 +1329,9 @@ def process_radius_blast(cursor, smtp_config):
                    v.venue_name, v.city, v.state, v.latitude, v.longitude,
                    g.last_cancelled_artist_id, g.band_formats, g.styles
             FROM gigs g
-            JOIN venues v ON v.id = g.venue_id
+            -- A test venue never solicits real artists; see the note in
+            -- scheduler.process_open_gig_notifications.
+            JOIN venues v ON v.id = g.venue_id AND COALESCE(v.is_test, 0) = 0
             WHERE g.venue_id = ?
               AND g.status = 'open'
               -- Jul 2026: dropped `AND (g.artist_id IS NULL OR g.artist_id = '')`
