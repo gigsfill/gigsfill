@@ -8,6 +8,16 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-14 (The venue pitch was aimed at the wrong fear):** Everything venue-facing led with *"notify every qualified artist within a radius you choose"*. To a room owner that reads as **strangers turning up**, which is the single thing they are most afraid of — and it is not even what they would use the product for.
+
+  The real shape of the business, from the user: a venue books the same **ten or twenty acts for about 90% of its year**. It does not want discovery. It wants to stop doing what it already does by text message. `preferred_artists` — with approval status, per-artist pay overrides, frequency limits and a priority notification window — *is* that product, and it was buried as feature three of eleven on a panel most visitors never open.
+
+  New homepage section, high on the page, right under the city search: **"You already know who fills your room."** Three short paragraphs — you keep booking the same acts; put them on the Preferred list and they book themselves; and the line that does the real work, *"Nobody else gets near your calendar unless you open the night up."* The fear is answered on the homepage instead of being left to be discovered.
+
+  Rendered at 900px and 390px, no JS errors.
+
+  Worth remembering: the funnel on this site is not leaking because of copy. On 2026-10-14 there were **0 open gigs at non-test venues** and `/api/gigs/public` returned `[]` for every city, so an artist who searches sees an empty page. Copy changes the pitch; only a venue posting a real date changes the product.
+
 - **2026-10-13g (Email buttons: stop reinventing the one that works):** Four rounds on the digest button before the user asked the right question — why struggle when the other emails look fine? Because I never looked at them.
 
   **The house shape is a bare anchor carrying its own background**, no table and no cell colour:
