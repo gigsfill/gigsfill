@@ -2258,24 +2258,14 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
         <div id="coverageBody" style="font-size:0.76rem;color:var(--text-gray);">Loading…</div>
       </div>
 
-      <!-- Who signed in and what they opened. Added 2026-10-15; before this
-           the only way to read it was a terminal. -->
-      <div style="margin-top:18px;padding-top:16px;border-top:1px solid rgba(255,255,255,0.07);">
-        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
-          <div>
-            <span style="font-size:0.85rem;font-weight:700;color:var(--text);">What people are doing</span>
-            <span style="font-size:0.7rem;color:var(--text-gray);margin-left:8px;">Logins, and the tabs they opened. Last 14 days.</span>
-          </div>
-          <button type="button" id="appActivityRefresh" style="padding:5px 12px;background:rgba(6,182,212,0.12);border:1px solid rgba(6,182,212,0.35);border-radius:6px;color:var(--cyan);cursor:pointer;font-size:0.72rem;font-weight:600;">↺ Refresh</button>
-        </div>
-        <div id="appActivityBody" style="font-size:0.76rem;color:var(--text-gray);">Loading…</div>
-      </div>
-
       <!-- Click-through: the visits behind the Public Traffic numbers -->
       <div id="an-trails-panel" style="display:none;margin-bottom:16px;"></div>
 
       <!-- ── Bottom grid: lists ── -->
-      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-bottom:12px;">
+      <!-- auto-fit since 2026-10-15, when the activity cards joined this
+           grid. Collapses on a narrow screen instead of squeezing six
+           unreadable columns into a row. -->
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:12px;margin-bottom:12px;">
 
         <!-- Recent Bookings -->
         <div class="content-card" style="padding:14px;margin-bottom:0;">
@@ -2293,6 +2283,36 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
         <div class="content-card" style="padding:14px;margin-bottom:0;">
           <div style="font-size:0.72rem;font-weight:700;color:var(--text);margin-bottom:10px;">🏛️ Most Active Venues</div>
           <div id="an-top-venues" style="font-size:0.72rem;"></div>
+        </div>
+
+        <!-- Activity. Each title opens the full list -- everything recorded
+             in the window, searchable and sortable -- rather than the handful
+             of rows that fit in a card. 2026-10-15. -->
+        <div class="content-card" style="padding:14px;margin-bottom:0;">
+          <div class="aa-head" data-aa="logins" title="Click to see every sign-in"
+               style="font-size:0.72rem;font-weight:700;color:var(--text);margin-bottom:10px;cursor:pointer;">
+            &#128273; Signed In <span id="aa-logins-count" style="color:var(--text-muted);font-weight:600;"></span>
+            <span style="color:var(--cyan);font-weight:600;float:right;">view all &rarr;</span>
+          </div>
+          <div id="aa-logins" style="font-size:0.72rem;">Loading&hellip;</div>
+        </div>
+
+        <div class="content-card" style="padding:14px;margin-bottom:0;">
+          <div class="aa-head" data-aa="sessions" title="Click to see every visit"
+               style="font-size:0.72rem;font-weight:700;color:var(--text);margin-bottom:10px;cursor:pointer;">
+            &#128241; Inside the App <span id="aa-sessions-count" style="color:var(--text-muted);font-weight:600;"></span>
+            <span style="color:var(--cyan);font-weight:600;float:right;">view all &rarr;</span>
+          </div>
+          <div id="aa-sessions" style="font-size:0.72rem;">Loading&hellip;</div>
+        </div>
+
+        <div class="content-card" style="padding:14px;margin-bottom:0;">
+          <div class="aa-head" data-aa="tabs" title="Click to see every tab opened"
+               style="font-size:0.72rem;font-weight:700;color:var(--text);margin-bottom:10px;cursor:pointer;">
+            &#128451; Tabs Opened <span id="aa-tabs-count" style="color:var(--text-muted);font-weight:600;"></span>
+            <span style="color:var(--cyan);font-weight:600;float:right;">view all &rarr;</span>
+          </div>
+          <div id="aa-tabs" style="font-size:0.72rem;">Loading&hellip;</div>
         </div>
 
       </div>
@@ -2670,7 +2690,7 @@ function switchTemplatesSubTab(tab) {
 <script src="/app/static/js/admin-init.js?v=7"></script>
 <script src="/app/static/js/admin-traffic-trails.js?v=6"></script>
 <script src="/app/static/js/admin-coverage.js?v=4"></script>
-<script src="/app/static/js/admin-app-activity.js?v=1"></script>
+<script src="/app/static/js/admin-app-activity.js?v=3"></script>
 <script src="/app/static/js/admin-directory.js?v=21"></script>
 <script src="/app/static/js/admin-user-messages.js?v=5"></script>
 <script src="/app/static/js/sw-register.js"></script>

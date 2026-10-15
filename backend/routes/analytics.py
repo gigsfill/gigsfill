@@ -871,7 +871,8 @@ async def get_admin_dashboard_stats(admin=Depends(check_admin)):
 
 
 @router.get("/admin/app-activity")  # -> /api/analytics/admin/app-activity
-def admin_app_activity(days: int = 14, admin=Depends(check_admin)):
+def admin_app_activity(days: int = 14, limit: int = 100,
+                       admin=Depends(check_admin)):
     """Who signed in, and what they opened once inside.
 
     Two sources, because neither answers it alone: `login_events` (every
@@ -889,6 +890,10 @@ def admin_app_activity(days: int = 14, admin=Depends(check_admin)):
     """
     import json as _json
     days = max(1, min(int(days or 14), 365))
+    # The cards show a preview; the popup asks for everything. One endpoint
+    # rather than two, because the shapes are identical and a second one
+    # would drift. 2026-10-15.
+    limit = max(1, min(int(limit or 100), 5000))
     since = f"-{days} day"
 
     conn = _analytics_conn()
@@ -903,8 +908,8 @@ def admin_app_activity(days: int = 14, admin=Depends(check_admin)):
                         THEN 1 ELSE 0 END AS is_admin
               FROM login_events le LEFT JOIN users u ON u.id = le.user_id
              WHERE le.created_at > datetime('now', ?)
-             ORDER BY le.created_at DESC LIMIT 100
-        """, (since,)).fetchall()
+             ORDER BY le.created_at DESC LIMIT ?
+        """, (since, limit)).fetchall()
 
         # One row per account per day. A venue owner who clicks six tabs is
         # one visit, and a flat event log buries that.
@@ -922,16 +927,16 @@ def admin_app_activity(days: int = 14, admin=Depends(check_admin)):
              WHERE pa.event_type LIKE 'app\\_%' ESCAPE '\\'
                AND pa.created_at > datetime('now', ?)
              GROUP BY date(pa.created_at), pa.venue_id, pa.artist_id
-             ORDER BY MAX(pa.created_at) DESC LIMIT 60
-        """, (since,)).fetchall()
+             ORDER BY MAX(pa.created_at) DESC LIMIT ?
+        """, (since, limit)).fetchall()
 
         tabs = cur.execute("""
             SELECT event_data, COUNT(*) AS n
               FROM public_activity
              WHERE event_type = 'app_tab' AND created_at > datetime('now', ?)
                AND COALESCE(is_internal, 0) = 0
-             GROUP BY event_data ORDER BY n DESC LIMIT 15
-        """, (since,)).fetchall()
+             GROUP BY event_data ORDER BY n DESC LIMIT ?
+        """, (since, limit)).fetchall()
     finally:
         conn.close()
 

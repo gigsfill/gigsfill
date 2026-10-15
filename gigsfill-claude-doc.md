@@ -22,6 +22,16 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified without sending anything: `send_email` intercepted in-process (1 message captured, nothing left the machine), idempotence confirmed on a second call, `notified_at` restored afterwards; the admin card driven against stubbed data in Chromium, covering render, the confirm text, the POST body and the result note.
 
+- **2026-10-15g (Activity became three cards and a real table):** The single "What people are doing" card listed its three sections as lines and showed only the newest few of each — enough to answer "is anything happening", never "what happened".
+
+  **Three cards now sit in the Analytics bottom grid** alongside Recent Bookings, Most Booked Artists and Most Active Venues: **Signed In**, **Inside the App**, **Tabs Opened**, each with a count and a `view all →`. The grid went from a hard `1fr 1fr 1fr` to `repeat(auto-fit, minmax(15rem, 1fr))` — four across on a wide screen as asked, and it collapses rather than squeezing six unreadable columns onto a laptop.
+
+  **Clicking a title opens everything in the window**: scrollable, searchable across every column, and sortable by clicking a header (click again to reverse). One `VIEWS` definition per section drives the card preview, the table, the sort and the search, so they cannot disagree about what a column means. `/api/analytics/admin/app-activity` grew a `limit` (capped at 5000) rather than sprouting a second endpoint.
+
+  Driven in Chromium against 23 logins, 17 sessions and 5 tabs: previews cap at 8 with "+ 15 more", the popup lists all 23, search narrows to 11, sorting by Who reverses `Person00` ↔ `Person22`, the body scrolls, Escape closes.
+
+  **Two bugs caught in that pass.** A stray editor token (`challenge`) landed mid-expression and `node --check` **passed it** — it parsed as a function call, so it would have thrown at runtime, in the browser, on first render. And the Tabs card printed backwards, "31× … Calendar", because the preview assumed column 1 was the label and column 0 the detail; each view now declares which is which. 857 passing.
+
 - **2026-10-15f (The activity card 500'd, and the delete button could not be found):** Both reported within a minute of shipping 15e.
 
   **`Internal Server Error` on the new card.** `routes/analytics.py` **defines its own `get_db()`** at line ~70 returning a raw sqlite3 connection, shadowing the SQLAlchemy dependency of the same name imported fifty lines above it. The new endpoint used `db.execute(text(...))` — the idiom used nearly everywhere else in this codebase — and raised `TypeError: execute() argument 1 must be str, not TextClause`.
