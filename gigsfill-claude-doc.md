@@ -22,6 +22,21 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified without sending anything: `send_email` intercepted in-process (1 message captured, nothing left the machine), idempotence confirmed on a second call, `notified_at` restored afterwards; the admin card driven against stubbed data in Chromium, covering render, the confirm text, the POST body and the result note.
 
+- **2026-10-15 (A visitor in Nashville searched "Nashville" and got Arkansas):** Spotted in a traffic trail: `Searched Nashville, AR — from a city link`, logged by a desktop visitor whose own geo was Brentwood, Tennessee. They then searched Pittsburgh, applied filters three times across a three-hour session, found nothing, and left no email.
+
+  **Two faults in `search_cities`, the second worse than the first.**
+
+  1. Results were ordered by nothing but the underlying file, which is alphabetical by state — so Nashville, **AR** (population 4,600) outranked Nashville, **TN** (690,000).
+  2. The loop **returned as soon as it had `limit` startsWith hits**, so anything further down was never considered. Measured on that code at the endpoint's real limit of 10: **Columbus OH, Springfield MO, Franklin TN and Madison WI were absent from their own searches.** This list is what the signup form validates a venue's city against — the note at the top of `us_cities.py` records a previous round of exactly this, where missing towns blocked signup outright. A venue owner in Columbus, Ohio could not select Columbus, Ohio.
+
+  **Fixed by ranking, not by curation.** The Census Gazetteer this file is built from carries no population figure, so the only available signal is where the searcher is. `/api/cities/search` resolves the caller through the `geoip` service the analytics already uses and sorts matches by distance; exact name matches sort ahead of longer ones ("Nashville" over "Nashville-Davidson"); distance only ORDERS, never filters, so a touring artist still finds Portland OR from Tennessee.
+
+  **A datacenter address is discarded.** First deploy ranked by this droplet's own location (Santa Clara, CA) and put **Nashville, Kansas** on top — nearest to the wrong place, which is worse than unsorted. A VPN, proxy or crawler now falls back to no ordering at all.
+
+  **Known limitation, deliberately not papered over:** with no usable geo the old alphabetical order stands, so a VPN user typing "Nashville" still gets Arkansas first. Fixing that needs population data the Gazetteer does not carry; a hand-curated list of major cities was rejected as something that rots.
+
+  `tests/test_city_search_ranking.py` asks what a resident actually sees — "I live here, I typed my own city, is it in the first ten?" — and was proven to fail on the old code on exactly those two counts. 851 passing.
+
 - **2026-10-14u (Demo venues: payment requirements off, ACH restored, My Artists seeded):** Three reports, and **two of them had the same cause — the fake Stripe ids I had inserted.**
 
   **"Payment Method Required" when adding a gig.** `checkVenuePaymentMethod()` looks for a rendered card and there will never be one on a demo. It now returns true when the page knows the venue is a demo: `/api/stripe/venue/{id}/payment-status` reports **`is_test`**, and that endpoint no longer auto-suspends a demo either — a mockup that opens on "Venue Suspended — you cannot create new gigs" is worse than no mockup. Nothing can be charged on one: no payment method is attached, every gig on it is ours, and `is_test` keeps it out of search and out of every artist-facing email. Branch tested in Chromium against the real file: demo → allowed, **real venue with no card → still blocked**.

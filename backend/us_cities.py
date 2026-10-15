@@ -32359,8 +32359,33 @@ def find_city(city_name, state=None):
     return _BY_NAME.get(key)
 
 
-def search_cities(query, limit=10):
-    """Search cities by partial name — startsWith first, then contains."""
+def search_cities(query, limit=10, near=None):
+    """Search cities by partial name, best match first.
+
+    `near` is an optional (lat, lon) for whoever is asking; matches are then
+    ordered by distance from it. This is the only signal available for
+    disambiguating a repeated name, because the Census Gazetteer this file is
+    built from carries no population figure.
+
+    2026-10-14, after a visitor from Nashville, Tennessee searched "Nashville"
+    and was given **Nashville, Arkansas** (population 4,600). Two separate
+    faults, both fixed here:
+
+      * Results were ordered by nothing but the underlying file, which is
+        alphabetical by state — so AR beat TN for a city a thousand times its
+        size.
+
+      * Worse, the loop RETURNED as soon as it had `limit` startsWith hits,
+        so anything further down was never even considered. Measured on the
+        old code: Springfield MO, Franklin TN, Columbus OH and Madison WI did
+        not appear at all. A venue owner in Columbus, Ohio could not select
+        their own city, and this list is what the signup form validates
+        against -- see the note at the top of this file about towns that were
+        missing entirely.
+
+    Ranking: exact name matches first, then nearest to `near`, then by state
+    so the order is at least stable when nothing else separates them.
+    """
     if not query:
         return []
     q = query.lower().strip()
@@ -32368,10 +32393,22 @@ def search_cities(query, limit=10):
     for i, name in enumerate(_LOWER):
         if name.startswith(q):
             starts.append(US_CITIES[i])
-            if len(starts) >= limit:
-                return starts[:limit]
-        elif q in name and len(contains) < limit:
+        elif q in name:
             contains.append(US_CITIES[i])
+
+    def _rank(c):
+        exact = 0 if c["city"].lower() == q else 1
+        if near:
+            try:
+                d = calculate_distance(near[0], near[1], c["lat"], c["lon"])
+            except Exception:
+                d = 9e9
+        else:
+            d = 0
+        return (exact, d, c.get("state") or "")
+
+    starts.sort(key=_rank)
+    contains.sort(key=_rank)
     return (starts + contains)[:limit]
 
 
