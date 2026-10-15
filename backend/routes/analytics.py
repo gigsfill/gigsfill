@@ -871,64 +871,79 @@ async def get_admin_dashboard_stats(admin=Depends(check_admin)):
 
 
 @router.get("/admin/app-activity")  # -> /api/analytics/admin/app-activity
-def admin_app_activity(days: int = 14, admin=Depends(check_admin), db=Depends(get_db)):
+def admin_app_activity(days: int = 14, admin=Depends(check_admin)):
     """Who signed in, and what they opened once inside.
 
     Two sources, because neither answers it alone: `login_events` (every
     successful login, where `users.last_login` keeps only the latest) and the
     `app_*` rows in `public_activity` (page arrivals and tab switches).
-    Added 2026-10-15 so this is readable from the Analytics tab rather than a
-    terminal.
+
+    NOTE the raw connection and `?` placeholders. **This module defines its
+    own `get_db()` at the top of the file** that returns a sqlite3 connection,
+    shadowing the SQLAlchemy dependency of the same name imported two lines
+    above it. Writing `db.execute(text(...))` here raises
+    `TypeError: execute() argument 1 must be str, not TextClause` -- which it
+    did, in production, after passing an in-process test that handed the
+    function a real Session. Open the connection explicitly and close it.
+    2026-10-15.
     """
-    from sqlalchemy import text          # module imports it as _sql_text
-    since = f"-{max(1, min(int(days or 14), 365))} day"
+    import json as _json
+    days = max(1, min(int(days or 14), 365))
+    since = f"-{days} day"
 
-    logins = db.execute(text("""
-        SELECT le.created_at, le.user_id, le.email, le.user_agent,
-               COALESCE(u.first_name, '') AS first_name,
-               COALESCE(u.last_name, '')  AS last_name,
-               LOWER(COALESCE(u.is_admin, 'false')) IN ('true', '1') AS is_admin
-          FROM login_events le LEFT JOIN users u ON u.id = le.user_id
-         WHERE le.created_at > datetime('now', :s)
-         ORDER BY le.created_at DESC LIMIT 100
-    """), {"s": since}).mappings().all()
+    conn = _analytics_conn()
+    try:
+        cur = conn.cursor()
 
-    # One row per account per day, with what they opened. A venue owner who
-    # clicks six tabs is one visit, not six.
-    sessions = db.execute(text("""
-        SELECT date(pa.created_at) AS day,
-               COALESCE(v.venue_name, a.name, '(no entity)') AS who,
-               pa.venue_id, pa.artist_id,
-               COUNT(*) AS events,
-               MIN(pa.created_at) AS first_seen,
-               MAX(pa.created_at) AS last_seen,
-               COALESCE(MAX(pa.is_internal), 0) AS is_internal
-          FROM public_activity pa
-          LEFT JOIN venues  v ON v.id = pa.venue_id
-          LEFT JOIN artists a ON a.id = pa.artist_id
-         WHERE pa.event_type LIKE 'app_%' AND pa.created_at > datetime('now', :s)
-         GROUP BY date(pa.created_at), pa.venue_id, pa.artist_id
-         ORDER BY MAX(pa.created_at) DESC LIMIT 60
-    """), {"s": since}).mappings().all()
+        logins = cur.execute("""
+            SELECT le.created_at, le.user_id, le.email, le.user_agent,
+                   COALESCE(u.first_name, '') AS first_name,
+                   COALESCE(u.last_name, '')  AS last_name,
+                   CASE WHEN LOWER(COALESCE(u.is_admin, 'false')) IN ('true', '1')
+                        THEN 1 ELSE 0 END AS is_admin
+              FROM login_events le LEFT JOIN users u ON u.id = le.user_id
+             WHERE le.created_at > datetime('now', ?)
+             ORDER BY le.created_at DESC LIMIT 100
+        """, (since,)).fetchall()
 
-    tabs = db.execute(text("""
-        SELECT pa.event_data, COUNT(*) AS n
-          FROM public_activity pa
-         WHERE pa.event_type = 'app_tab' AND pa.created_at > datetime('now', :s)
-           AND COALESCE(pa.is_internal, 0) = 0
-         GROUP BY pa.event_data ORDER BY n DESC LIMIT 15
-    """), {"s": since}).mappings().all()
+        # One row per account per day. A venue owner who clicks six tabs is
+        # one visit, and a flat event log buries that.
+        sessions = cur.execute("""
+            SELECT date(pa.created_at) AS day,
+                   COALESCE(v.venue_name, a.name, '(no entity)') AS who,
+                   pa.venue_id, pa.artist_id,
+                   COUNT(*) AS events,
+                   MIN(pa.created_at) AS first_seen,
+                   MAX(pa.created_at) AS last_seen,
+                   COALESCE(MAX(pa.is_internal), 0) AS is_internal
+              FROM public_activity pa
+              LEFT JOIN venues  v ON v.id = pa.venue_id
+              LEFT JOIN artists a ON a.id = pa.artist_id
+             WHERE pa.event_type LIKE 'app\\_%' ESCAPE '\\'
+               AND pa.created_at > datetime('now', ?)
+             GROUP BY date(pa.created_at), pa.venue_id, pa.artist_id
+             ORDER BY MAX(pa.created_at) DESC LIMIT 60
+        """, (since,)).fetchall()
 
-    def _tab_name(raw):
+        tabs = cur.execute("""
+            SELECT event_data, COUNT(*) AS n
+              FROM public_activity
+             WHERE event_type = 'app_tab' AND created_at > datetime('now', ?)
+               AND COALESCE(is_internal, 0) = 0
+             GROUP BY event_data ORDER BY n DESC LIMIT 15
+        """, (since,)).fetchall()
+    finally:
+        conn.close()
+
+    def _tab(raw):
         try:
-            import json as _j
-            return (_j.loads(raw or "{}") or {}).get("tab") or "(unnamed)"
+            return (_json.loads(raw or "{}") or {}).get("tab") or "(unnamed)"
         except Exception:
             return "(unnamed)"
 
     return {
-        "days": int(days or 14),
+        "days": days,
         "logins": [dict(r) for r in logins],
         "sessions": [dict(r) for r in sessions],
-        "tabs": [{"tab": _tab_name(r["event_data"]), "n": r["n"]} for r in tabs],
+        "tabs": [{"tab": _tab(dict(r)["event_data"]), "n": dict(r)["n"]} for r in tabs],
     }

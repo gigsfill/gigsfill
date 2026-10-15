@@ -99,10 +99,15 @@
         esc(place(r)) + (r.role ? " · " + esc(r.role) : "") +
         ' <span style="color:var(--text-muted);">' + esc(when(r.created_at)) + "</span>" +
         "</span>" +
+        // Visible, not a bare glyph. The first version was a grey × the
+        // colour of the surrounding muted text and it could not be found on
+        // the page. 2026-10-15.
         '<button type="button" class="cov-del" data-id="' + Number(r.id) + '"' +
         ' data-email="' + esc(r.email) + '" title="Remove this entry"' +
-        ' style="flex:0 0 auto;background:none;border:none;color:var(--text-muted);' +
-        'cursor:pointer;font-size:0.9rem;line-height:1;padding:0 2px;">\u00d7</button>' +
+        ' style="flex:0 0 auto;background:rgba(239,68,68,0.12);' +
+        'border:1px solid rgba(239,68,68,0.45);border-radius:5px;color:#fca5a5;' +
+        'cursor:pointer;font-size:0.66rem;font-weight:700;line-height:1;' +
+        'padding:3px 8px;white-space:nowrap;">Remove</button>' +
         "</div>";
     }).join("");
 

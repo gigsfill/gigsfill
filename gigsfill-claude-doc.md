@@ -22,6 +22,18 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified without sending anything: `send_email` intercepted in-process (1 message captured, nothing left the machine), idempotence confirmed on a second call, `notified_at` restored afterwards; the admin card driven against stubbed data in Chromium, covering render, the confirm text, the POST body and the result note.
 
+- **2026-10-15f (The activity card 500'd, and the delete button could not be found):** Both reported within a minute of shipping 15e.
+
+  **`Internal Server Error` on the new card.** `routes/analytics.py` **defines its own `get_db()`** at line ~70 returning a raw sqlite3 connection, shadowing the SQLAlchemy dependency of the same name imported fifty lines above it. The new endpoint used `db.execute(text(...))` — the idiom used nearly everywhere else in this codebase — and raised `TypeError: execute() argument 1 must be str, not TextClause`.
+
+  **It had passed an in-process test.** That test handed the function a `SessionLocal()` of its own, so it never exercised the object FastAPI actually injects. **Testing a function by passing it dependencies yourself does not test the dependencies.** The endpoint now opens a connection explicitly with `_analytics_conn()`, uses `?` placeholders, and closes it in a `finally` — the module's own convention, and it avoids the leak in that local `get_db`, which returns rather than yields and so is never closed by FastAPI.
+
+  `tests/test_analytics_db_is_raw.py` pins both halves: that the shadowing still exists (so the warning does not go stale), and that no endpoint in the module mixes `Depends(get_db)` with `.execute(text(...))`.
+
+  **The delete control was invisible.** It was a bare `×` in `var(--text-muted)` — the same colour as the muted text beside it — at the right edge of a row. It rendered correctly and could not be found. Now a labelled **Remove** button with a red tint and border. The lesson is not about CSS: it was reviewed in a screenshot and read as "there it is" because the reviewer already knew where to look.
+
+  855 passing.
+
 - **2026-10-15e (In-app tracking turned on for everyone, with somewhere to read it):** The demo-only gate from 14d was removed the same day by decision — *"turn it all on, I want to know what people are doing"*. `demo-watch.js` became **`app-activity.js`** and now loads on the venue calendar and edit pages, the artist edit and booking pages, profiles and user settings, reporting for whichever entity the page is about (`venue_id` or `artist_id`).
 
   **Scope is unchanged and still narrow: page arrivals, tab switches, time on page.** No form contents, no keystrokes, no element text beyond a tab's own label, and the stored address is a one-way hash. An admin's own browsing is kept but flagged `is_internal`, so it stays out of the counts. The note explaining all of that now lives in `routes/analytics.py`, where the decision is enforced, rather than in a comment on the client.
