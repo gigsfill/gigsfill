@@ -11,13 +11,14 @@ async function loadAffiliatesPage() {
   }
   await Promise.all([
     loadAffSummary(),
-    loadAffMyEmails(),
     loadAffMyReferrals(),
-    loadAffW9(),
     loadAffProgramSettings(),
     loadAffArtistStripeAccounts(),
     loadAffChecklist(),
   ]);
+  // loadAffMyEmails() moved to the Recommend tab (2026-10-15), which loads
+  // it on its own. loadAffW9() is gone with the per-user W-9 entirely: a
+  // W-9 is filed per artist now, on that artist's Legal/Taxes tab.
 }
 
 // ── Setup checklist (Stripe + W-9 mandatory for affiliates) ──────────────────
@@ -982,108 +983,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
 // ── W9 / Tax Info ─────────────────────────────────────────────────────────────
 
-async function loadAffW9() {
-  const uid = window._currentUserId;
-  if (!uid) return;
-  try {
-    const r = await fetch(`/api/users/${uid}/w9`, { credentials: 'include' });
-    if (!r.ok) return;
-    const resp = await r.json();
-    const d = resp.w9;  // API returns {w9: {...}, tax_year: N}
-    if (!d || !d.tax_name) return;
-
-    const statusEl = document.getElementById('affW9Status');
-    if (statusEl) {
-      const yr = d.tax_year || resp.tax_year || new Date().getFullYear();
-      statusEl.textContent = `Filed ${yr}`;
-      Object.assign(statusEl.style, {background:'rgba(16,185,129,0.1)',color:'#10b981',borderColor:'rgba(16,185,129,0.3)'});
-    }
-    const summaryEl = document.getElementById('affW9Summary');
-    if (summaryEl) summaryEl.textContent = `${d.tax_name}${d.tin_last4?` · TIN ••••${d.tin_last4}`:''}${d.city?` · ${d.city}`:''}`;
-
-    const filedEl = document.getElementById('affW9Filed');
-    if (filedEl) filedEl.style.display = 'flex';
-    const toggleBtn = document.getElementById('affW9ToggleBtn');
-    if (toggleBtn) toggleBtn.style.display = 'none';
-
-    const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
-    set('w9TaxName', d.tax_name); set('w9BusinessName', d.business_name);
-    set('w9Classification', d.tax_classification); set('w9TinType', d.tin_type);
-    set('w9Address1', d.address_line_1); set('w9City', d.city);
-    set('w9State', d.state); set('w9Zip', d.zip_code);
-
-    // Audit fix (May 2026 part 9c): API returns {records:[...], threshold_cents:N}
-    // not a flat array, AND the row field is `total_cents` not `total_earned_cents`.
-    // Both bugs combined meant the 1099 history block never rendered.
-    const histResp = await fetch(`/api/users/${uid}/affiliate-1099s`, { credentials:'include' })
-      .then(r => r.ok ? r.json() : null).catch(() => null);
-    const histRows = (histResp && Array.isArray(histResp.records)) ? histResp.records : [];
-    if (histRows.length) {
-      const histEl = document.getElementById('affTaxHistory');
-      const listEl = document.getElementById('aff1099List');
-      if (histEl) histEl.style.display = 'block';
-      if (listEl) listEl.innerHTML = histRows.map(h => `
-        <div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.04);font-size:0.75rem;">
-          <span style="color:var(--text);">${esc(h.tax_year)} 1099-NEC</span>
-          <span style="color:#10b981;font-weight:600;">$${((h.total_cents||0)/100).toFixed(2)}</span>
-          <span style="font-size:0.68rem;color:var(--text-gray);">${esc(h.status||'generated')}</span>
-        </div>`).join('');
-    }
-  } catch(e) {}
-}
-
-function toggleAffW9Form() {
-  const form = document.getElementById('affW9Form');
-  if (form) form.style.display = form.style.display === 'none' ? 'block' : 'none';
-}
-
-async function saveAffW9() {
-  const uid = window._currentUserId;
-  if (!uid) return;
-  const get = id => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
-  const certified = document.getElementById('w9Certified')?.checked;
-
-  if (!get('w9TaxName')) {
-    const r = document.getElementById('affW9SaveResult');
-    if (r) { r.style.color='#ef4444'; r.textContent='Legal name is required.'; r.style.opacity='1'; }
-    return;
-  }
-  if (!get('w9Tin')) {
-    const r = document.getElementById('affW9SaveResult');
-    if (r) { r.style.color='#ef4444'; r.textContent='TIN is required.'; r.style.opacity='1'; }
-    return;
-  }
-  const payload = {
-    tax_name: get('w9TaxName'),
-    business_name: get('w9BusinessName'),
-    tax_classification: get('w9Classification'),
-    tin_type: get('w9TinType'),
-    tin: get('w9Tin'),
-    address_line_1: get('w9Address1'),
-    city: get('w9City'),
-    state: get('w9State').toUpperCase(),
-    zip_code: get('w9Zip'),
-    certified_at: certified ? new Date().toISOString() : null,
-  };
-  try {
-    const r = await fetch(`/api/users/${uid}/w9`, {
-      method:'PUT', credentials:'include',
-      headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)
-    });
-    const d = await r.json();
-    const resultEl = document.getElementById('affW9SaveResult');
-    if (r.ok) {
-      if (resultEl) { resultEl.style.color='#10b981'; resultEl.textContent='✓ Saved'; resultEl.style.opacity='1'; setTimeout(()=>resultEl.style.opacity='0',2500); }
-      await loadAffW9();
-    } else {
-      if (resultEl) { resultEl.style.color='#ef4444'; resultEl.textContent=d.detail||'Save failed'; resultEl.style.opacity='1'; }
-    }
-  } catch(e) {
-    const r = document.getElementById('affW9SaveResult');
-    if (r) { r.style.color='#ef4444'; r.textContent='Request failed'; r.style.opacity='1'; }
-  }
-}
-
 async function loadAffArtistStripeAccounts() {
   const select = document.getElementById('affExistingStripeSelect');
   if (!select) return;
@@ -1132,118 +1031,15 @@ async function loadAffArtistStripeAccounts() {
 
 window.loadAffArtistStripeAccounts = loadAffArtistStripeAccounts;
 
-// ── New-affiliate W9 popup ────────────────────────────────────────────────────
-
-async function checkAffW9Prompt() {
-  try {
-    const r = await fetch('/api/affiliate/check-new-venues', { credentials: 'include' });
-    if (!r.ok) return;
-    const d = await r.json();
-    // Two prerequisites for payout: W-9 + Stripe Connect. Show whichever
-    // (or both) is still missing. If both are done, no popup.
-    if (!d.needs_w9_prompt && !d.needs_stripe_prompt) return;
-
-    // Build the missing-steps list dynamically so the message matches
-    // what the user actually still has to do.
-    const missing = [];
-    if (d.needs_stripe_prompt) missing.push({ key: 'stripe', label: 'Stripe payout account' });
-    if (d.needs_w9_prompt)     missing.push({ key: 'w9',     label: 'W-9 tax form' });
-    const missingNames = missing.map(m => m.label).join(' and ');
-    const buttonLabel  = missing.length === 1
-      ? `Set up ${missing[0].label} →`
-      : `Set up payouts →`;
-
-    const modal = document.createElement('div');
-    modal.id = 'affW9PromptModal';
-    modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.85);z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px;';
-    modal.innerHTML = `
-      <div style="background:#1a1f2e;border:1px solid rgba(16,185,129,0.4);border-radius:14px;padding:32px 36px;max-width:480px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,0.6);text-align:center;">
-        <h2 style="margin:0 0 10px;font-size:1.2rem;font-weight:700;color:#10b981;">You're now affiliated with ${d.referral_count} venue${d.referral_count>1?'s':''}!</h2>
-        <p style="margin:0 0 20px;font-size:0.88rem;line-height:1.6;color:var(--text-gray);">
-          Congrats — you'll earn ${affiliateRateText()} of every gig booked at the venue${d.referral_count>1?'s':''} you referred.<br><br>
-          <strong style="color:#f59e0b;">Before we can pay you:</strong> Please complete your ${missingNames}. We can't release affiliate payouts until ${missing.length === 1 ? 'this is' : 'these are'} on file.
-        </p>
-        <div style="display:flex;flex-direction:column;gap:10px;">
-          <button id="affPayoutSetupGoBtn"
-            data-missing="${missing.map(m=>m.key).join(',')}"
-            style="padding:13px 24px;background:linear-gradient(135deg,#10b981,#059669);border:none;border-radius:8px;color:#fff;font-size:0.95rem;font-weight:700;cursor:pointer;"
-            onclick="window._doAffPayoutSetup(this)">
-            ${buttonLabel}
-          </button>
-          <button
-            style="padding:8px 16px;background:transparent;border:1px solid rgba(255,255,255,0.15);border-radius:8px;color:var(--text-gray);font-size:0.78rem;cursor:pointer;"
-            onclick="window._dismissAffSetupPrompt()" data-missing="${missing.map(m=>m.key).join(',')}">
-            Remind me later
-          </button>
-        </div>
-      </div>`;
-    document.body.appendChild(modal);
-  } catch(e) {}
-}
-
-// Send user to the right setup affordance(s). If both are missing, jump
-// to the Stripe block first since W-9 is filed inline near it on the
-// same page (and the Affiliate setup checklist banner stays visible
-// until both are done).
-window._doAffPayoutSetup = function(btn) {
-  const modal = document.getElementById('affPayoutSetupGoBtn')?.closest('#affW9PromptModal') || document.getElementById('affW9PromptModal');
-  if (modal) modal.remove();
-  const missing = (btn && btn.getAttribute('data-missing') || '').split(',').filter(Boolean);
-  const affTab = document.querySelector('[onclick*="affiliates"]');
-  if (affTab) affTab.click();
-  setTimeout(() => {
-    if (missing.includes('stripe')) {
-      const block = document.getElementById('affStripeBlock');
-      if (block) block.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    } else if (missing.includes('w9')) {
-      const toggleBtn = document.getElementById('affW9ToggleBtn');
-      if (toggleBtn) toggleBtn.click();
-      const w9Form = document.getElementById('affW9Form');
-      if (w9Form) { w9Form.style.display = 'block'; w9Form.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
-    }
-  }, 400);
-};
-
-// Dismiss both prompts the user is currently being shown. Backend has
-// separate flags per prompt so we POST to whichever endpoints apply.
-window._dismissAffSetupPrompt = async function() {
-  const btn = document.querySelector('#affW9PromptModal button[onclick*="_dismissAffSetupPrompt"]');
-  const modal = document.getElementById('affW9PromptModal');
-  if (modal) modal.remove();
-  const missing = (btn && btn.getAttribute('data-missing') || '').split(',').filter(Boolean);
-  try {
-    if (missing.includes('w9')) {
-      await fetch('/api/affiliate/dismiss-w9-prompt', { method: 'POST', credentials: 'include' });
-    }
-    if (missing.includes('stripe')) {
-      await fetch('/api/affiliate/dismiss-stripe-prompt', { method: 'POST', credentials: 'include' });
-    }
-  } catch(e) {}
-};
-
-// Back-compat: existing button onclicks in old cached HTML still
-// reference these names. Route them to the new combined handlers.
-window._doAffW9Prompt        = function() { return window._doAffPayoutSetup({ getAttribute: () => 'w9' }); };
-window._dismissAffW9Prompt   = function() {
-  const modal = document.getElementById('affW9PromptModal');
-  if (modal) modal.remove();
-  return fetch('/api/affiliate/dismiss-w9-prompt', { method: 'POST', credentials: 'include' }).catch(() => {});
-};
-
-window.loadAffMyEmails         = loadAffMyEmails;
-window.loadAffiliatesPage      = loadAffiliatesPage;
 window.copyAffCode             = copyAffCode;
 // toggleRecommendForm + sendAffRecommend removed (Jun 2026) — the inline
 // form was replaced by openRecommendModal in user-dropdown.js. See the
 // `affRecommendSent` event listener above for the refresh hook.
 window.startAffStripeOnboard   = startAffStripeOnboard;
-window.toggleAffW9Form         = toggleAffW9Form;
-window.saveAffW9               = saveAffW9;
 window.resendAffRecommend      = resendAffRecommend;
 window.toggleAffVenueExpand    = toggleAffVenueExpand;
 window.loadAffVenueEarnings    = loadAffVenueEarnings;
 window.exportAffEarnings       = exportAffEarnings;
-window.checkAffW9Prompt        = checkAffW9Prompt;
 // Sortable / searchable / paginated table handlers — inline onclick=
 // and oninput= bindings in the rendered tables call these.
 window.affEmailsSort           = affEmailsSort;

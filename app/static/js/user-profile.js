@@ -77,12 +77,12 @@ function switchTab(tab, srcBtn) {
   // Update tab content — handle both class and display-style tabs
   document.querySelectorAll('.tab-content').forEach(c => {
     c.classList.remove('active');
-    if (c.id === 'affiliates-tab') c.style.display = 'none';
+    if (c.id === 'affiliates-tab' || c.id === 'recommend-tab') c.style.display = 'none';
   });
   const panel = document.getElementById(tab + '-tab');
   if (panel) {
     panel.classList.add('active');
-    if (tab === 'affiliates') panel.style.display = '';
+    if (tab === 'affiliates' || tab === 'recommend') panel.style.display = '';
   }
   
   // Load content based on tab
@@ -90,6 +90,8 @@ function switchTab(tab, srcBtn) {
   if (tab === 'my-venues') loadVenues();
   if (tab === 'email') { loadEmailPreferences(); loadCalendarFeedUrl(); }
   if (tab === 'affiliates') loadAffiliatesPage();
+  // Recommend moved to its own tab on 2026-10-15 and loads only its own list.
+  if (tab === 'recommend' && typeof loadAffMyEmails === 'function') loadAffMyEmails();
 }
 
 // ── Calendar Sync — fetches the iCal feed URL (mints token on first call) ──
@@ -191,11 +193,10 @@ async function loadUserSettings() {
     }
     
     const user = await response.json();
-    window._currentUserId = user.id;  // expose for affiliate W9 tab
-    // Check if user needs W9 prompt (has affiliates but no W9 filed)
-    if (typeof checkAffW9Prompt === 'function') {
-      setTimeout(checkAffW9Prompt, 800);  // slight delay so page renders first
-    }
+    window._currentUserId = user.id;
+    // The per-user W-9 and its nag popup were removed on 2026-10-15. A W-9
+    // is filed per artist, on that artist's Legal/Taxes tab, which is the
+    // only copy any payout or 1099 actually reads.
 
     // v79: Show admin button if user is admin.
     // Audit fix (May 2026): handle every form `is_admin` has had — true,

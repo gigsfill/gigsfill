@@ -106,21 +106,20 @@ ARTIST_TASKS = [
 
 # ── Affiliate checklist items ─────────────────────────────────────────
 # Triggered when a user has at least one affiliate_referrals row pointing at
-# them (i.e. a venue signed up via their link or was manually linked). Both
-# tasks are mandatory for IRS/Stripe compliance — affiliate cannot receive
-# payouts without Stripe Connect, and we can't 1099 them without a W-9.
+# them (i.e. a venue signed up via their link or was manually linked).
+#
+# 2026-10-15: the `w9_filed` task was removed along with the per-user W-9 UI.
+# A W-9 is now filed per ARTIST, on that artist's Legal/Taxes tab, which is
+# the only copy any payout or 1099 actually reads. Leaving the task here
+# would have put an uncompletable "File W-9" item on the checklist, since
+# the form it pointed at no longer exists. `_check_affiliate_mandatory`
+# still answers for the key so any stored row stays readable.
 
 AFFILIATE_TASKS = [
     {
         "key": "stripe_setup",
         "title": "Set up Stripe",
         "description": "Connect Stripe so we can pay your quarterly affiliate commissions directly to your bank account.",
-        "mandatory": True,
-    },
-    {
-        "key": "w9_filed",
-        "title": "File W-9",
-        "description": "Affiliate commissions are reportable income. We need a W-9 on file to issue payouts and a 1099 at year-end.",
         "mandatory": True,
     },
 ]

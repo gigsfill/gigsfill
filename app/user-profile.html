@@ -383,6 +383,10 @@
       <button class="tab" onclick="switchTab('my-venues')">My Venues <span id="venueCount">(0)</span></button>
       <button class="tab" onclick="switchTab('email')">Notifications</button>
       <button class="tab" hidden data-aff-only onclick="switchTab('affiliates')">Affiliates</button>
+      <!-- Not gated by data-aff-only on purpose: telling a venue about
+           GigsFill is worth doing with or without an affiliate commission,
+           so this tab survives the affiliate program being switched off. -->
+      <button class="tab" onclick="switchTab('recommend')">Recommend</button>
       <button class="tab" onclick="switchTab('availability')">My Availability</button>
     </div>
 
@@ -619,6 +623,43 @@
       </div>
     </div>
 
+  <!-- RECOMMEND TAB -->
+  <!-- Moved out of the Affiliates tab on 2026-10-15. It lived there because
+       recommending used to be how you earned a commission; it is now just a
+       way to tell a venue about GigsFill, so it outlives the program. -->
+  <div class="tab-content" id="recommend-tab" style="display:none;">
+
+    <!-- Recommend button — opens the SAME modal as the "Recommend GigsFill"
+         option in the upper-right user dropdown (openRecommendModal +
+         recommendModal in user-dropdown.js), so the affiliate flow has one
+         visual surface across the entire site instead of two parallel
+         forms with different field names. The "Sent Recommendations"
+         table below lists every email sent via that flow, with a Resend
+         button per row. -->
+    <div class="content-card" style="margin-bottom:16px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;gap:10px;flex-wrap:wrap;">
+        <h3 style="margin:0;font-size:0.85rem;color:var(--text);">Recommend GigsFill — Emails Sent</h3>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <!-- Search filters the table below. The handler also lives in
+               user-affiliate.js; placing the input here (vs inside the
+               table render output) keeps focus across re-renders + puts
+               the control next to the action button per the user ask. -->
+          <input id="affEmailsSearchInput" type="search" placeholder="Search emails…"
+            oninput="affEmailsSearch(this.value)"
+            style="padding:6px 10px;background:#0f1116;border:1px solid var(--border);border-radius:5px;color:var(--text);font-size:0.74rem;width:180px;">
+          <button onclick="openRecommendModal(event)" id="affRecommendToggle"
+            style="padding:6px 16px;background:rgba(6,182,212,0.15);border:1px solid rgba(6,182,212,0.4);border-radius:6px;color:var(--cyan);font-size:0.78rem;cursor:pointer;font-weight:600;">
+            Recommend GigsFill
+          </button>
+        </div>
+      </div>
+
+      <!-- Sent emails list -->
+      <div id="affEmailsList" style="min-height:40px;"></div>
+    </div>
+
+  </div>
+
   <!-- AFFILIATES TAB -->
   <div class="tab-content" id="affiliates-tab" hidden data-aff-only style="display:none;">
 
@@ -632,7 +673,6 @@
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button id="affChecklistStripeBtn" onclick="document.getElementById('affStripeBlock')?.scrollIntoView({behavior:'smooth',block:'center'})" style="padding:6px 14px;background:rgba(245,158,11,0.2);border:1px solid rgba(245,158,11,0.5);border-radius:6px;color:#fbbf24;font-size:0.74rem;cursor:pointer;font-weight:600;">Set up Stripe</button>
-          <button id="affChecklistW9Btn"     onclick="document.getElementById('affW9Filed')?.scrollIntoView({behavior:'smooth',block:'center'}); var f=document.getElementById('affW9Form'); if(f) f.style.display='block';" style="padding:6px 14px;background:rgba(245,158,11,0.2);border:1px solid rgba(245,158,11,0.5);border-radius:6px;color:#fbbf24;font-size:0.74rem;cursor:pointer;font-weight:600;">File W-9</button>
         </div>
       </div>
       <div id="affChecklistProgress" style="margin-top:10px;font-size:0.7rem;color:var(--text-gray);"></div>
@@ -671,143 +711,6 @@
           </div>
         </div>
       </div>
-    </div>
-
-    <!-- W9 / Tax Info -->
-    <div class="content-card" style="margin-bottom:16px;">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
-        <h3 style="margin:0;font-size:0.85rem;color:var(--text);">Tax Information (W-9)</h3>
-        <span id="affW9Status" style="font-size:0.72rem;padding:3px 10px;border-radius:12px;background:rgba(239,68,68,0.1);color:#ef4444;border:1px solid rgba(239,68,68,0.3);">Not Filed</span>
-      </div>
-      <div style="font-size:0.75rem;color:var(--text-gray);margin-bottom:14px;line-height:1.6;">
-        Required for affiliate payouts. If your annual affiliate earnings exceed the IRS reporting threshold, we'll issue a 1099-NEC.
-        Your TIN is encrypted and stored securely.
-      </div>
-
-      <!-- W9 form (collapsed by default) -->
-      <div id="affW9Form" style="display:none;padding:14px;background:rgba(139,92,246,0.04);border:1px solid rgba(139,92,246,0.2);border-radius:8px;margin-bottom:14px;">
-        <div style="display:flex;flex-direction:column;gap:10px;">
-          <div style="display:flex;gap:10px;flex-wrap:wrap;">
-            <div style="flex:1;min-width:180px;">
-              <label style="font-size:0.7rem;color:var(--text-gray);display:block;margin-bottom:3px;">Legal Name <span style="color:#ef4444;">*</span></label>
-              <input type="text" id="w9TaxName" placeholder="Full legal name or business name"
-                style="width:100%;padding:7px 10px;font-size:0.78rem;background:#151b28;border:1px solid var(--border);border-radius:6px;color:var(--text-white);box-sizing:border-box;">
-            </div>
-            <div style="flex:1;min-width:160px;">
-              <label style="font-size:0.7rem;color:var(--text-gray);display:block;margin-bottom:3px;">Business Name (if different)</label>
-              <input type="text" id="w9BusinessName" placeholder="DBA / LLC name"
-                style="width:100%;padding:7px 10px;font-size:0.78rem;background:#151b28;border:1px solid var(--border);border-radius:6px;color:var(--text-white);box-sizing:border-box;">
-            </div>
-          </div>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;">
-            <div style="flex:1;min-width:160px;">
-              <label style="font-size:0.7rem;color:var(--text-gray);display:block;margin-bottom:3px;">Tax Classification <span style="color:#ef4444;">*</span></label>
-              <select id="w9Classification" style="width:100%;padding:7px 10px;font-size:0.78rem;background:#151b28;border:1px solid var(--border);border-radius:6px;color:var(--text-white);">
-                <option value="">Select…</option>
-                <option value="individual">Individual / Sole Proprietor</option>
-                <option value="c_corp">C Corporation</option>
-                <option value="s_corp">S Corporation</option>
-                <option value="partnership">Partnership</option>
-                <option value="llc_single">LLC (Single Member)</option>
-                <option value="llc_multi">LLC (Multi Member)</option>
-                <option value="other">Other</option>
-              </select>
-            </div>
-            <div style="flex:1;min-width:120px;">
-              <label style="font-size:0.7rem;color:var(--text-gray);display:block;margin-bottom:3px;">TIN Type <span style="color:#ef4444;">*</span></label>
-              <select id="w9TinType" style="width:100%;padding:7px 10px;font-size:0.78rem;background:#151b28;border:1px solid var(--border);border-radius:6px;color:var(--text-white);">
-                <option value="ssn">SSN</option>
-                <option value="ein">EIN</option>
-              </select>
-            </div>
-            <div style="flex:1;min-width:140px;">
-              <label style="font-size:0.7rem;color:var(--text-gray);display:block;margin-bottom:3px;">TIN (9 digits, no dashes) <span style="color:#ef4444;">*</span></label>
-              <input type="password" id="w9Tin" placeholder="•••••••••" maxlength="9"
-                style="width:100%;padding:7px 10px;font-size:0.78rem;background:#151b28;border:1px solid var(--border);border-radius:6px;color:var(--text-white);box-sizing:border-box;">
-            </div>
-          </div>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;">
-            <div style="flex:2;min-width:200px;">
-              <label style="font-size:0.7rem;color:var(--text-gray);display:block;margin-bottom:3px;">Street Address</label>
-              <input type="text" id="w9Address1" placeholder="123 Main St"
-                style="width:100%;padding:7px 10px;font-size:0.78rem;background:#151b28;border:1px solid var(--border);border-radius:6px;color:var(--text-white);box-sizing:border-box;">
-            </div>
-            <div style="flex:1;min-width:120px;">
-              <label style="font-size:0.7rem;color:var(--text-gray);display:block;margin-bottom:3px;">City</label>
-              <input type="text" id="w9City" placeholder="City"
-                style="width:100%;padding:7px 10px;font-size:0.78rem;background:#151b28;border:1px solid var(--border);border-radius:6px;color:var(--text-white);box-sizing:border-box;">
-            </div>
-            <div style="flex:0 0 70px;">
-              <label style="font-size:0.7rem;color:var(--text-gray);display:block;margin-bottom:3px;">State</label>
-              <input type="text" id="w9State" placeholder="CA" maxlength="2"
-                style="width:100%;padding:7px 10px;font-size:0.78rem;background:#151b28;border:1px solid var(--border);border-radius:6px;color:var(--text-white);box-sizing:border-box;text-transform:uppercase;">
-            </div>
-            <div style="flex:0 0 90px;">
-              <label style="font-size:0.7rem;color:var(--text-gray);display:block;margin-bottom:3px;">ZIP</label>
-              <input type="text" id="w9Zip" placeholder="90210" maxlength="10"
-                style="width:100%;padding:7px 10px;font-size:0.78rem;background:#151b28;border:1px solid var(--border);border-radius:6px;color:var(--text-white);box-sizing:border-box;">
-            </div>
-          </div>
-          <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:0.75rem;color:var(--text-gray);line-height:1.5;">
-            <input type="checkbox" id="w9Certified" style="margin-top:2px;flex-shrink:0;">
-            Under penalty of perjury, I certify that the information provided is correct and that I am not subject to backup withholding.
-          </label>
-          <div style="display:flex;align-items:center;gap:12px;">
-            <button onclick="saveAffW9()" style="padding:7px 20px;background:rgba(139,92,246,0.2);border:1px solid rgba(139,92,246,0.5);border-radius:6px;color:#c4b5fd;font-size:0.78rem;font-weight:600;cursor:pointer;">
-              Save W-9
-            </button>
-            <span id="affW9SaveResult" style="font-size:0.75rem;opacity:0;transition:opacity .3s;color:#10b981;"></span>
-          </div>
-        </div>
-      </div>
-
-      <!-- W9 filed summary (shown when filed) -->
-      <div id="affW9Filed" style="display:none;font-size:0.78rem;color:var(--text-gray);">
-        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-          <span id="affW9Summary"></span>
-          <button onclick="toggleAffW9Form()" style="padding:4px 12px;background:rgba(139,92,246,0.1);border:1px solid rgba(139,92,246,0.3);border-radius:5px;color:#c4b5fd;font-size:0.72rem;cursor:pointer;">Update W-9</button>
-        </div>
-      </div>
-
-      <button id="affW9ToggleBtn" onclick="toggleAffW9Form()"
-        style="padding:6px 16px;background:rgba(139,92,246,0.15);border:1px solid rgba(139,92,246,0.4);border-radius:6px;color:#c4b5fd;font-size:0.75rem;cursor:pointer;font-weight:600;">
-        + File W-9
-      </button>
-
-      <!-- 1099 History -->
-      <div id="affTaxHistory" style="margin-top:16px;display:none;">
-        <div style="font-size:0.72rem;font-weight:700;color:var(--text-gray);text-transform:uppercase;letter-spacing:.04em;margin-bottom:8px;">1099 History</div>
-        <div id="aff1099List"></div>
-      </div>
-    </div>
-
-    <!-- Recommend button — opens the SAME modal as the "Recommend GigsFill"
-         option in the upper-right user dropdown (openRecommendModal +
-         recommendModal in user-dropdown.js), so the affiliate flow has one
-         visual surface across the entire site instead of two parallel
-         forms with different field names. The "Sent Recommendations"
-         table below lists every email sent via that flow, with a Resend
-         button per row. -->
-    <div class="content-card" style="margin-bottom:16px;">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;gap:10px;flex-wrap:wrap;">
-        <h3 style="margin:0;font-size:0.85rem;color:var(--text);">Recommend GigsFill — Emails Sent</h3>
-        <div style="display:flex;align-items:center;gap:8px;">
-          <!-- Search filters the table below. The handler also lives in
-               user-affiliate.js; placing the input here (vs inside the
-               table render output) keeps focus across re-renders + puts
-               the control next to the action button per the user ask. -->
-          <input id="affEmailsSearchInput" type="search" placeholder="Search emails…"
-            oninput="affEmailsSearch(this.value)"
-            style="padding:6px 10px;background:#0f1116;border:1px solid var(--border);border-radius:5px;color:var(--text);font-size:0.74rem;width:180px;">
-          <button onclick="openRecommendModal(event)" id="affRecommendToggle"
-            style="padding:6px 16px;background:rgba(6,182,212,0.15);border:1px solid rgba(6,182,212,0.4);border-radius:6px;color:var(--cyan);font-size:0.78rem;cursor:pointer;font-weight:600;">
-            Recommend GigsFill
-          </button>
-        </div>
-      </div>
-
-      <!-- Sent emails list -->
-      <div id="affEmailsList" style="min-height:40px;"></div>
     </div>
 
     <!-- Stats row -->
@@ -1180,8 +1083,8 @@
   <script src="/app/static/js/gf-modals.js?v=13"></script>
   <script src="/app/static/js/city-autocomplete.js?v=3"></script>
   <script src="/app/static/js/gf-date-picker.js?v=1"></script>
-  <script src="/app/static/js/user-profile.js?v=23"></script>
-  <script src="/app/static/js/user-affiliate.js?v=13"></script>
+  <script src="/app/static/js/user-profile.js?v=24"></script>
+  <script src="/app/static/js/user-affiliate.js?v=14"></script>
   <script src="/app/static/js/band-calendar.js?v=36"></script>
   <script>
     // Days marked here are global (artist_id 0 server-side), which is

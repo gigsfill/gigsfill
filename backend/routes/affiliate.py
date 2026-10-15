@@ -498,11 +498,14 @@ async def resend_recommend_email(request: Request, email_id: int, user=Depends(g
       - Per-row resend cap (max 3 resends per recipient, ≥24h apart).
       - Per-affiliate 24h cap (same constant as initial sends).
     """
+    # 2026-10-15: no longer a 403. Resend follows the same rule as the initial
+    # send — the email goes out whether or not a commission is on offer, and
+    # carries no tracking link when the program is off. The Recommend tab that
+    # hosts this button deliberately survives the program being switched off.
     en = db.execute(text(
         "SELECT setting_value FROM platform_settings WHERE setting_key='affiliate_enabled'"
     )).scalar()
-    if en is not None and str(en).lower() not in ("true", "1"):
-        raise HTTPException(403, "Affiliate program is currently disabled.")
+    aff_on = (en is None) or (str(en).lower() in ("true", "1"))
 
     row = db.execute(text("""
         SELECT id, recipient_email, recipient_name, affiliate_code,
@@ -553,7 +556,9 @@ async def resend_recommend_email(request: Request, email_id: int, user=Depends(g
     # (sets cookie + flags clicked) and land directly on signup page.
     # Resend reuses the same role-neutral landing page as the initial send —
     # role picker stays in front of the user so they can choose venue OR artist.
-    aff_url         = f"{_site_base_url(db)}/api/affiliate/track/{aff_code}?redirect_to=/app/signup-new.html"
+    aff_url         = (f"{_site_base_url(db)}/api/affiliate/track/{aff_code}?redirect_to=/app/signup-new.html"
+                       if (aff_on and aff_code)
+                       else f"{_site_base_url(db)}/app/signup-new.html")
     sender_name     = f"{user.first_name or ''} {user.last_name or ''}".strip() or user.email
     from html import escape as _h
     safe_recipient  = _h(recipient_name)
