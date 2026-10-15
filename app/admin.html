@@ -2269,19 +2269,34 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
 
         <!-- Recent Bookings -->
         <div class="content-card" style="padding:14px;margin-bottom:0;">
-          <div style="font-size:0.72rem;font-weight:700;color:var(--text);margin-bottom:10px;">🎤 Recent Bookings</div>
+          <div class="an-head" data-viewall="bookings" role="button" tabindex="0"
+               title="Click to see every row, searchable and sortable"
+               style="font-size:0.72rem;font-weight:700;color:var(--text);margin-bottom:10px;cursor:pointer;">
+            🎤 Recent Bookings <span id="an-bookings-count" style="color:var(--text-muted);font-weight:600;"></span>
+            <span class="an-va" style="color:var(--cyan);font-weight:600;float:right;">view all &rarr;</span>
+          </div>
           <div id="an-recent-bookings" style="font-size:0.72rem;"></div>
         </div>
 
         <!-- Top Artists -->
         <div class="content-card" style="padding:14px;margin-bottom:0;">
-          <div style="font-size:0.72rem;font-weight:700;color:var(--text);margin-bottom:10px;">⭐ Most Booked Artists</div>
+          <div class="an-head" data-viewall="artists" role="button" tabindex="0"
+               title="Click to see every row, searchable and sortable"
+               style="font-size:0.72rem;font-weight:700;color:var(--text);margin-bottom:10px;cursor:pointer;">
+            ⭐ Most Booked Artists <span id="an-artists-count" style="color:var(--text-muted);font-weight:600;"></span>
+            <span class="an-va" style="color:var(--cyan);font-weight:600;float:right;">view all &rarr;</span>
+          </div>
           <div id="an-top-artists" style="font-size:0.72rem;"></div>
         </div>
 
         <!-- Top Venues -->
         <div class="content-card" style="padding:14px;margin-bottom:0;">
-          <div style="font-size:0.72rem;font-weight:700;color:var(--text);margin-bottom:10px;">🏛️ Most Active Venues</div>
+          <div class="an-head" data-viewall="venues" role="button" tabindex="0"
+               title="Click to see every row, searchable and sortable"
+               style="font-size:0.72rem;font-weight:700;color:var(--text);margin-bottom:10px;cursor:pointer;">
+            🏛️ Most Active Venues <span id="an-venues-count" style="color:var(--text-muted);font-weight:600;"></span>
+            <span class="an-va" style="color:var(--cyan);font-weight:600;float:right;">view all &rarr;</span>
+          </div>
           <div id="an-top-venues" style="font-size:0.72rem;"></div>
         </div>
 
@@ -2292,7 +2307,7 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
           <div class="aa-head" data-aa="logins" title="Click to see every sign-in"
                style="font-size:0.72rem;font-weight:700;color:var(--text);margin-bottom:10px;cursor:pointer;">
             &#128273; Signed In <span id="aa-logins-count" style="color:var(--text-muted);font-weight:600;"></span>
-            <span style="color:var(--cyan);font-weight:600;float:right;">view all &rarr;</span>
+            <span class="an-va" style="color:var(--cyan);font-weight:600;float:right;">view all &rarr;</span>
           </div>
           <div id="aa-logins" style="font-size:0.72rem;">Loading&hellip;</div>
         </div>
@@ -2301,7 +2316,7 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
           <div class="aa-head" data-aa="sessions" title="Click to see every visit"
                style="font-size:0.72rem;font-weight:700;color:var(--text);margin-bottom:10px;cursor:pointer;">
             &#128241; Inside the App <span id="aa-sessions-count" style="color:var(--text-muted);font-weight:600;"></span>
-            <span style="color:var(--cyan);font-weight:600;float:right;">view all &rarr;</span>
+            <span class="an-va" style="color:var(--cyan);font-weight:600;float:right;">view all &rarr;</span>
           </div>
           <div id="aa-sessions" style="font-size:0.72rem;">Loading&hellip;</div>
         </div>
@@ -2310,7 +2325,7 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
           <div class="aa-head" data-aa="tabs" title="Click to see every tab opened"
                style="font-size:0.72rem;font-weight:700;color:var(--text);margin-bottom:10px;cursor:pointer;">
             &#128451; Tabs Opened <span id="aa-tabs-count" style="color:var(--text-muted);font-weight:600;"></span>
-            <span style="color:var(--cyan);font-weight:600;float:right;">view all &rarr;</span>
+            <span class="an-va" style="color:var(--cyan);font-weight:600;float:right;">view all &rarr;</span>
           </div>
           <div id="aa-tabs" style="font-size:0.72rem;">Loading&hellip;</div>
         </div>
@@ -2321,13 +2336,23 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
 
         <!-- Recent Signups -->
         <div class="content-card" style="padding:14px;margin-bottom:0;">
-          <div style="font-size:0.72rem;font-weight:700;color:var(--text);margin-bottom:10px;">👤 Recent Sign-Ups</div>
+          <div class="an-head" data-viewall="signups" role="button" tabindex="0"
+               title="Click to see every row, searchable and sortable"
+               style="font-size:0.72rem;font-weight:700;color:var(--text);margin-bottom:10px;cursor:pointer;">
+            👤 Recent Sign-Ups <span id="an-signups-count" style="color:var(--text-muted);font-weight:600;"></span>
+            <span class="an-va" style="color:var(--cyan);font-weight:600;float:right;">view all &rarr;</span>
+          </div>
           <div id="an-recent-signups" style="font-size:0.72rem;"></div>
         </div>
 
         <!-- Top Cities -->
         <div class="content-card" style="padding:14px;margin-bottom:0;">
-          <div style="font-size:0.72rem;font-weight:700;color:var(--text);margin-bottom:10px;">📍 Top Cities (30d)</div>
+          <div class="an-head" data-viewall="cities" role="button" tabindex="0"
+               title="Click to see every row, searchable and sortable"
+               style="font-size:0.72rem;font-weight:700;color:var(--text);margin-bottom:10px;cursor:pointer;">
+            📍 Top Cities · 30d <span id="an-cities-count" style="color:var(--text-muted);font-weight:600;"></span>
+            <span class="an-va" style="color:var(--cyan);font-weight:600;float:right;">view all &rarr;</span>
+          </div>
           <div id="an-top-cities" style="font-size:0.72rem;"></div>
         </div>
 
@@ -2687,10 +2712,13 @@ function switchTemplatesSubTab(tab) {
 <script src="/app/static/js/admin-demos.js?v=28"></script>
 <script src="/app/static/js/admin-demo-direct.js?v=2"></script>
 <script src="/app/static/js/admin-contact.js?v=11"></script>
-<script src="/app/static/js/admin-init.js?v=7"></script>
+<script src="/app/static/js/admin-init.js?v=8"></script>
 <script src="/app/static/js/admin-traffic-trails.js?v=6"></script>
 <script src="/app/static/js/admin-coverage.js?v=4"></script>
-<script src="/app/static/js/admin-app-activity.js?v=3"></script>
+<!-- The shared table popup must load before anything that opens one. -->
+<script src="/app/static/js/admin-table-popup.js?v=1"></script>
+<script src="/app/static/js/admin-app-activity.js?v=4"></script>
+<script src="/app/static/js/admin-top-lists.js?v=1"></script>
 <script src="/app/static/js/admin-directory.js?v=21"></script>
 <script src="/app/static/js/admin-user-messages.js?v=5"></script>
 <script src="/app/static/js/sw-register.js"></script>

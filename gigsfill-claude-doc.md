@@ -2,7 +2,7 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** October 12, 2026.
+**Last updated:** October 15, 2026.
 
 ## Changelog
 
@@ -21,6 +21,20 @@ The list below tracks meaningful changes after the initial sync from the codebas
   - The admin card appended its "Sent to N people" note and *then* called `load()`, which rewrites the card — so the note was destroyed and a successful send looked like it had done nothing. Reload now happens first.
 
   Verified without sending anything: `send_email` intercepted in-process (1 message captured, nothing left the machine), idempotence confirmed on a second call, `notified_at` restored afterwards; the admin card driven against stubbed data in Chromium, covering render, the confirm text, the POST body and the result note.
+
+- **2026-10-15h ("View all" on the dashboard's own list cards):** The three activity cards got a searchable table in 15g; the six list cards they sit beside did not, and those are the ones carrying the booking data. Every one of their queries in `get_admin_dashboard_stats` ends in `LIMIT 8` or `LIMIT 10` — right for a card, useless for "has this venue booked anyone besides the two I know about".
+
+  **Five cards now open a full table**: Recent Bookings, Most Booked Artists, Most Active Venues, Recent Sign-Ups and Top Cities. `GET /api/analytics/admin/top-lists` (admin-only, new) re-runs those same queries with the limit lifted, fetched on first click rather than on page load so the already-heavy dashboard call does not grow. **Traffic Events deliberately has no button** — its query never had a LIMIT, so a "view all" there would open a table showing the same rows the card already shows.
+
+  **Each list keeps its card's definition exactly** — one row per booked slot, the same 30-day window on city searches — so the popup can never contradict the preview it was opened from. The extra columns are the point: bookings gained where and how much, artists and venues gained their city and latest gig, sign-ups gained verified/last-seen, and demo rows carry a `DEMO` badge so Most Active Venues stays honest about which bookings are real.
+
+  **The card titles now carry the true total** (`Recent Bookings (44)`), from four new COUNT queries on the dashboard payload. Without them a "view all" on a 3-row list looks broken; with them the button never overstates what is behind it.
+
+  **The popup itself moved to `app/static/js/admin-table-popup.js`** — overlay, search, sort, sticky header, Escape — and `admin-app-activity.js` now hands off to it instead of carrying its own copy. One table implementation for both sets of cards.
+
+  **A real break caught in testing, not review.** The four new keys were appended after the first `"events_by_type": events_by_type,` in the file — which belongs to `get_summary_stats`, not the admin dashboard. That endpoint raised `NameError` and returned 500, and the dashboard's totals came back `None`. A one-line `.replace(..., 1)` against a string that appears twice in a 950-line module. Both symptoms showed up on the first real HTTP call; neither would have shown up in a syntax check.
+
+  Verified in Chromium against live data: five popups open with 44/10/3/19/15 rows matching their card counts exactly, search narrows and restores, both sort directions work, Escape closes, zero console errors, zero failed requests; the three refactored activity cards still open. The 497px horizontal overflow on the admin page at phone width is **pre-existing** and not from the popup, whose overlay measures exactly the viewport and scrolls its table internally.
 
 - **2026-10-15g (Activity became three cards and a real table):** The single "What people are doing" card listed its three sections as lines and showed only the newest few of each — enough to answer "is anything happening", never "what happened".
 
@@ -4940,7 +4954,7 @@ All admin-only (`check_admin` dep). Covers:
 
 `run_quarterly_affiliate_payouts(db)` is called by the scheduler on Apr 1, Jul 1, Oct 1, Dec 31 — but the **default flow now sends an admin reminder email instead of auto-running**, so the admin reviews the data and clicks "Run Quarterly Payouts Now" in the admin panel. This was a deliberate change to give admin a manual review step before money moves.
 
-### `routes/analytics.py` (10 endpoints)
+### `routes/analytics.py` (12 endpoints)
 - `POST /track` — fire-and-forget analytics event recorder (no auth, used by `public-gigs.js` and by `gf-track.js` on the homepage)
 - `GET /stats/cities` — gigs by city heatmap
 - `GET /stats/gigs` — gig totals
@@ -4948,6 +4962,10 @@ All admin-only (`check_admin` dep). Covers:
 - `GET /stats/trails?period=&event_type=&group_by=&limit=&include_bots=` — admin-only; the **Public Traffic drill-in**. Groups `public_activity` into visits with every event described in order. `event_type` picks which *visits* qualify, never which events are shown. `group_by=visitor` keys on `ip_hash` instead of `session_id`. Rendering lives in `backend/services/traffic_trails.py`; the panel is `app/static/js/admin-traffic-trails.js`
 - `GET /stats/venue/{venue_id}`, `GET /stats/artist/{artist_id}` — per-entity analytics
 - `GET /api/analytics/stats/admin-dashboard` — used by `admin-init.js`
+- `GET /admin/app-activity?days=&limit=` — admin-only; who signed in and what they opened inside the app. Backs the **Signed In / Inside the App / Tabs Opened** cards
+- `GET /admin/top-lists?limit=` — admin-only; the **untruncated** versions of the dashboard's list cards (bookings, artists, venues, cities, sign-ups). The card queries in `get_admin_dashboard_stats` all carry a `LIMIT 8`/`LIMIT 10`; this re-runs them without one, fetched only when a "view all" popup opens
+
+  Both use the module's **raw sqlite3 connection and `?` placeholders**, not `db.execute(text(...))` — `analytics.py` defines its own `get_db()` that shadows the SQLAlchemy dependency of the same name. See the 2026-10-15f changelog entry.
 
 ### `routes/onboarding.py` (2 endpoints)
 - `GET /api/onboarding/{entity_type}/{entity_id}` — list of setup tasks + completion status

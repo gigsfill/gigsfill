@@ -408,7 +408,7 @@ underneath are observations about it, not corrections to it.
 
 | act | contact | email | phone | website | instagram |
 |---|---|---|---|---|---|
-| **Ellis Bryant** | Ellis Bryant | *website form* | (310) 922-9461 | ellisbryant.com | @mr.ellisbryant |
+| **Ellis Bryant** | Ellis Bryant | — | (310) 922-9461 | ellisbryant.com | @mr.ellisbryant |
 | **Bad Habit** | Rod Cordova | `badhabitband1@gmail.com` | (805) 279-8258 | badhabitbandlive.com | @bad_habit_band |
 | **Whisky Kick** | — | `whiskykick@gmail.com` | — | whiskykick.com | @whiskykick |
 | **Black Canyon Band** | Gary Usher Jr. (founder) | `garyusherjr@yahoo.com` | — | houseofushermusic.com | @blackcanyonband |
@@ -421,7 +421,7 @@ underneath are observations about it, not corrections to it.
 | **LA Throwback** | — | `rlevey678@gmail.com` | — | — | @lathrowbacksband |
 | **Nein Lives** | — | — | — | — | @neinlivesmusic |
 | **Rad Wagon** | — | — | — | — | @thisisradwagon |
-| **This Is The Way Band** | Mark Olson | `thisisthewayband@gmail.com` | (805) 490-8802 | thisisthewayband.com | @thisisthewayband |
+| **This Is The Way Band** | — | `thisisthewayband@gmail.com` | (805) 490-8802 | thisisthewayband.com | @thisisthewayband |
 | **Ventu Park Band** | — | `ventuparkband@gmail.com` | (805) 630-4496 | ventuparkband.com | @ventuparkband |
 | **Vinyl Gypsies** | — | `vinylgypsies@gmail.com` | (805) 304-7422 | vinylgypsies.com | @vinyl_gypsies |
 | **Virtual Nobodies** | — | `media21mgmt@gmail.com` | — | — | @virtualnobodies |
@@ -429,11 +429,6 @@ underneath are observations about it, not corrections to it.
 | **Wild the River** | — | `wildtheriver@gmail.com` | (805) 217-0375 | wildtheriver.com | @wildtheriver |
 
 ### Three things in this list worth acting on
-
-**Mark Olson is in two of them.** He is the contact for both **DVR** (10 Oct)
-and **This Is The Way Band** (18 Jul, Saloon Series). One relationship, two
-acts on the calendar — and someone who plays enough around here to be worth
-asking who else to talk to.
 
 **Virtual Nobodies books through management** — `media21mgmt@gmail.com` is an
 agency address, not the band. That is a different conversation: an agency
@@ -443,13 +438,6 @@ than it is for a four-piece who likes texting the owner.
 **Two acts are Instagram-only and one has nothing.** Nein Lives
 (@neinlivesmusic) and Rad Wagon (@thisisradwagon) will need a DM. Jeremiah
 Grey has no route at all — the venue has his number.
-
-### Name corrections from this list
-
-The venue's own calendars abbreviate. The bands' real names are
-**Ventu Park Band** (not "Ventu Park Band"), **DNA 805 The Band** (not "DNA 805 The Band"),
-and **Doc Rogers** with one *d*, where the August calendar wrote "Rodgers".
-Use the band's spelling when you write to them.
 
 ### Rates these acts publish
 

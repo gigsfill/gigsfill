@@ -105,6 +105,18 @@ async function loadAnalytics() {
     set('an-gig-clicks',      fmt(d.gig_clicks_total));
     set('an-gig-clicks-7d',   fmt(d.gig_clicks_7d));
 
+    // How long each truncated list really is, shown beside the card title so
+    // "view all" names a real number. 2026-10-15.
+    const countOf = (id, n) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = (n || n === 0) ? '(' + fmt(n) + ')' : '';
+    };
+    countOf('an-bookings-count', d.bookings_total);
+    countOf('an-artists-count',  d.artists_booked_total);
+    countOf('an-venues-count',   d.venues_booked_total);
+    countOf('an-signups-count',  d.total_users);
+    countOf('an-cities-count',   d.cities_searched_total);
+
     // Recent Bookings list
     const rb = document.getElementById('an-recent-bookings');
     if (d.recent_bookings && d.recent_bookings.length) {

@@ -811,6 +811,31 @@ async def get_admin_dashboard_stats(admin=Depends(check_admin)):
         SELECT event_type, COUNT(*) as count FROM public_activity
         GROUP BY event_type ORDER BY count DESC
     """)
+
+    # How long each of the truncated lists above actually is, so the card's
+    # "view all" can name the real number instead of implying the eight or
+    # ten rows it just drew are the whole story. 2026-10-15.
+    bookings_total = q("""
+        SELECT COUNT(*) FROM gig_slots
+         WHERE artist_id IS NOT NULL AND status = 'booked'
+    """)
+    artists_booked_total = q("""
+        SELECT COUNT(DISTINCT artist_id) FROM gig_slots
+         WHERE artist_id IS NOT NULL AND status = 'booked'
+    """)
+    venues_booked_total = q("""
+        SELECT COUNT(DISTINCT g.venue_id)
+          FROM gig_slots gs JOIN gigs g ON g.id = gs.gig_id
+         WHERE gs.artist_id IS NOT NULL AND gs.status = 'booked'
+    """)
+    cities_searched_total = q("""
+        SELECT COUNT(*) FROM (
+            SELECT 1 FROM public_activity
+             WHERE event_type = 'city_search' AND city IS NOT NULL
+               AND created_at > datetime('now','-30 days')
+             GROUP BY city, state
+        )
+    """)
     gigs_by_status = qa("""
         SELECT COALESCE(status,'open') as status, COUNT(*) as count
         FROM gigs GROUP BY status ORDER BY count DESC
@@ -865,6 +890,10 @@ async def get_admin_dashboard_stats(admin=Depends(check_admin)):
         "recent_bookings": recent_bookings,
         "recent_signups": recent_signups,
         "events_by_type": events_by_type,
+        "bookings_total": bookings_total,
+        "artists_booked_total": artists_booked_total,
+        "venues_booked_total": venues_booked_total,
+        "cities_searched_total": cities_searched_total,
         "gigs_by_status": gigs_by_status,
         "revenue_by_month": revenue_by_month,
     }
@@ -951,4 +980,117 @@ def admin_app_activity(days: int = 14, limit: int = 100,
         "logins": [dict(r) for r in logins],
         "sessions": [dict(r) for r in sessions],
         "tabs": [{"tab": _tab(dict(r)["event_data"]), "n": dict(r)["n"]} for r in tabs],
+    }
+
+
+@router.get("/admin/top-lists")  # -> /api/analytics/admin/top-lists
+def admin_top_lists(limit: int = 2000, admin=Depends(check_admin)):
+    """The untruncated version of the dashboard's five top-list cards.
+
+    The cards on /admin come from `get_admin_dashboard_stats`, where every
+    one of these queries carries a `LIMIT 8` or `LIMIT 10`. That is right for
+    a card and useless for a question like "has this venue booked anyone
+    besides the two I know about". This endpoint runs the same queries with
+    the limit lifted, and is called only when a "View all" popup opens, so
+    the dashboard's own load stays the size it was.
+
+    Each list keeps the *same definition* as its card -- one row per booked
+    slot, the same 30-day window on city searches -- so the popup can never
+    contradict the preview it was opened from. Extra columns are added
+    (city/state, pay, booked-on, is_test) because the point is to make the
+    data answerable, not just longer.
+
+    NOTE the raw connection and `?` placeholders: this module shadows the
+    SQLAlchemy `get_db` with its own sqlite3 one. See `admin_app_activity`.
+    """
+    limit = max(1, min(int(limit or 2000), 20000))
+
+    conn = _analytics_conn()
+    conn.row_factory = sqlite3.Row
+    try:
+        cur = conn.cursor()
+
+        def qa(sql, params=()):
+            try:
+                return [dict(r) for r in cur.execute(sql, params).fetchall()]
+            except Exception:
+                return []
+
+        # One row per booked slot, matching the card's definition exactly
+        # (a 3-slot gig with 2 artists is 2 bookings). `pay` applies the
+        # venue's per-artist override the same way the card does.
+        bookings = qa("""
+            SELECT g.id AS gig_id, g.date,
+                   CASE WHEN (COALESCE(pa.pay_dollars_override,0) + COALESCE(pa.pay_cents_override,0)/100.0)
+                             > COALESCE(gs.pay,0)
+                        THEN (COALESCE(pa.pay_dollars_override,0) + COALESCE(pa.pay_cents_override,0)/100.0)
+                        ELSE COALESCE(gs.pay,0)
+                   END AS pay,
+                   a.name AS artist_name, v.venue_name,
+                   v.city, v.state, gs.created_at AS booked_at,
+                   COALESCE(v.is_test,0) AS is_test
+              FROM gig_slots gs
+              JOIN gigs   g ON g.id = gs.gig_id
+              JOIN artists a ON a.id = gs.artist_id
+              JOIN venues  v ON v.id = g.venue_id
+              LEFT JOIN preferred_artists pa
+                     ON pa.venue_id = g.venue_id
+                    AND pa.artist_id = gs.artist_id
+                    AND pa.status = 'approved'
+             WHERE gs.artist_id IS NOT NULL AND gs.status = 'booked'
+             ORDER BY gs.created_at DESC
+             LIMIT ?
+        """, (limit,))
+
+        artists = qa("""
+            SELECT a.name, a.city, a.state, COUNT(*) AS bookings,
+                   MAX(g.date) AS last_gig, COALESCE(a.is_test,0) AS is_test
+              FROM gig_slots gs
+              JOIN artists a ON a.id = gs.artist_id
+              JOIN gigs    g ON g.id = gs.gig_id
+             WHERE gs.artist_id IS NOT NULL AND gs.status = 'booked'
+             GROUP BY a.id ORDER BY bookings DESC, a.name ASC
+             LIMIT ?
+        """, (limit,))
+
+        venues = qa("""
+            SELECT v.venue_name, v.city, v.state, COUNT(*) AS bookings,
+                   MAX(g.date) AS last_gig, COALESCE(v.is_test,0) AS is_test
+              FROM gig_slots gs
+              JOIN gigs   g ON g.id = gs.gig_id
+              JOIN venues v ON v.id = g.venue_id
+             WHERE gs.artist_id IS NOT NULL AND gs.status = 'booked'
+             GROUP BY v.id ORDER BY bookings DESC, v.venue_name ASC
+             LIMIT ?
+        """, (limit,))
+
+        # Same 30-day window as the card, so the counts agree with it.
+        cities = qa("""
+            SELECT city, state, COUNT(*) AS searches, MAX(created_at) AS last_search
+              FROM public_activity
+             WHERE event_type = 'city_search' AND city IS NOT NULL
+               AND created_at > datetime('now','-30 days')
+             GROUP BY city, state ORDER BY searches DESC, city ASC
+             LIMIT ?
+        """, (limit,))
+
+        signups = qa("""
+            SELECT id, email, created_at, last_login,
+                   TRIM(COALESCE(first_name,'') || ' ' || COALESCE(last_name,'')) AS name,
+                   COALESCE(email_verified,0) AS email_verified,
+                   CASE WHEN EXISTS(SELECT 1 FROM artists WHERE user_id=users.id) THEN 'artist'
+                        WHEN EXISTS(SELECT 1 FROM venues  WHERE user_id=users.id) THEN 'venue'
+                        ELSE 'user' END AS role
+              FROM users ORDER BY created_at DESC
+             LIMIT ?
+        """, (limit,))
+    finally:
+        conn.close()
+
+    return {
+        "bookings": bookings,
+        "artists":  artists,
+        "venues":   venues,
+        "cities":   cities,
+        "signups":  signups,
     }
