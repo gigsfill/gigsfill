@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Response
 from backend.db import get_db
-from backend.routes.auth import get_current_user
+from backend.routes.auth import get_current_user, get_optional_user
+from backend.utils import to_admin_bool
 from backend.models import Artist
 from backend.us_cities import find_city
 from backend.services import tip_jar
@@ -1002,7 +1003,8 @@ def get_artist_venues(artist_id: int, user=Depends(get_current_user), db=Depends
 
 
 @router.get("/api/artists/{artist_id}/venues-played")
-def get_venues_played(artist_id: int, db=Depends(get_db)):
+def get_venues_played(artist_id: int, db=Depends(get_db),
+                      user=Depends(get_optional_user)):
     """PUBLIC — venues this artist has performed at (past booked gigs).
 
     Backs the "Venues" tab on artist-profile.html. Returns one row per
@@ -1046,9 +1048,25 @@ def get_venues_played(artist_id: int, db=Depends(get_db)):
           AND gs.status = 'booked'
           AND g.date < date('now')
           AND v.deleted_at IS NULL
+          -- 2026-10-15: a demo venue is not public social proof. This was
+          -- the one public artist surface with no is_test gate, so the
+          -- Fridays Past profile advertised "Venue Demo" to anonymous
+          -- visitors while the gig list beside it correctly hid it.
+          -- Same rule as /api/gigs/artist/{id}/public: admins see
+          -- everything, and a demo venue's own people see their own venue.
+          AND (:show_test = 1
+               OR COALESCE(v.is_test, 0) = 0
+               OR (:uid IS NOT NULL AND (
+                     v.user_id = :uid
+                     OR EXISTS (SELECT 1 FROM entity_users eu
+                                 WHERE eu.entity_type = 'venue'
+                                   AND eu.entity_id = v.id
+                                   AND eu.user_id = :uid))))
         GROUP BY v.id, v.venue_name, v.city, v.state
         ORDER BY last_played_date DESC
-    """), {"aid": artist_id}).mappings().all()
+    """), {"aid": artist_id,
+           "show_test": 1 if to_admin_bool(getattr(user, "is_admin", None)) else 0,
+           "uid": getattr(user, "id", None)}).mappings().all()
     return {"venues": [dict(r) for r in rows], "total": len(rows)}
 
 
