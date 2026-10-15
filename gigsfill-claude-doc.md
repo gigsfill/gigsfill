@@ -22,6 +22,16 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified without sending anything: `send_email` intercepted in-process (1 message captured, nothing left the machine), idempotence confirmed on a second call, `notified_at` restored afterwards; the admin card driven against stubbed data in Chromium, covering render, the confirm text, the POST body and the result note.
 
+- **2026-10-15b (Booking Contact listed only the owner — a `users` key that never existed):** Reported on the artist edit page: Fridays Past has four members and the Booking Contact dropdown offered one.
+
+  The data was fine — all four sit in `entity_users`. `artist.edit.js` read **`body.users`** from `/api/entity-users/artist/{id}`, and **that key has never existed**: the route ends `return users_list`, a bare array, which is also how the shared `entity-users.js` consumes it. So `Array.isArray(body.users)` was always false, the guard always failed, and the code fell through to its own "fall back to the current user" path — silently, with no error anywhere.
+
+  The comment directly above the broken line is the sting: *"Audit fix (May 2026 part 2): previously this dropdown only listed the logged-in user... Now the dropdown loads /api/entity-users/artist/{id} which returns the owner + every entity_user."* **The fix was written against a response shape the endpoint does not return**, so the bug it describes was never actually fixed — it just acquired a comment saying it had been. Five months, two files disagreeing about the contract, nothing failing.
+
+  Both shapes are accepted now. **Pending and declined invitations are also excluded**: they arrive in the same list with `user_id = None`, and someone who has not accepted an invite is not a person a venue should be told to call.
+
+  Proven by lifting the real `initBookingContact` out of its IIFE and running it in Chromium against the exact payload the route produces: **old code → 1 option, new code → 4 members with the pending invite filtered out.** `tests/test_entity_users_contract.py` pins the array shape on both handlers and forbids any caller reading a `users` key, because the thing that failed here was two files quietly disagreeing. 853 passing.
+
 - **2026-10-15 (A visitor in Nashville searched "Nashville" and got Arkansas):** Spotted in a traffic trail: `Searched Nashville, AR — from a city link`, logged by a desktop visitor whose own geo was Brentwood, Tennessee. They then searched Pittsburgh, applied filters three times across a three-hour session, found nothing, and left no email.
 
   **Two faults in `search_cities`, the second worse than the first.**

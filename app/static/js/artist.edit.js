@@ -856,13 +856,28 @@ async function loadArtist() {
 
     // Pull the full member list. If the call fails for any reason, fall
     // back to just the current user so the dropdown is never empty.
+    //
+    // 2026-10-15: this read `body.users`, but the endpoint returns a BARE
+    // ARRAY (routes/entity_users.py ends `return users_list`, and the shared
+    // entity-users.js consumes it that way). `body.users` was therefore
+    // always undefined, the guard always failed, and the dropdown silently
+    // fell back to the logged-in user alone — which is the exact bug the
+    // comment above says was fixed in May. A four-member band could not
+    // name anyone but the owner as its booking contact. Both shapes are
+    // accepted now so neither side can break it again.
     let users = [currentUser];
     try {
       const r = await fetch(`/api/entity-users/artist/${artistId}`, { credentials: 'include' });
       if (r.ok) {
         const body = await r.json();
-        if (body && Array.isArray(body.users) && body.users.length) {
-          users = body.users.map(u => ({
+        const list = Array.isArray(body) ? body
+                   : (body && Array.isArray(body.users) ? body.users : []);
+        // Pending and declined invitations come back in the same list with a
+        // null user_id. They are not people with accounts yet, so they must
+        // not be selectable as the contact a venue is told to call.
+        const real = list.filter(u => u && u.user_id);
+        if (real.length) {
+          users = real.map(u => ({
             id: u.user_id, first_name: u.first_name, last_name: u.last_name,
             email: u.email, phone: u.phone, role: u.role,
           }));
