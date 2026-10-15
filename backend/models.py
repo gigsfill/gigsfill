@@ -883,6 +883,10 @@ class AffiliateRecommendEmail(Base):
     last_resent_at = Column(DateTime)
     bounce_reason = Column(Text)
     bounced_at = Column(DateTime)
+    # 0 for recommends sent while the affiliate program was switched off.
+    # Attribution matches on recipient_email alone, so this is what stops a
+    # later re-enable from retroactively crediting those signups.
+    attributable = Column(Integer, default=1)
 
     sender = relationship("User")
 

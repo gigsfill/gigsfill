@@ -630,7 +630,7 @@
       <li><strong>Ratings &amp; reviews.</strong> Build credibility from venues you've played — visible on your public profile.</li>
       <li><strong>Waitlist alerts.</strong> Join the waitlist for gigs you want to play and get pinged when the gig opens up due to a cancellation.</li>
       <li><strong>Multi-user accounts.</strong> Bandmates, agents, or anyone you want can log in to the same artist profile.</li>
-      <li><strong>Affiliate program.</strong> Anyone can refer a venue. Recommend GigsFill with your referral code, and once that venue starts booking gigs you earn ongoing commission — paid out quarterly via Stripe. (It's the venue that counts; referring other artists doesn't earn.)</li>
+      <li hidden data-aff-only><strong>Affiliate program.</strong> Anyone can refer a venue. Recommend GigsFill with your referral code, and once that venue starts booking gigs you earn ongoing commission — paid out quarterly via Stripe. (It's the venue that counts; referring other artists doesn't earn.)</li>
       <li><strong>Mobile-friendly.</strong> Browse, book, and sign contracts from your phone.</li>
     </ul>
     <div class="gf-pricing-block" id="artistPricingBlock">
@@ -671,7 +671,7 @@
       <li><strong>Ratings &amp; reviews.</strong> Vet artists before you book them; see how they've performed at other venues.</li>
       <li><strong>Vanity URL.</strong> Get <code>gigsfill.com/yourvenue</code> for socials, Google listings, and posters.</li>
       <li><strong>Email Center.</strong> Send broadcast updates to artists on your preferred list — without leaving the app.</li>
-      <li><strong>Affiliate program.</strong> Anyone can refer a venue. Recommend GigsFill with your referral code, and once that venue starts booking gigs you earn ongoing commission — paid out quarterly via Stripe.</li>
+      <li hidden data-aff-only><strong>Affiliate program.</strong> Anyone can refer a venue. Recommend GigsFill with your referral code, and once that venue starts booking gigs you earn ongoing commission — paid out quarterly via Stripe.</li>
       <li><strong>Mobile-friendly.</strong> All site functionality can be run from your phone.</li>
     </ul>
     <div class="gf-pricing-block" id="venuePricingBlock">
@@ -951,5 +951,6 @@
   }, { passive: true });
 })();
 </script>
+<script src="/app/static/js/affiliate-gate.js?v=1"></script>
 </body>
 </html>

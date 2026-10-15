@@ -3627,6 +3627,13 @@ def setup_database():
     # Ensure recipient_name column exists in existing DBs
     _add_columns(c_aff, "affiliate_recommend_emails", [
         "recipient_name TEXT",
+        # 2026-10-15: a recommend sent while the affiliate program is OFF is
+        # recorded (the daily send cap counts it, and the admin can still see
+        # it) but can never earn a commission. Signup attribution matches on
+        # recipient_email alone, so without this flag, re-enabling the program
+        # later would retroactively credit every venue that signed up from an
+        # email sent during the off period.
+        "attributable INTEGER DEFAULT 1",
         # Audit fix (May 2026 part 9c): cap resends per recipient row
         # so an affiliate can't spam the same person every 6 seconds.
         "resend_count INTEGER DEFAULT 0",

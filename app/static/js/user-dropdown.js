@@ -441,7 +441,7 @@ function injectGlobalModals() {
         </div>
         <div class="gf-modal-body">
           <p style="color:#9ca3af;font-size:0.85rem;margin:0 0 10px;line-height:1.5;">Know a venue that books live music? Send them an invite &mdash; the email explains what GigsFill is, so they don&rsquo;t need to know us already.</p>
-          <div style="background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.30);border-radius:8px;padding:10px 14px;margin:0 0 20px;color:#a7f3d0;font-size:0.78rem;line-height:1.5;">
+          <div hidden data-aff-only style="background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.30);border-radius:8px;padding:10px 14px;margin:0 0 20px;color:#a7f3d0;font-size:0.78rem;line-height:1.5;">
             <strong style="color:#10b981;">💰 Affiliate Perk:</strong> Anyone can refer a venue — artist or venue, it doesn't matter who you are. If a <strong>venue</strong> signs up using your link and starts booking, you earn a commission on <strong>every gig they book</strong>. Track your referrals and earnings on the Affiliate tab of your profile.
             <div style="color:#6b7280;margin-top:4px;font-size:0.72rem;">(Artist signups don't trigger affiliate credit — see <a href="/app/legal.html#affiliate" style="color:#06b6d4;" target="_blank">Terms</a>.)</div>
           </div>
@@ -713,6 +713,9 @@ function openRecommendModal(event) {
   if (event) event.preventDefault();
   document.querySelector('.user-dropdown')?.classList.remove('open');
   document.getElementById('recommendModal').classList.add('open');
+  // This modal's markup is injected by this file, so it can miss the gate's
+  // initial pass; re-apply so the affiliate block obeys the switch.
+  if (window.affiliateGateApply) window.affiliateGateApply();
   document.getElementById('recName').value = '';
   document.getElementById('recEmail').value = '';
   document.getElementById('recMessage').value = recommendDefaultNote();

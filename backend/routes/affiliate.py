@@ -216,15 +216,21 @@ async def send_recommend_email(request: Request, user=Depends(get_current_user),
     if not recipient_email or "@" not in recipient_email:
         raise HTTPException(400, "Valid recipient email required")
 
-    # Audit fix (May 2026 part 9c): kill switch — if the affiliate program is
-    # disabled, refuse new recommends. Existing recommends + accruals already
-    # short-circuit elsewhere; this closes the "send-then-resume-on-reenable"
-    # loophole.
+    # Kill switch. This used to 403, which was right when "recommend" existed
+    # only to earn commission. It no longer does: telling a venue about
+    # GigsFill is worth doing whether or not anyone is paid for it, and
+    # refusing the send turned the switch into an outage for a growth feature.
+    #
+    # So the send proceeds and the row is still written — the daily cap counts
+    # it, and it stays visible to an admin — but it is marked
+    # `attributable = 0` and carries no affiliate code. Signup attribution
+    # matches on recipient_email ALONE (see auth.py), so without that flag,
+    # re-enabling the program later would retroactively credit every venue
+    # that signed up from an email sent while it was off. 2026-10-15.
     en = db.execute(text(
         "SELECT setting_value FROM platform_settings WHERE setting_key='affiliate_enabled'"
     )).scalar()
-    if en is not None and str(en).lower() not in ("true", "1"):
-        raise HTTPException(403, "Affiliate program is currently disabled.")
+    aff_on = (en is None) or (str(en).lower() in ("true", "1"))
 
     # Audit fix (May 2026 part 9c): per-affiliate DAILY cap. The per-IP
     # 10/min rate limit doesn't stop a determined user from blasting
@@ -301,7 +307,11 @@ async def send_recommend_email(request: Request, user=Depends(get_current_user),
     # artist signups won't earn the sender a commission but they're a
     # legitimate outcome — better to let the recipient land where they
     # actually belong than force them into the wrong signup flow.
-    signup_url = f"{base}/api/affiliate/track/{aff_code}?redirect_to=/app/signup-new.html"
+    # With the program off, the link skips the tracker entirely and points
+    # straight at signup. /track would redirect anyway, but a bare link means
+    # no affiliate code travels in an email that can never earn one.
+    signup_url = (f"{base}/api/affiliate/track/{aff_code}?redirect_to=/app/signup-new.html"
+                  if aff_on else f"{base}/app/signup-new.html")
 
     # Build template variables — every user-controlled field MUST be HTML-
     # escaped before substitution. recipient_name and personal_note are
@@ -368,10 +378,12 @@ async def send_recommend_email(request: Request, user=Depends(get_current_user),
         db.execute(text("""
             INSERT INTO affiliate_recommend_emails
                 (sender_user_id, recipient_email, recipient_name, affiliate_code,
-                 bounce_reason, bounced_at)
-            VALUES (:uid, :email, :rname, :code, :reason, CURRENT_TIMESTAMP)
+                 attributable, bounce_reason, bounced_at)
+            VALUES (:uid, :email, :rname, :code, :attr, :reason, CURRENT_TIMESTAMP)
         """), {"uid": user.id, "email": recipient_email, "rname": recipient_name or None,
-               "code": aff_code, "reason": f"SMTP refused: {send_error}"})
+               "code": (aff_code if aff_on else ''),
+               "attr": (1 if aff_on else 0),
+               "reason": f"SMTP refused: {send_error}"})
         db.commit()
         logger.warning(f"Recommend bounce for {recipient_email}: {send_error}")
         return JSONResponse(
@@ -390,9 +402,15 @@ async def send_recommend_email(request: Request, user=Depends(get_current_user),
 
     # Log the send
     db.execute(text("""
-        INSERT INTO affiliate_recommend_emails (sender_user_id, recipient_email, recipient_name, affiliate_code)
-        VALUES (:uid, :email, :rname, :code)
-    """), {"uid": user.id, "email": recipient_email, "rname": recipient_name or None, "code": aff_code})
+        INSERT INTO affiliate_recommend_emails
+            (sender_user_id, recipient_email, recipient_name, affiliate_code, attributable)
+        VALUES (:uid, :email, :rname, :code, :attr)
+    """), {"uid": user.id, "email": recipient_email, "rname": recipient_name or None,
+           # Empty, not NULL: the column is NOT NULL. The code is omitted
+           # because the email sent while the program is off carries no
+           # tracking link, so recording one would misstate what went out.
+           # `attributable` is the guard that actually prevents credit.
+           "code": (aff_code if aff_on else ''), "attr": (1 if aff_on else 0)})
     db.commit()
 
     return {"ok": True}

@@ -373,7 +373,7 @@
 <script src="/app/static/js/api-globals.js?v=13"></script>
 <script src="/app/static/js/email-verify-banner.js"></script>
 <script src="/app/static/js/event-delegate.js"></script>
-  <script src="/app/static/js/user-dropdown.js?v=28"></script>
+  <script src="/app/static/js/user-dropdown.js?v=29"></script>
 
   <div class="profile-container">
 
@@ -382,7 +382,7 @@
       <button class="tab" onclick="switchTab('my-artists')">My Artists <span id="artistCount">(0)</span></button>
       <button class="tab" onclick="switchTab('my-venues')">My Venues <span id="venueCount">(0)</span></button>
       <button class="tab" onclick="switchTab('email')">Notifications</button>
-      <button class="tab" onclick="switchTab('affiliates')">Affiliates</button>
+      <button class="tab" hidden data-aff-only onclick="switchTab('affiliates')">Affiliates</button>
       <button class="tab" onclick="switchTab('availability')">My Availability</button>
     </div>
 
@@ -620,7 +620,7 @@
     </div>
 
   <!-- AFFILIATES TAB -->
-  <div class="tab-content" id="affiliates-tab" style="display:none;">
+  <div class="tab-content" id="affiliates-tab" hidden data-aff-only style="display:none;">
 
     <!-- Affiliate setup checklist banner (only shown when user has linked
          venues and tasks are incomplete) -->
@@ -1236,4 +1236,5 @@
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/gf-logo-link.js?v=1"></script>
 <script src="/app/static/js/app-activity.js?v=1"></script>
+<script src="/app/static/js/affiliate-gate.js?v=1"></script>
 </body>

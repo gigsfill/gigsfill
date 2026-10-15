@@ -925,6 +925,12 @@ def signup(request: Request, data: dict, response: Response):
                         SELECT sender_user_id FROM affiliate_recommend_emails
                         WHERE LOWER(recipient_email) = LOWER(:email)
                           AND sender_user_id != :uid
+                          -- 2026-10-15: rows written while the affiliate
+                          -- program was switched off are not creditable.
+                          -- This match is on email ALONE, so without the
+                          -- flag a later re-enable would retroactively pay
+                          -- out on every signup from that period.
+                          AND COALESCE(attributable, 1) = 1
                         ORDER BY sent_at ASC LIMIT 1
                     """), {"email": email, "uid": user.id}).first()
                     if rec:
