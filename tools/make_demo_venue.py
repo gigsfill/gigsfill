@@ -363,9 +363,15 @@ def main():
         db, vid, spec["nights"], args.weeks, spec["venue"]["default_pay_dollars"],
         until=until, booked_ratio=args.booked, start=args.start, end_time=args.end,
         city=spec["venue"]["city"], state=spec["venue"]["state"])
-    pref = _add_preferred(db, vid,
-                          _ensure_fake_artists(db, spec["venue"]["city"],
-                                               spec["venue"]["state"]))
+    acts = _ensure_fake_artists(db, spec["venue"]["city"], spec["venue"]["state"])
+    # The platform owner's own bands go on the list too, so they are eligible
+    # to book a demo night and it reaches them in the digest -- which is how
+    # the mockups get exercised end to end. Resolved from `is_admin` rather
+    # than hardcoded, so it follows whoever owns the platform.
+    acts += [r[0] for r in db.execute(text(
+        "SELECT a.id FROM artists a JOIN users u ON u.id = a.user_id "
+        "WHERE a.deleted_at IS NULL AND LOWER(u.is_admin) IN ('true','1')")).fetchall()]
+    pref = _add_preferred(db, vid, acts)
     db.commit()
 
     print(f"  {spec['venue']['venue_name']}")

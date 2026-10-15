@@ -22,6 +22,18 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified without sending anything: `send_email` intercepted in-process (1 message captured, nothing left the machine), idempotence confirmed on a second call, `notified_at` restored afterwards; the admin card driven against stubbed data in Chromium, covering render, the confirm text, the POST body and the result note.
 
+- **2026-10-15c (The platform owner's own bands see demo venues; nobody else does):** Reported as a missing digest: Fridays Past cancelled their Oct 31 gig and the next digest listed no open gigs to book. **Not a bug.** The cancellation worked (gig 598 at Venue Demo is back to `open` with `last_cancelled_artist_id = 1`), and the digest was telling the truth: of **44 open future gigs, every one is at an `is_test` venue** — there are four venues on the platform and none is real. Yesterday's filter was doing exactly its job.
+
+  **The asymmetry it exposed:** the admin already sees demo gigs on the SITE (the `show_test` arm in `routes/gigs.py` admits admins), but the scheduled email filtered them for everyone. You could book a demo night from the calendar and never be told about it by email.
+
+  **Now decided per RECIPIENT.** `_fetch_artist_open_gigs_live` takes `show_test` (default **False**), and `build_digest_for_user` sets it from the recipient's `is_admin` — using the canonical TEXT check, since the literal string `'false'` is truthy in Python. The owner's bands also went onto both demo venues' preferred lists, or they would be shown nothing they are eligible to book; `tools/make_demo_venue.py` does that on every run, resolved from `is_admin` rather than hardcoded.
+
+  Measured by building the real email for each recipient and sending nothing: **you → "17 Open Gigs + 1 Booking Next 4 Weeks", naming Venue Demo, Wolfe Canyon and Enegren. A non-admin artist → `ok=False`, no email at all.**
+
+  **Still excluded for everyone, including the owner:** the per-gig blasts in `scheduler.py` (`open_gig_4w/2w/1w/36h`, `radius_blast`). Those filter on the JOIN before recipients are considered, so making them admin-aware is a different shape of change. The digest is the one that lists what you can book.
+
+  **The guard test earned its keep and then needed fixing itself.** `test_every_soliciting_join_filters_is_test` failed, correctly noticing the digest's join had changed — but it failed for a brittle reason: the guard grew a condition, wrapped onto a second line, and a one-line regex declared it absent. It now reads a window after each join. A new test pins the three things that make this safe: `show_test` defaults to False, it is decided from the recipient's admin flag, and the check is the canonical one. 855 passing.
+
 - **2026-10-15b (Booking Contact listed only the owner — a `users` key that never existed):** Reported on the artist edit page: Fridays Past has four members and the Booking Contact dropdown offered one.
 
   The data was fine — all four sit in `entity_users`. `artist.edit.js` read **`body.users`** from `/api/entity-users/artist/{id}`, and **that key has never existed**: the route ends `return users_list`, a bare array, which is also how the shared `entity-users.js` consumes it. So `Array.isArray(body.users)` was always false, the guard always failed, and the code fell through to its own "fall back to the current user" path — silently, with no error anywhere.

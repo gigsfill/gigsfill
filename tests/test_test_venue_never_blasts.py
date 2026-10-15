@@ -27,7 +27,20 @@ SOLICITING = [
 
 
 def _joins(src):
-    return re.findall(r"JOIN venues v ON v\.id = g\.venue_id[^\n]*", src)
+    """Each `JOIN venues v ...` with the clause that follows it.
+
+    A one-line regex was used here and broke on 2026-10-15, when the digest's
+    guard grew a condition and wrapped onto a second line: the join looked
+    unguarded because the guard was on the next line down. Take a window
+    after each join instead, up to the WHERE, so the shape of the whitespace
+    stops mattering.
+    """
+    out = []
+    for m in re.finditer(r"JOIN venues v ON v\.id = g\.venue_id", src):
+        tail = src[m.start():m.start() + 400]
+        cut = tail.find("WHERE")
+        out.append(tail[:cut] if cut > 0 else tail)
+    return out
 
 
 def test_every_soliciting_join_filters_is_test():
@@ -37,8 +50,28 @@ def test_every_soliciting_join_filters_is_test():
     guarded = [j for j in _joins(sched) + _joins(digest) if "is_test" in j]
     assert len(guarded) == 3, (
         f"expected 3 guarded venue joins, found {len(guarded)}. A soliciting "
-        f"query lost its `AND COALESCE(v.is_test, 0) = 0` guard:\n"
-        + "\n".join(_joins(sched) + _joins(digest)))
+        f"query lost its is_test guard:\n"
+        + "\n---\n".join(_joins(sched) + _joins(digest)))
+
+
+def test_the_digest_guard_defaults_to_excluding_test_venues():
+    """The digest's guard is conditional as of 2026-10-15 -- the platform
+    owner's own bands DO see demo venues, so the mockups can be driven end to
+    end. The condition must default to OFF, and must be decided per RECIPIENT
+    from `is_admin`, never from anything the caller can simply omit."""
+    src = (ROOT / "backend/services/open_gig_digest.py").read_text()
+    assert "show_test: bool = False" in src, (
+        "the digest's show_test flag no longer defaults to False -- every "
+        "artist would be shown demo venues")
+    i = src.index("def build_digest_for_user")
+    body = src[i:]
+    assert "is_admin" in body and "_show_test" in body, (
+        "build_digest_for_user no longer decides show_test from the "
+        "recipient's admin flag")
+    # CLAUDE.md: is_admin is TEXT; `not user.is_admin` passes for 'false'.
+    assert '("true", "1")' in body or "('true', '1')" in body, (
+        "the admin check is not the canonical one -- the literal string "
+        "'false' is truthy in Python")
 
 
 def test_transactional_joins_are_not_filtered():

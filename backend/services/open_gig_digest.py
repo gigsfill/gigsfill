@@ -333,7 +333,8 @@ def _fetch_artist_external_gigs_for_digest(cursor, artist_id: int,
 
 def _fetch_artist_open_gigs_live(cursor, artist_id: int, window_days: int = 28,
                                   mode: str = "eligible",
-                                  nearby_radius_miles: int = 20) -> list[dict]:
+                                  nearby_radius_miles: int = 20,
+                                  show_test: bool = False) -> list[dict]:
     """Return every OPEN gig within `window_days` of today that THIS artist
     could book. Two modes:
 
@@ -410,6 +411,7 @@ def _fetch_artist_open_gigs_live(cursor, artist_id: int, window_days: int = 28,
     # the outer SELECT so the per-gig SELECT at line 597 (which was
     # inside the row loop → N+1 for N candidate gigs × 2 modes × M
     # artists × K users) becomes a column read.
+    show_test_sql = "1 = 1" if show_test else "1 = 0"
     rows = cursor.execute(f"""
         SELECT g.id, g.date, g.start_time, g.end_time, g.pay, g.title,
                g.artist_type, g.band_formats, g.styles,
@@ -420,9 +422,15 @@ def _fetch_artist_open_gigs_live(cursor, artist_id: int, window_days: int = 28,
                (SELECT COUNT(*) FROM gig_slots gs
                   WHERE gs.gig_id = g.id AND gs.status = 'open') as open_slot_count
         FROM gigs g
-        -- A test venue never solicits real artists; see the note in
-        -- scheduler.process_open_gig_notifications.
-        JOIN venues v ON v.id = g.venue_id AND COALESCE(v.is_test, 0) = 0
+        -- A test venue never solicits real artists (see the note in
+        -- scheduler.process_open_gig_notifications) -- but the platform
+        -- owner's own bands DO see them, so the demo venues can be driven
+        -- end to end: book a night at the Enegren mockup and have it show up
+        -- in tomorrow's digest like any other gig. Decided 2026-10-15.
+        -- `show_test` comes from the RECIPIENT's admin flag, one recipient at
+        -- a time, so nobody else is ever shown a demo.
+        JOIN venues v ON v.id = g.venue_id
+                     AND (COALESCE(v.is_test, 0) = 0 OR {show_test_sql})
         WHERE g.status = 'open'
           AND g.date >= date('now')
           AND g.date <= date('now', '+{int(window_days)} days')
@@ -1594,13 +1602,24 @@ def build_digest_for_user(cursor, user_id: int) -> dict:
     external_rows: list[dict] = []  # external gigs bypass variant-merge
     contributing_artist_names: list[str] = []
     _NEARBY_RADIUS_MI = 20
+
+    # Only the platform owner sees demo venues in a digest, so the Wolfe
+    # Canyon and Enegren mockups can be exercised end to end without a real
+    # artist ever being told about a gig that does not exist.
+    # `is_admin` is TEXT on this table -- the literal string 'false' is truthy
+    # in Python, so it gets the canonical check. See CLAUDE.md.
+    _adm = cursor.execute("SELECT is_admin FROM users WHERE id = ?", (user_id,)).fetchone()
+    _show_test = bool(_adm) and str(_adm[0]).lower() in ("true", "1")
+
     for art_id, art_name in artists:
-        opens = _fetch_artist_open_gigs_live(cursor, int(art_id), window_days=28)
+        opens = _fetch_artist_open_gigs_live(cursor, int(art_id), window_days=28,
+                                             show_test=_show_test)
         books = _fetch_artist_booked_gigs_live(cursor, int(art_id), window_days=28)
         nearby = _fetch_artist_open_gigs_live(
             cursor, int(art_id), window_days=28,
             mode="nearby_non_preferred",
             nearby_radius_miles=_NEARBY_RADIUS_MI,
+            show_test=_show_test,
         )
         exts = _fetch_artist_external_gigs_for_digest(cursor, int(art_id), window_days=28)
         if opens or books or nearby or exts:
