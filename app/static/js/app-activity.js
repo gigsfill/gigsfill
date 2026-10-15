@@ -1,0 +1,70 @@
+/**
+ * What people actually do inside the app.
+ *
+ * Page arrivals, tab switches and time on page, for venues and artists alike.
+ * Started life on 2026-10-15 as demo-only tracking, to answer whether a
+ * prospect had opened the mockup built for them; widened the same day, by
+ * decision, to every account: "turn it all on, I want to know what people are
+ * doing."
+ *
+ * Scope is still deliberately narrow. Tabs, not clicks. Which tabs someone
+ * opens IS the story -- "they went to Payments" means something very
+ * different from "looked at the calendar and left" -- and logging every click
+ * would be noisier, heavier and no more informative.
+ *
+ * What it does NOT collect: no form contents, no keystrokes, no element text
+ * beyond a tab's own label, no addresses (the server stores a one-way hash).
+ * An admin's own browsing is stored but flagged `is_internal`, so it stays
+ * out of the counts by default -- see routes/analytics.py.
+ */
+(function () {
+  "use strict";
+
+  // Whichever entity this page is about. Artist pages carry artist_id, venue
+  // pages venue_id; a page with neither (a settings screen, say) still
+  // reports, just without an entity attached.
+  function entity() {
+    var p = new URLSearchParams(window.location.search);
+    var v = p.get("venue_id"), a = p.get("artist_id");
+    return {
+      venue_id: v ? parseInt(v, 10) : null,
+      artist_id: a ? parseInt(a, 10) : null,
+    };
+  }
+
+  function send(type, data) {
+    var e = entity();
+    try {
+      fetch("/api/analytics/track", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        // keepalive so a tab switch that navigates away still reports.
+        keepalive: true,
+        body: JSON.stringify({
+          event_type: type,
+          venue_id: e.venue_id,
+          artist_id: e.artist_id,
+          event_data: data || {},
+        }),
+      }).catch(function () { /* tracking must never break the page */ });
+    } catch (_) { /* same */ }
+  }
+
+  send("app_page_view", {
+    page: (window.location.pathname.split("/").pop() || "").replace(".html", ""),
+  });
+
+  // Tab switches. The venue app is one page with a tab bar, so a plain
+  // page_view would report a single event for a whole session.
+  document.addEventListener("click", function (e) {
+    var t = e.target && e.target.closest ? e.target.closest(".tab, [data-tab]") : null;
+    if (!t) return;
+    var label = (t.textContent || "").trim().replace(/\s+/g, " ").slice(0, 40);
+    if (label) send("app_tab", { tab: label });
+  }, true);
+
+  window.addEventListener("pagehide", function () {
+    send("app_leave", { seconds: Math.round(performance.now() / 1000) });
+  });
+})();

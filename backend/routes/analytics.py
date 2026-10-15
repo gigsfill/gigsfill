@@ -109,20 +109,19 @@ async def track_event(event: TrackEventRequest, request: Request,
         # stays out of every count by default.
         is_internal = 1 if to_admin_bool(getattr(user, "is_admin", None)) else 0
 
-        # In-app events (`app_*`) are recorded for DEMO VENUES ONLY.
+        # In-app events (`app_*`) are recorded for EVERY account.
         #
-        # They exist to answer one question: when a mockup is handed to a real
-        # business, do they open it and what do they look at? That is fair to
-        # ask of a prospect looking at a page built for them. It is not an
-        # invitation to log what paying venues do inside their own calendar,
-        # so the gate is here on the server rather than in the page, where a
-        # later edit could quietly widen it. 2026-10-15.
-        if (event.event_type or "").startswith("app_"):
-            _demo = cursor.execute(
-                "SELECT COALESCE(is_test, 0) FROM venues WHERE id = ?",
-                (event.venue_id,)).fetchone() if event.venue_id else None
-            if not _demo or not _demo[0]:
-                return {"ok": True, "ignored": "not a demo venue"}
+        # They started demo-only, to answer whether a prospect had opened the
+        # mockup built for them. Widened the same day by decision -- "turn it
+        # all on, I want to know what people are doing" -- so the same page
+        # arrivals and tab switches are kept for real venues and artists.
+        #
+        # What that means in practice, stated here because this is where the
+        # decision lives: the table keeps which tabs an account opened and
+        # when, against a one-way hash of their address. It holds no form
+        # contents and no keystrokes -- app-activity.js sends neither. An
+        # admin's own browsing is still flagged `is_internal` below and stays
+        # out of the counts by default. 2026-10-15.
         user_agent = request.headers.get("user-agent", "")[:500]  # Limit length
         referrer = request.headers.get("referer", "")[:500]
         
@@ -868,4 +867,68 @@ async def get_admin_dashboard_stats(admin=Depends(check_admin)):
         "events_by_type": events_by_type,
         "gigs_by_status": gigs_by_status,
         "revenue_by_month": revenue_by_month,
+    }
+
+
+@router.get("/admin/app-activity")  # -> /api/analytics/admin/app-activity
+def admin_app_activity(days: int = 14, admin=Depends(check_admin), db=Depends(get_db)):
+    """Who signed in, and what they opened once inside.
+
+    Two sources, because neither answers it alone: `login_events` (every
+    successful login, where `users.last_login` keeps only the latest) and the
+    `app_*` rows in `public_activity` (page arrivals and tab switches).
+    Added 2026-10-15 so this is readable from the Analytics tab rather than a
+    terminal.
+    """
+    from sqlalchemy import text          # module imports it as _sql_text
+    since = f"-{max(1, min(int(days or 14), 365))} day"
+
+    logins = db.execute(text("""
+        SELECT le.created_at, le.user_id, le.email, le.user_agent,
+               COALESCE(u.first_name, '') AS first_name,
+               COALESCE(u.last_name, '')  AS last_name,
+               LOWER(COALESCE(u.is_admin, 'false')) IN ('true', '1') AS is_admin
+          FROM login_events le LEFT JOIN users u ON u.id = le.user_id
+         WHERE le.created_at > datetime('now', :s)
+         ORDER BY le.created_at DESC LIMIT 100
+    """), {"s": since}).mappings().all()
+
+    # One row per account per day, with what they opened. A venue owner who
+    # clicks six tabs is one visit, not six.
+    sessions = db.execute(text("""
+        SELECT date(pa.created_at) AS day,
+               COALESCE(v.venue_name, a.name, '(no entity)') AS who,
+               pa.venue_id, pa.artist_id,
+               COUNT(*) AS events,
+               MIN(pa.created_at) AS first_seen,
+               MAX(pa.created_at) AS last_seen,
+               COALESCE(MAX(pa.is_internal), 0) AS is_internal
+          FROM public_activity pa
+          LEFT JOIN venues  v ON v.id = pa.venue_id
+          LEFT JOIN artists a ON a.id = pa.artist_id
+         WHERE pa.event_type LIKE 'app_%' AND pa.created_at > datetime('now', :s)
+         GROUP BY date(pa.created_at), pa.venue_id, pa.artist_id
+         ORDER BY MAX(pa.created_at) DESC LIMIT 60
+    """), {"s": since}).mappings().all()
+
+    tabs = db.execute(text("""
+        SELECT pa.event_data, COUNT(*) AS n
+          FROM public_activity pa
+         WHERE pa.event_type = 'app_tab' AND pa.created_at > datetime('now', :s)
+           AND COALESCE(pa.is_internal, 0) = 0
+         GROUP BY pa.event_data ORDER BY n DESC LIMIT 15
+    """), {"s": since}).mappings().all()
+
+    def _tab_name(raw):
+        try:
+            import json as _j
+            return (_j.loads(raw or "{}") or {}).get("tab") or "(unnamed)"
+        except Exception:
+            return "(unnamed)"
+
+    return {
+        "days": int(days or 14),
+        "logins": [dict(r) for r in logins],
+        "sessions": [dict(r) for r in sessions],
+        "tabs": [{"tab": _tab_name(r["event_data"]), "n": r["n"]} for r in tabs],
     }

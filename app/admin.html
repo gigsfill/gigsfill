@@ -2258,6 +2258,19 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
         <div id="coverageBody" style="font-size:0.76rem;color:var(--text-gray);">Loading…</div>
       </div>
 
+      <!-- Who signed in and what they opened. Added 2026-10-15; before this
+           the only way to read it was a terminal. -->
+      <div style="margin-top:18px;padding-top:16px;border-top:1px solid rgba(255,255,255,0.07);">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+          <div>
+            <span style="font-size:0.85rem;font-weight:700;color:var(--text);">What people are doing</span>
+            <span style="font-size:0.7rem;color:var(--text-gray);margin-left:8px;">Logins, and the tabs they opened. Last 14 days.</span>
+          </div>
+          <button type="button" id="appActivityRefresh" style="padding:5px 12px;background:rgba(6,182,212,0.12);border:1px solid rgba(6,182,212,0.35);border-radius:6px;color:var(--cyan);cursor:pointer;font-size:0.72rem;font-weight:600;">↺ Refresh</button>
+        </div>
+        <div id="appActivityBody" style="font-size:0.76rem;color:var(--text-gray);">Loading…</div>
+      </div>
+
       <!-- Click-through: the visits behind the Public Traffic numbers -->
       <div id="an-trails-panel" style="display:none;margin-bottom:16px;"></div>
 
@@ -2657,6 +2670,7 @@ function switchTemplatesSubTab(tab) {
 <script src="/app/static/js/admin-init.js?v=7"></script>
 <script src="/app/static/js/admin-traffic-trails.js?v=6"></script>
 <script src="/app/static/js/admin-coverage.js?v=3"></script>
+<script src="/app/static/js/admin-app-activity.js?v=1"></script>
 <script src="/app/static/js/admin-directory.js?v=21"></script>
 <script src="/app/static/js/admin-user-messages.js?v=5"></script>
 <script src="/app/static/js/sw-register.js"></script>

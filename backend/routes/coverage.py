@@ -224,3 +224,25 @@ async def notify_town(body: NotifyTown, admin=Depends(check_admin), db=Depends(g
                 + (f"; failed: {', '.join(failed)}" if failed else ""))
     return {"ok": True, "sent": sent, "failed": len(failed),
             "failed_emails": failed, "place": place}
+
+
+@router.delete("/requests/{request_id}")
+async def delete_coverage_request(request_id: int, admin=Depends(check_admin),
+                                  db=Depends(get_db)):
+    """Remove one captured address from the demand map.
+
+    The table is a list of real people who asked to be told when GigsFill
+    reaches their town, so it needs a way out: a test entry, a typo, or
+    somebody asking to be forgotten. Deleting is the honest implementation of
+    the last one -- the row holds an email address and nothing else worth
+    keeping. 2026-10-15.
+    """
+    row = db.execute(text("SELECT email, city, state FROM coverage_requests "
+                          "WHERE id = :i"), {"i": request_id}).mappings().first()
+    if not row:
+        raise HTTPException(404, "That request is already gone.")
+    db.execute(text("DELETE FROM coverage_requests WHERE id = :i"), {"i": request_id})
+    db.commit()
+    where = f"{row['city']}, {row['state']}" if row["state"] else (row["city"] or "")
+    logger.info(f"[COVERAGE] deleted request #{request_id} ({row['email']} / {where})")
+    return {"ok": True, "deleted": request_id, "email": row["email"], "place": where}

@@ -88,11 +88,22 @@
         '<span style="flex:0 0 auto;">' + action + "</span></div>";
     }).join("");
 
+    // Each row gets a way out. These are real addresses people left, so the
+    // list needs to be editable: a test entry, a typo, or somebody asking to
+    // be forgotten. Asked for 2026-10-15.
     var emails = reqs.slice(0, 12).map(function (r) {
-      return '<div style="padding:3px 0;color:var(--text-gray);">' +
+      return '<div style="padding:3px 0;color:var(--text-gray);display:flex;' +
+        'align-items:baseline;gap:8px;">' +
+        '<span style="flex:1 1 auto;min-width:0;">' +
         '<span style="color:var(--text-white);">' + esc(r.email) + "</span> · " +
         esc(place(r)) + (r.role ? " · " + esc(r.role) : "") +
-        ' <span style="color:var(--text-muted);">' + esc(when(r.created_at)) + "</span></div>";
+        ' <span style="color:var(--text-muted);">' + esc(when(r.created_at)) + "</span>" +
+        "</span>" +
+        '<button type="button" class="cov-del" data-id="' + Number(r.id) + '"' +
+        ' data-email="' + esc(r.email) + '" title="Remove this entry"' +
+        ' style="flex:0 0 auto;background:none;border:none;color:var(--text-muted);' +
+        'cursor:pointer;font-size:0.9rem;line-height:1;padding:0 2px;">\u00d7</button>' +
+        "</div>";
     }).join("");
 
     box.innerHTML = rows +
@@ -174,10 +185,45 @@
     if (confirm(msg)) go();
   }
 
+  function deleteRequest(btn) {
+    var id = Number(btn.getAttribute("data-id"));
+    var email = btn.getAttribute("data-email") || "this entry";
+    if (!id) return;
+    var go = async function () {
+      try {
+        await window.apiDeleteSafe("/api/coverage/requests/" + id);
+        if (window.closeAllModals) window.closeAllModals();
+        await load();
+      } catch (err) {
+        var ovs = document.querySelectorAll(".gfm-modal-overlay");
+        var body = ovs.length ? ovs[ovs.length - 1].querySelector(".gfm-modal-body") : null;
+        if (!body) { alert((err && err.message) || "Could not delete."); return; }
+        var line = body.querySelector(".gfm-inline-error");
+        if (!line) {
+          line = document.createElement("p");
+          line.className = "gfm-inline-error";
+          line.style.cssText = "color:#fca5a5;font-size:0.82rem;margin:10px 0 0;";
+          body.appendChild(line);
+        }
+        line.textContent = (err && err.message) || "Could not delete.";
+      }
+    };
+    var msg = "Remove " + email + " from the list? They will not be emailed when " +
+              "GigsFill reaches their town.";
+    if (window.showConfirm) {
+      window.showConfirm("Remove this entry?", msg, go, null,
+        { tone: "warning", confirmLabel: "Remove", confirmStyle: "danger" });
+      return;
+    }
+    if (confirm(msg)) go();
+  }
+
   document.addEventListener("click", function (e) {
     if (!e.target) return;
     if (e.target.id === "covRefresh") load();
-    if (e.target.classList && e.target.classList.contains("cov-notify")) notifyTown(e.target);
+    if (!e.target.classList) return;
+    if (e.target.classList.contains("cov-notify")) notifyTown(e.target);
+    if (e.target.classList.contains("cov-del")) deleteRequest(e.target);
   });
 
   // The Analytics tab is rendered once on load; this lives inside it.

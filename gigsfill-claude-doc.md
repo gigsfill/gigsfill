@@ -22,6 +22,16 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified without sending anything: `send_email` intercepted in-process (1 message captured, nothing left the machine), idempotence confirmed on a second call, `notified_at` restored afterwards; the admin card driven against stubbed data in Chromium, covering render, the confirm text, the POST body and the result note.
 
+- **2026-10-15e (In-app tracking turned on for everyone, with somewhere to read it):** The demo-only gate from 14d was removed the same day by decision — *"turn it all on, I want to know what people are doing"*. `demo-watch.js` became **`app-activity.js`** and now loads on the venue calendar and edit pages, the artist edit and booking pages, profiles and user settings, reporting for whichever entity the page is about (`venue_id` or `artist_id`).
+
+  **Scope is unchanged and still narrow: page arrivals, tab switches, time on page.** No form contents, no keystrokes, no element text beyond a tab's own label, and the stored address is a one-way hash. An admin's own browsing is kept but flagged `is_internal`, so it stays out of the counts. The note explaining all of that now lives in `routes/analytics.py`, where the decision is enforced, rather than in a comment on the client.
+
+  **Where to read it:** Admin → **Stats/DB/Logs → Analytics**, in a new card under the demand map. Three blocks — who signed in (with device and an admin marker), what they opened grouped per account per day (a venue owner clicking six tabs is one visit, not six), and the most-opened tabs across everyone. Backed by `GET /api/analytics/admin/app-activity?days=14`. The route first registered at `/api/analytics/api/admin/app-activity`, because this router carries a `/api/analytics` prefix and the decorator repeated it — caught by a 404 against a live-looking in-process pass.
+
+  **The demand map rows can now be deleted.** `DELETE /api/coverage/requests/{id}`, with a × on each address and a branded confirm. The table is a list of real people who asked to hear from GigsFill, so it needed a way out: a test entry, a typo, or someone asking to be forgotten. Proven end to end against the live row and then restored.
+
+  `tools/demo_activity.py` still reads the demo venues specifically from a terminal. 855 passing.
+
 - **2026-10-15d (Knowing whether a prospect opened their demo):** Asked whether logins and clicks on the Wolfe Canyon and Enegren mockups are tracked. **Logins were, barely; clicks were not at all.** `users.last_login` is a single overwritten column, so it can say someone logged in once but never whether they came back, and the analytics script loads only on the homepage and the public gig search — `public_activity` held **0** rows for either demo venue.
 
   **`login_events`** now records every successful login (user, email, hashed address, user agent). Proven over HTTP with a throwaway account: two successes recorded, the failed attempt correctly absent.
