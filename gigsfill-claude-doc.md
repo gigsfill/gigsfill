@@ -22,6 +22,16 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified without sending anything: `send_email` intercepted in-process (1 message captured, nothing left the machine), idempotence confirmed on a second call, `notified_at` restored afterwards; the admin card driven against stubbed data in Chromium, covering render, the confirm text, the POST body and the result note.
 
+- **2026-10-15d (Knowing whether a prospect opened their demo):** Asked whether logins and clicks on the Wolfe Canyon and Enegren mockups are tracked. **Logins were, barely; clicks were not at all.** `users.last_login` is a single overwritten column, so it can say someone logged in once but never whether they came back, and the analytics script loads only on the homepage and the public gig search — `public_activity` held **0** rows for either demo venue.
+
+  **`login_events`** now records every successful login (user, email, hashed address, user agent). Proven over HTTP with a throwaway account: two successes recorded, the failed attempt correctly absent.
+
+  **`app_*` events** — page arrivals, tab switches, time on page — come from a new `demo-watch.js` on the venue calendar and edit pages. Scope is deliberately narrow: which tabs someone opens IS the story ("they went to Payments" means something very different from "looked at the calendar and left"), and logging every click would be noisier and harder to justify.
+
+  **The demo-only rule is enforced on the SERVER**, in `routes/analytics.py`, not in the page: any `app_*` event whose venue is not `is_test` is dropped. Asking what a prospect does on a page built for them is fair; logging what a paying venue does inside its own calendar is not, and a client-side gate is one careless edit away from becoming one. Verified live — venue 19 (demo) stored, venue 99 and a missing venue both `{"ignored": "not a demo venue"}`, and **0** `app_*` rows exist for any non-demo venue.
+
+  `tools/demo_activity.py` reads both sources together and answers the actual question per venue: did they log in, how often, and what did they open. 855 passing.
+
 - **2026-10-15c (The platform owner's own bands see demo venues; nobody else does):** Reported as a missing digest: Fridays Past cancelled their Oct 31 gig and the next digest listed no open gigs to book. **Not a bug.** The cancellation worked (gig 598 at Venue Demo is back to `open` with `last_cancelled_artist_id = 1`), and the digest was telling the truth: of **44 open future gigs, every one is at an `is_test` venue** — there are four venues on the platform and none is real. Yesterday's filter was doing exactly its job.
 
   **The asymmetry it exposed:** the admin already sees demo gigs on the SITE (the `show_test` arm in `routes/gigs.py` admits admins), but the scheduled email filtered them for everyone. You could book a demo night from the calendar and never be told about it by email.

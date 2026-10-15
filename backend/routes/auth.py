@@ -1105,6 +1105,21 @@ def login(request: Request, data: LoginRequest, response: Response):
                 text("UPDATE users SET last_login = :now WHERE id = :uid"),
                 {"now": utcnow_naive(), "uid": user.id}
             )
+            # ...and keep the whole history, not just the latest. The column
+            # above is overwritten every time, so it cannot answer the one
+            # question that matters about a demo handed to a prospect: did
+            # they come back? The address is hashed, as everywhere else that
+            # stores one. 2026-10-15.
+            try:
+                from backend.routes.analytics import hash_ip as _hash_ip
+                db.execute(text(
+                    "INSERT INTO login_events (user_id, email, ip_hash, user_agent) "
+                    "VALUES (:u, :e, :h, :a)"),
+                    {"u": user.id, "e": user.email,
+                     "h": _hash_ip(ip) if ip else None,
+                     "a": request.headers.get("user-agent", "")[:500]})
+            except Exception as _le:
+                logger.warning(f"login_events insert failed for user {user.id}: {_le}")
             db.commit()
         except Exception as _e:
             logger.warning(f"last_login update failed for user {user.id}: {_e}")

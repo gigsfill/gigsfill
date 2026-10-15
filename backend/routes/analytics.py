@@ -108,6 +108,21 @@ async def track_event(event: TrackEventRequest, request: Request,
         # because "did my change work" is a real question, but marked so it
         # stays out of every count by default.
         is_internal = 1 if to_admin_bool(getattr(user, "is_admin", None)) else 0
+
+        # In-app events (`app_*`) are recorded for DEMO VENUES ONLY.
+        #
+        # They exist to answer one question: when a mockup is handed to a real
+        # business, do they open it and what do they look at? That is fair to
+        # ask of a prospect looking at a page built for them. It is not an
+        # invitation to log what paying venues do inside their own calendar,
+        # so the gate is here on the server rather than in the page, where a
+        # later edit could quietly widen it. 2026-10-15.
+        if (event.event_type or "").startswith("app_"):
+            _demo = cursor.execute(
+                "SELECT COALESCE(is_test, 0) FROM venues WHERE id = ?",
+                (event.venue_id,)).fetchone() if event.venue_id else None
+            if not _demo or not _demo[0]:
+                return {"ok": True, "ignored": "not a demo venue"}
         user_agent = request.headers.get("user-agent", "")[:500]  # Limit length
         referrer = request.headers.get("referer", "")[:500]
         

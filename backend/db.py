@@ -2115,6 +2115,22 @@ def setup_database():
     # browse. 2026-10-14.
     _add_columns(cursor, "artists", ["is_test INTEGER DEFAULT 0"])
 
+    # Every successful login, not just the most recent one. `users.last_login`
+    # is a single overwritten column, so it cannot answer the question that
+    # matters about a demo handed to a prospect: did they come back? 2026-10-15.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS login_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            email TEXT,
+            ip_hash TEXT,
+            user_agent TEXT,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_login_events_user "
+                   "ON login_events(user_id, created_at)")
+
     _add_columns(cursor, "venue_prospects", [
         "source TEXT DEFAULT 'seed'",
         # Hand-set call order within a drive-time group. NULL means "never
