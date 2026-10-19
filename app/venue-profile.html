@@ -722,6 +722,37 @@ try {
     padding: 4px 11px; border-radius: 999px;
   }
 
+  /* Phone, portrait. The row is date | who-and-when | format badge, all on
+     one line. That badge is `flex: 0 0 auto` carrying its full text, so on a
+     390px screen it claimed 185px of a 358px row and squeezed the middle
+     column to 45px -- "Booked - Band Name" and "7:00 PM - 10:00 PM" each
+     wrapped to three or four lines with dead space to their right. Landscape
+     was always fine, which is what gave it away.
+
+     The badge drops to its own line rather than competing for the first one:
+     it is the least important thing in the row, since the act and the time
+     are what a visitor actually reads. It is indented past the date column so
+     it lines up under the text, not under the date. 2026-10-19. */
+  @media (max-width: 560px) {
+    .v2-date { flex-wrap: wrap; row-gap: 6px; }
+    /* The wrap is forced by making the TEXT fill the rest of line one, not by
+       giving the badge `flex-basis: 100%`. Two earlier attempts were worse:
+       `flex: 1 1 100%` on .v2-date-main drops the text below the date and
+       makes every row four stacked lines, and `flex: 0 0 100%` on the badge
+       stretches the pill edge to edge instead of hugging its text. With the
+       text claiming the remaining width, the badge wraps on its own and keeps
+       its natural size. 78px = the 62px date column plus its 16px gap. */
+    .v2-date-main { flex: 1 1 calc(100% - 78px); }
+    .v2-date-fmt {
+      flex: 0 0 auto;
+      margin-left: 78px;
+      max-width: calc(100% - 78px);
+    }
+    /* The artist logo keeps a column of its own but stops taking 170px of a
+       390px screen. */
+    .v2-date-piclink { flex: 0 0 96px; }
+  }
+
   /* Brand marks rather than plain text. Colour on hover only — seven
      saturated logos at rest would out-shout the content they point to. */
   .v2-social-tile {

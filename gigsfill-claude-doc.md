@@ -22,6 +22,16 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified without sending anything: `send_email` intercepted in-process (1 message captured, nothing left the machine), idempotence confirmed on a second call, `notified_at` restored afterwards; the admin card driven against stubbed data in Chromium, covering render, the confirm text, the POST body and the result note.
 
+- **2026-10-19b (Upcoming-gigs rows were unreadable on a phone in portrait):** Reported as "Booked — Band Name doesn't stretch to the right before wrapping", then "same with the time", then the clincher: **landscape looked fine**.
+
+  The row is `date | who-and-when | format badge`, all on one flex line. The badge (`SOLO / DUO / TRIO / FULL BAND`) is `flex: 0 0 auto` carrying its full text, so it refused to shrink: measured on a 390px screen it claimed **185px of a 358px row**, leaving the middle column **45px** and wrapping the act name and the time to three or four lines each with dead space to their right. Landscape has room for all three columns, which is exactly why it only showed in portrait.
+
+  Below 560px the badge now drops to its own line. **The wrap is forced from the text column** (`.v2-date-main { flex: 1 1 calc(100% - 78px) }`), not by giving the badge `flex-basis: 100%` — two earlier attempts were measurably worse and both were caught in the browser: putting `flex: 1 1 100%` on `.v2-date-main` drops the text *below* the date and makes every row four stacked lines, and `flex: 0 0 100%` on the badge stretches the pill edge to edge instead of letting it hug its text. 78px is the 62px date column plus its 16px gap, so the badge lines up under the text rather than under the date. `.v2-date-piclink` also drops from 170px to 96px so an artist logo stops taking half a phone screen.
+
+  **The same defect existed on `artist-profile.html`** — identical markup, identical CSS, `main=45px` there too — and was fixed alongside it. That page is the one being linked in the band outreach email, so it mattered more than the one reported.
+
+  Measured after the fix on both pages at 360/390/844/1280: the text column goes 45px → 246px at 390px and 216px at 360px, the badge keeps its natural 185px, and no width produces horizontal page overflow. 857 passing.
+
 - **2026-10-19 (Public profile views stopped being tracked, and nobody noticed for three weeks):** Found while trying to answer "did anyone click the link in the band outreach email". The last properly-tagged `artist_profile` page view was **2026-10-01**.
 
   **Three separate faults, each individually silent:**
