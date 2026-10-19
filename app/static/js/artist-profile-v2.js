@@ -42,6 +42,18 @@
                     ? window._VANITY.id : null)
                  || params.get("artist_id");
 
+  // Report the visit. This call went missing in a refactor: the page kept
+  // loading gf-analytics.js but nothing called it, so public profile views
+  // stopped being tagged after 2026-10-01 and a visit from a vanity URL like
+  // /fridayspast showed up only as an untagged app_page_view. Fired as soon
+  // as the id is known, not after the profile loads, so a slow fetch cannot
+  // lose it. 2026-10-19.
+  if (artistId && typeof window.gfTrackPageView === "function") {
+    window.gfTrackPageView("artist_profile", {
+      artist_id: parseInt(artistId, 10) || null,
+    });
+  }
+
   // Nav is built from what actually rendered, so a band with no setlist
   // doesn't get a "What They Play" link that scrolls to an empty block.
   var SECTIONS = [

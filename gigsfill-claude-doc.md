@@ -22,6 +22,20 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified without sending anything: `send_email` intercepted in-process (1 message captured, nothing left the machine), idempotence confirmed on a second call, `notified_at` restored afterwards; the admin card driven against stubbed data in Chromium, covering render, the confirm text, the POST body and the result note.
 
+- **2026-10-19 (Public profile views stopped being tracked, and nobody noticed for three weeks):** Found while trying to answer "did anyone click the link in the band outreach email". The last properly-tagged `artist_profile` page view was **2026-10-01**.
+
+  **Three separate faults, each individually silent:**
+
+  1. **`gfTrackPageView` was called by nothing.** It is defined in `gf-analytics.js`, the page still loaded that file, and the string `artist_profile` had disappeared from `app/` entirely — a refactor took the call sites and left the helper. Public profile visits were only visible as `app_page_view` rows from `app-activity.js`, which reads `artist_id` off the **query string** and so records a vanity URL as `{"page": "fridayspast"}` with a null entity id. The data was there but untagged, which is why a first query for `artist_id = 1` found nothing and nearly produced the wrong answer.
+
+  2. **The helper wrote the wrong key.** `traffic_trails.py` looks up `event_data.page` against `PAGE_NAMES`, but `gfTrackPageView` only ever wrote `page_type`. So even before the call sites vanished, every profile view rendered in the admin trail as a generic "Page view" rather than "Artist profile". It now writes **both** keys — `page` for the renderer, `page_type` so older rows and any query against them still line up.
+
+  3. **Script order made the fix a no-op.** `artist-profile-v2.js` loaded *before* `gf-analytics.js`, so `window.gfTrackPageView` was undefined when the profile script ran and the `typeof` guard skipped silently. The first browser test after wiring the call showed only the old `app_page_view` rows. `gf-analytics.js` now loads ahead of both profile scripts.
+
+  Verified in Chromium anonymously against both vanity URLs: `/fridayspast` now POSTs `page_view` with `artist_id: 1` and `page: "artist_profile"`, `/venuedemo` posts `venue_id: 1` with `page: "venue_profile"`, alongside the existing `app_page_view`. 857 passing.
+
+  **Two things this exposed that are NOT fixed.** Every page load fires each tracker **twice** (two rows ~2s apart, pre-existing — `app_page_view` doubled before this change too), so view counts in the panel are roughly double the truth. And `analytics.py` writes through its own raw connection pinned to `DB_PATH`, so it **ignores `DATABASE_URL`**: a local server pointed at a scratch database still writes analytics to the production one. Twelve test rows were written to live `public_activity` this way and then removed by id.
+
 - **2026-10-15k (One W-9 per band, and Recommend gets its own tab):** `w9_forms` is a **single table** discriminated by `entity_type`, and the "two W-9 systems" were always the same rows: `entity_type='artist'` (keyed to `artists.id`) and `entity_type='user'` (keyed to `users.id`, used **only** for affiliate 1099s). They were never cross-referenced, synced or fallen back on in either direction — so the founder's own TIN was stored **four times**: once per band (Fridays Past, Fifty Proof, a test artist) and a fourth time for the affiliate program.
 
   **The per-artist W-9 already did what was wanted.** `UNIQUE(entity_type, entity_id, tax_year)` means one W-9 per artist per year, so a user with two bands gets two independent records with their own legal name, classification and TIN; `_check_artist_access` lets team members on a multi-user account maintain their band's. The frontend reads `?artist_id=` on every call, so switching bands switches the W-9. Nothing needed building.

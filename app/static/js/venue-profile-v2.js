@@ -49,6 +49,18 @@
                    ? window._VANITY.id : null)
                 || params.get("venue_id");
 
+  // Report the visit. This call went missing in a refactor: the page kept
+  // loading gf-analytics.js but nothing called it, so public profile views
+  // stopped being tagged after 2026-10-01 and a visit from a vanity URL like
+  // /fridayspast showed up only as an untagged app_page_view. Fired as soon
+  // as the id is known, not after the profile loads, so a slow fetch cannot
+  // lose it. 2026-10-19.
+  if (venueId && typeof window.gfTrackPageView === "function") {
+    window.gfTrackPageView("venue_profile", {
+      venue_id: parseInt(venueId, 10) || null,
+    });
+  }
+
   var SECTIONS = [
     // An anchor like the rest. It was an action because the calendar lived
     // in a modal; it is on the page now (2026-10-04).

@@ -61,8 +61,14 @@
 
   function gfTrackPageView(pageKind, extra) {
     var data = Object.assign({}, extra || {});
+    // BOTH keys on purpose. The admin trail renderer looks up
+    // `event_data.page` against PAGE_NAMES (traffic_trails.py), so a row
+    // carrying only `page_type` renders as a generic "Page view" — which is
+    // what every historical artist_profile/venue_profile row did. `page_type`
+    // is kept so older rows and any query written against it still line up.
+    // 2026-10-19.
     data.event_data = Object.assign(
-      { page_type: pageKind || 'unknown' },
+      { page: pageKind || 'unknown', page_type: pageKind || 'unknown' },
       (extra && extra.event_data) || {}
     );
     gfTrackEvent('page_view', data);
