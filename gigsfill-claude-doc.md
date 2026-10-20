@@ -22,6 +22,20 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified without sending anything: `send_email` intercepted in-process (1 message captured, nothing left the machine), idempotence confirmed on a second call, `notified_at` restored afterwards; the admin card driven against stubbed data in Chromium, covering render, the confirm text, the POST body and the result note.
 
+- **2026-10-20 (The daily digest was counting crawlers — and this server — as visitors):** The morning email reported **50 visits**, 30 of them from "Santa Clara, CA". That was `DigitalOcean, LLC`: **the droplet's own headless browser checks**, hitting the public site from the box it is hosted on. A further handful were Facebook's link crawler, Google, Alibaba, Akamai and assorted hosting. Real human traffic that day was **17**.
+
+  Both detectors already existed and neither was being used by the digest: `geoip.is_datacenter(org)` (the only thing that catches a crawler sending an ordinary browser user-agent, as a Facebook proxy did on 2026-10-09) and `traffic_trails.is_bot(user_agent)`. The admin trail panel already filtered on the second; the digest filtered on neither.
+
+  **New column `public_activity.is_bot`, set once at ingest** in `track_event` from both signals, with an index. Classifying at write time rather than in each query keeps the two regexes in Python, where they already live, instead of copying them into SQL that would silently drift — the same shape as the existing `is_internal`. The 2,001 existing rows were backfilled with the same helpers: **278 flagged (13%), 223 of them DigitalOcean**.
+
+  `daily_digest.gather()` now filters on `is_internal = 0 AND is_bot = 0` through a single shared predicate used by all seven of its queries. The admin dashboard's public-traffic counters (`unique_visitors`, `activity_24h/7d/30d`, `gig_clicks*`, `top_cities`, `events_by_type`) exclude bots too. **Internal/admin browsing is deliberately still counted in the admin panel** — those counters have always included it and "did my change register" is a real use of that screen; the digest excludes it as it always did.
+
+  Nine hosting networks seen in real traffic were missing from `_DATACENTER_RE` and were added (logicweb, carinet, colocrossing, quadranet, psychz, zenlayer, hostwinds, ionos, "digital ocean" spaced). Verified no false positives against every residential ISP in the table: Verizon, Charter, Cox, Cablevision, AT&T, Cable One, T-Mobile all classify as people.
+
+  **Four regression tests** cover it, and were proven to fail against the pre-fix predicate (3 failures when reverted) rather than merely passing after it. The fixture had to gain the column first — the suite hand-rolls `public_activity`, so the first run after the change failed 7 digest tests with `no such column: is_bot`. 861 passing.
+
+  Confirmed end to end on production: a tracking POST issued from this server is now stored `is_bot = 1`, and the same 24h window the email reported as 50 visits across 8 towns now reads **17 visits**, with Santa Clara gone and a real Simi Valley visitor no longer buried under the noise.
+
 - **2026-10-19b (Upcoming-gigs rows were unreadable on a phone in portrait):** Reported as "Booked — Band Name doesn't stretch to the right before wrapping", then "same with the time", then the clincher: **landscape looked fine**.
 
   The row is `date | who-and-when | format badge`, all on one flex line. The badge (`SOLO / DUO / TRIO / FULL BAND`) is `flex: 0 0 auto` carrying its full text, so it refused to shrink: measured on a 390px screen it claimed **185px of a 358px row**, leaving the middle column **45px** and wrapping the act name and the time to three or four lines each with dead space to their right. Landscape has room for all three columns, which is exactly why it only showed in portrait.

@@ -68,7 +68,11 @@ _DATACENTER_RE = re.compile(
     r"\b(amazon|aws|google llc|google cloud|microsoft|azure|facebook|meta platforms|"
     r"cloudflare|digitalocean|linode|akamai|fastly|hetzner|ovh|vultr|scaleway|"
     r"oracle cloud|alibaba|tencent|leaseweb|choopa|contabo|rackspace|"
-    r"censys|shodan|palo alto networks|datacamp|m247|packethub)\b",
+    r"censys|shodan|palo alto networks|datacamp|m247|packethub|"
+    # Seen in real traffic on 2026-10-19/20 and not matched by the list
+    # above. All hosting, none of them an ISP a person browses from.
+    r"logicweb|carinet|colocrossing|quadranet|psychz|zenlayer|hostwinds|"
+    r"ionos|digital ocean)\b",
     re.I,
 )
 

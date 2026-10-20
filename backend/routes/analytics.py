@@ -128,12 +128,23 @@ async def track_event(event: TrackEventRequest, request: Request,
         # Convert event_data dict to JSON string
         event_data_json = json.dumps(event.event_data) if event.event_data else None
         
+        # Crawler or datacenter, decided here so every later query can filter
+        # on one column instead of re-deriving it. Two independent signals:
+        # a self-identifying bot user-agent, and an owning network that is a
+        # datacenter -- which is the only thing that catches a crawler sending
+        # an ordinary browser string, as a Facebook proxy did on 2026-10-09.
+        #
+        # The second signal also catches THIS SERVER: headless browser checks
+        # run from the droplet arrive from DigitalOcean and were being counted
+        # as visitors from Santa Clara -- 30 of one morning's 50. 2026-10-20.
+        is_bot = 1 if (traffic_trails.is_bot(user_agent) or geoip.is_datacenter(geo.get("org"))) else 0
+
         cursor.execute("""
             INSERT INTO public_activity 
             (event_type, event_data, city, state, venue_id, artist_id, gig_id, 
              ip_hash, user_agent, session_id, referrer, is_internal,
-             geo_city, geo_region, geo_country, geo_country_code, net_org)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             geo_city, geo_region, geo_country, geo_country_code, net_org, is_bot)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             event.event_type,
             event_data_json,
@@ -152,6 +163,7 @@ async def track_event(event: TrackEventRequest, request: Request,
             geo["country"],
             geo["country_code"],
             geo["org"],
+            is_bot,
         ))
         
         conn.commit()
@@ -741,12 +753,20 @@ async def get_admin_dashboard_stats(admin=Depends(check_admin)):
     active_waitlist          = q("SELECT COUNT(*) FROM gig_waitlist WHERE offer_declined=0 OR offer_declined IS NULL")
 
     # ── Public activity ──────────────────────────────────────────────
-    unique_visitors          = q("SELECT COUNT(DISTINCT ip_hash) FROM public_activity WHERE ip_hash IS NOT NULL")
-    activity_24h             = q("SELECT COUNT(*) FROM public_activity WHERE created_at > datetime('now','-1 day')")
-    activity_7d              = q("SELECT COUNT(*) FROM public_activity WHERE created_at > datetime('now','-7 days')")
-    activity_30d             = q("SELECT COUNT(*) FROM public_activity WHERE created_at > datetime('now','-30 days')")
-    gig_clicks_total         = q("SELECT COUNT(*) FROM public_activity WHERE event_type='gig_click'")
-    gig_clicks_7d            = q("SELECT COUNT(*) FROM public_activity WHERE event_type='gig_click' AND created_at > datetime('now','-7 days')")
+    # Crawlers and datacenter traffic are classified at ingest (see
+    # track_event) and excluded from every public-traffic number here. The
+    # server's own headless browser checks arrive from DigitalOcean and were
+    # being counted as visitors. Internal (admin) browsing is NOT excluded
+    # here -- these counters have always included it, and "did my change
+    # register" is a real use of this panel. 2026-10-20.
+    NOBOT = "COALESCE(is_bot, 0) = 0"
+
+    unique_visitors          = q(f"SELECT COUNT(DISTINCT ip_hash) FROM public_activity WHERE ip_hash IS NOT NULL AND {NOBOT}")
+    activity_24h             = q(f"SELECT COUNT(*) FROM public_activity WHERE {NOBOT} AND created_at > datetime('now','-1 day')")
+    activity_7d              = q(f"SELECT COUNT(*) FROM public_activity WHERE {NOBOT} AND created_at > datetime('now','-7 days')")
+    activity_30d             = q(f"SELECT COUNT(*) FROM public_activity WHERE {NOBOT} AND created_at > datetime('now','-30 days')")
+    gig_clicks_total         = q(f"SELECT COUNT(*) FROM public_activity WHERE event_type='gig_click' AND {NOBOT}")
+    gig_clicks_7d            = q(f"SELECT COUNT(*) FROM public_activity WHERE event_type='gig_click' AND {NOBOT} AND created_at > datetime('now','-7 days')")
 
     # ── Top lists ────────────────────────────────────────────────────
     # Jul 2026 refactor: dropped the legacy `gigs.artist_id` UNION leg —
@@ -773,6 +793,7 @@ async def get_admin_dashboard_stats(admin=Depends(check_admin)):
     top_cities = qa("""
         SELECT city, state, COUNT(*) as searches
         FROM public_activity WHERE event_type='city_search' AND city IS NOT NULL
+          AND COALESCE(is_bot, 0) = 0
           AND created_at > datetime('now','-30 days')
         GROUP BY city, state ORDER BY searches DESC LIMIT 8
     """)
@@ -809,6 +830,7 @@ async def get_admin_dashboard_stats(admin=Depends(check_admin)):
     """)
     events_by_type = qa("""
         SELECT event_type, COUNT(*) as count FROM public_activity
+        WHERE COALESCE(is_bot, 0) = 0
         GROUP BY event_type ORDER BY count DESC
     """)
 

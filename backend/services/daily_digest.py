@@ -44,7 +44,14 @@ def _one(conn, sql, params=()):
 def gather(conn, since_hours=24):
     """Everything the digest reports, as plain data so it can be tested."""
     window = f"-{int(since_hours)} hours"
-    internal = "COALESCE(is_internal, 0) = 0"
+    # Every count in this digest is "people", so both exclusions belong in one
+    # predicate rather than being remembered per query. `is_bot` is set at
+    # ingest from the user-agent and the owning network (analytics.py), which
+    # is the only thing that catches a crawler sending a normal browser
+    # string -- and it catches this server's own headless browser checks,
+    # which arrive from DigitalOcean and showed up as 30 of one morning's
+    # 50 "visits" from Santa Clara. 2026-10-20.
+    internal = "COALESCE(is_internal, 0) = 0 AND COALESCE(is_bot, 0) = 0"
 
     empty = _rows(conn, f"""
         SELECT COALESCE(NULLIF(city, ''), '(no town)') AS city, state, COUNT(*) AS n

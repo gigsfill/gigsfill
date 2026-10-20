@@ -23,6 +23,7 @@ def conn():
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             event_type TEXT, event_data TEXT, city TEXT, state TEXT,
             session_id TEXT, is_internal INTEGER DEFAULT 0,
+            is_bot INTEGER DEFAULT 0,
             geo_city TEXT, geo_region TEXT,
             created_at TEXT DEFAULT (datetime('now')))""")
     c.execute("CREATE TABLE demo_requests (id INTEGER PRIMARY KEY, created_at TEXT)")
@@ -35,9 +36,12 @@ def conn():
     return c
 
 
-def _hit(c, event_type="page_view", city=None, session="s1", internal=0):
-    c.execute("INSERT INTO public_activity (event_type, city, session_id, is_internal) "
-              "VALUES (?,?,?,?)", (event_type, city, session, internal))
+def _hit(c, event_type="page_view", city=None, session="s1", internal=0, bot=0,
+         geo_city=None, geo_region=None):
+    c.execute("INSERT INTO public_activity "
+              "(event_type, city, session_id, is_internal, is_bot, geo_city, geo_region) "
+              "VALUES (?,?,?,?,?,?,?)",
+              (event_type, city, session, internal, bot, geo_city, geo_region))
     c.commit()
 
 
@@ -100,3 +104,45 @@ def test_a_missing_table_doesnt_break_the_digest(conn):
     d = dd.gather(conn)
     assert d["notify"] == []
     assert dd.has_anything(d) is True
+
+
+# ── Crawlers and datacenter traffic ───────────────────────────────────────
+#
+# The morning of 2026-10-20 the digest reported 50 visits, 30 of them from
+# "Santa Clara, CA" -- which was this server's own headless browser checks
+# arriving from DigitalOcean. Rows are classified at ingest (analytics.py)
+# and every count in the digest filters on that verdict.
+
+def test_a_bot_is_not_a_visit(conn):
+    c = conn
+    _hit(c, session="person", geo_city="Thousand Oaks", geo_region="CA")
+    _hit(c, session="crawler", geo_city="Santa Clara", geo_region="CA", bot=1)
+    d = dd.gather(c)
+    assert d["visits"] == 1, "a flagged crawler must not count as a visit"
+
+
+def test_a_bots_town_is_not_listed_as_a_place_people_came_from(conn):
+    c = conn
+    _hit(c, session="person", geo_city="Thousand Oaks", geo_region="CA")
+    for i in range(30):
+        _hit(c, session=f"bot{i}", geo_city="Santa Clara", geo_region="CA", bot=1)
+    towns = [r["city"] for r in dd.gather(c)["places"]]
+    assert "Thousand Oaks" in towns
+    assert "Santa Clara" not in towns, "a datacenter town must not be reported as traffic"
+
+
+def test_a_bot_search_does_not_count_as_a_search(conn):
+    c = conn
+    _hit(c, event_type="empty_results", city="Vernon", session="b", bot=1)
+    _hit(c, event_type="city_search",   city="Vernon", session="b", bot=1)
+    d = dd.gather(c)
+    assert d["empty_searches"] == [] and d["searched"] == []
+
+
+def test_a_real_visit_still_counts(conn):
+    """The filter must not be so eager that it empties the digest."""
+    c = conn
+    _hit(c, session="person", geo_city="Simi Valley", geo_region="CA")
+    d = dd.gather(c)
+    assert d["visits"] == 1
+    assert [r["city"] for r in d["places"]] == ["Simi Valley"]

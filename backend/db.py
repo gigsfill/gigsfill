@@ -2041,9 +2041,18 @@ def setup_database():
         # person when the crawler sends an ordinary browser user-agent —
         # a Facebook proxy did exactly that on 2026-10-09.
         "net_org TEXT",
+        # Classified once at ingest rather than re-derived in every query.
+        # 1 when the user-agent is a known crawler OR the owning network is a
+        # datacenter (see traffic_trails.is_bot and geoip.is_datacenter). Both
+        # checks live in Python, so putting the verdict in a column keeps the
+        # regexes in one place instead of copying them into SQL that would
+        # quietly drift. Mirrors how `is_internal` already works. 2026-10-20.
+        "is_bot INTEGER DEFAULT 0",
     ])
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_public_activity_internal "
                    "ON public_activity(is_internal)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_public_activity_isbot "
+                   "ON public_activity(is_bot)")
 
     # Somebody searched a city GigsFill has nothing in, and said they want
     # to hear when that changes. Two jobs: it turns a dead-end search into
