@@ -36,6 +36,23 @@ PAGE_NAMES = {
     "artist_profile": "Artist profile",
 }
 
+# Signed-in pages, keyed by the filename app-activity.js reports. Anything
+# not listed is treated as a vanity profile URL (see the app_page_view
+# branch), because that is what the unmapped values actually are.
+APP_PAGE_NAMES = {
+    "user-profile":      "their profile",
+    "artist-book-gigs":  "the artist calendar",
+    "artist-edit":       "their artist page editor",
+    "artist-profile":    "an artist profile",
+    "venue-create-gigs": "the venue calendar",
+    "venue-edit":        "their venue page editor",
+    "venue-profile":     "a venue profile",
+    "venue-discovery":   "venue discovery",
+    "venue-email-center":"the Email Center",
+    "notifications-all": "their notifications",
+    "admin":             "the admin panel",
+}
+
 CLICK_TARGETS = {
     "trailer": "Played the trailer",
     "request_demo": "Clicked Request a demo",
@@ -381,6 +398,44 @@ def describe(row):
         term = data.get("query") or data.get("term") or data.get(et)
         label = "venue" if et == "venue_search" else "artist"
         return f"Searched for a {label}", (f'"{term}"' if term else None)
+
+    # ── Signed-in app activity ───────────────────────────────────────────
+    #
+    # These come from app-activity.js and used to fall through to the generic
+    # branch below, printing "App page view — page=user-profile". The page
+    # name is the whole point of the row, so it is spelled out. A vanity slug
+    # (app-activity.js derives `page` from the path, so gigsfill.com/fridayspast
+    # arrives as "fridayspast") is not in the map and reads as a public
+    # profile rather than as a mystery. 2026-10-21.
+    if et == "app_page_view":
+        page = str(data.get("page") or "")
+        name = APP_PAGE_NAMES.get(page)
+        if not name:
+            # Anything unmapped is a vanity URL, i.e. somebody's public page.
+            name = f"the {page} page" if page else "a page"
+        tab = data.get("tab")
+        return f"Opened {name}", (f"{tab} tab" if tab else None)
+
+    if et == "app_tab":
+        tab = str(data.get("tab") or "").strip()
+        # The counts in a tab label ("My Artists (2)") are live UI state, not
+        # part of the name, and they make the same tab look like three.
+        tab = re.sub(r"\s*\(\d+\)\s*$", "", tab)
+        return (f"Opened the {tab} tab" if tab else "Switched tabs"), None
+
+    if et == "app_leave":
+        secs = data.get("seconds")
+        try:
+            secs = int(float(secs))
+        except (TypeError, ValueError):
+            return "Left the page", None
+        if secs < 60:
+            spent = f"{secs}s"
+        elif secs < 3600:
+            spent = f"{secs // 60}m {secs % 60}s"
+        else:
+            spent = f"{secs // 3600}h {(secs % 3600) // 60}m"
+        return "Left the page", f"after {spent}"
 
     # Unknown types still show up rather than vanishing — a tracking call
     # added later should appear in the trail before anyone remembers to

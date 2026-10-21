@@ -459,11 +459,42 @@
     // setup complete). One popup surface — no more competing modals.
     window.showOnboardingChecklist = init;
 
-    // Wait for DOM + page scripts to load
+    // Wait for DOM + page scripts, AND for the artist access check to settle.
+    //
+    // 2026-10-21: this used to be a flat 300ms delay guarded by
+    // `if (!window._artistAccessDenied)`. On an artist page that flag is set
+    // to `true` SYNCHRONOUSLY on purpose (artist.book-gigs.js, and an inline
+    // block in artist-book-gigs.html) so other scripts hold off until access
+    // is confirmed, and only flips to `false` when an async fetch returns —
+    // reliably later than 300ms. So the guard saw `true`, init() was skipped,
+    // and nothing ever re-armed it: **the artist checklist never once opened
+    // by itself.** It only appeared when something called
+    // showOnboardingChecklist() by hand, which is why clicking Book surfaced
+    // it but simply landing on the calendar never did. Venue pages never set
+    // the flag, which is why their checklist worked and this went unnoticed.
+    //
+    // Now it waits for the flag to resolve rather than guessing how long that
+    // takes: `undefined` means the page has no access gate (venues) and runs
+    // immediately; `false` means access was confirmed; `true` means still
+    // pending — or genuinely denied, which is why it gives up after 10s
+    // rather than polling forever.
+    function startWhenAccessSettled() {
+      var waited = 0;
+      (function poll() {
+        if (window._artistAccessDenied === true) {
+          waited += 150;
+          if (waited > 10000) return;   // denied, or the check never resolved
+          return setTimeout(poll, 150);
+        }
+        init();
+      })();
+    }
+
     if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', () => setTimeout(() => { if (!window._artistAccessDenied) init(); }, 300));
+      document.addEventListener('DOMContentLoaded',
+                                () => setTimeout(startWhenAccessSettled, 300));
     } else {
-      setTimeout(() => { if (!window._artistAccessDenied) init(); }, 300);
+      setTimeout(startWhenAccessSettled, 300);
     }
   
   })();
