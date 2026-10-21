@@ -51,6 +51,10 @@ APP_PAGE_NAMES = {
     "venue-email-center":"the Email Center",
     "notifications-all": "their notifications",
     "admin":             "the admin panel",
+    # Not a page anyone chooses — auth.guard.js redirects here when an account
+    # has not verified its email. Seeing it in a trail is the point: it is the
+    # difference between "they looked around" and "they could not get in".
+    "verify-email":      "the verify-your-email wall",
 }
 
 CLICK_TARGETS = {

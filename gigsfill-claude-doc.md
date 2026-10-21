@@ -22,6 +22,12 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified without sending anything: `send_email` intercepted in-process (1 message captured, nothing left the machine), idempotence confirmed on a second call, `notified_at` restored afterwards; the admin card driven against stubbed data in Chromium, covering render, the confirm text, the POST body and the result note.
 
+- **2026-10-21c (A blocked visitor looked like a visitor who got in):** Asked a fair question of the 2026-10-21b writeup — if Katluna never verified her email, how did her trail show the availability page? Replayed her exact journey as that account and the answer is that **she never saw it**.
+
+  `app-activity.js` fires on script execution; `auth.guard.js` decides after an async `/api/me`. So loading the reminder link records `app_page_view {"page":"user-profile"}` **first**, and only then redirects to `verify-email.html` — which until now loaded **no tracking at all**. The one event she left came from the page she was thrown off, so the trail read as if she had arrived. (The "Viewed Homepage" event beside it is a separate homepage visit; `gf-track.js` only loads on `index.html`.)
+
+  `verify-email.html` now loads `app-activity.js`, and the trail names it "the verify-your-email wall". The same replay now records `user-profile` then `verify-email`, so a bounce reads as a bounce. That turns an invisible dead end into the most useful row in the table: it is the difference between "they looked around" and "they could not get in", which — with 4 of 15 artists unverified — is a question worth being able to answer at a glance. 865 passing.
+
 - **2026-10-21b (The artist setup checklist had never once opened by itself):** Noticed from the other end — **12 of 15 real artists had no Stripe payout account**. The checklist that asks for it was never being shown.
 
   `window._artistAccessDenied` is set to `true` **synchronously and deliberately** on an artist page (`artist.book-gigs.js`, plus an inline block in `artist-book-gigs.html`) so other scripts hold off until an async access check confirms the viewer; it flips to `false` when that fetch returns. The checklist's auto-init was a flat `setTimeout(..., 300)` guarded by `if (!window._artistAccessDenied)` — so it sampled the flag while it was still `true`, skipped `init()`, and **nothing ever re-armed it**.
