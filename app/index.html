@@ -20,11 +20,22 @@
   <meta property="og:description" content="Connect musicians with venues for live music bookings. Search gigs, book artists, fill your stage.">
   <meta property="og:url" content="https://gigsfill.com/">
   <meta property="og:site_name" content="GigsFill">
+  <!-- Without og:image a Facebook or LinkedIn share renders as a bare link
+       with no thumbnail, which on Facebook is most of the click. 1200x630 is
+       the standard 1.91:1 card; absolute URL because crawlers do not resolve
+       relative ones. 2026-10-21. -->
+  <meta property="og:image" content="https://gigsfill.com/app/static/img/og-share.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="GigsFill — live music, booked right">
 
   <!-- Twitter Card -->
-  <meta name="twitter:card" content="summary">
+  <!-- `summary` renders a small square thumbnail; `summary_large_image`
+       uses the full 1.91:1 card we now ship. -->
+  <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="GigsFill – Live Music, Booked Right">
   <meta name="twitter:description" content="Connect musicians with venues for live music bookings. Search gigs, book artists, fill your stage.">
+  <meta name="twitter:image" content="https://gigsfill.com/app/static/img/og-share.png">
 
   <!-- Structured Data -->
   <script type="application/ld+json">
@@ -595,7 +606,31 @@
   </div>
 
 <footer>
-  © 2026 GigsFill. Built for the music community. · <a href="/app/legal.html" style="color: var(--text-gray); text-decoration: none; border-bottom: 1px solid rgba(148,163,184,0.3);">Terms &amp; Legal</a>
+  <!-- Same glyph and brand colour the profile pages use (social-icons.js),
+       so the mark is identical everywhere it appears. Muted at rest, brand
+       pink on hover, like .v2-social-tile. 2026-10-21. -->
+  <style>
+    .gf-footer-ig {
+      display: inline-flex; align-items: center; gap: 8px;
+      color: var(--text-gray); text-decoration: none;
+      font-size: 0.85rem; padding: 6px 12px; border-radius: 999px;
+      border: 1px solid rgba(148,163,184,0.25);
+      transition: color .2s, border-color .2s, background .2s;
+    }
+    .gf-footer-ig:hover {
+      color: #E1306C; border-color: rgba(225,48,108,0.55);
+      background: rgba(225,48,108,0.08);
+    }
+    .gf-footer-ig:focus-visible { outline: 2px solid #E1306C; outline-offset: 3px; }
+  </style>
+  <a href="https://www.instagram.com/gigsfill/" target="_blank" rel="noopener"
+     class="gf-footer-ig" aria-label="GigsFill on Instagram" title="GigsFill on Instagram">
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" width="18" height="18"><path d="M12 2.16c3.2 0 3.58.01 4.85.07 3.25.15 4.77 1.69 4.92 4.92.06 1.27.07 1.65.07 4.85 0 3.21-.01 3.58-.07 4.85-.15 3.23-1.66 4.77-4.92 4.92-1.27.06-1.64.07-4.85.07-3.2 0-3.58-.01-4.85-.07-3.26-.15-4.77-1.7-4.92-4.92-.06-1.27-.07-1.64-.07-4.85 0-3.2.01-3.58.07-4.85.15-3.23 1.66-4.77 4.92-4.92 1.27-.06 1.65-.07 4.85-.07zM12 0C8.74 0 8.33.01 7.05.07 2.7.27.27 2.69.07 7.05.01 8.33 0 8.74 0 12c0 3.26.01 3.67.07 4.95.2 4.36 2.62 6.78 6.98 6.98C8.33 23.99 8.74 24 12 24c3.26 0 3.67-.01 4.95-.07 4.35-.2 6.78-2.62 6.98-6.98.06-1.28.07-1.69.07-4.95s-.01-3.67-.07-4.95C23.73 2.69 21.31.27 16.95.07 15.67.01 15.26 0 12 0zm0 5.84a6.16 6.16 0 1 0 0 12.32 6.16 6.16 0 0 0 0-12.32zM12 16a4 4 0 1 1 0-8 4 4 0 0 1 0 8zm6.41-11.85a1.44 1.44 0 1 0 0 2.88 1.44 1.44 0 0 0 0-2.88z"/></svg>
+    <span>@gigsfill</span>
+  </a>
+  <div style="margin-top:14px;">
+    © 2026 GigsFill. Built for the music community. · <a href="/app/legal.html" style="color: var(--text-gray); text-decoration: none; border-bottom: 1px solid rgba(148,163,184,0.3);">Terms &amp; Legal</a>
+  </div>
 </footer>
 
   <script src="/app/static/js/modals.js?v=3"></script>

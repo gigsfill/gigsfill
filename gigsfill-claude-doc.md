@@ -22,6 +22,16 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified without sending anything: `send_email` intercepted in-process (1 message captured, nothing left the machine), idempotence confirmed on a second call, `notified_at` restored afterwards; the admin card driven against stubbed data in Chromium, covering render, the confirm text, the POST body and the result note.
 
+- **2026-10-21 (A shared link had no picture, and the site never linked its own Instagram):** Found while preparing a Facebook post for the trailer. The homepage carried `og:title`, `og:description` and `og:url` but **no `og:image`** — so every share on Facebook or LinkedIn rendered as a bare link with no thumbnail, which on Facebook is most of the click. `twitter:card` was also `summary` (small square) rather than `summary_large_image`.
+
+  **New `app/static/img/og-share.png`, 1200x630** (the 1.91:1 standard), generated from the real logo on the homepage's own `#0a1024` background with a soft radial brand glow and the tagline. Wired up with `og:image`, explicit `og:image:width`/`height` (so the crawler doesn't have to fetch the file to lay the card out), `og:image:alt`, `twitter:image`, and the card upgraded to `summary_large_image`. The URL is absolute — crawlers do not resolve relative ones.
+
+  **The footer now links the GigsFill Instagram** (`@gigsfill`), using the **same glyph and brand colour the profile pages already use** from `social-icons.js` rather than a second copy of the mark, so it is identical everywhere it appears. Muted at rest, brand pink on hover, matching `.v2-social-tile`.
+
+  Verified on production: the tags are served, the image returns 200 as `image/png` at 71KB, and the link renders and is clickable at both 1280px and 390px with no horizontal overflow. 861 passing.
+
+  **Also worth recording for whoever posts next:** the trailer is a **YouTube** video (`PqGZRwmbcZU`), and Facebook suppresses posts that send people to another video platform — it should be uploaded natively there, with the gigsfill.com link in the first comment rather than the post body.
+
 - **2026-10-20 (The daily digest was counting crawlers — and this server — as visitors):** The morning email reported **50 visits**, 30 of them from "Santa Clara, CA". That was `DigitalOcean, LLC`: **the droplet's own headless browser checks**, hitting the public site from the box it is hosted on. A further handful were Facebook's link crawler, Google, Alibaba, Akamai and assorted hosting. Real human traffic that day was **17**.
 
   Both detectors already existed and neither was being used by the digest: `geoip.is_datacenter(org)` (the only thing that catches a crawler sending an ordinary browser user-agent, as a Facebook proxy did on 2026-10-09) and `traffic_trails.is_bot(user_agent)`. The admin trail panel already filtered on the second; the digest filtered on neither.
