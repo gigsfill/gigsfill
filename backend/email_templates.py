@@ -1043,6 +1043,7 @@ TEMPLATES = {
 <td style="padding: 32px 40px;">
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Verify your email address</h1>
 <p style="margin: 0 0 20px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{user_name}},</p>
+{{#intro_note}}<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin: 0 0 20px 0;"><tr><td style="background: #fff7ed; border-left: 3px solid #f59e0b; border-radius: 4px; padding: 14px 16px; font-size: 15px; line-height: 1.6; color: #7c2d12;">{{intro_note}}</td></tr></table>{{/intro_note}}
 <p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Click the button below to verify your GigsFill email address. This link expires in 72 hours.</p>
 <div style="margin-bottom: 24px;">
 <a href="{{verify_url}}" style="display: inline-block; background: #1a1a2e; color: #ffffff; padding: 14px 32px; text-decoration: none; border-radius: 6px; font-size: 15px; font-weight: 600;">Verify Email Address</a>
