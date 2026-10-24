@@ -819,7 +819,21 @@
       btn.innerHTML = (open ? "&#128197; Hide calendar" : "&#128197; Show calendar");
       btn.setAttribute("aria-expanded", open ? "true" : "false");
     }
-    if (open) { window.v2BackToCal(); renderCal(); }
+    if (open) {
+      window.v2BackToCal();
+      renderCal();
+    } else {
+      // v2BackToCal() sets an INLINE `display:block` on #v2CalMain, and an
+      // inline style outranks a stylesheet rule — so once the calendar had
+      // been opened even once, `#sec-calendar.shut .v2-cal-body{display:none}`
+      // silently lost and Hide did nothing. (It worked before the first open
+      // only because there was no inline style to beat.) Clearing the property
+      // hands control back to the .shut class rather than fighting it with
+      // !important. #v2CalMain wraps the day-names, the grid and the legend,
+      // so this one line collapses all three. 2026-10-24.
+      var main = $("v2CalMain");
+      if (main) main.style.removeProperty("display");
+    }
   };
 
   window.v2OpenCal = function () {
