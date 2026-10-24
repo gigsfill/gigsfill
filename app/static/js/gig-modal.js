@@ -1152,7 +1152,7 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
 /* ── Countersign block for venue ─────────────────────────────────────────── */
 function _countersignBlock(slot, onCountersign, gigId) {
   const sigDate = slot.artist_sig_date
-    ? new Date(slot.artist_sig_date).toLocaleDateString() : '';
+    ? parseUTC(slot.artist_sig_date).toLocaleDateString() : '';
   const contractBodyHtml = slot.contract_body
     ? `<div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:6px;padding:12px;max-height:200px;overflow-y:auto;margin-bottom:10px;font-size:0.8rem;line-height:1.7;color:var(--text);">${slot.contract_body}</div>`
     : '';

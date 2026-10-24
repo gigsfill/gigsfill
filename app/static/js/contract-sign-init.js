@@ -66,7 +66,7 @@ function renderContract() {
       // Venue user — show contract body + countersign form
       const body = contractData.rendered_body || contractData.contract_body || '';
       const artistSigName = contractData.artist_signature_name || 'Artist';
-      const artistSigDate = contractData.artist_signature_date ? new Date(contractData.artist_signature_date).toLocaleDateString() : '';
+      const artistSigDate = contractData.artist_signature_date ? parseUTC(contractData.artist_signature_date).toLocaleDateString() : '';
       
       document.getElementById('alreadySignedSection').style.display = '';
       document.getElementById('alreadySignedSection').innerHTML = `

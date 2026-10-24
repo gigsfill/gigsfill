@@ -343,7 +343,7 @@
       const fullPath = currentContract.pdf_file_path;
       const displayName = currentContract.name || fullPath.split('/').pop() || 'contract.pdf';
       const uploadDate = currentContract.updated_at
-        ? new Date(currentContract.updated_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+        ? parseUTC(currentContract.updated_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
         : '';
 
       // Audit fix (May 2026 part 8): escape every interpolation. fullPath comes

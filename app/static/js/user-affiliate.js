@@ -268,7 +268,7 @@ function _renderPayoutHistory(payouts) {
         <td style="padding:7px 8px;color:var(--text);">${esc(p.quarter)}</td>
         <td style="padding:7px 8px;text-align:right;color:#10b981;font-weight:600;">$${((p.total_cents||0)/100).toFixed(2)}</td>
         <td style="padding:7px 8px;text-align:center;">${statusLabel(p.status)}</td>
-        <td style="padding:7px 8px;text-align:right;color:var(--text-gray);font-size:0.72rem;">${p.paid_at ? new Date(p.paid_at).toLocaleDateString() : '—'}</td>
+        <td style="padding:7px 8px;text-align:right;color:var(--text-gray);font-size:0.72rem;">${p.paid_at ? formatUTC(p.paid_at, 'date', false) : '—'}</td>
       </tr>`).join('')}
     </tbody></table>`;
 }
@@ -415,7 +415,7 @@ function _renderAffEmails() {
   const dir = _affEmails.sortDir === 'asc' ? 1 : -1;
   const valOf = (row) => {
     const v = row[key];
-    if (key === 'sent_at') return v ? new Date(v).getTime() : 0;
+    if (key === 'sent_at') return v ? (_utcMs(v) || 0) : 0;
     return (v == null ? '' : String(v)).toLowerCase();
   };
   const sorted = [...filtered].sort((a, b) => {
@@ -482,7 +482,7 @@ function _renderAffEmails() {
             ${esc(e.recipient_email)}
           </td>
           <td style="padding:6px 8px;text-align:left;color:var(--text-gray);font-size:0.72rem;white-space:nowrap;">
-            ${new Date(e.sent_at).toLocaleDateString()}
+            ${formatUTC(e.sent_at, 'date', false)}
           </td>
           <td style="padding:6px 8px;text-align:left;"${e.bounce_reason ? ` title="${esc(e.bounce_reason)}"` : ''}>${badge(e.status)}</td>
           <td style="padding:6px 8px;text-align:left;">
@@ -605,7 +605,7 @@ function _renderAffReferrals(el) {
       return Number(rv[key] || 0);
     }
     if (key === 'current_rate_percent') {
-      const linkedDays = Math.floor((Date.now() - new Date(rv.linked_at)) / 86400000);
+      const linkedDays = Math.floor((Date.now() - _utcMs(rv.linked_at)) / 86400000);
       const cur = (rv.current_rate_percent !== undefined && rv.current_rate_percent !== null)
         ? rv.current_rate_percent
         : (linkedDays >= (rv.reduced_after_days||365) ? rv.reduced_rate_percent : rv.initial_rate_percent);
@@ -670,7 +670,7 @@ function _renderAffReferrals(el) {
   }
 
   pageRows.forEach((rv) => {
-    const linkedDays = Math.floor((Date.now() - new Date(rv.linked_at)) / 86400000);
+    const linkedDays = Math.floor((Date.now() - _utcMs(rv.linked_at)) / 86400000);
     // Audit fix (May 2026 part 9c): prefer server-computed `current_rate_percent`
     // (live admin setting) over the row snapshot. Falls back to the snapshot if
     // the server is older or current_rate_percent didn't come through.

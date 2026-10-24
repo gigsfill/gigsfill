@@ -485,7 +485,7 @@ async function renderVenueReviews(containerId, venueId, page = 1) {
                  style="color:var(--cyan);text-decoration:none;font-weight:600;">${esc(r.artist_name || 'Artist')}</a>
             </div>
           </div>
-          <div style="font-size:0.7rem;color:var(--text-gray);">${r.created_at ? new Date(r.created_at).toLocaleDateString('en-US',{month:'long',year:'numeric'}) : ''}</div>
+          <div style="font-size:0.7rem;color:var(--text-gray);">${r.created_at ? formatUTC(r.created_at, 'date', false) : ''}</div>
         </div>
         ${r.review_text ? `<p style="margin:0;font-size:0.8rem;color:var(--text);line-height:1.5;">${esc(r.review_text)}</p>` : ''}
       </div>`;

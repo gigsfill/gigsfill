@@ -35,7 +35,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       unread: allNotifications.filter(n => !n.is_read).length,
       read: allNotifications.filter(n => n.is_read).length,
       today: allNotifications.filter(n => {
-        const notifDate = new Date(n.created_at);
+        const notifDate = parseUTC(n.created_at);
         const today = new Date();
         return notifDate.toDateString() === today.toDateString();
       }).length
@@ -91,7 +91,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (notif.notification_type === 'gig_booked') icon = '🎉';
 
       // Format timestamp
-      const date = new Date(notif.created_at);
+      const date = parseUTC(notif.created_at);
       const timeAgo = getTimeAgo(date);
       const fullDate = date.toLocaleString();
 

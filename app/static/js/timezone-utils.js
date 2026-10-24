@@ -234,3 +234,18 @@ function getTimezoneDisplay() {
   }
   return tz;
 }
+
+
+/**
+ * Epoch ms for a stored UTC timestamp, or NaN when it cannot be parsed.
+ *
+ * Added 2026-10-24 for comparisons. `new Date(stored) > new Date()` was being
+ * used in several places, which reads the stored value as LOCAL time and so
+ * compared a Pacific-shifted instant — an offer expiry read as seven hours
+ * early. NaN rather than 0 on failure, so a comparison comes out false instead
+ * of claiming 1970.
+ */
+function _utcMs(timestampStr) {
+  const d = parseUTC(timestampStr);
+  return d && !isNaN(d.getTime()) ? d.getTime() : NaN;
+}

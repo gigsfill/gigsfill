@@ -4573,7 +4573,7 @@
       <th style="padding:6px 8px;font-size:0.7rem;font-weight:700;color:var(--cyan);text-transform:uppercase;border-bottom:1px solid var(--border);">Actions</th>
     </tr></thead><tbody>${list.map(f=>{
       const thumb=f.thumbnail_data?`<img src="${f.thumbnail_data}" style="width:36px;height:46px;object-fit:cover;border-radius:3px;border:1px solid var(--border);">`:'<div style="width:36px;height:46px;background:rgba(255,255,255,0.03);border-radius:3px;border:1px solid var(--border);"></div>';
-      const gd=f.gig_date?new Date(f.gig_date+'T00:00:00').toLocaleDateString():'—';const md=f.updated_at?new Date(f.updated_at).toLocaleDateString():'';
+      const gd=f.gig_date?new Date(f.gig_date+'T00:00:00').toLocaleDateString():'—';const md=f.updated_at?formatUTC(f.updated_at, 'date', false):'';
       return `<tr style="border-bottom:1px solid rgba(255,255,255,0.03);" onmouseover="this.style.background='rgba(255,255,255,0.02)'" onmouseout="this.style.background='none'">
         <td style="padding:5px;">${thumb}</td>
         <td style="padding:5px 8px;font-size:0.78rem;color:#e2e8f0;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(f.name)}</td>

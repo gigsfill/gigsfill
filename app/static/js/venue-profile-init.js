@@ -559,7 +559,7 @@ async function loadVenueReviews(page) {
         starsHtml += `<span style="color:${i <= r.rating ? '#f59e0b' : '#d1d5db'};font-size:15px;">★</span>`;
       }
       const date = r.created_at
-        ? new Date(r.created_at).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+        ? formatUTC(r.created_at, 'date', false)
         : '';
       return `
         <div style="border:1px solid var(--border);border-radius:8px;padding:14px;margin-bottom:10px;background:var(--card);">

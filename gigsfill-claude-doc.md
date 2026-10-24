@@ -22,6 +22,20 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified without sending anything: `send_email` intercepted in-process (1 message captured, nothing left the machine), idempotence confirmed on a second call, `notified_at` restored afterwards; the admin card driven against stubbed data in Chromium, covering render, the confirm text, the POST body and the result note.
 
+- **2026-10-24b (Timezone audit: 26 places read a UTC timestamp as local time):** The droplet runs `Etc/UTC` and every timestamp is written by `datetime('now')` or `utcnow()`, so every stored value is UTC. `new Date("2026-10-23 06:31:00")` parses that as **local** time, so a viewer in California saw "Oct 23, 6:31 AM" for a row written at 11:31 PM on the 22nd — seven hours out, and a whole **day** out for anything stored between 00:00 and 08:00 UTC, which is every Pacific evening.
+
+  **The Directory tab that prompted the audit was already correct** — it appends `Z`. 26 other call sites were not.
+
+  **Three of them were comparisons, not display.** `offer_expires_at` in the venue calendar decided whether a waitlist offer read "Offer Sent" or "expired", so an offer would have flipped to expired **seven hours early**. No live offers existed, so it had not yet been seen.
+
+  **`timezone-utils.js` already had `parseUTC`/`formatUTC` doing this correctly** — loaded on 5 of the 9 pages that needed it. The first attempt added a new `gf-time.js` beside it; that was **deleted and the work rewired onto the existing helper**, because two utilities doing the same job is the drift this audit exists to stop. `_utcMs()` was added there for comparisons, returning **NaN** rather than 0 on a bad value so a comparison comes out false instead of claiming 1970. `timezone-utils.js` was added to the 4 pages missing it.
+
+  **Two testing traps worth recording.** A first check said all parsing styles agreed — because it ran on this box, which is UTC, so an unmarked timestamp "accidentally" parses correctly here; re-running under `TZ=America/Los_Angeles` showed the seven-hour gap. Then a browser pass reported `parseUTC` undefined on four pages, which was **the login redirect**, not a missing script — they were measured while unauthenticated. Verified properly against a local server with a real session and `timezone_id="America/Los_Angeles"`: all six app pages resolve `2026-10-23 06:31:00` to `Oct 22, 11:31 PM`.
+
+  **One self-inflicted break, caught by syntax/behaviour checking rather than review:** a bulk rewrite turned `(… ? parseUTC(x) : new Date(x)).getTime()` into `_utcMs(x).getTime()` — `.getTime()` on a number throws. Fixed to use the epoch value directly.
+
+  A regression test scans every JS file for a timestamp field parsed without a UTC marker, and fails against the pre-fix code. 871 passing.
+
 - **2026-10-24 (Hide Calendar did nothing on the artist profile):** `#v2CalMain` carries the class `.v2-cal-body`, and the stylesheet collapses the section with `#sec-calendar.shut .v2-cal-body { display: none }`. But `v2BackToCal()` sets `style.display = "block"` **inline** on that same element, and an inline style outranks a stylesheet rule. `v2ToggleCal` calls `v2BackToCal()` on every open, so **after the first open the inline style permanently defeated the shut class** — which is why it appeared to work until someone actually used it, and why the collapsed state was correct on first paint (no inline style existed yet to win).
 
   The close path now clears the property rather than fighting it with `!important`, handing control back to the class. `#v2CalMain` wraps the day-names, the grid and the legend, so one line collapses all three — measured in Chromium, the section height returns to exactly its initial 129px.

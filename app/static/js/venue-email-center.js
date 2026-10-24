@@ -567,8 +567,11 @@ function displayEmailHistory() {
             let valA, valB;
             
             if (sortColumn === 'sent_at') {
-                valA = (typeof parseUTC === 'function' ? parseUTC(a.sent_at) : new Date(a.sent_at)).getTime();
-                valB = (typeof parseUTC === 'function' ? parseUTC(b.sent_at) : new Date(b.sent_at)).getTime();
+                // gfTime.ms() already returns epoch ms, so there is no .getTime()
+                // to call on it. This file has no parseUTC of its own, so the old
+                // `typeof parseUTC === 'function'` branch never fired. 2026-10-24.
+                valA = _utcMs(a.sent_at) || 0;
+                valB = _utcMs(b.sent_at) || 0;
             } else if (sortColumn === 'artist') {
                 valA = getArtistDisplay(a).toLowerCase();
                 valB = getArtistDisplay(b).toLowerCase();

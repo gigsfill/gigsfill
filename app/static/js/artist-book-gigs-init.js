@@ -858,7 +858,7 @@ function renderW9Status(data) {
       'other': 'Other'
     };
     
-    const certDate = data.certified_at ? new Date(data.certified_at).toLocaleDateString() : 'N/A';
+    const certDate = data.certified_at ? formatUTC(data.certified_at, 'date', false) : 'N/A';
     // Aug 2026 audit fix: always display the masked (last-4) form.
     // Backend no longer returns the plaintext TIN via GET, so even if
     // an entity-user team member has artist access they see only the

@@ -3960,7 +3960,7 @@ async function renderCalendar() {
               const wlList = await wlRes.json();
               if (wlList && wlList.length > 0) {
                 const topArtist = wlList[0];
-                const offerActive = topArtist.offer_sent && topArtist.offer_expires_at && new Date(topArtist.offer_expires_at) > new Date();
+                const offerActive = topArtist.offer_sent && topArtist.offer_expires_at && _utcMs(topArtist.offer_expires_at) > Date.now();
                 const remaining = wlList.length;
                 wlBannerHtml = `
                   <p style="margin:0;font-size:0.9rem;font-weight:700;color:#a78bfa;">⏳ WAITLIST IN PROGRESS (${remaining} artist${remaining !== 1 ? 's' : ''})</p>
@@ -4805,8 +4805,8 @@ window.openWaitlistModal = async function(gigId, venueId, slotLabel) {
     const now = Date.now();
     let rows = list.map((entry, idx) => {
       const pos = entry.position || (idx + 1);
-      const offerActive = entry.offer_sent && entry.offer_expires_at && new Date(entry.offer_expires_at).getTime() > now;
-      const offerExpired = entry.offer_sent && entry.offer_expires_at && new Date(entry.offer_expires_at).getTime() <= now;
+      const offerActive = entry.offer_sent && entry.offer_expires_at && _utcMs(entry.offer_expires_at) > now;
+      const offerExpired = entry.offer_sent && entry.offer_expires_at && _utcMs(entry.offer_expires_at) <= now;
       const declined = entry.offer_declined;
       let badge = '';
       if (offerActive) badge = `<span style="background:rgba(34,197,94,0.15);color:#22c55e;border:1px solid #22c55e55;border-radius:4px;padding:1px 7px;font-size:0.72rem;margin-left:8px;">⏰ Offer Sent</span>`;
@@ -8453,7 +8453,7 @@ window.showCountersignModal = async function(gigId) {
       
       const body = fc.rendered_body || fc.contract_body || '';
       const artistSig = fc.artist_signature_name || fc.artist_name || 'Artist';
-      const artistSigDate = fc.artist_signature_date ? new Date(fc.artist_signature_date).toLocaleDateString() : '';
+      const artistSigDate = fc.artist_signature_date ? formatUTC(fc.artist_signature_date, 'date', false) : '';
       const contractLinkHtml = (fc.signed_pdf_path) ? ` <a href="${fc.signed_pdf_path}" target="_blank" rel="noopener" style="color:var(--cyan);font-size:0.85rem;margin-left:6px;">View contract</a>` : '';
       
       const overlay = document.createElement('div');

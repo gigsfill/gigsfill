@@ -170,7 +170,7 @@ function affExport(fmt) {
     ((a.total_earned_cents||0)/100).toFixed(2),
     ((a.unpaid_cents||0)/100).toFixed(2),
     ((a.ytd_cents||0)/100).toFixed(2),
-    a.last_earning_at ? new Date(a.last_earning_at).toLocaleDateString() : '',
+    a.last_earning_at ? formatUTC(a.last_earning_at, 'date', false) : '',
   ]);
 
   if (fmt === 'csv') {
@@ -298,7 +298,7 @@ async function loadAffDetail(userId, label) {
         <td style="padding:5px 8px;text-align:center;">
           <span style="padding:2px 7px;border-radius:10px;font-size:0.65rem;font-weight:700;background:${statusColor(p.status)};color:#fff;">${esc(p.status)}</span>
         </td>
-        <td style="padding:5px 8px;font-size:0.68rem;color:var(--text-gray);">${p.paid_at ? new Date(p.paid_at).toLocaleDateString() : '—'}</td>
+        <td style="padding:5px 8px;font-size:0.68rem;color:var(--text-gray);">${p.paid_at ? formatUTC(p.paid_at, 'date', false) : '—'}</td>
       </tr>`).join('');
 
     content.innerHTML = `
@@ -779,7 +779,7 @@ function _renderPayoutPreview() {
 
     // Venue rows
     const venueRows = aff.venues.map(v => {
-      const linkedDays = v.linked_at ? Math.floor((Date.now() - new Date(v.linked_at)) / 86400000) : 0;
+      const linkedDays = v.linked_at ? Math.floor((Date.now() - _utcMs(v.linked_at)) / 86400000) : 0;
       const curRate = linkedDays >= (v.reduced_after_days || 365) ? v.reduced_rate_percent : v.initial_rate_percent;
       return `<tr style="border-bottom:1px solid rgba(255,255,255,0.04);">
         <td style="padding:5px 10px 5px 32px;color:var(--text);font-size:0.75rem;">
