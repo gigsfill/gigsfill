@@ -14,6 +14,7 @@ from backend.rate_limiter import limiter
 from backend.services import traffic_trails, geoip
 from sqlalchemy import text as _sql_text
 import hashlib
+import time as _t
 import json
 import os
 
@@ -139,12 +140,55 @@ async def track_event(event: TrackEventRequest, request: Request,
         # as visitors from Santa Clara -- 30 of one morning's 50. 2026-10-20.
         is_bot = 1 if (traffic_trails.is_bot(user_agent) or geoip.is_datacenter(geo.get("org"))) else 0
 
+        # Drop an identical event that arrives again within 5 seconds.
+        #
+        # 2026-10-26: one human visit was producing TWO page_view rows ~1s
+        # apart. The cause is the service worker (sw-register.js): it serves a
+        # cached copy, the network copy then arrives, and the main frame
+        # navigates a second time — the browser reports one navigation entry
+        # but two framenavigated events, so every top-level tracking call in
+        # the document runs twice. Measured at 5% of all events, concentrated
+        # on the profile page_views.
+        #
+        # Deduped HERE rather than in each tracker because there are three of
+        # them (gf-track, gf-analytics, app-activity) and a client-side guard
+        # cannot survive the second navigation anyway — it is a fresh document
+        # with a fresh `window`. Keyed on the full payload, so two genuinely
+        # different events (a scroll to 25% then 60%) are both kept, while a
+        # repeated identical one is not. 5s is well inside the SW re-render
+        # and well under any human repeat.
+        if event.session_id:
+            dupe = cursor.execute("""
+                SELECT 1 FROM public_activity
+                 WHERE session_id = ?
+                   AND event_type = ?
+                   AND IFNULL(event_data, '') = IFNULL(?, '')
+                   AND created_at > datetime('now', '-5 seconds')
+                 LIMIT 1
+            """, (event.session_id, event.event_type, event_data_json)).fetchone()
+            if dupe:
+                conn.close()
+                return {"status": "ok", "deduped": True}
+
+        # The SELECT above loses a race between the two uvicorn workers when
+        # both copies arrive in the same second — each reads before the other
+        # commits. This key makes the DATABASE reject the second one: a UNIQUE
+        # index over session|type|payload|5s-bucket, with INSERT OR IGNORE.
+        # The two checks cover different cases, so both stay: the index cannot
+        # catch a pair straddling a bucket boundary, the SELECT can.
+        dedupe_key = None
+        if event.session_id:
+            bucket = int(_t.time()) // 5
+            raw = f"{event.session_id}|{event.event_type}|{event_data_json or ''}|{bucket}"
+            dedupe_key = hashlib.sha256(raw.encode()).hexdigest()[:32]
+
         cursor.execute("""
-            INSERT INTO public_activity 
+            INSERT OR IGNORE INTO public_activity 
             (event_type, event_data, city, state, venue_id, artist_id, gig_id, 
              ip_hash, user_agent, session_id, referrer, is_internal,
-             geo_city, geo_region, geo_country, geo_country_code, net_org, is_bot)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             geo_city, geo_region, geo_country, geo_country_code, net_org, is_bot,
+             dedupe_key)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             event.event_type,
             event_data_json,
@@ -164,6 +208,7 @@ async def track_event(event: TrackEventRequest, request: Request,
             geo["country_code"],
             geo["org"],
             is_bot,
+            dedupe_key,
         ))
         
         conn.commit()

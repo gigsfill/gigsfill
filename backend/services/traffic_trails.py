@@ -34,6 +34,7 @@ PAGE_NAMES = {
     "public_gigs": "Gig search",
     "venue_profile": "Venue profile",
     "artist_profile": "Artist profile",
+    "signup": "Signup",
 }
 
 # Signed-in pages, keyed by the filename app-activity.js reports. Anything
@@ -397,6 +398,17 @@ def describe(row):
     if et == "home_scroll":
         depth = str(data.get("depth") or "").replace("pct", "%")
         return "Scrolled the homepage", depth or None
+
+    if et == "signup_role":
+        role = str(data.get("role") or "").strip()
+        return (f"Chose to sign up as {'an artist' if role == 'artist' else 'a venue'}"
+                if role in ("artist", "venue") else "Picked a signup role"), None
+
+    if et == "signup_step":
+        frm = data.get("from_step")
+        role = data.get("role")
+        return (f"Moved on from signup step {frm}" if frm else "Moved through signup"), \
+               (f"as {role}" if role else None)
 
     if et in ("venue_search", "artist_search"):
         term = data.get("query") or data.get("term") or data.get(et)

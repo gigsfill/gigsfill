@@ -22,6 +22,22 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified without sending anything: `send_email` intercepted in-process (1 message captured, nothing left the machine), idempotence confirmed on a second call, `notified_at` restored afterwards; the admin card driven against stubbed data in Chromium, covering render, the confirm text, the POST body and the result note.
 
+- **2026-10-26 (Tracking audit: one visit was being counted as two, and signup was invisible):**
+
+  **The double-count.** 5% of all events were near-identical pairs about a second apart, concentrated on profile page views. The cause is `sw-register.js`: the service worker serves its cached copy, the network copy arrives, and the main frame **navigates a second time**. The browser reports one navigation entry but two `framenavigated` events, so every top-level tracking call in the document runs twice.
+
+  Deduped on the **server**, because there are three trackers (`gf-track`, `gf-analytics`, `app-activity`) and a client-side guard cannot survive the second navigation anyway — that is a fresh document with a fresh `window`. **Two mechanisms, both needed:** a SELECT-then-INSERT check over the last 5 seconds, and a `UNIQUE` index on a new `dedupe_key` column (`session|type|payload|5s bucket`) with `INSERT OR IGNORE`. The SELECT alone **loses the race** when both copies land in the same second — with two uvicorn workers each reads before the other commits, measured and confirmed. The index alone misses a pair that straddles a bucket boundary. Verified: 5 simultaneous identical POSTs store **1** row; 3 genuinely different ones store **3**.
+
+  **A page was recording itself as its own referrer.** On the second navigation `document.referrer` is the page itself — meaningless as a traffic source, and it made the payload differ just enough to slip past de-duplication. `gf-track.js` now ignores a self-referrer.
+
+  **In-app events carried no session id at all.** `app-activity.js` never sent one, so `app_*` events could not be grouped into a visit, could not be tied to the public page view that preceded them, and could not be deduped (that check keys on the session). It now reuses the same `gf_session_id` key as the other two trackers, so a person moving from the public site into the app is **one** session rather than two unrelated halves.
+
+  **Signup had no tracking whatsoever** — the last and most important step of the funnel was invisible. `signup-new.html` now loads `gf-track.js` and reports arrival (`page_view` page=signup), **`signup_role`** (artist vs venue — the single most useful fact about a signup, previously unrecorded anywhere) and **`signup_step`**, fired *before* validation so a step someone could not get past still shows as the point they reached. All three are named in the trail renderer.
+
+  **Coverage gaps left open, deliberately:** `contract-sign`, `venue-interest`, `venue-discovery`, `venue-email-center`, `review`, `support-ticket` and `legal` still carry no tracker. Also note `gf-track.js` only *defines* `window.gfTrack` — each page decides what to report, so adding the script alone records nothing.
+
+  Five regression tests; 876 passing.
+
 - **2026-10-24b (Timezone audit: 26 places read a UTC timestamp as local time):** The droplet runs `Etc/UTC` and every timestamp is written by `datetime('now')` or `utcnow()`, so every stored value is UTC. `new Date("2026-10-23 06:31:00")` parses that as **local** time, so a viewer in California saw "Oct 23, 6:31 AM" for a row written at 11:31 PM on the 22nd — seven hours out, and a whole **day** out for anything stored between 00:00 and 08:00 UTC, which is every Pacific evening.
 
   **The Directory tab that prompted the audit was already correct** — it appends `Z`. 26 other call sites were not.

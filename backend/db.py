@@ -2048,7 +2048,20 @@ def setup_database():
         # regexes in one place instead of copying them into SQL that would
         # quietly drift. Mirrors how `is_internal` already works. 2026-10-20.
         "is_bot INTEGER DEFAULT 0",
+        # Race-free de-duplication. The endpoint also does a SELECT-then-INSERT
+        # check, which catches events a second or two apart, but cannot catch
+        # two that arrive in the SAME second: with two uvicorn workers each
+        # reads before the other commits and both insert. Observed on
+        # 2026-10-26, where a service-worker re-navigation fired every
+        # top-level tracker twice. This column carries
+        # session|event_type|payload|5s-bucket and a UNIQUE index makes the
+        # second insert fail instead of racing. The two mechanisms are
+        # complementary: the index cannot catch a pair that straddles a bucket
+        # boundary, and the SELECT can.
+        "dedupe_key TEXT",
     ])
+    cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_public_activity_dedupe "
+                   "ON public_activity(dedupe_key) WHERE dedupe_key IS NOT NULL")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_public_activity_internal "
                    "ON public_activity(is_internal)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_public_activity_isbot "

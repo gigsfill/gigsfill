@@ -32,6 +32,26 @@
     };
   }
 
+  // The same key gf-track.js and public-gigs.js use, so one person moving
+  // from the public site into the app is ONE session rather than two
+  // unrelated halves. Until 2026-10-26 this file sent no session id at all,
+  // so in-app events could not be grouped into a visit, could not be tied to
+  // the public page view that preceded them, and could not be de-duplicated
+  // server-side -- that check keys on the session.
+  function sessionId() {
+    var k = "gf_session_id";
+    try {
+      var v = sessionStorage.getItem(k);
+      if (!v) {
+        v = "sess_" + Math.random().toString(36).slice(2) + Date.now().toString(36);
+        sessionStorage.setItem(k, v);
+      }
+      return v;
+    } catch (_) {
+      return null;   // private mode: still track, just unsessioned
+    }
+  }
+
   function send(type, data) {
     var e = entity();
     try {
@@ -43,6 +63,7 @@
         keepalive: true,
         body: JSON.stringify({
           event_type: type,
+          session_id: sessionId(),
           venue_id: e.venue_id,
           artist_id: e.artist_id,
           event_data: data || {},

@@ -83,6 +83,9 @@ console.log('[SIGNUP v3] Script loaded');
 
 function selectRole(role) {
   console.log('[SIGNUP] selectRole called with:', role);
+  // Which side someone picks is the single most useful fact about a signup,
+  // and it was not being recorded anywhere. 2026-10-26.
+  try { window.gfTrack && window.gfTrack('signup_role', { role: role }); } catch (_) {}
   selectedRole = role;
   window.selectedRole = role; // sync with inline handler
   document.querySelectorAll('.role-card').forEach(c => c.classList.remove('selected'));
@@ -138,6 +141,14 @@ function toggleBandFormats() {
 }
 
 async function nextStep() {
+  // Reported BEFORE validation, so a step someone could not get past still
+  // shows as the point they reached — which is the whole question a funnel
+  // is asked. The step they land ON is reported by the caller below.
+  try {
+    window.gfTrack && window.gfTrack('signup_step', {
+      from_step: currentStep, role: selectedRole || null,
+    });
+  } catch (_) {}
   // Sync from window in case inline handler set it
   if (!selectedRole && window.selectedRole) selectedRole = window.selectedRole;
   if (currentStep === 1 && !selectedRole) {
@@ -837,3 +848,18 @@ function toggleArrivalDetails() {
   const show = document.getElementById('venueArrivalType').value === 'no_earlier_than';
   document.getElementById('arrivalDetails').style.display = show ? 'inline-flex' : 'none';
 }
+
+
+// Arrival on the signup page. gf-track.js only defines window.gfTrack; each
+// page decides what to report, and until 2026-10-26 this page reported
+// nothing — so "how many people reach signup" had no answer.
+(function () {
+  function report() {
+    try { window.gfTrack && window.gfTrack('page_view', { page: 'signup' }); } catch (_) {}
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', report);
+  } else {
+    report();
+  }
+})();

@@ -44,7 +44,19 @@
       // source. Only document.referrer answers "how did they find us", so
       // page views carry it explicitly.
       if (eventType === "page_view" && d.referrer === undefined) {
-        try { if (document.referrer) d.referrer = document.referrer; } catch (_) {}
+        try {
+          var ref = document.referrer || "";
+          // A self-referrer is not a traffic source. The service worker
+          // re-navigates the main frame after serving its cached copy, so the
+          // SECOND page_view of one visit cites this very page as where the
+          // visitor came from. Noise on its own, and it also made the payload
+          // differ from the first event just enough to slip past the server
+          // de-duplication -- one visit, two page_views. 2026-10-26.
+          var here = location.origin + location.pathname;
+          if (ref && ref.split("?")[0].split("#")[0] !== here) {
+            d.referrer = ref;
+          }
+        } catch (_) {}
       }
 
       // The browser's own timezone and language. Coarse, free, needs no IP
