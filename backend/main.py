@@ -1170,7 +1170,28 @@ def user_reply_to_ticket(ticket_id: int, request: Request, data: dict, token: st
 
 @app.post("/api/recommend")
 def recommend_gigsfill(data: dict):
-    """Send a recommendation email to a friend"""
+    """REMOVED 2026-10-26 — an unauthenticated open email relay.
+
+    It took `recipient_email`, `message` and even `user_id`/`user_name`
+    straight from the request body, required no session, carried no rate
+    limit, and then sent mail from the platform address. Anyone who found it
+    could have used gigsfill.com to send arbitrary email to arbitrary people
+    — the fastest possible route to a blacklisted sending domain, which this
+    platform has already lost 40 hours to once.
+
+    Nothing called it: the Recommend modal has used the authenticated
+    POST /api/affiliate/recommend since Jun 2026 (user-dropdown.js:755),
+    which checks the session, rate-limits per IP and caps sends per user per
+    day. 410 rather than deletion so any stale client gets a clear signal.
+    """
+    raise HTTPException(
+        410,
+        "Removed. Use POST /api/affiliate/recommend, which requires a session.",
+    )
+
+
+def _UNUSED_legacy_recommend_gigsfill(data: dict):
+    """Original body, kept only for reference. Not routed."""
     from fastapi import HTTPException
     from backend.db import get_db_connection
     import smtplib
@@ -1294,9 +1315,24 @@ def _UNUSED_legacy_invite_artists(venue_id: int, data: dict, user=Depends(get_cu
 
 
 @app.get("/api/venues/{venue_id}/invitations")
-def get_venue_invitations(venue_id: int):
-    """Get all artist invitations for a venue with auto-detected signup status"""
+def get_venue_invitations(venue_id: int,
+                          user=Depends(get_current_user),
+                          _db=Depends(get_db)):
+    """Get all artist invitations for a venue with auto-detected signup status.
+
+    SECURITY (2026-10-26): this took no user at all. Anyone could walk
+    venue ids and read, for every invitation that venue had ever sent, the
+    **invited artist's email address**, the inviter's name and the personal
+    message they wrote. An email-harvesting endpoint, unauthenticated, found
+    while auditing which routes declare no auth dependency.
+
+    Now owner-or-team only, via the same `check_venue_access` helper every
+    other venue-scoped route uses — which also rejects tombstoned venues.
+    """
     from backend.db import get_db_connection
+    from backend.utils import check_venue_access
+
+    check_venue_access(_db, venue_id, user.id)
     
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -1372,10 +1408,23 @@ def get_venue_invitations(venue_id: int):
 
 
 @app.post("/api/venues/{venue_id}/resend-invitation/{invitation_id}")
-def resend_invitation(venue_id: int, invitation_id: int):
-    """Resend an artist invitation email"""
+def resend_invitation(venue_id: int, invitation_id: int,
+                      user=Depends(get_current_user),
+                      _db=Depends(get_db)):
+    """Resend an artist invitation email.
+
+    SECURITY (2026-10-26): took no user. The recipient comes from the stored
+    row rather than the request, so it was not an open relay — but anyone
+    could walk venue_id/invitation_id and repeatedly re-send real invitations
+    to real artists. Unsolicited repeat mail from a young domain is both
+    harassment and a deliverability problem. Owner-or-team only now, matching
+    every other venue-scoped route.
+    """
     from fastapi import HTTPException
     from backend.db import get_db_connection
+    from backend.utils import check_venue_access
+
+    check_venue_access(_db, venue_id, user.id)
     import smtplib
     from email.mime.text import MIMEText
     from email.mime.multipart import MIMEMultipart

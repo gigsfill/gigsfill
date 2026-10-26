@@ -992,7 +992,14 @@ def lookup_vanity_slug(entity_type: str, entity_id: int, db=Depends(get_db)):
     """Public, unauthenticated read of an entity's vanity slug. Used by
     the calendar hover-card to turn artist names into vanity URL links
     without forcing the visitor through the access-checked /api/vanity/...
-    endpoint (which is owner-only). Returns 404 if not found."""
+    endpoint (which is owner-only).
+
+    Returns 200 with `slug: null` when the entity has no slug, rather than
+    404. "This venue has no vanity URL" is a successful lookup with an empty
+    answer, not a missing resource — and test entities never get a slug by
+    design, so the 404 fired routinely and put a red error in every visitor's
+    console on any page with a hover card. The caller already tolerates both
+    shapes (`r.ok ? r.json() : null` then `d && d.slug`). 2026-10-26."""
     if entity_type not in ('artist', 'venue'):
         raise HTTPException(400, "entity_type must be 'artist' or 'venue'")
     row = db.execute(
@@ -1001,7 +1008,7 @@ def lookup_vanity_slug(entity_type: str, entity_id: int, db=Depends(get_db)):
         {"t": entity_type, "i": entity_id},
     ).first()
     if not row:
-        raise HTTPException(404, "no slug for this entity")
+        return {"slug": None}
     return {
         "slug": row[0],
         "url":  f"/{row[0]}",
