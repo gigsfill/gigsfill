@@ -22,6 +22,18 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified without sending anything: `send_email` intercepted in-process (1 message captured, nothing left the machine), idempotence confirmed on a second call, `notified_at` restored afterwards; the admin card driven against stubbed data in Chromium, covering render, the confirm text, the POST body and the result note.
 
+- **2026-10-26b (Tracking coverage: every page reports now):** Finished the audit above. Twelve pages recorded nothing; all of them do now, and the suite fails if a new page ships without a tracker.
+
+  **The trap that caused the drift:** `gf-track.js` only ever *defined* `window.gfTrack`. A page could load the script and still record nothing, which is exactly how seven pages ended up silent while appearing instrumented. Arrival is now **declarative** — `<script src=".../gf-track.js?v=4" data-page="contract_sign">` — so reporting is the default rather than something each page has to remember. `signup-new.html` was converted to the same form and its hand-rolled arrival block deleted, so there is one way to do this rather than two.
+
+  **Public pages** (`gf-track` + `data-page`): contract-sign, venue-interest, review, support-ticket, legal, not-found, reset_password, invited_user_create_user, invited_user_declined, signup. **In-app pages** (`app-activity`): venue-discovery, venue-email-center, notifications-all, venue-prospects.
+
+  **Outcome events, not just arrivals** — arrival alone cannot tell a completed booking from an abandoned one. `contract_action` (`artist_sign` / `venue_countersign`) and `venue_lead_submit`, both fired on intent *before* the request, so an attempt that fails server-side still records that someone tried. `not_found` is worth having on its own: it is the only way to learn which URL a person actually guessed.
+
+  Every declared page name is given a human label in `PAGE_NAMES`, and a test asserts that — an unnamed page renders in a trail as a raw slug.
+
+  Three coverage tests: every page carries a tracker, every `gf-track` page declares what it is, and every declared name has a label. 879 passing.
+
 - **2026-10-26 (Tracking audit: one visit was being counted as two, and signup was invisible):**
 
   **The double-count.** 5% of all events were near-identical pairs about a second apart, concentrated on profile page views. The cause is `sw-register.js`: the service worker serves its cached copy, the network copy arrives, and the main frame **navigates a second time**. The browser reports one navigation entry but two `framenavigated` events, so every top-level tracking call in the document runs twice.

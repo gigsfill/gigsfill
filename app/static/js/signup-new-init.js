@@ -848,18 +848,3 @@ function toggleArrivalDetails() {
   const show = document.getElementById('venueArrivalType').value === 'no_earlier_than';
   document.getElementById('arrivalDetails').style.display = show ? 'inline-flex' : 'none';
 }
-
-
-// Arrival on the signup page. gf-track.js only defines window.gfTrack; each
-// page decides what to report, and until 2026-10-26 this page reported
-// nothing — so "how many people reach signup" had no answer.
-(function () {
-  function report() {
-    try { window.gfTrack && window.gfTrack('page_view', { page: 'signup' }); } catch (_) {}
-  }
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', report);
-  } else {
-    report();
-  }
-})();

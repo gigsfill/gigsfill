@@ -35,6 +35,15 @@ PAGE_NAMES = {
     "venue_profile": "Venue profile",
     "artist_profile": "Artist profile",
     "signup": "Signup",
+    "contract_sign":  "Contract signing",
+    "venue_interest": "Run a venue? (lead form)",
+    "review":         "Leave a review",
+    "support_ticket": "Support ticket",
+    "legal":          "Terms & legal",
+    "not_found":      "a page that does not exist",
+    "reset_password": "Password reset",
+    "invite_accept":  "a band invitation",
+    "invite_declined":"a declined invitation",
 }
 
 # Signed-in pages, keyed by the filename app-activity.js reports. Anything
@@ -398,6 +407,14 @@ def describe(row):
     if et == "home_scroll":
         depth = str(data.get("depth") or "").replace("pct", "%")
         return "Scrolled the homepage", depth or None
+
+    if et == "contract_action":
+        act = str(data.get("action") or "")
+        return {"artist_sign":      "Signed a contract",
+                "venue_countersign":"Countersigned a contract"}.get(act, "Acted on a contract"), None
+
+    if et == "venue_lead_submit":
+        return "Submitted the venue interest form", None
 
     if et == "signup_role":
         role = str(data.get("role") or "").strip()

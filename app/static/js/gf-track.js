@@ -87,4 +87,27 @@
       }).catch(function () {});
     } catch (_) { /* never let tracking break the page */ }
   };
+
+  // Auto-report arrival when the page declares a name on the script tag:
+  //
+  //   <script src="/app/static/js/gf-track.js?v=4" data-page="contract_sign"></script>
+  //
+  // This file only ever DEFINED window.gfTrack; every page had to remember to
+  // call it, and most never did -- which is how seven pages ended up with no
+  // tracking at all. Declaring the name on the tag makes arrival the default
+  // rather than something to remember. A page that wants to report anything
+  // else still calls window.gfTrack itself. 2026-10-26.
+  try {
+    var _tag = document.currentScript ||
+               document.querySelector('script[src*="gf-track.js"][data-page]');
+    var _page = _tag && _tag.getAttribute("data-page");
+    if (_page) {
+      var _fire = function () { window.gfTrack("page_view", { page: _page }); };
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", _fire);
+      } else {
+        _fire();
+      }
+    }
+  } catch (_) { /* tracking must never break the page */ }
 })();

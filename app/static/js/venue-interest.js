@@ -48,6 +48,10 @@
     btn.disabled = true;
     btn.textContent = "Sending…";
 
+    // The submit is the conversion on this page. Reported before the request
+    // so an attempt that fails server-side still counts as intent.
+    try { window.gfTrack && window.gfTrack("venue_lead_submit", {}); } catch (_) {}
+
     fetch("/api/venue-leads", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

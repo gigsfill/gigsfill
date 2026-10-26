@@ -136,6 +136,11 @@ function renderContract() {
 }
 
 async function signContract() {
+  // Whether a contract actually gets signed is the only outcome this page
+  // has; arrival alone cannot tell a completed booking from an abandoned
+  // one. Fired on intent, before the request, so a signature that FAILS
+  // still shows someone tried. 2026-10-26.
+  try { window.gfTrack && window.gfTrack('contract_action', { action: 'artist_sign' }); } catch (_) {}
   const name = document.getElementById('signatureName').value.trim();
   const agreed = document.getElementById('signatureAgree').checked;
   
@@ -238,6 +243,11 @@ async function downloadContract() {
 }
 
 async function submitCountersign() {
+  // Whether a contract actually gets signed is the only outcome this page
+  // has; arrival alone cannot tell a completed booking from an abandoned
+  // one. Fired on intent, before the request, so a signature that FAILS
+  // still shows someone tried. 2026-10-26.
+  try { window.gfTrack && window.gfTrack('contract_action', { action: 'venue_countersign' }); } catch (_) {}
   const name = document.getElementById('countersignName').value.trim();
   if (!name) {
     if (typeof window.showAlert === 'function') window.showAlert('Please type your full legal name.', 'Signature Required');

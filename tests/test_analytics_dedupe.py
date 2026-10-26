@@ -66,3 +66,57 @@ def test_in_app_events_carry_a_session():
     src = APPACT.read_text(encoding="utf-8")
     assert "session_id: sessionId()" in src
     assert "gf_session_id" in src, "must reuse the key the other trackers use"
+
+
+# ── Coverage ──────────────────────────────────────────────────────────────
+#
+# Audited 2026-10-26: seven pages carried no tracker at all, including
+# signup — the last step of the funnel. gf-track.js only ever DEFINED
+# window.gfTrack, so a page could load it and still record nothing; that is
+# exactly how those seven drifted. Arrival is now declarative:
+#     <script src=".../gf-track.js?v=4" data-page="contract_sign">
+
+import pathlib
+
+APP = ROOT / "app"
+TRAIL = ROOT / "backend" / "services" / "traffic_trails.py"
+
+# Pages with nothing worth measuring, or that are a redirect shell.
+_EXEMPT: set = set()
+
+
+def _pages():
+    return [p for p in sorted(APP.glob("*.html")) if p.name not in _EXEMPT]
+
+
+def test_every_page_carries_a_tracker():
+    bare = []
+    for p in _pages():
+        s = p.read_text(encoding="utf-8", errors="replace")
+        if not any(t in s for t in ("gf-track.js", "app-activity.js", "gf-analytics.js")):
+            bare.append(p.name)
+    assert not bare, f"these pages record nothing at all: {bare}"
+
+
+def test_gf_track_pages_declare_what_they_are():
+    """Loading gf-track.js without data-page records nothing — the trap that
+    left seven pages silent. index.html is the exception: it reports its own
+    events inline rather than a single arrival."""
+    silent = []
+    for p in _pages():
+        s = p.read_text(encoding="utf-8", errors="replace")
+        if "gf-track.js" not in s or p.name == "index.html":
+            continue
+        if "data-page=" not in s and "gfTrack(" not in s:
+            silent.append(p.name)
+    assert not silent, f"these load gf-track.js but declare no page: {silent}"
+
+
+def test_every_declared_page_has_a_human_name_in_trails():
+    """An unnamed page shows in a trail as a raw slug."""
+    import re
+    names = set(re.findall(r'data-page="([a-z_]+)"',
+                           "\n".join(p.read_text(errors="replace") for p in _pages())))
+    trail = TRAIL.read_text(encoding="utf-8")
+    missing = [n for n in sorted(names) if f'"{n}"' not in trail]
+    assert not missing, f"PAGE_NAMES in traffic_trails.py is missing: {missing}"
