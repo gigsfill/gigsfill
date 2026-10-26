@@ -5533,6 +5533,20 @@ def book_slot(
     # Same waiver rules as _run_prebooking_checks: blast-token or in-blast-window
     # bypasses the limit (blast = "venue is desperate to fill this gig").
     _freq_blast_waives = slot_token_valid
+    # `gig_date_str` was referenced here (and three times below) but never
+    # defined in this function — a NameError, not a logic slip.
+    #
+    # It crashed every booking that reached it. Python short-circuits
+    # `not _freq_blast_waives and gig_date_str`, so the name was only
+    # evaluated when there was NO valid blast token — which is the ordinary
+    # path: an artist clicking "Book this slot" on the calendar rather than
+    # arriving from a blast email. Blast-link bookings skipped the frequency
+    # check entirely and so never touched it, which is why this survived.
+    # Every other booking returned 500 Internal Server Error.
+    #
+    # `gig` is SELECTed at the top of this function and carries `date`.
+    # Derived the same way as everywhere else in this file. 2026-10-26.
+    gig_date_str = str(gig["date"])[:10] if gig and gig["date"] else ""
     if not _freq_blast_waives and gig_date_str:
         try:
             from datetime import date as _dc, datetime as _dt
@@ -8110,7 +8124,7 @@ def batch_blast(request: Request, venue_id: int, data: dict, background_tasks: B
         # would happily email every artist in range about a night that
         # has already been and gone. (2026-10-12)
         if gig and str(gig["date"])[:10] < _bb_today:
-            logger.info(f"[BATCH_BLAST] gig {gid} is in the past ({gig['date']}) — skipped")
+            logger.info(f"[BATCH_BLAST] gig {gig_id} is in the past ({gig['date']}) — skipped")
             continue
         if not gig or gig["status"] != "open":
             continue

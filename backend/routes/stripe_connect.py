@@ -3269,7 +3269,14 @@ async def stripe_webhook(request: Request, db=Depends(get_db)):
                 pi_id = pi_from_evt
                 if not pi_id and charge_id:
                     try:
-                        ch = stripe.Charge.retrieve(charge_id)
+                        # This module has no top-level `import stripe` (see the comment at
+                        # init_stripe): every other call site binds one locally. These three
+                        # used a bare `stripe` that was never bound, so the lookup raised
+                        # NameError, the surrounding except swallowed it, and pi_id stayed
+                        # None -- leaving a DISPUTE unable to resolve its charge to a payment
+                        # intent, and so potentially unmatched to its transaction. 2026-10-26.
+                        _stripe_for_dispute, _ = init_stripe(db)
+                        ch = _stripe_for_dispute.Charge.retrieve(charge_id)
                         pi_id = getattr(ch, "payment_intent", None)
                     except Exception as _ce:
                         logger.warning(f"Webhook dispute: charge {charge_id} retrieve failed: {_ce}")
@@ -3803,7 +3810,14 @@ async def stripe_webhook(request: Request, db=Depends(get_db)):
                 # Resolve PI if missing
                 if not pi_id and charge_id:
                     try:
-                        ch = stripe.Charge.retrieve(charge_id)
+                        # This module has no top-level `import stripe` (see the comment at
+                        # init_stripe): every other call site binds one locally. These three
+                        # used a bare `stripe` that was never bound, so the lookup raised
+                        # NameError, the surrounding except swallowed it, and pi_id stayed
+                        # None -- leaving a DISPUTE unable to resolve its charge to a payment
+                        # intent, and so potentially unmatched to its transaction. 2026-10-26.
+                        _stripe_for_dispute, _ = init_stripe(db)
+                        ch = _stripe_for_dispute.Charge.retrieve(charge_id)
                         pi_id = getattr(ch, "payment_intent", None)
                     except Exception:
                         pass
@@ -3948,7 +3962,14 @@ async def stripe_webhook(request: Request, db=Depends(get_db)):
                 pi_id = pi_from_evt
                 if not pi_id and charge_id:
                     try:
-                        ch = stripe.Charge.retrieve(charge_id)
+                        # This module has no top-level `import stripe` (see the comment at
+                        # init_stripe): every other call site binds one locally. These three
+                        # used a bare `stripe` that was never bound, so the lookup raised
+                        # NameError, the surrounding except swallowed it, and pi_id stayed
+                        # None -- leaving a DISPUTE unable to resolve its charge to a payment
+                        # intent, and so potentially unmatched to its transaction. 2026-10-26.
+                        _stripe_for_dispute, _ = init_stripe(db)
+                        ch = _stripe_for_dispute.Charge.retrieve(charge_id)
                         pi_id = getattr(ch, "payment_intent", None)
                     except Exception:
                         pass

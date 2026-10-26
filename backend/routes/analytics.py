@@ -750,7 +750,15 @@ async def get_admin_dashboard_stats(admin=Depends(check_admin)):
     cancelled_gigs   = q("SELECT COUNT(*) FROM gigs WHERE status IN ('cancelled','payment_cancelled')")
     try:
         import pytz as _an_pytz
-        _an_tz_str = db.execute(text("SELECT setting_value FROM platform_settings WHERE setting_key='platform_timezone'")).scalar() or "America/Los_Angeles"
+        # This function runs on the module's RAW sqlite connection (`c`), and
+        # the module imports `text as _sql_text`. The original line used the
+        # SQLAlchemy idiom with neither name in scope, so it raised NameError,
+        # was swallowed by the except below, and the platform timezone setting
+        # was silently ignored in favour of the hardcoded default. 2026-10-26.
+        _an_tz_row = c.execute(
+            "SELECT setting_value FROM platform_settings WHERE setting_key='platform_timezone'"
+        ).fetchone()
+        _an_tz_str = (_an_tz_row[0] if _an_tz_row else None) or "America/Los_Angeles"
         _an_today = __import__('datetime').datetime.now(_an_pytz.timezone(_an_tz_str)).strftime("%Y-%m-%d")
     except Exception:
         _an_today = __import__('datetime').date.today().isoformat()

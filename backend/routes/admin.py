@@ -2,6 +2,13 @@
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 import logging
+
+# The only other `logger =` in this file sits inside a generated-code STRING
+# (the email-template exporter writes it into the file it emits), so three
+# except-handlers here had no real binding and raised NameError instead of
+# logging and returning gracefully. 2026-10-26.
+logger = logging.getLogger("gigsfill.admin")
+
 from sqlalchemy import text
 from datetime import date
 from backend.utils import utcnow_naive
@@ -3695,6 +3702,7 @@ def _admin_transfer_owner(entity_type: str, entity_id: int, data: dict,
         ).scalar()
     result = _do_transfer_owner(db, entity_type, entity_id, new_owner_id, admin.id)
     try:
+        from backend.utils import log_admin_action
         log_admin_action(
             db, admin, f"transfer_{entity_type}_owner",
             target_table=(entity_type + 's'), target_id=entity_id,
@@ -4094,6 +4102,7 @@ def admin_delete_user(target_user_id: int, request: Request,
             pass
 
         try:
+            from backend.utils import log_admin_action
             log_admin_action(
                 db, admin, "delete_user",
                 target_table="users", target_id=target_user_id,
@@ -4146,6 +4155,7 @@ def set_venue_test_flag(venue_id: int, data: dict,
     name = db.execute(text("SELECT venue_name FROM venues WHERE id = :id"),
                       {"id": venue_id}).scalar()
     try:
+        from backend.utils import log_admin_action
         log_admin_action(db, admin, "venue_test_flag",
                          target_table="venues", target_id=venue_id,
                          metadata={"is_test": is_test})
@@ -4362,9 +4372,10 @@ def _append_and_send(db, admin, user_row: dict, thread_id: int,
                {"e": 1 if sent_ok else 0, "m": msg_id})
     db.commit()
     try:
+        from backend.utils import log_admin_action
         log_admin_action(db, admin, "user_message_sent", target_table="users",
                          target_id=user_row["id"],
-                         metadata_json=json.dumps({"thread_id": thread_id,
+                         metadata_json=_json.dumps({"thread_id": thread_id,
                                                    "subject": subject}))
     except Exception:
         pass
@@ -4429,9 +4440,10 @@ def admin_delete_thread(thread_id: int, admin=Depends(check_admin), db=Depends(g
     db.execute(text("DELETE FROM user_message_threads WHERE id = :t"), {"t": thread_id})
     db.commit()
     try:
+        from backend.utils import log_admin_action
         log_admin_action(db, admin, "user_thread_deleted", target_table="users",
                          target_id=t["user_id"],
-                         metadata_json=json.dumps({"thread_id": thread_id}))
+                         metadata_json=_json.dumps({"thread_id": thread_id}))
     except Exception:
         pass
     return {"ok": True, "threads": _user_threads(db, t["user_id"])}

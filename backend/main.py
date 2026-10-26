@@ -210,6 +210,12 @@ ensure_vanity_backfill()
 # is one missed env var read per startup. The day we provision a
 # Sentry project, set SENTRY_DSN in the systemd drop-in and it lights
 # up automatically. No code change needed at cutover.
+# `logger` is not bound until ~line 646, and this block runs at import.
+# Both the success and the failure branch below called logger.*, so the
+# day SENTRY_DSN is set the app would NameError at startup -- directly
+# contradicting the comment above promising a no-code-change cutover.
+# A local handle costs nothing and makes that promise true. 2026-10-26.
+_boot_logger = logging.getLogger("gigsfill.main")
 _SENTRY_DSN = os.environ.get("SENTRY_DSN", "").strip()
 if _SENTRY_DSN:
     try:
@@ -224,9 +230,9 @@ if _SENTRY_DSN:
             environment=os.environ.get("GIGSFILL_ENV", "production"),
             release=os.environ.get("GIGSFILL_RELEASE") or None,
         )
-        logger.info(f"[SENTRY] initialized — env={os.environ.get('GIGSFILL_ENV','production')}")
+        _boot_logger.info(f"[SENTRY] initialized — env={os.environ.get('GIGSFILL_ENV','production')}")
     except Exception as _se:
-        logger.warning(f"[SENTRY] init failed: {_se} — continuing without error tracking")
+        _boot_logger.warning(f"[SENTRY] init failed: {_se} — continuing without error tracking")
 
 # Create FastAPI app
 app = FastAPI(title="GigsFill API", version="1.0.0", docs_url=None, redoc_url=None, openapi_url=None)
