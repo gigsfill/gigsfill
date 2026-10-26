@@ -387,3 +387,30 @@ def get_all_entity_users(db, entity_type: str, entity_id: int):
             users.append(dict(eu))
     
     return users
+
+
+def tokens_match(supplied, expected) -> bool:
+    """Constant-time comparison for secret tokens.
+
+    Added 2026-10-26. Five token checks used a plain `==` / `!=`, and
+    `hmac.compare_digest` appeared nowhere in the codebase. A plain compare
+    returns as soon as two bytes differ, so how long it takes leaks how much
+    of the token was right.
+
+    Honest about the risk: against a 128-bit token over the public internet
+    this is not realistically exploitable — network jitter dwarfs the signal,
+    and these tokens are not oracle-queryable at the rate an attack would
+    need. It is fixed because it costs one line and because the next token
+    added might be shorter or compared somewhere tighter, not because anybody
+    was getting in this way.
+
+    Returns False for None/empty on either side rather than raising, so the
+    call sites keep reading as a plain boolean test.
+    """
+    import hmac
+    if not supplied or not expected:
+        return False
+    try:
+        return hmac.compare_digest(str(supplied), str(expected))
+    except (TypeError, ValueError):
+        return False

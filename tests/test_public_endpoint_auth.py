@@ -71,3 +71,54 @@ def test_venue_scoped_routes_in_main_use_the_shared_access_check():
                          ("/api/venues/{venue_id}/resend-invitation/{invitation_id}", "POST")):
         src = inspect.getsource(_route(path, method).endpoint)
         assert "check_venue_access" in src, f"{method} {path} should use the shared helper"
+
+
+# ── Constant-time token comparison ────────────────────────────────────────
+#
+# Audited 2026-10-26: five secret-token checks used a plain == / !=, and
+# hmac.compare_digest appeared nowhere in the codebase. A plain compare
+# returns as soon as two bytes differ, so its duration leaks how much of the
+# token was correct.
+#
+# Honest about severity: against a 128-bit token over the public internet
+# this is not realistically exploitable — network jitter dwarfs the signal.
+# It is pinned because the next token added might be shorter, or compared
+# somewhere tighter, and because the correct idiom costs one line.
+
+from backend.utils import tokens_match
+
+
+def test_tokens_match_is_constant_time():
+    import inspect, backend.utils as u
+    src = inspect.getsource(u.tokens_match)
+    assert "compare_digest" in src
+
+
+def test_tokens_match_rejects_empty_and_none_without_raising():
+    """Call sites read it as a plain boolean; it must never throw."""
+    for a, b in (("", "x"), (None, "x"), ("x", None), (None, None), ("", "")):
+        assert tokens_match(a, b) is False
+
+
+def test_tokens_match_accepts_only_an_exact_match():
+    tok = "a" * 32
+    assert tokens_match(tok, tok) is True
+    assert tokens_match(tok[:-1] + "b", tok) is False
+    assert tokens_match(tok[:-1], tok) is False          # truncated
+    assert tokens_match(tok + "a", tok) is False         # extended
+
+
+def test_no_secret_token_is_compared_with_a_plain_operator():
+    """The whole point: a new == on a token should fail the build."""
+    import re, pathlib
+    root = pathlib.Path(__file__).resolve().parents[1] / "backend"
+    bad = []
+    pat = re.compile(r"(token|signature|digest)\s*(==|!=)\s*(?!None)\w")
+    for p in root.rglob("*.py"):
+        for i, line in enumerate(p.read_text(errors="replace").split("\n"), 1):
+            s = line.strip()
+            if s.startswith("#") or "compare_digest" in s or "tokens_match" in s:
+                continue
+            if pat.search(s):
+                bad.append(f"{p.relative_to(root)}:{i}  {s[:80]}")
+    assert not bad, "compare secret tokens with tokens_match():\n  " + "\n  ".join(bad)

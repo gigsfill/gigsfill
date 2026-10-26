@@ -9,7 +9,7 @@ import logging
 # Audit fix (May 2026): canonical `utcnow_naive` lives in backend.utils now.
 # Local alias kept so existing call sites in this file continue to work
 # without a global rename pass.
-from backend.utils import utcnow_naive as _utcnow_naive, to_admin_bool
+from backend.utils import utcnow_naive as _utcnow_naive, to_admin_bool, tokens_match
 
 # Services — centralized logic replacing copy-pasted blocks
 from backend.services.gig_cleanup import cleanup_gig_records, delete_gig_completely, cleanup_hold_records
@@ -2450,7 +2450,7 @@ def _run_prebooking_checks(db, gig_id: int, artist_id: int, venue_id: int,
     # 2. Blast token / preferred check
     gig_token = db.execute(_t("SELECT radius_blast_token FROM gigs WHERE id=:gid"),
                            {"gid": gig_id}).scalar()
-    token_valid = bool(gig_token) and (not blast_token or blast_token == gig_token)
+    token_valid = bool(gig_token) and (not blast_token or tokens_match(blast_token, gig_token))
 
     if not token_valid:
         pref = db.execute(_t("""SELECT status, frequency_days_override
@@ -5452,7 +5452,7 @@ def book_slot(
             slot_blast_token
             and slot_gig_token_row
             and slot_gig_token_row["radius_blast_token"]
-            and slot_blast_token == slot_gig_token_row["radius_blast_token"]
+            and tokens_match(slot_blast_token, slot_gig_token_row["radius_blast_token"])
         )
         or (slot_gig_token_row and slot_gig_token_row["radius_blast_token"] is not None)
     )
@@ -5977,7 +5977,7 @@ def approve_booking(gig_id: int, request: Request, db=Depends(get_db), user=Depe
                     _token_matches_per_artist = True  # unparseable → treat as legacy
             else:
                 _token_matches_per_artist = True
-        _token_matches_legacy = bool(gig["approval_token"] and token == gig["approval_token"])
+        _token_matches_legacy = tokens_match(token, gig["approval_token"])
         if not (_token_matches_per_artist or _token_matches_legacy):
             # Token is gone — check if already actioned (already approved or denied)
             from fastapi.responses import HTMLResponse
@@ -6336,7 +6336,7 @@ def deny_booking(gig_id: int, request: Request, db=Depends(get_db), user=Depends
                     _token_matches_per_artist = True
             else:
                 _token_matches_per_artist = True
-        _token_matches_legacy = bool(gig["approval_token"] and token == gig["approval_token"])
+        _token_matches_legacy = tokens_match(token, gig["approval_token"])
         if not (_token_matches_per_artist or _token_matches_legacy):
             from fastapi.responses import HTMLResponse
             # Check if already denied (slot open, no artist) or approved (booked)

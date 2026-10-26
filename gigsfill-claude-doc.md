@@ -22,6 +22,18 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Verified without sending anything: `send_email` intercepted in-process (1 message captured, nothing left the machine), idempotence confirmed on a second call, `notified_at` restored afterwards; the admin card driven against stubbed data in Chromium, covering render, the confirm text, the POST body and the result note.
 
+- **2026-10-26d (Second pass: `main.py` routes, and constant-time token comparison):** Followed the lesson from the pass above — all three holes lived in `main.py` rather than a router — by auditing everything else defined there.
+
+  **The remaining `main.py` routes are sound.** `DELETE /api/venues/{id}/invitations/{id}` was already fixed in a Jul 2026 audit and does check venue access. `check-duplicate` (10/min) and `request-access` (3/min) are rate-limited and take their recipient from the database rather than the request. The support-ticket endpoints are token-gated by an **HMAC-SHA256 of ticket id + email, keyed with the app secret, with a 30-day TTL** — unforgeable without the key and correctly scoped.
+
+  **What that pass did turn up: no secret token anywhere was compared in constant time.** Five sites used a plain `==`/`!=` and `hmac.compare_digest` appeared **nowhere in the codebase** — the support-ticket token, two radius-blast tokens and two gig-approval tokens. A plain compare returns as soon as two bytes differ, so its duration leaks how much of the token was right.
+
+  **Stated honestly, because it matters for prioritising:** against a 128-bit token over the public internet this is not realistically exploitable. Network jitter dwarfs the timing signal and these are not oracle-queryable at the rate an attack would need. It was fixed because the correct idiom costs one line, and because the next token added might be shorter or compared somewhere tighter.
+
+  New `utils.tokens_match()` wraps `hmac.compare_digest`, returning `False` for empty/None rather than raising so the call sites keep reading as plain boolean tests. All five converted, preserving each site's surrounding logic exactly — including the blast-token branch where supplying *no* token is legitimately allowed.
+
+  Verified functionally rather than by test count alone, since a "fix" that rejected valid tokens would be worse than the original: a valid support token is still **accepted**, while a wrong, empty, None, truncated, extended or other-email token is **rejected**. A guard test fails the build if any `token ==` returns, and was proven to catch the original code. 887 passing.
+
 - **2026-10-26c (Security audit: an email relay, an address leak, and a resend anyone could fire):** Prompted by real visitors arriving. Method: list every route whose signature declares **no auth dependency** (77 of 515), then actually call them rather than reasoning about which looked safe. Three were wrong, and **all three live in `main.py` rather than a router module** — a route written there is easy to add without the `user=Depends(get_current_user)` that router files use by habit.
 
   **`POST /api/recommend` was an open email relay.** Recipient address, message body and even the claimed sender came straight from the request; no session, no rate limit; it then sent mail from the platform address. Anyone who found it could have sent arbitrary email as gigsfill.com — the fastest route to a blacklisted sending domain, which this platform has already lost 40 hours to once. **Nothing had called it since Jun 2026**, when the Recommend modal moved to the authenticated, rate-limited, daily-capped `/api/affiliate/recommend`. Retired with **410**, matching how the legacy invite endpoint was retired, so a stale client gets a clear signal rather than silence.

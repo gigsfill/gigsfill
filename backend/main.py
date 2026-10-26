@@ -1002,7 +1002,8 @@ def _validate_support_token(ticket, supplied_token):
     if not ticket:
         raise HTTPException(404, "Ticket not found")
     expected = _support_token(ticket[0], ticket[1])
-    if not supplied_token or supplied_token != expected:
+    from backend.utils import tokens_match
+    if not tokens_match(supplied_token, expected):
         raise HTTPException(403, "Invalid or expired link")
     try:
         from datetime import datetime, timedelta
