@@ -187,8 +187,8 @@ async def track_event(event: TrackEventRequest, request: Request,
             (event_type, event_data, city, state, venue_id, artist_id, gig_id, 
              ip_hash, user_agent, session_id, referrer, is_internal,
              geo_city, geo_region, geo_country, geo_country_code, net_org, is_bot,
-             dedupe_key)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             dedupe_key, user_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             event.event_type,
             event_data_json,
@@ -209,6 +209,12 @@ async def track_event(event: TrackEventRequest, request: Request,
             geo["org"],
             is_bot,
             dedupe_key,
+            # The signed-in account, when there is one. Taken from the same
+            # resolved session that decides `is_internal` above, so it costs
+            # nothing extra and cannot disagree with it. NULL for anonymous
+            # traffic, which is most page_views; every `app_*` event has one,
+            # because those pages are behind the login.
+            getattr(user, "id", None),
         ))
         
         conn.commit()
@@ -432,6 +438,101 @@ async def get_visitor_details(admin=Depends(check_admin)):
     
     return results
 
+def _visitor_identifier(cursor, rows):
+    """Return a callable that names the account behind a finished trail.
+
+    The trail panel used to describe a visit as a hashed address and a
+    guessed metro — "~Frederick, OK · Charter · Safari / iPhone". That is
+    unreadable when the visitor is a real signed-up artist reading his own
+    page, which is the case worth knowing about. This resolves the account.
+
+    Two signals, and the returned dict says which one was used, because they
+    are not equally trustworthy:
+
+    `signed_in` — a `public_activity.user_id`, written at ingest from the
+      caller's own session cookie. This is the account, not a guess.
+
+    `same_device` — no row carried a user_id (every row predates that
+      column, or the visit was anonymous), but `login_events` holds a login
+      from the same `ip_hash`. An address is not a person: a household, an
+      office or a coffee shop shares one, so this can name the wrong member
+      of the right building. It is still far better than a bare hash, and
+      the UI labels it as a guess.
+
+    Where two accounts logged in from one address — which happens on the
+    founder's own, switching between his admin account and a demo venue —
+    the latest login at or before the trail's last event wins. Picking
+    arbitrarily would put a demo venue's name on his own browsing.
+    """
+    ids = set()
+    ips = set()
+    for row in rows:
+        if row.get("user_id"):
+            ids.add(int(row["user_id"]))
+        if row.get("ip_hash"):
+            ips.add(row["ip_hash"])
+
+    # Logins from the addresses in this result set, newest first.
+    logins = {}
+    if ips:
+        holes = ",".join("?" for _ in ips)
+        cursor.execute(
+            f"SELECT ip_hash, user_id, created_at FROM login_events "
+            f"WHERE ip_hash IN ({holes}) ORDER BY created_at ASC",
+            list(ips))
+        for r in cursor.fetchall():
+            logins.setdefault(r["ip_hash"], []).append(
+                (r["created_at"], int(r["user_id"])))
+            ids.add(int(r["user_id"]))
+
+    people = {}
+    if ids:
+        holes = ",".join("?" for _ in ids)
+        cursor.execute(
+            f"SELECT id, first_name, last_name, email, is_admin "
+            f"FROM users WHERE id IN ({holes})", list(ids))
+        for r in cursor.fetchall():
+            name = " ".join(
+                x for x in [r["first_name"], r["last_name"]] if x).strip()
+            people[int(r["id"])] = {
+                "user_id": int(r["id"]),
+                "name": name or None,
+                "email": r["email"],
+                "is_admin": to_admin_bool(r["is_admin"]),
+            }
+
+    def identify(trail):
+        # An explicit user_id always wins. Two on one trail means a shared
+        # browser signed in as both; show the one whose events came last,
+        # which `user_ids` cannot tell us — so fall back to naming both.
+        for uid in trail.get("user_ids") or []:
+            who = people.get(uid)
+            if who:
+                out = dict(who, how="signed_in")
+                others = [people[o]["name"] for o in trail["user_ids"]
+                          if o != uid and o in people and people[o]["name"]]
+                if others:
+                    out["also"] = others
+                return out
+
+        # No account on any row: fall back to who logged in from this
+        # address, nearest in time at or before the visit's last event.
+        best = None
+        for ip in trail.get("ip_hashes") or []:
+            for at, uid in logins.get(ip, []):
+                if uid not in people:
+                    continue
+                if trail.get("last_at") and at > trail["last_at"]:
+                    continue
+                if best is None or at > best[0]:
+                    best = (at, uid)
+        if best:
+            return dict(people[best[1]], how="same_device", login_at=best[0])
+        return None
+
+    return identify
+
+
 @router.get("/stats/trails")
 async def get_traffic_trails(period: Optional[str] = None,
                              event_type: Optional[str] = None,
@@ -506,18 +607,22 @@ async def get_traffic_trails(period: Optional[str] = None,
             holes = ",".join("?" for _ in keys)
             cursor.execute(f"""
                 SELECT event_type, event_data, city, state, created_at,
-                       ip_hash, session_id, user_agent, referrer,
+                       ip_hash, session_id, user_agent, referrer, user_id,
                        geo_city, geo_region, geo_country, geo_country_code, net_org
                 FROM public_activity
                 {("WHERE " + " AND ".join(where + [f"{key_sql} IN ({holes})"]))}
                 ORDER BY created_at ASC
             """, params + keys)
             rows = [dict(row) for row in cursor.fetchall()]
+        # Built while the connection is still open, and only over the rows
+        # actually being returned — two small lookups, not a join per event.
+        identify = _visitor_identifier(cursor, rows)
     finally:
         conn.close()
 
     trails = traffic_trails.build_trails(
-        rows, group_key="ip_hash" if group_by == "visitor" else "session_id")
+        rows, group_key="ip_hash" if group_by == "visitor" else "session_id",
+        identify=identify)
     if not include_bots:
         # Crawlers inflate every number on the tab and answer none of the
         # questions behind it, but they are hidden rather than deleted so

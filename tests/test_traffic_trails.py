@@ -189,19 +189,33 @@ def activity(monkeypatch):
             is_internal INTEGER DEFAULT 0,
             geo_city TEXT, geo_region TEXT, geo_country TEXT,
             geo_country_code TEXT, net_org TEXT,
+            user_id INTEGER,
             created_at TEXT
         )""")
+    # The trail panel names the account behind a visit, so the endpoint reads
+    # these two as well. They mirror the real schema's relevant columns only.
+    conn.executescript("""
+        CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT,
+                            first_name TEXT, last_name TEXT, is_admin TEXT);
+        CREATE TABLE login_events (id INTEGER PRIMARY KEY, user_id INTEGER,
+                                   email TEXT, ip_hash TEXT, created_at TEXT);
+    """)
 
     class _Seed:
         """sqlite3.Connection rejects attribute assignment, so the seeding
         helpers live on a wrapper rather than on the connection."""
         def add(self, session, event_type, offset_days=0, ip="h1",
-                ua="Firefox/147.0", data=None):
+                ua="Firefox/147.0", data=None, user_id=None):
             conn.execute(
                 "INSERT INTO public_activity (event_type, event_data, ip_hash, "
-                "user_agent, session_id, created_at) VALUES (?,?,?,?,?, "
+                "user_agent, session_id, user_id, created_at) VALUES (?,?,?,?,?,?, "
                 f"datetime('now', '-{offset_days} days'))",
-                (event_type, json.dumps(data) if data else None, ip, ua, session))
+                (event_type, json.dumps(data) if data else None, ip, ua,
+                 session, user_id))
+
+        def user(self, uid, first, last, email, is_admin="false"):
+            conn.execute("INSERT INTO users VALUES (?,?,?,?,?)",
+                         (uid, email, first, last, is_admin))
 
         def commit(self):
             conn.commit()
@@ -283,19 +297,57 @@ def test_unique_visitor_grouping_collapses_repeat_sessions(activity):
     assert sorted(t["event_count"] for t in out["trails"]) == [1, 2]
 
 
-def test_no_raw_ip_or_identity_is_returned(activity):
-    """public_activity stores a one-way hash and nothing else identifying.
-    If a column that could identify a person ever appears here, this fails."""
+def test_no_raw_ip_is_ever_returned(activity):
+    """The address itself never leaves the server.
+
+    2026-10-27: this test used to assert that NO identity appeared at all,
+    which was right while naming a visitor was impossible. The panel now
+    names a signed-in account on purpose (admin-only — see
+    test_endpoint_is_admin_gated), so the invariant narrows to the part that
+    is still absolute: the raw address is resolved at ingest and discarded,
+    and only a one-way hash is kept. A new key appearing here is a
+    deliberate decision, so the shape stays pinned.
+    """
     activity.add("s1", "page_view", ip="deadbeefdeadbeef")
     activity.commit()
     out = _trails()
     blob = json.dumps(out)
-    assert "ip_address" not in blob and "email" not in blob
+    assert "ip_address" not in blob
     allowed = {"key", "session_id", "ip_hash", "started_at", "last_at", "device",
                "is_bot", "location", "came_from", "landed_on", "campaign",
                "device_class", "timezone", "locale_country", "session_count",
-               "geo_place", "network", "events", "event_count"}
+               "geo_place", "network", "events", "event_count",
+               "visitor", "user_ids", "ip_hashes"}
     assert set(out["trails"][0]) == allowed
+
+
+def test_an_anonymous_visit_carries_no_identity_at_all(activity):
+    """Nobody signed in, nobody logged in from the address: nothing leaks.
+
+    This is the half of the old guard that still holds absolutely — most
+    traffic is signed out, and none of it may acquire a name.
+    """
+    activity.add("s1", "page_view", ip="deadbeefdeadbeef")
+    activity.commit()
+    out = _trails()
+    assert out["trails"][0]["visitor"] is None
+    assert out["trails"][0]["user_ids"] == []
+    assert "email" not in json.dumps(out)
+
+
+def test_a_signed_in_visit_is_named_end_to_end(activity):
+    """The whole point, asserted through the endpoint rather than the helper.
+
+    A real signed-up artist reading his own page used to render as a hashed
+    address and a guessed metro.
+    """
+    activity.user(54, "Rozy", "Sutherland", "rozy@example.com")
+    activity.add("s1", "app_page_view", ip="h9", user_id=54)
+    activity.commit()
+    v = _trails()["trails"][0]["visitor"]
+    assert v["name"] == "Rozy Sutherland"
+    assert v["email"] == "rozy@example.com"
+    assert v["how"] == "signed_in"
 
 
 def test_endpoint_is_admin_gated():

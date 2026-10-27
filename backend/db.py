@@ -2059,7 +2059,22 @@ def setup_database():
         # complementary: the index cannot catch a pair that straddles a bucket
         # boundary, and the SELECT can.
         "dedupe_key TEXT",
+        # WHO it was, when we know. Resolved from the session cookie at
+        # ingest, so every `app_*` event — which can only happen behind a
+        # login — carries the account that produced it. Anonymous homepage
+        # traffic leaves it NULL, which is the normal case and not a gap.
+        #
+        # Why this is worth a column rather than a join: the trail panel used
+        # to show a visit as a hashed address and a guessed metro, so a real
+        # signed-up artist reading his own page was indistinguishable from a
+        # stranger. `login_events.ip_hash` can recover the identity for rows
+        # written before this column existed, but that is an inference from
+        # a shared address and goes wrong on a household or an office; this
+        # is the account itself. 2026-10-27.
+        "user_id INTEGER",
     ])
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_public_activity_user "
+                   "ON public_activity(user_id)")
     cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_public_activity_dedupe "
                    "ON public_activity(dedupe_key) WHERE dedupe_key IS NOT NULL")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_public_activity_internal "

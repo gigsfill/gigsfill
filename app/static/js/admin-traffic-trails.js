@@ -6,10 +6,17 @@
  * now opens the same population as visit trails, read top-to-bottom in the
  * order things happened.
  *
- * Honest about its limits: there is no name, company or IP to show, because
- * `public_activity` stores a salted hash of the address and nothing else
- * identifying. The panel says so in the footer rather than leaving the
- * reader wondering whether it's a bug.
+ * Named where it can be. A visit behind the login carries the account that
+ * produced it (`public_activity.user_id`), so a trail that used to read as
+ * "~Frederick, OK \u00b7 Charter \u00b7 Safari / iPhone" now leads with the
+ * person. Rows written before that column existed fall back to matching the
+ * address hash against `login_events`, which is a guess about a shared
+ * address and is labelled "likely" rather than stated.
+ *
+ * Still honest about its limits: anonymous traffic genuinely has no name,
+ * because `public_activity` keeps a salted hash of the address and nothing
+ * else identifying. The footer says so rather than leaving the reader
+ * wondering whether it's a bug.
  */
 (function () {
   "use strict";
@@ -109,6 +116,41 @@
       "</span></div>";
   }
 
+  // The identity line. Two grades, and the wording draws the line between
+  // them: `signed_in` is the account that made the request, `same_device` is
+  // whoever logged in from the same address hash — right building, possibly
+  // the wrong person in it, so it reads "likely" and says why on hover.
+  function renderVisitor(v) {
+    if (!v) return "";
+    var certain = v.how === "signed_in";
+    var label = (v.name || v.email || "Account #" + v.user_id);
+    var title = certain
+      ? "Signed in as this account when the events were recorded"
+      : "No account recorded on these events \u2014 but this account logged in " +
+        "from the same address" + (v.login_at ? " on " + dateAndTime(v.login_at) : "") +
+        ". A shared address can name the wrong person.";
+
+    var bits = '<span style="color:' + (certain ? "var(--text-white)" : "var(--text-gray)") +
+      ';font-weight:' + (certain ? "700" : "600") + ';font-size:0.76rem;">' +
+      (certain ? "" : "likely ") + esc(label) + "</span>";
+    if (v.email) {
+      bits += '<a href="mailto:' + esc(v.email) + '" style="color:var(--cyan);' +
+        'font-size:0.7rem;text-decoration:none;">' + esc(v.email) + "</a>";
+    }
+    if (v.is_admin) bits += chip("admin", "#fbbf24");
+    if (!certain) bits += chip("inferred", "#9ca3af");
+    // A second account on the same trail means a shared browser, which is
+    // worth seeing rather than silently picking one.
+    if (v.also && v.also.length) {
+      bits += '<span style="color:var(--text-gray);font-size:0.66rem;">also ' +
+        esc(v.also.join(", ")) + "</span>";
+    }
+    return '<div title="' + esc(title) + '" style="display:flex;gap:8px;' +
+      'align-items:baseline;flex-wrap:wrap;margin-bottom:5px;padding-bottom:5px;' +
+      'border-bottom:1px solid rgba(6,182,212,0.15);">' +
+      '<span style="font-size:0.78rem;">\ud83d\udc64</span>' + bits + "</div>";
+  }
+
   function renderTrail(t) {
     var meta = [];
     // Three grades of certainty, and the wording says which you're reading:
@@ -153,6 +195,9 @@
 
     return '<div style="border:1px solid rgba(6,182,212,0.18);background:rgba(6,182,212,0.04);' +
       'border-radius:8px;padding:10px 12px;margin-bottom:8px;">' +
+      // Who, before when: the name is what the reader is scanning for, and a
+      // trail nobody can name renders exactly as it did before.
+      renderVisitor(t.visitor) +
       '<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;' +
       'align-items:baseline;margin-bottom:6px;">' +
         '<span style="color:var(--cyan);font-weight:700;font-size:0.74rem;">' +
@@ -194,7 +239,14 @@
       notes.push(data.bots_hidden + " bot/crawler " +
         (data.bots_hidden === 1 ? "visit" : "visits") + " hidden");
     }
-    notes.push("Visitors are anonymous by design — no name, company or IP address is stored. " +
+    var named = (data.trails || []).filter(function (t) { return t.visitor; }).length;
+    if (named) {
+      notes.push(named + " of " + (data.trails || []).length +
+        " named \u2014 a visit behind the login carries its account; " +
+        "\"likely\" means no account was recorded on the events and the name comes " +
+        "from a login on the same address, which a household or office can share");
+    }
+    notes.push("Signed-out visitors stay anonymous by design \u2014 no name or IP address is stored. " +
       "The address is resolved to a city and network at the moment of the visit and then discarded; " +
       "only a one-way hash is kept. A derived city is marked ~ because it's a guess at the metro area.");
 

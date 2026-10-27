@@ -513,13 +513,20 @@ def _visitor_resolver(rows):
     return find
 
 
-def build_trails(rows, group_key="session_id"):
+def build_trails(rows, group_key="session_id", identify=None):
     """Group event rows into visits, newest visit first.
 
     `rows` must be ordered oldest-first so each trail reads top-to-bottom in
     the order it happened. Rows with no key of their own are grouped by
     their IP hash instead of being dropped — a visit from a browser with
     storage blocked still happened.
+
+    `identify`, when given, is called once per finished trail and returns the
+    account behind it (or None). It lives in the caller because naming a
+    visitor needs the database and this module is deliberately pure — every
+    other function here turns one row into display text and is testable with
+    a dict. The trail carries the raw signals (`user_ids`, `ip_hashes`,
+    timestamps) and the caller decides what they are worth.
     """
     resolve = _visitor_resolver(rows) if group_key == "ip_hash" else None
 
@@ -549,6 +556,11 @@ def build_trails(rows, group_key="session_id"):
                 "geo_place": None,
                 "network": None,
                 "sessions": set(),
+                # Identity signals, kept as sets because one trail can span
+                # more than one of each: a merged visitor moved between two
+                # IP hashes, and a shared browser can sign in as two accounts.
+                "user_ids": set(),
+                "ip_hashes": set(),
                 "events": [],
             }
             order.append(key)
@@ -591,6 +603,10 @@ def build_trails(rows, group_key="session_id"):
             g["is_bot"] = True
         if row.get("session_id"):
             g["sessions"].add(row["session_id"])
+        if row.get("user_id"):
+            g["user_ids"].add(int(row["user_id"]))
+        if row.get("ip_hash"):
+            g["ip_hashes"].add(row["ip_hash"])
 
     out = [groups[k] for k in order]
     for g in out:
@@ -598,5 +614,10 @@ def build_trails(rows, group_key="session_id"):
         # A visitor who came back is a different signal from one who didn't.
         g["session_count"] = len(g["sessions"])
         del g["sessions"]
+        g["user_ids"] = sorted(g["user_ids"])
+        g["ip_hashes"] = sorted(g["ip_hashes"])
+        # Always present, so the UI never has to test for the key — a trail
+        # nobody can name carries None rather than a missing field.
+        g["visitor"] = identify(g) if identify else None
     out.sort(key=lambda g: g["last_at"] or "", reverse=True)
     return out

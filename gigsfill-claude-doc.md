@@ -8,6 +8,22 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-27 (The trail panel now says who it was):** Asked why a returning visitor read as `~Frederick, OK · Charter Communications · Safari / iPhone`. The panel had no way to name anyone, so a **real signed-up artist reading his own page was indistinguishable from a stranger** — the single most useful fact about a visit was the one it could not show.
+
+  **`public_activity.user_id`**, new column + index, written at ingest from the same resolved session that already decides `is_internal`, so it costs no extra work and cannot disagree with it. NULL for anonymous traffic, which is most `page_view`s; every `app_*` event has one, because those pages sit behind the login.
+
+  **Historical rows get a name too, from a weaker signal, and the UI says so.** `login_events` already stores `(user_id, ip_hash, created_at)`. `_visitor_identifier()` in `routes/analytics.py` builds one lookup per result set — **two queries regardless of event count**, asserted by a test — and returns `how: "signed_in"` for a recorded account or `how: "same_device"` for a login from the same address hash. The second renders as *"likely <name>"* with an `inferred` chip and a hover explaining that a household or office shares an address. That distinction is the whole design: an address is not a person, and a confident wrong name is worse than no name.
+
+  **Two accounts on one address pick the latest login at or before the visit's last event.** The founder signs in as himself and as demo venues from one address; picking arbitrarily put *Wolfe Canyon Taphouse* on his own browsing. A login *after* a visit names nothing — it says nothing about who browsed earlier. Both rules are pinned by tests, and all three decision points were mutation-checked (invert the comparison, drop the guard, let the guess outrank the session → a named test fails each time).
+
+  Result on real data: 5 of 166 visitor trails now carry a name — **Rozy Sutherland** (the Frederick, OK visitor), **Stefan Lee**, **Chris "Ralski" Amesquita**, **Mark Heller**, and the founder's own, correctly as himself rather than as a demo venue.
+
+  **Deliberately NOT done: backfilling `user_id` from `login_events`.** The column is documented as the account that made the request. Writing an inference into it would destroy the only thing that separates the two grades of certainty, and the fallback already displays those rows correctly at read time.
+
+  **An existing test had to be re-scoped, not patched.** `test_no_raw_ip_or_identity_is_returned` asserted `"email" not in blob` and froze the trail's key set — correct while naming a visitor was impossible. It is now `test_no_raw_ip_is_ever_returned`, keeping the invariant that still holds absolutely (the address is resolved at ingest and discarded; only a one-way hash is kept, and the key set stays frozen so a new field is a decision rather than an accident), and two new tests carry the halves that matter: an anonymous visit acquires no identity at all, and a signed-in one is named end-to-end. The panel is `check_admin`-gated, which is what makes showing an email appropriate at all.
+
+  Files: `backend/db.py`, `backend/routes/analytics.py`, `backend/services/traffic_trails.py` (`build_trails` takes an optional `identify` callable so the module stays pure), `app/static/js/admin-traffic-trails.js`, `app/admin.html` (`?v=7` — without the bump the browser serves the old script from cache). 899 passing.
+
 - **2026-10-14e (Keeping the promise the empty-search panel makes):** The panel tells people *"we'll email you when GigsFill reaches {city}"*. Nothing kept it: `coverage_requests.notified_at` existed and **no code in the repository ever wrote to it**. The only readers were the insert, the duplicate check, the admin list and the daily digest.
 
   Now there is an admin action. `POST /api/coverage/notify-town` (admin-only) mails everyone still waiting on one town with the new `coverage_town_live` template and stamps `notified_at`; the demand-map card in the Analytics tab grows a **Notify N** button per town, a confirm, and a `✓ told` marker once a town is done. `GET /api/coverage/requests` now returns `pending` and `notified` per town.
