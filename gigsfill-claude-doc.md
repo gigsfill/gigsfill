@@ -16,7 +16,9 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   `nginx -t` before the reload, as always, then `reload` rather than `restart`. Verified after: `gigsfill.com`, `www.`, two vanity profiles, `/app/legal.html` and `/app/signup-new.html` all 200 in 50–135ms; `http://` → `https://` 301 intact; the bare IP on both ports and an unknown SNI on 443 all return nothing (curl exit 000).
 
-  **The renewal question, since this is the only vhost:** certs use `authenticator = nginx`, which inserts the ACME challenge into the block matching the domain's `server_name` — a challenge arrives as `Host: gigsfill.com` and never touches the catch-all. Confirmed with `certbot renew --dry-run`. (The dry run appears to hang for ~6 minutes: that is certbot's own `random delay of 380s` on non-interactive renewal, not a config problem. Current cert expires **2027-01-08**.)
+  **The renewal question, since this is the only vhost:** certs use `authenticator = nginx`, which inserts the ACME challenge into the block matching the domain's `server_name` — a challenge arrives as `Host: gigsfill.com` and never touches the catch-all. Confirmed: *"all simulated renewals succeeded"* for **both** `gigsfill.com` and `www.gigsfill.com`. Current cert expires **2027-01-08**.
+
+  **Note for whoever runs that check next:** `certbot renew --dry-run` sits idle for ~6 minutes first — certbot's own `random delay of 380s` on non-interactive renewal, visible only in `/var/log/letsencrypt/letsencrypt.log`. The first attempt here was wrapped in `timeout 180` and was killed mid-delay with exit 143, **having tested nothing at all** while looking like a run that had finished. Use **`--no-random-sleep-on-renew`**, and treat a dry run that produced no "simulated renewals succeeded" line as a dry run that did not happen.
 
   A copy of the live config is kept at `ops/nginx-gigsfill.conf` so the repo records what is actually serving; `/etc/nginx/` is not under version control.
 
