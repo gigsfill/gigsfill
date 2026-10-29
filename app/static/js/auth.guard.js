@@ -1,3 +1,37 @@
+// Report being thrown off a page BEFORE navigating away.
+//
+// Why this exists: `app-activity.js` fires on script execution, this guard
+// decides after an async /api/me. So opening a bookmarked or emailed app URL
+// with no valid session records `app_page_view {"page":"user-profile"}` and
+// only THEN redirects — a trail that reads "Opened their profile" for
+// somebody who never got in and may not even have an account. Seen on
+// 2026-10-29 with a visitor from Rochester, NY, and in Oct 2026 with Katluna
+// on the verify-email wall. The bounce is the interesting event, and it was
+// the one event going unrecorded.
+//
+// sendBeacon, not fetch: the redirect is on the very next line and a normal
+// request would be cancelled mid-flight. Fire-and-forget, fully wrapped, and
+// never allowed to delay or block the redirect.
+function __gfAuthBounce(to, why) {
+  try {
+    var sess = null;
+    try { sess = localStorage.getItem("gf_session_id") || null; } catch (_) {}
+    var body = JSON.stringify({
+      event_type: "auth_bounce",
+      session_id: sess,
+      event_data: {
+        to: to,
+        why: why,
+        from: window.location.pathname.replace(/^.*\//, "") || "/"
+      }
+    });
+    if (navigator.sendBeacon) {
+      navigator.sendBeacon("/api/analytics/track",
+        new Blob([body], { type: "application/json" }));
+    }
+  } catch (_) { /* tracking must never stop the redirect */ }
+}
+
 (async function authGuard() {
   // Pages an unverified user can still reach. 2026-09-16: user-profile.html
   // was removed from this list — unverified users must not get past the
@@ -68,6 +102,7 @@
     // and got rejected, so post-login the user landed on the default
     // profile page no matter what URL they clicked.
     const _ret = encodeURIComponent(window.location.pathname + window.location.search + window.location.hash);
+    __gfAuthBounce("login", "timeout");
     window.location.href = `/app/index.html?redirect=${_ret}`;
   }, 12000);
 
@@ -101,6 +136,7 @@
     const isAdmin = user.is_admin === true || user.is_admin === 'true'
                  || user.is_admin === 1 || user.is_admin === '1';
     if (!user.email_verified && !isExempt && !isAdmin) {
+      __gfAuthBounce("verify_email", "unverified");
       window.location.href = '/app/verify-email.html';
       return;
     }
@@ -121,6 +157,7 @@
     // only (same reason as the timeout path above): _safeRedirect on the
     // login page requires the decoded value to start with /app/.
     const returnUrl = encodeURIComponent(window.location.pathname + window.location.search + window.location.hash);
+    __gfAuthBounce("login", "no_session");
     window.location.href = `/app/index.html?redirect=${returnUrl}`;
   }
 })();

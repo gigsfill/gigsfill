@@ -323,6 +323,24 @@ def describe(row):
     et = (row.get("event_type") or "").strip()
 
     if et == "page_view":
+        # `/app/index.html?redirect=...` IS the sign-in screen: the guard
+        # sends people there when they open an app URL without a session.
+        # `index.html` reports itself as page=home, so these rows read
+        # "Viewed Homepage" — which hid the single most useful fact about
+        # the visit, that they were asked to log in and did not. Decided from
+        # the referrer, so it also fixes every row already recorded.
+        if (data.get("page") or "") == "home" and "redirect=" in (row.get("referrer") or ""):
+            # `_params` wraps parse_qs, so each value is a list. The param is
+            # already decoded by parse_qs — unquoting again would mangle a
+            # path containing a literal %.
+            wanted = (_params(row.get("referrer")).get("redirect") or [""])[0]
+            # Strip the query first: the return URL keeps `?artist_id=11`,
+            # which would miss every APP_PAGE_NAMES key and print the raw
+            # filename instead of "the artist calendar".
+            leaf = wanted.rsplit("/", 1)[-1].split("?")[0].split("#")[0] or None
+            name = APP_PAGE_NAMES.get((leaf or "").replace(".html", ""), leaf)
+            return ("Hit the sign-in screen",
+                    f"was trying to reach {name}" if name else None)
         page = PAGE_NAMES.get(data.get("page") or "", None)
         if not page:
             page = PAGE_NAMES["public_gigs"] if data.get("has_city_param") else "Page view"
@@ -333,6 +351,24 @@ def describe(row):
         if where:
             bits.append(where)
         return f"Viewed {page}", " · ".join(bits) or None
+
+    if et == "auth_bounce":
+        # The event that was missing entirely. `app-activity.js` fires on
+        # script execution and the guard decides afterwards, so a visit to a
+        # page somebody could not open still recorded an `app_page_view` —
+        # the trail said "Opened their profile" for a stranger who was bounced
+        # straight to the login screen.
+        where = APP_PAGE_NAMES.get(
+            (data.get("from") or "").replace(".html", ""), None)
+        target = {"login": "the sign-in screen",
+                  "verify_email": "the verify-your-email wall"}.get(
+                      data.get("to"), "a wall")
+        why = {"no_session": "not signed in",
+               "timeout": "session check timed out",
+               "unverified": "email never verified"}.get(data.get("why"))
+        head = f"Turned away to {target}"
+        bits = [b for b in [f"tried {where}" if where else None, why] if b]
+        return head, " · ".join(bits) or None
 
     if et == "city_search":
         where = _city(row, data) or "somewhere"

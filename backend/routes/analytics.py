@@ -81,6 +81,27 @@ def hash_ip(ip: str) -> str:
     salted = f"gigsfill_salt_{ip}"
     return hashlib.sha256(salted.encode()).hexdigest()[:16]
 
+def _is_bare_ip(host):
+    """True when `host` is a literal IPv4/IPv6 address rather than a name."""
+    h = (host or "").strip().strip("[]")
+    if not h:
+        return False
+    try:
+        import ipaddress
+        ipaddress.ip_address(h)
+        return True
+    except ValueError:
+        return False
+
+
+def _referrer_host(url):
+    try:
+        from urllib.parse import urlsplit
+        return (urlsplit(url or "").hostname or "")
+    except Exception:
+        return ""
+
+
 @router.post("/track")
 @limiter.limit("30/minute")
 async def track_event(event: TrackEventRequest, request: Request,
@@ -139,6 +160,33 @@ async def track_event(event: TrackEventRequest, request: Request,
         # run from the droplet arrive from DigitalOcean and were being counted
         # as visitors from Santa Clara -- 30 of one morning's 50. 2026-10-20.
         is_bot = 1 if (traffic_trails.is_bot(user_agent) or geoip.is_datacenter(geo.get("org"))) else 0
+
+        # Third signal: the visit came in on a bare IP address rather than a
+        # hostname. Nobody types 64.23.226.121 into a browser — reaching the
+        # droplet that way means it was found by scanning the address space,
+        # not by following a link to gigsfill.com.
+        #
+        # This is what the other two signals miss. On 2026-10-28 a "visitor
+        # from Marseille" walked the signup form from step 1 to step 2 and
+        # stopped, looking exactly like an abandoned signup worth chasing. Its
+        # Referer was `https://64.23.226.121/app/signup-new.html` — the raw
+        # address — and the page before it was `http://151.241.154.238:878/`.
+        # The owning network (a hosting provider) was not in the datacenter
+        # list and the user-agent was an ordinary Chrome string, so neither
+        # existing check fired, and the funnel gained a fake abandonment.
+        #
+        # Checked on the Host header first, which nginx passes through, with
+        # the Referer as a fallback for a beacon sent without one.
+        if not is_bot:
+            _host = (request.headers.get("host") or "").split(":")[0].strip()
+            if not _host and referrer:
+                try:
+                    from urllib.parse import urlsplit
+                    _host = (urlsplit(referrer).hostname or "").strip()
+                except Exception:
+                    _host = ""
+            if _is_bare_ip(_host) or _is_bare_ip(_referrer_host(referrer)):
+                is_bot = 1
 
         # Drop an identical event that arrives again within 5 seconds.
         #
