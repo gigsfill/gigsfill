@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-10-29b (The droplet stops answering to its own IP address):** Follow-up to the scanner finding above. `sites-available/gigsfill` held exactly one `server` block per port, which made it nginx's **implicit default server** — so the box answered on `64.23.226.121` for any `Host` header at all. That is *how* scanners find it: they walk the address space, not the DNS.
+
+  Checked first, because refusing traffic is easy to get wrong: **every visit ever recorded against the raw IP was automated** — Alibaba, Tencent, Level 3, and the Marseille signup prober. No uptime monitor or health check arrives that way (the local `tools/healthcheck.py` talks to `127.0.0.1:8001` and never passes through nginx), so there is no human or operational cost.
+
+  Two catch-all blocks appended. On **80**, `return 444` — connection closed with no response at all, rather than a 301 or an error page that confirms something is listening. On **443** the TLS handshake completes before nginx can read the `Host`, so a plain 444 would still mean presenting gigsfill.com's certificate to a client that never asked for it; **`ssl_reject_handshake on`** (nginx ≥ 1.19.4, this box runs 1.24) refuses at the handshake instead, and the block deliberately carries **no `ssl_certificate` directive** so it can never serve the real one.
+
+  `nginx -t` before the reload, as always, then `reload` rather than `restart`. Verified after: `gigsfill.com`, `www.`, two vanity profiles, `/app/legal.html` and `/app/signup-new.html` all 200 in 50–135ms; `http://` → `https://` 301 intact; the bare IP on both ports and an unknown SNI on 443 all return nothing (curl exit 000).
+
+  **The renewal question, since this is the only vhost:** certs use `authenticator = nginx`, which inserts the ACME challenge into the block matching the domain's `server_name` — a challenge arrives as `Host: gigsfill.com` and never touches the catch-all. Confirmed with `certbot renew --dry-run`. (The dry run appears to hang for ~6 minutes: that is certbot's own `random delay of 380s` on non-interactive renewal, not a config problem. Current cert expires **2027-01-08**.)
+
+  A copy of the live config is kept at `ops/nginx-gigsfill.conf` so the repo records what is actually serving; `/etc/nginx/` is not under version control.
+
 - **2026-10-29 (Two trails that lied, and a scanner that looked like a prospect):** Asked why a visitor who "viewed their profile" on 10-29 had no name, and why nobody appeared in the Users directory that day — *"if they have a profile, they should be known?"* They had no profile. Three findings, two of them fixed.
 
   **1. `user_id` is not broken; nobody has signed in.** 0 `login_events` and 0 `is_internal=1` events since the column shipped on 10-27. The proof that ingest resolves the session at all is that **316 rows carry `is_internal=1`, derived from the same `user` object on the same endpoint** — if `get_optional_user` returned None there, no row could ever have been marked internal. (Attempting to verify this by minting a session for a real account was correctly refused as impersonation; the shared-derivation argument needs no such thing.)
