@@ -1491,12 +1491,39 @@ def reset_password(request: Request, data: dict):
 # EMAIL VERIFICATION
 # ============================================
 # Uses itsdangerous (same library as sessions) with a dedicated salt.
-# Token is valid for 72 hours. Column is auto-added if absent.
+# Column is auto-added if absent.
 # Strategy: warn but don't hard-block — respects users who signed up before
 # this feature shipped and prevents lockouts on SMTP failure.
-
+#
+# 2026-11-06: raised from 72 hours to 30 days. 72h is a sensible default for
+# an audience that reads email daily; this one does not. Of the artists who
+# signed up in October, four never got into the app at all, and the links
+# resent to them around Oct 26 were dead by Oct 29 — one of them (Faultline,
+# San Diego) was still trying to get in on Nov 4, six days after her link
+# expired, and the "Link Expired — log in and request a new one" page is a
+# poor instruction for someone who has never managed to log in.
+#
+# This is a deliberate trade: a verification link is a weaker credential
+# than a session or a password reset (it proves control of the mailbox and
+# nothing more, and grants no access by itself), so a long window costs
+# little. Password reset stays at ONE HOUR — see RESET_TOKEN_MAX_AGE above;
+# that token does grant access and must not be lengthened to match this.
+#
+# The human-readable wording is derived below rather than written out, and
+# the two DB-backed templates that also state it are listed there, because
+# this number previously appeared in five places and drifted.
 _verify_serializer = URLSafeTimedSerializer(_SECRET_KEY, salt="email-verify")
-VERIFY_TOKEN_MAX_AGE = 72 * 3600  # 72 hours
+VERIFY_TOKEN_MAX_AGE = 30 * 24 * 3600  # 30 days
+
+# Said out loud in the verification email. Derived so the copy cannot
+# disagree with the constant. The same sentence also lives in the
+# `email_verify` and `welcome` templates in backend/email_templates.py,
+# which are static strings in a dict and must be edited by hand if this
+# changes again.
+VERIFY_TOKEN_MAX_AGE_HUMAN = (
+    f"{VERIFY_TOKEN_MAX_AGE // 86400} days" if VERIFY_TOKEN_MAX_AGE >= 86400
+    else f"{VERIFY_TOKEN_MAX_AGE // 3600} hours"
+)
 
 
 def _ensure_email_verified_column(db):
@@ -1593,7 +1620,7 @@ def _send_verification_email(db, user_id: int, email: str, first_name: str, base
 <tr><td style="padding:32px 40px;">
   <h1 style="margin:0 0 16px;font-size:22px;font-weight:600;color:#1a1a2e;">Verify your email</h1>
   <p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#4b5563;">Hi {first_name or 'there'},<br><br>
-  Click the button below to verify your GigsFill email address. This link expires in 72 hours.</p>
+  Click the button below to verify your GigsFill email address. This link expires in {VERIFY_TOKEN_MAX_AGE_HUMAN}.</p>
   <div style="margin-bottom:24px;">
     <a href="{verify_url}" style="display:inline-block;padding:14px 32px;background:#1a1a2e;color:#fff;font-size:15px;font-weight:600;text-decoration:none;border-radius:6px;">Verify Email Address</a>
   </div>
