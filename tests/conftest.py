@@ -7,12 +7,36 @@ Used by all test modules via pytest fixtures.
 import pytest
 import sys
 import os
+import tempfile
 from pathlib import Path
 from datetime import datetime, date, timedelta
 
 # Add project root to path
 PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
+
+# ─── Point every backend module at a throwaway database ────────────
+#
+# This MUST happen before any `backend.*` import. `backend/db.py` reads
+# GIGSFILL_DB_PATH once, at import time, and `backend/main.py` calls
+# ensure_database() at module level — so importing it runs the full
+# setup_database() migration and upserts all 65 email templates. Three test
+# modules import backend.main, which meant every test run was writing to the
+# production backend.db (found 2026-11-06). The in-memory engine below covers
+# the fixtures; it cannot cover an import side effect.
+#
+# pytest imports conftest.py before collecting any test module, so setting it
+# here is early enough. The file is deliberately left on disk rather than
+# deleted: setup_database() is slow enough that recreating it for every run is
+# wasteful, and a stale copy is harmless because the schema is additive.
+# test_tests_do_not_touch_production.py asserts this actually took effect.
+os.environ.setdefault(
+    "GIGSFILL_DB_PATH",
+    str(Path(tempfile.gettempdir()) / "gigsfill-test-backend.db"),
+)
+# A DATABASE_URL in the developer's environment would point the SQLAlchemy
+# engine at a real Postgres and make the override above meaningless.
+os.environ.pop("DATABASE_URL", None)
 
 from sqlalchemy import create_engine, text, event
 from sqlalchemy.orm import sessionmaker

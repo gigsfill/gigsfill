@@ -18,13 +18,27 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Files: `backend/routes/auth.py`, `backend/email_templates.py`, `tests/test_verify_token_lifetime.py` (new, 8 tests). 917 passing.
 
-- **2026-11-06b (Running the test suite writes to the production database) — OPEN, not fixed:** Noticed while checking whether the template edit above had reached the DB: all 65 `email_templates` rows had `updated_at = 2026-11-06 06:35:32`, which was *during* the pytest run, before any restart.
+- **2026-11-06b (Running the test suite wrote to the production database) — FIXED:** Noticed while checking whether the template edit above had reached the DB: all 65 `email_templates` rows had `updated_at = 2026-11-06 06:35:32`, which was *during* the pytest run, before any restart.
 
   `backend/main.py:171` calls `ensure_database()` at **module level**, which calls `setup_database()` → `_populate_email_templates()`; `backend/db.py:17` sets `DB_PATH = Path(__file__).parent.parent / "backend.db"` with **no environment override**. Three tests (`test_csp_parity.py`, `test_public_endpoint_auth.py`, `test_homepage_trailer.py`) import `backend.main`, so **every `pytest` run executes the full migration path and upserts all 65 templates against the live `backend.db`** — regardless of the in-memory engine `tests/conftest.py` sets up for everything else.
 
   Consequences: the template edit above reached the DB **by accident rather than by restart**; and because the upsert is `ON CONFLICT DO UPDATE`, any admin-UI template edit that has not been auto-exported back to `email_templates.py` is silently reverted by anyone running the tests, not just by a restart. Nothing is corrupted today, and `setup_database()` is additive by design, but tests must not write to production.
 
-  The fix is to make `DB_PATH` honour a `GIGSFILL_DB_PATH` env var and have `conftest.py` point it at a temp file. Not done: it touches the DB layer every module imports, and is worth doing deliberately rather than bundled into a token-lifetime change.
+  **Fixed the same day.** `DB_PATH` now honours a `GIGSFILL_DB_PATH` env var (`db.py:17`); production never sets it, so the default is unchanged there — asserted before deploying. `tests/conftest.py` sets it to a temp file *before any backend import*, because `db.py` reads it once at import time, and also clears any stray `DATABASE_URL` that would point the engine at a real Postgres and make the override meaningless. `tests/test_tests_do_not_touch_production.py` (6 tests) fails loudly if that wiring breaks, checking the resolved `DB_PATH` and `DATABASE_URL` rather than just the env var, importing `backend.main` for its side effect on purpose, and guarding the opposite failure too — an override so wrong that no database is built and the tests pass vacuously.
+
+  Verified by running the whole suite and confirming `MAX(updated_at)` on `email_templates` was identical before and after, while the throwaway DB was created instead. 923 passing.
+
+- **2026-11-06c (The database could not be built from scratch at all):** Found while fixing the above — the throwaway test database refused to build: `setup_database()` died on `CREATE INDEX ... ON preferred_artists` with **"no such table: main.preferred_artists"**, even though that table is created earlier in the same function.
+
+  Cause: `_add_columns()` rolls back on a failed ALTER, and that rollback is **indiscriminate** — it discards everything uncommitted on the shared connection, not just the failed statement. On a fresh file, `_add_columns(cursor, "venue_email_notifications", ...)` runs *before* that table exists, its ALTER fails, and the rollback throws away every `CREATE TABLE` issued since the last commit, `preferred_artists` among them. Reproduced exactly by instrumenting `_add_columns` to report any call against a missing table.
+
+  Existing installs never saw this because the tables were already there from an earlier run — which is also why it survived this long. **A fresh deploy or a disaster-recovery rebuild would have failed.**
+
+  Fix: `_add_columns()` commits before attempting its ALTERs, so pending DDL is durable and a failed ALTER rolls back only itself — and a failed ALTER has changed nothing anyway. Harmless on an established database where nothing is pending. The same remedy was already applied by hand at two points inside `setup_database()`; doing it in the helper covers all ~40 call sites. A from-scratch build now completes with **83 tables**.
+
+- **2026-11-06d (Fresh verification links sent):** With the 30-day window live, resent verification to the three accounts that are unverified AND have never logged in: Emmy Cruz (Faultline), Katluna Vargas, Nadean Dyer. Dry-run first through an intercepted transport to confirm recipients, `From: GigsFill Booking <booking@gigsfill.com>`, the "expires in 30 days" copy and the presence of a `/api/verify-email?token=` link; then sent for real behind a guard that refused any address outside those three.
+
+  **Eric McDonald (DVGB Band) was deliberately excluded.** He is `email_verified = 1` and still has `last_login = NULL`, so a verification link does nothing for him — his blocker is the password, and the right action is a reset, not a re-verify. Nobody's `email_verified` was touched server-side; all three must still click.
 
 - **2026-11-03 (Automated mail stops going out as the founder's personal address):** The open-gig digest arrived from `jcarta@gigsfill.com`. One setting controls this for **every** automated sender — `platform_settings.platform_email`, surfaced in Admin → Email Settings as *"Platform communications email"*. It feeds both `smtp_config['from_email']` (`scheduler.py:get_smtp_settings`) and `EmailService.from_email`, so all 40-odd `msg['From']` sites downstream follow it. Changed from `jcarta@` to **`booking@gigsfill.com`** (by the owner, in the admin UI — no code change needed).
 

@@ -14,7 +14,29 @@ from sqlalchemy.orm import sessionmaker
 # Database path / URL
 # Set DATABASE_URL env var to switch to PostgreSQL:
 #   export DATABASE_URL="postgresql://user:password@host:5432/gigsfill"
-DB_PATH = Path(__file__).parent.parent / "backend.db"
+#
+# GIGSFILL_DB_PATH overrides which SQLite file this process uses. Production
+# never sets it, so the default below is unchanged there.
+#
+# Why it exists (2026-11-06): `backend/main.py` calls `ensure_database()` at
+# MODULE level, so merely importing it runs `setup_database()` and upserts all
+# 65 rows of `email_templates`. Three test modules import `backend.main`, so
+# every `pytest` run was doing that against this live file — the in-memory
+# engine in tests/conftest.py covers the fixtures but not an import side
+# effect. Discovered because a template edit showed up in the production DB
+# with `updated_at` inside the test run, before any restart.
+#
+# The damage was quiet rather than catastrophic (`setup_database()` is
+# additive) with one real bite: the template upsert is ON CONFLICT DO UPDATE,
+# so any admin-UI template edit not yet auto-exported back to
+# `email_templates.py` was reverted by anyone running the tests.
+#
+# `tests/conftest.py` sets this before any backend module is imported, and
+# `tests/test_tests_do_not_touch_production.py` fails loudly if that wiring
+# ever breaks — the point is that a regression here is noisy, not silent.
+_DB_PATH_OVERRIDE = os.environ.get("GIGSFILL_DB_PATH", "").strip()
+DB_PATH = (Path(_DB_PATH_OVERRIDE) if _DB_PATH_OVERRIDE
+           else Path(__file__).parent.parent / "backend.db")
 DATABASE_URL = os.environ.get("DATABASE_URL") or f"sqlite:///{DB_PATH}"
 
 # Normalize DigitalOcean / Heroku postgres:// -> postgresql://
@@ -3773,7 +3795,30 @@ def _add_columns(cursor, table, columns):
     columns existed crashed `setup_database()` and the service refused to
     start. Also issue a rollback after the failed ALTER so the surrounding
     connection isn't left in an aborted-transaction state.
+
+    2026-11-06: commit BEFORE attempting the ALTERs, because that rollback is
+    indiscriminate — it discards everything uncommitted on the shared
+    connection, not just the statement that failed.
+
+    This made the database impossible to build from scratch. On a fresh file
+    `_add_columns(cursor, "venue_email_notifications", ...)` runs before that
+    table is created, its ALTER fails, the rollback fires, and every
+    `CREATE TABLE` issued since the last commit is thrown away — including
+    `preferred_artists`, so `setup_database()` then died on
+    `CREATE INDEX ... ON preferred_artists` with "no such table". Existing
+    installs never saw it: the tables were already there from an earlier run.
+
+    Committing first makes the pending DDL durable, so a failed ALTER rolls
+    back only itself — and a failed ALTER has changed nothing anyway. The
+    same remedy is already applied by hand at two points inside
+    `setup_database()`; doing it here covers all ~40 call sites instead.
     """
+    # Durable-first: see above. Harmless on an established database, where
+    # there is nothing pending to commit.
+    try:
+        cursor.connection.commit()
+    except Exception:
+        pass
     for col in columns:
         try:
             cursor.execute(f"ALTER TABLE {table} ADD COLUMN {col}")
