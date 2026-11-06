@@ -1094,6 +1094,10 @@ def get_payment_settings(admin=Depends(check_admin), db=Depends(get_db)):
         'platform_fee_split',
         'platform_min_fee',
         'platform_max_fee',
+        'platform_fee_tiers',
+        'platform_fee_min_margin',
+        'stripe_connect_fee_percent',
+        'stripe_connect_per_payout_fee',
         'admin_stripe_publishable_key',
         'admin_stripe_secret_key',
         'admin_stripe_webhook_secret',
@@ -1134,6 +1138,10 @@ async def update_payment_settings(request: Request, admin=Depends(check_admin), 
         'platform_fee_split',
         'platform_min_fee',
         'platform_max_fee',
+        'platform_fee_tiers',
+        'platform_fee_min_margin',
+        'stripe_connect_fee_percent',
+        'stripe_connect_per_payout_fee',
         'admin_stripe_publishable_key',
         'admin_stripe_secret_key',
         'admin_stripe_webhook_secret',
@@ -1165,6 +1173,32 @@ async def update_payment_settings(request: Request, admin=Depends(check_admin), 
                 raise HTTPException(400, f"{key} must be a number 0-100")
             if not (0.0 <= f <= 100.0):
                 raise HTTPException(400, f"{key} must be between 0 and 100")
+        elif key == 'platform_fee_tiers':
+            # Blank is legitimate — it means "use the flat percentage".
+            # Anything non-blank MUST parse: `parse_tiers` returns [] on
+            # junk and the fee engine then falls back to the flat rate, so
+            # without this an admin could believe a schedule is live while
+            # every booking is quietly priced some other way.
+            if s:
+                from backend.services import platform_fees as _pf
+                _tiers = _pf.parse_tiers(s)
+                if not _tiers:
+                    raise HTTPException(
+                        400, "Fee schedule must be 'upto:percent' pairs, e.g. "
+                             "'500:10,1500:7,0:5'. Use 0 for the top band, or "
+                             "leave blank for a flat percentage.")
+                for _upto, _pct in _tiers:
+                    if not (0.0 <= _pct <= 100.0):
+                        raise HTTPException(
+                            400, f"Fee percentage {_pct} is out of range (0-100).")
+        elif key in ('platform_fee_min_margin', 'stripe_connect_fee_percent',
+                     'stripe_connect_per_payout_fee'):
+            try:
+                f = float(s)
+            except ValueError:
+                raise HTTPException(400, f"{key} must be a non-negative number")
+            if f < 0:
+                raise HTTPException(400, f"{key} must be >= 0")
         elif key in ('platform_min_fee', 'platform_max_fee'):
             try:
                 f = float(s)

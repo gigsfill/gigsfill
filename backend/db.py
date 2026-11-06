@@ -1884,7 +1884,41 @@ def setup_database():
         ("platform_fee_percent", "5", "DERIVED: venue % + artist %. Maintained automatically; do not set directly."),
         ("platform_fee_split", "split", "LEGACY (pre-2026-10-06). Only read when the two percent keys are absent."),
         ("platform_min_fee", "5", "Minimum platform fee in dollars"),
-        ("platform_max_fee", "30", "Maximum platform fee per gig in dollars (0 = no cap)"),
+        ("platform_max_fee", "0", "Optional promotional cap per gig in dollars (0 = no cap). NOT a safety limit — see platform_fee_tiers."),
+        # Left at the owner's $5. It briefly went to $6 because a $5
+        # min_margin lifted a $0-guarantee booking to $5.72 and made the
+        # advertised "$5 minimum" untrue; dropping the buffer to 50c removed
+        # the collision instead, which is the better fix — a safety net
+        # should not move the price list.
+        # 2026-11-06. A flat percent with a fixed-dollar cap loses money above
+        # a crossover point, because Stripe's cut keeps scaling after the fee
+        # stops. At 5% / $50 that crossover was $1,523.81 of gig pay. Replaced
+        # by a declining marginal schedule: the rate falls on bigger gigs (the
+        # discount the cap was reaching for) while the fee still grows, so it
+        # never drops under cost. Blank = fall back to a single flat percent.
+        ("platform_fee_tiers", "500:10,1500:7,0:5",
+         "Marginal fee schedule, 'upto:percent' cheapest-first; upto 0 = and above. "
+         "Blank = flat platform_fee_venue_percent + platform_fee_artist_percent. "
+         "'0:10' is a flat 10%."),
+        # A LOSS-PREVENTION BUFFER, not a profit target — those are different
+        # jobs and conflating them distorts pricing. `platform_min_fee` is the
+        # smallest fee to charge (a pricing choice); this is the thin margin
+        # that stops a booking going negative (a safety mechanism). Set to $5
+        # at first, which forced a $60 gig's fee from $5 to $7.66 to
+        # manufacture $5 of profit — repricing small gigs nobody asked to
+        # reprice. 50c keeps the guarantee without touching the schedule:
+        # with sane tiers this never binds at all.
+        ("platform_fee_min_margin", "0.50",
+         "Cents-level buffer a booking must clear after processor costs, so no "
+         "booking can lose money whatever the tiers/cap/override say. Loss "
+         "prevention only — set the actual price with platform_fee_tiers and "
+         "platform_min_fee. A 0 fee stays 0 (free trials)."),
+        # Real processor costs, so the backstop and every net-revenue estimate
+        # use one set of numbers that can be corrected without a deploy.
+        ("stripe_connect_fee_percent", "0.25",
+         "Stripe Connect payout fee percent (Express, US)"),
+        ("stripe_connect_per_payout_fee", "0.25",
+         "Stripe Connect fixed fee per payout in dollars"),
         ("payments_enabled", "1", "DEPRECATED (Jul 1 2026 — Test Mode removed). Kept for historical rows; code always treats payments as live."),
         ("payout_time", "17:00", "Daily payout time in 24hr format (HH:MM)"),
         ("platform_timezone", "America/Los_Angeles", "Platform timezone for scheduling (IANA format)"),

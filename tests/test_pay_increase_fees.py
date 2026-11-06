@@ -59,12 +59,32 @@ def test_the_artist_is_not_charged_when_pay_is_raised(db, seed_booked_gig):
     assert r["artist_payout_cents"] == 40000              # artist keeps the full pay
 
 
-def test_the_cap_applies_when_pay_is_raised(db, seed_booked_gig):
+def test_an_unsafe_cap_is_overridden_when_pay_is_raised(db, seed_booked_gig):
+    """2026-11-06: this used to assert the $30 cap simply bound at $30.
+
+    It does not any more, and must not. Collecting a $1,000 gig costs $32.05
+    in Stripe fees (2.9% + 30c on the whole charge, plus 0.25% + 25c on the
+    payout), so a $30 cap means paying $2 for the privilege of handling the
+    booking. `platform_fees.assert_profitable` now runs last, after the cap,
+    and lifts the fee to cost plus the configured buffer.
+
+    The cap is still honoured wherever it is safe — see
+    test_fee_schedule.py::test_the_cap_still_binds_where_it_is_safe.
+    """
     txn = _setup(db)
     _correct_transaction_amount_if_needed(db, txn, venue_id=1, artist_id=1, gig_pay=1000.0)
     r = _result(db)
-    assert r["commission_cents"] == 3000                  # capped at $30, not $50
-    assert r["venue_charge_cents"] == 100000 + 3000
+    cap_cents = int(float(FEES["platform_max_fee"]) * 100)
+    assert r["commission_cents"] > cap_cents, "the cap must not cause a loss"
+
+    # And the result actually clears cost: 2.9% + 30c on (pay + fee),
+    # 0.25% + 25c on the payout.
+    fee = r["commission_cents"] / 100
+    charged = r["venue_charge_cents"] / 100
+    cost = charged * 0.029 + 0.30 + 1000.0 * 0.0025 + 0.25
+    assert fee - cost > 0, f"fee ${fee} does not cover ${cost:.2f} of processing"
+
+    assert r["venue_charge_cents"] == 100000 + r["commission_cents"]
     assert r["artist_payout_cents"] == 100000
 
 

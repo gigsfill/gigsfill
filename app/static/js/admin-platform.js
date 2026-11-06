@@ -779,6 +779,10 @@ window._adminConfirm = function(opts) {
       set('platformFeePercent',   d.platform_fee_percent);
       set('platformMinFee',       d.platform_min_fee);
       set('platformMaxFee',       d.platform_max_fee);
+      set('platformFeeTiers',          d.platform_fee_tiers);
+      set('platformFeeMinMargin',      d.platform_fee_min_margin);
+      set('stripeConnectFeePercent',   d.stripe_connect_fee_percent);
+      set('stripeConnectPerPayoutFee', d.stripe_connect_per_payout_fee);
       set('paymentDelayDays',     d.payment_processing_delay_days);
 
 
@@ -825,12 +829,25 @@ window._adminConfirm = function(opts) {
     const artistPct = get('platformFeeArtistPercent');
     const minFee     = get('platformMinFee');
     const maxFee     = get('platformMaxFee');
+    // The fee schedule. Sent even when BLANK — unlike the numeric fields
+    // above, an empty tier string is a meaningful choice ("go back to the
+    // flat percentage"), so skipping it would make the box impossible to
+    // clear from the UI.
+    const tiers      = get('platformFeeTiers');
+    const minMargin  = get('platformFeeMinMargin');
+    const connPct    = get('stripeConnectFeePercent');
+    const connFixed  = get('stripeConnectPerPayoutFee');
     const delayDays  = get('paymentDelayDays');
     const payHour    = get('paymentProcessingHour');
     if (venuePct !== '')    payload.platform_fee_venue_percent     = venuePct;
     if (artistPct !== '')   payload.platform_fee_artist_percent    = artistPct;
     if (minFee !== '')      payload.platform_min_fee               = minFee;
     if (maxFee !== '')      payload.platform_max_fee               = maxFee;
+    if (tiers !== null && tiers !== undefined)
+                            payload.platform_fee_tiers             = tiers;
+    if (minMargin !== '')   payload.platform_fee_min_margin        = minMargin;
+    if (connPct !== '')     payload.stripe_connect_fee_percent     = connPct;
+    if (connFixed !== '')   payload.stripe_connect_per_payout_fee  = connFixed;
     if (delayDays !== '')   payload.payment_processing_delay_days  = delayDays;
     if (payHour)            payload.payment_processing_hour        = payHour;
     // Only include Stripe keys if they are non-empty and not masked (avoid overwriting with blanks)
@@ -1074,6 +1091,10 @@ window._adminConfirm = function(opts) {
       setField('platformFeePercent',   pay.platform_fee_percent);
       setField('platformMinFee',       pay.platform_min_fee);
       setField('platformMaxFee',       pay.platform_max_fee);
+      setField('platformFeeTiers',          pay.platform_fee_tiers);
+      setField('platformFeeMinMargin',      pay.platform_fee_min_margin);
+      setField('stripeConnectFeePercent',   pay.stripe_connect_fee_percent);
+      setField('stripeConnectPerPayoutFee', pay.stripe_connect_per_payout_fee);
       setField('paymentDelayDays',     pay.payment_processing_delay_days);
       const hour = document.getElementById('paymentProcessingHour');
       if (hour && pay.payment_processing_hour) hour.value = pay.payment_processing_hour;

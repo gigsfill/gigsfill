@@ -1169,13 +1169,12 @@ def cancel_gig_payment(data: dict, user=Depends(get_current_user), db=Depends(ge
             raise HTTPException(404, "Artist not found")
         # Calculate platform fee so it shows correctly on billing page
         _fee_settings = {}
-        for _r in db.execute(text("SELECT setting_key, setting_value FROM platform_settings WHERE setting_key IN ('platform_fee_venue_percent', 'platform_fee_artist_percent', 'platform_fee_percent','platform_fee_split','platform_min_fee', 'platform_max_fee')")).fetchall():
+        for _r in db.execute(text("SELECT setting_key, setting_value FROM platform_settings WHERE setting_key IN ('platform_fee_venue_percent', 'platform_fee_artist_percent', 'platform_fee_percent','platform_fee_split','platform_min_fee', 'platform_max_fee', 'platform_fee_tiers', 'platform_fee_min_margin', 'stripe_processing_fee_percent', 'stripe_per_transaction_fee', 'stripe_connect_fee_percent', 'stripe_connect_per_payout_fee')")).fetchall():
             _fee_settings[_r[0]] = _r[1]
-        _fee_pct = float(_fee_settings.get('platform_fee_percent', '10')) / 100
-        _min_fee = int(float(_fee_settings.get('platform_min_fee', '0')) * 100)
-        _max_fee = int(float(_fee_settings.get('platform_max_fee', '0')) * 100)
         from backend.services import platform_fees as _pf_mod
-        _commission = _pf_mod.apply_bounds(int(amount_cents * _fee_pct), _min_fee, _max_fee)
+        # Same entry point as booking, or the billing page quotes a number
+        # the venue is never actually charged.
+        _commission = _pf_mod.gross_fee_cents(amount_cents, _fee_settings)
         _fee_split = _fee_settings.get('platform_fee_split', 'split')
         from backend.services import platform_fees as _pf
         _vp2, _ap2 = _pf.resolve_percents(_fee_settings)
@@ -2081,15 +2080,14 @@ def reinstate_gig_payment(data: dict, user=Depends(get_current_user), db=Depends
             amount_cents = override_cents
     # Recalculate fees from current Admin platform settings (Platform Fee & Payout Schedule)
     settings = {}
-    for r in db.execute(text("SELECT setting_key, setting_value FROM platform_settings WHERE setting_key IN ('platform_fee_venue_percent', 'platform_fee_artist_percent', 'platform_fee_percent', 'platform_fee_split', 'platform_min_fee', 'platform_max_fee')")).fetchall():
+    for r in db.execute(text("SELECT setting_key, setting_value FROM platform_settings WHERE setting_key IN ('platform_fee_venue_percent', 'platform_fee_artist_percent', 'platform_fee_percent', 'platform_fee_split', 'platform_min_fee', 'platform_max_fee', 'platform_fee_tiers', 'platform_fee_min_margin', 'stripe_processing_fee_percent', 'stripe_per_transaction_fee', 'stripe_connect_fee_percent', 'stripe_connect_per_payout_fee')")).fetchall():
         settings[r[0]] = r[1]
-    fee_pct = float(settings.get('platform_fee_percent', '10')) / 100
-    min_fee_cents = int(float(settings.get('platform_min_fee', '0')) * 100)
-    max_fee_cents = int(float(settings.get('platform_max_fee', '0')) * 100)
     fee_split = settings.get('platform_fee_split', 'split')
     from backend.services import platform_fees
-    total_fee_cents = platform_fees.apply_bounds(int(amount_cents * fee_pct),
-                                                 min_fee_cents, max_fee_cents)
+    # Same single entry point as the booking path, so settle cannot price a
+    # gig differently from how it was booked. No per-venue override is read
+    # here — this path recomputes from platform settings only.
+    total_fee_cents = platform_fees.gross_fee_cents(amount_cents, settings)
     _vp, _ap = platform_fees.resolve_percents(settings)
     venue_fee_cents, artist_fee_cents = platform_fees.split_total(
         total_fee_cents, _vp, _ap)
@@ -2601,15 +2599,13 @@ def _correct_transaction_amount_if_needed(db, txn, venue_id, artist_id, gig_pay)
     if amount_cents <= txn.get("amount_cents", 0):
         return
     settings = {}
-    for r in db.execute(text("SELECT setting_key, setting_value FROM platform_settings WHERE setting_key IN ('platform_fee_venue_percent', 'platform_fee_artist_percent', 'platform_fee_percent', 'platform_fee_split', 'platform_min_fee', 'platform_max_fee')")).fetchall():
+    for r in db.execute(text("SELECT setting_key, setting_value FROM platform_settings WHERE setting_key IN ('platform_fee_venue_percent', 'platform_fee_artist_percent', 'platform_fee_percent', 'platform_fee_split', 'platform_min_fee', 'platform_max_fee', 'platform_fee_tiers', 'platform_fee_min_margin', 'stripe_processing_fee_percent', 'stripe_per_transaction_fee', 'stripe_connect_fee_percent', 'stripe_connect_per_payout_fee')")).fetchall():
         settings[r[0]] = r[1]
-    fee_pct = float(settings.get("platform_fee_percent", "10")) / 100
-    min_fee_cents = int(float(settings.get("platform_min_fee", "0")) * 100)
-    max_fee_cents = int(float(settings.get("platform_max_fee", "0")) * 100)
     fee_split = settings.get("platform_fee_split", "split")
     from backend.services import platform_fees as _pf3
-    total_fee_cents = _pf3.apply_bounds(int(amount_cents * fee_pct),
-                                        min_fee_cents, max_fee_cents)
+    # A pay increase re-prices the gig, so it must re-price it the same way
+    # booking did — including the tier schedule and the cost backstop.
+    total_fee_cents = _pf3.gross_fee_cents(amount_cents, settings)
     # Was a hand-rolled copy of the pre-2026-10-06 split modes, so on a
     # platform configured venue 5% / artist 0% with the legacy mode still
     # reading 'split' it halved the fee and deducted half from an artist who

@@ -317,10 +317,12 @@ def _recompute_gig_fees(db, gig_id):
 
     settings = {}
     for r in db.execute(
-        text("SELECT setting_key, setting_value FROM platform_settings WHERE setting_key IN ('platform_fee_venue_percent', 'platform_fee_artist_percent', 'platform_fee_percent', 'platform_fee_split', 'platform_min_fee', 'platform_max_fee')")
+        text("SELECT setting_key, setting_value FROM platform_settings WHERE setting_key IN ('platform_fee_venue_percent', 'platform_fee_artist_percent', 'platform_fee_percent', 'platform_fee_split', 'platform_min_fee', 'platform_max_fee', 'platform_fee_tiers', 'platform_fee_min_margin', 'stripe_processing_fee_percent', 'stripe_per_transaction_fee', 'stripe_connect_fee_percent', 'stripe_connect_per_payout_fee')")
     ).fetchall():
         settings[r[0]] = r[1]
-    fee_pct       = float(settings.get('platform_fee_percent', '10')) / 100
+    # None = use the configured schedule (tiers, else the flat percent).
+    # Only a per-venue override replaces it, below.
+    fee_pct       = None
     # Per-venue fee_pct override — must mirror _create_booking_transaction
     # so settle/recompute uses the same rate as booking. Look up the venue
     # from the parent transaction's gig.
@@ -337,13 +339,14 @@ def _recompute_gig_fees(db, gig_id):
                 fee_pct = float(_ov["fee_pct_override"]) / 100
     except Exception:
         pass
-    min_fee_cents = int(float(settings.get('platform_min_fee', '0')) * 100)
-    max_fee_cents = int(float(settings.get('platform_max_fee', '0')) * 100)
     fee_split     = settings.get('platform_fee_split', 'split')
     from backend.services import platform_fees
 
-    total_fee = platform_fees.apply_bounds(int(total_amount * fee_pct),
-                                           min_fee_cents, max_fee_cents)
+    # Single entry point: tier schedule (or flat percent) -> min/max
+    # bounds -> the cost backstop that stops a booking losing money.
+    # See the module docstring in services/platform_fees.py.
+    total_fee = platform_fees.gross_fee_cents(total_amount, settings,
+                                              fee_pct=fee_pct)
     # Read the venue's fee-absorption election from the PARENT ROW's
     # snapshot, not from venues.absorbs_artist_fee. Adding a slot to an
     # existing gig recomputes the whole gig's fees — if we re-read the live
@@ -597,11 +600,13 @@ def _create_booking_transaction(db, gig_id, venue_id, artist_id, pay_amount, gig
         # reads `payments_enabled`; every booking writes status='scheduled').
         settings = {}
         for r in db.execute(
-            text("SELECT setting_key, setting_value FROM platform_settings WHERE setting_key IN ('platform_fee_venue_percent', 'platform_fee_artist_percent', 'platform_fee_percent', 'platform_fee_split', 'platform_min_fee', 'platform_max_fee', 'payment_processing_hour')")
+            text("SELECT setting_key, setting_value FROM platform_settings WHERE setting_key IN ('platform_fee_venue_percent', 'platform_fee_artist_percent', 'platform_fee_percent', 'platform_fee_split', 'platform_min_fee', 'platform_max_fee', 'platform_fee_tiers', 'platform_fee_min_margin', 'stripe_processing_fee_percent', 'stripe_per_transaction_fee', 'stripe_connect_fee_percent', 'stripe_connect_per_payout_fee', 'payment_processing_hour')")
         ).fetchall():
             settings[r[0]] = r[1]
 
-        fee_pct       = float(settings.get('platform_fee_percent', '10')) / 100
+        # None = use the configured schedule (tiers, else flat percent).
+        # Only a per-venue override replaces it, below.
+        fee_pct       = None
         # Per-venue fee_pct override — admin tool. When set, the venue
         # pays the override rate instead of the platform default. Used
         # to recoup lost revenue from venues that route real pay off-
@@ -617,8 +622,6 @@ def _create_booking_transaction(db, gig_id, venue_id, artist_id, pay_amount, gig
                 fee_pct = float(_ov["fee_pct_override"]) / 100
         except Exception:
             pass
-        min_fee_cents = int(float(settings.get('platform_min_fee', '0')) * 100)
-        max_fee_cents = int(float(settings.get('platform_max_fee', '0')) * 100)
         fee_split     = settings.get('platform_fee_split', 'split')
         tx_status     = 'scheduled'
         from backend.services import platform_fees
@@ -662,8 +665,8 @@ def _create_booking_transaction(db, gig_id, venue_id, artist_id, pay_amount, gig
         # could advertise it, win the booking, then toggle it off before
         # the payout fires.
         _venue_absorbs = _venue_absorbs_artist_fee(db, venue_id)
-        total_fee_cents = platform_fees.apply_bounds(int(amount_cents * fee_pct),
-                                                     min_fee_cents, max_fee_cents)
+        total_fee_cents = platform_fees.gross_fee_cents(amount_cents, settings,
+                                                        fee_pct=fee_pct)
         venue_fee, artist_fee = _apply_fee_split(total_fee_cents, fee_split,
                                                  _venue_absorbs, settings)
 
