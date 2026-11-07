@@ -783,6 +783,9 @@ window._adminConfirm = function(opts) {
       set('platformFeeMinMargin',      d.platform_fee_min_margin);
       set('stripeConnectFeePercent',   d.stripe_connect_fee_percent);
       set('stripeConnectPerPayoutFee', d.stripe_connect_per_payout_fee);
+      // Settings have landed — rebuild the schedule rows and reprice
+      // the preview from them.
+      if (window.gfFeeScheduleSync) window.gfFeeScheduleSync();
       set('paymentDelayDays',     d.payment_processing_delay_days);
 
 
@@ -1095,6 +1098,9 @@ window._adminConfirm = function(opts) {
       setField('platformFeeMinMargin',      pay.platform_fee_min_margin);
       setField('stripeConnectFeePercent',   pay.stripe_connect_fee_percent);
       setField('stripeConnectPerPayoutFee', pay.stripe_connect_per_payout_fee);
+      // Settings have landed — rebuild the schedule rows and reprice
+      // the preview from them.
+      if (window.gfFeeScheduleSync) window.gfFeeScheduleSync();
       setField('paymentDelayDays',     pay.payment_processing_delay_days);
       const hour = document.getElementById('paymentProcessingHour');
       if (hour && pay.payment_processing_hour) hour.value = pay.payment_processing_hour;
@@ -1285,3 +1291,269 @@ window._togglePw = function (id, btn) {
   btn.textContent = showing ? '👁' : '🙈';
   btn.style.opacity = showing ? '0.65' : '1';
 };
+
+/* ── Fee schedule editor + live "how we charge" panel ──────────────────
+ *
+ * The schedule used to be one text box containing "500:10,1500:7,0:5",
+ * which is unreadable and was in fact misread. It is rows now; the string
+ * is regenerated into the hidden #platformFeeTiers input so the existing
+ * save path is untouched.
+ *
+ * The panel underneath is rendered from GET /api/admin/fee-preview, which
+ * prices every sample with the SAME call the booking path makes. Nothing
+ * here does fee arithmetic — a second implementation in JavaScript is how
+ * the screen starts disagreeing with what venues are charged.
+ */
+(function () {
+  "use strict";
+
+  function esc(v) {
+    return String(v == null ? "" : v)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function money(n) {
+    return "$" + Number(n).toLocaleString(undefined,
+      { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  // ── the rows ────────────────────────────────────────────────────────
+  // Internal shape: [{upto: <dollars|null>, pct: <number>}], last upto null.
+
+  function parseSpec(spec) {
+    var out = [];
+    String(spec || "").split(",").forEach(function (part) {
+      part = part.trim();
+      if (!part) return;
+      var bits = part.split(":");
+      if (bits.length !== 2) return;
+      var upto = parseFloat(bits[0]), pct = parseFloat(bits[1]);
+      if (isNaN(pct)) return;
+      out.push({ upto: (!upto || upto <= 0) ? null : upto, pct: pct });
+    });
+    if (out.length) out[out.length - 1].upto = null;
+    return out;
+  }
+
+  function toSpec(rows) {
+    if (!rows.length) return "";
+    return rows.map(function (r, i) {
+      var last = i === rows.length - 1;
+      return (last || !r.upto ? "0" : String(r.upto)) + ":" + String(r.pct);
+    }).join(",");
+  }
+
+  var rows = [];
+
+  function render() {
+    var host = document.getElementById("feeTierRows");
+    if (!host) return;
+    if (!rows.length) {
+      host.innerHTML = '<div style="color:var(--text-gray);font-size:0.66rem;">' +
+        "No schedule — the flat Venue % + Artist % above is used instead." +
+        "</div>";
+    } else {
+      // Reads as a sentence per band, with only the two numbers editable:
+      //   "On the first  $[500]  of gig pay      charge [10] %"
+      //   "On the next   $[1500] ...up to        charge  [7] %"
+      //   "On everything above $1,500            charge  [5] %"
+      var prev = 0;
+      host.innerHTML = rows.map(function (r, i) {
+        var last = i === rows.length - 1;
+        var lead, upto;
+        if (last) {
+          lead = rows.length === 1
+            ? "On <strong>all</strong> gig pay"
+            : "On everything <strong>above " + money(prev) + "</strong>";
+          upto = "";
+        } else {
+          lead = (i === 0 ? "On the <strong>first</strong>" :
+                  "Then up to") + (i === 0 ? "" : "");
+          upto = '<input type="number" min="1" step="50" value="' + esc(r.upto) +
+                 '" data-tier-upto="' + i + '" aria-label="band ' + (i + 1) +
+                 ' upper limit in dollars" style="padding:5px;width:96px;font-size:0.68rem;">';
+          prev = r.upto || prev;
+        }
+        return '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;' +
+            'background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.07);' +
+            'border-radius:6px;padding:5px 8px;">' +
+          '<span style="color:var(--text-gray);font-size:0.68rem;min-width:118px;">' + lead + "</span>" +
+          (upto ? '<span style="color:var(--text-gray);font-size:0.68rem;">$</span>' + upto : "") +
+          '<span style="color:var(--text-gray);font-size:0.68rem;margin-left:4px;">charge</span>' +
+          '<input type="number" min="0" max="100" step="0.5" value="' + esc(r.pct) +
+            '" data-tier-pct="' + i + '" aria-label="band ' + (i + 1) +
+            ' percent" style="padding:5px;width:68px;font-size:0.68rem;">' +
+          '<span style="color:var(--text-gray);font-size:0.68rem;">%</span>' +
+          (rows.length > 1
+            ? '<button type="button" data-tier-del="' + i + '" title="Remove this band" ' +
+              'style="margin-left:auto;padding:3px 8px;font-size:0.68rem;background:transparent;border:1px solid rgba(255,255,255,.18);color:var(--text-gray);border-radius:5px;cursor:pointer;">&times;</button>'
+            : "") +
+          "</div>";
+      }).join("");
+    }
+    var hint = document.getElementById("feeTierHint");
+    if (hint) {
+      var rising = rows.some(function (r, i) {
+        return i > 0 && r.pct > rows[i - 1].pct;
+      });
+      hint.innerHTML = !rows.length ? "No schedule set."
+        : "Bands apply in order, like tax brackets &mdash; a $2,000 gig pays each band on its own slice." +
+          (rising ? ' <span style="color:var(--amber,#fbbf24);">Heads up: a later band charges MORE than an earlier one, so bigger gigs pay a higher rate.</span>' : "");
+      hint.title = rows.length ? "Stored as: " + toSpec(rows) : "";
+    }
+    var hidden = document.getElementById("platformFeeTiers");
+    if (hidden) hidden.value = toSpec(rows);
+    // Whenever a schedule is active, the Venue/Artist % boxes set only who
+    // pays — not how much. Say so next to them rather than leaving a field
+    // labelled "Venue Fee (%)" that does not set the fee.
+    document.querySelectorAll(".fee-split-note").forEach(function (el) {
+      el.style.display = rows.length ? "" : "none";
+    });
+    document.querySelectorAll(".fee-flat-note").forEach(function (el) {
+      el.style.display = rows.length ? "none" : "";
+    });
+  }
+
+  function commit() {
+    render();
+    if (typeof window.autoSavePaymentSettings === "function") {
+      window.autoSavePaymentSettings();
+    }
+    setTimeout(loadPreview, 400);   // after the save round-trips
+  }
+
+  document.addEventListener("input", function (e) {
+    var t = e.target;
+    if (!t || !t.dataset) return;
+    if (t.dataset.tierUpto !== undefined) {
+      var i = +t.dataset.tierUpto;
+      if (rows[i]) rows[i].upto = parseFloat(t.value) || null;
+    } else if (t.dataset.tierPct !== undefined) {
+      var j = +t.dataset.tierPct;
+      if (rows[j]) rows[j].pct = parseFloat(t.value) || 0;
+    } else { return; }
+    var hidden = document.getElementById("platformFeeTiers");
+    if (hidden) hidden.value = toSpec(rows);
+  });
+
+  document.addEventListener("change", function (e) {
+    var t = e.target;
+    if (t && t.dataset &&
+        (t.dataset.tierUpto !== undefined || t.dataset.tierPct !== undefined)) {
+      commit();
+    }
+  });
+
+  document.addEventListener("click", function (e) {
+    var t = e.target;
+    if (!t) return;
+    if (t.id === "feeTierAdd") {
+      // Insert below the unbounded top band, INHERITING its rate, so adding
+      // a band changes nothing until a number is edited. Picking a lower
+      // rate here produced schedules that rose with gig size — backwards,
+      // since the whole point is a discount on bigger gigs.
+      var lastUpto = rows.length > 1 ? (rows[rows.length - 2].upto || 0) : 0;
+      var next = lastUpto ? lastUpto * 2 : 500;
+      var inherit = rows.length ? rows[rows.length - 1].pct : 10;
+      rows.splice(Math.max(rows.length - 1, 0), 0, { upto: next, pct: inherit });
+      commit();
+    } else if (t.id === "feeTierFlat") {
+      rows = [{ upto: null, pct: rows.length ? rows[0].pct : 10 }];
+      commit();
+    } else if (t.dataset && t.dataset.tierDel !== undefined) {
+      rows.splice(+t.dataset.tierDel, 1);
+      if (rows.length) rows[rows.length - 1].upto = null;
+      commit();
+    }
+  });
+
+  // ── the panel ───────────────────────────────────────────────────────
+
+  function loadPreview() {
+    var get = window.apiGetSafe || function (u) {
+      return fetch(u, { credentials: "same-origin" }).then(function (r) { return r.json(); });
+    };
+    get("/api/admin/fee-preview").then(renderPreview).catch(function () {
+      var h = document.getElementById("feePreviewHeadline");
+      if (h) h.textContent = "Could not load the fee preview.";
+    });
+  }
+
+  function renderPreview(d) {
+    if (!d || !d.samples) return;
+    var head = document.getElementById("feePreviewHeadline");
+    if (head) {
+      head.innerHTML =
+        "<strong>" + esc(d.headline) + "</strong> &middot; " + esc(d.who_pays) +
+        " &middot; minimum " + money(d.min_fee) +
+        (d.max_fee > 0 ? " &middot; promo cap " + money(d.max_fee) : "") +
+        (d.percents_are_split_only
+          ? '<div style="color:var(--text-gray);margin-top:4px;">The Venue % and Artist % boxes above are only the <em>split</em> while a schedule is set — the schedule decides the amount.</div>'
+          : "");
+    }
+    var v = document.getElementById("feePreviewVerdict");
+    if (v) {
+      v.innerHTML = d.all_profitable
+        ? '<span style="color:#34d399;">&#10003; every gig size profitable &middot; thinnest ' +
+          money(d.worst_net) + "</span>"
+        : '<span style="color:#f87171;font-weight:700;">&#9888; loses money at some gig sizes (' +
+          money(d.worst_net) + ")</span>";
+    }
+    var t = document.getElementById("feePreviewTable");
+    if (t) {
+      var th = function (x, al) {
+        return '<th style="text-align:' + (al || "right") +
+          ';padding:4px 6px;border-bottom:1px solid rgba(255,255,255,.12);' +
+          'color:var(--text-gray);font-weight:600;white-space:nowrap;">' + x + "</th>";
+      };
+      var td = function (x, col) {
+        return '<td style="text-align:right;padding:4px 6px;border-bottom:1px solid rgba(255,255,255,.05);' +
+          (col ? "color:" + col + ";" : "") + 'white-space:nowrap;">' + x + "</td>";
+      };
+      t.innerHTML =
+        "<thead><tr>" + th("Gig pay") + th("Our fee") + th("Rate") +
+        th("Venue pays") + th("Artist gets") + th("Stripe cost") + th("We keep") +
+        "</tr></thead><tbody>" +
+        d.samples.map(function (r) {
+          return "<tr>" +
+            td("<strong>" + money(r.gig_pay) + "</strong>") +
+            td(money(r.fee) + (r.backstop_applied ? " *" : "")) +
+            td(r.effective_pct.toFixed(1) + "%") +
+            td(money(r.venue_pays)) +
+            td(money(r.artist_gets)) +
+            td("&minus;" + money(r.processing_cost), "var(--text-gray)") +
+            td("<strong>" + money(r.net) + "</strong>",
+               r.net > 0 ? "#34d399" : "#f87171") +
+            "</tr>";
+        }).join("") + "</tbody>";
+    }
+    var f = document.getElementById("feePreviewFootnote");
+    if (f) {
+      var p = d.processing || {};
+      var anyBackstop = d.samples.some(function (r) { return r.backstop_applied; });
+      f.innerHTML =
+        "Stripe: " + p.card_pct + "% + " + money(p.card_fixed) +
+        " on the whole charge (gig pay <em>plus</em> our fee), and " +
+        p.connect_pct + "% + " + money(p.connect_fixed) + " on the payout." +
+        (anyBackstop
+          ? ' <strong>*</strong> the ' + money(d.loss_buffer) +
+            " loss buffer had to raise this fee — the schedule or the promo cap would have priced it below cost."
+          : " The " + money(d.loss_buffer) +
+            " loss buffer is not needed at any size shown, which is how it should look.");
+    }
+  }
+
+  // Populate from whatever the settings loader put in the hidden input.
+  function syncFromHidden() {
+    var hidden = document.getElementById("platformFeeTiers");
+    rows = parseSpec(hidden ? hidden.value : "");
+    render();
+  }
+  window.gfFeeScheduleSync = function () { syncFromHidden(); loadPreview(); };
+
+  document.addEventListener("DOMContentLoaded", function () {
+    syncFromHidden();
+    // The settings fetch may land after DOMContentLoaded; re-read shortly.
+    setTimeout(function () { syncFromHidden(); loadPreview(); }, 900);
+  });
+})();

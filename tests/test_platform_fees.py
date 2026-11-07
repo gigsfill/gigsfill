@@ -122,13 +122,28 @@ CAPPED = {"platform_fee_venue_percent": "5", "platform_fee_artist_percent": "0",
     (100,  5.00),   # exactly the floor
     (150,  7.50),   # straight percentage
     (600, 30.00),   # exactly the cap
-    (800, 30.00),   # above the cap
-    (5000, 30.00),  # far above it
+    (800, 30.00),   # above the cap — still safe, cost is ~$26.62
 ])
 def test_the_cap_and_the_floor_bound_the_total(pay_dollars, expected_fee):
     venue, artist = pf.compute(pay_dollars * 100, CAPPED)
     assert venue + artist == int(round(expected_fee * 100))
     assert artist == 0, "artists are free under this configuration"
+
+
+def test_the_cap_stops_binding_once_it_would_cost_money():
+    """2026-11-06: this case used to assert a $5,000 gig paid the $30 cap.
+
+    Collecting $5,000 costs about $158 in Stripe fees — 2.9% + 30c on the
+    whole charge plus 0.25% + 25c on the payout — so honouring a $30 cap
+    there means paying $128 to process a booking. `assert_profitable` runs
+    after the bounds precisely so it can override the cap, and the cases
+    above show the cap is still obeyed everywhere it is safe.
+    """
+    venue, artist = pf.compute(5000 * 100, CAPPED)
+    total = venue + artist
+    assert total > 3000, "the cap must not be honoured at a loss"
+    cost = pf.processing_cost_cents(5000 * 100, total, CAPPED)
+    assert total > cost, f"fee {total} does not cover cost {cost}"
 
 
 def test_no_cap_when_the_setting_is_absent_or_zero():
@@ -150,11 +165,20 @@ def test_the_floor_is_applied_before_the_cap():
     assert pf.apply_bounds(100, min_fee_cents=5000, max_fee_cents=3000) == 3000
 
 
-def test_the_cap_survives_the_split_and_the_two_sides_still_sum():
+def test_the_split_still_halves_whatever_the_total_turns_out_to_be():
+    """The $30 cap on a $1,000 gig is now lifted by the cost backstop (that
+    gig costs ~$32 to collect), so this no longer asserts a literal 3000.
+
+    What must hold is the invariant the test was written for: the two sides
+    sum to the total exactly, with no cent lost or invented, and a 5/5
+    configuration halves it.
+    """
     both = dict(CAPPED, platform_fee_artist_percent="5")
-    venue, artist = pf.compute(100_000, both)      # $1000 at 10%, capped
-    assert venue + artist == 3000
-    assert venue == 1500 and artist == 1500
+    total = pf.gross_fee_cents(100_000, both)
+    venue, artist = pf.compute(100_000, both)
+    assert venue + artist == total
+    assert abs(venue - artist) <= 1, "5/5 must split evenly (remainder to venue)"
+    assert total > 3000, "the cap must not be honoured at a loss"
 
 
 def test_bounds_cents_reads_both_settings():

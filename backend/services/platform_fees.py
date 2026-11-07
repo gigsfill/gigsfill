@@ -138,7 +138,14 @@ def bounds_cents(settings):
 
 def total_fee_cents(amount_cents, venue_pct, artist_pct, min_fee_cents=0,
                     max_fee_cents=0):
-    """Commission on `amount_cents`, floored by the platform minimum.
+    """Flat-percent commission. NOT the entry point — use `gross_fee_cents`.
+
+    Kept because it expresses the flat-percent rule on its own and is useful
+    for reasoning about it, but it knows nothing about the tier schedule and
+    nothing about the cost backstop. Calling it directly is how the billing
+    page ends up quoting a fee the booking path will not charge.
+
+    Commission on `amount_cents`, floored by the platform minimum.
 
     A configuration charging nothing charges nothing — the minimum must not
     resurrect a fee on a platform deliberately set to 0%, which is how
@@ -152,10 +159,22 @@ def total_fee_cents(amount_cents, venue_pct, artist_pct, min_fee_cents=0,
 
 
 def compute(amount_cents, settings, venue_absorbs=False):
-    """One call: amount + settings → (venue_fee_cents, artist_fee_cents)."""
+    """One call: amount + settings → (venue_fee_cents, artist_fee_cents).
+
+    2026-11-07: this used to compute its own total via `total_fee_cents`,
+    which predates the tier schedule — so with tiers configured it returned a
+    split of the OLD flat-percent total and disagreed with what bookings
+    actually charge. On a $1,000 gig under `500:10,1500:7,0:5` the real fee is
+    $85, and this returned a venue share of $50; at venue 10% / artist 0% it
+    returned $100, a share larger than the whole fee.
+
+    Nothing in the payment path called it — the five live sites all call
+    `gross_fee_cents` — but it is the function whose name and docstring invite
+    use, so it was a trap rather than a bug. It now delegates, which is the
+    only way "one source of truth" is true.
+    """
+    total = gross_fee_cents(amount_cents, settings)
     venue_pct, artist_pct = resolve_percents(settings)
-    min_cents, max_cents = bounds_cents(settings)
-    total = total_fee_cents(amount_cents, venue_pct, artist_pct, min_cents, max_cents)
     return split_total(total, venue_pct, artist_pct, venue_absorbs)
 
 

@@ -1081,6 +1081,102 @@ def export_email_templates(admin=Depends(check_admin), db=Depends(get_db)):
 # PAYMENT SETTINGS
 # ==========================================
 
+@router.get("/api/admin/fee-preview")
+def get_fee_preview(admin=Depends(check_admin), db=Depends(get_db)):
+    """What the live fee settings actually do, priced by the real engine.
+
+    The admin screen used to show the raw settings and leave the reader to
+    work out the consequences — which is how a fixed $50 cap sat there for
+    months quietly losing money above a $1,524 gig, and how a "Venue Fee 5%"
+    box kept being read as the rate after the tier schedule took over.
+
+    Every number here comes from `platform_fees.gross_fee_cents`, the same
+    call the booking path makes, so the screen cannot drift from what venues
+    are charged. Deliberately NOT reimplemented in JavaScript for that
+    reason.
+    """
+    from backend.services import platform_fees as _pf
+
+    rows = db.execute(text(
+        "SELECT setting_key, setting_value FROM platform_settings "
+        "WHERE setting_key IN (" +
+        ",".join(f"'{k}'" for k in _pf.SETTING_KEYS) + ")")).fetchall()
+    s = {r[0]: r[1] for r in rows}
+
+    tiers = _pf.parse_tiers(s.get("platform_fee_tiers"))
+    venue_pct, artist_pct = _pf.resolve_percents(s)
+
+    # Plain English, assembled server-side so the sentence and the arithmetic
+    # can never disagree.
+    if tiers:
+        parts, prev = [], 0
+        for upto, pct in tiers:
+            if upto is None:
+                parts.append(f"{pct:g}% above ${prev:,.0f}")
+            else:
+                parts.append(f"{pct:g}% on ${prev:,.0f}–${upto / 100:,.0f}")
+                prev = int(upto / 100)
+        headline = "; ".join(parts)
+        basis = "tiers"
+    else:
+        total_pct = (venue_pct or 0) + (artist_pct or 0)
+        headline = f"flat {total_pct:g}% of gig pay"
+        basis = "flat"
+
+    min_fee = _pf._f(s, "platform_min_fee", 0.0)
+    max_fee = _pf._f(s, "platform_max_fee", 0.0)
+    buffer_ = _pf._f(s, "platform_fee_min_margin", _pf.DEFAULT_MIN_MARGIN)
+
+    samples = []
+    for pay in (100, 300, 500, 800, 1000, 1500, 2000, 3000, 5000):
+        cents = pay * 100
+        fee_c = _pf.gross_fee_cents(cents, s)
+        cost_c = _pf.processing_cost_cents(cents, fee_c, s)
+        v_c, a_c = _pf.split_total(fee_c, venue_pct, artist_pct)
+        samples.append({
+            "gig_pay": pay,
+            "fee": round(fee_c / 100, 2),
+            "effective_pct": round(100.0 * fee_c / cents, 2) if cents else None,
+            "venue_pays": round((cents + v_c) / 100, 2),
+            "artist_gets": round((cents - a_c) / 100, 2),
+            "processing_cost": round(cost_c / 100, 2),
+            "net": round((fee_c - cost_c) / 100, 2),
+            # True when the cost backstop had to step in — i.e. the schedule
+            # or the cap would have priced this below cost on its own.
+            "backstop_applied": fee_c > _pf.apply_bounds(
+                _pf.tiered_fee_cents(cents, tiers) if tiers
+                else int(cents * ((venue_pct or 0) + (artist_pct or 0)) / 100.0),
+                int(min_fee * 100), int(max_fee * 100)),
+        })
+
+    worst = min(samples, key=lambda r: r["net"])
+    return {
+        "basis": basis,
+        "headline": headline,
+        "tiers": [{"upto": (None if u is None else u / 100), "percent": p}
+                  for u, p in tiers],
+        "min_fee": min_fee,
+        "max_fee": max_fee,
+        "loss_buffer": buffer_,
+        "venue_pct": venue_pct,
+        "artist_pct": artist_pct,
+        # With tiers on, these two set only the SPLIT between the parties.
+        # Saying so here keeps the label on the screen honest.
+        "percents_are_split_only": bool(tiers),
+        "who_pays": ("venue pays all of it" if (artist_pct or 0) == 0
+                     else f"venue {venue_pct:g} / artist {artist_pct:g}"),
+        "processing": {
+            "card_pct": _pf._f(s, "stripe_processing_fee_percent", _pf.DEFAULT_CARD_PCT),
+            "card_fixed": _pf._f(s, "stripe_per_transaction_fee", _pf.DEFAULT_CARD_FIXED),
+            "connect_pct": _pf._f(s, "stripe_connect_fee_percent", _pf.DEFAULT_CONNECT_PCT),
+            "connect_fixed": _pf._f(s, "stripe_connect_per_payout_fee", _pf.DEFAULT_CONNECT_FIXED),
+        },
+        "samples": samples,
+        "worst_net": worst["net"],
+        "all_profitable": worst["net"] > 0,
+    }
+
+
 @router.get("/api/admin/payment-settings")
 def get_payment_settings(admin=Depends(check_admin), db=Depends(get_db)):
     """Get all payment-related platform settings"""
