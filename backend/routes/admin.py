@@ -1127,8 +1127,29 @@ def get_fee_preview(admin=Depends(check_admin), db=Depends(get_db)):
     max_fee = _pf._f(s, "platform_max_fee", 0.0)
     buffer_ = _pf._f(s, "platform_fee_min_margin", _pf.DEFAULT_MIN_MARGIN)
 
+    # Sample points are DERIVED FROM THE BANDS, not a fixed list.
+    #
+    # They were hardcoded at 100/300/500/.../5000, so a schedule with edges
+    # at $1,000 and $2,500 produced a table that never showed either edge —
+    # the panel claiming to explain the schedule did not reflect it. Now
+    # every band boundary appears, with a point inside each band and two
+    # beyond the top so the final rate is visible as it flattens.
+    def _sample_points():
+        edges = [int(u / 100) for u, _ in tiers if u is not None]
+        pts = set()
+        prev = 0
+        for e in edges:
+            mid = prev + max(1, (e - prev) // 2)
+            pts.update({mid, e})           # inside the band, and its edge
+            prev = e
+        top = edges[-1] if edges else 1000
+        pts.update({int(top * 1.5), top * 2, top * 4})
+        # A small gig matters most — it is where the minimum fee shows up.
+        pts.add(max(1, int((edges[0] if edges else 100) * 0.1)))
+        return sorted(p for p in pts if p > 0)
+
     samples = []
-    for pay in (100, 300, 500, 800, 1000, 1500, 2000, 3000, 5000):
+    for pay in _sample_points():
         cents = pay * 100
         fee_c = _pf.gross_fee_cents(cents, s)
         cost_c = _pf.processing_cost_cents(cents, fee_c, s)

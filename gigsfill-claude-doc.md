@@ -8,6 +8,22 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-07c (Fee bands show both ends; the screen loses what it did not need):** Four changes from the owner reading the screen back.
+
+  **Each band shows its low AND high end.** `Band 1  $0 to $[1,000]  charge [10]%` / `Band 2  $1,000 to $[2,500]  charge [7.5]%` / `Band 3  $2,500 to and above  charge [5]%`. The **low end is derived and read-only** — it is always where the previous band stopped, so an editable value there could open a gap or an overlap the engine cannot express. It updates **as you type** the band above, not after a save round-trip. Shown as `$1,000 to $2,500` rather than the requested `1,001`: these are marginal brackets over continuous dollars, so a $1,000.50 gig has 50c taxed in the second band — printing 1,001 would imply a gap that does not exist.
+
+  **Venue Share and Artist Share now complement to 100 automatically.** Set artist 30 and venue becomes 70; set venue 100 and artist becomes 0; a value over 100 clamps. Previously only the RATIO was used, so 70/0 behaved exactly like 100/0 — legal but the pair no longer said what it appeared to. Complementing removes the ambiguity rather than warning about it, so the old "these add to 70, not 100" notice is gone.
+
+  **"How we charge, right now" was not reflecting the schedule — a real bug, now fixed.** Its sample rows were hardcoded at 100/300/500/…/5000, so a schedule with edges at $1,000 and $2,500 produced a table showing **neither edge**. Sample points are now **derived from the bands**: every boundary, a point inside each band, two beyond the top, and one small gig where the minimum fee shows. The panel claiming to explain the schedule now demonstrably does.
+
+  **Loss Buffer field removed** at the owner's request — with a sane declining schedule it never binds, and Min Fee already covers small gigs. **The mechanism stays server-side** at 50c and simply never appears; verified it still works, since a hypothetical `0:0.5` schedule on a $5,000 gig would collect $25 against $163 of cost and the hidden backstop lifts it to +50c. Removing the field is cosmetic; removing the protection would not have been.
+
+  **Stripe's rates collapsed into a `<details>`** labelled *"what the processor charges us"* — Card Fee %, Card Fixed $, Payout Fee %, Payout Fixed $. They are not prices the owner sets; they exist so the "we keep" column and the backstop use real numbers. "Payout Fee / Payout Fixed" is Stripe's charge for moving money to the artist's bank (0.25% + 25c per payout), which is what prompted *"what are these??"*.
+
+  Also removed earlier the same day: *Total Fee (%)* and *Max Fee ($)*. The save path tolerates all three absent fields explicitly rather than relying on `get()` returning `''`.
+
+  Files: `app/admin.html`, `app/static/js/admin-platform.js` (`?v=24`), `backend/routes/admin.py`. 956 passing. Verified in a browser: derived lows tracking a live edit, shares complementing across four cases including a clamp, removed fields absent, Stripe block closed by default, chart rows matching the headline.
+
 - **2026-11-07b (The fee screen now matches the mental model it should always have had):** The owner described the model back correctly — *the Fee Schedule decides the amount, the Venue/Artist boxes decide who pays it* — and asked for the screen to say that. It now does.
 
   **Venue Fee / Artist Fee are "Venue Share (%)" and "Artist Share (%)", set to 100 / 0.** Safe to restate because the engine only ever used the **ratio**: 100/0 and 5/0 produce byte-identical charges, asserted by a test, so switching to the clearer numbers repriced nothing. A readout under the row says it in words — *"Of each gig fee, the venue pays 100% and the artist pays nothing"* — and warns when the two do not add to 100, since 70/0 behaves exactly like 100/0 and the numbers would otherwise be lying.

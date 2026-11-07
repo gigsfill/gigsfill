@@ -861,7 +861,9 @@ window._adminConfirm = function(opts) {
     // flat percentage"), so skipping it would make the box impossible to
     // clear from the UI.
     const tiers      = get('platformFeeTiers');
-    const minMargin  = get('platformFeeMinMargin');
+    // Removed from the UI 2026-11-07; the server-side default stands.
+    const minMargin  = document.getElementById('platformFeeMinMargin')
+                         ? get('platformFeeMinMargin') : '';
     const connPct    = get('stripeConnectFeePercent');
     const connFixed  = get('stripeConnectPerPayoutFee');
     const cardPct    = get('stripeProcessingFeePercent');
@@ -1398,43 +1400,42 @@ window._togglePw = function (id, btn) {
         "No schedule — the flat Venue % + Artist % above is used instead." +
         "</div>";
     } else {
-      // Every band reads identically — "On the first/next $X ... charge Y%"
-      // — so the shape never changes as bands are added or removed. The last
-      // band's threshold is NOT editable: it is always "everything above the
-      // highest limit you set", so it is derived from the band above it. An
-      // editable number there was both redundant and a way to create a gap.
+      // Each band shows BOTH ends of its range, because one number per row
+      // read as a mystery. The LOW end is derived and read-only: it is always
+      // where the previous band stopped, so making it editable would allow a
+      // gap or an overlap that the fee engine cannot express. The HIGH end is
+      // the only threshold you set.
+      //
+      // Shown as $0 – $1,000 then $1,000 – $2,500 rather than 1,001: these
+      // are marginal brackets over continuous dollars, so a $1,000.50 gig has
+      // 50c taxed in the second band. There is no gap to skip past, and
+      // printing 1,001 would imply one.
       var prev = 0;
       host.innerHTML = rows.map(function (r, i) {
         var last = i === rows.length - 1;
-        var lead = (i === 0) ? "On the <strong>first</strong>" : "On the <strong>next</strong>";
-        var limit;
-        if (last) {
-          lead = rows.length === 1
-            ? "On <strong>all</strong> gig pay"
-            : "On <strong>everything above</strong>";
-          // Derived, shown in the same slot as the editable limits above so
-          // the columns line up, but as plain text.
-          limit = (rows.length === 1) ? "" :
-            '<span data-tier-derived="1" title="Set by the band above — this one always covers the rest" ' +
-            'style="display:inline-block;padding:5px 7px;width:96px;font-size:0.68rem;' +
-            'border:1px dashed rgba(255,255,255,.14);border-radius:5px;color:var(--text-gray);' +
-            'background:rgba(255,255,255,0.02);cursor:not-allowed;">' + fmt(prev) + "</span>";
-        } else {
-          limit = '<input type="text" inputmode="numeric" data-tier-upto="' + i +
-                  '" value="' + esc(fmt(r.upto)) + '" aria-label="band ' + (i + 1) +
-                  ' upper limit in dollars" style="padding:5px;width:96px;font-size:0.68rem;">';
-          prev = r.upto || prev;
-        }
+        var lowBox =
+          '<span data-tier-low="' + i + '" title="Where the band above stopped — set by that band" ' +
+          'style="display:inline-block;padding:5px 7px;width:92px;font-size:0.68rem;text-align:right;' +
+          'border:1px dashed rgba(255,255,255,.14);border-radius:5px;color:var(--text-gray);' +
+          'background:rgba(255,255,255,0.02);cursor:not-allowed;">$' + fmt(prev) + "</span>";
+        var highBox = last
+          ? '<span data-tier-derived="1" style="display:inline-block;padding:5px 7px;width:92px;' +
+            'font-size:0.68rem;color:var(--text-white);font-weight:600;">and above</span>'
+          : '<input type="text" inputmode="numeric" data-money="1" data-tier-upto="' + i +
+            '" value="' + esc(fmt(r.upto)) + '" aria-label="band ' + (i + 1) +
+            ' upper limit in dollars" style="padding:5px;width:92px;font-size:0.68rem;text-align:right;">';
+        if (!last) prev = r.upto || prev;
         return '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;' +
             'background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.07);' +
             'border-radius:6px;padding:5px 8px;">' +
-          '<span style="color:var(--text-gray);font-size:0.68rem;min-width:132px;">' + lead + "</span>" +
-          '<span style="color:var(--text-gray);font-size:0.68rem;">$</span>' +
-          (limit || '<span style="display:inline-block;width:96px;"></span>') +
-          '<span style="color:var(--text-gray);font-size:0.68rem;margin-left:6px;">charge</span>' +
+          '<span style="color:var(--text-gray);font-size:0.68rem;min-width:62px;">Band ' + (i + 1) + "</span>" +
+          lowBox +
+          '<span style="color:var(--text-gray);font-size:0.68rem;">to</span>' +
+          (last ? highBox : '<span style="color:var(--text-gray);font-size:0.68rem;">$</span>' + highBox) +
+          '<span style="color:var(--text-gray);font-size:0.68rem;margin-left:8px;">charge</span>' +
           '<input type="number" min="0" max="100" step="0.5" value="' + esc(r.pct) +
             '" data-tier-pct="' + i + '" aria-label="band ' + (i + 1) +
-            ' percent" style="padding:5px;width:68px;font-size:0.68rem;">' +
+            ' percent" style="padding:5px;width:66px;font-size:0.68rem;text-align:right;">' +
           '<span style="color:var(--text-gray);font-size:0.68rem;">%</span>' +
           (rows.length > 1
             ? '<button type="button" data-tier-del="' + i + '" title="Remove this band" ' +
@@ -1486,6 +1487,14 @@ window._togglePw = function (id, btn) {
     } else { return; }
     var hidden = document.getElementById("platformFeeTiers");
     if (hidden) hidden.value = toSpec(rows);
+    // Band N's low end IS band N-1's high end, so it has to move as you
+    // type rather than waiting for the save to come back.
+    var prev = 0;
+    rows.forEach(function (r, i) {
+      var low = document.querySelector('[data-tier-low="' + i + '"]');
+      if (low) low.textContent = "$" + fmt(prev);
+      if (i < rows.length - 1) prev = r.upto || prev;
+    });
   });
 
   document.addEventListener("change", function (e) {
@@ -1653,45 +1662,61 @@ window._togglePw = function (id, btn) {
   });
 })();
 
-/* ── "Who pays" readout ───────────────────────────────────────────────
+/* ── Venue / Artist shares: always add to 100 ─────────────────────────
  *
- * The Venue/Artist boxes are shares of the fee, so the useful feedback is
- * the sentence they produce. Also flags a pair that does not add to 100:
- * the engine only uses the RATIO, so 70/0 behaves exactly like 100/0 — not
- * wrong, but not what the numbers appear to say.
+ * They are two halves of one decision, so editing either one sets the other.
+ * Previously they were free numbers and only their RATIO mattered, which
+ * meant 70/0 behaved identically to 100/0 — legal, but the pair no longer
+ * said what it appeared to say. Complementing them removes the ambiguity
+ * instead of warning about it.
  */
 (function () {
   "use strict";
+  function el(id) { return document.getElementById(id); }
+
+  function clamp(n) {
+    if (isNaN(n)) return null;
+    return Math.min(100, Math.max(0, n));
+  }
+
+  function complement(changed) {
+    var vEl = el("platformFeeVenuePercent"), aEl = el("platformFeeArtistPercent");
+    if (!vEl || !aEl) return;
+    var other = (changed === "venue") ? aEl : vEl;
+    var src = (changed === "venue") ? vEl : aEl;
+    var n = clamp(parseFloat(src.value));
+    if (n === null) { render(); return; }
+    if (String(n) !== src.value) src.value = String(n);
+    other.value = String(Math.round((100 - n) * 100) / 100);
+    render();
+  }
+
   function render() {
-    var out = document.getElementById("feeShareReadout");
+    var out = el("feeShareReadout");
     if (!out) return;
-    var v = parseFloat((document.getElementById("platformFeeVenuePercent") || {}).value);
-    var a = parseFloat((document.getElementById("platformFeeArtistPercent") || {}).value);
+    var v = parseFloat((el("platformFeeVenuePercent") || {}).value);
+    var a = parseFloat((el("platformFeeArtistPercent") || {}).value);
     if (isNaN(v)) v = 0;
     if (isNaN(a)) a = 0;
-    var total = v + a;
-    if (total <= 0) {
-      out.innerHTML = '<span style="color:#fbbf24;">Both shares are 0 — no one is charged anything. ' +
-        "That is how a free-trial platform is configured; set one of them above 0 to charge a fee.</span>";
+    if (v + a <= 0) {
+      out.innerHTML = '<span style="color:#fbbf24;">Both shares are 0 &mdash; nobody is charged. ' +
+        "That is how a free platform is configured; set one above 0 to charge a fee.</span>";
       return;
     }
-    var vs = Math.round(1000 * v / total) / 10, as = Math.round(1000 * a / total) / 10;
-    var msg = "Of each gig fee, the <strong>venue pays " + vs + "%</strong>" +
-      (as > 0 ? " and the <strong>artist pays " + as + "%</strong>" : " and the artist pays nothing") + ".";
-    if (Math.abs(total - 100) > 0.01) {
-      msg += ' <span style="color:#fbbf24;">These add to ' + (Math.round(total * 10) / 10) +
-        ", not 100 — only the ratio is used, so this behaves the same as " +
-        vs + "/" + as + ". Worth making them add to 100 so they read true.</span>";
-    }
-    out.innerHTML = msg;
+    out.innerHTML = "Of each gig fee, the <strong>venue pays " + v + "%</strong>" +
+      (a > 0 ? " and the <strong>artist pays " + a + "%</strong>" : " and the artist pays nothing") + ".";
   }
+
   window.gfShareReadout = render;
+
   ["input", "change"].forEach(function (ev) {
     document.addEventListener(ev, function (e) {
-      if (e.target && (e.target.id === "platformFeeVenuePercent" ||
-                       e.target.id === "platformFeeArtistPercent")) render();
+      if (!e.target || !e.target.id) return;
+      if (e.target.id === "platformFeeVenuePercent") complement("venue");
+      else if (e.target.id === "platformFeeArtistPercent") complement("artist");
     });
   });
+
   document.addEventListener("DOMContentLoaded", function () {
     render(); setTimeout(render, 950); setTimeout(render, 2000);
   });
