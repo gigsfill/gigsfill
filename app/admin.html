@@ -1207,62 +1207,29 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
         <!-- Fee & Payout -->
         <div class="content-card" style="padding:12px;margin-top:8px;">
           <div style="font-size:0.8rem;font-weight:700;color:var(--text);margin-bottom:8px;">💰 Platform Fee & Payout Schedule</div>
-          <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:8px;">
+          <!-- ROW 1 — who pays, the floor, and when the artist gets paid.
+               The Venue/Artist boxes are SHARES OF THE FEE (they add to
+               100), not rates: the Fee Schedule below decides the amount.
+               "Total Fee (%)" and "Max Fee ($)" were removed 2026-11-07 —
+               the first was a derived number that only invited the fee to be
+               read off the wrong field, the second was the fixed cap that
+               used to lose money above a $1,524 gig and is no longer part of
+               the model. -->
+          <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:4px;">
             <div class="field">
-              <!-- 2026-10-06: two independent percentages replaced a single
-                   fee + a three-way split mode, which could not express
-                   something like 7% venue / 3% artist. The old total is now
-                   derived (their sum) and shown read-only. -->
-              <label style="font-size:0.68rem;">Venue Fee (%)</label>
-              <input type="number" id="platformFeeVenuePercent" min="0" max="100" step="0.5" placeholder="5" onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }" style="padding:7px;">
-              <small style="color:var(--text-gray);font-size:0.62rem;">Added on top of gig pay. <span class="fee-split-note" style="display:none;color:var(--amber,#fbbf24);">Schedule sets the amount — this only sets who pays.</span></small>
+              <label style="font-size:0.68rem;">Venue Share (%)</label>
+              <input type="number" id="platformFeeVenuePercent" min="0" max="100" step="1" placeholder="100" onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }" style="padding:7px;">
+              <small style="color:var(--text-gray);font-size:0.62rem;">Added on top of gig pay</small>
             </div>
             <div class="field">
-              <label style="font-size:0.68rem;">Artist Fee (%)</label>
-              <input type="number" id="platformFeeArtistPercent" min="0" max="100" step="0.5" placeholder="5" onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }" style="padding:7px;">
-              <small style="color:var(--text-gray);font-size:0.62rem;">Deducted from payout. <span class="fee-split-note" style="display:none;color:var(--amber,#fbbf24);">Share of the fee, not a rate.</span></small>
-            </div>
-            <div class="field">
-              <label style="font-size:0.68rem;">Total Fee (%)</label>
-              <input type="number" id="platformFeePercent" readonly tabindex="-1" style="padding:7px;opacity:0.65;cursor:not-allowed;">
-              <small style="color:var(--text-gray);font-size:0.62rem;"><span class="fee-flat-note">Venue + artist</span><span class="fee-split-note" style="display:none;">Unused while a schedule is set</span></small>
+              <label style="font-size:0.68rem;">Artist Share (%)</label>
+              <input type="number" id="platformFeeArtistPercent" min="0" max="100" step="1" placeholder="0" onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }" style="padding:7px;">
+              <small style="color:var(--text-gray);font-size:0.62rem;">Deducted from payout</small>
             </div>
             <div class="field">
               <label style="font-size:0.68rem;">Min Fee ($)</label>
-              <input type="number" id="platformMinFee" min="0" max="500" step="1" placeholder="20" onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }" style="padding:7px;">
-              <small style="color:var(--text-gray);font-size:0.62rem;">Floor per gig</small>
-            </div>
-            <div class="field">
-              <label style="font-size:0.68rem;">Max Fee ($)</label>
-              <input type="number" id="platformMaxFee" min="0" max="5000" step="1" placeholder="0" onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }" style="padding:7px;">
-              <small style="color:var(--text-gray);font-size:0.62rem;">Promo cap — 0 = none. Not a safety limit.</small>
-            </div>
-            <!-- The schedule, as rows. The machine-readable form lives in the
-                 hidden input below so the existing save path is unchanged. -->
-            <div class="field" style="grid-column:1 / -1;">
-              <label style="font-size:0.68rem;">Fee Schedule</label>
-              <input type="hidden" id="platformFeeTiers">
-              <div id="feeTierRows" style="display:flex;flex-direction:column;gap:6px;margin:4px 0 6px;"></div>
-              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                <button type="button" id="feeTierAdd" style="padding:5px 10px;font-size:0.68rem;background:#1a1a2e;border:1px solid rgba(255,255,255,.18);color:var(--text-white);border-radius:6px;cursor:pointer;">+ Add band</button>
-                <button type="button" id="feeTierFlat" style="padding:5px 10px;font-size:0.68rem;background:#1a1a2e;border:1px solid rgba(255,255,255,.18);color:var(--text-gray);border-radius:6px;cursor:pointer;">Use one flat rate</button>
-                <span id="feeTierHint" style="color:var(--text-gray);font-size:0.62rem;"></span>
-              </div>
-            </div>
-            <div class="field">
-              <label style="font-size:0.68rem;">Loss Buffer ($)</label>
-              <input type="number" id="platformFeeMinMargin" min="0" max="100" step="0.25" placeholder="0.50" onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }" style="padding:7px;">
-              <small style="color:var(--text-gray);font-size:0.62rem;">Min clear after Stripe. Safety only — 0 fee stays free.</small>
-            </div>
-            <div class="field">
-              <label style="font-size:0.68rem;">Connect Fee (%)</label>
-              <input type="number" id="stripeConnectFeePercent" min="0" max="10" step="0.05" placeholder="0.25" onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }" style="padding:7px;">
-              <small style="color:var(--text-gray);font-size:0.62rem;">Stripe payout %</small>
-            </div>
-            <div class="field">
-              <label style="font-size:0.68rem;">Connect Fixed ($)</label>
-              <input type="number" id="stripeConnectPerPayoutFee" min="0" max="10" step="0.05" placeholder="0.25" onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }" style="padding:7px;">
-              <small style="color:var(--text-gray);font-size:0.62rem;">Stripe per payout</small>
+              <input type="text" inputmode="decimal" data-money="1" id="platformMinFee" placeholder="5" onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }" style="padding:7px;">
+              <small style="color:var(--text-gray);font-size:0.62rem;">Baseline — no gig earns less</small>
             </div>
             <div class="field">
               <label style="font-size:0.68rem;">Payout Delay</label>
@@ -1280,6 +1247,56 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
                 <option value="21">9:00 PM</option>
               </select>
               <small style="color:var(--text-gray);font-size:0.62rem;">Daily auto-payout</small>
+            </div>
+          </div>
+          <div id="feeShareReadout" style="font-size:0.66rem;color:var(--text-gray);margin:0 0 10px;line-height:1.5;"></div>
+
+          <!-- The schedule, as rows. The machine-readable form lives in the
+               hidden input below so the existing save path is unchanged. -->
+          <div style="margin-bottom:10px;">
+            <label style="font-size:0.68rem;display:block;margin-bottom:4px;">Fee Schedule <span style="color:var(--text-gray);font-weight:400;">&mdash; what the gig is charged, before the split above</span></label>
+            <input type="hidden" id="platformFeeTiers">
+            <div id="feeTierRows" style="display:flex;flex-direction:column;gap:6px;margin:4px 0 6px;"></div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <button type="button" id="feeTierAdd" style="padding:5px 10px;font-size:0.68rem;background:#1a1a2e;border:1px solid rgba(255,255,255,.18);color:var(--text-white);border-radius:6px;cursor:pointer;">+ Add band</button>
+              <button type="button" id="feeTierFlat" style="padding:5px 10px;font-size:0.68rem;background:#1a1a2e;border:1px solid rgba(255,255,255,.18);color:var(--text-gray);border-radius:6px;cursor:pointer;">Use one flat rate</button>
+              <span id="feeTierHint" style="color:var(--text-gray);font-size:0.62rem;"></span>
+            </div>
+          </div>
+
+          <!-- ROW 2 — not pricing. What Stripe costs us, and the safety net
+               that uses those numbers. Separated and labelled because these
+               three were sitting beside the fee fields with no hint that
+               they are a different kind of thing entirely. -->
+          <div style="font-size:0.68rem;font-weight:700;color:var(--text-gray);margin:2px 0 5px;">
+            Costs &amp; safety net
+            <span style="font-weight:400;">&mdash; not pricing. What Stripe charges us, and the floor that stops a booking losing money.</span>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:8px;">
+            <div class="field">
+              <label style="font-size:0.68rem;">Loss Buffer ($)</label>
+              <input type="text" inputmode="decimal" data-money="1" id="platformFeeMinMargin" placeholder="0.50" onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }" style="padding:7px;">
+              <small style="color:var(--text-gray);font-size:0.62rem;">Least we keep after Stripe. Safety only.</small>
+            </div>
+            <div class="field">
+              <label style="font-size:0.68rem;">Card Fee (%)</label>
+              <input type="number" id="stripeProcessingFeePercent" min="0" max="20" step="0.05" placeholder="2.9" onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }" style="padding:7px;">
+              <small style="color:var(--text-gray);font-size:0.62rem;">Stripe, on the whole charge</small>
+            </div>
+            <div class="field">
+              <label style="font-size:0.68rem;">Card Fixed ($)</label>
+              <input type="text" inputmode="decimal" data-money="1" id="stripePerTransactionFee" placeholder="0.30" onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }" style="padding:7px;">
+              <small style="color:var(--text-gray);font-size:0.62rem;">Stripe, per charge</small>
+            </div>
+            <div class="field">
+              <label style="font-size:0.68rem;">Payout Fee (%)</label>
+              <input type="number" id="stripeConnectFeePercent" min="0" max="10" step="0.05" placeholder="0.25" onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }" style="padding:7px;">
+              <small style="color:var(--text-gray);font-size:0.62rem;">Stripe, paying the artist</small>
+            </div>
+            <div class="field">
+              <label style="font-size:0.68rem;">Payout Fixed ($)</label>
+              <input type="text" inputmode="decimal" data-money="1" id="stripeConnectPerPayoutFee" placeholder="0.25" onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }" style="padding:7px;">
+              <small style="color:var(--text-gray);font-size:0.62rem;">Stripe, per payout</small>
             </div>
           </div>
           <div style="background:rgba(99,91,255,0.08);border:1px solid rgba(99,91,255,0.2);border-radius:6px;padding:8px 10px;">
@@ -2741,7 +2758,7 @@ function switchTemplatesSubTab(tab) {
 </script>
 <script src="/app/static/js/admin-logs.js"></script>
 <script src="/app/static/js/admin-db.js?v=4"></script>
-<script src="/app/static/js/admin-platform.js?v=22"></script>
+<script src="/app/static/js/admin-platform.js?v=23"></script>
 <script src="/app/static/js/admin-payments.js?v=39"></script>
 <script src="/app/static/js/admin-templates.js?v=3"></script>
 <script src="/app/static/js/admin-affiliate.js?v=3"></script>

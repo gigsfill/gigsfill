@@ -165,3 +165,42 @@ def test_processing_cost_counts_the_card_fee_on_our_own_fee():
     with_fee = pf.processing_cost_cents(100000, 5000, BASE)
     without = pf.processing_cost_cents(100000, 0, BASE)
     assert with_fee - without == pytest.approx(5000 * CARD_PCT, abs=2)
+
+
+# ── the shares model, and the trap it creates ─────────────────────────────
+
+def test_shares_only_use_the_ratio_so_100_0_equals_5_0():
+    """The Venue/Artist boxes are shares of the fee, not rates. Setting them
+    to 100/0 must charge exactly what 5/0 charged — if it did not, moving to
+    the clearer numbers would have silently repriced every booking."""
+    a = dict(TIERED, platform_fee_venue_percent="5", platform_fee_artist_percent="0")
+    b = dict(TIERED, platform_fee_venue_percent="100", platform_fee_artist_percent="0")
+    assert pf.compute(100_000, a) == pf.compute(100_000, b)
+    assert pf.gross_fee_cents(100_000, a) == pf.gross_fee_cents(100_000, b)
+
+
+def test_shares_split_the_fee_the_schedule_produced():
+    cfg = dict(TIERED, platform_fee_venue_percent="70", platform_fee_artist_percent="30")
+    total = pf.gross_fee_cents(100_000, cfg)
+    venue, artist = pf.compute(100_000, cfg)
+    assert venue + artist == total
+    assert venue == pytest.approx(total * 0.7, abs=1)
+
+
+def test_a_blank_schedule_would_turn_shares_back_into_rates():
+    """Why the admin endpoint refuses an empty schedule.
+
+    With no tiers, `resolve_percents` treats the SUM of the two boxes as the
+    rate — so 100/0 means the fee IS the gig pay. This test documents the
+    hazard the validation exists to prevent; it is not desired behaviour.
+    """
+    unsafe = dict(TIERED, platform_fee_tiers="",
+                  platform_fee_venue_percent="100", platform_fee_artist_percent="0")
+    assert pf.gross_fee_cents(100_000, unsafe) == 100_000   # a $1,000 fee!
+
+
+def test_a_flat_rate_needs_no_blank_schedule():
+    """The replacement for clearing the box: one band covering everything."""
+    flat = dict(TIERED, platform_fee_tiers="0:10",
+                platform_fee_venue_percent="100", platform_fee_artist_percent="0")
+    assert pf.gross_fee_cents(100_000, flat) == 10_000      # 10% of $1,000

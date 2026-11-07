@@ -1270,7 +1270,22 @@ async def update_payment_settings(request: Request, admin=Depends(check_admin), 
             if not (0.0 <= f <= 100.0):
                 raise HTTPException(400, f"{key} must be between 0 and 100")
         elif key == 'platform_fee_tiers':
-            # Blank is legitimate — it means "use the flat percentage".
+            # 2026-11-07: a blank schedule is now REFUSED.
+            #
+            # The Venue/Artist boxes are shares of the fee (100/0 = the venue
+            # pays all of it). With no schedule, `resolve_percents` treats
+            # their SUM as the rate instead — so clearing this box would turn
+            # "venue pays 100% of the fee" into "the fee is 100% of gig pay",
+            # i.e. a $1,000 charge on a $1,000 gig. Measured, not theorised.
+            #
+            # A flat rate is a one-band schedule ("0:10"), which the admin UI
+            # offers as "Use one flat rate", so nothing is lost by requiring
+            # one.
+            if not s:
+                raise HTTPException(
+                    400, "A fee schedule is required. For a single flat rate "
+                         "use one band covering everything (e.g. '0:10'), or "
+                         "the 'Use one flat rate' button.")
             # Anything non-blank MUST parse: `parse_tiers` returns [] on
             # junk and the fee engine then falls back to the flat rate, so
             # without this an admin could believe a schedule is live while

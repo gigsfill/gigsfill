@@ -700,7 +700,16 @@ window._adminConfirm = function(opts) {
     push(payload, 'demoRequestAdminEmail', 'demo_request_admin_email');
     push(payload, 'demoMeetingUrl',        'demo_meeting_url');
     // Legacy shim: some downstream code still expects the raw `get` closure.
-    const get = id => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+    // Dollar inputs are `type="text"` so they can display a thousands
+    // separator, which means the value read here may be "1,500". The PUT
+    // endpoint does float(value) and would 400 on the comma, so strip it on
+    // the way out for any field marked data-money.
+    const get = id => {
+      const el = document.getElementById(id);
+      if (!el) return '';
+      const raw = el.value.trim();
+      return (el.dataset && el.dataset.money) ? raw.replace(/,/g, '') : raw;
+    };
     const _farMi = get('farBookingAlertMiles');
     if (_farMi !== '') payload.far_booking_alert_miles = _farMi;
     // Rate limits — only include if the field has a value. The PUT endpoint
@@ -783,6 +792,8 @@ window._adminConfirm = function(opts) {
       set('platformFeeMinMargin',      d.platform_fee_min_margin);
       set('stripeConnectFeePercent',   d.stripe_connect_fee_percent);
       set('stripeConnectPerPayoutFee', d.stripe_connect_per_payout_fee);
+      set('stripeProcessingFeePercent', d.stripe_processing_fee_percent);
+      set('stripePerTransactionFee',    d.stripe_per_transaction_fee);
       // Settings have landed — rebuild the schedule rows and reprice
       // the preview from them.
       if (window.gfFeeScheduleSync) window.gfFeeScheduleSync();
@@ -822,7 +833,16 @@ window._adminConfirm = function(opts) {
   });
 
   window.autoSavePaymentSettings = async function () {
-    const get = id => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+    // Dollar inputs are `type="text"` so they can display a thousands
+    // separator, which means the value read here may be "1,500". The PUT
+    // endpoint does float(value) and would 400 on the comma, so strip it on
+    // the way out for any field marked data-money.
+    const get = id => {
+      const el = document.getElementById(id);
+      if (!el) return '';
+      const raw = el.value.trim();
+      return (el.dataset && el.dataset.money) ? raw.replace(/,/g, '') : raw;
+    };
     // Test Mode removed (Jul 1 2026): no longer sends payments_enabled.
     const payload = {};
     // Only include fee fields if they have a non-empty value — prevents wiping DB values
@@ -831,7 +851,11 @@ window._adminConfirm = function(opts) {
     const venuePct  = get('platformFeeVenuePercent');
     const artistPct = get('platformFeeArtistPercent');
     const minFee     = get('platformMinFee');
-    const maxFee     = get('platformMaxFee');
+    // platformMaxFee and platformFeePercent were removed from the UI on
+    // 2026-11-07. `get` returns '' for a missing element, so these simply
+    // stop being sent and the stored values are left alone — but be explicit
+    // rather than relying on that.
+    const maxFee     = document.getElementById('platformMaxFee') ? get('platformMaxFee') : '';
     // The fee schedule. Sent even when BLANK — unlike the numeric fields
     // above, an empty tier string is a meaningful choice ("go back to the
     // flat percentage"), so skipping it would make the box impossible to
@@ -840,6 +864,8 @@ window._adminConfirm = function(opts) {
     const minMargin  = get('platformFeeMinMargin');
     const connPct    = get('stripeConnectFeePercent');
     const connFixed  = get('stripeConnectPerPayoutFee');
+    const cardPct    = get('stripeProcessingFeePercent');
+    const cardFixed  = get('stripePerTransactionFee');
     const delayDays  = get('paymentDelayDays');
     const payHour    = get('paymentProcessingHour');
     if (venuePct !== '')    payload.platform_fee_venue_percent     = venuePct;
@@ -851,6 +877,8 @@ window._adminConfirm = function(opts) {
     if (minMargin !== '')   payload.platform_fee_min_margin        = minMargin;
     if (connPct !== '')     payload.stripe_connect_fee_percent     = connPct;
     if (connFixed !== '')   payload.stripe_connect_per_payout_fee  = connFixed;
+    if (cardPct !== '')     payload.stripe_processing_fee_percent   = cardPct;
+    if (cardFixed !== '')   payload.stripe_per_transaction_fee      = cardFixed;
     if (delayDays !== '')   payload.payment_processing_delay_days  = delayDays;
     if (payHour)            payload.payment_processing_hour        = payHour;
     // Only include Stripe keys if they are non-empty and not masked (avoid overwriting with blanks)
@@ -1098,6 +1126,8 @@ window._adminConfirm = function(opts) {
       setField('platformFeeMinMargin',      pay.platform_fee_min_margin);
       setField('stripeConnectFeePercent',   pay.stripe_connect_fee_percent);
       setField('stripeConnectPerPayoutFee', pay.stripe_connect_per_payout_fee);
+      setField('stripeProcessingFeePercent', pay.stripe_processing_fee_percent);
+      setField('stripePerTransactionFee',    pay.stripe_per_transaction_fee);
       // Settings have landed — rebuild the schedule rows and reprice
       // the preview from them.
       if (window.gfFeeScheduleSync) window.gfFeeScheduleSync();
@@ -1316,6 +1346,21 @@ window._togglePw = function (id, btn) {
     return "$" + Number(n).toLocaleString(undefined,
       { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
+  // Thousands separators in the dollar inputs, so 1500 reads as 1,500.
+  // `type="number"` cannot display a comma — the browser rejects the value
+  // and the box goes blank — so those fields are `type="text"` with
+  // inputmode, and every read strips the separators again.
+  function fmt(n) {
+    if (n === null || n === undefined || n === "") return "";
+    var v = Number(String(n).replace(/[^0-9.\-]/g, ""));
+    if (isNaN(v)) return "";
+    return v.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  }
+  function num(v) {
+    var n = parseFloat(String(v === null || v === undefined ? "" : v)
+                         .replace(/[^0-9.\-]/g, ""));
+    return isNaN(n) ? null : n;
+  }
 
   // ── the rows ────────────────────────────────────────────────────────
   // Internal shape: [{upto: <dollars|null>, pct: <number>}], last upto null.
@@ -1327,7 +1372,7 @@ window._togglePw = function (id, btn) {
       if (!part) return;
       var bits = part.split(":");
       if (bits.length !== 2) return;
-      var upto = parseFloat(bits[0]), pct = parseFloat(bits[1]);
+      var upto = num(bits[0]), pct = num(bits[1]);
       if (isNaN(pct)) return;
       out.push({ upto: (!upto || upto <= 0) ? null : upto, pct: pct });
     });
@@ -1353,33 +1398,40 @@ window._togglePw = function (id, btn) {
         "No schedule — the flat Venue % + Artist % above is used instead." +
         "</div>";
     } else {
-      // Reads as a sentence per band, with only the two numbers editable:
-      //   "On the first  $[500]  of gig pay      charge [10] %"
-      //   "On the next   $[1500] ...up to        charge  [7] %"
-      //   "On everything above $1,500            charge  [5] %"
+      // Every band reads identically — "On the first/next $X ... charge Y%"
+      // — so the shape never changes as bands are added or removed. The last
+      // band's threshold is NOT editable: it is always "everything above the
+      // highest limit you set", so it is derived from the band above it. An
+      // editable number there was both redundant and a way to create a gap.
       var prev = 0;
       host.innerHTML = rows.map(function (r, i) {
         var last = i === rows.length - 1;
-        var lead, upto;
+        var lead = (i === 0) ? "On the <strong>first</strong>" : "On the <strong>next</strong>";
+        var limit;
         if (last) {
           lead = rows.length === 1
             ? "On <strong>all</strong> gig pay"
-            : "On everything <strong>above " + money(prev) + "</strong>";
-          upto = "";
+            : "On <strong>everything above</strong>";
+          // Derived, shown in the same slot as the editable limits above so
+          // the columns line up, but as plain text.
+          limit = (rows.length === 1) ? "" :
+            '<span data-tier-derived="1" title="Set by the band above — this one always covers the rest" ' +
+            'style="display:inline-block;padding:5px 7px;width:96px;font-size:0.68rem;' +
+            'border:1px dashed rgba(255,255,255,.14);border-radius:5px;color:var(--text-gray);' +
+            'background:rgba(255,255,255,0.02);cursor:not-allowed;">' + fmt(prev) + "</span>";
         } else {
-          lead = (i === 0 ? "On the <strong>first</strong>" :
-                  "Then up to") + (i === 0 ? "" : "");
-          upto = '<input type="number" min="1" step="50" value="' + esc(r.upto) +
-                 '" data-tier-upto="' + i + '" aria-label="band ' + (i + 1) +
-                 ' upper limit in dollars" style="padding:5px;width:96px;font-size:0.68rem;">';
+          limit = '<input type="text" inputmode="numeric" data-tier-upto="' + i +
+                  '" value="' + esc(fmt(r.upto)) + '" aria-label="band ' + (i + 1) +
+                  ' upper limit in dollars" style="padding:5px;width:96px;font-size:0.68rem;">';
           prev = r.upto || prev;
         }
         return '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;' +
             'background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.07);' +
             'border-radius:6px;padding:5px 8px;">' +
-          '<span style="color:var(--text-gray);font-size:0.68rem;min-width:118px;">' + lead + "</span>" +
-          (upto ? '<span style="color:var(--text-gray);font-size:0.68rem;">$</span>' + upto : "") +
-          '<span style="color:var(--text-gray);font-size:0.68rem;margin-left:4px;">charge</span>' +
+          '<span style="color:var(--text-gray);font-size:0.68rem;min-width:132px;">' + lead + "</span>" +
+          '<span style="color:var(--text-gray);font-size:0.68rem;">$</span>' +
+          (limit || '<span style="display:inline-block;width:96px;"></span>') +
+          '<span style="color:var(--text-gray);font-size:0.68rem;margin-left:6px;">charge</span>' +
           '<input type="number" min="0" max="100" step="0.5" value="' + esc(r.pct) +
             '" data-tier-pct="' + i + '" aria-label="band ' + (i + 1) +
             ' percent" style="padding:5px;width:68px;font-size:0.68rem;">' +
@@ -1427,10 +1479,10 @@ window._togglePw = function (id, btn) {
     if (!t || !t.dataset) return;
     if (t.dataset.tierUpto !== undefined) {
       var i = +t.dataset.tierUpto;
-      if (rows[i]) rows[i].upto = parseFloat(t.value) || null;
+      if (rows[i]) rows[i].upto = num(t.value) || null;
     } else if (t.dataset.tierPct !== undefined) {
       var j = +t.dataset.tierPct;
-      if (rows[j]) rows[j].pct = parseFloat(t.value) || 0;
+      if (rows[j]) rows[j].pct = num(t.value) || 0;
     } else { return; }
     var hidden = document.getElementById("platformFeeTiers");
     if (hidden) hidden.value = toSpec(rows);
@@ -1549,11 +1601,98 @@ window._togglePw = function (id, btn) {
     rows = parseSpec(hidden ? hidden.value : "");
     render();
   }
-  window.gfFeeScheduleSync = function () { syncFromHidden(); loadPreview(); };
+  window.gfFeeScheduleSync = function () {
+    syncFromHidden();
+    loadPreview();
+    if (window.gfFormatMoneyFields) window.gfFormatMoneyFields();
+    if (window.gfShareReadout) window.gfShareReadout();
+  };
 
   document.addEventListener("DOMContentLoaded", function () {
     syncFromHidden();
     // The settings fetch may land after DOMContentLoaded; re-read shortly.
     setTimeout(function () { syncFromHidden(); loadPreview(); }, 900);
+  });
+})();
+
+/* ── Dollar fields: commas while reading, plain numbers while typing ───
+ *
+ * Applies to every input marked data-money. Format on blur and on load;
+ * strip on focus so editing is not fighting the cursor. The save path reads
+ * these with get(), so the comma has to come out before the value is sent —
+ * done here rather than in each caller.
+ */
+(function () {
+  "use strict";
+  function strip(v) { return String(v || "").replace(/[^0-9.\-]/g, ""); }
+  function pretty(v) {
+    var n = parseFloat(strip(v));
+    if (isNaN(n)) return "";
+    return n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  }
+  function all() { return document.querySelectorAll("input[data-money]"); }
+
+  document.addEventListener("focusin", function (e) {
+    if (e.target && e.target.matches && e.target.matches("input[data-money]")) {
+      e.target.value = strip(e.target.value);
+    }
+  });
+  document.addEventListener("focusout", function (e) {
+    if (e.target && e.target.matches && e.target.matches("input[data-money]")) {
+      e.target.value = pretty(e.target.value);
+    }
+  });
+  // The settings loader writes raw values straight into these, so reformat
+  // shortly after load and whenever the schedule editor re-syncs.
+  function reformat() { all().forEach(function (el) {
+    if (document.activeElement !== el) el.value = pretty(el.value);
+  }); }
+  window.gfFormatMoneyFields = reformat;
+  document.addEventListener("DOMContentLoaded", function () {
+    reformat(); setTimeout(reformat, 950); setTimeout(reformat, 2000);
+  });
+})();
+
+/* ── "Who pays" readout ───────────────────────────────────────────────
+ *
+ * The Venue/Artist boxes are shares of the fee, so the useful feedback is
+ * the sentence they produce. Also flags a pair that does not add to 100:
+ * the engine only uses the RATIO, so 70/0 behaves exactly like 100/0 — not
+ * wrong, but not what the numbers appear to say.
+ */
+(function () {
+  "use strict";
+  function render() {
+    var out = document.getElementById("feeShareReadout");
+    if (!out) return;
+    var v = parseFloat((document.getElementById("platformFeeVenuePercent") || {}).value);
+    var a = parseFloat((document.getElementById("platformFeeArtistPercent") || {}).value);
+    if (isNaN(v)) v = 0;
+    if (isNaN(a)) a = 0;
+    var total = v + a;
+    if (total <= 0) {
+      out.innerHTML = '<span style="color:#fbbf24;">Both shares are 0 — no one is charged anything. ' +
+        "That is how a free-trial platform is configured; set one of them above 0 to charge a fee.</span>";
+      return;
+    }
+    var vs = Math.round(1000 * v / total) / 10, as = Math.round(1000 * a / total) / 10;
+    var msg = "Of each gig fee, the <strong>venue pays " + vs + "%</strong>" +
+      (as > 0 ? " and the <strong>artist pays " + as + "%</strong>" : " and the artist pays nothing") + ".";
+    if (Math.abs(total - 100) > 0.01) {
+      msg += ' <span style="color:#fbbf24;">These add to ' + (Math.round(total * 10) / 10) +
+        ", not 100 — only the ratio is used, so this behaves the same as " +
+        vs + "/" + as + ". Worth making them add to 100 so they read true.</span>";
+    }
+    out.innerHTML = msg;
+  }
+  window.gfShareReadout = render;
+  ["input", "change"].forEach(function (ev) {
+    document.addEventListener(ev, function (e) {
+      if (e.target && (e.target.id === "platformFeeVenuePercent" ||
+                       e.target.id === "platformFeeArtistPercent")) render();
+    });
+  });
+  document.addEventListener("DOMContentLoaded", function () {
+    render(); setTimeout(render, 950); setTimeout(render, 2000);
   });
 })();
