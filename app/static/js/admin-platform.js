@@ -1419,8 +1419,9 @@ window._togglePw = function (id, btn) {
           'border:1px dashed rgba(255,255,255,.14);border-radius:5px;color:var(--text-gray);' +
           'background:rgba(255,255,255,0.02);cursor:not-allowed;">$' + fmt(prev) + "</span>";
         var highBox = last
-          ? '<span data-tier-derived="1" style="display:inline-block;padding:5px 7px;width:92px;' +
-            'font-size:0.68rem;color:var(--text-white);font-weight:600;">and above</span>'
+          ? '<span data-tier-derived="1" style="display:inline-block;padding:5px;width:92px;' +
+            'border:1px solid transparent;font-size:0.68rem;color:var(--text-white);' +
+            'font-weight:600;">and above</span>'
           : '<input type="text" inputmode="numeric" data-money="1" data-tier-upto="' + i +
             '" value="' + esc(fmt(r.upto)) + '" aria-label="band ' + (i + 1) +
             ' upper limit in dollars" style="padding:5px;width:92px;font-size:0.68rem;text-align:right;">';
@@ -1431,7 +1432,11 @@ window._togglePw = function (id, btn) {
           '<span style="color:var(--text-gray);font-size:0.68rem;min-width:62px;">Band ' + (i + 1) + "</span>" +
           lowBox +
           '<span style="color:var(--text-gray);font-size:0.68rem;">to</span>' +
-          (last ? highBox : '<span style="color:var(--text-gray);font-size:0.68rem;">$</span>' + highBox) +
+          // The "$" shows on every row including the last, which reads
+          // "$2,500 to $ and above". Keeping the same glyph in the same slot
+          // is what makes charge / % / delete line up down the column —
+          // hiding it on the last row left everything after it 2px adrift.
+          '<span style="color:var(--text-gray);font-size:0.68rem;">$</span>' + highBox +
           '<span style="color:var(--text-gray);font-size:0.68rem;margin-left:8px;">charge</span>' +
           '<input type="number" min="0" max="100" step="0.5" value="' + esc(r.pct) +
             '" data-tier-pct="' + i + '" aria-label="band ' + (i + 1) +
@@ -1572,13 +1577,22 @@ window._togglePw = function (id, btn) {
           (col ? "color:" + col + ";" : "") + 'white-space:nowrap;">' + x + "</td>";
       };
       t.innerHTML =
-        "<thead><tr>" + th("Gig pay") + th("Our fee") + th("Rate") +
+        "<thead><tr>" + th("Gig pay") + th("Our fee") + th("Blended") +
         th("Venue pays") + th("Artist gets") + th("Stripe cost") + th("We keep") +
         "</tr></thead><tbody>" +
         d.samples.map(function (r) {
           return "<tr>" +
             td("<strong>" + money(r.gig_pay) + "</strong>") +
-            td(money(r.fee) + (r.backstop_applied ? " *" : "")) +
+            // The arithmetic under the number, so a blended 8.9% on a
+            // schedule of 10 / 7.5 / 5 reads as a sum rather than a mistake.
+            td("<strong>" + money(r.fee) + "</strong>" +
+               (r.backstop_applied ? " *" : "") +
+               ((r.breakdown && r.breakdown.length > 1)
+                 ? '<div style="color:var(--text-gray);font-size:0.58rem;font-weight:400;">' +
+                   r.breakdown.map(function (x) {
+                     return x.percent + "%&times;" + money(x.on).replace(".00", "");
+                   }).join(" + ") + "</div>"
+                 : "")) +
             td(r.effective_pct.toFixed(1) + "%") +
             td(money(r.venue_pays)) +
             td(money(r.artist_gets)) +
@@ -1593,6 +1607,9 @@ window._togglePw = function (id, btn) {
       var p = d.processing || {};
       var anyBackstop = d.samples.some(function (r) { return r.backstop_applied; });
       f.innerHTML =
+        "<strong>Blended</strong> is the fee as a share of the whole gig &mdash; each band " +
+        "applies only to its own slice, so it lands between your band rates and is never " +
+        "one of them. " +
         "Stripe: " + p.card_pct + "% + " + money(p.card_fixed) +
         " on the whole charge (gig pay <em>plus</em> our fee), and " +
         p.connect_pct + "% + " + money(p.connect_fixed) + " on the payout." +

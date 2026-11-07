@@ -1154,8 +1154,29 @@ def get_fee_preview(admin=Depends(check_admin), db=Depends(get_db)):
         fee_c = _pf.gross_fee_cents(cents, s)
         cost_c = _pf.processing_cost_cents(cents, fee_c, s)
         v_c, a_c = _pf.split_total(fee_c, venue_pct, artist_pct)
+        # How the fee was built, band by band. Without this the Rate column
+        # shows a BLENDED number — a $1,750 gig under 10%/7.5%/5% pays
+        # $156.25, i.e. 8.93%, which is not any band's rate and reads as an
+        # error. Showing "10% x $1,000 + 7.5% x $750" makes the arithmetic
+        # self-evident instead of mysterious.
+        breakdown = []
+        _prev = 0
+        for _upto, _pct in tiers:
+            if cents <= _prev:
+                break
+            _top = cents if _upto is None else min(cents, _upto)
+            _slice = _top - _prev
+            if _slice > 0:
+                breakdown.append({
+                    "percent": _pct,
+                    "on": round(_slice / 100, 2),
+                    "amount": round(_slice * _pct / 100.0 / 100, 2),
+                })
+            _prev = _top if _upto is None else _upto
+
         samples.append({
             "gig_pay": pay,
+            "breakdown": breakdown,
             "fee": round(fee_c / 100, 2),
             "effective_pct": round(100.0 * fee_c / cents, 2) if cents else None,
             "venue_pays": round((cents + v_c) / 100, 2),

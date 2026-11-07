@@ -8,6 +8,16 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-07d (Band rows line up; the chart shows its own arithmetic):** Two reports, one cosmetic and one that was a genuine readability failure.
+
+  **Band 3 sat 2px left of the rows above.** Measured, not eyeballed: the `charge` label started at x=363 on band 3 and x=361 on bands 1-2. Two causes, both box-model. The `$` glyph was hidden on the last row, and its derived "and above" span used `padding:5px 7px` with no border while the editable inputs use `padding:5px` plus a 1px border — 106px against 104px. The `$` now shows on every row (reading **"$2,500 to $ and above"**, which the owner asked for directly) and the span carries a transparent 1px border so both boxes measure identically. Re-measured: **0px spread** on `charge`, the percent input and the `%` sign.
+
+  **The chart's "Rate" column was showing a blended rate with no hint that it was blended.** On a 10% / 7.5% / 5% schedule a $1,750 gig pays 10% of the first $1,000 plus 7.5% of the next $750 = $156.25, i.e. **8.93%** — arithmetically right, but 8.9% is not any band's rate, so it reads as a bug. That is the second time the panel has misled about the schedule it exists to explain.
+
+  The column is now **"Blended"**, each fee shows its own working underneath (`10%×$1,000 + 7.5%×$750`), and the footnote states that each band applies only to its own slice so the figure lands between the band rates and is never one of them. The breakdown is computed server-side in `get_fee_preview` from the same tiers the engine uses — not re-derived in JS.
+
+  Files: `app/admin.html`, `app/static/js/admin-platform.js` (`?v=25`), `backend/routes/admin.py`. 956 passing.
+
 - **2026-11-07c (Fee bands show both ends; the screen loses what it did not need):** Four changes from the owner reading the screen back.
 
   **Each band shows its low AND high end.** `Band 1  $0 to $[1,000]  charge [10]%` / `Band 2  $1,000 to $[2,500]  charge [7.5]%` / `Band 3  $2,500 to and above  charge [5]%`. The **low end is derived and read-only** — it is always where the previous band stopped, so an editable value there could open a gap or an overlap the engine cannot express. It updates **as you type** the band above, not after a save round-trip. Shown as `$1,000 to $2,500` rather than the requested `1,001`: these are marginal brackets over continuous dollars, so a $1,000.50 gig has 50c taxed in the second band — printing 1,001 would imply a gap that does not exist.

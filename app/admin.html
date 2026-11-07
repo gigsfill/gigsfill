@@ -1274,28 +1274,36 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
                a last resort and simply never shows. -->
           <details style="margin-bottom:10px;">
             <summary style="cursor:pointer;font-size:0.68rem;color:var(--text-gray);">
-              Stripe's rates <span style="font-weight:400;">&mdash; what the processor charges us. Rarely change; only edit if Stripe changes its pricing.</span>
+              Stripe's rates <span style="font-weight:400;">&mdash; what the processor charges us, not prices you set. Rarely change.</span>
             </summary>
+            <p style="color:var(--text-gray);font-size:0.64rem;line-height:1.55;margin:7px 0 2px;">
+              Every booking costs us <strong>two</strong> Stripe transactions, each priced
+              separately. <strong>Card</strong> is what Stripe takes to collect from the venue
+              &mdash; charged on the whole amount, gig pay <em>plus</em> our fee, so Stripe takes a
+              cut of our cut. <strong>Payout</strong> is what Stripe takes to deposit the artist's
+              pay into their bank a day after the gig. Both are subtracted in the
+              &ldquo;Stripe cost&rdquo; column below.
+            </p>
             <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:8px 0 4px;">
               <div class="field">
                 <label style="font-size:0.68rem;">Card Fee (%)</label>
                 <input type="number" id="stripeProcessingFeePercent" min="0" max="20" step="0.05" placeholder="2.9" onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }" style="padding:7px;">
-                <small style="color:var(--text-gray);font-size:0.62rem;">Taking the venue's card payment</small>
+                <small style="color:var(--text-gray);font-size:0.62rem;">Stripe's cut for charging the venue's card</small>
               </div>
               <div class="field">
                 <label style="font-size:0.68rem;">Card Fixed ($)</label>
                 <input type="text" inputmode="decimal" data-money="1" id="stripePerTransactionFee" placeholder="0.30" onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }" style="padding:7px;">
-                <small style="color:var(--text-gray);font-size:0.62rem;">Per card charge</small>
+                <small style="color:var(--text-gray);font-size:0.62rem;">Flat amount per card charge</small>
               </div>
               <div class="field">
                 <label style="font-size:0.68rem;">Payout Fee (%)</label>
                 <input type="number" id="stripeConnectFeePercent" min="0" max="10" step="0.05" placeholder="0.25" onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }" style="padding:7px;">
-                <small style="color:var(--text-gray);font-size:0.62rem;">Sending money to the artist's bank</small>
+                <small style="color:var(--text-gray);font-size:0.62rem;">Stripe's cut for depositing the artist's pay</small>
               </div>
               <div class="field">
                 <label style="font-size:0.68rem;">Payout Fixed ($)</label>
                 <input type="text" inputmode="decimal" data-money="1" id="stripeConnectPerPayoutFee" placeholder="0.25" onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }" style="padding:7px;">
-                <small style="color:var(--text-gray);font-size:0.62rem;">Per payout to an artist</small>
+                <small style="color:var(--text-gray);font-size:0.62rem;">Flat amount per bank deposit</small>
               </div>
             </div>
           </details>
@@ -2758,7 +2766,7 @@ function switchTemplatesSubTab(tab) {
 </script>
 <script src="/app/static/js/admin-logs.js"></script>
 <script src="/app/static/js/admin-db.js?v=4"></script>
-<script src="/app/static/js/admin-platform.js?v=24"></script>
+<script src="/app/static/js/admin-platform.js?v=25"></script>
 <script src="/app/static/js/admin-payments.js?v=39"></script>
 <script src="/app/static/js/admin-templates.js?v=3"></script>
 <script src="/app/static/js/admin-affiliate.js?v=3"></script>
