@@ -277,7 +277,7 @@ window._adminConfirm = function(opts) {
     // delete paths in the venue/artist-facing UIs.
     const showDelete = (_dsType === 'users');
     const trashHead = showDelete
-      ? '<th style="padding:6px 4px;text-align:right;font-size:0.7rem;color:var(--text-gray);border-bottom:1px solid var(--border);white-space:nowrap;"></th>'
+      ? '<th style="padding:6px 4px;text-align:center;font-size:0.7rem;color:var(--text-gray);border-bottom:1px solid var(--border);white-space:nowrap;"></th>'
       : '';
 
     const _fmt12h = (t) => {
@@ -302,7 +302,7 @@ window._adminConfirm = function(opts) {
       if (showDelete) {
         const uid = parseInt(row.id, 10) || 0;
         const email = String(row.email || '').replace(/'/g, "\\'").replace(/"/g, '&quot;');
-        trashCell = `<td style="padding:5px 4px;text-align:right;border-bottom:1px solid rgba(255,255,255,0.04);">
+        trashCell = `<td style="padding:5px 4px;text-align:center;border-bottom:1px solid rgba(255,255,255,0.04);">
           <button onclick="window.adminDeleteUser(${uid}, '${email}')"
                   title="Force-delete this user (cascades to their artists / venues)"
                   style="background:transparent;border:0;color:#94a3b8;font-size:0.85rem;cursor:pointer;padding:2px 6px;border-radius:4px;line-height:1;"
@@ -1415,7 +1415,7 @@ window._togglePw = function (id, btn) {
         var last = i === rows.length - 1;
         var lowBox =
           '<span data-tier-low="' + i + '" title="Where the band above stopped — set by that band" ' +
-          'style="display:inline-block;padding:5px 7px;width:92px;font-size:0.68rem;text-align:right;' +
+          'style="display:inline-block;padding:5px 7px;width:92px;font-size:0.68rem;text-align:center;' +
           'border:1px dashed rgba(255,255,255,.14);border-radius:5px;color:var(--text-gray);' +
           'background:rgba(255,255,255,0.02);cursor:not-allowed;">$' + fmt(prev) + "</span>";
         var highBox = last
@@ -1424,7 +1424,7 @@ window._togglePw = function (id, btn) {
             'font-weight:600;">and above</span>'
           : '<input type="text" inputmode="numeric" data-money="1" data-tier-upto="' + i +
             '" value="' + esc(fmt(r.upto)) + '" aria-label="band ' + (i + 1) +
-            ' upper limit in dollars" style="padding:5px;width:92px;font-size:0.68rem;text-align:right;">';
+            ' upper limit in dollars" style="padding:5px;width:92px;font-size:0.68rem;text-align:center;">';
         if (!last) prev = r.upto || prev;
         return '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;' +
             'background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.07);' +
@@ -1440,7 +1440,7 @@ window._togglePw = function (id, btn) {
           '<span style="color:var(--text-gray);font-size:0.68rem;margin-left:8px;">charge</span>' +
           '<input type="number" min="0" max="100" step="0.5" value="' + esc(r.pct) +
             '" data-tier-pct="' + i + '" aria-label="band ' + (i + 1) +
-            ' percent" style="padding:5px;width:66px;font-size:0.68rem;text-align:right;">' +
+            ' percent" style="padding:5px;width:66px;font-size:0.68rem;text-align:center;">' +
           '<span style="color:var(--text-gray);font-size:0.68rem;">%</span>' +
           (rows.length > 1
             ? '<button type="button" data-tier-del="' + i + '" title="Remove this band" ' +
@@ -1573,6 +1573,8 @@ window._togglePw = function (id, btn) {
           'color:var(--text-gray);font-weight:600;white-space:nowrap;">' + x + "</th>";
       };
       var td = function (x, col) {
+        // Right, not centred: these are columns of money and the digits must
+        // line up. Only the fee-schedule inputs are centred.
         return '<td style="text-align:right;padding:4px 6px;border-bottom:1px solid rgba(255,255,255,.05);' +
           (col ? "color:" + col + ";" : "") + 'white-space:nowrap;">' + x + "</td>";
       };
