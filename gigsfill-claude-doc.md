@@ -8,6 +8,30 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-09 (Self-pay venues: GigsFill organises the gig, the venue pays the artist):** A venue that wants the calendar, roster, contracts and blasts but intends to pay its artists directly. GigsFill never touches the gig money, so no card charge on the gig amount and no Connect payout — only a fee for the tools.
+
+  **Reuses the branch that already skipped Stripe** rather than adding a second one. `venue_payment_overrides.payments_suspended` keeps its exact meaning ("do not move money for this venue") and is untouched; a new `billing_mode` column is the only thing separating the two cases:
+
+  | payments_suspended | billing_mode | meaning |
+  |---|---|---|
+  | 0 | — | standard: we charge the card, we pay the artist |
+  | 1 | NULL | free trial: no money, **no fee** |
+  | 1 | `self_pay` | venue pays artists directly, **a fee accrues** |
+
+  **Why flat is the default, and it is not an arbitrary preference.** On full service the pay figure *must* be real because the card gets charged for it — the model is self-policing. On self-pay GigsFill never sees the money, so a percentage rests on a number the venue types in and nobody can check. A flat fee has no base to under-report. The percentage option exists (a venue still has to publish a believable figure to attract artists at all) and is offered in Admin → Payments as a radio pair with its own box each: **flat $5** / **percent 5%**, validated server-side, with an amber note on the percentage saying the base is unverifiable.
+
+  **The economics are better than the headline suggests**, which is the real argument for offering it: full service keeps about **64c** of every dollar it charges (Stripe takes 2.9% of gig pay *plus* our fee, plus a payout fee), self-pay keeps about **95c** — only the fee itself is processed. A $300 gig: full service charges $30 and keeps $19.13; self-pay at a flat $5 keeps ~$4.85, and at 5% charges $15 and keeps $14.27. A test asserts the >90c property so the argument cannot silently rot.
+
+  **The artist-facing disclosure is the part that matters most, and it is not a technical decision.** The pitch is "contract and payment handled"; on a self-pay gig only the first half is true. `/api/gigs/public` now returns **`venue_pays_direct`** so the booking UI can label the gig *before* an artist commits — without that, the first unpaid artist blames GigsFill, and with eight local acts that is not recoverable. The flag follows `billing_mode` alone (lower-cased, so a hand-edited `Self_Pay` still discloses) and is deliberately **0 for free-trial venues**, which also pay directly but are a short onboarding arrangement rather than the standing deal.
+
+  Per-venue control is the **Venue Free Trials** area, now a three-way selector (Standard / Self-pay / Free trial) whose confirm text spells out the money consequence. `_flag_zero_pay_booking` is unreachable for these venues because the branch returns first — so admin gets no false "routing pay off-platform" alerts, which self-pay makes legitimate.
+
+  **Deliberately NOT built yet: the billing.** Fees accrue as `transaction_type='self_pay_fee'`, `status='fee_accrued'`, with `venue_charge_cents` holding the fee alone — never the gig pay. Nothing charges them. **Bill monthly, not per booking**: a venue doing 8 × $300 nets $116.22 billed once versus $114.12 billed eight times, because Stripe's 30c fixed fee lands once instead of eight times, and a cancelled gig just never gets billed instead of needing a refund. That job, a card-on-file authorisation, and a consequence for non-payment (listings paused) are the remaining work — **self-pay collects nothing until they exist**, which is why the mode should not be offered to a venue yet.
+
+  Also worth recording: the existing free-trial path had **never run in production** (0 `free_trial` transactions ever), so this is the first real exercise of it.
+
+  Files: `backend/db.py`, `backend/services/platform_fees.py` (`self_pay_fee_cents`, `self_pay_summary`), `backend/routes/gigs.py`, `backend/routes/admin.py`, `app/admin.html`, `app/static/js/admin-platform.js` (`?v=28`), `tests/conftest.py` (schema mirror), `tests/test_self_pay_venues.py` new (11 tests). 967 passing.
+
 - **2026-11-07d (Band rows line up; the chart shows its own arithmetic):** Two reports, one cosmetic and one that was a genuine readability failure.
 
   **Band 3 sat 2px left of the rows above.** Measured, not eyeballed: the `charge` label started at x=363 on band 3 and x=361 on bands 1-2. Two causes, both box-model. The `$` glyph was hidden on the last row, and its derived "and above" span used `padding:5px 7px` with no border while the editable inputs use `padding:5px` plus a 1px border — 106px against 104px. The `$` now shows on every row (reading **"$2,500 to $ and above"**, which the owner asked for directly) and the span carries a transparent 1px border so both boxes measure identically. Re-measured: **0px spread** on `charge`, the percent input and the `%` sign.

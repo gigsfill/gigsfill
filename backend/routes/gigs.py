@@ -558,12 +558,29 @@ def _create_booking_transaction(db, gig_id, venue_id, artist_id, pay_amount, gig
         # gigs as missing data. The row carries amount_cents so reporting can
         # still show "what would have been charged" for free-trial bookings.
         free_trial = db.execute(
-            text("SELECT payments_suspended FROM venue_payment_overrides WHERE venue_id = :vid"),
+            text("SELECT payments_suspended, billing_mode "
+                 "FROM venue_payment_overrides WHERE venue_id = :vid"),
             {"vid": venue_id}
         ).mappings().first()
         if free_trial and free_trial["payments_suspended"]:
             try:
                 _ft_amt = int(float(pay_amount or 0) * 100)
+                # Self-pay venues sit on this same branch — no money moves for
+                # the gig — but unlike a free trial they owe a platform fee for
+                # the booking tools. Accrue it on the audit row rather than
+                # charging a card, so the fees can be billed in one go instead
+                # of paying Stripe's 30c fixed fee once per booking.
+                _self_pay = (free_trial["billing_mode"] or "").strip().lower() == "self_pay"
+                _sp_fee = 0
+                if _self_pay:
+                    from backend.services import platform_fees as _spf
+                    _sp_settings = {}
+                    for _r in db.execute(text(
+                        "SELECT setting_key, setting_value FROM platform_settings "
+                        "WHERE setting_key IN ('self_pay_fee_type','self_pay_flat_fee',"
+                        "'self_pay_fee_percent','platform_min_fee')")).fetchall():
+                        _sp_settings[_r[0]] = _r[1]
+                    _sp_fee = _spf.self_pay_fee_cents(_ft_amt, _sp_settings)
                 _venue_user = db.execute(text("SELECT user_id FROM venues WHERE id = :vid"), {"vid": venue_id}).mappings().first()
                 _artist_user = db.execute(text("SELECT user_id FROM artists WHERE id = :aid"), {"aid": artist_id}).mappings().first()
                 if _venue_user and _artist_user:
@@ -576,9 +593,9 @@ def _create_booking_transaction(db, gig_id, venue_id, artist_id, pay_amount, gig
                                  created_at, notes, transaction_type)
                             VALUES
                                 (:gig_id, :from_uid, :to_uid, :artist_id,
-                                 :amount, 0, :amount, 0,
-                                 0, 'free_trial', 'free_trial',
-                                 :now, :notes, 'free_trial')
+                                 :amount, :vcharge, :amount, :fee,
+                                 0, :pmethod, :status,
+                                 :now, :notes, :ttype)
                         """),
                         {
                             "gig_id": gig_id,
@@ -586,14 +603,33 @@ def _create_booking_transaction(db, gig_id, venue_id, artist_id, pay_amount, gig
                             "to_uid": _artist_user["user_id"],
                             "artist_id": artist_id,
                             "amount": _ft_amt,
+                            # venue_charge_cents is what will eventually be
+                            # billed — for self-pay that is the FEE ALONE,
+                            # never the gig pay, which the venue hands over
+                            # itself. A free trial accrues nothing.
+                            "vcharge": _sp_fee if _self_pay else 0,
+                            "fee": _sp_fee,
+                            "pmethod": "self_pay" if _self_pay else "free_trial",
+                            "status": "fee_accrued" if _self_pay else "free_trial",
+                            "ttype": "self_pay_fee" if _self_pay else "free_trial",
                             "now": _utcnow_naive(),
-                            "notes": f"Free-trial booking — venue {venue_id} pays artist directly",
+                            "notes": (
+                                f"Self-pay booking — venue {venue_id} pays artist "
+                                f"directly; platform fee ${_sp_fee / 100:.2f} accrued"
+                                if _self_pay else
+                                f"Free-trial booking — venue {venue_id} pays artist directly"
+                            ),
                         }
                     )
                     db.commit()
             except Exception as _ft_err:
                 logger.warning(f"[FREE_TRIAL] could not record audit row: {_ft_err}")
-            logger.info(f"SKIPPED Stripe transaction: venue {venue_id} is on free trial — direct payment (audit row inserted)")
+            if (free_trial["billing_mode"] or "").strip().lower() == "self_pay":
+                logger.info(
+                    f"SKIPPED Stripe transaction: venue {venue_id} is SELF-PAY — pays "
+                    f"artist directly; platform fee accrued (audit row inserted)")
+            else:
+                logger.info(f"SKIPPED Stripe transaction: venue {venue_id} is on free trial — direct payment (audit row inserted)")
             return
 
         # Read platform settings (Test Mode removed Jul 1 2026 — no longer
@@ -1732,7 +1768,18 @@ def list_public_gigs(request: Request, db=Depends(get_db),
                     ) as artist_image,
                     COALESCE(a.id, sa.id) as booked_artist_id,
                     (SELECT COUNT(*) FROM gig_slots gs WHERE gs.gig_id = g.id AND gs.status IN ('booked','pending_contract','awaiting_venue_contract','pending_venue_approval')) as booked_slots_count,
-                    (SELECT COUNT(*) FROM gig_slots gs WHERE gs.gig_id = g.id) as total_slots_count
+                    (SELECT COUNT(*) FROM gig_slots gs WHERE gs.gig_id = g.id) as total_slots_count,
+                    -- 2026-11-09: a self-pay venue pays its artists directly,
+                    -- so GigsFill is NOT holding or guaranteeing that money.
+                    -- Artists must know BEFORE they book: the pitch is
+                    -- "contract and payment handled", and on these gigs only
+                    -- the first half is true. Surfaced on the feed so the
+                    -- booking UI can label the gig rather than have the
+                    -- artist find out afterwards.
+                    CASE WHEN (SELECT LOWER(COALESCE(vpo.billing_mode, ''))
+                                 FROM venue_payment_overrides vpo
+                                WHERE vpo.venue_id = g.venue_id) = 'self_pay'
+                         THEN 1 ELSE 0 END as venue_pays_direct
                 FROM gigs g
                 JOIN venues v ON g.venue_id = v.id
                 LEFT JOIN artists a ON g.artist_id = a.id AND a.deleted_at IS NULL

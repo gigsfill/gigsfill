@@ -39,6 +39,10 @@ SETTING_KEYS = (
     "stripe_per_transaction_fee",
     "stripe_connect_fee_percent",
     "stripe_connect_per_payout_fee",
+    # Self-pay venues — see self_pay_fee_cents below.
+    "self_pay_fee_type",
+    "self_pay_flat_fee",
+    "self_pay_fee_percent",
 )
 
 # Fallbacks only — the live values come from platform_settings so they can be
@@ -348,3 +352,59 @@ def gross_fee_cents(amount_cents, settings, fee_pct=None):
 
     bounded = apply_bounds(raw, min_cents, max_cents)
     return assert_profitable(bounded, amount_cents, settings)
+
+
+# ── Self-pay venues ────────────────────────────────────────────────────
+#
+# A self-pay venue uses GigsFill to find artists, hold the calendar, run
+# contracts and send the blasts, but pays its artists DIRECTLY. GigsFill
+# never touches the gig money, so:
+#
+#   * None of the per-gig Stripe cost applies. There is no card charge on
+#     the gig amount and no Connect payout, so `processing_cost_cents` and
+#     `assert_profitable` are irrelevant here — the only cost is whatever it
+#     takes to collect the platform fee itself, which is why this is a
+#     far higher-margin arrangement than it looks. A $300 gig billed at a
+#     flat $5 keeps ~$4.85 of it; the same $300 gig on full service at 10%
+#     charges $30 and keeps $19.13.
+#
+#   * The fee cannot be verified against anything. On full service the pay
+#     figure must be real because the card gets charged for it; here the
+#     venue types in a number and nobody checks. That is the argument for
+#     the FLAT default: a flat fee has no base to misreport.
+#
+# Deliberately NOT routed through `gross_fee_cents`: that function exists to
+# price a gig GigsFill is processing, and bolting a second meaning onto it
+# would make the tier schedule mean two different things.
+
+
+DEFAULT_SELF_PAY_FLAT = 5.0
+DEFAULT_SELF_PAY_PCT = 5.0
+
+
+def self_pay_fee_cents(amount_cents, settings):
+    """The platform fee for a booking at a self-pay venue, in cents.
+
+    Flat by default. A percentage is offered because a venue still has to
+    publish a believable pay figure to attract artists at all, so it is
+    defensible — just not self-policing.
+
+    The platform minimum still applies, so a self-pay venue can never be
+    billed less for a booking than anyone else.
+    """
+    mode = (settings.get("self_pay_fee_type") or "flat").strip().lower()
+    if mode == "percent":
+        pct = _f(settings, "self_pay_fee_percent", DEFAULT_SELF_PAY_PCT)
+        fee = int(int(amount_cents or 0) * pct / 100.0)
+    else:
+        fee = int(_f(settings, "self_pay_flat_fee", DEFAULT_SELF_PAY_FLAT) * 100)
+    min_cents, _ = bounds_cents(settings)
+    return max(fee, int(min_cents or 0))
+
+
+def self_pay_summary(settings):
+    """One line describing the current self-pay price, for admin display."""
+    mode = (settings.get("self_pay_fee_type") or "flat").strip().lower()
+    if mode == "percent":
+        return f"{_f(settings, 'self_pay_fee_percent', DEFAULT_SELF_PAY_PCT):g}% of gig pay"
+    return f"${_f(settings, 'self_pay_flat_fee', DEFAULT_SELF_PAY_FLAT):,.2f} per booking"

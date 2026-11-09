@@ -1896,6 +1896,15 @@ def setup_database():
         # by a declining marginal schedule: the rate falls on bigger gigs (the
         # discount the cap was reaching for) while the fee still grows, so it
         # never drops under cost. Blank = fall back to a single flat percent.
+        # Self-pay venues (see venue_payment_overrides.billing_mode). GigsFill
+        # never touches their gig money, so there is no percentage base it can
+        # verify — a venue types in whatever pay figure it likes. A FLAT fee is
+        # therefore the default: nothing to under-report. The percentage option
+        # exists because a venue still has to publish a real pay figure to
+        # attract artists, so it is defensible, just not self-policing.
+        ("self_pay_fee_type", "flat", "Self-pay venue billing: 'flat' or 'percent'"),
+        ("self_pay_flat_fee", "5", "Self-pay flat fee per booking, in dollars"),
+        ("self_pay_fee_percent", "5", "Self-pay fee as a percent of gig pay"),
         ("platform_fee_tiers", "500:10,1500:7,0:5",
          "Marginal fee schedule, 'upto:percent' cheapest-first; upto 0 = and above. "
          "Blank = flat platform_fee_venue_percent + platform_fee_artist_percent. "
@@ -2364,10 +2373,26 @@ def setup_database():
     #   by _flag_zero_pay_booking() on every such booking event.
     # - last_zero_pay_at: timestamp of the most recent $0 booking so
     #   admin can sort flagged venues by recency.
+    # - billing_mode: how this venue is billed. NULL/'full_service' is the
+    #   default — GigsFill charges the venue's card for gig pay + fee and
+    #   pays the artist. 'self_pay' means the venue pays its artists
+    #   DIRECTLY, outside the platform, and GigsFill charges only a
+    #   platform fee for the booking tools. Added 2026-11-09.
+    #
+    #   `payments_suspended` keeps its existing meaning — "do not move money
+    #   for this venue's gigs" — and is read in several places, so it is
+    #   left alone. The two combine:
+    #     suspended=1, billing_mode NULL        -> free trial, no fee at all
+    #     suspended=1, billing_mode 'self_pay'  -> self-pay, a fee accrues
+    #   Self-pay therefore reuses the booking path that already skips Stripe
+    #   rather than introducing a second one.
     _add_columns(cursor, "venue_payment_overrides", [
         "fee_pct_override REAL",
         "zero_pay_booking_count INTEGER DEFAULT 0",
         "last_zero_pay_at DATETIME",
+        "billing_mode TEXT",
+        "billing_mode_set_by INTEGER",
+        "billing_mode_set_at DATETIME",
     ])
 
     conn.commit()

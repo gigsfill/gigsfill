@@ -1264,6 +1264,40 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
             </div>
           </div>
 
+          <!-- Self-pay venues. A venue that wants the calendar, roster,
+               contracts and blasts but pays its artists directly. GigsFill
+               never touches the gig money, so there is no Stripe cost per
+               gig and no payout — only a fee for the tools.
+               Flat is the default on purpose: GigsFill cannot verify a pay
+               figure it never charges, so a percentage invites
+               under-reporting while a flat fee has no base to misreport. -->
+          <div style="font-size:0.68rem;font-weight:700;color:var(--text-gray);margin:2px 0 5px;">
+            Self-pay venues
+            <span style="font-weight:400;">&mdash; they pay artists directly; we charge for the tools. Turn on per venue below.</span>
+          </div>
+          <!-- One option per line, columns aligned by a grid rather than
+               flex gaps, and nothing allowed to wrap: these are short
+               phrases whose meaning depends on sitting next to their own
+               input. -->
+          <div style="display:grid;grid-template-columns:auto auto auto 1fr;gap:6px 8px;align-items:center;margin-bottom:6px;">
+            <label for="selfPayFeeTypeFlat" style="display:flex;gap:7px;align-items:center;font-size:0.7rem;cursor:pointer;white-space:nowrap;">
+              <input type="radio" name="selfPayFeeType" id="selfPayFeeTypeFlat" value="flat" onchange="autoSavePaymentSettings()" style="margin:0;">
+              <span>Flat fee</span>
+            </label>
+            <span style="color:var(--text-gray);font-size:0.68rem;text-align:right;white-space:nowrap;">$</span>
+            <input type="text" inputmode="decimal" data-money="1" id="selfPayFlatFee" placeholder="5" onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }" style="padding:5px;width:84px;font-size:0.68rem;text-align:center;">
+            <span style="color:var(--text-gray);font-size:0.64rem;white-space:nowrap;">per booking, whatever the gig pays</span>
+
+            <label for="selfPayFeeTypePercent" style="display:flex;gap:7px;align-items:center;font-size:0.7rem;cursor:pointer;white-space:nowrap;">
+              <input type="radio" name="selfPayFeeType" id="selfPayFeeTypePercent" value="percent" onchange="autoSavePaymentSettings()" style="margin:0;">
+              <span>Percent fee</span>
+            </label>
+            <span style="color:var(--text-gray);font-size:0.68rem;text-align:right;white-space:nowrap;">%</span>
+            <input type="number" min="0" max="100" step="0.5" id="selfPayFeePercent" placeholder="5" onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }" style="padding:5px;width:84px;font-size:0.68rem;text-align:center;">
+            <span style="color:var(--text-gray);font-size:0.64rem;white-space:nowrap;">of the gig pay they publish</span>
+          </div>
+          <div id="selfPayReadout" style="font-size:0.66rem;color:var(--text-gray);margin:0 0 10px;line-height:1.5;"></div>
+
           <!-- Stripe's own rates. Collapsed, because they are not prices
                the owner sets — they are what the processor charges, and they
                exist here only so the "we keep" column and the loss backstop
@@ -2766,7 +2800,7 @@ function switchTemplatesSubTab(tab) {
 </script>
 <script src="/app/static/js/admin-logs.js"></script>
 <script src="/app/static/js/admin-db.js?v=4"></script>
-<script src="/app/static/js/admin-platform.js?v=27"></script>
+<script src="/app/static/js/admin-platform.js?v=28"></script>
 <script src="/app/static/js/admin-payments.js?v=39"></script>
 <script src="/app/static/js/admin-templates.js?v=3"></script>
 <script src="/app/static/js/admin-affiliate.js?v=3"></script>

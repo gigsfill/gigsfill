@@ -794,6 +794,17 @@ window._adminConfirm = function(opts) {
       set('stripeConnectPerPayoutFee', d.stripe_connect_per_payout_fee);
       set('stripeProcessingFeePercent', d.stripe_processing_fee_percent);
       set('stripePerTransactionFee',    d.stripe_per_transaction_fee);
+      set('selfPayFlatFee',    d.self_pay_flat_fee);
+      set('selfPayFeePercent', d.self_pay_fee_percent);
+      (function (t) {
+        var flat = document.getElementById('selfPayFeeTypeFlat');
+        var pct = document.getElementById('selfPayFeeTypePercent');
+        // Default to flat when unset — never to a percentage of a
+        // number GigsFill cannot verify.
+        if (flat) flat.checked = (t !== 'percent');
+        if (pct) pct.checked = (t === 'percent');
+      })(d.self_pay_fee_type);
+      if (window.gfSelfPayReadout) window.gfSelfPayReadout();
       // Settings have landed — rebuild the schedule rows and reprice
       // the preview from them.
       if (window.gfFeeScheduleSync) window.gfFeeScheduleSync();
@@ -868,6 +879,10 @@ window._adminConfirm = function(opts) {
     const connFixed  = get('stripeConnectPerPayoutFee');
     const cardPct    = get('stripeProcessingFeePercent');
     const cardFixed  = get('stripePerTransactionFee');
+    const spType     = (document.getElementById('selfPayFeeTypePercent') || {}).checked
+                         ? 'percent' : 'flat';
+    const spFlat     = get('selfPayFlatFee');
+    const spPct      = get('selfPayFeePercent');
     const delayDays  = get('paymentDelayDays');
     const payHour    = get('paymentProcessingHour');
     if (venuePct !== '')    payload.platform_fee_venue_percent     = venuePct;
@@ -881,6 +896,10 @@ window._adminConfirm = function(opts) {
     if (connFixed !== '')   payload.stripe_connect_per_payout_fee  = connFixed;
     if (cardPct !== '')     payload.stripe_processing_fee_percent   = cardPct;
     if (cardFixed !== '')   payload.stripe_per_transaction_fee      = cardFixed;
+    if (document.getElementById('selfPayFeeTypeFlat'))
+                            payload.self_pay_fee_type              = spType;
+    if (spFlat !== '')      payload.self_pay_flat_fee              = spFlat;
+    if (spPct !== '')       payload.self_pay_fee_percent           = spPct;
     if (delayDays !== '')   payload.payment_processing_delay_days  = delayDays;
     if (payHour)            payload.payment_processing_hour        = payHour;
     // Only include Stripe keys if they are non-empty and not masked (avoid overwriting with blanks)
@@ -964,15 +983,23 @@ window._adminConfirm = function(opts) {
               ${sub ? `<span style="display:block;font-size:0.65rem;color:var(--text-gray);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${window.esc ? window.esc(sub) : sub}</span>` : ''}
               ${suspended && v.notes ? `<span style="display:block;font-size:0.63rem;color:#f59e0b;font-style:italic;margin-top:1px;">${window.esc ? window.esc(v.notes) : v.notes}</span>` : ''}
             </span>
-            <span style="font-size:0.7rem;white-space:nowrap;color:${suspended ? '#f59e0b' : 'var(--text-gray)'};">${suspended ? '🎟 Free Trial' : 'Standard'}</span>
-            <button onclick="toggleVenueOverride(${v.id}, ${!suspended}, this.dataset.vname)" data-vname="${window.escAttr ? window.escAttr(v.venue_name || '') : (v.venue_name||'')}"
-
-              style="white-space:nowrap;padding:3px 10px;font-size:0.7rem;border-radius:5px;cursor:pointer;
-                     background:${suspended ? 'rgba(239,68,68,0.15)' : 'rgba(245,158,11,0.15)'};
-                     border:1px solid ${suspended ? 'rgba(239,68,68,0.4)' : 'rgba(245,158,11,0.4)'};
-                     color:${suspended ? '#ef4444' : '#f59e0b'};">
-              ${suspended ? 'Remove Free Trial' : 'Set Free Trial'}
-            </button>
+            <!-- Three states, not two. Free trial and self-pay both stop
+                 GigsFill moving money (both set payments_suspended); only
+                 billing_mode separates them, and only self-pay owes a fee. -->
+            <select onchange="setVenueBillingMode(${v.id}, this.value, this.dataset.vname)"
+                    data-vname="${window.escAttr ? window.escAttr(v.venue_name || '') : (v.venue_name||'')}"
+                    style="padding:3px 6px;font-size:0.68rem;border-radius:5px;cursor:pointer;
+                           background:#15161f;color:var(--text-white);border:1px solid rgba(255,255,255,0.18);">
+              <option value="full_service"${!suspended ? ' selected' : ''}>Standard &mdash; we charge &amp; pay out</option>
+              <option value="self_pay"${suspended && v.billing_mode === 'self_pay' ? ' selected' : ''}>Self-pay &mdash; they pay artists, we bill a fee</option>
+              <option value="free_trial"${suspended && v.billing_mode !== 'self_pay' ? ' selected' : ''}>Free trial &mdash; no money, no fee</option>
+            </select>
+            <span style="font-size:0.68rem;white-space:nowrap;min-width:92px;text-align:right;color:${
+              !suspended ? 'var(--text-gray)' : (v.billing_mode === 'self_pay' ? '#34d399' : '#f59e0b')};">${
+              !suspended ? 'Standard'
+                : (v.billing_mode === 'self_pay'
+                     ? '💳 Self-pay' + (v.self_pay_price ? ' · ' + v.self_pay_price : '')
+                     : '🎟 Free Trial')}</span>
           </div>`;
       }).join('');
     } catch (e) {
@@ -1130,6 +1157,17 @@ window._adminConfirm = function(opts) {
       setField('stripeConnectPerPayoutFee', pay.stripe_connect_per_payout_fee);
       setField('stripeProcessingFeePercent', pay.stripe_processing_fee_percent);
       setField('stripePerTransactionFee',    pay.stripe_per_transaction_fee);
+      setField('selfPayFlatFee',    pay.self_pay_flat_fee);
+      setField('selfPayFeePercent', pay.self_pay_fee_percent);
+      (function (t) {
+        var flat = document.getElementById('selfPayFeeTypeFlat');
+        var pct = document.getElementById('selfPayFeeTypePercent');
+        // Default to flat when unset — never to a percentage of a
+        // number GigsFill cannot verify.
+        if (flat) flat.checked = (t !== 'percent');
+        if (pct) pct.checked = (t === 'percent');
+      })(pay.self_pay_fee_type);
+      if (window.gfSelfPayReadout) window.gfSelfPayReadout();
       // Settings have landed — rebuild the schedule rows and reprice
       // the preview from them.
       if (window.gfFeeScheduleSync) window.gfFeeScheduleSync();
@@ -1740,3 +1778,78 @@ window._togglePw = function (id, btn) {
     render(); setTimeout(render, 950); setTimeout(render, 2000);
   });
 })();
+
+/* ── Self-pay price readout ───────────────────────────────────────────── */
+(function () {
+  "use strict";
+  function render() {
+    var out = document.getElementById("selfPayReadout");
+    if (!out) return;
+    var pct = (document.getElementById("selfPayFeeTypePercent") || {}).checked;
+    var flatV = (document.getElementById("selfPayFlatFee") || {}).value || "0";
+    var pctV = (document.getElementById("selfPayFeePercent") || {}).value || "0";
+    var n = parseFloat(String(flatV).replace(/,/g, "")) || 0;
+    out.innerHTML = pct
+      ? "A self-pay venue is billed <strong>" + pctV + "% of gig pay</strong> per booking " +
+        "&mdash; $" + (3 * parseFloat(pctV || 0)).toFixed(2) + " on a $300 gig. " +
+        '<span style="color:#fbbf24;">We never see their gig money, so this percentage ' +
+        "rests on a pay figure we cannot verify.</span>"
+      : "A self-pay venue is billed <strong>$" + n.toFixed(2) + " per booking</strong>, " +
+        "whatever the gig pays. Nothing to under-report, which is why this is the default.";
+  }
+  window.gfSelfPayReadout = render;
+  ["change", "input"].forEach(function (ev) {
+    document.addEventListener(ev, function (e) {
+      if (e.target && e.target.id && /^selfPay/.test(e.target.id)) render();
+    });
+  });
+  document.addEventListener("DOMContentLoaded", function () {
+    render(); setTimeout(render, 950); setTimeout(render, 2000);
+  });
+})();
+
+/* ── Per-venue billing mode ───────────────────────────────────────────
+ *
+ * Standard / Self-pay / Free trial. The first two words of each confirm
+ * spell out the money consequence, because switching a venue to self-pay
+ * means GigsFill stops guaranteeing its artists get paid — the single most
+ * important thing about this setting and not obvious from its name.
+ */
+window.setVenueBillingMode = async function (venueId, mode, venueName) {
+  const name = venueName || 'This venue';
+  const msg = {
+    full_service: `Set ${name} back to STANDARD?\n\nGigsFill will charge their card for gig pay + fee and pay artists directly.`,
+    self_pay: `Set ${name} to SELF-PAY?\n\nThey pay their artists themselves, outside GigsFill. We bill them only a platform fee.\n\nArtists booking this venue will be told they are paid directly — GigsFill does not guarantee their pay.`,
+    free_trial: `Set ${name} to FREE TRIAL?\n\nNo money moves and no fee is charged. They pay artists directly.`,
+  }[mode];
+  if (!confirm(msg)) { await _reloadVenues(); return; }
+  try {
+    const body = {
+      venue_id: venueId,
+      payments_suspended: mode !== 'full_service',
+      billing_mode: mode === 'self_pay' ? 'self_pay' : null,
+    };
+    if (mode === 'self_pay') body.notes = 'Self-pay — venue pays artists directly';
+    else if (mode === 'free_trial') body.notes = 'Free trial — no payments processed';
+    const r = await fetch('/api/admin/venue-payment-overrides', {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!r.ok) {
+      const d = await r.json().catch(() => ({}));
+      throw new Error(d.detail || 'Failed');
+    }
+  } catch (e) {
+    alert('Could not change billing mode: ' + e.message);
+  }
+  await _reloadVenues();
+};
+
+async function _reloadVenues() {
+  const search = document.getElementById('venueOverrideSearch');
+  const q = search ? search.value.trim() : '';
+  const activeBtn = document.querySelector('#letterBar button.ltr-active');
+  const letter = activeBtn ? activeBtn.dataset.letter : '';
+  if (window.searchVenueOverrides) await window.searchVenueOverrides(q, letter);
+}

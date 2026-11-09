@@ -1233,6 +1233,9 @@ def get_payment_settings(admin=Depends(check_admin), db=Depends(get_db)):
         'platform_min_fee',
         'platform_max_fee',
         'platform_fee_tiers',
+        'self_pay_fee_type',
+        'self_pay_flat_fee',
+        'self_pay_fee_percent',
         'platform_fee_min_margin',
         'stripe_connect_fee_percent',
         'stripe_connect_per_payout_fee',
@@ -1277,6 +1280,9 @@ async def update_payment_settings(request: Request, admin=Depends(check_admin), 
         'platform_min_fee',
         'platform_max_fee',
         'platform_fee_tiers',
+        'self_pay_fee_type',
+        'self_pay_flat_fee',
+        'self_pay_fee_percent',
         'platform_fee_min_margin',
         'stripe_connect_fee_percent',
         'stripe_connect_per_payout_fee',
@@ -1311,6 +1317,20 @@ async def update_payment_settings(request: Request, admin=Depends(check_admin), 
                 raise HTTPException(400, f"{key} must be a number 0-100")
             if not (0.0 <= f <= 100.0):
                 raise HTTPException(400, f"{key} must be between 0 and 100")
+        elif key == 'self_pay_fee_type':
+            # Only two modes, and an unrecognised value must not silently
+            # become a percentage of a figure GigsFill cannot verify.
+            if s not in ('flat', 'percent'):
+                raise HTTPException(400, "self_pay_fee_type must be 'flat' or 'percent'")
+        elif key in ('self_pay_flat_fee', 'self_pay_fee_percent'):
+            try:
+                f = float(s)
+            except ValueError:
+                raise HTTPException(400, f"{key} must be a non-negative number")
+            if f < 0:
+                raise HTTPException(400, f"{key} must be >= 0")
+            if key == 'self_pay_fee_percent' and f > 100:
+                raise HTTPException(400, "self_pay_fee_percent must be 0-100")
         elif key == 'platform_fee_tiers':
             # 2026-11-07: a blank schedule is now REFUSED.
             #
@@ -1492,12 +1512,21 @@ def get_venue_payment_overrides(admin=Depends(check_admin), db=Depends(get_db)):
             v.state,
             u.email as owner_email,
             CASE WHEN vpo.payments_suspended = 1 THEN 1 ELSE 0 END as payments_suspended,
-            vpo.notes
+            vpo.notes,
+            vpo.billing_mode
         FROM venues v
         LEFT JOIN users u ON u.id = v.user_id
         LEFT JOIN venue_payment_overrides vpo ON vpo.venue_id = v.id
         ORDER BY (CASE WHEN vpo.payments_suspended = 1 THEN 0 ELSE 1 END), v.venue_name ASC
     """)).fetchall()
+
+    # The current self-pay price, so a self-pay row can state what the venue
+    # is actually billed instead of just that it is self-pay.
+    from backend.services import platform_fees as _pf
+    _sp = {r[0]: r[1] for r in db.execute(text(
+        "SELECT setting_key, setting_value FROM platform_settings WHERE setting_key IN "
+        "('self_pay_fee_type','self_pay_flat_fee','self_pay_fee_percent')")).fetchall()}
+    _sp_price = _pf.self_pay_summary(_sp)
 
     return [
         {
@@ -1508,6 +1537,8 @@ def get_venue_payment_overrides(admin=Depends(check_admin), db=Depends(get_db)):
             'owner_email': row[4] or '',
             'payments_suspended': bool(row[5]),
             'notes': row[6] or '',
+            'billing_mode': row[7] or None,
+            'self_pay_price': _sp_price if row[7] == 'self_pay' else None,
         }
         for row in rows
     ]
@@ -1627,6 +1658,15 @@ async def toggle_venue_payment_override(request: Request, admin=Depends(check_ad
     venue_id = data.get("venue_id")
     suspend = data.get("payments_suspended", True)
     notes = data.get("notes", "")
+    # 2026-11-09. 'self_pay' means the venue pays its artists directly and
+    # owes only a platform fee; None means free trial (no fee) when suspended,
+    # or standard when not. Validated rather than trusted: an unexpected value
+    # here would make a venue look like self-pay to the billing read but not
+    # to the booking path.
+    billing_mode = data.get("billing_mode")
+    if billing_mode not in (None, "", "self_pay", "full_service", "free_trial"):
+        raise HTTPException(400, "billing_mode must be 'self_pay', 'free_trial' or null")
+    billing_mode = "self_pay" if billing_mode == "self_pay" else None
     
     if not venue_id:
         raise HTTPException(400, "venue_id is required")
@@ -1651,10 +1691,12 @@ async def toggle_venue_payment_override(request: Request, admin=Depends(check_ad
             db.execute(
                 text("""
                     UPDATE venue_payment_overrides 
-                    SET payments_suspended = 1, suspended_by = :uid, suspended_at = :now, notes = :notes
+                    SET payments_suspended = 1, suspended_by = :uid, suspended_at = :now, notes = :notes,
+                        billing_mode = :bmode, billing_mode_set_by = :uid, billing_mode_set_at = :now
                     WHERE venue_id = :vid
                 """),
-                {"vid": venue_id, "uid": admin.id, "now": utcnow_naive(), "notes": notes}
+                {"vid": venue_id, "uid": admin.id, "now": utcnow_naive(), "notes": notes,
+                 "bmode": billing_mode}
             )
         else:
             db.execute(
@@ -1665,10 +1707,12 @@ async def toggle_venue_payment_override(request: Request, admin=Depends(check_ad
         if suspend:
             db.execute(
                 text("""
-                    INSERT INTO venue_payment_overrides (venue_id, payments_suspended, suspended_by, suspended_at, notes)
-                    VALUES (:vid, 1, :uid, :now, :notes)
+                    INSERT INTO venue_payment_overrides (venue_id, payments_suspended, suspended_by, suspended_at, notes,
+                                                        billing_mode, billing_mode_set_by, billing_mode_set_at)
+                    VALUES (:vid, 1, :uid, :now, :notes, :bmode, :uid, :now)
                 """),
-                {"vid": venue_id, "uid": admin.id, "now": utcnow_naive(), "notes": notes}
+                {"vid": venue_id, "uid": admin.id, "now": utcnow_naive(), "notes": notes,
+                 "bmode": billing_mode}
             )
     
     db.commit()

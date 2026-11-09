@@ -351,7 +351,14 @@ def db():
             fee_pct_override REAL,
             zero_pay_booking_count INTEGER DEFAULT 0,
             last_zero_pay_at DATETIME,
-            notes TEXT
+            notes TEXT,
+            -- 2026-11-09: how the venue is billed. NULL/'full_service' is
+            -- normal; 'self_pay' means it pays its artists directly and owes
+            -- only a platform fee. Shares payments_suspended with free trial,
+            -- so this column is the only thing telling them apart.
+            billing_mode TEXT,
+            billing_mode_set_by INTEGER,
+            billing_mode_set_at DATETIME
         )
     """))
 
