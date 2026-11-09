@@ -8,6 +8,20 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-09h (Right-justified action, uniform section headings, counts on every filter option):** Three owner requests from one pass over Payment Settings.
+
+  **The action button sits on the row's right edge now.** The spacer was *after* the button, so the button floated mid-row. Spacer and button swapped places in both the header and the rows; the button is the row's last child and lands 10px from its edge (exactly the row's own padding). Its label stays centred: the button itself wears `COL.action`, so a `text-align:right` there would right-align the *label* — the bug fixed in `b298ed2` — and the right edge comes from the spacer instead.
+
+  **The data columns moved further left**, venue basis `300px → 232px`, which is where the breathing room comes from: **Added 342 → 301, Self-Pay 444 → 403, Status 668 → 627**, leaving a 662px spacer between Status and the button for labels that grow. Header and rows measured identical.
+
+  **One heading rule for the whole pane.** Payment Settings had four heading sizes (0.72 / 0.74 / 0.75 / 0.8rem), two of them uppercase. A `.sec-head` class in `admin.html` carries the treatment the owner picked — the one on "Platform Fee & Payout Schedule": 0.8rem/700, mixed case, no tracking. Colour is deliberately *not* in the class: the ACH and statement cards keep their cyan, which pairs with their cyan left border. "SELF-PAY VENUES" became "Self-Pay Venues" (the rule is no longer uppercase) and "Fee Schedule" was promoted from a 0.68rem `<label>`. Verified: all 8 headings report 12.8px/700/`none`/`normal`, and a sweep for bold text in the pane not on the rule returns empty.
+
+  **Every status-filter option shows its count**, not just All: `All (4) · Standard (2) · Free Trial (1) · Self-Pay (1)`. This needed a real fix, not just extra text — `counts` was computed *after* the status filter, so every option but the selected one would have read `(0)`, and picking one would have hidden the rows whose number it quoted. Counts are now taken after the deleted toggle and before the status filter. The `<select>` still fits: `scrollWidth === clientWidth` (102/102) in a 104px cell.
+
+  Files: `app/admin.html`, `app/static/js/admin-platform.js` (`?v=35`). 967 passing.
+
+  *Verification note:* the live API signs sessions with a secret this environment can't read, so the browser pass ran the real page against stubbed API responses — rows chosen to be harder than production (longest venue name, longest self-pay label, a free trial, a deleted venue). Layout is a pure function of markup plus row data, so the measurements hold; the `$NaN` figures in the fee-preview panel of that screenshot are the stub's empty settings, not a defect.
+
 - **2026-11-09g (Venue list spacing):** Three fixes, all measured rather than eyeballed.
 
   **Button labels were right-aligned, not centred.** The action cell carries `text-align:right` and that inherited into the button, so "Set Free Trial" sat against its right edge. The cell is `text-align:center` now; confirmed `getComputedStyle(btn).textAlign === 'center'`.

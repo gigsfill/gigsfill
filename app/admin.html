@@ -767,6 +767,22 @@
 
     .ps-subtab-content { display: none; }
     .ps-subtab-content.active { display: block; }
+
+    /* One typographic treatment for every section heading in Payment
+       Settings, taken from "Platform Fee & Payout Schedule" at the owner's
+       request 2026-11-09: the headings had drifted to four different sizes
+       (0.72 / 0.74 / 0.75 / 0.8rem), two of them shouting in uppercase.
+       Colour is deliberately NOT part of it -- the cyan cards keep their
+       accent, which pairs with their cyan left border -- so a heading that
+       needs another colour sets just that inline. */
+    .sec-head {
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: var(--text);
+      text-transform: none;
+      letter-spacing: 0;
+      margin-bottom: 8px;
+    }
   </style>
 </head>
 <body>
@@ -1110,7 +1126,7 @@ ZOHO_ACCOUNT_REGION=com</pre>
         <!-- ACH / bank payments. Boolean rail switch + the operational
              caveats, because the payout-timing consequence is not obvious. -->
         <div class="content-card" style="padding:14px;margin-bottom:12px;border-left:3px solid var(--cyan);">
-          <div style="font-size:0.75rem;font-weight:700;color:var(--cyan);text-transform:uppercase;letter-spacing:.05em;margin-bottom:8px;">
+          <div class="sec-head" style="color:var(--cyan);">
             Bank payments (ACH)
           </div>
           <label style="display:flex;align-items:center;gap:10px;font-size:0.85rem;margin-bottom:10px;cursor:pointer;">
@@ -1148,7 +1164,7 @@ ZOHO_ACCOUNT_REGION=com</pre>
              because the venue side is config-driven and the artist side is a
              hard Stripe limitation people keep trying to "fix". -->
         <div class="content-card" style="padding:14px;margin-bottom:12px;border-left:3px solid var(--cyan);">
-          <div style="font-size:0.75rem;font-weight:700;color:var(--cyan);text-transform:uppercase;letter-spacing:.05em;margin-bottom:8px;">
+          <div class="sec-head" style="color:var(--cyan);">
             What venues and artists see on their statements
           </div>
           <div style="font-size:0.78rem;color:var(--text-muted);line-height:1.6;">
@@ -1185,7 +1201,7 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
         <div class="content-card" style="padding:12px;margin-top:8px;">
           <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
             <span style="background:#635bff;color:white;padding:2px 7px;border-radius:4px;font-size:0.65rem;font-weight:700;">Stripe</span>
-            <span style="font-size:0.8rem;font-weight:700;color:var(--text);">Stripe Connect Settings</span>
+            <span class="sec-head" style="margin-bottom:0;">Stripe Connect Settings</span>
           </div>
           <p style="color:var(--text-gray);font-size:0.68rem;margin-bottom:8px;">Get keys from <a href="https://dashboard.stripe.com/apikeys" target="_blank" style="color:var(--cyan);">Stripe Dashboard → API Keys</a>.</p>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
@@ -1206,7 +1222,7 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
 
         <!-- Fee & Payout -->
         <div class="content-card" style="padding:12px;margin-top:8px;">
-          <div style="font-size:0.8rem;font-weight:700;color:var(--text);margin-bottom:8px;">💰 Platform Fee & Payout Schedule</div>
+          <div class="sec-head">💰 Platform Fee & Payout Schedule</div>
           <!-- ROW 1 — who pays, the floor, and when the artist gets paid.
                The Venue/Artist boxes are SHARES OF THE FEE (they add to
                100), not rates: the Fee Schedule below decides the amount.
@@ -1261,8 +1277,8 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
                Its own rule + heading, because it is a separate pricing
                decision from the gig fee schedule above it. -->
           <hr style="border:0;border-top:1px solid rgba(255,255,255,0.12);margin:14px 0 9px;">
-          <div style="font-size:0.72rem;font-weight:700;color:var(--text-white);letter-spacing:0.04em;margin:0 0 2px;">
-            SELF-PAY VENUES
+          <div class="sec-head" style="margin:0 0 3px;">
+            Self-Pay Venues
           </div>
           <div style="font-size:0.64rem;color:var(--text-gray);margin:0 0 8px;line-height:1.5;">
             They pay their artists directly; we charge only for the tools.
@@ -1290,7 +1306,7 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
           <!-- The schedule, as rows. The machine-readable form lives in the
                hidden input below so the existing save path is unchanged. -->
           <div style="margin-bottom:10px;">
-            <label style="font-size:0.68rem;display:block;margin-bottom:4px;">Fee Schedule <span style="color:var(--text-gray);font-weight:400;">&mdash; what the gig is charged, before the split above</span></label>
+            <label class="sec-head" style="display:block;margin-bottom:5px;">Fee Schedule <span style="color:var(--text-gray);font-weight:400;font-size:0.68rem;">&mdash; what the gig is charged, before the split above</span></label>
             <input type="hidden" id="platformFeeTiers">
             <div id="feeTierRows" style="display:flex;flex-direction:column;gap:6px;margin:4px 0 6px;"></div>
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
@@ -1354,7 +1370,7 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
                above a $1,524 gig because nothing showed the consequence. -->
           <div id="feePreviewPanel" style="margin-top:10px;border:1px solid rgba(6,182,212,0.22);background:rgba(6,182,212,0.05);border-radius:8px;padding:10px 12px;">
             <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
-              <div style="font-size:0.74rem;font-weight:700;color:var(--cyan);">How we charge, right now</div>
+              <div class="sec-head" style="color:var(--cyan);margin-bottom:0;">How we charge, right now</div>
               <div id="feePreviewVerdict" style="font-size:0.66rem;"></div>
             </div>
             <div id="feePreviewHeadline" style="font-size:0.72rem;color:var(--text-white);margin-bottom:8px;line-height:1.5;"></div>
@@ -1367,7 +1383,7 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
 
         <!-- Venue Free Trials -->
         <div class="content-card" style="padding:12px;margin-top:8px;">
-          <div style="font-size:0.8rem;font-weight:700;color:var(--text);margin-bottom:3px;">🎟️ Venue Free Trials</div>
+          <div class="sec-head" style="margin-bottom:3px;">🎟️ Venue Free Trials</div>
           <p style="color:var(--text-gray);font-size:0.65rem;margin-bottom:10px;line-height:1.45;">
             Toggle a venue into Free Trial mode and GigsFill stops processing payments for them entirely:
             no card charges, no artist payouts, no platform or Stripe fees. The venue pays the artist
@@ -2802,7 +2818,7 @@ function switchTemplatesSubTab(tab) {
 </script>
 <script src="/app/static/js/admin-logs.js"></script>
 <script src="/app/static/js/admin-db.js?v=4"></script>
-<script src="/app/static/js/admin-platform.js?v=34"></script>
+<script src="/app/static/js/admin-platform.js?v=35"></script>
 <script src="/app/static/js/admin-payments.js?v=39"></script>
 <script src="/app/static/js/admin-templates.js?v=3"></script>
 <script src="/app/static/js/admin-affiliate.js?v=3"></script>

@@ -1019,16 +1019,20 @@ window._adminConfirm = function(opts) {
       const statusOf = v => rank(v) === 0 ? 'self_pay'
                           : (rank(v) === 1 ? 'free_trial' : 'standard');
 
-      const totalFetched = venues.length;
       const deletedCount = venues.filter(v => v.is_deleted).length;
       if (!showDeleted) venues = venues.filter(v => !v.is_deleted);
-      if (statusFilter !== 'all') venues = venues.filter(v => statusOf(v) === statusFilter);
 
-      // Counts for the header, taken AFTER the deleted filter so they match
-      // what is on screen.
+      // Counts for the header and the status dropdown: taken after the
+      // deleted toggle, so they match what is on screen, but BEFORE the
+      // status filter -- a count taken after it would read (0) for every
+      // option except the one currently selected, and picking an option
+      // would then hide the very rows whose number it quoted.
       const counts = venues.reduce((acc, v) => {
         acc[statusOf(v)]++; return acc;
       }, { self_pay: 0, free_trial: 0, standard: 0 });
+      counts.all = venues.length;
+
+      if (statusFilter !== 'all') venues = venues.filter(v => statusOf(v) === statusFilter);
 
       const byName = (a, b) =>
         String(a.venue_name || '').localeCompare(String(b.venue_name || ''));
@@ -1051,17 +1055,21 @@ window._adminConfirm = function(opts) {
       const COL = {
         // The venue name no longer absorbs all the slack. It took every
         // spare pixel, which pushed the data columns to the far right of a
-        // wide panel; the trailing spacer soaks up the remainder instead so
-        // the columns sit left where they can be read together.
-        venue:  'flex:0 1 300px;min-width:0;',
+        // wide panel; the spacer soaks up the remainder instead so the
+        // columns sit left where they can be read together. The basis is
+        // deliberately tight (the name and its sub-line ellipsis when they
+        // run long) because every pixel it gives up becomes breathing room
+        // between Status and the button for labels that grow.
+        venue:  'flex:0 1 232px;min-width:0;',
         added:  'flex:0 0 auto;width:92px;text-align:left;',
         // Wide enough for the longest label this cell ever holds —
         // "Venue Self-Pay? ($5.00)" — with room to spare. At 196px the
         // price ran into the Status column as soon as self-pay was ticked.
         selfpay:'flex:0 0 auto;width:214px;text-align:left;',
         status: 'flex:0 0 auto;width:104px;text-align:left;',
-        // text-align:center so the label is centred INSIDE the button; the
-        // cell was right-aligned, which right-aligned the button text too.
+        // COL.action is worn by the button itself, not a wrapper, so
+        // text-align here is the LABEL's alignment: centred. The button
+        // lands on the row's right edge because the spacer precedes it.
         action: 'flex:0 0 auto;width:128px;text-align:center;',
         spacer: 'flex:1 1 auto;',
       };
@@ -1086,14 +1094,14 @@ window._adminConfirm = function(opts) {
             <select onchange="setVenueStatusFilter(this.value)" title="Filter by billing status"
                     style="width:100%;padding:2px 4px;font-size:0.63rem;border-radius:4px;background:#15161f;
                            color:var(--text-white);border:1px solid rgba(255,255,255,0.18);cursor:pointer;">
-              <option value="all"${statusFilter === 'all' ? ' selected' : ''}>All (${totalFetched - (showDeleted ? 0 : deletedCount)})</option>
-              <option value="standard"${statusFilter === 'standard' ? ' selected' : ''}>Standard</option>
-              <option value="free_trial"${statusFilter === 'free_trial' ? ' selected' : ''}>Free Trial</option>
-              <option value="self_pay"${statusFilter === 'self_pay' ? ' selected' : ''}>Self-Pay</option>
+              <option value="all"${statusFilter === 'all' ? ' selected' : ''}>All (${counts.all})</option>
+              <option value="standard"${statusFilter === 'standard' ? ' selected' : ''}>Standard (${counts.standard})</option>
+              <option value="free_trial"${statusFilter === 'free_trial' ? ' selected' : ''}>Free Trial (${counts.free_trial})</option>
+              <option value="self_pay"${statusFilter === 'self_pay' ? ' selected' : ''}>Self-Pay (${counts.self_pay})</option>
             </select>
           </span>
-          <span style="${COL.action}"></span>
           <span style="${COL.spacer}"></span>
+          <span style="${COL.action}"></span>
         </div>`;
 
       if (info) {
@@ -1155,6 +1163,7 @@ window._adminConfirm = function(opts) {
             <span style="font-size:0.7rem;white-space:nowrap;${COL.status}color:${
               selfPay ? '#34d399' : (suspended ? '#f59e0b' : 'var(--text-gray)')};">${
               selfPay ? '💳 Self-Pay' : (suspended ? '🎟 Free Trial' : 'Standard')}</span>
+            <span style="${COL.spacer}"></span>
             <button ${selfPay || v.is_deleted ? 'disabled' : ''} onclick="toggleVenueOverride(${v.id}, ${!suspended}, this.dataset.vname)" data-vname="${window.escAttr ? window.escAttr(v.venue_name || '') : (v.venue_name||'')}"
               title="${v.is_deleted ? 'This venue is deleted — billing settings would apply to nothing.' : (selfPay ? 'Untick Venue Self-Pay? first — a venue cannot be both self-pay (a fee accrues) and free trial (no fee).' : '')}"
               style="white-space:nowrap;padding:3px 10px;font-size:0.7rem;border-radius:5px;${COL.action}
@@ -1164,7 +1173,6 @@ window._adminConfirm = function(opts) {
                      color:${suspended ? '#ef4444' : '#f59e0b'};">
               ${freeTrial ? 'Remove Free Trial' : 'Set Free Trial'}
             </button>
-            <span style="${COL.spacer}"></span>
           </div>`;
       }).join('');
     } catch (e) {
