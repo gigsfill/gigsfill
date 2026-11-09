@@ -8,6 +8,16 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-09c (Self-pay: branded dialogs, hidden where meaningless, sortable):** Three corrections.
+
+  **Both confirms are the site's own dialog now**, via `showStyledModal` from `gf-modals.js` — already loaded on `admin.html`, so nothing new was added. The warning about artists being told the venue pays directly is an amber-bordered callout rather than a line of plain text in a native `confirm()`. Cancel re-renders the list so the checkbox snaps back to the real state instead of keeping a click the admin backed out of, and a failure now raises `showErrorModal` rather than `alert()`. A `confirm()` fallback stays for the case where the modal helper is absent — silently doing nothing would be worse.
+
+  **A free-trial venue no longer shows the checkbox at all.** GigsFill handles no payments and charges nothing on a free trial, so "self-pay" has nothing to add — the cell reads *"n/a on free trial"* and keeps its width so the column still lines up. Verified: 3 checkboxes across 4 venues, the free-trial row excluded.
+
+  **The self-pay column is sortable.** Clicking the header groups self-pay first, then free trials, then standard, and the header carries a live count — *"SELF-PAY (1)"*. Clicking it again returns to name order. Sorting is client-side over the rows already fetched (the endpoint returns the whole list) and the choice is held on `window` so the re-render after a toggle keeps it; the panel is a tab inside `admin.html` with no route of its own, so there is nowhere else to put it. The list also gained a sticky header row, which it never had.
+
+  Files: `app/admin.html`, `app/static/js/admin-platform.js` (`?v=30`). 967 passing. Verified in a browser: sort reorders correctly, checkboxes aligned at x=494, free-trial row has none, modal renders with the right title and buttons, no console errors.
+
 - **2026-11-09b (Self-pay UI corrections):** Four fixes after the owner read the screen.
 
   **The Venue Free Trials row is restored to what it was.** The three-way `<select>` that briefly replaced the status + button crowded the row and buried the free-trial action — a bad call on my part, since self-pay is an independent fact about a venue, not a third value of the same field. It is a **"Venue Self-Pay?" checkbox** beside the original controls now, and ticking it uses the platform fee set above.

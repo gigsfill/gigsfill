@@ -973,12 +973,47 @@ window._adminConfirm = function(opts) {
         list.innerHTML = '<div style="color:var(--text-gray);padding:10px;font-size:0.75rem;">No venues found</div>';
         return;
       }
-      list.innerHTML = venues.map(v => {
+      // Sortable by billing state, so "which venues are self-pay?" is one
+      // click rather than a scan. Sort is client-side over the rows already
+      // fetched — the endpoint returns the whole list — and the chosen order
+      // is remembered on window so a re-render (after a toggle) keeps it.
+      const order = window.__venueSortMode || 'name';
+      const rank = v => v.billing_mode === 'self_pay' ? 0
+                      : (v.payments_suspended ? 1 : 2);
+      if (order === 'selfpay') {
+        venues.sort((a, b) => rank(a) - rank(b) ||
+          String(a.venue_name || '').localeCompare(String(b.venue_name || '')));
+      } else if (order === 'name') {
+        venues.sort((a, b) =>
+          String(a.venue_name || '').localeCompare(String(b.venue_name || '')));
+      }
+      const counts = venues.reduce((acc, v) => {
+        acc[rank(v) === 0 ? 'self' : (rank(v) === 1 ? 'trial' : 'std')]++;
+        return acc;
+      }, { self: 0, trial: 0, std: 0 });
+
+      const hdr = `
+        <div style="display:flex;align-items:center;gap:10px;padding:5px 10px;
+                    border-bottom:1px solid rgba(255,255,255,0.12);
+                    font-size:0.63rem;color:var(--text-gray);text-transform:uppercase;
+                    letter-spacing:0.04em;position:sticky;top:0;background:#12131c;z-index:1;">
+          <span style="flex:1;min-width:0;cursor:pointer;" onclick="setVenueSort('name')"
+                title="Sort by venue name">Venue ${order === 'name' ? '&#9660;' : ''}</span>
+          <span style="flex:0 0 auto;width:188px;cursor:pointer;" onclick="setVenueSort('selfpay')"
+                title="Sort self-pay venues to the top">Self-pay ${order === 'selfpay' ? '&#9660;' : ''}
+            <span style="text-transform:none;letter-spacing:0;">(${counts.self})</span></span>
+          <span style="flex:0 0 auto;width:86px;text-align:right;">Status</span>
+          <span style="flex:0 0 auto;width:124px;"></span>
+        </div>`;
+
+      list.innerHTML = hdr + venues.map(v => {
         const suspended = v.payments_suspended;
         // Self-pay also suspends payments, so `suspended` alone cannot tell
         // the two apart — reading it as "free trial" labelled self-pay venues
         // wrongly on first render.
         const selfPay = v.billing_mode === 'self_pay';
+        // Suspended WITHOUT self_pay is a free trial: no payments, no fee.
+        const freeTrial = suspended && !selfPay;
         const sub = [v.city, v.state, v.owner_email].filter(Boolean).join(' · ');
         return `
           <div style="display:flex;align-items:center;gap:10px;padding:7px 10px;border-bottom:1px solid rgba(255,255,255,0.05);">
@@ -992,14 +1027,19 @@ window._adminConfirm = function(opts) {
                  crowded the row and buried the free-trial action. Self-pay
                  is a separate checkbox instead: it is an independent fact
                  about a venue, not a third value of the same field. -->
+            <!-- On a free trial GigsFill handles no payments and charges
+                 nothing, so "self-pay" has nothing to add — the checkbox is
+                 omitted rather than shown inert. The cell keeps its width so
+                 the column still lines up down the list. -->
+            ${freeTrial ? `<span style="flex:0 0 auto;width:188px;font-size:0.63rem;color:var(--text-gray);font-style:italic;white-space:nowrap;">n/a on free trial</span>` : `
             <label title="Venue pays its artists directly; GigsFill bills only the platform fee set in Payment Settings above."
-                   style="display:flex;align-items:center;gap:5px;font-size:0.68rem;white-space:nowrap;cursor:pointer;flex:0 0 auto;width:188px;color:${v.billing_mode === 'self_pay' ? '#34d399' : 'var(--text-gray)'};">
-              <input type="checkbox" ${v.billing_mode === 'self_pay' ? 'checked' : ''}
+                   style="display:flex;align-items:center;gap:5px;font-size:0.68rem;white-space:nowrap;cursor:pointer;flex:0 0 auto;width:188px;color:${selfPay ? '#34d399' : 'var(--text-gray)'};">
+              <input type="checkbox" ${selfPay ? 'checked' : ''}
                      onchange="setVenueSelfPay(${v.id}, this.checked, this.dataset.vname)"
                      data-vname="${window.escAttr ? window.escAttr(v.venue_name || '') : (v.venue_name||'')}"
                      style="margin:0;cursor:pointer;">
-              Venue Self-Pay?${v.billing_mode === 'self_pay' && v.self_pay_price ? ` <span style="color:var(--text-gray);">(${window.esc ? window.esc(v.self_pay_price) : v.self_pay_price})</span>` : ''}
-            </label>
+              Venue Self-Pay?${selfPay && v.self_pay_price ? ` <span style="color:var(--text-gray);">(${window.esc ? window.esc(v.self_pay_price) : v.self_pay_price})</span>` : ''}
+            </label>`}
             <span style="font-size:0.7rem;white-space:nowrap;flex:0 0 auto;width:86px;text-align:right;color:${
               selfPay ? '#34d399' : (suspended ? '#f59e0b' : 'var(--text-gray)')};">${
               selfPay ? '💳 Self-Pay' : (suspended ? '🎟 Free Trial' : 'Standard')}</span>
@@ -1010,7 +1050,7 @@ window._adminConfirm = function(opts) {
                      background:${suspended ? 'rgba(239,68,68,0.15)' : 'rgba(245,158,11,0.15)'};
                      border:1px solid ${suspended ? 'rgba(239,68,68,0.4)' : 'rgba(245,158,11,0.4)'};
                      color:${suspended ? '#ef4444' : '#f59e0b'};">
-              ${suspended && !selfPay ? 'Remove Free Trial' : 'Set Free Trial'}
+              ${freeTrial ? 'Remove Free Trial' : 'Set Free Trial'}
             </button>
           </div>`;
       }).join('');
@@ -1830,29 +1870,64 @@ window._togglePw = function (id, btn) {
  */
 window.setVenueSelfPay = async function (venueId, on, venueName) {
   const name = venueName || 'This venue';
-  const msg = on
-    ? `Set ${name} to SELF-PAY?\n\nThey pay their artists themselves, outside GigsFill. We bill only the platform fee set in Payment Settings.\n\nArtists will be told on the gig listing that this venue pays directly — GigsFill does not guarantee their pay.`
-    : `Turn OFF self-pay for ${name}?\n\nGigsFill goes back to charging their card for gig pay + fee and paying artists directly.`;
-  if (!confirm(msg)) { await _reloadVenues(); return; }
-  try {
-    const r = await fetch('/api/admin/venue-payment-overrides', {
-      method: 'POST', credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        venue_id: venueId,
-        payments_suspended: on,
-        billing_mode: on ? 'self_pay' : null,
-        notes: on ? 'Self-pay — venue pays artists directly' : '',
-      }),
-    });
-    if (!r.ok) {
-      const d = await r.json().catch(() => ({}));
-      throw new Error(d.detail || 'Failed');
+  const esc = window.esc || (x => String(x == null ? '' : x));
+
+  // The site's own dialog (gf-modals.js, already loaded on admin.html), not
+  // a native confirm(): every other destructive action here is branded, and
+  // `confirm()` is also suppressed outright in some embedded views.
+  const body = on
+    ? '<p style="margin:0 0 10px;">They pay their artists themselves, outside GigsFill. ' +
+      'We bill only the platform fee set in <strong>Payment Settings</strong> above.</p>' +
+      '<p style="margin:0;padding:9px 11px;border-radius:6px;background:rgba(245,158,11,0.10);' +
+      'border-left:3px solid #f59e0b;color:#fcd34d;">Artists will be told on the gig listing ' +
+      'that <strong>' + esc(name) + '</strong> pays directly &mdash; GigsFill does not ' +
+      'guarantee their pay.</p>'
+    : '<p style="margin:0;">GigsFill goes back to charging their card for gig pay + fee ' +
+      'and paying the artist the day after the gig.</p>';
+
+  const apply = async () => {
+    try {
+      const r = await fetch('/api/admin/venue-payment-overrides', {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          payments_suspended: on,
+          billing_mode: on ? 'self_pay' : null,
+          notes: on ? 'Self-pay — venue pays artists directly' : '',
+        }),
+      });
+      if (!r.ok) {
+        const d = await r.json().catch(() => ({}));
+        throw new Error(d.detail || 'Failed');
+      }
+    } catch (e) {
+      if (window.showErrorModal) window.showErrorModal('Could not change self-pay', e.message);
+      else alert('Could not change self-pay: ' + e.message);
     }
-  } catch (e) {
-    alert('Could not change self-pay: ' + e.message);
+    await _reloadVenues();
+  };
+
+  if (window.showStyledModal) {
+    window.showStyledModal(
+      on ? 'Set ' + name + ' to self-pay?' : 'Turn off self-pay for ' + name + '?',
+      body,
+      [
+        // Re-render on cancel so the checkbox snaps back to the real state
+        // rather than keeping the click the admin just backed out of.
+        { text: 'Cancel', style: 'ghost', onClick: () => { _reloadVenues(); } },
+        { text: on ? 'Set self-pay' : 'Turn off self-pay',
+          style: on ? 'primary' : 'danger', onClick: apply },
+      ],
+      { size: 'sm', tone: on ? 'warning' : undefined,
+        onClose: () => { /* reload already handled by either button */ } }
+    );
+    return;
   }
-  await _reloadVenues();
+  // No modal helper on the page (should not happen on admin.html) — fall
+  // back rather than silently doing nothing.
+  if (confirm((on ? 'Set ' : 'Turn off ') + 'self-pay for ' + name + '?')) await apply();
+  else await _reloadVenues();
 };
 
 async function _reloadVenues() {
@@ -1862,3 +1937,13 @@ async function _reloadVenues() {
   const letter = activeBtn ? activeBtn.dataset.letter : '';
   if (window.searchVenueOverrides) await window.searchVenueOverrides(q, letter);
 }
+
+
+/* Sort control for the venue override list. Stored on window rather than in
+ * the URL because this panel is a tab inside admin.html and has no route of
+ * its own; it survives the re-render that follows a toggle. */
+window.setVenueSort = function (mode) {
+  window.__venueSortMode = (window.__venueSortMode === mode && mode === 'selfpay')
+    ? 'name' : mode;
+  _reloadVenues();
+};
