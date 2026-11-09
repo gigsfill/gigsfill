@@ -964,7 +964,8 @@ window._adminConfirm = function(opts) {
           : '/api/admin/venue-payment-overrides';
       const r = await fetch(url, { credentials: 'include' });
       if (!r.ok) throw new Error(await r.text());
-      const venues = await r.json();
+      // `let`, not `const`: the filters below reassign it.
+      let venues = await r.json();
       if (info) {
         info.style.display = venues.length ? '' : 'none';
         info.textContent = `${venues.length} venue${venues.length !== 1 ? 's' : ''}`;
@@ -973,38 +974,83 @@ window._adminConfirm = function(opts) {
         list.innerHTML = '<div style="color:var(--text-gray);padding:10px;font-size:0.75rem;">No venues found</div>';
         return;
       }
-      // Sortable by billing state, so "which venues are self-pay?" is one
-      // click rather than a scan. Sort is client-side over the rows already
-      // fetched — the endpoint returns the whole list — and the chosen order
-      // is remembered on window so a re-render (after a toggle) keeps it.
-      const order = window.__venueSortMode || 'name';
+      // ── Filter, sort, and the deleted toggle ───────────────────────
+      //
+      // Sorting and filtering are client-side over the rows already fetched
+      // (the endpoint returns the whole list), so no extra round trip. The
+      // chosen state lives on `window` because this panel is a tab inside
+      // admin.html with no route of its own, and it must survive the
+      // re-render that follows every toggle.
+      const order = window.__venueSortMode || 'date';
+      const statusFilter = window.__venueStatusFilter || 'all';
+      const showDeleted = !!window.__venueShowDeleted;
+
       const rank = v => v.billing_mode === 'self_pay' ? 0
                       : (v.payments_suspended ? 1 : 2);
-      if (order === 'selfpay') {
-        venues.sort((a, b) => rank(a) - rank(b) ||
-          String(a.venue_name || '').localeCompare(String(b.venue_name || '')));
-      } else if (order === 'name') {
-        venues.sort((a, b) =>
-          String(a.venue_name || '').localeCompare(String(b.venue_name || '')));
-      }
-      const counts = venues.reduce((acc, v) => {
-        acc[rank(v) === 0 ? 'self' : (rank(v) === 1 ? 'trial' : 'std')]++;
-        return acc;
-      }, { self: 0, trial: 0, std: 0 });
+      const statusOf = v => rank(v) === 0 ? 'self_pay'
+                          : (rank(v) === 1 ? 'free_trial' : 'standard');
 
+      const totalFetched = venues.length;
+      const deletedCount = venues.filter(v => v.is_deleted).length;
+      if (!showDeleted) venues = venues.filter(v => !v.is_deleted);
+      if (statusFilter !== 'all') venues = venues.filter(v => statusOf(v) === statusFilter);
+
+      // Counts for the header, taken AFTER the deleted filter so they match
+      // what is on screen.
+      const counts = venues.reduce((acc, v) => {
+        acc[statusOf(v)]++; return acc;
+      }, { self_pay: 0, free_trial: 0, standard: 0 });
+
+      const byName = (a, b) =>
+        String(a.venue_name || '').localeCompare(String(b.venue_name || ''));
+      // Newest first is the default: the question this panel answers most
+      // often is "who just signed up and how should they be billed?"
+      const byDate = (a, b) =>
+        String(b.created_at || '').localeCompare(String(a.created_at || '')) || byName(a, b);
+      if (order === 'selfpay') venues.sort((a, b) => rank(a) - rank(b) || byDate(a, b));
+      else if (order === 'name') venues.sort(byName);
+      else venues.sort(byDate);
+
+      const caret = m => order === m ? ' &#9660;' : '';
       const hdr = `
         <div style="display:flex;align-items:center;gap:10px;padding:5px 10px;
                     border-bottom:1px solid rgba(255,255,255,0.12);
                     font-size:0.63rem;color:var(--text-gray);text-transform:uppercase;
-                    letter-spacing:0.04em;position:sticky;top:0;background:#12131c;z-index:1;">
+                    letter-spacing:0.04em;position:sticky;top:0;background:#12131c;z-index:2;">
           <span style="flex:1;min-width:0;cursor:pointer;" onclick="setVenueSort('name')"
-                title="Sort by venue name">Venue ${order === 'name' ? '&#9660;' : ''}</span>
+                title="Sort by venue name">Venue${caret('name')}</span>
+          <span style="flex:0 0 auto;width:86px;cursor:pointer;" onclick="setVenueSort('date')"
+                title="Sort by when the venue was added">Added${caret('date')}</span>
           <span style="flex:0 0 auto;width:188px;cursor:pointer;" onclick="setVenueSort('selfpay')"
-                title="Sort self-pay venues to the top">Self-pay ${order === 'selfpay' ? '&#9660;' : ''}
-            <span style="text-transform:none;letter-spacing:0;">(${counts.self})</span></span>
-          <span style="flex:0 0 auto;width:86px;text-align:right;">Status</span>
-          <span style="flex:0 0 auto;width:124px;"></span>
+                title="Sort self-pay venues to the top">Self-pay${caret('selfpay')}
+            <span style="text-transform:none;letter-spacing:0;">(${counts.self_pay})</span></span>
+          <span style="flex:0 0 auto;width:126px;text-align:right;text-transform:none;letter-spacing:0;">
+            <select onchange="setVenueStatusFilter(this.value)" title="Filter by billing status"
+                    style="padding:2px 4px;font-size:0.63rem;border-radius:4px;background:#15161f;
+                           color:var(--text-white);border:1px solid rgba(255,255,255,0.18);cursor:pointer;">
+              <option value="all"${statusFilter === 'all' ? ' selected' : ''}>All (${totalFetched - (showDeleted ? 0 : deletedCount)})</option>
+              <option value="standard"${statusFilter === 'standard' ? ' selected' : ''}>Standard</option>
+              <option value="free_trial"${statusFilter === 'free_trial' ? ' selected' : ''}>Free Trial</option>
+              <option value="self_pay"${statusFilter === 'self_pay' ? ' selected' : ''}>Self-Pay</option>
+            </select>
+          </span>
+          <span style="flex:0 0 auto;width:124px;text-align:right;text-transform:none;letter-spacing:0;">
+            <button onclick="toggleDeletedVenues()"
+                    style="padding:2px 7px;font-size:0.63rem;border-radius:4px;cursor:pointer;
+                           background:${showDeleted ? 'rgba(239,68,68,0.15)' : 'transparent'};
+                           border:1px solid rgba(255,255,255,0.18);
+                           color:${showDeleted ? '#ef4444' : 'var(--text-gray)'};">
+              ${showDeleted ? 'Hide' : 'Show'} Deleted (${deletedCount})
+            </button>
+          </span>
         </div>`;
+
+      if (!venues.length) {
+        list.innerHTML = hdr +
+          '<div style="color:var(--text-gray);padding:12px;font-size:0.72rem;">' +
+          'No venues match this filter.</div>';
+        return;
+      }
 
       list.innerHTML = hdr + venues.map(v => {
         const suspended = v.payments_suspended;
@@ -1018,7 +1064,7 @@ window._adminConfirm = function(opts) {
         return `
           <div style="display:flex;align-items:center;gap:10px;padding:7px 10px;border-bottom:1px solid rgba(255,255,255,0.05);">
             <span style="flex:1;min-width:0;">
-              <span style="font-size:0.78rem;color:var(--text-white);font-weight:500;">${window.esc ? window.esc(v.venue_name || '') : (v.venue_name || '')}</span>
+              <span style="font-size:0.78rem;color:${v.is_deleted ? 'var(--text-gray)' : 'var(--text-white)'};font-weight:500;${v.is_deleted ? 'text-decoration:line-through;' : ''}">${window.esc ? window.esc(v.venue_name || '') : (v.venue_name || '')}</span>
               ${sub ? `<span style="display:block;font-size:0.65rem;color:var(--text-gray);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${window.esc ? window.esc(sub) : sub}</span>` : ''}
               ${suspended && v.notes ? `<span style="display:block;font-size:0.63rem;color:#f59e0b;font-style:italic;margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${window.esc ? window.esc(v.notes) : v.notes}</span>` : ''}
             </span>
@@ -1027,11 +1073,14 @@ window._adminConfirm = function(opts) {
                  crowded the row and buried the free-trial action. Self-pay
                  is a separate checkbox instead: it is an independent fact
                  about a venue, not a third value of the same field. -->
+            <span style="flex:0 0 auto;width:86px;font-size:0.66rem;color:var(--text-gray);white-space:nowrap;font-variant-numeric:tabular-nums;">${
+              v.created_at ? String(v.created_at).slice(0, 10) : '—'}</span>
             <!-- On a free trial GigsFill handles no payments and charges
                  nothing, so "self-pay" has nothing to add — the checkbox is
                  omitted rather than shown inert. The cell keeps its width so
                  the column still lines up down the list. -->
-            ${freeTrial ? `<span style="flex:0 0 auto;width:188px;font-size:0.63rem;color:var(--text-gray);font-style:italic;white-space:nowrap;">n/a on free trial</span>` : `
+            ${v.is_deleted ? `<span style="flex:0 0 auto;width:188px;font-size:0.63rem;color:var(--text-gray);font-style:italic;white-space:nowrap;">deleted venue</span>`
+              : freeTrial ? `<span style="flex:0 0 auto;width:188px;font-size:0.63rem;color:var(--text-gray);font-style:italic;white-space:nowrap;">n/a on free trial</span>` : `
             <label title="Venue pays its artists directly; GigsFill bills only the platform fee set in Payment Settings above."
                    style="display:flex;align-items:center;gap:5px;font-size:0.68rem;white-space:nowrap;cursor:pointer;flex:0 0 auto;width:188px;color:${selfPay ? '#34d399' : 'var(--text-gray)'};">
               <input type="checkbox" ${selfPay ? 'checked' : ''}
@@ -1043,10 +1092,10 @@ window._adminConfirm = function(opts) {
             <span style="font-size:0.7rem;white-space:nowrap;flex:0 0 auto;width:86px;text-align:right;color:${
               selfPay ? '#34d399' : (suspended ? '#f59e0b' : 'var(--text-gray)')};">${
               selfPay ? '💳 Self-Pay' : (suspended ? '🎟 Free Trial' : 'Standard')}</span>
-            <button ${selfPay ? 'disabled' : ''} onclick="toggleVenueOverride(${v.id}, ${!suspended}, this.dataset.vname)" data-vname="${window.escAttr ? window.escAttr(v.venue_name || '') : (v.venue_name||'')}"
-              title="${selfPay ? 'Untick Venue Self-Pay? first — a venue cannot be both self-pay (a fee accrues) and free trial (no fee).' : ''}"
+            <button ${selfPay || v.is_deleted ? 'disabled' : ''} onclick="toggleVenueOverride(${v.id}, ${!suspended}, this.dataset.vname)" data-vname="${window.escAttr ? window.escAttr(v.venue_name || '') : (v.venue_name||'')}"
+              title="${v.is_deleted ? 'This venue is deleted — billing settings would apply to nothing.' : (selfPay ? 'Untick Venue Self-Pay? first — a venue cannot be both self-pay (a fee accrues) and free trial (no fee).' : '')}"
               style="white-space:nowrap;padding:3px 10px;font-size:0.7rem;border-radius:5px;flex:0 0 auto;width:124px;
-                     cursor:${selfPay ? 'not-allowed' : 'pointer'};opacity:${selfPay ? '0.35' : '1'};
+                     cursor:${selfPay || v.is_deleted ? 'not-allowed' : 'pointer'};opacity:${selfPay || v.is_deleted ? '0.35' : '1'};
                      background:${suspended ? 'rgba(239,68,68,0.15)' : 'rgba(245,158,11,0.15)'};
                      border:1px solid ${suspended ? 'rgba(239,68,68,0.4)' : 'rgba(245,158,11,0.4)'};
                      color:${suspended ? '#ef4444' : '#f59e0b'};">
@@ -1886,6 +1935,9 @@ window.setVenueSelfPay = async function (venueId, on, venueName) {
       'and paying the artist the day after the gig.</p>';
 
   const apply = async () => {
+    // gf-modals keeps a modal open when onClick returns a Promise, so the
+    // handler owns closing it — that is documented at gf-modals.js:166 and
+    // is why "Set Self-Pay" appeared to do nothing.
     try {
       const r = await fetch('/api/admin/venue-payment-overrides', {
         method: 'POST', credentials: 'include',
@@ -1901,7 +1953,11 @@ window.setVenueSelfPay = async function (venueId, on, venueName) {
         const d = await r.json().catch(() => ({}));
         throw new Error(d.detail || 'Failed');
       }
+      if (window.closeAllModals) window.closeAllModals();
     } catch (e) {
+      // Close first, then report: leaving the confirm open behind an error
+      // modal stacks two dialogs over each other.
+      if (window.closeAllModals) window.closeAllModals();
       if (window.showErrorModal) window.showErrorModal('Could not change self-pay', e.message);
       else alert('Could not change self-pay: ' + e.message);
     }
@@ -1910,13 +1966,13 @@ window.setVenueSelfPay = async function (venueId, on, venueName) {
 
   if (window.showStyledModal) {
     window.showStyledModal(
-      on ? 'Set ' + name + ' to self-pay?' : 'Turn off self-pay for ' + name + '?',
+      on ? 'Set ' + name + ' to Self-Pay?' : 'Turn Off Self-Pay for ' + name + '?',
       body,
       [
         // Re-render on cancel so the checkbox snaps back to the real state
         // rather than keeping the click the admin just backed out of.
         { text: 'Cancel', style: 'ghost', onClick: () => { _reloadVenues(); } },
-        { text: on ? 'Set self-pay' : 'Turn off self-pay',
+        { text: on ? 'Set Self-Pay' : 'Turn Off Self-Pay',
           style: on ? 'primary' : 'danger', onClick: apply },
       ],
       { size: 'sm', tone: on ? 'warning' : undefined,
@@ -1943,7 +1999,22 @@ async function _reloadVenues() {
  * the URL because this panel is a tab inside admin.html and has no route of
  * its own; it survives the re-render that follows a toggle. */
 window.setVenueSort = function (mode) {
-  window.__venueSortMode = (window.__venueSortMode === mode && mode === 'selfpay')
-    ? 'name' : mode;
+  // Clicking the active header returns to the default (newest first) rather
+  // than doing nothing, so every header is a toggle.
+  window.__venueSortMode =
+    (window.__venueSortMode || 'date') === mode && mode !== 'date' ? 'date' : mode;
+  _reloadVenues();
+};
+
+/* Filter by billing status. 'all' also shows free trials and self-pay. */
+window.setVenueStatusFilter = function (mode) {
+  window.__venueStatusFilter = mode || 'all';
+  _reloadVenues();
+};
+
+/* Deleted venues are hidden by default — six of ten rows were tombstones,
+ * which buried the live ones. */
+window.toggleDeletedVenues = function () {
+  window.__venueShowDeleted = !window.__venueShowDeleted;
   _reloadVenues();
 };

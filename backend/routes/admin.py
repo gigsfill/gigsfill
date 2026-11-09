@@ -1513,11 +1513,16 @@ def get_venue_payment_overrides(admin=Depends(check_admin), db=Depends(get_db)):
             u.email as owner_email,
             CASE WHEN vpo.payments_suspended = 1 THEN 1 ELSE 0 END as payments_suspended,
             vpo.notes,
-            vpo.billing_mode
+            vpo.billing_mode,
+            -- 2026-11-09: the panel sorts by when a venue appeared (newest
+            -- first by default) and can hide deleted ones, so both facts have
+            -- to come back rather than being inferred from the name prefix.
+            v.created_at,
+            CASE WHEN v.deleted_at IS NOT NULL THEN 1 ELSE 0 END as is_deleted
         FROM venues v
         LEFT JOIN users u ON u.id = v.user_id
         LEFT JOIN venue_payment_overrides vpo ON vpo.venue_id = v.id
-        ORDER BY (CASE WHEN vpo.payments_suspended = 1 THEN 0 ELSE 1 END), v.venue_name ASC
+        ORDER BY v.created_at DESC, v.venue_name ASC
     """)).fetchall()
 
     # The current self-pay price, so a self-pay row can state what the venue
@@ -1539,6 +1544,8 @@ def get_venue_payment_overrides(admin=Depends(check_admin), db=Depends(get_db)):
             'notes': row[6] or '',
             'billing_mode': row[7] or None,
             'self_pay_price': _sp_price if row[7] == 'self_pay' else None,
+            'created_at': str(row[8]) if row[8] else None,
+            'is_deleted': bool(row[9]),
         }
         for row in rows
     ]

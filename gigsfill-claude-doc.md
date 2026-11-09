@@ -8,6 +8,24 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-09d (The self-pay modal never closed, and the venue list grew real controls):**
+
+  **The confirm button did nothing visible — a bug of mine, and the cause is documented.** `gf-modals.js:166` keeps a modal open when an `onClick` handler returns a Promise, on purpose: an async confirm must stay up until it finishes and is responsible for closing itself. My handler was `async` and never called `closeAllModals()`. Both paths close now, and the error path closes **before** raising `showErrorModal` so two dialogs cannot stack. Buttons are title-case: **Set Self-Pay** / **Turn Off Self-Pay**, and the titles match.
+
+  **Also caught before deploying:** the list function declared `const venues` and the new filters reassign it — a `TypeError` on every render. Now `let`.
+
+  **New venue-list controls**, all client-side over the rows already fetched (the endpoint returns the whole list, so no extra round trip), with state on `window` because the panel is a tab inside `admin.html` with no route of its own and must survive the re-render after every toggle:
+
+  * **Added** column, sortable, and the **new default is newest first** — the question this panel answers most often is "who just signed up and how should they be billed?"
+  * **Status** is a branded `<select>` filter: All / Standard / Free Trial / Self-Pay.
+  * **Show/Hide Deleted Venues** with a count, hidden by default: **six of ten rows were tombstones**, which buried the four live venues.
+  * Clicking an active sort header returns to the date default, so every header is a toggle rather than a dead click.
+  * A sticky header row, which the list never had.
+
+  **Deleted venues are read-only** (`deleted venue` in place of the checkbox, Free Trial button disabled with a tooltip). Not asked for, but ticking self-pay on a tombstone would have written a billing override for a venue that does not exist.
+
+  Files: `backend/routes/admin.py` (returns `created_at` + `is_deleted`), `app/admin.html`, `app/static/js/admin-platform.js` (`?v=31`). 967 passing. Verified in a browser: default order, deleted toggle, each filter, name sort, and the modal closing on confirm.
+
 - **2026-11-09c (Self-pay: branded dialogs, hidden where meaningless, sortable):** Three corrections.
 
   **Both confirms are the site's own dialog now**, via `showStyledModal` from `gf-modals.js` — already loaded on `admin.html`, so nothing new was added. The warning about artists being told the venue pays directly is an amber-bordered callout rather than a line of plain text in a native `confirm()`. Cancel re-renders the list so the checkbox snaps back to the real state instead of keeping a click the admin backed out of, and a failure now raises `showErrorModal` rather than `alert()`. A `confirm()` fallback stays for the case where the modal helper is absent — silently doing nothing would be worse.
