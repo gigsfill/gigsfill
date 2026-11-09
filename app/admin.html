@@ -1251,19 +1251,6 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
           </div>
           <div id="feeShareReadout" style="font-size:0.66rem;color:var(--text-gray);margin:0 0 10px;line-height:1.5;"></div>
 
-          <!-- The schedule, as rows. The machine-readable form lives in the
-               hidden input below so the existing save path is unchanged. -->
-          <div style="margin-bottom:10px;">
-            <label style="font-size:0.68rem;display:block;margin-bottom:4px;">Fee Schedule <span style="color:var(--text-gray);font-weight:400;">&mdash; what the gig is charged, before the split above</span></label>
-            <input type="hidden" id="platformFeeTiers">
-            <div id="feeTierRows" style="display:flex;flex-direction:column;gap:6px;margin:4px 0 6px;"></div>
-            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-              <button type="button" id="feeTierAdd" style="padding:5px 10px;font-size:0.68rem;background:#1a1a2e;border:1px solid rgba(255,255,255,.18);color:var(--text-white);border-radius:6px;cursor:pointer;">+ Add band</button>
-              <button type="button" id="feeTierFlat" style="padding:5px 10px;font-size:0.68rem;background:#1a1a2e;border:1px solid rgba(255,255,255,.18);color:var(--text-gray);border-radius:6px;cursor:pointer;">Use one flat rate</button>
-              <span id="feeTierHint" style="color:var(--text-gray);font-size:0.62rem;"></span>
-            </div>
-          </div>
-
           <!-- SELF-PAY VENUES. A venue that wants the calendar, roster,
                contracts and blasts but pays its artists directly. GigsFill
                never touches the gig money, so there is no Stripe cost per
@@ -1299,6 +1286,19 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
           </div>
           <div id="selfPayReadout" style="font-size:0.66rem;color:var(--text-gray);margin:0 0 12px;line-height:1.5;"></div>
           <hr style="border:0;border-top:1px solid rgba(255,255,255,0.12);margin:0 0 10px;">
+
+          <!-- The schedule, as rows. The machine-readable form lives in the
+               hidden input below so the existing save path is unchanged. -->
+          <div style="margin-bottom:10px;">
+            <label style="font-size:0.68rem;display:block;margin-bottom:4px;">Fee Schedule <span style="color:var(--text-gray);font-weight:400;">&mdash; what the gig is charged, before the split above</span></label>
+            <input type="hidden" id="platformFeeTiers">
+            <div id="feeTierRows" style="display:flex;flex-direction:column;gap:6px;margin:4px 0 6px;"></div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <button type="button" id="feeTierAdd" style="padding:5px 10px;font-size:0.68rem;background:#1a1a2e;border:1px solid rgba(255,255,255,.18);color:var(--text-white);border-radius:6px;cursor:pointer;">+ Add band</button>
+              <button type="button" id="feeTierFlat" style="padding:5px 10px;font-size:0.68rem;background:#1a1a2e;border:1px solid rgba(255,255,255,.18);color:var(--text-gray);border-radius:6px;cursor:pointer;">Use one flat rate</button>
+              <span id="feeTierHint" style="color:var(--text-gray);font-size:0.62rem;"></span>
+            </div>
+          </div>
 
           <!-- Stripe's own rates. Collapsed, because they are not prices
                the owner sets — they are what the processor charges, and they
@@ -2802,7 +2802,7 @@ function switchTemplatesSubTab(tab) {
 </script>
 <script src="/app/static/js/admin-logs.js"></script>
 <script src="/app/static/js/admin-db.js?v=4"></script>
-<script src="/app/static/js/admin-platform.js?v=32"></script>
+<script src="/app/static/js/admin-platform.js?v=33"></script>
 <script src="/app/static/js/admin-payments.js?v=39"></script>
 <script src="/app/static/js/admin-templates.js?v=3"></script>
 <script src="/app/static/js/admin-affiliate.js?v=3"></script>

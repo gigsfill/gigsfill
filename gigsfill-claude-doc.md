@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-09f (The stuck amber letter, the venue count, and section order):**
+
+  **"V" was permanently amber.** That was the letters endpoint's `active` flag — letters holding a venue with a payment override — and Venue Demo 2 is suspended, so V glowed forever and read as a stuck selection. The flag is no longer painted at all: the **Status dropdown** added earlier the same day answers "which venues are on a trial or self-pay?" properly, and two competing highlights in one bar is worse than one. Only the chosen letter highlights now.
+
+  **The venue count said 10 when 4 were shown**, because it was written before the deleted-row filter ran. It is set after filtering now and says what it means — *"4 venues · 2 deleted hidden"*, or *"6 venues"* with deleted shown, plus *"filtered"* when the Status dropdown is narrowing.
+
+  **Show/Hide Deleted moved onto the letter row**, right-justified via `margin-left:auto` — it narrows the same list the letters do, so it belongs with them rather than in the table header. Toggling it repaints the letter bar as well as the list, since the button now lives there.
+
+  **SELF-PAY VENUES moved above the Fee Schedule**, directly under the Venue Share / Artist Share row it depends on. Order is now: shares → self-pay price → gig fee schedule → Stripe's rates → the "How we charge" panel.
+
+  Files: `app/admin.html`, `app/static/js/admin-platform.js` (`?v=33`). 967 passing. Verified in a browser: section order, V selecting cleanly instead of sitting amber, the count across all three states, and the toggle's right-justified position.
+
 - **2026-11-09e (Columns line up; the letter bar works for the first time):**
 
   **The header and the rows each carried their own copy of the column widths, and they had drifted** — Status was 126px in the header against 86px in the row, which is what pushed the dates and values out from under their labels. The geometry is now a single `COL` object both read, everything is left-aligned except the trailing action button, and no hardcoded width remains anywhere in the template. Measured after: header and all four row cells share left edges at **x=32 / 434 / 540 / 746 / 868**.

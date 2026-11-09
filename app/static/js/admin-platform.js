@@ -932,6 +932,8 @@ window._adminConfirm = function(opts) {
     await Promise.all([loadLetterBar(), searchVenueOverrides('')]);
   };
 
+  window.gfReloadLetterBar = function () { return loadLetterBar(); };
+
   async function loadLetterBar() {
     const bar = document.getElementById('letterBar');
     if (!bar) return;
@@ -947,18 +949,32 @@ window._adminConfirm = function(opts) {
       const sel = window.__venueLetter || '';
       const SELECTED = 'background:rgba(6,182,212,0.28);border:1px solid var(--cyan);' +
                        'color:#fff;font-weight:700;box-shadow:0 0 7px rgba(6,182,212,0.5);';
-      // A letter the API marks `active` has at least one venue with a
-      // payment override — kept, but it must not look like the selection.
-      const HASOVERRIDE = 'background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.45);color:#f59e0b;font-weight:600;';
       const PLAIN = 'background:rgba(255,255,255,0.04);border:1px solid var(--border);color:var(--text-gray);';
+      // The API's `active` flag (letters holding a venue with a payment
+      // override) is deliberately NOT painted any more. It kept "V" amber
+      // forever — Venue Demo 2 is suspended — which read as a stuck
+      // selection, and the Status dropdown answers that question properly.
+      // Only the chosen letter is highlighted now; one bar, one meaning.
 
       let html = `<button data-letter="" onclick="setActiveLetter(this,'')"
         style="padding:2px 7px;font-size:0.7rem;border-radius:4px;cursor:pointer;${sel === '' ? SELECTED : PLAIN}">All</button> `;
       html += letters.map(l => {
-        const style = (sel === l.letter) ? SELECTED : (l.active ? HASOVERRIDE : PLAIN);
+        const style = (sel === l.letter) ? SELECTED : PLAIN;
         return `<button data-letter="${l.letter}" onclick="setActiveLetter(this,'${l.letter}')"
           style="padding:2px 7px;font-size:0.7rem;border-radius:4px;cursor:pointer;${style}">${l.letter}</button>`;
       }).join('');
+
+      // Show/Hide Deleted sits at the right-hand end of the letter row:
+      // it narrows the same list the letters do, so it belongs with them
+      // rather than in the table header.
+      const showDel = !!window.__venueShowDeleted;
+      html += `<button onclick="toggleDeletedVenues()" id="venueDeletedToggle"
+        title="Deleted venues are hidden by default"
+        style="margin-left:auto;padding:2px 8px;font-size:0.66rem;border-radius:4px;cursor:pointer;
+               background:${showDel ? 'rgba(239,68,68,0.15)' : 'transparent'};
+               border:1px solid ${showDel ? 'rgba(239,68,68,0.45)' : 'var(--border)'};
+               color:${showDel ? '#ef4444' : 'var(--text-gray)'};">${
+          showDel ? 'Hide' : 'Show'} Deleted</button>`;
       bar.innerHTML = html;
     } catch (e) { console.error('loadLetterBar:', e); }
   }
@@ -979,8 +995,9 @@ window._adminConfirm = function(opts) {
       // `let`, not `const`: the filters below reassign it.
       let venues = await r.json();
       if (info) {
-        info.style.display = venues.length ? '' : 'none';
-        info.textContent = `${venues.length} venue${venues.length !== 1 ? 's' : ''}`;
+        // Set AFTER filtering, further down — this ran before the deleted
+        // rows were removed and so reported 10 when 4 were shown.
+        info.style.display = '';
       }
       if (!venues.length) {
         list.innerHTML = '<div style="color:var(--text-gray);padding:10px;font-size:0.75rem;">No venues found</div>';
@@ -1061,16 +1078,16 @@ window._adminConfirm = function(opts) {
               <option value="self_pay"${statusFilter === 'self_pay' ? ' selected' : ''}>Self-Pay</option>
             </select>
           </span>
-          <span style="${COL.action}text-transform:none;letter-spacing:0;">
-            <button onclick="toggleDeletedVenues()"
-                    style="padding:2px 7px;font-size:0.63rem;border-radius:4px;cursor:pointer;
-                           background:${showDeleted ? 'rgba(239,68,68,0.15)' : 'transparent'};
-                           border:1px solid rgba(255,255,255,0.18);
-                           color:${showDeleted ? '#ef4444' : 'var(--text-gray)'};">
-              ${showDeleted ? 'Hide' : 'Show'} Deleted (${deletedCount})
-            </button>
-          </span>
+          <span style="${COL.action}"></span>
         </div>`;
+
+      if (info) {
+        const bits = [`${venues.length} venue${venues.length !== 1 ? 's' : ''}`];
+        if (!showDeleted && deletedCount) bits.push(`${deletedCount} deleted hidden`);
+        if (statusFilter !== 'all') bits.push('filtered');
+        info.textContent = bits.join(' · ');
+        info.style.display = '';
+      }
 
       if (!venues.length) {
         list.innerHTML = hdr +
@@ -2042,5 +2059,7 @@ window.setVenueStatusFilter = function (mode) {
  * which buried the live ones. */
 window.toggleDeletedVenues = function () {
   window.__venueShowDeleted = !window.__venueShowDeleted;
+  // The button lives in the letter bar now, so that has to repaint too.
+  if (window.gfReloadLetterBar) window.gfReloadLetterBar();
   _reloadVenues();
 };
