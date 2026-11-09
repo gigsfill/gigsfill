@@ -975,31 +975,43 @@ window._adminConfirm = function(opts) {
       }
       list.innerHTML = venues.map(v => {
         const suspended = v.payments_suspended;
+        // Self-pay also suspends payments, so `suspended` alone cannot tell
+        // the two apart — reading it as "free trial" labelled self-pay venues
+        // wrongly on first render.
+        const selfPay = v.billing_mode === 'self_pay';
         const sub = [v.city, v.state, v.owner_email].filter(Boolean).join(' · ');
         return `
           <div style="display:flex;align-items:center;gap:10px;padding:7px 10px;border-bottom:1px solid rgba(255,255,255,0.05);">
             <span style="flex:1;min-width:0;">
               <span style="font-size:0.78rem;color:var(--text-white);font-weight:500;">${window.esc ? window.esc(v.venue_name || '') : (v.venue_name || '')}</span>
               ${sub ? `<span style="display:block;font-size:0.65rem;color:var(--text-gray);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${window.esc ? window.esc(sub) : sub}</span>` : ''}
-              ${suspended && v.notes ? `<span style="display:block;font-size:0.63rem;color:#f59e0b;font-style:italic;margin-top:1px;">${window.esc ? window.esc(v.notes) : v.notes}</span>` : ''}
+              ${suspended && v.notes ? `<span style="display:block;font-size:0.63rem;color:#f59e0b;font-style:italic;margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${window.esc ? window.esc(v.notes) : v.notes}</span>` : ''}
             </span>
-            <!-- Three states, not two. Free trial and self-pay both stop
-                 GigsFill moving money (both set payments_suspended); only
-                 billing_mode separates them, and only self-pay owes a fee. -->
-            <select onchange="setVenueBillingMode(${v.id}, this.value, this.dataset.vname)"
-                    data-vname="${window.escAttr ? window.escAttr(v.venue_name || '') : (v.venue_name||'')}"
-                    style="padding:3px 6px;font-size:0.68rem;border-radius:5px;cursor:pointer;
-                           background:#15161f;color:var(--text-white);border:1px solid rgba(255,255,255,0.18);">
-              <option value="full_service"${!suspended ? ' selected' : ''}>Standard &mdash; we charge &amp; pay out</option>
-              <option value="self_pay"${suspended && v.billing_mode === 'self_pay' ? ' selected' : ''}>Self-pay &mdash; they pay artists, we bill a fee</option>
-              <option value="free_trial"${suspended && v.billing_mode !== 'self_pay' ? ' selected' : ''}>Free trial &mdash; no money, no fee</option>
-            </select>
-            <span style="font-size:0.68rem;white-space:nowrap;min-width:92px;text-align:right;color:${
-              !suspended ? 'var(--text-gray)' : (v.billing_mode === 'self_pay' ? '#34d399' : '#f59e0b')};">${
-              !suspended ? 'Standard'
-                : (v.billing_mode === 'self_pay'
-                     ? '💳 Self-pay' + (v.self_pay_price ? ' · ' + v.self_pay_price : '')
-                     : '🎟 Free Trial')}</span>
+            <!-- Restored to the original Free Trial status + button on
+                 2026-11-09. The three-way <select> that briefly replaced it
+                 crowded the row and buried the free-trial action. Self-pay
+                 is a separate checkbox instead: it is an independent fact
+                 about a venue, not a third value of the same field. -->
+            <label title="Venue pays its artists directly; GigsFill bills only the platform fee set in Payment Settings above."
+                   style="display:flex;align-items:center;gap:5px;font-size:0.68rem;white-space:nowrap;cursor:pointer;flex:0 0 auto;width:188px;color:${v.billing_mode === 'self_pay' ? '#34d399' : 'var(--text-gray)'};">
+              <input type="checkbox" ${v.billing_mode === 'self_pay' ? 'checked' : ''}
+                     onchange="setVenueSelfPay(${v.id}, this.checked, this.dataset.vname)"
+                     data-vname="${window.escAttr ? window.escAttr(v.venue_name || '') : (v.venue_name||'')}"
+                     style="margin:0;cursor:pointer;">
+              Venue Self-Pay?${v.billing_mode === 'self_pay' && v.self_pay_price ? ` <span style="color:var(--text-gray);">(${window.esc ? window.esc(v.self_pay_price) : v.self_pay_price})</span>` : ''}
+            </label>
+            <span style="font-size:0.7rem;white-space:nowrap;flex:0 0 auto;width:86px;text-align:right;color:${
+              selfPay ? '#34d399' : (suspended ? '#f59e0b' : 'var(--text-gray)')};">${
+              selfPay ? '💳 Self-Pay' : (suspended ? '🎟 Free Trial' : 'Standard')}</span>
+            <button ${selfPay ? 'disabled' : ''} onclick="toggleVenueOverride(${v.id}, ${!suspended}, this.dataset.vname)" data-vname="${window.escAttr ? window.escAttr(v.venue_name || '') : (v.venue_name||'')}"
+              title="${selfPay ? 'Untick Venue Self-Pay? first — a venue cannot be both self-pay (a fee accrues) and free trial (no fee).' : ''}"
+              style="white-space:nowrap;padding:3px 10px;font-size:0.7rem;border-radius:5px;flex:0 0 auto;width:124px;
+                     cursor:${selfPay ? 'not-allowed' : 'pointer'};opacity:${selfPay ? '0.35' : '1'};
+                     background:${suspended ? 'rgba(239,68,68,0.15)' : 'rgba(245,158,11,0.15)'};
+                     border:1px solid ${suspended ? 'rgba(239,68,68,0.4)' : 'rgba(245,158,11,0.4)'};
+                     color:${suspended ? '#ef4444' : '#f59e0b'};">
+              ${suspended && !selfPay ? 'Remove Free Trial' : 'Set Free Trial'}
+            </button>
           </div>`;
       }).join('');
     } catch (e) {
@@ -1808,40 +1820,37 @@ window._togglePw = function (id, btn) {
   });
 })();
 
-/* ── Per-venue billing mode ───────────────────────────────────────────
+/* ── Venue Self-Pay checkbox ──────────────────────────────────────────
  *
- * Standard / Self-pay / Free trial. The first two words of each confirm
- * spell out the money consequence, because switching a venue to self-pay
- * means GigsFill stops guaranteeing its artists get paid — the single most
- * important thing about this setting and not obvious from its name.
+ * Independent of the Free Trial button. Self-pay also stops GigsFill moving
+ * money for the gig, so ticking it sets payments_suspended too — but it is
+ * NOT the same thing as a free trial, because a fee still accrues. The
+ * confirm spells out the money consequence, since the single most important
+ * effect is that GigsFill stops guaranteeing this venue's artists get paid.
  */
-window.setVenueBillingMode = async function (venueId, mode, venueName) {
+window.setVenueSelfPay = async function (venueId, on, venueName) {
   const name = venueName || 'This venue';
-  const msg = {
-    full_service: `Set ${name} back to STANDARD?\n\nGigsFill will charge their card for gig pay + fee and pay artists directly.`,
-    self_pay: `Set ${name} to SELF-PAY?\n\nThey pay their artists themselves, outside GigsFill. We bill them only a platform fee.\n\nArtists booking this venue will be told they are paid directly — GigsFill does not guarantee their pay.`,
-    free_trial: `Set ${name} to FREE TRIAL?\n\nNo money moves and no fee is charged. They pay artists directly.`,
-  }[mode];
+  const msg = on
+    ? `Set ${name} to SELF-PAY?\n\nThey pay their artists themselves, outside GigsFill. We bill only the platform fee set in Payment Settings.\n\nArtists will be told on the gig listing that this venue pays directly — GigsFill does not guarantee their pay.`
+    : `Turn OFF self-pay for ${name}?\n\nGigsFill goes back to charging their card for gig pay + fee and paying artists directly.`;
   if (!confirm(msg)) { await _reloadVenues(); return; }
   try {
-    const body = {
-      venue_id: venueId,
-      payments_suspended: mode !== 'full_service',
-      billing_mode: mode === 'self_pay' ? 'self_pay' : null,
-    };
-    if (mode === 'self_pay') body.notes = 'Self-pay — venue pays artists directly';
-    else if (mode === 'free_trial') body.notes = 'Free trial — no payments processed';
     const r = await fetch('/api/admin/venue-payment-overrides', {
       method: 'POST', credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      body: JSON.stringify({
+        venue_id: venueId,
+        payments_suspended: on,
+        billing_mode: on ? 'self_pay' : null,
+        notes: on ? 'Self-pay — venue pays artists directly' : '',
+      }),
     });
     if (!r.ok) {
       const d = await r.json().catch(() => ({}));
       throw new Error(d.detail || 'Failed');
     }
   } catch (e) {
-    alert('Could not change billing mode: ' + e.message);
+    alert('Could not change self-pay: ' + e.message);
   }
   await _reloadVenues();
 };

@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-09b (Self-pay UI corrections):** Four fixes after the owner read the screen.
+
+  **The Venue Free Trials row is restored to what it was.** The three-way `<select>` that briefly replaced the status + button crowded the row and buried the free-trial action — a bad call on my part, since self-pay is an independent fact about a venue, not a third value of the same field. It is a **"Venue Self-Pay?" checkbox** beside the original controls now, and ticking it uses the platform fee set above.
+
+  **Two defects that only showed up in a render**, not in the markup: a self-pay venue displayed **"🎟 Free Trial"**, because self-pay also sets `payments_suspended` and the label read that flag alone — it consults `billing_mode` now and shows **"💳 Self-Pay"**. And the checkboxes landed at **x=628 / 476 / 589** because the venue-notes line had no ellipsis and pushed the flexible name column to a different width per row; the notes now clip and the three later controls have fixed widths, so all checkboxes sit at **x=474**.
+
+  The Free Trial button is **disabled while self-pay is on**, with a tooltip saying why: a venue cannot be both self-pay (a fee accrues) and free trial (no fee), and offering an impossible state is worse than refusing it.
+
+  **SELF-PAY VENUES** is now a capitalised heading between two horizontal rules, since it is a separate pricing decision from the gig fee schedule above it. The radios sit in **their own grid column** — "Flat fee" and "Percent fee" are different lengths and having the radio inside the label let them drift — and both number boxes are down to 52px, enough for three digits. Measured after: radios aligned at x=22, inputs at x=130, separate rows, nothing wrapping.
+
+  Files: `app/admin.html`, `app/static/js/admin-platform.js` (`?v=29`). 967 passing.
+
 - **2026-11-09 (Self-pay venues: GigsFill organises the gig, the venue pays the artist):** A venue that wants the calendar, roster, contracts and blasts but intends to pay its artists directly. GigsFill never touches the gig money, so no card charge on the gig amount and no Connect payout — only a fee for the tools.
 
   **Reuses the branch that already skipped Stripe** rather than adding a second one. `venue_payment_overrides.payments_suspended` keeps its exact meaning ("do not move money for this venue") and is untouched; a new `billing_mode` column is the only thing separating the two cases:
