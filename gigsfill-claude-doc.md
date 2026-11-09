@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-09e (Columns line up; the letter bar works for the first time):**
+
+  **The header and the rows each carried their own copy of the column widths, and they had drifted** — Status was 126px in the header against 86px in the row, which is what pushed the dates and values out from under their labels. The geometry is now a single `COL` object both read, everything is left-aligned except the trailing action button, and no hardcoded width remains anywhere in the template. Measured after: header and all four row cells share left edges at **x=32 / 434 / 540 / 746 / 868**.
+
+  **The A–Z letter bar never highlighted, and it is not something this week broke.** `setActiveLetter` added a class **`ltr-active` that is styled nowhere in the codebase** — so clicking a letter changed nothing visible — and the bar re-renders on every refresh, which dropped the class regardless. Selection is state now (`window.__venueLetter`), painted as a real cyan glow, repainted on click. Three styles are distinguished where there used to be two: **selected** (cyan), **has a payment override** (amber, from the API's `active` flag, which was previously indistinguishable from a selection), and plain.
+
+  Clicking a letter clears the text search and typing in the search clears the letter, each repainting the bar — they narrow the same list and would otherwise disagree about what is applied. Everything that refreshes reads the letter from state rather than querying for the dead class.
+
+  **A real bug I had introduced and this surfaced:** `/api/admin/venues/search` — the endpoint used for letters and text search, *separate* from the full-list endpoint — did not select `billing_mode`, `created_at` or `deleted_at`. One template renders both responses, so **Added / Self-Pay / Status went blank the moment a letter was clicked.** It has **three** query branches (`#`, a letter, a text search) and two of them indent `vpo.notes` differently, so the first patch silently hit only one; all three now select the same columns, with a comment on each saying they must match.
+
+  Files: `backend/routes/admin.py`, `app/admin.html`, `app/static/js/admin-platform.js` (`?v=32`). 967 passing. Verified in a browser: All → E → Z → All moves the highlight and filters the list each time, with no console errors.
+
 - **2026-11-09d (The self-pay modal never closed, and the venue list grew real controls):**
 
   **The confirm button did nothing visible — a bug of mine, and the cause is documented.** `gf-modals.js:166` keeps a modal open when an `onClick` handler returns a Promise, on purpose: an async confirm must stay up until it finishes and is responsible for closing itself. My handler was `async` and never called `closeAllModals()`. Both paths close now, and the error path closes **before** raising `showErrorModal` so two dialogs cannot stack. Buttons are title-case: **Set Self-Pay** / **Turn Off Self-Pay**, and the titles match.

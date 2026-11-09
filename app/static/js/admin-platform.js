@@ -939,13 +939,25 @@ window._adminConfirm = function(opts) {
       const r = await fetch('/api/admin/venue-payment-overrides/letters', { credentials: 'include' });
       if (!r.ok) return;
       const letters = await r.json();
-      // Add "All" button first
-      let html = `<button onclick="searchVenueOverrides('')" style="padding:2px 7px;font-size:0.7rem;background:rgba(6,182,212,0.15);border:1px solid rgba(6,182,212,0.4);border-radius:4px;color:var(--cyan);cursor:pointer;font-weight:600;">All</button> `;
+
+      // Which letter is selected is read from state, not from a CSS class.
+      // The previous version added `.ltr-active`, which is styled NOWHERE in
+      // the codebase — so clicking a letter changed nothing visible — and the
+      // bar re-renders on every refresh, which dropped the class regardless.
+      const sel = window.__venueLetter || '';
+      const SELECTED = 'background:rgba(6,182,212,0.28);border:1px solid var(--cyan);' +
+                       'color:#fff;font-weight:700;box-shadow:0 0 7px rgba(6,182,212,0.5);';
+      // A letter the API marks `active` has at least one venue with a
+      // payment override — kept, but it must not look like the selection.
+      const HASOVERRIDE = 'background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.45);color:#f59e0b;font-weight:600;';
+      const PLAIN = 'background:rgba(255,255,255,0.04);border:1px solid var(--border);color:var(--text-gray);';
+
+      let html = `<button data-letter="" onclick="setActiveLetter(this,'')"
+        style="padding:2px 7px;font-size:0.7rem;border-radius:4px;cursor:pointer;${sel === '' ? SELECTED : PLAIN}">All</button> `;
       html += letters.map(l => {
-        const glow = l.active
-          ? 'background:rgba(245,158,11,0.2);border-color:rgba(245,158,11,0.6);color:#f59e0b;font-weight:700;box-shadow:0 0 6px rgba(245,158,11,0.4);'
-          : 'background:rgba(255,255,255,0.04);border:1px solid var(--border);color:var(--text-gray);';
-        return `<button data-letter="${l.letter}" onclick="setActiveLetter(this,'${l.letter}')" style="padding:2px 7px;font-size:0.7rem;${glow}border-radius:4px;cursor:pointer;">${l.letter}</button>`;
+        const style = (sel === l.letter) ? SELECTED : (l.active ? HASOVERRIDE : PLAIN);
+        return `<button data-letter="${l.letter}" onclick="setActiveLetter(this,'${l.letter}')"
+          style="padding:2px 7px;font-size:0.7rem;border-radius:4px;cursor:pointer;${style}">${l.letter}</button>`;
       }).join('');
       bar.innerHTML = html;
     } catch (e) { console.error('loadLetterBar:', e); }
@@ -1011,6 +1023,21 @@ window._adminConfirm = function(opts) {
       else if (order === 'name') venues.sort(byName);
       else venues.sort(byDate);
 
+      // ── Column geometry, defined ONCE ─────────────────────────────
+      //
+      // The header and the rows previously carried their own copies of these
+      // widths and had drifted apart (Status was 126px in the header and
+      // 86px in the row), so values sat out from under their labels. Both
+      // now read the same constants, and everything is left-aligned except
+      // the trailing action button — a column of dates or words reads from
+      // its left edge, and that edge has to be the label's edge.
+      const COL = {
+        added:  'flex:0 0 auto;width:96px;text-align:left;',
+        selfpay:'flex:0 0 auto;width:196px;text-align:left;',
+        status: 'flex:0 0 auto;width:112px;text-align:left;',
+        action: 'flex:0 0 auto;width:124px;text-align:right;',
+      };
+
       const caret = m => order === m ? ' &#9660;' : '';
       const hdr = `
         <div style="display:flex;align-items:center;gap:10px;padding:5px 10px;
@@ -1019,14 +1046,14 @@ window._adminConfirm = function(opts) {
                     letter-spacing:0.04em;position:sticky;top:0;background:#12131c;z-index:2;">
           <span style="flex:1;min-width:0;cursor:pointer;" onclick="setVenueSort('name')"
                 title="Sort by venue name">Venue${caret('name')}</span>
-          <span style="flex:0 0 auto;width:86px;cursor:pointer;" onclick="setVenueSort('date')"
+          <span style="${COL.added}cursor:pointer;" onclick="setVenueSort('date')"
                 title="Sort by when the venue was added">Added${caret('date')}</span>
-          <span style="flex:0 0 auto;width:188px;cursor:pointer;" onclick="setVenueSort('selfpay')"
-                title="Sort self-pay venues to the top">Self-pay${caret('selfpay')}
+          <span style="${COL.selfpay}cursor:pointer;" onclick="setVenueSort('selfpay')"
+                title="Sort self-pay venues to the top">Self-Pay${caret('selfpay')}
             <span style="text-transform:none;letter-spacing:0;">(${counts.self_pay})</span></span>
-          <span style="flex:0 0 auto;width:126px;text-align:right;text-transform:none;letter-spacing:0;">
+          <span style="${COL.status}text-transform:none;letter-spacing:0;">
             <select onchange="setVenueStatusFilter(this.value)" title="Filter by billing status"
-                    style="padding:2px 4px;font-size:0.63rem;border-radius:4px;background:#15161f;
+                    style="width:100%;padding:2px 4px;font-size:0.63rem;border-radius:4px;background:#15161f;
                            color:var(--text-white);border:1px solid rgba(255,255,255,0.18);cursor:pointer;">
               <option value="all"${statusFilter === 'all' ? ' selected' : ''}>All (${totalFetched - (showDeleted ? 0 : deletedCount)})</option>
               <option value="standard"${statusFilter === 'standard' ? ' selected' : ''}>Standard</option>
@@ -1034,7 +1061,7 @@ window._adminConfirm = function(opts) {
               <option value="self_pay"${statusFilter === 'self_pay' ? ' selected' : ''}>Self-Pay</option>
             </select>
           </span>
-          <span style="flex:0 0 auto;width:124px;text-align:right;text-transform:none;letter-spacing:0;">
+          <span style="${COL.action}text-transform:none;letter-spacing:0;">
             <button onclick="toggleDeletedVenues()"
                     style="padding:2px 7px;font-size:0.63rem;border-radius:4px;cursor:pointer;
                            background:${showDeleted ? 'rgba(239,68,68,0.15)' : 'transparent'};
@@ -1073,28 +1100,28 @@ window._adminConfirm = function(opts) {
                  crowded the row and buried the free-trial action. Self-pay
                  is a separate checkbox instead: it is an independent fact
                  about a venue, not a third value of the same field. -->
-            <span style="flex:0 0 auto;width:86px;font-size:0.66rem;color:var(--text-gray);white-space:nowrap;font-variant-numeric:tabular-nums;">${
+            <span style="${COL.added}font-size:0.66rem;color:var(--text-gray);white-space:nowrap;font-variant-numeric:tabular-nums;">${
               v.created_at ? String(v.created_at).slice(0, 10) : '—'}</span>
             <!-- On a free trial GigsFill handles no payments and charges
                  nothing, so "self-pay" has nothing to add — the checkbox is
                  omitted rather than shown inert. The cell keeps its width so
                  the column still lines up down the list. -->
-            ${v.is_deleted ? `<span style="flex:0 0 auto;width:188px;font-size:0.63rem;color:var(--text-gray);font-style:italic;white-space:nowrap;">deleted venue</span>`
-              : freeTrial ? `<span style="flex:0 0 auto;width:188px;font-size:0.63rem;color:var(--text-gray);font-style:italic;white-space:nowrap;">n/a on free trial</span>` : `
+            ${v.is_deleted ? `<span style="${COL.selfpay}font-size:0.63rem;color:var(--text-gray);font-style:italic;white-space:nowrap;">deleted venue</span>`
+              : freeTrial ? `<span style="${COL.selfpay}font-size:0.63rem;color:var(--text-gray);font-style:italic;white-space:nowrap;">n/a on free trial</span>` : `
             <label title="Venue pays its artists directly; GigsFill bills only the platform fee set in Payment Settings above."
-                   style="display:flex;align-items:center;gap:5px;font-size:0.68rem;white-space:nowrap;cursor:pointer;flex:0 0 auto;width:188px;color:${selfPay ? '#34d399' : 'var(--text-gray)'};">
+                   style="display:flex;align-items:center;gap:5px;font-size:0.68rem;white-space:nowrap;cursor:pointer;${COL.selfpay}color:${selfPay ? '#34d399' : 'var(--text-gray)'};">
               <input type="checkbox" ${selfPay ? 'checked' : ''}
                      onchange="setVenueSelfPay(${v.id}, this.checked, this.dataset.vname)"
                      data-vname="${window.escAttr ? window.escAttr(v.venue_name || '') : (v.venue_name||'')}"
                      style="margin:0;cursor:pointer;">
               Venue Self-Pay?${selfPay && v.self_pay_price ? ` <span style="color:var(--text-gray);">(${window.esc ? window.esc(v.self_pay_price) : v.self_pay_price})</span>` : ''}
             </label>`}
-            <span style="font-size:0.7rem;white-space:nowrap;flex:0 0 auto;width:86px;text-align:right;color:${
+            <span style="font-size:0.7rem;white-space:nowrap;${COL.status}color:${
               selfPay ? '#34d399' : (suspended ? '#f59e0b' : 'var(--text-gray)')};">${
               selfPay ? '💳 Self-Pay' : (suspended ? '🎟 Free Trial' : 'Standard')}</span>
             <button ${selfPay || v.is_deleted ? 'disabled' : ''} onclick="toggleVenueOverride(${v.id}, ${!suspended}, this.dataset.vname)" data-vname="${window.escAttr ? window.escAttr(v.venue_name || '') : (v.venue_name||'')}"
               title="${v.is_deleted ? 'This venue is deleted — billing settings would apply to nothing.' : (selfPay ? 'Untick Venue Self-Pay? first — a venue cannot be both self-pay (a fee accrues) and free trial (no fee).' : '')}"
-              style="white-space:nowrap;padding:3px 10px;font-size:0.7rem;border-radius:5px;flex:0 0 auto;width:124px;
+              style="white-space:nowrap;padding:3px 10px;font-size:0.7rem;border-radius:5px;${COL.action}
                      cursor:${selfPay || v.is_deleted ? 'not-allowed' : 'pointer'};opacity:${selfPay || v.is_deleted ? '0.35' : '1'};
                      background:${suspended ? 'rgba(239,68,68,0.15)' : 'rgba(245,158,11,0.15)'};
                      border:1px solid ${suspended ? 'rgba(239,68,68,0.4)' : 'rgba(245,158,11,0.4)'};
@@ -1112,9 +1139,7 @@ window._adminConfirm = function(opts) {
     await loadLetterBar();
     const search = document.getElementById('venueOverrideSearch');
     const q = search ? search.value.trim() : '';
-    const activeBtn = document.querySelector('#letterBar button.ltr-active');
-    const letter = activeBtn ? activeBtn.dataset.letter : '';
-    await window.searchVenueOverrides(q, letter);
+    await window.searchVenueOverrides(q, window.__venueLetter || '');
   }
 
   window.toggleVenueOverride = async function (venueId, suspend, venueName) {
@@ -1181,21 +1206,24 @@ window._adminConfirm = function(opts) {
   document.addEventListener('DOMContentLoaded', function () {
     const vs = document.getElementById('venueOverrideSearch');
     if (vs && !vs.getAttribute('oninput')) {
-      vs.addEventListener('input', function () { window.searchVenueOverrides(this.value.trim()); });
+      vs.addEventListener('input', function () {
+        // Typing drops the letter filter and repaints the bar, so the
+        // highlight cannot claim a letter that is no longer applied.
+        if (window.__venueLetter) { window.__venueLetter = ''; loadLetterBar(); }
+        window.searchVenueOverrides(this.value.trim());
+      });
     }
   });
 
 
-  window.setActiveLetter = function(btn, letter) {
-    // Mark active letter button
-    document.querySelectorAll('#letterBar button').forEach(b => b.classList.remove('ltr-active'));
-    if (btn) btn.classList.add('ltr-active');
-    // Clear search input when clicking a letter
-    if (letter) {
-      const si = document.getElementById('venueOverrideSearch');
-      if (si) si.value = '';
-    }
-    window.searchVenueOverrides('', letter);
+  window.setActiveLetter = async function(btn, letter) {
+    window.__venueLetter = letter || '';
+    // Clicking a letter clears the text search — they are two ways of
+    // narrowing the same list and would otherwise fight.
+    const si = document.getElementById('venueOverrideSearch');
+    if (si) si.value = '';
+    await loadLetterBar();                       // repaint the highlight
+    await window.searchVenueOverrides('', window.__venueLetter);
   };
 
   // ── Helpers ────────────────────────────────────────────────────────────────
@@ -1989,9 +2017,7 @@ window.setVenueSelfPay = async function (venueId, on, venueName) {
 async function _reloadVenues() {
   const search = document.getElementById('venueOverrideSearch');
   const q = search ? search.value.trim() : '';
-  const activeBtn = document.querySelector('#letterBar button.ltr-active');
-  const letter = activeBtn ? activeBtn.dataset.letter : '';
-  if (window.searchVenueOverrides) await window.searchVenueOverrides(q, letter);
+  if (window.searchVenueOverrides) await window.searchVenueOverrides(q, window.__venueLetter || '');
 }
 
 

@@ -1568,7 +1568,11 @@ def search_venues_admin(q: str = "", letter: str = "", offset: int = 0, limit: i
                     v.id, v.venue_name, v.city, v.state,
                     u.email as owner_email,
                     CASE WHEN vpo.payments_suspended = 1 THEN 1 ELSE 0 END as is_suspended,
-               vpo.notes
+                    vpo.notes,
+                    -- Must match get_venue_payment_overrides' SELECT: the
+                    -- list panel renders both responses with one template.
+                    vpo.billing_mode, v.created_at,
+                    CASE WHEN v.deleted_at IS NOT NULL THEN 1 ELSE 0 END as is_deleted
                 FROM venues v
                 LEFT JOIN users u ON u.id = v.user_id
                 LEFT JOIN venue_payment_overrides vpo ON vpo.venue_id = v.id
@@ -1588,7 +1592,11 @@ def search_venues_admin(q: str = "", letter: str = "", offset: int = 0, limit: i
                     v.id, v.venue_name, v.city, v.state,
                     u.email as owner_email,
                     CASE WHEN vpo.payments_suspended = 1 THEN 1 ELSE 0 END as is_suspended,
-               vpo.notes
+                    vpo.notes,
+                    -- Must match get_venue_payment_overrides' SELECT: the
+                    -- list panel renders both responses with one template.
+                    vpo.billing_mode, v.created_at,
+                    CASE WHEN v.deleted_at IS NOT NULL THEN 1 ELSE 0 END as is_deleted
                 FROM venues v
                 LEFT JOIN users u ON u.id = v.user_id
                 LEFT JOIN venue_payment_overrides vpo ON vpo.venue_id = v.id
@@ -1607,7 +1615,13 @@ def search_venues_admin(q: str = "", letter: str = "", offset: int = 0, limit: i
                 v.id, v.venue_name, v.city, v.state,
                 u.email as owner_email,
                 CASE WHEN vpo.payments_suspended = 1 THEN 1 ELSE 0 END as is_suspended,
-                vpo.notes
+                vpo.notes,
+                -- 2026-11-09: must match get_venue_payment_overrides' SELECT.
+                -- The list panel renders both responses with one template, so
+                -- a column missing here blanks Added / Self-Pay / Status the
+                -- moment a letter or a search is used.
+                vpo.billing_mode, v.created_at,
+                CASE WHEN v.deleted_at IS NOT NULL THEN 1 ELSE 0 END as is_deleted
             FROM venues v
             LEFT JOIN users u ON u.id = v.user_id
             LEFT JOIN venue_payment_overrides vpo ON vpo.venue_id = v.id
@@ -1618,6 +1632,12 @@ def search_venues_admin(q: str = "", letter: str = "", offset: int = 0, limit: i
     else:
         return []
     
+    from backend.services import platform_fees as _pf
+    _sp = {r[0]: r[1] for r in db.execute(text(
+        "SELECT setting_key, setting_value FROM platform_settings WHERE setting_key IN "
+        "('self_pay_fee_type','self_pay_flat_fee','self_pay_fee_percent')")).fetchall()}
+    _sp_price = _pf.self_pay_summary(_sp)
+
     venues = []
     for row in rows:
         venues.append({
@@ -1628,6 +1648,10 @@ def search_venues_admin(q: str = "", letter: str = "", offset: int = 0, limit: i
             'owner_email': row[4] or '',
             'payments_suspended': bool(row[5]),
             'notes': row[6] if len(row) > 6 else '',
+            'billing_mode': (row[7] if len(row) > 7 else None) or None,
+            'self_pay_price': _sp_price if (len(row) > 7 and row[7] == 'self_pay') else None,
+            'created_at': str(row[8]) if len(row) > 8 and row[8] else None,
+            'is_deleted': bool(row[9]) if len(row) > 9 else False,
         })
 
     return venues
