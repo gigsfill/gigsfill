@@ -1049,19 +1049,33 @@ window._adminConfirm = function(opts) {
       // the trailing action button — a column of dates or words reads from
       // its left edge, and that edge has to be the label's edge.
       const COL = {
-        added:  'flex:0 0 auto;width:96px;text-align:left;',
-        selfpay:'flex:0 0 auto;width:196px;text-align:left;',
-        status: 'flex:0 0 auto;width:112px;text-align:left;',
-        action: 'flex:0 0 auto;width:124px;text-align:right;',
+        // The venue name no longer absorbs all the slack. It took every
+        // spare pixel, which pushed the data columns to the far right of a
+        // wide panel; the trailing spacer soaks up the remainder instead so
+        // the columns sit left where they can be read together.
+        venue:  'flex:0 1 300px;min-width:0;',
+        added:  'flex:0 0 auto;width:92px;text-align:left;',
+        // Wide enough for the longest label this cell ever holds —
+        // "Venue Self-Pay? ($5.00)" — with room to spare. At 196px the
+        // price ran into the Status column as soon as self-pay was ticked.
+        selfpay:'flex:0 0 auto;width:214px;text-align:left;',
+        status: 'flex:0 0 auto;width:104px;text-align:left;',
+        // text-align:center so the label is centred INSIDE the button; the
+        // cell was right-aligned, which right-aligned the button text too.
+        action: 'flex:0 0 auto;width:128px;text-align:center;',
+        spacer: 'flex:1 1 auto;',
       };
 
       const caret = m => order === m ? ' &#9660;' : '';
+      // "$5.00 per booking" -> "$5.00";  "5% of gig pay" -> "5%"
+      const shortPrice = t => String(t || '')
+        .replace(/\s+per booking$/, '').replace(/\s+of gig pay$/, '');
       const hdr = `
         <div style="display:flex;align-items:center;gap:10px;padding:5px 10px;
                     border-bottom:1px solid rgba(255,255,255,0.12);
                     font-size:0.63rem;color:var(--text-gray);text-transform:uppercase;
                     letter-spacing:0.04em;position:sticky;top:0;background:#12131c;z-index:2;">
-          <span style="flex:1;min-width:0;cursor:pointer;" onclick="setVenueSort('name')"
+          <span style="${COL.venue}cursor:pointer;" onclick="setVenueSort('name')"
                 title="Sort by venue name">Venue${caret('name')}</span>
           <span style="${COL.added}cursor:pointer;" onclick="setVenueSort('date')"
                 title="Sort by when the venue was added">Added${caret('date')}</span>
@@ -1079,6 +1093,7 @@ window._adminConfirm = function(opts) {
             </select>
           </span>
           <span style="${COL.action}"></span>
+          <span style="${COL.spacer}"></span>
         </div>`;
 
       if (info) {
@@ -1107,7 +1122,7 @@ window._adminConfirm = function(opts) {
         const sub = [v.city, v.state, v.owner_email].filter(Boolean).join(' · ');
         return `
           <div style="display:flex;align-items:center;gap:10px;padding:7px 10px;border-bottom:1px solid rgba(255,255,255,0.05);">
-            <span style="flex:1;min-width:0;">
+            <span style="${COL.venue}">
               <span style="font-size:0.78rem;color:${v.is_deleted ? 'var(--text-gray)' : 'var(--text-white)'};font-weight:500;${v.is_deleted ? 'text-decoration:line-through;' : ''}">${window.esc ? window.esc(v.venue_name || '') : (v.venue_name || '')}</span>
               ${sub ? `<span style="display:block;font-size:0.65rem;color:var(--text-gray);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${window.esc ? window.esc(sub) : sub}</span>` : ''}
               ${suspended && v.notes ? `<span style="display:block;font-size:0.63rem;color:#f59e0b;font-style:italic;margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${window.esc ? window.esc(v.notes) : v.notes}</span>` : ''}
@@ -1131,7 +1146,11 @@ window._adminConfirm = function(opts) {
                      onchange="setVenueSelfPay(${v.id}, this.checked, this.dataset.vname)"
                      data-vname="${window.escAttr ? window.escAttr(v.venue_name || '') : (v.venue_name||'')}"
                      style="margin:0;cursor:pointer;">
-              Venue Self-Pay?${selfPay && v.self_pay_price ? ` <span style="color:var(--text-gray);">(${window.esc ? window.esc(v.self_pay_price) : v.self_pay_price})</span>` : ''}
+              Venue Self-Pay?${selfPay && v.self_pay_price ? ` <span style="color:var(--text-gray);">(${
+                // "$5.00 per booking" / "5% of gig pay" are right for the
+                // settings readout but too long beside a checkbox — the
+                // trailing words pushed the label into the Status column.
+                window.esc ? window.esc(shortPrice(v.self_pay_price)) : shortPrice(v.self_pay_price)})</span>` : ''}
             </label>`}
             <span style="font-size:0.7rem;white-space:nowrap;${COL.status}color:${
               selfPay ? '#34d399' : (suspended ? '#f59e0b' : 'var(--text-gray)')};">${
@@ -1145,6 +1164,7 @@ window._adminConfirm = function(opts) {
                      color:${suspended ? '#ef4444' : '#f59e0b'};">
               ${freeTrial ? 'Remove Free Trial' : 'Set Free Trial'}
             </button>
+            <span style="${COL.spacer}"></span>
           </div>`;
       }).join('');
     } catch (e) {

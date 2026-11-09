@@ -8,6 +8,16 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-09g (Venue list spacing):** Three fixes, all measured rather than eyeballed.
+
+  **Button labels were right-aligned, not centred.** The action cell carries `text-align:right` and that inherited into the button, so "Set Free Trial" sat against its right edge. The cell is `text-align:center` now; confirmed `getComputedStyle(btn).textAlign === 'center'`.
+
+  **The columns sat too far right** because the venue-name cell was `flex:1` and absorbed every spare pixel of a wide panel. It is `flex:0 1 300px` with a trailing flexible spacer soaking up the remainder, so the data columns group on the left where they can be read together: **Added 434 → 342, Self-Pay 540 → 444, Status 746 → 668.**
+
+  **Ticking self-pay crowded the next column.** The label became "Venue Self-Pay? ($5.00 per booking)" — about 230px in a 196px cell, so it ran into Status. Two changes: the cell is 214px, and the price is compacted for this one spot (`$5.00 per booking` → `$5.00`, `5% of gig pay` → `5%`) because the full phrasing is right for the settings readout but too long beside a checkbox. Verified by `scrollWidth === clientWidth` (214/214) at 13px tall — one line, no overflow — with a 10px gap to the Status cell.
+
+  Files: `app/admin.html`, `app/static/js/admin-platform.js` (`?v=34`). 967 passing.
+
 - **2026-11-09f (The stuck amber letter, the venue count, and section order):**
 
   **"V" was permanently amber.** That was the letters endpoint's `active` flag — letters holding a venue with a payment override — and Venue Demo 2 is suspended, so V glowed forever and read as a stuck selection. The flag is no longer painted at all: the **Status dropdown** added earlier the same day answers "which venues are on a trial or self-pay?" properly, and two competing highlights in one bar is worse than one. Only the chosen letter highlights now.
