@@ -1759,3 +1759,10 @@ app.include_router(gig_reminder_routes.router)
 # reply lands in the thread instead of in booking@gigsfill.com.
 from backend.routes import user_messages as user_message_routes
 app.include_router(user_message_routes.router)
+
+# Artist showcases: an artist gathers a headcount from their own people
+# before anyone has a venue, then walks into one with a number. Three of
+# these endpoints are deliberately unauthenticated — requiring an account
+# to RSVP would kill the conversion the whole feature exists to produce.
+from backend.routes import showcases as showcase_routes
+app.include_router(showcase_routes.router)

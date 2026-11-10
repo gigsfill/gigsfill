@@ -21,3 +21,4 @@ from . import reviews
 from . import messages
 from . import availability
 from . import waitlist
+from . import showcases

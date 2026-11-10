@@ -1,0 +1,401 @@
+"""Artist showcases — proving demand before anyone has a venue.
+
+An artist announces "we want to play Ventura on Feb 22, who's in?",
+shares one link with their own people, and collects named yes / no /
+maybe answers. They then walk into a venue with a headcount instead of a
+promise, which is the single most persuasive thing anyone can say to a
+bar owner — and the artist does that work, not GigsFill.
+
+WHAT THIS IS NOT
+    Not ticketing. Nothing here charges anyone. GigsFill's venues make
+    their money at the bar and want bodies, not a ticketed door; and
+    taking money for a show that may not happen brings refunds,
+    chargebacks and merchant-of-record duties that a headcount does not
+    need in order to be useful.
+
+THE NUMBER IS NOT A PROMISE
+    A free RSVP converts to an actual body perhaps a third to a half of
+    the time. Every surface here therefore says "N said yes", never
+    "N are coming". If a venue is told 40 and sees 15, that venue never
+    trusts GigsFill again — and with no real venues signed up yet, there
+    is nothing to spare.
+
+PUBLIC SURFACE
+    The RSVP page requires no account, because requiring one kills the
+    conversion this whole feature exists to produce. That makes three
+    endpoints unauthenticated, so they are rate limited, they never
+    disclose anything but what the artist chose to publish, and the slug
+    is random rather than sequential — otherwise anyone could walk every
+    artist's list of who is coming.
+"""
+import logging
+import re
+import secrets
+from datetime import date, datetime
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from sqlalchemy import text
+
+from backend.db import get_db
+from backend.rate_limiter import limiter
+from backend.routes.auth import get_current_user
+from backend.services import artist_contacts as contacts
+from backend.utils import check_artist_access
+
+logger = logging.getLogger("gigsfill.showcases")
+
+router = APIRouter(tags=["showcases"])
+
+ANSWERS = ("yes", "no", "maybe")
+MAX_PARTY = 20
+
+
+# ─── helpers ─────────────────────────────────────────────────────────────
+
+def _slug():
+    """Random and short enough to read out loud. 2^48 of space, which is
+    not a security boundary on its own but makes enumeration pointless
+    next to the rate limit."""
+    return secrets.token_urlsafe(9).replace("-", "").replace("_", "")[:12].lower()
+
+
+def _artist_for_user(db, user, artist_id=None):
+    """The artist this request is acting as, and a 403 if it is not theirs."""
+    if artist_id is None:
+        artist_id = db.execute(
+            text("SELECT id FROM artists WHERE user_id = :u AND deleted_at IS NULL"),
+            {"u": user.id}).scalar()
+        if not artist_id:
+            # A multi-user artist account: the owner row is someone else's.
+            artist_id = db.execute(
+                text("""SELECT entity_id FROM entity_users
+                         WHERE user_id = :u AND entity_type = 'artist' LIMIT 1"""),
+                {"u": user.id}).scalar()
+    if not artist_id:
+        raise HTTPException(404, "No artist profile on this account")
+    check_artist_access(db, int(artist_id), user.id)
+    return int(artist_id)
+
+
+def _tally(db, showcase_id):
+    """Counts the way they must always be presented: by answer, with the
+    party sizes added up separately from the number of people who replied.
+    """
+    rows = db.execute(
+        text("SELECT answer, COUNT(*) AS n, SUM(COALESCE(party_size, 1)) AS heads "
+             "FROM showcase_rsvps WHERE showcase_id = :s GROUP BY answer"),
+        {"s": showcase_id}).mappings().all()
+    out = {a: {"replies": 0, "heads": 0} for a in ANSWERS}
+    for r in rows:
+        if r["answer"] in out:
+            out[r["answer"]] = {"replies": int(r["n"] or 0),
+                                "heads": int(r["heads"] or 0)}
+    out["total_replies"] = sum(out[a]["replies"] for a in ANSWERS)
+    return out
+
+
+def _public_view(db, row):
+    """What a stranger may see. Deliberately omits who replied: the people
+    on an artist's list are not public, and an RSVP page that showed them
+    would be a mailing list anyone could scrape."""
+    artist = db.execute(
+        text("SELECT name, city, state FROM artists WHERE id = :a"),
+        {"a": row["artist_id"]}).mappings().first()
+    t = _tally(db, row["id"])
+    return {
+        "slug": row["slug"],
+        "title": row["title"],
+        "pitch": row["pitch"],
+        "city": row["city"],
+        "state": row["state"],
+        "target_date": row["target_date"],
+        "window_text": row["window_text"],
+        "venue_name": row["venue_name"],
+        "status": row["status"],
+        "artist_name": (artist or {}).get("name") or "",
+        "artist_city": (artist or {}).get("city") or "",
+        "artist_state": (artist or {}).get("state") or "",
+        "yes_count": t["yes"]["replies"],
+        "yes_heads": t["yes"]["heads"],
+        "target_headcount": row["target_headcount"],
+    }
+
+
+def _owned(db, artist_id, showcase_id):
+    row = db.execute(
+        text("SELECT * FROM artist_showcases WHERE id = :i AND artist_id = :a"),
+        {"i": showcase_id, "a": artist_id}).mappings().first()
+    if not row:
+        raise HTTPException(404, "No such showcase")
+    return row
+
+
+# ─── artist-facing ───────────────────────────────────────────────────────
+
+@router.get("/api/showcases")
+def list_showcases(user=Depends(get_current_user), db=Depends(get_db)):
+    artist_id = _artist_for_user(db, user)
+    rows = db.execute(
+        text("SELECT * FROM artist_showcases WHERE artist_id = :a "
+             "ORDER BY COALESCE(target_date, '9999') DESC, id DESC"),
+        {"a": artist_id}).mappings().all()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["tally"] = _tally(db, r["id"])
+        out.append(d)
+    return {"showcases": out,
+            "contact_count": contacts.count_contacts(db, artist_id),
+            "mailable_count": contacts.count_contacts(db, artist_id, mailable_only=True)}
+
+
+@router.post("/api/showcases")
+def create_showcase(payload: dict = Body(...), user=Depends(get_current_user),
+                    db=Depends(get_db)):
+    artist_id = _artist_for_user(db, user)
+
+    title = (payload.get("title") or "").strip()[:140]
+    target_date = (payload.get("target_date") or "").strip()[:10] or None
+    window_text = (payload.get("window_text") or "").strip()[:120] or None
+    if not target_date and not window_text:
+        # The announce-before-a-date case is the point of the feature, but
+        # "somewhere, sometime" is not something anyone can say yes to.
+        raise HTTPException(400, "Give a date, or a rough window like "
+                                 "'early July'")
+    if target_date and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", target_date):
+        raise HTTPException(400, "target_date must be YYYY-MM-DD")
+
+    city = (payload.get("city") or "").strip()[:80]
+    if not city:
+        raise HTTPException(400, "Which town? People answer 'is this near me' first")
+
+    slug = _slug()
+    for _ in range(5):
+        if not db.execute(text("SELECT 1 FROM artist_showcases WHERE slug = :s"),
+                          {"s": slug}).first():
+            break
+        slug = _slug()
+
+    db.execute(
+        text("""INSERT INTO artist_showcases
+                   (artist_id, slug, title, pitch, city, state, target_date,
+                    window_text, target_headcount, status)
+                VALUES (:a, :slug, :t, :p, :c, :st, :d, :w, :hc, 'gathering')"""),
+        {"a": artist_id, "slug": slug, "t": title or None,
+         "p": (payload.get("pitch") or "").strip()[:2000] or None,
+         "c": city, "st": (payload.get("state") or "").strip()[:2].upper() or None,
+         "d": target_date, "w": window_text,
+         "hc": int(payload.get("target_headcount") or 0) or None})
+    db.commit()
+    row = db.execute(text("SELECT * FROM artist_showcases WHERE slug = :s"),
+                     {"s": slug}).mappings().first()
+    logger.info("[Showcase] artist %s created %s (%s)", artist_id, slug, city)
+    return dict(row)
+
+
+@router.put("/api/showcases/{showcase_id}")
+def update_showcase(showcase_id: int, payload: dict = Body(...),
+                    user=Depends(get_current_user), db=Depends(get_db)):
+    artist_id = _artist_for_user(db, user)
+    _owned(db, artist_id, showcase_id)
+
+    fields, params = [], {"i": showcase_id, "a": artist_id}
+    for key, col, cap in (("title", "title", 140), ("pitch", "pitch", 2000),
+                          ("city", "city", 80), ("state", "state", 2),
+                          ("window_text", "window_text", 120),
+                          ("venue_name", "venue_name", 160)):
+        if key in payload:
+            fields.append(f"{col} = :{col}")
+            params[col] = (str(payload[key] or "").strip()[:cap]) or None
+    if "target_date" in payload:
+        d = (payload.get("target_date") or "").strip()[:10]
+        if d and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", d):
+            raise HTTPException(400, "target_date must be YYYY-MM-DD")
+        fields.append("target_date = :target_date")
+        params["target_date"] = d or None
+    if "target_headcount" in payload:
+        fields.append("target_headcount = :hc")
+        params["hc"] = int(payload.get("target_headcount") or 0) or None
+    if "status" in payload:
+        st = str(payload["status"] or "").strip().lower()
+        if st not in ("gathering", "confirmed", "cancelled", "past"):
+            raise HTTPException(400, "Unknown status")
+        fields.append("status = :status")
+        params["status"] = st
+    if not fields:
+        raise HTTPException(400, "Nothing to update")
+
+    fields.append("updated_at = CURRENT_TIMESTAMP")
+    db.execute(text(f"UPDATE artist_showcases SET {', '.join(fields)} "
+                    "WHERE id = :i AND artist_id = :a"), params)
+    db.commit()
+    return dict(_owned(db, artist_id, showcase_id))
+
+
+@router.delete("/api/showcases/{showcase_id}")
+def delete_showcase(showcase_id: int, user=Depends(get_current_user),
+                    db=Depends(get_db)):
+    artist_id = _artist_for_user(db, user)
+    _owned(db, artist_id, showcase_id)
+    # The RSVPs go too: they were given for this show, and keeping them
+    # attached to nothing is a list nobody consented to.
+    db.execute(text("DELETE FROM showcase_rsvps WHERE showcase_id = :i"),
+               {"i": showcase_id})
+    db.execute(text("DELETE FROM artist_showcases WHERE id = :i AND artist_id = :a"),
+               {"i": showcase_id, "a": artist_id})
+    db.commit()
+    return {"success": True}
+
+
+@router.get("/api/showcases/{showcase_id}/rsvps")
+def showcase_rsvps(showcase_id: int, user=Depends(get_current_user),
+                   db=Depends(get_db)):
+    """Who replied — the artist's own view, and what they show a venue."""
+    artist_id = _artist_for_user(db, user)
+    row = _owned(db, artist_id, showcase_id)
+    rsvps = db.execute(
+        text("SELECT * FROM showcase_rsvps WHERE showcase_id = :s "
+             "ORDER BY CASE answer WHEN 'yes' THEN 0 WHEN 'maybe' THEN 1 "
+             "ELSE 2 END, created_at"),
+        {"s": showcase_id}).mappings().all()
+    return {"showcase": dict(row), "tally": _tally(db, showcase_id),
+            "rsvps": [dict(r) for r in rsvps]}
+
+
+# ─── the artist's contact list ───────────────────────────────────────────
+
+@router.get("/api/artist/contacts")
+def get_contacts(q: str = None, user=Depends(get_current_user), db=Depends(get_db)):
+    artist_id = _artist_for_user(db, user)
+    return {
+        "contacts": contacts.list_contacts(db, artist_id, query=q),
+        "total": contacts.count_contacts(db, artist_id),
+        "mailable": contacts.count_contacts(db, artist_id, mailable_only=True),
+        "max_import": contacts.MAX_IMPORT,
+    }
+
+
+@router.post("/api/artist/contacts")
+@limiter.limit("20/hour")
+def add_contacts(request: Request, payload: dict = Body(...),
+                 user=Depends(get_current_user), db=Depends(get_db)):
+    """Paste in a list. See services/artist_contacts.py for what it accepts.
+
+    `confirm_own_list` is required and is not a formality: mail to these
+    people leaves GigsFill's domain, the same domain that carries
+    contracts and payout notices, and a pasted list of strangers would
+    earn spam complaints against the whole platform.
+    """
+    artist_id = _artist_for_user(db, user)
+    if not payload.get("confirm_own_list"):
+        raise HTTPException(400, "Please confirm these are your own contacts "
+                                 "who expect to hear from you")
+    blob = payload.get("contacts") or payload.get("blob") or ""
+    if not str(blob).strip():
+        raise HTTPException(400, "Nothing pasted")
+    return contacts.import_contacts(db, artist_id, blob)
+
+
+@router.delete("/api/artist/contacts/{contact_id}")
+def remove_contact(contact_id: int, user=Depends(get_current_user),
+                   db=Depends(get_db)):
+    artist_id = _artist_for_user(db, user)
+    contacts.delete_contact(db, artist_id, contact_id)
+    return {"success": True, "total": contacts.count_contacts(db, artist_id)}
+
+
+# ─── public: no account, by design ───────────────────────────────────────
+
+@router.get("/api/public/showcase/{slug}")
+@limiter.limit("120/hour")
+def public_showcase(slug: str, request: Request, db=Depends(get_db)):
+    row = db.execute(
+        text("SELECT * FROM artist_showcases WHERE slug = :s"),
+        {"s": (slug or "").strip().lower()[:32]}).mappings().first()
+    if not row or row["status"] == "cancelled":
+        raise HTTPException(404, "This show isn't taking replies")
+    return _public_view(db, row)
+
+
+@router.post("/api/public/showcase/{slug}/rsvp")
+@limiter.limit("20/hour")
+def public_rsvp(slug: str, request: Request, payload: dict = Body(...),
+                db=Depends(get_db)):
+    """Say yes, no or maybe. No account, by design.
+
+    Changing your mind updates the row rather than adding one: someone who
+    said maybe in January and yes in February is one person.
+    """
+    row = db.execute(
+        text("SELECT * FROM artist_showcases WHERE slug = :s"),
+        {"s": (slug or "").strip().lower()[:32]}).mappings().first()
+    if not row or row["status"] in ("cancelled", "past"):
+        raise HTTPException(404, "This show isn't taking replies")
+
+    email = contacts.normalise_email(payload.get("email"))
+    if not email or "@" not in email:
+        raise HTTPException(400, "We need an email so the artist can tell you "
+                                 "where and when")
+    answer = str(payload.get("answer") or "yes").strip().lower()
+    if answer not in ANSWERS:
+        raise HTTPException(400, "Answer must be yes, no or maybe")
+    try:
+        party = max(1, min(MAX_PARTY, int(payload.get("party_size") or 1)))
+    except (TypeError, ValueError):
+        party = 1
+    name = contacts.clean_name(payload.get("name"))
+
+    existing = db.execute(
+        text("SELECT id FROM showcase_rsvps WHERE showcase_id = :s AND email = :e"),
+        {"s": row["id"], "e": email}).mappings().first()
+    if existing:
+        db.execute(
+            text("""UPDATE showcase_rsvps
+                       SET answer = :ans, party_size = :p,
+                           name = COALESCE(NULLIF(:n, ''), name),
+                           zip = COALESCE(NULLIF(:z, ''), zip),
+                           note = COALESCE(NULLIF(:note, ''), note),
+                           updated_at = CURRENT_TIMESTAMP
+                     WHERE id = :i"""),
+            {"ans": answer, "p": party, "n": name,
+             "z": (payload.get("zip") or "").strip()[:12],
+             "note": (payload.get("note") or "").strip()[:400],
+             "i": existing["id"]})
+    else:
+        db.execute(
+            text("""INSERT INTO showcase_rsvps
+                       (showcase_id, name, email, answer, party_size, zip, note)
+                    VALUES (:s, :n, :e, :ans, :p, :z, :note)"""),
+            {"s": row["id"], "n": name or None, "e": email, "ans": answer,
+             "p": party, "z": (payload.get("zip") or "").strip()[:12] or None,
+             "note": (payload.get("note") or "").strip()[:400] or None})
+    db.commit()
+
+    # Answering on the artist's own page is the clearest opt-in there is,
+    # so they join that artist's list — but a previous unsubscribe still
+    # wins, inside upsert_from_rsvp.
+    if answer in ("yes", "maybe"):
+        contacts.upsert_from_rsvp(db, row["artist_id"], email, name=name,
+                                  city=row["city"], state=row["state"])
+
+    t = _tally(db, row["id"])
+    logger.info("[Showcase] %s rsvp %s (party %d) — now %d yes",
+                row["slug"], answer, party, t["yes"]["replies"])
+    return {"success": True, "answer": answer,
+            "yes_count": t["yes"]["replies"], "yes_heads": t["yes"]["heads"]}
+
+
+@router.get("/api/public/showcase-unsubscribe")
+@limiter.limit("60/hour")
+def public_unsubscribe(request: Request, a: int = None, e: str = None,
+                       db=Depends(get_db)):
+    """One-click unsubscribe from an artist's list.
+
+    Always answers the same way whether or not the address was on the
+    list: this endpoint is public, and a different answer would turn it
+    into a way to ask who an artist has.
+    """
+    if a and e:
+        contacts.unsubscribe(db, int(a), e, reason="link")
+    return {"success": True,
+            "message": "You're unsubscribed. You won't hear from this artist again."}
