@@ -796,6 +796,14 @@ window._adminConfirm = function(opts) {
       set('stripePerTransactionFee',    d.stripe_per_transaction_fee);
       set('selfPayFlatFee',    d.self_pay_flat_fee);
       set('selfPayFeePercent', d.self_pay_fee_percent);
+      set('selfPayBillingDay', d.self_pay_billing_day);
+      set('selfPayMinInvoice', d.self_pay_min_invoice);
+      (function (v) {
+        var el = document.getElementById('selfPayBillingEnabled');
+        // Unset means ON: the fees are owed either way, and a switch that
+        // defaults to "never collect" is how they went unbilled before.
+        if (el) el.checked = String(v == null ? 'true' : v).toLowerCase() !== 'false';
+      })(d.self_pay_billing_enabled);
       (function (t) {
         var flat = document.getElementById('selfPayFeeTypeFlat');
         var pct = document.getElementById('selfPayFeeTypePercent');
@@ -883,6 +891,9 @@ window._adminConfirm = function(opts) {
                          ? 'percent' : 'flat';
     const spFlat     = get('selfPayFlatFee');
     const spPct      = get('selfPayFeePercent');
+    const spDay      = get('selfPayBillingDay');
+    const spMinInv   = get('selfPayMinInvoice');
+    const spBillOn   = (document.getElementById('selfPayBillingEnabled') || {}).checked;
     const delayDays  = get('paymentDelayDays');
     const payHour    = get('paymentProcessingHour');
     if (venuePct !== '')    payload.platform_fee_venue_percent     = venuePct;
@@ -898,6 +909,10 @@ window._adminConfirm = function(opts) {
     if (cardFixed !== '')   payload.stripe_per_transaction_fee      = cardFixed;
     if (document.getElementById('selfPayFeeTypeFlat'))
                             payload.self_pay_fee_type              = spType;
+    if (spDay !== '')       payload.self_pay_billing_day           = spDay;
+    if (spMinInv !== '')    payload.self_pay_min_invoice           = spMinInv;
+    if (document.getElementById('selfPayBillingEnabled'))
+                            payload.self_pay_billing_enabled       = spBillOn ? 'true' : 'false';
     if (spFlat !== '')      payload.self_pay_flat_fee              = spFlat;
     if (spPct !== '')       payload.self_pay_fee_percent           = spPct;
     if (delayDays !== '')   payload.payment_processing_delay_days  = delayDays;
@@ -1330,6 +1345,12 @@ window._adminConfirm = function(opts) {
       setField('stripePerTransactionFee',    pay.stripe_per_transaction_fee);
       setField('selfPayFlatFee',    pay.self_pay_flat_fee);
       setField('selfPayFeePercent', pay.self_pay_fee_percent);
+      setField('selfPayBillingDay', pay.self_pay_billing_day);
+      setField('selfPayMinInvoice', pay.self_pay_min_invoice);
+      (function (v) {
+        var el = document.getElementById('selfPayBillingEnabled');
+        if (el) el.checked = String(v == null ? 'true' : v).toLowerCase() !== 'false';
+      })(pay.self_pay_billing_enabled);
       (function (t) {
         var flat = document.getElementById('selfPayFeeTypeFlat');
         var pct = document.getElementById('selfPayFeeTypePercent');
@@ -1977,6 +1998,231 @@ window._togglePw = function (id, btn) {
   document.addEventListener("DOMContentLoaded", function () {
     render(); setTimeout(render, 950); setTimeout(render, 2000);
   });
+})();
+
+/* ── Self-pay billing: when the accrued fees actually get collected ───
+ *
+ * The readout exists because the three inputs are easy to read as three
+ * independent switches when they are really one sentence about money.
+ */
+(function () {
+  "use strict";
+  function render() {
+    var out = document.getElementById("selfPayBillingReadout");
+    if (!out) return;
+    var on = (document.getElementById("selfPayBillingEnabled") || {}).checked;
+    var day = parseInt((document.getElementById("selfPayBillingDay") || {}).value, 10) || 1;
+    var minV = parseFloat(String((document.getElementById("selfPayMinInvoice") || {}).value || "0")
+                 .replace(/[$,]/g, "")) || 0;
+    if (!on) {
+      out.innerHTML = '<span style="color:#fbbf24;">Collection is off. ' +
+        "Fees keep accruing on every self-pay booking and nothing is ever " +
+        "charged &mdash; which is the state this feature was built to end.</span>";
+      return;
+    }
+    var suffix = (day % 10 === 1 && day !== 11) ? "st"
+               : (day % 10 === 2 && day !== 12) ? "nd"
+               : (day % 10 === 3 && day !== 13) ? "rd" : "th";
+    out.innerHTML =
+      "On the <strong>" + day + suffix + "</strong> each month, every self-pay venue is " +
+      "charged once for the bookings it made the month before" +
+      (minV > 0
+        ? ", unless the total is under <strong>$" + minV.toFixed(2) + "</strong> &mdash; " +
+          "that month waits and rides along with the next one."
+        : ". No minimum, so even a single booking is billed on its own " +
+          '<span style="color:#fbbf24;">(Stripe takes 8.9% of a lone $5 fee).</span>') +
+      " A declined card is retried daily; after 3 the venue stops showing to artists.";
+  }
+  window.gfSelfPayBillingReadout = render;
+  ["change", "input"].forEach(function (ev) {
+    document.addEventListener(ev, function (e) {
+      if (e.target && e.target.id && /^selfPay/.test(e.target.id)) render();
+    });
+  });
+  document.addEventListener("DOMContentLoaded", function () {
+    render(); setTimeout(render, 950); setTimeout(render, 2000);
+  });
+})();
+
+/* ── Self-pay billing panel: what is owed and what has been billed ──── */
+(function () {
+  "use strict";
+  var money = function (c) { return "$" + ((c || 0) / 100).toFixed(2); };
+  var esc = function (x) { return (window.esc || String)(x == null ? "" : x); };
+
+  function statusChip(st) {
+    var map = {
+      paid:   ["#34d399", "Paid"],
+      open:   ["#fbbf24", "Open"],
+      failed: ["#ef4444", "Failed"],
+      "void": ["var(--text-gray)", "Void"],
+    };
+    var m = map[st] || ["var(--text-gray)", st || "?"];
+    return '<span style="color:' + m[0] + ';font-weight:600;">' + esc(m[1]) + "</span>";
+  }
+
+  window.gfLoadSelfPayBilling = async function () {
+    var box = document.getElementById("selfPayBillingPanel");
+    var sum = document.getElementById("selfPayBillingSummary");
+    if (!box) return;
+    box.innerHTML = '<div style="color:var(--text-gray);font-size:0.72rem;padding:8px 0;">Loading…</div>';
+    try {
+      var d = window.apiGetSafe
+        ? await window.apiGetSafe("/api/admin/self-pay-billing")
+        : await (await fetch("/api/admin/self-pay-billing", { credentials: "include" })).json();
+
+      var owed = d.accrued_total_cents || 0;
+      if (sum) {
+        sum.textContent = owed
+          ? money(owed) + " owed across " + d.accrued.length +
+            " venue" + (d.accrued.length === 1 ? "" : "s")
+          : "nothing owed";
+      }
+
+      var html = "";
+
+      // ── what is owed but not yet invoiced ──
+      html += '<div style="font-size:0.68rem;color:var(--text-gray);text-transform:uppercase;' +
+              'letter-spacing:0.04em;margin:4px 0 6px;">Accrued, not yet invoiced</div>';
+      if (!d.accrued.length) {
+        html += '<div style="font-size:0.72rem;color:var(--text-gray);margin-bottom:12px;">' +
+                "No self-pay bookings are waiting to be billed.</div>";
+      } else {
+        html += '<div style="display:flex;flex-direction:column;gap:4px;margin-bottom:12px;">';
+        d.accrued.forEach(function (r) {
+          // A venue with no card on file is the one case that matters
+          // before the sweep runs: the invoice will be built and will fail.
+          var noCard = !r.has_card;
+          html += '<div style="display:flex;align-items:center;gap:10px;font-size:0.72rem;' +
+                  'padding:5px 8px;background:rgba(255,255,255,0.03);border-radius:5px;">' +
+            '<span style="flex:1 1 auto;min-width:0;color:var(--text-white);">' + esc(r.venue_name) +
+              (noCard ? ' <span style="color:#ef4444;font-size:0.66rem;">&#9888; no card on file</span>' : "") +
+            "</span>" +
+            '<span style="flex:0 0 auto;color:var(--text-gray);">' + r.fee_count +
+              " booking" + (r.fee_count === 1 ? "" : "s") + "</span>" +
+            '<span style="flex:0 0 auto;width:86px;text-align:right;font-variant-numeric:tabular-nums;' +
+              'color:var(--text-white);font-weight:600;">' + money(r.amount_cents) + "</span>" +
+            '<button onclick="gfSelfPayBillNow(' + r.venue_id + ')" ' +
+              'style="flex:0 0 auto;padding:3px 10px;font-size:0.68rem;border-radius:5px;cursor:pointer;' +
+              'background:rgba(139,92,246,0.15);border:1px solid rgba(139,92,246,0.4);color:#a78bfa;">' +
+              "Bill now</button>" +
+            "</div>";
+        });
+        html += "</div>";
+      }
+
+      // ── invoices ──
+      html += '<div style="font-size:0.68rem;color:var(--text-gray);text-transform:uppercase;' +
+              'letter-spacing:0.04em;margin:4px 0 6px;">Invoices</div>';
+      if (!d.invoices.length) {
+        html += '<div style="font-size:0.72rem;color:var(--text-gray);">None yet.</div>';
+      } else {
+        html += '<div style="display:flex;flex-direction:column;gap:4px;">';
+        d.invoices.forEach(function (i) {
+          html += '<div style="display:flex;align-items:center;gap:10px;font-size:0.72rem;' +
+                  'padding:5px 8px;background:rgba(255,255,255,0.03);border-radius:5px;">' +
+            '<span style="flex:0 0 auto;width:34px;color:var(--text-gray);">#' + i.id + "</span>" +
+            '<span style="flex:1 1 auto;min-width:0;color:var(--text-white);">' + esc(i.venue_name || ("venue " + i.venue_id)) + "</span>" +
+            '<span style="flex:0 0 auto;width:172px;white-space:nowrap;color:var(--text-gray);' +
+              'font-variant-numeric:tabular-nums;">' +
+              esc(i.period_start) + " &ndash; " + esc(i.period_end) + "</span>" +
+            '<span style="flex:0 0 auto;width:72px;text-align:right;font-variant-numeric:tabular-nums;' +
+              'color:var(--text-white);">' + money(i.amount_cents) + "</span>" +
+            '<span style="flex:0 0 auto;width:60px;">' + statusChip(i.status) + "</span>" +
+            '<span style="flex:0 0 auto;width:150px;font-size:0.66rem;color:#ef4444;' +
+              'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' +
+              esc(i.failure_reason || "") + '">' + esc(i.failure_reason || "") + "</span>" +
+            '<span style="flex:0 0 auto;width:168px;text-align:right;">' +
+              (i.status === "paid" || i.status === "void" ? ""
+                : '<button onclick="gfSelfPayRetry(' + i.id + ')" style="padding:3px 9px;font-size:0.66rem;' +
+                  'border-radius:5px;cursor:pointer;background:rgba(139,92,246,0.15);' +
+                  'border:1px solid rgba(139,92,246,0.4);color:#a78bfa;margin-right:5px;">Charge now</button>' +
+                  '<button onclick="gfSelfPayVoid(' + i.id + ')" style="padding:3px 9px;font-size:0.66rem;' +
+                  'border-radius:5px;cursor:pointer;background:rgba(239,68,68,0.12);' +
+                  'border:1px solid rgba(239,68,68,0.35);color:#ef4444;">Void</button>') +
+            "</span></div>";
+        });
+        html += "</div>";
+      }
+      box.innerHTML = html;
+    } catch (e) {
+      box.innerHTML = '<div style="color:#ef4444;font-size:0.72rem;">Error: ' + esc(e.message) + "</div>";
+    }
+  };
+
+  // All three use showStyledModal/showErrorModal, the site's own dialogs.
+  // gf-modals keeps a modal open when an onClick returns a Promise
+  // (gf-modals.js:166), so each handler closes its own.
+  function _say(title, message) {
+    if (window.showAlert) window.showAlert(message, title);
+    else alert(title + "\n\n" + message);
+  }
+
+  window.gfSelfPayBillNow = function (venueId) {
+    var apply = async function () {
+      if (window.closeAllModals) window.closeAllModals();
+      try {
+        var r = await window.apiPostSafe("/api/admin/self-pay-billing/run",
+                                         { venue_id: venueId });
+        var charged = (r.charged || [])[0];
+        var built = (r.built || [])[0];
+        if (charged) {
+          _say(charged.ok ? "Collected" : "Charge failed",
+               charged.ok ? "Collected " + money(charged.amount_cents) + "."
+                          : charged.reason);
+        } else if (built && built.status === "rolled_forward") {
+          _say("Nothing billed",
+               money(built.amount_cents) + " is under the minimum invoice, so it " +
+               "stays in the backlog. Set the minimum to 0 to bill it anyway.");
+        } else {
+          _say("Nothing to bill", "This venue has no accrued fees waiting.");
+        }
+      } catch (e) {
+        _say("Error", e.message);
+      }
+      window.gfLoadSelfPayBilling();
+    };
+    window.showStyledModal(
+      "Bill This Venue Now?",
+      '<p style="margin:0;">Builds an invoice for everything accrued and charges ' +
+      "the card on file immediately, without waiting for the billing day.</p>",
+      [{ text: "Cancel", style: "ghost" },
+       { text: "Bill Now", style: "primary", onClick: apply }],
+      { size: "sm" }
+    );
+  };
+
+  window.gfSelfPayRetry = async function (invoiceId) {
+    try {
+      var r = await window.apiPostSafe(
+        "/api/admin/self-pay-invoices/" + invoiceId + "/retry", {});
+      _say(r.success ? "Collected" : "Still failing", r.message || "");
+    } catch (e) {
+      _say("Error", e.message);
+    }
+    window.gfLoadSelfPayBilling();
+  };
+
+  window.gfSelfPayVoid = function (invoiceId) {
+    var apply = async function () {
+      if (window.closeAllModals) window.closeAllModals();
+      try {
+        await window.apiPostSafe(
+          "/api/admin/self-pay-invoices/" + invoiceId + "/void", {});
+      } catch (e) {
+        _say("Error", e.message);
+      }
+      window.gfLoadSelfPayBilling();
+    };
+    window.showStyledModal(
+      "Void This Invoice?",
+      '<p style="margin:0;">Nothing is written off. The bookings on it go back ' +
+      "into the backlog and bill again on the next sweep.</p>",
+      [{ text: "Cancel", style: "ghost" },
+       { text: "Void Invoice", style: "danger", onClick: apply }],
+      { size: "sm", tone: "warning" }
+    );
+  };
 })();
 
 /* ── Venue Self-Pay checkbox ──────────────────────────────────────────

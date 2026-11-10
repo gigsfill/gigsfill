@@ -1300,7 +1300,48 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
             <input type="number" min="0" max="100" step="0.5" id="selfPayFeePercent" placeholder="5" onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }" style="padding:5px 4px;width:52px;font-size:0.68rem;text-align:center;">
             <span style="color:var(--text-gray);font-size:0.64rem;white-space:nowrap;">of the gig pay they publish</span>
           </div>
-          <div id="selfPayReadout" style="font-size:0.66rem;color:var(--text-gray);margin:0 0 12px;line-height:1.5;"></div>
+          <div id="selfPayReadout" style="font-size:0.66rem;color:var(--text-gray);margin:0 0 10px;line-height:1.5;"></div>
+
+          <!-- WHEN those fees get collected. They are deliberately not
+               charged per booking: Stripe's 2.9% + 30c is 8.9% of a $5 fee
+               and 3.6% of a $40 invoice, so they accrue and go out together.
+               The minimum takes the same trade one step further — a month
+               under it rolls into the next invoice rather than paying the
+               30c twice. -->
+          <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:0 0 6px;">
+            <label style="display:flex;align-items:center;gap:6px;font-size:0.7rem;cursor:pointer;white-space:nowrap;">
+              <input type="checkbox" id="selfPayBillingEnabled" onchange="autoSavePaymentSettings()" style="margin:0;cursor:pointer;">
+              Collect monthly
+            </label>
+            <span style="display:flex;align-items:center;gap:6px;font-size:0.7rem;white-space:nowrap;">
+              on day
+              <input type="number" min="1" max="28" step="1" id="selfPayBillingDay" placeholder="1"
+                     onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }"
+                     style="padding:5px 4px;width:52px;font-size:0.68rem;text-align:center;">
+              <span style="color:var(--text-gray);font-size:0.64rem;">of the month, for the month before</span>
+            </span>
+            <span style="display:flex;align-items:center;gap:6px;font-size:0.7rem;white-space:nowrap;">
+              minimum
+              <span style="color:var(--text-gray);font-size:0.68rem;">$</span>
+              <input type="text" inputmode="decimal" data-money="1" id="selfPayMinInvoice" placeholder="10" maxlength="6"
+                     onblur="autoSavePaymentSettings()" onkeypress="if(event.key==='Enter'){ autoSavePaymentSettings(); this.blur(); }"
+                     style="padding:5px 4px;width:52px;font-size:0.68rem;text-align:center;">
+              <span style="color:var(--text-gray);font-size:0.64rem;">below this, it waits for next month</span>
+            </span>
+          </div>
+          <div id="selfPayBillingReadout" style="font-size:0.66rem;color:var(--text-gray);margin:0 0 12px;line-height:1.5;"></div>
+
+          <!-- What is owed and what has been billed. Collapsed by default:
+               with no self-pay venues this is an empty panel, and the
+               summary in the <summary> says so without opening it. -->
+          <details style="margin:0 0 12px;" ontoggle="if(this.open && window.gfLoadSelfPayBilling) window.gfLoadSelfPayBilling();">
+            <summary style="cursor:pointer;font-size:0.7rem;color:var(--text-white);">
+              Self-pay billing
+              <span style="color:var(--text-gray);font-weight:400;">&mdash;
+                <span id="selfPayBillingSummary">open to load</span></span>
+            </summary>
+            <div id="selfPayBillingPanel" style="margin-top:8px;"></div>
+          </details>
           <hr style="border:0;border-top:1px solid rgba(255,255,255,0.12);margin:0 0 10px;">
 
           <!-- The schedule, as rows. The machine-readable form lives in the
@@ -2818,7 +2859,7 @@ function switchTemplatesSubTab(tab) {
 </script>
 <script src="/app/static/js/admin-logs.js"></script>
 <script src="/app/static/js/admin-db.js?v=4"></script>
-<script src="/app/static/js/admin-platform.js?v=37"></script>
+<script src="/app/static/js/admin-platform.js?v=39"></script>
 <script src="/app/static/js/admin-payments.js?v=39"></script>
 <script src="/app/static/js/admin-templates.js?v=3"></script>
 <script src="/app/static/js/admin-affiliate.js?v=3"></script>

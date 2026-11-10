@@ -1,6 +1,6 @@
 # backend/routes/admin.py - HANDLES BOTH PAY COLUMN SCENARIOS
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 import logging
 
 # The only other `logger =` in this file sits inside a generated-code STRING
@@ -1236,6 +1236,9 @@ def get_payment_settings(admin=Depends(check_admin), db=Depends(get_db)):
         'self_pay_fee_type',
         'self_pay_flat_fee',
         'self_pay_fee_percent',
+        'self_pay_billing_enabled',
+        'self_pay_billing_day',
+        'self_pay_min_invoice',
         'platform_fee_min_margin',
         'stripe_connect_fee_percent',
         'stripe_connect_per_payout_fee',
@@ -1283,6 +1286,9 @@ async def update_payment_settings(request: Request, admin=Depends(check_admin), 
         'self_pay_fee_type',
         'self_pay_flat_fee',
         'self_pay_fee_percent',
+        'self_pay_billing_enabled',
+        'self_pay_billing_day',
+        'self_pay_min_invoice',
         'platform_fee_min_margin',
         'stripe_connect_fee_percent',
         'stripe_connect_per_payout_fee',
@@ -1322,6 +1328,23 @@ async def update_payment_settings(request: Request, admin=Depends(check_admin), 
             # become a percentage of a figure GigsFill cannot verify.
             if s not in ('flat', 'percent'):
                 raise HTTPException(400, "self_pay_fee_type must be 'flat' or 'percent'")
+        elif key == 'self_pay_billing_day':
+            # Clamped to 1-28 rather than rejected above it: a 31st would
+            # simply never arrive in February, and a billing day that
+            # silently skips a month is worse than one that moves.
+            try:
+                n = int(float(s))
+            except ValueError:
+                raise HTTPException(400, "self_pay_billing_day must be a day 1-28")
+            if not (1 <= n <= 28):
+                raise HTTPException(400, "self_pay_billing_day must be between 1 and 28")
+        elif key == 'self_pay_min_invoice':
+            try:
+                f = float(s.replace(',', '').replace('$', ''))
+            except ValueError:
+                raise HTTPException(400, "self_pay_min_invoice must be a number")
+            if f < 0:
+                raise HTTPException(400, "self_pay_min_invoice must be >= 0")
         elif key in ('self_pay_flat_fee', 'self_pay_fee_percent'):
             try:
                 f = float(s)
@@ -2204,6 +2227,158 @@ def _ensure_support_replies_table(db):
         db.commit()
     except Exception:
         pass
+
+# ──────────────────────────────────────────────────────────────────────
+# Self-pay billing
+# ──────────────────────────────────────────────────────────────────────
+#
+# What a self-pay venue owes, what has been invoiced, and the manual
+# levers. The sweep itself runs from the scheduler; these endpoints exist
+# so the owner can see the money before it moves and intervene after it
+# fails. See services/self_pay_billing.py.
+
+@router.get("/api/admin/self-pay-billing")
+def self_pay_billing_overview(admin=Depends(check_admin), db=Depends(get_db)):
+    """Accrued-but-unbilled totals per venue, plus every invoice."""
+    from backend.services import self_pay_billing as spb
+
+    cfg = spb.read_settings(db)
+    period_start, period_end, end_exclusive = spb.billing_period()
+
+    # The backlog, as it stands right now (not bounded by the period —
+    # anything uninvoiced is owed, including fees rolled forward).
+    accrued = db.execute(text("""
+        SELECT g.venue_id                AS venue_id,
+               v.venue_name              AS venue_name,
+               COUNT(*)                  AS fee_count,
+               SUM(t.venue_charge_cents) AS amount_cents,
+               MIN(t.created_at)         AS oldest,
+               (SELECT COUNT(*) FROM entity_payment_settings eps
+                 WHERE eps.entity_type = 'venue' AND eps.entity_id = g.venue_id
+                   AND eps.stripe_payment_method_id IS NOT NULL
+                   AND eps.stripe_payment_method_id != '') AS has_card
+          FROM transactions t
+          JOIN gigs g   ON g.id = t.gig_id
+          JOIN venues v ON v.id = g.venue_id
+         WHERE t.transaction_type = 'self_pay_fee'
+           AND t.status = 'fee_accrued'
+           AND t.self_pay_invoice_id IS NULL
+           AND t.venue_charge_cents > 0
+         GROUP BY g.venue_id, v.venue_name
+         ORDER BY SUM(t.venue_charge_cents) DESC
+    """)).mappings().all()
+
+    invoices = db.execute(text("""
+        SELECT i.*, v.venue_name
+          FROM self_pay_invoices i
+          LEFT JOIN venues v ON v.id = i.venue_id
+         ORDER BY i.id DESC
+         LIMIT 100
+    """)).mappings().all()
+
+    return {
+        "settings": {
+            "enabled": cfg["enabled"],
+            "billing_day": cfg["billing_day"],
+            "min_invoice_cents": cfg["min_invoice_cents"],
+            "max_attempts": spb.MAX_ATTEMPTS,
+        },
+        "next_period": {"start": period_start, "end": period_end},
+        "accrued": [dict(r) for r in accrued],
+        "accrued_total_cents": sum(int(r["amount_cents"] or 0) for r in accrued),
+        "invoices": [dict(r) for r in invoices],
+    }
+
+
+@router.post("/api/admin/self-pay-billing/run")
+def self_pay_billing_run(payload: dict = Body(default={}),
+                         admin=Depends(check_admin), db=Depends(get_db)):
+    """Build and charge now, for one venue or all of them.
+
+    `force` skips the billing-day check, which is the whole point of the
+    button; without it this would do nothing on 29 days out of 30.
+    """
+    from backend.services import self_pay_billing as spb
+
+    venue_id = payload.get("venue_id")
+    result = spb.run_billing(db, venue_id=int(venue_id) if venue_id else None,
+                             force=True)
+    try:
+        from backend.utils import log_admin_action
+        log_admin_action(db, admin, "self_pay_billing_run",
+                         target_table="self_pay_invoices",
+                         target_id=int(venue_id) if venue_id else None,
+                         before=None, after=result)
+    except Exception:
+        pass
+    return result
+
+
+@router.post("/api/admin/self-pay-invoices/{invoice_id}/void")
+def self_pay_invoice_void(invoice_id: int, payload: dict = Body(default={}),
+                          admin=Depends(check_admin), db=Depends(get_db)):
+    """Cancel an unpaid invoice. Its fees go back to the backlog, so this
+    writes nothing off — it re-queues the month."""
+    from backend.services import self_pay_billing as spb
+
+    before = db.execute(text("SELECT * FROM self_pay_invoices WHERE id = :i"),
+                        {"i": invoice_id}).mappings().first()
+    ok, message = spb.void_invoice(
+        db, invoice_id, (payload.get("reason") or "voided by admin")[:300])
+    if not ok:
+        raise HTTPException(400, message)
+    try:
+        from backend.utils import log_admin_action
+        log_admin_action(db, admin, "self_pay_invoice_void",
+                         target_table="self_pay_invoices", target_id=invoice_id,
+                         before=(dict(before) if before else None),
+                         after={"status": "void"})
+    except Exception:
+        pass
+    return {"success": True, "message": message}
+
+
+@router.post("/api/admin/self-pay-invoices/{invoice_id}/retry")
+def self_pay_invoice_retry(invoice_id: int, admin=Depends(check_admin),
+                           db=Depends(get_db)):
+    """Charge one invoice right now, ignoring the 24h retry wait.
+
+    Reopens a 'failed' invoice and gives it one more attempt — what you
+    want after a venue says they have fixed their card. The attempt
+    counter is NOT reset: three strikes remains three strikes, so a venue
+    cannot be retried indefinitely by accident.
+    """
+    from backend.services import self_pay_billing as spb
+
+    inv = db.execute(text("SELECT * FROM self_pay_invoices WHERE id = :i"),
+                     {"i": invoice_id}).mappings().first()
+    if not inv:
+        raise HTTPException(404, "No such invoice")
+    if inv["status"] == "paid":
+        raise HTTPException(400, "Already paid")
+    if inv["status"] == "void":
+        raise HTTPException(400, "This invoice was voided — its fees are back "
+                                 "in the backlog and will bill next sweep")
+
+    if inv["status"] == "failed":
+        db.execute(text("UPDATE self_pay_invoices SET status = 'open', "
+                        "attempts = :n WHERE id = :i"),
+                   {"n": max(0, spb.MAX_ATTEMPTS - 1), "i": invoice_id})
+        db.commit()
+        inv = db.execute(text("SELECT * FROM self_pay_invoices WHERE id = :i"),
+                         {"i": invoice_id}).mappings().first()
+
+    ok, reason = spb.charge_invoice(db, inv, stripe=spb._stripe_or_none(db))
+    try:
+        from backend.utils import log_admin_action
+        log_admin_action(db, admin, "self_pay_invoice_retry",
+                         target_table="self_pay_invoices", target_id=invoice_id,
+                         before={"status": inv["status"]},
+                         after={"ok": ok, "reason": reason})
+    except Exception:
+        pass
+    return {"success": ok, "message": reason}
+
 
 @router.get("/api/admin/support-tickets")
 def get_support_tickets(admin=Depends(check_admin), db=Depends(get_db)):

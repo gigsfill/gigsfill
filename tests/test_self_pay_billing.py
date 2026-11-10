@@ -645,3 +645,47 @@ def test_a_broken_template_does_not_undo_a_successful_charge(db, mail):
     ok, _ = spb.charge_invoice(db, spb.due_invoices(db)[0], stripe=FakeStripe())
     assert ok is True
     assert db.execute(text("SELECT status FROM self_pay_invoices")).scalar() == "paid"
+
+
+# ── the wiring that fails silently when it is wrong ───────────────────────
+
+BILLING_KEYS = ("self_pay_billing_enabled", "self_pay_billing_day",
+                "self_pay_min_invoice")
+
+
+def test_the_billing_settings_are_in_both_admin_whitelists():
+    """A key in only one list renders and appears to save, then is dropped
+    on write or never loads back. Same guard test_ach.py uses."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "backend" / "routes" / "admin.py").read_text()
+    get_idx = src.index('@router.get("/api/admin/payment-settings")')
+    put_idx = src.index('@router.put("/api/admin/payment-settings")')
+    get_block, put_block = src[get_idx:put_idx], src[put_idx:put_idx + 4000]
+    for key in BILLING_KEYS:
+        assert f"'{key}'" in get_block, f"GET payment_keys missing {key}"
+        assert f"'{key}'" in put_block, f"PUT payment_keys missing {key}"
+
+
+def test_the_billing_settings_are_wired_through_the_admin_js():
+    """The other half of the same silent failure: an input the page never
+    reads back, or never sends, looks exactly like one that works."""
+    from pathlib import Path
+    js = (Path(__file__).resolve().parents[1] / "app" / "static" / "js"
+          / "admin-platform.js").read_text()
+    html = (Path(__file__).resolve().parents[1] / "app" / "admin.html").read_text()
+    for el in ("selfPayBillingEnabled", "selfPayBillingDay", "selfPayMinInvoice"):
+        assert f'id="{el}"' in html, f"{el} is not on the page"
+        assert js.count(el) >= 3, f"{el} is not read, written and saved in the JS"
+    for key in BILLING_KEYS:
+        assert f"payload.{key}" in js, f"{key} is never sent to the server"
+
+
+def test_the_scheduler_actually_runs_the_billing_job():
+    """The engine being correct is worth nothing if nothing calls it. This
+    is the one link no unit test can cover, because it lives inside a
+    `while True` loop in a background thread."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "backend" / "scheduler.py").read_text()
+    loop = src[src.index("def _scheduler_loop"):]
+    assert "self_pay_billing" in loop, "the scheduler loop never calls the billing job"
+    assert "self_pay_billing_last_run" in loop, "the daily run is not stamped, so a restart re-runs it"

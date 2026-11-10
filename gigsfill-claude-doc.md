@@ -8,6 +8,28 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-10c (Self-pay billing — the fees now actually get collected):** Self-pay venues had accrued platform fees as `transactions` rows at `status='fee_accrued'` since the mode shipped on 11-09, and **nothing ever charged them**. This closes it.
+
+  **The engine** is `backend/services/self_pay_billing.py`. Once a month it sweeps every uninvoiced fee into one `self_pay_invoices` row per venue and charges the card off-session, with three daily retries. Monthly rather than per booking because Stripe's 2.9% + 30c is **8.9% of a $5 fee and 3.6% of a $40 invoice**; below `self_pay_min_invoice` ($10 default) a period does not bill at all and its fees roll into the next one.
+
+  **The invariant to preserve:** a fee leaves `fee_accrued` only by being attached to an invoice, and reaches `paid` only through one. That is what makes the sweep safe to re-run — the backlog is defined by `self_pay_invoice_id IS NULL`, never by a date window, which is also why rolled-forward fees are picked up automatically. A unique index on `(venue_id, period_start, period_end)` is the backstop against a double bill.
+
+  **Non-payment** sets `venues.payment_status='suspended'` after three attempts — the same flag a failed gig charge sets, which already removes the venue and its gigs from the public feed (`routes/gigs.py:1793`, `routes/venues.py:216`). That is the only leverage available: suspending *our* payments means nothing to a venue that does not use them. Paying up lifts the suspension, but **only** one this billing caused (the reason string is checked) — a venue suspended over a dead card has a different problem.
+
+  **Schema:** `self_pay_invoices` + `transactions.self_pay_invoice_id`, mirrored in `models.py`. Three settings: `self_pay_billing_enabled`, `self_pay_billing_day` (clamped 1–28 so it can never skip February), `self_pay_min_invoice`.
+
+  **Scheduler:** `_scheduler_loop` runs it once per calendar day, stamped in `platform_settings.self_pay_billing_last_run`. It builds invoices only on the billing day but runs daily regardless, because a failed invoice retries on its own clock and must not wait for the 1st.
+
+  **Emails:** three new templates — receipt, declined-card warning with its attempt count, suspension notice. Every one says the venue's artists are unaffected; a billing email from the platform their artists are booked through otherwise reads as a gig being at risk. Final failure also records a `critical` system alert.
+
+  **Admin:** `GET /api/admin/self-pay-billing` (backlog per venue, flagging venues with no card on file, plus every invoice), `POST .../run` (bill now, one venue or all, `force=True`), `POST /api/admin/self-pay-invoices/{id}/void` and `/retry`. UI is a collapsed panel under Self-Pay Venues in Payment Settings, plus the three settings on one line with a readout.
+
+  **Two latent defects found on the way:** the new table was first placed on a closed cursor, so the database could not be built from scratch (caught by the test suite's import of `backend.main`); and `system_alerts.record_alert`'s docstring pointed at a `record_alert_sa()` helper that has never existed.
+
+  48 tests. Every rule mutation-tested: 16 deliberate breakages, 16 caught after fixing **five tests that first passed vacuously** — four where a row was excluded by two conditions at once and so pinned neither, one boundary invisible with any timestamp in the fixture. Email tests intercept the transport; nothing can reach a real mailbox.
+
+  Files: `backend/services/self_pay_billing.py`, `backend/db.py`, `backend/models.py`, `backend/scheduler.py`, `backend/email_templates.py`, `backend/routes/admin.py`, `backend/services/statement_descriptor.py`, `app/admin.html`, `app/static/js/admin-platform.js` (`?v=39`). 1015 passing.
+
 - **2026-11-10b (Venue column stops truncating):** Names and the "city · state · email" sub-line were ellipsing at a fixed 232px while 662px of empty space sat immediately to their right — the spacer added in 11-10a held it.
 
   The venue cell *is* the spacer now: `flex:0 1 232px` → `flex:1 1 232px`, and the standalone `COL.spacer` element is gone from the header and the rows (the key is removed from `COL` too). The cell growing pushes the data columns right by exactly what the spacer did, so Added / Self-Pay / Status / button did not move — `addedX` still 973 at 1600px — but the slack is now *inside* the cell where the text can use it. At 1600px the cell is 904px against a longest line of 289px.
