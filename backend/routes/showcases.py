@@ -123,6 +123,8 @@ def _public_view(db, row):
         "city": row["city"],
         "state": row["state"],
         "target_date": row["target_date"],
+        "start_time": row["start_time"],
+        "end_time": row["end_time"],
         "window_text": row["window_text"],
         "venue_name": row["venue_name"],
         "status": row["status"],
@@ -206,14 +208,16 @@ def create_showcase(payload: dict = Body(...), user=Depends(get_current_user),
         text("""INSERT INTO artist_showcases
                    (artist_id, slug, title, pitch, city, state, target_date,
                     window_text, target_headcount, rsvp_deadline,
-                    external_gig_id, status)
+                    external_gig_id, start_time, end_time, status)
                 VALUES (:a, :slug, :t, :p, :c, :st, :d, :w, :hc, :dl,
-                        :ext, 'gathering')"""),
+                        :ext, :s1, :s2, 'gathering')"""),
         {"a": artist_id, "slug": slug, "t": title or None,
          "p": (payload.get("pitch") or "").strip()[:2000] or None,
          "c": city, "st": (payload.get("state") or "").strip()[:2].upper() or None,
          "d": target_date, "w": window_text, "dl": deadline,
          "ext": int(payload.get("external_gig_id") or 0) or None,
+         "s1": (payload.get("start_time") or "").strip()[:5] or None,
+         "s2": (payload.get("end_time") or "").strip()[:5] or None,
          "hc": int(payload.get("target_headcount") or 0) or None})
     db.commit()
     row = db.execute(text("SELECT * FROM artist_showcases WHERE slug = :s"),
@@ -232,6 +236,8 @@ def update_showcase(showcase_id: int, payload: dict = Body(...),
     for key, col, cap in (("title", "title", 140), ("pitch", "pitch", 2000),
                           ("city", "city", 80), ("state", "state", 2),
                           ("window_text", "window_text", 120),
+                          ("start_time", "start_time", 5),
+                          ("end_time", "end_time", 5),
                           ("venue_name", "venue_name", 160)):
         if key in payload:
             fields.append(f"{col} = :{col}")
@@ -257,6 +263,8 @@ def update_showcase(showcase_id: int, payload: dict = Body(...),
             raise HTTPException(400, "Unknown status")
         fields.append("status = :status")
         params["status"] = st
+        if st == "confirmed":
+            fields.append("confirmed_at = COALESCE(confirmed_at, CURRENT_TIMESTAMP)")
     if not fields:
         raise HTTPException(400, "Nothing to update")
 
@@ -325,6 +333,95 @@ def showcase_for_external_gig(external_gig_id: int,
     return {"showcase": dict(row), "tally": _tally(db, row["id"]),
             "closed": _past_deadline(row),
             "rsvps": [dict(r) for r in rsvps]}
+
+
+# ─── pitching a venue with the headcount ─────────────────────────────────
+
+@router.get("/api/showcases/{showcase_id}/venue-pitch")
+def venue_pitch_draft(showcase_id: int, user=Depends(get_current_user),
+                      db=Depends(get_db)):
+    """The draft, the numbers, and who has already been asked."""
+    from backend.services import venue_pitch
+
+    artist_id = _artist_for_user(db, user)
+    row = _owned(db, artist_id, showcase_id)
+    tally = _tally(db, showcase_id)
+    artist_name = db.execute(
+        text("SELECT name FROM artists WHERE id = :a"), {"a": artist_id}
+    ).scalar() or "Your band"
+    return {
+        "showcase": dict(row),
+        "tally": tally,
+        "headcount_line": venue_pitch.headcount_line(tally),
+        "message": venue_pitch.default_message(artist_name, dict(row), tally),
+        "already": venue_pitch.already_pitched(db, showcase_id),
+        "sent_today": venue_pitch.sent_today(db, artist_id),
+        "daily_limit": venue_pitch.MAX_PITCHES_PER_DAY,
+    }
+
+
+@router.post("/api/showcases/{showcase_id}/venue-pitch")
+@limiter.limit("30/hour")
+def send_venue_pitch(showcase_id: int, request: Request,
+                     payload: dict = Body(...),
+                     user=Depends(get_current_user), db=Depends(get_db)):
+    """Email one venue's booker the headcount.
+
+    One address, typed by the artist, one showcase at a time. There is no
+    list and no import here on purpose: this is a cold email from a band
+    to a room, and the moment it can take a pasted list it becomes
+    something else.
+    """
+    from backend.services import venue_pitch
+
+    artist_id = _artist_for_user(db, user)
+    _owned(db, artist_id, showcase_id)
+    try:
+        return venue_pitch.send_pitch(
+            db, artist_id, showcase_id,
+            venue_email=payload.get("venue_email") or "",
+            message=payload.get("message") or "",
+            venue_name=payload.get("venue_name") or "",
+            contact_name=payload.get("contact_name") or "",
+            subject=payload.get("subject"),
+            tally=_tally(db, showcase_id))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.post("/api/showcases/{showcase_id}/announce-venue")
+@limiter.limit("20/hour")
+def announce_venue(showcase_id: int, request: Request, payload: dict = Body(...),
+                   user=Depends(get_current_user), db=Depends(get_db)):
+    """A room said yes: lock it in and tell everyone who said they'd come.
+
+    Also writes the venue back onto the artist's own calendar row, so the
+    gig stops saying TBD in the place they look at it.
+    """
+    from backend.services import venue_pitch
+
+    artist_id = _artist_for_user(db, user)
+    row = _owned(db, artist_id, showcase_id)
+    try:
+        out = venue_pitch.announce_venue(
+            db, artist_id, showcase_id,
+            venue_name=payload.get("venue_name") or "",
+            address=payload.get("address") or "",
+            message=payload.get("message") or None)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+    if row["external_gig_id"]:
+        db.execute(
+            text("""UPDATE artist_external_gigs
+                       SET venue_name = :v,
+                           venue_address = COALESCE(NULLIF(:addr, ''), venue_address),
+                           updated_at = CURRENT_TIMESTAMP
+                     WHERE id = :g AND artist_id = :a"""),
+            {"v": out["venue_name"], "addr": (payload.get("address") or "").strip(),
+             "g": row["external_gig_id"], "a": artist_id})
+        db.commit()
+    return out
 
 
 # ─── the artist's contact list ───────────────────────────────────────────

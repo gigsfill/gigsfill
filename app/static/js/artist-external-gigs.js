@@ -342,6 +342,13 @@
         : '<div style="color:var(--text-gray);font-size:0.78rem;margin-bottom:10px;">' +
           'Nobody has replied yet.</div>') +
       '<div style="display:flex;gap:7px;flex-wrap:wrap;">' +
+        // The two actions a headcount exists FOR, first.
+        (sc.status === 'confirmed' ? '' :
+          '<button class="btn primary" style="padding:5px 11px;font-size:0.72rem;" ' +
+            'onclick="window.pitchVenue(' + sc.id + ')">Email A Venue</button>' +
+          '<button class="btn ghost" style="padding:5px 11px;font-size:0.72rem;' +
+            'color:#34d399 !important;border-color:rgba(52,211,153,0.4) !important;" ' +
+            'onclick="window.lockInVenue(' + sc.id + ')">We Got A Venue</button>') +
         '<button class="btn ghost" style="padding:5px 11px;font-size:0.72rem;" ' +
           'onclick="window.copyShowcaseLink(\'' + esc(url) + '\', this)">Copy Link</button>' +
         '<a class="btn ghost" style="padding:5px 11px;font-size:0.72rem;text-decoration:none;" ' +
@@ -351,6 +358,120 @@
       '</div>';
     box.style.display = '';
   }
+
+  // ── Pitching a venue with the headcount ────────────────────────────
+  window.pitchVenue = async function (showcaseId) {
+    let d;
+    try {
+      d = await window.apiGetSafe(`/api/showcases/${showcaseId}/venue-pitch`);
+    } catch (e) { return window.showErrorModal('Could not load', e.message); }
+
+    const esc = window.esc || (x => String(x == null ? '' : x));
+    const fld = (id, label, ph, type) =>
+      '<div style="margin-bottom:9px;"><label style="display:block;font-size:0.72rem;' +
+      'color:var(--text-gray);margin-bottom:4px;">' + label + '</label>' +
+      '<input id="' + id + '" type="' + (type || 'text') + '" placeholder="' + ph + '" ' +
+      'style="width:100%;padding:8px 10px;border-radius:7px;background:#0f1219;' +
+      'color:#f1f5f9;border:1px solid rgba(255,255,255,0.14);box-sizing:border-box;"></div>';
+
+    const already = (d.already || []).filter(a => a.sent).map(a =>
+      esc(a.venue_name || a.venue_email)).join(', ');
+
+    window.showStyledModal(
+      'Email A Venue',
+      '<div style="background:rgba(139,92,246,0.10);border-left:3px solid #8b5cf6;' +
+      'border-radius:0 7px 7px 0;padding:10px 13px;margin-bottom:12px;color:#c4b5fd;' +
+      'font-size:0.8rem;line-height:1.6;">' + d.headcount_line +
+      '<div style="color:var(--text-gray);font-size:0.72rem;margin-top:5px;">' +
+      'Goes in the email exactly like that &mdash; replies, not ticket sales.</div></div>' +
+      (already
+        ? '<div style="font-size:0.75rem;color:#fbbf24;margin-bottom:10px;">' +
+          'Already asked: ' + already + '</div>'
+        : '') +
+      fld('vp-email', 'Venue booking email', 'booking@thevenue.com', 'email') +
+      fld('vp-venue', 'Venue name (optional)', 'The Mint') +
+      fld('vp-contact', 'Who you are writing to (optional)', 'Dana') +
+      '<div><label style="display:block;font-size:0.72rem;color:var(--text-gray);' +
+      'margin-bottom:4px;">Your message</label>' +
+      '<textarea id="vp-message" style="width:100%;min-height:120px;padding:8px 10px;' +
+      'border-radius:7px;background:#0f1219;color:#f1f5f9;font-family:inherit;' +
+      'border:1px solid rgba(255,255,255,0.14);box-sizing:border-box;">' +
+      esc(d.message) + '</textarea></div>' +
+      '<p style="margin:9px 0 0;font-size:0.72rem;color:var(--text-gray);">' +
+      'Sent from GigsFill with your name on it; replies come straight to you. ' +
+      esc(d.sent_today) + ' of ' + esc(d.daily_limit) + ' sent today.</p>',
+      [
+        { text: 'Cancel', style: 'ghost' },
+        { text: 'Send', style: 'primary', onClick: async () => {
+            const body = {
+              venue_email: (document.getElementById('vp-email') || {}).value || '',
+              venue_name: (document.getElementById('vp-venue') || {}).value || '',
+              contact_name: (document.getElementById('vp-contact') || {}).value || '',
+              message: (document.getElementById('vp-message') || {}).value || '',
+            };
+            if (window.closeAllModals) window.closeAllModals();
+            try {
+              const out = await window.apiPostSafe(
+                `/api/showcases/${showcaseId}/venue-pitch`, body);
+              window.showSuccessModal('Sent',
+                'Your pitch went to ' + out.venue_email + '. Replies come to you.');
+            } catch (e) {
+              window.showErrorModal('Not sent', e.message);
+            }
+          } },
+      ],
+      { size: 'md' }
+    );
+  };
+
+  // ── Locking a room in ──────────────────────────────────────────────
+  window.lockInVenue = function (showcaseId) {
+    const fld = (id, label, ph) =>
+      '<div style="margin-bottom:9px;"><label style="display:block;font-size:0.72rem;' +
+      'color:var(--text-gray);margin-bottom:4px;">' + label + '</label>' +
+      '<input id="' + id + '" type="text" placeholder="' + ph + '" ' +
+      'style="width:100%;padding:8px 10px;border-radius:7px;background:#0f1219;' +
+      'color:#f1f5f9;border:1px solid rgba(255,255,255,0.14);box-sizing:border-box;"></div>';
+
+    window.showStyledModal(
+      'We Got A Venue',
+      '<p style="margin:0 0 12px;">This turns the showcase into a real gig. ' +
+      'Everyone who said <strong>yes</strong> or <strong>maybe</strong> gets ' +
+      'an email with the venue, the date and the time. People who said they ' +
+      'could not make it are left alone.</p>' +
+      fld('lv-venue', 'Venue name', 'The Mint') +
+      fld('lv-address', 'Address (optional)', '6010 W Pico Blvd, Los Angeles') +
+      '<div><label style="display:block;font-size:0.72rem;color:var(--text-gray);' +
+      'margin-bottom:4px;">Anything to add? (optional)</label>' +
+      '<textarea id="lv-message" placeholder="Leave empty and we\'ll write it." ' +
+      'style="width:100%;min-height:80px;padding:8px 10px;border-radius:7px;' +
+      'background:#0f1219;color:#f1f5f9;font-family:inherit;' +
+      'border:1px solid rgba(255,255,255,0.14);box-sizing:border-box;"></textarea></div>',
+      [
+        { text: 'Cancel', style: 'ghost' },
+        { text: 'Confirm & Tell Everyone', style: 'primary', onClick: async () => {
+            const body = {
+              venue_name: (document.getElementById('lv-venue') || {}).value || '',
+              address: (document.getElementById('lv-address') || {}).value || '',
+              message: (document.getElementById('lv-message') || {}).value || '',
+            };
+            if (window.closeAllModals) window.closeAllModals();
+            try {
+              const out = await window.apiPostSafe(
+                `/api/showcases/${showcaseId}/announce-venue`, body);
+              window.showSuccessModal('Locked in',
+                out.venue_name + ' is on the gig, and ' + out.notified +
+                ' of ' + out.recipients + ' were told.' +
+                (out.failed ? ' ' + out.failed + " didn't go through." : ''));
+              if (typeof loadExternalGigs === 'function') loadExternalGigs();
+            } catch (e) {
+              window.showErrorModal('Not confirmed', e.message);
+            }
+          } },
+      ],
+      { size: 'md' }
+    );
+  };
 
   window.copyShowcaseLink = function (url, btn) {
     const done = () => {
@@ -958,18 +1079,40 @@
       { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
   }
 
-  // "Friday, February 27, 2027" + "Ventura" -> the message the artist
-  // almost certainly wants, which they can then change.
+  function _time12(hhmm) {
+    const m = String(hhmm || '').match(/^(\d{1,2}):(\d{2})/);
+    if (!m) return '';
+    let h = +m[1];
+    const ap = h >= 12 ? 'PM' : 'AM';
+    h = h % 12 || 12;
+    return h + ':' + m[2] + ' ' + ap;
+  }
+
+  function _timeRange() {
+    const a = _time12((document.getElementById('extGigStart') || {}).value);
+    const b = _time12((document.getElementById('extGigEnd') || {}).value);
+    return (a && b) ? `${a} \u2013 ${b}` : (a || '');
+  }
+
+  // "February 27" tells someone whether they are free; the TIME tells
+  // them whether they can come after dinner, which is the question they
+  // actually have. And a date to answer by, because without one the
+  // answer is "later", which means never.
   function _defaultShowcaseMessage() {
     const when = _prettyDate(_datePicker ? _datePicker.getISO() : '');
-    const city = (document.getElementById('extGigVenueCity') || {}).value || '';
-    const town = city.trim();
+    const times = _timeRange();
+    const town = ((document.getElementById('extGigVenueCity') || {}).value || '').trim();
+    const dlISO = _deadlinePicker ? _deadlinePicker.getISO() : '';
+    const by = dlISO ? _prettyDate(dlISO).replace(/,\s*\d{4}$/, '') : '';
+
     return "Hey everyone \u2014 we want to play " +
-      (when || "a night soon") + ", " +
+      (when || "a night soon") + (times ? ", " + times : "") + ", " +
       (town
         ? "we're not sure where yet, but it will be somewhere in " + town + ". "
         : "venue to be confirmed. ") +
-      "Can you make it? One tap below, nothing to pay.";
+      "Can you make it?" +
+      (by ? " Please respond by " + by + " so we can make this happen." : "") +
+      " One tap below, and there's nothing to pay.";
   }
 
   function _refreshShowcaseMessage() {
@@ -1053,12 +1196,12 @@
       _scChosen = new Set(_scContacts.map(c => c.id));
       if (lbl) {
         lbl.textContent = _scContacts.length
-          ? `Everyone on my list (${_scContacts.length})`
-          : 'Everyone on my list (empty)';
+          ? `Everyone On My List (${_scContacts.length})`
+          : 'Everyone On My List (Empty)';
       }
     } catch (e) {
       _scContacts = [];
-      if (lbl) lbl.textContent = 'Everyone on my list';
+      if (lbl) lbl.textContent = 'Everyone On My List';
     }
     _renderScPicker();
   }
@@ -1089,7 +1232,7 @@
         '</div>';
 
     if (count) {
-      count.textContent = _scChosen.size + ' selected';
+      count.textContent = _scChosen.size + ' Selected';
     }
   }
 
@@ -1122,8 +1265,9 @@
         city: payload.venue_city || payload.venue_name,
         state: payload.venue_state || '',
         target_date: payload.date,
-        rsvp_deadline:
-          (document.getElementById('extGigShowcaseDeadline') || {}).value || null,
+        rsvp_deadline: _deadlinePicker ? (_deadlinePicker.getISO() || null) : null,
+        start_time: (document.getElementById('extGigStart') || {}).value || null,
+        end_time: (document.getElementById('extGigEnd') || {}).value || null,
         external_gig_id: payload.__gig_id || null,
         // No venue_name. "TBD" is a placeholder in the artist's own
         // calendar row, not a venue, and on the public page it reads as a
@@ -1245,15 +1389,19 @@
       msg.dataset.bound = '1';
       msg.addEventListener('input', () => { _showcaseMsgEdited = true; });
     }
-    const city = document.getElementById('extGigVenueCity');
-    if (city && !city.dataset.scBound) {
-      city.dataset.scBound = '1';
-      city.addEventListener('input', () => {
+    // Every field the default message is built from re-derives it, until
+    // the artist types their own words.
+    ['extGigVenueCity', 'extGigStart', 'extGigEnd',
+     'extGigShowcaseDeadline', 'extGigDate'].forEach(id => {
+      const el = document.getElementById(id);
+      if (!el || el.dataset.scBound) return;
+      el.dataset.scBound = '1';
+      ['input', 'change'].forEach(ev => el.addEventListener(ev, () => {
         if ((document.getElementById('extGigMakeShowcase') || {}).checked) {
           _refreshShowcaseMessage();
         }
-      });
-    }
+      }));
+    });
 
     document.querySelectorAll('input[name="extGigScWho"]').forEach(r => {
       if (r.dataset.bound) return;
@@ -1276,7 +1424,7 @@
         if (!cid) return;
         if (e.target.checked) _scChosen.add(+cid); else _scChosen.delete(+cid);
         const count = document.getElementById('extGigScCount');
-        if (count) count.textContent = _scChosen.size + ' selected';
+        if (count) count.textContent = _scChosen.size + ' Selected';
       });
     }
 

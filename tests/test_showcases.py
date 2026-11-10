@@ -845,3 +845,238 @@ def test_no_contact_ids_still_means_everyone(db, artists, outbox):
     out = ab.send_blast(db, a["artist_id"], row["id"], message="Hello",
                         sender=outbox, contact_ids=None)
     assert out["sent"] == 3
+
+
+# ── pitching a venue with the headcount ───────────────────────────────────
+#
+# The whole point of a showcase: go to a room and say "forty people have
+# put their name down". The transport is intercepted throughout.
+
+def test_the_pitch_carries_the_numbers_and_the_night(db, artists, outbox):
+    from backend.services import venue_pitch as vp
+    from backend.routes import showcases as sc
+    a = artists[0]
+    row = mk(db, a["user"], start_time="19:00", end_time="22:00")
+    for i in range(3):
+        rsvp(db, row["slug"], f"y{i}@example.com", answer="yes", party_size=2)
+    rsvp(db, row["slug"], "m@example.com", answer="maybe")
+
+    tally = sc._tally(db, row["id"])
+    out = vp.send_pitch(db, a["artist_id"], row["id"],
+                        venue_email="booking@themint.la",
+                        message="We'd like to play.", venue_name="The Mint",
+                        contact_name="Dana Ruiz", sender=outbox, tally=tally)
+    assert out["sent"] is True
+    html = outbox.sent[0]["html"]
+    assert "Hi Dana," in html
+    assert "3</strong> people have said yes" in html
+    assert "6</strong> counting the people they" in html   # party sizes
+    assert "1</strong> said maybe" in html
+    assert "7:00 PM – 10:00 PM" in html
+    assert f"/s/{row['slug']}" in html
+    assert "Cannons" in html
+
+
+def test_the_pitch_never_says_anyone_is_coming(db, artists, outbox):
+    """"Said yes" is a reply; "coming" is a promise the artist cannot make
+    and GigsFill's name is on the email."""
+    from backend.services import venue_pitch as vp
+    from backend.routes import showcases as sc
+    a = artists[0]
+    row = mk(db, a["user"])
+    for i in range(4):
+        rsvp(db, row["slug"], f"y{i}@example.com", answer="yes")
+    vp.send_pitch(db, a["artist_id"], row["id"], venue_email="b@v.com",
+                  message="Hello", sender=outbox, tally=sc._tally(db, row["id"]))
+    html = outbox.sent[0]["html"].lower()
+    assert "said yes" in html
+    assert "are coming" not in html and "will be there" not in html
+    assert "not ticket sales" in html
+
+
+def test_a_pitch_with_no_replies_yet_still_reads_sensibly(db, artists, outbox):
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"])
+    vp.send_pitch(db, a["artist_id"], row["id"], venue_email="b@v.com",
+                  message="Hello", sender=outbox, tally={})
+    assert "gathering replies" in outbox.sent[0]["html"]
+
+
+def test_a_bad_address_is_refused_before_anything_is_sent(db, artists, outbox):
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"])
+    with pytest.raises(ValueError, match="email address"):
+        vp.send_pitch(db, a["artist_id"], row["id"], venue_email="the mint",
+                      message="Hello", sender=outbox)
+    assert outbox.sent == []
+
+
+def test_an_empty_pitch_is_refused(db, artists, outbox):
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"])
+    with pytest.raises(ValueError, match="line or two"):
+        vp.send_pitch(db, a["artist_id"], row["id"], venue_email="b@v.com",
+                      message="  ", sender=outbox)
+
+
+def test_every_pitch_is_recorded_so_nobody_gets_asked_twice(db, artists, outbox):
+    """The fastest way to look unprofessional is to email the same booker
+    twice in a week without knowing it."""
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"])
+    vp.send_pitch(db, a["artist_id"], row["id"], venue_email="b@v.com",
+                  venue_name="The Mint", message="Hello", sender=outbox)
+    already = vp.already_pitched(db, row["id"])
+    assert len(already) == 1
+    assert already[0]["venue_email"] == "b@v.com"
+    assert already[0]["venue_name"] == "The Mint"
+    assert already[0]["sent"] == 1
+
+
+def test_a_failed_send_is_recorded_and_reported(db, artists):
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"])
+
+    def dead(to_email, subject, html):
+        raise RuntimeError("550 no such mailbox")
+
+    with pytest.raises(ValueError, match="550"):
+        vp.send_pitch(db, a["artist_id"], row["id"], venue_email="b@v.com",
+                      message="Hello", sender=dead)
+    already = vp.already_pitched(db, row["id"])
+    assert already[0]["sent"] == 0
+
+
+def test_the_daily_pitch_cap_holds(db, artists, outbox):
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"])
+    for i in range(vp.MAX_PITCHES_PER_DAY):
+        vp.send_pitch(db, a["artist_id"], row["id"], venue_email=f"v{i}@x.com",
+                      message="Hello", sender=outbox)
+    with pytest.raises(ValueError, match="last 24 hours"):
+        vp.send_pitch(db, a["artist_id"], row["id"], venue_email="one@more.com",
+                      message="Hello", sender=outbox)
+
+
+def test_an_artist_cannot_pitch_from_another_artists_showcase(db, artists, outbox):
+    from backend.services import venue_pitch as vp
+    a, b = artists
+    row = mk(db, a["user"])
+    with pytest.raises(ValueError, match="No such showcase"):
+        vp.send_pitch(db, b["artist_id"], row["id"], venue_email="b@v.com",
+                      message="Hello", sender=outbox)
+    assert outbox.sent == []
+
+
+def test_the_draft_is_written_from_the_showcase(db, artists):
+    from backend.routes import showcases as sc
+    a = artists[0]
+    row = mk(db, a["user"], start_time="19:00", end_time="22:00")
+    rsvp(db, row["slug"], "y@example.com", answer="yes")
+    draft = sc.venue_pitch_draft(showcase_id=row["id"], user=a["user"], db=db)
+    assert "Cannons" in draft["message"]
+    assert "Ventura" in draft["message"]
+    assert "7:00 PM" in draft["message"]
+    assert "said yes" in draft["headcount_line"]
+    assert draft["already"] == []
+
+
+# ── turning it into a real gig ────────────────────────────────────────────
+
+def test_announcing_a_venue_confirms_it_and_tells_the_yes_crowd(db, artists, outbox):
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"], start_time="19:00", end_time="22:00")
+    rsvp(db, row["slug"], "yes1@example.com", answer="yes")
+    rsvp(db, row["slug"], "yes2@example.com", answer="yes")
+    rsvp(db, row["slug"], "maybe@example.com", answer="maybe")
+    rsvp(db, row["slug"], "no@example.com", answer="no")
+
+    out = vp.announce_venue(db, a["artist_id"], row["id"],
+                            venue_name="The Mint", address="6010 W Pico Blvd",
+                            sender=outbox)
+    assert out["venue_name"] == "The Mint"
+    assert out["notified"] == 3
+
+    after = db.execute(text("SELECT * FROM artist_showcases WHERE id = :i"),
+                       {"i": row["id"]}).mappings().first()
+    assert after["status"] == "confirmed"
+    assert after["venue_name"] == "The Mint"
+    assert after["confirmed_at"]
+
+
+def test_somebody_who_said_no_is_not_emailed_again(db, artists, outbox):
+    """They have not asked for a follow-up, and mailing them anyway is how
+    a band's own list turns into a list people leave."""
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"])
+    rsvp(db, row["slug"], "yes@example.com", answer="yes")
+    rsvp(db, row["slug"], "no@example.com", answer="no")
+    vp.announce_venue(db, a["artist_id"], row["id"], venue_name="The Mint",
+                      sender=outbox)
+    assert [m["to"] for m in outbox.sent] == ["yes@example.com"]
+
+
+def test_the_confirmation_carries_the_venue_date_and_time(db, artists, outbox):
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"], start_time="19:00", end_time="22:00")
+    rsvp(db, row["slug"], "Jo <jo@example.com>".split("<")[1].rstrip(">"),
+         answer="yes", name="Jo Blog")
+    vp.announce_venue(db, a["artist_id"], row["id"], venue_name="The Mint",
+                      address="6010 W Pico Blvd", sender=outbox)
+    html = outbox.sent[0]["html"]
+    assert "Hi Jo," in html
+    assert "The Mint" in html
+    assert "February 22, 2027" in html
+    assert "7:00 PM – 10:00 PM" in html
+    assert "6010 W Pico Blvd" in html
+    assert outbox.sent[0]["subject"] == "It's on — Cannons at The Mint"
+
+
+def test_a_venue_name_is_required_to_announce(db, artists, outbox):
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"])
+    with pytest.raises(ValueError, match="Which venue"):
+        vp.announce_venue(db, a["artist_id"], row["id"], venue_name="  ",
+                          sender=outbox)
+
+
+def test_announcing_writes_the_venue_onto_the_calendar_row(db, artists, outbox,
+                                                           monkeypatch):
+    """The gig stops saying TBD in the place the artist looks at it."""
+    from backend.routes import showcases as sc
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    db.execute(text("""INSERT INTO artist_external_gigs
+                         (artist_id, venue_name, venue_city, date)
+                       VALUES (:a, 'TBD', 'Ventura', '2027-02-22')"""),
+               {"a": a["artist_id"]})
+    db.commit()
+    gid = db.execute(text("SELECT id FROM artist_external_gigs "
+                          "ORDER BY id DESC LIMIT 1")).scalar()
+    row = mk(db, a["user"], external_gig_id=gid)
+    rsvp(db, row["slug"], "y@example.com", answer="yes")
+
+    # Capture the real function FIRST — patching with a lambda that calls
+    # vp.announce_venue calls the patch, forever.
+    real = vp.announce_venue
+    monkeypatch.setattr(vp, "announce_venue",
+                        lambda *args, **kw: real(*args, **dict(kw, sender=outbox)))
+    sc.announce_venue(showcase_id=row["id"], request=None,
+                      payload={"venue_name": "The Mint",
+                               "address": "6010 W Pico Blvd"},
+                      user=a["user"], db=db)
+    gig = db.execute(text("SELECT venue_name, venue_address FROM "
+                          "artist_external_gigs WHERE id = :g"),
+                     {"g": gid}).mappings().first()
+    assert gig["venue_name"] == "The Mint"
+    assert gig["venue_address"] == "6010 W Pico Blvd"

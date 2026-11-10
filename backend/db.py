@@ -2556,6 +2556,15 @@ def setup_database():
     _add_columns(c2, "artist_showcases", [
         "rsvp_deadline TEXT",
         "external_gig_id INTEGER",
+        # 'HH:MM'. "February 27" tells someone whether they are free;
+        # "7:00 PM - 10:00 PM" tells them whether they can come after
+        # dinner, which is the question they actually have.
+        "start_time TEXT",
+        "end_time TEXT",
+        # Set when the artist lands a room and turns the showcase into a
+        # real date. Kept alongside status so "confirmed when?" is
+        # answerable later.
+        "confirmed_at DATETIME",
     ])
     c2.execute("CREATE INDEX IF NOT EXISTS idx_showcase_ext_gig "
                "ON artist_showcases(external_gig_id)")
@@ -2602,6 +2611,31 @@ def setup_database():
     """)
     c2.execute("CREATE INDEX IF NOT EXISTS idx_artist_blasts_artist "
                "ON artist_blasts(artist_id, created_at)")
+
+    # Venues an artist has pitched with a showcase's headcount. One row
+    # per send, so the artist can see who they have already asked -- the
+    # fastest way to look unprofessional is to pitch the same booker
+    # twice in a week without knowing it.
+    c2.execute("""
+        CREATE TABLE IF NOT EXISTS showcase_venue_pitches (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            artist_id INTEGER NOT NULL,
+            showcase_id INTEGER NOT NULL,
+            venue_name TEXT,
+            venue_email TEXT NOT NULL,
+            contact_name TEXT,
+            subject TEXT,
+            body TEXT,
+            yes_count INTEGER DEFAULT 0,
+            maybe_count INTEGER DEFAULT 0,
+            sent INTEGER DEFAULT 0,
+            failure_reason TEXT,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (artist_id) REFERENCES artists(id)
+        )
+    """)
+    c2.execute("CREATE INDEX IF NOT EXISTS idx_venue_pitch_showcase "
+               "ON showcase_venue_pitches(showcase_id)")
 
     # SUPPORT TICKETS
     c2.execute("""

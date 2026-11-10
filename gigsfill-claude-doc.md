@@ -8,6 +8,20 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-10h (The showcase closes the loop: pitch a venue, lock one in):** The headcount now has somewhere to go.
+
+  **Email A Venue.** `services/venue_pitch.py` + `GET/POST /api/showcases/{id}/venue-pitch`. The artist types one booker's address, GigsFill writes the draft from the showcase (date, time, town, headcount) and sends it with the artist's name on the From and Reply-To. This exists because GigsFill has artists and almost no venues: a room that has never heard of the platform will not sign up to read a message, so the pitch lands in their own inbox with one link they can open without an account. The footer is the only pitch GigsFill makes for itself.
+
+  **`headcount_line()` is the only place the numbers are phrased**, and it says "24 people have said yes (37 counting the people they're bringing) and 13 said maybe" — never "are coming". A venue told 40 that sees 15 never trusts the number again, and it is GigsFill's name on the email. A test asserts the words "are coming" and "will be there" never appear.
+
+  **What stops it being a spam cannon:** one address typed by hand, one showcase at a time, 25 a day per artist, and every send recorded in `showcase_venue_pitches` so the draft can show "Already asked: The Deer Lodge". There is deliberately no list and no paste box here — the moment it accepts a pasted list it stops being a cold email from a band to a room.
+
+  **We Got A Venue.** `POST /api/showcases/{id}/announce-venue` sets the venue, flips the showcase to `confirmed`, stamps `confirmed_at`, writes the venue and address back onto the artist's `artist_external_gigs` row (so the calendar stops saying TBD), and emails everyone who said **yes or maybe** — never the ones who said no, who have not asked for a follow-up.
+
+  **Also:** times on the showcase (`start_time`/`end_time`), because "February 27" tells someone whether they are free but the time tells them whether they can come after dinner. The default fan email now carries them plus "Please respond by November 17 so we can make this happen", derived from the deadline and re-derived when any of date, time, town or deadline changes — until the artist types. Labels title-cased throughout the section.
+
+  Files: `backend/services/venue_pitch.py` (new), `backend/routes/showcases.py`, `backend/db.py`, `app/static/js/artist-external-gigs.js` (`?v=31`), `app/artist-book-gigs.html`. 1128 passing, 20 new tests.
+
 - **2026-11-10g (Showcase gigs: a reply deadline, a contact picker, and results on the calendar):** Four rounds of owner feedback on the showcase flow, all in one pass.
 
   **A reply-by date.** `artist_showcases.rsvp_deadline`, additive-migrated because the table shipped that morning without it. An open-ended "are you coming?" gets answered later, which means never — and the artist needs the number *before* they walk into a venue. A deadline after the gig is refused. The deadline **day itself stays open** (`<`, not `<=`): off by one here shuts the page a day early in front of the artist's own people. A closed page still *renders* and says the window shut, rather than 404ing in a way that reads like the band made it up; only the POST refuses, with 410.
