@@ -2683,6 +2683,28 @@
        blue) + Close (ghost). Same three-button stretched layout as the
        venue Create Gig modal in edit mode. Primary button label swaps
        between "Add Gig" and "Save Changes" via _setSaveLabel() in JS. -->
+  <!-- Showcase. An artist adding a gig they booked themselves has already
+       typed the date, the venue and the town — which is everything a
+       showcase needs — so this is the one place where turning a gig into
+       "who's coming?" costs a single tick. Hidden while EDITING an
+       existing gig (see _setShowcaseRowVisible in artist-external-gigs.js):
+       the showcase is created once, and a second tick would make a second
+       page for the same night. -->
+  <div class="modal-row" id="extGigShowcaseRow" style="align-items:start;">
+    <label style="padding-top:8px;">Showcase</label>
+    <div class="modal-control" style="flex:1;flex-direction:column;align-items:stretch;gap:6px;">
+      <label style="display:flex;gap:9px;align-items:flex-start;cursor:pointer;font-size:0.88rem;color:var(--text);">
+        <input type="checkbox" id="extGigMakeShowcase" style="margin:3px 0 0;cursor:pointer;">
+        <span>Make This a Showcase Gig?</span>
+      </label>
+      <div style="color:var(--text-gray);font-size:0.78rem;line-height:1.55;">
+        Creates a page you can send your people &mdash; they tap yes, no or
+        maybe, and you get a headcount for the night. Free for them, nothing
+        is charged, and no account needed.
+      </div>
+    </div>
+  </div>
+
   <div class="modal-actions">
     <button id="extGigDeleteBtn" class="btn ghost" onclick="deleteExternalGig()" style="display:none;">Delete Gig</button>
     <button class="btn primary" id="extGigSaveBtn" onclick="saveExternalGig()">Add Gig</button>
@@ -2750,7 +2772,7 @@
 <script src="/app/static/js/artist-booked-gigs-modal.js?v=5"></script>
 <script src="/app/static/js/band-calendar.js?v=36"></script>
 <script src="/app/static/js/artist-availability-marks.js?v=4"></script>
-<script src="/app/static/js/artist-external-gigs.js?v=24"></script>
+<script src="/app/static/js/artist-external-gigs.js?v=25"></script>
 <script src="/app/static/js/artist-book-gigs-init.js?v=18"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=5"></script>
 <script src="/app/static/js/onboarding-checklist.js?v=11" defer></script>

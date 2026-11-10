@@ -168,18 +168,57 @@ def _period_label(period_start):
         return str(period_start or "")
 
 
-def _fee_summary(db, invoice_id):
-    """'6 x $5.00' when every fee is the same, else a range. The venue is
-    being charged one number for several bookings and should be able to see
-    how it was arrived at without opening the site."""
-    rows = [int(r[0] or 0) for r in db.execute(
-        text("SELECT venue_charge_cents FROM transactions "
-             "WHERE self_pay_invoice_id = :id"), {"id": invoice_id}).fetchall()]
-    if not rows:
-        return ""
-    if len(set(rows)) == 1:
-        return f"{len(rows)} x {_money(rows[0])}"
-    return f"{_money(min(rows))}-{_money(max(rows))} each"
+def _esc(value):
+    return (str(value if value is not None else "")
+            .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            .replace('"', "&quot;"))
+
+
+def _short_date(value):
+    for fmt in ("%Y-%m-%d", "%m/%d/%Y"):
+        try:
+            return datetime.strptime(str(value)[:10], fmt).strftime("%a, %b %d")
+        except (TypeError, ValueError):
+            continue
+    return str(value or "")
+
+
+def invoice_lines(db, invoice_id):
+    """One row per booking: the gig date, who played it, and the fee.
+
+    A venue that gets charged one number for several bookings has to be
+    able to check it against their own diary without logging in. This is
+    also what makes a dispute a two-minute conversation instead of an
+    argument about a total.
+    """
+    return [dict(r) for r in db.execute(
+        text("""SELECT t.venue_charge_cents AS fee_cents,
+                       g.date               AS gig_date,
+                       COALESCE(a.name, '') AS artist_name
+                  FROM transactions t
+                  JOIN gigs g    ON g.id = t.gig_id
+                  LEFT JOIN artists a ON a.id = t.artist_id
+                 WHERE t.self_pay_invoice_id = :id
+                 ORDER BY g.date, t.id"""),
+        {"id": invoice_id}).mappings().all()]
+
+
+def _line_items_html(lines):
+    """The rows for the table in the email. Every value is escaped here,
+    because `line_items` is on the scheduler's HTML-safe key list and is
+    therefore NOT escaped at render time."""
+    out = []
+    for ln in lines:
+        out.append(
+            '<tr>'
+            '<td style="padding:7px 8px 7px 0;font-size:14px;color:#374151;'
+            'border-bottom:1px solid #f3f4f6;">' + _esc(_short_date(ln["gig_date"])) + '</td>'
+            '<td style="padding:7px 8px;font-size:14px;color:#374151;'
+            'border-bottom:1px solid #f3f4f6;">' + (_esc(ln["artist_name"]) or "&mdash;") + '</td>'
+            '<td align="right" style="padding:7px 0 7px 8px;font-size:14px;color:#111827;'
+            'border-bottom:1px solid #f3f4f6;">' + _money(ln["fee_cents"]) + '</td>'
+            '</tr>')
+    return "".join(out)
 
 
 def _venue_emails(db, venue_id):
@@ -227,7 +266,8 @@ def _notify_venue(db, venue_id, template_key, variables):
 
 
 def _invoice_vars(db, invoice, extra=None):
-    n = int(invoice["fee_count"] or 0)
+    lines = invoice_lines(db, invoice["id"])
+    n = len(lines) or int(invoice["fee_count"] or 0)
     v = {
         "venue_name": db.execute(text("SELECT venue_name FROM venues WHERE id = :v"),
                                  {"v": invoice["venue_id"]}).scalar() or "your venue",
@@ -235,11 +275,17 @@ def _invoice_vars(db, invoice, extra=None):
         "amount": _money(invoice["amount_cents"]),
         "fee_count": str(n),
         "fee_plural": "" if n == 1 else "s",
-        "fee_summary": _fee_summary(db, invoice["id"]),
+        "line_items": _line_items_html(lines),
+        "charged_on": _now_dt().strftime("%B %d, %Y"),
         "max_attempts": str(MAX_ATTEMPTS),
         "billing_url": "https://gigsfill.com/app/venue-payments.html",
         "payments_url": "https://gigsfill.com/app/venue-payments.html",
-        "descriptor": "GIGSFILL FEES",
+        "descriptor": _descriptor_text(invoice),
+        # Exactly one of these is set by the caller. render_template has no
+        # inverted {{^var}} block, and teaching the shared renderer a new
+        # syntax that 67 templates would inherit is not worth one email.
+        "suspended": "",
+        "retrying": "",
     }
     v.update(extra or {})
     return v
@@ -480,8 +526,7 @@ def charge_invoice(db, invoice, stripe=None):
     logger.info("[SelfPayBilling] invoice #%s PAID — venue %s, $%.2f (PI %s)",
                 inv_id, venue_id, amount / 100, getattr(pi, "id", None))
     _notify_venue(db, venue_id, "self_pay_invoice_paid",
-                  _invoice_vars(db, invoice,
-                                {"descriptor": _descriptor_text(invoice)}))
+                  _invoice_vars(db, invoice))
     return True, "paid"
 
 
@@ -531,13 +576,15 @@ def _fail(db, invoice, reason):
                        venue_id, reason)
     db.commit()
 
-    variables = _invoice_vars(db, invoice,
-                              {"reason": reason, "attempt": str(n)})
+    variables = _invoice_vars(db, invoice, {
+        "reason": reason,
+        "attempt": str(n),
+        "suspended": "1" if final else "",
+        "retrying": "" if final else "1",
+    })
+    _notify_venue(db, venue_id, "self_pay_invoice_failed", variables)
     if final:
-        _notify_venue(db, venue_id, "self_pay_venue_suspended", variables)
         _alert_admin(db, invoice, reason)
-    else:
-        _notify_venue(db, venue_id, "self_pay_invoice_failed", variables)
     return False, reason
 
 

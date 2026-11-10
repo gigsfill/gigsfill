@@ -813,6 +813,76 @@
     );
   }
 
+  // ── SHOWCASE ("Make This a Showcase Gig?") ──────────────────────────
+  //
+  // The artist has already typed the date, the venue and the town, which
+  // is everything a showcase needs, so this costs one tick. Offered only
+  // when ADDING: a showcase is created once, and ticking it again while
+  // editing would make a second page for the same night.
+  function _setShowcaseRowVisible(on) {
+    const row = document.getElementById('extGigShowcaseRow');
+    const box = document.getElementById('extGigMakeShowcase');
+    if (box) box.checked = false;
+    if (row) row.style.display = on ? '' : 'none';
+  }
+
+  async function _createShowcaseFor(payload) {
+    // Title it after the venue when there is one -- "Cannons at The Mint"
+    // is what a fan recognises in a text message.
+    // _artistName, not the DOM: the label falls back to the literal
+    // "This artist" when the name has not loaded (line ~949), and
+    // "This artist at The Mint" is not a title to send to anybody.
+    let who = (_artistName || '').trim();
+    // The same fallback label can reach _artistName itself, and
+    // "This artist at The Mint" is not a title to send to anybody.
+    if (who === 'This artist' || who === '—') who = '';
+    const title = payload.venue_name
+      ? `${who ? who + ' at ' : ''}${payload.venue_name}`
+      : '';
+    const r = await fetch('/api/showcases', {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        city: payload.venue_city || payload.venue_name,
+        state: payload.venue_state || '',
+        target_date: payload.date,
+        venue_name: payload.venue_name,
+        title: title.slice(0, 140),
+        pitch: payload.notes || '',
+      }),
+    });
+    if (!r.ok) {
+      const e = await r.json().catch(() => ({}));
+      throw new Error(e.detail || 'Could not create the showcase');
+    }
+    return r.json();
+  }
+
+  function _showShowcaseLink(sc) {
+    const url = location.origin + '/s/' + sc.slug;
+    const esc = window.esc || (x => String(x == null ? '' : x));
+    window.showStyledModal(
+      'Your showcase page is live',
+      '<p style="margin:0 0 12px;">Send this to your people. They tap yes, no ' +
+      'or maybe &mdash; no account, nothing to pay &mdash; and the headcount ' +
+      'lands on your Showcases page.</p>' +
+      '<div style="display:flex;gap:8px;align-items:center;background:rgba(0,0,0,0.25);' +
+      'border:1px solid rgba(255,255,255,0.12);border-radius:8px;padding:9px 11px;">' +
+      '<code style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;' +
+      'white-space:nowrap;color:#a78bfa;font-size:0.84rem;">' + esc(url) + '</code></div>',
+      [
+        { text: 'Copy Link', style: 'primary', onClick: () => {
+            try { navigator.clipboard.writeText(url); } catch (_) { prompt('Copy this link:', url); }
+          } },
+        { text: 'Open Showcases', style: 'ghost', onClick: () => {
+            window.location.href = '/app/artist-showcases.html';
+          } },
+        { text: 'Done', style: 'ghost' },
+      ],
+      { size: 'sm' }
+    );
+  }
+
   // ── MODAL OPEN/CLOSE ────────────────────────────────────────────────
   window.openAddExternalGigModal = function (dateStr) {
     _initChrome();
@@ -830,6 +900,7 @@
     _setModalTitle('ADD GIG NOT BOOKED WITH GIGSFILL');
     _setSaveLabel('Add Gig');
     _showDeleteBtn(false);
+    _setShowcaseRowVisible(true);
     _open();
   };
 
@@ -837,6 +908,7 @@
     _initChrome();
     _editingId = g.id;
     _resetForm();
+    _setShowcaseRowVisible(false);
     document.getElementById('extGigVenueName').value    = g.venue_name    || '';
     document.getElementById('extGigVenueCity').value    = g.venue_city    || '';
     document.getElementById('extGigVenueState').value   = g.venue_state   || '';
@@ -998,9 +1070,29 @@
           throw new Error(err.detail || 'Flyer upload failed');
         }
       }
+      // The showcase is created AFTER the gig is safely saved, and its
+      // failure is reported without undoing the gig -- the gig is the
+      // thing the artist came here to do.
+      let newShowcase = null;
+      const wantsShowcase = !_editingId &&
+        ((document.getElementById('extGigMakeShowcase') || {}).checked);
+      if (wantsShowcase) {
+        if (btn) btn.textContent = 'Creating showcase…';
+        try {
+          newShowcase = await _createShowcaseFor(payload);
+        } catch (e) {
+          _status('Gig saved, but the showcase failed: ' + e.message, '#f59e0b');
+          await loadExternalGigs();
+          return;
+        }
+      }
+
       _status('✓ Saved', '#22c55e');
       await loadExternalGigs();
-      setTimeout(closeExtGigModal, 400);
+      setTimeout(() => {
+        closeExtGigModal();
+        if (newShowcase) _showShowcaseLink(newShowcase);
+      }, 400);
     } catch (e) {
       _status('✗ ' + (e.message || 'Save failed'), '#ef4444');
     } finally {

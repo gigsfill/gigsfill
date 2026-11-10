@@ -29,9 +29,12 @@ SCHEMA = [
         payment_suspended_at DATETIME, payment_suspension_reason TEXT)""",
     """CREATE TABLE gigs (
         id INTEGER PRIMARY KEY AUTOINCREMENT, venue_id INTEGER, date TEXT)""",
+    """CREATE TABLE artists (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)""",
     """CREATE TABLE transactions (
         id INTEGER PRIMARY KEY AUTOINCREMENT, gig_id INTEGER,
         amount_cents INTEGER DEFAULT 0, venue_charge_cents INTEGER DEFAULT 0,
+        artist_id INTEGER,
         status TEXT, transaction_type TEXT, self_pay_invoice_id INTEGER,
         processed_at DATETIME, created_at DATETIME)""",
     """CREATE TABLE entity_payment_settings (
@@ -100,15 +103,19 @@ def mk_venue(db, name="The Mint", card=True, owner_email=None, extra_users=()):
 
 
 def mk_fee(db, venue_id, cents, created_at, ttype="self_pay_fee",
-           status="fee_accrued"):
-    db.execute(text("INSERT INTO gigs (venue_id, date) VALUES (:v, '2027-01-01')"),
-               {"v": venue_id})
+           status="fee_accrued", gig_date="2026-10-18", artist="The Mint Trio"):
+    db.execute(text("INSERT INTO gigs (venue_id, date) VALUES (:v, :d)"),
+               {"v": venue_id, "d": gig_date})
     gid = db.execute(text("SELECT id FROM gigs ORDER BY id DESC LIMIT 1")).scalar()
+    aid = None
+    if artist:
+        db.execute(text("INSERT INTO artists (name) VALUES (:n)"), {"n": artist})
+        aid = db.execute(text("SELECT id FROM artists ORDER BY id DESC LIMIT 1")).scalar()
     db.execute(
         text("""INSERT INTO transactions
-                  (gig_id, venue_charge_cents, status, transaction_type, created_at)
-                VALUES (:g, :c, :s, :t, :at)"""),
-        {"g": gid, "c": cents, "s": status, "t": ttype, "at": created_at})
+                  (gig_id, artist_id, venue_charge_cents, status, transaction_type, created_at)
+                VALUES (:g, :a, :c, :s, :t, :at)"""),
+        {"g": gid, "a": aid, "c": cents, "s": status, "t": ttype, "at": created_at})
     db.commit()
 
 
@@ -539,8 +546,7 @@ def mail(db, monkeypatch):
     """Capture outgoing mail instead of sending it, and load the real
     templates so these assert against the copy that actually ships."""
     from backend.email_templates import TEMPLATES
-    for key in ("self_pay_invoice_paid", "self_pay_invoice_failed",
-                "self_pay_venue_suspended"):
+    for key in ("self_pay_invoice_paid", "self_pay_invoice_failed"):
         db.execute(
             text("INSERT INTO email_templates (template_key, subject, body) "
                  "VALUES (:k, :s, :b)"),
@@ -558,23 +564,52 @@ def mail(db, monkeypatch):
     return sent
 
 
-def test_a_paid_invoice_sends_a_receipt(db, mail):
+def test_a_paid_invoice_sends_an_itemised_receipt(db, mail):
+    """One email after the charge, listing every booking it covers. A venue
+    charged one number for several gigs has to be able to check it against
+    their own diary without logging in."""
     v = mk_venue(db, owner_email="owner@themint.la")
-    for _ in range(6):
-        mk_fee(db, v, 500, "2026-10-14 10:00:00")
+    mk_fee(db, v, 700, "2026-10-04 10:00:00", gig_date="2026-10-04", artist="Cannons")
+    mk_fee(db, v, 700, "2026-10-18 10:00:00", gig_date="2026-10-18", artist="Driftwood")
+    mk_fee(db, v, 700, "2026-10-25 10:00:00", gig_date="2026-10-25", artist="Hop & Vine Duo")
     spb.build_invoices(db, today=NOV)
     spb.charge_invoice(db, spb.due_invoices(db)[0], stripe=FakeStripe())
 
     assert len(mail) == 1
     assert mail[0]["to"] == "owner@themint.la"
-    assert mail[0]["subject"] == "GigsFill fees for October 2026 — $30.00"
+    assert mail[0]["subject"] == "GigsFill fees for October 2026 — $21.00"
     body = mail[0]["body"]
-    assert "6 bookings" in body and "6 x $5.00" in body
-    assert "$30.00" in body
+
+    # every line, in gig-date order
+    for date_text in ("Sun, Oct 04", "Sun, Oct 18", "Sun, Oct 25"):
+        assert date_text in body, date_text
+    assert body.index("Oct 04") < body.index("Oct 18") < body.index("Oct 25")
+    for artist in ("Cannons", "Driftwood"):
+        assert artist in body
+    # ...with the ampersand escaped, not raw.
+    assert "Hop &amp; Vine Duo" in body and "Hop & Vine Duo" not in body
+
+    assert body.count("$7.00") == 3          # the per-gig fee, three times
+    assert "3 bookings" in body and "$21.00" in body
+    assert "GIGSFILL FEES OCT" in body       # how it reads on the statement
+
     # The reassurance that has to be in a billing email from the platform
     # their artists are booked through.
-    assert "pay your artists" in body
+    assert "pay your artists directly" in body
+    assert "Nothing here is artist pay" in body
     assert "{{" not in body, "an unrendered variable reached the venue"
+
+
+def test_a_booking_with_no_artist_still_gets_a_line(db, mail):
+    """A cancelled-then-rebooked slot can leave artist_id null. The line has
+    to appear anyway, or the rows will not add up to the total."""
+    v = mk_venue(db, owner_email="owner@themint.la")
+    mk_fee(db, v, 700, "2026-10-04 10:00:00", artist=None)
+    mk_fee(db, v, 700, "2026-10-05 10:00:00", artist="Cannons")
+    spb.build_invoices(db, today=NOV)
+    spb.charge_invoice(db, spb.due_invoices(db)[0], stripe=FakeStripe())
+    body = mail[0]["body"]
+    assert body.count("$7.00") == 2 and "2 bookings" in body
 
 
 def test_everyone_on_the_venue_account_is_billed_to(db, mail):
@@ -603,7 +638,10 @@ def test_a_declined_card_warns_with_the_attempt_count(db, mail):
     assert "{{" not in mail[0]["body"]
 
 
-def test_the_last_failure_sends_the_suspension_notice_not_another_warning(db, mail):
+def test_one_failure_template_covers_the_retry_and_the_suspension(db, mail):
+    """Two templates meant two places to keep the same facts straight. One
+    template with a flag means the retry and the final notice cannot drift
+    apart -- and the retries must not read like the suspension."""
     v = mk_venue(db, owner_email="owner@themint.la")
     for _ in range(4):
         mk_fee(db, v, 500, "2026-10-14 10:00:00")
@@ -612,14 +650,26 @@ def test_the_last_failure_sends_the_suspension_notice_not_another_warning(db, ma
     for _ in range(spb.MAX_ATTEMPTS):
         inv = db.execute(text("SELECT * FROM self_pay_invoices")).mappings().first()
         spb.charge_invoice(db, inv, stripe=stripe)
-    subjects = [m["subject"] for m in mail]
-    assert sum(s.startswith("Card declined") for s in subjects) == 2
-    assert subjects[-1] == "The Mint is paused — unpaid GigsFill fees"
-    final = mail[-1]["body"]
-    # It must say what has and has not happened, or a venue reads a pause as
-    # a deletion and their artists as cancelled.
+
+    assert len(mail) == 3
+    first, second, final = (m["body"] for m in mail)
+
+    # The retries say which attempt it is and say nothing about a pause.
+    assert "attempt 1 of 3" in first and "paused" not in first
+    assert "attempt 2 of 3" in second
+    assert "Nothing has been deleted" not in first
+
+    # The last one says what has and has not happened, or a venue reads a
+    # pause as a deletion and their artists as cancelled.
+    assert "has been paused" in final
     assert "Nothing has been deleted" in final
     assert "artists are unaffected" in final
+    assert "attempt 3 of 3" not in final      # not a retry notice
+
+    # ...and all three itemise, so the venue can see what the money was for.
+    for body in (first, second, final):
+        assert "4 bookings" in body and "$20.00" in body
+        assert "{{" not in body and "{{#" not in body
 
 
 def test_a_venue_with_no_users_does_not_break_the_charge(db, mail):

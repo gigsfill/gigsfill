@@ -8,6 +8,28 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-10e (Self-pay emails: three became two, and the receipt is itemised):** Owner's call. The receipt now lists **every booking the charge covers** — gig date, artist, fee, then the count and the total — because a venue charged one number for several gigs has to be able to check it against their own diary without logging in, and because an itemised line turns a dispute into a two-minute conversation.
+
+  **Two emails, not three.** The declined-card warning and the suspension notice were separate templates saying mostly the same things, which is two places to keep the same facts straight. They are now one `self_pay_invoice_failed` with a `{{#suspended}}` / `{{#retrying}}` block — the service sets exactly one. `render_template` has no inverted `{{^var}}`, and teaching the shared renderer a new syntax that 67 templates would inherit was not worth one email. `self_pay_venue_suspended` is gone from the file **and** deleted from the DB (the file→DB sync upserts and never deletes, so a retired template lingers otherwise).
+
+  The failure email itemises too: a venue being told their card bounced should see the same list as the receipt, not just a total.
+
+  `{{line_items}}` is rendered HTML from `self_pay_billing.invoice_lines()` and is on `_SCHED_HTML_SAFE_KEYS`; every value inside it is escaped in `_line_items_html` instead. A booking whose `artist_id` is null still gets a line (an em dash), or the rows would not add up to the total.
+
+  Settings confirmed in production: `self_pay_min_invoice = 0` and `self_pay_flat_fee = 7`, so **nothing rolls over** — every month bills on the 1st whatever the total. At $7 a lone booking nets $6.50 after Stripe's 2.9% + 30c (7.2%); batching only helps when there is more than one.
+
+  Files: `backend/email_templates.py`, `backend/services/self_pay_billing.py`, `backend/scheduler.py`. 1096 passing.
+
+- **2026-11-10f ("Make This a Showcase Gig?" on the external-gig modal):** The owner's placement, and a better one than the header link alone — an artist adding a gig they booked themselves has already typed the date, the venue and the town, which is everything a showcase needs, so it costs one tick.
+
+  Shown only when **adding**, hidden when editing (`_setShowcaseRowVisible`): a showcase is created once, and ticking it again would make a second page for the same night. The showcase is created *after* the gig saves and its failure is reported without undoing the gig — the gig is what the artist came to do. On success a modal offers Copy Link / Open Showcases.
+
+  The title comes from `_artistName`, not the DOM label, which falls back to the literal "This artist" — "This artist at The Mint" is not a title to send to anybody; the same string is also guarded against reaching `_artistName` itself.
+
+  *Verification note:* the first browser run of this measured the wrong page entirely. `artist-book-gigs.html` redirects to the profile without `?artist_id`, so the header it reported was user-profile.html's. With the parameter, the Showcases link is present and visible — the owner was looking at a tab opened before the deploy.
+
+  Files: `app/artist-book-gigs.html`, `app/static/js/artist-external-gigs.js` (`?v=25`).
+
 - **2026-11-10d (Artist showcases — demand before a venue):** New feature, built after looking at playhouse.band. An artist announces *"we want to play Ventura on Feb 22, who's in?"*, shares one link with their own people, collects named yes/no/maybe answers, and walks into a venue with a headcount instead of a promise.
 
   **The strategic point, which is not the obvious one.** This is a *venue-acquisition* tool wearing an artist feature's clothes. GigsFill has real artists and [[no real venues]]; asking a venue to post into an empty market is a hard sell and the artist cannot help. An artist arriving with "42 people put their name down" is the most persuasive thing anyone can say to a bar owner — and the artist does that work. The output is therefore a link to send a **venue**, not a ticket.

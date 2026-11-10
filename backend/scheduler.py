@@ -285,6 +285,10 @@ _SCHED_HTML_SAFE_KEYS = frozenset({
     "venue_address_link",
     "personal_note", "recipient_greeting",
     "far_notice_artist", "far_notice_venue",
+    # The itemised rows on a self-pay invoice. Built by
+    # services/self_pay_billing.py, which escapes every value
+    # inside it; only the table markup is ours.
+    "line_items",
 })
 
 
