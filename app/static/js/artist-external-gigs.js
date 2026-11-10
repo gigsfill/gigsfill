@@ -290,7 +290,7 @@
     const t = d.tally || {};
     const yes = (t.yes || {}).replies || 0;
     const heads = (t.yes || {}).heads || 0;
-    const url = location.origin + '/s/' + sc.slug;
+    const url = sc.share_url || (location.origin + '/s/' + sc.slug);
 
     const stat = (n, label, colour) =>
       '<div style="text-align:left;min-width:62px;">' +
@@ -341,20 +341,29 @@
           'overflow-y:auto;margin-bottom:10px;">' + rows + '</div>'
         : '<div style="color:var(--text-gray);font-size:0.78rem;margin-bottom:10px;">' +
           'Nobody has replied yet.</div>') +
+      // Buttons, not links dressed as buttons, and each says what it does
+      // on hover: "Manage" and "Open Page" are not self-explanatory.
       '<div style="display:flex;gap:7px;flex-wrap:wrap;">' +
         // The two actions a headcount exists FOR, first.
         (sc.status === 'confirmed' ? '' :
-          '<button class="btn primary" style="padding:5px 11px;font-size:0.72rem;" ' +
+          '<button class="btn primary sc-act" ' +
+            'title="Email a venue&#39;s booker with these numbers. You type one ' +
+            'address; we write the pitch and send it with your name on it." ' +
             'onclick="window.pitchVenue(' + sc.id + ')">Email A Venue</button>' +
-          '<button class="btn ghost" style="padding:5px 11px;font-size:0.72rem;' +
-            'color:#34d399 !important;border-color:rgba(52,211,153,0.4) !important;" ' +
+          '<button class="btn ghost sc-act" style="color:#34d399 !important;' +
+            'border-color:rgba(52,211,153,0.4) !important;" ' +
+            'title="A room said yes. Puts the venue on this gig and emails ' +
+            'everyone who said yes or maybe with the details." ' +
             'onclick="window.lockInVenue(' + sc.id + ')">We Got A Venue</button>') +
-        '<button class="btn ghost" style="padding:5px 11px;font-size:0.72rem;" ' +
-          'onclick="window.copyShowcaseLink(\'' + esc(url) + '\', this)">Copy Link</button>' +
-        '<a class="btn ghost" style="padding:5px 11px;font-size:0.72rem;text-decoration:none;" ' +
-          'href="' + esc(url) + '" target="_blank">Open Page</a>' +
-        '<a class="btn ghost" style="padding:5px 11px;font-size:0.72rem;text-decoration:none;" ' +
-          'href="/app/artist-showcases.html">Manage</a>' +
+        '<button class="btn ghost sc-act" ' +
+          'title="Copy the link to share: ' + esc(url) + '" ' +
+          'onclick="window.copyShowcaseLink(&quot;' + esc(url) + '&quot;, this)">Copy Link</button>' +
+        '<button class="btn ghost sc-act" ' +
+          'title="Open the page your people see, in a new tab." ' +
+          'onclick="window.open(&quot;' + esc(url) + '&quot;, &quot;_blank&quot;)">Open Page</button>' +
+        '<button class="btn ghost sc-act" ' +
+          'title="All your showcases in one place \u2014 replies, contacts and past sends." ' +
+          'onclick="window.location.href=&quot;/app/artist-showcases.html&quot;">Manage</button>' +
       '</div>';
     box.style.display = '';
   }
@@ -1111,8 +1120,7 @@
         ? "we're not sure where yet, but it will be somewhere in " + town + ". "
         : "venue to be confirmed. ") +
       "Can you make it?" +
-      (by ? " Please respond by " + by + " so we can make this happen." : "") +
-      " One tap below, and there's nothing to pay.";
+      (by ? " Please respond by " + by + " so we can make this happen." : "");
   }
 
   function _refreshShowcaseMessage() {
@@ -1288,16 +1296,12 @@
   // even if the send is declined or fails.
   async function _importShowcaseEmails() {
     const box = document.getElementById('extGigShowcaseEmails');
-    const own = document.getElementById('extGigShowcaseOwnList');
     const blob = box ? (box.value || '').trim() : '';
     if (!blob) return { added: 0 };
-    if (!own || !own.checked) {
-      throw new Error('Tick the box to confirm those contacts are your own.');
-    }
     const r = await fetch('/api/artist/contacts', {
       method: 'POST', credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contacts: blob, confirm_own_list: true }),
+      body: JSON.stringify({ contacts: blob }),
     });
     if (!r.ok) {
       const e = await r.json().catch(() => ({}));
@@ -1309,7 +1313,7 @@
   // The send is one deliberate click, not a side effect of Save. A
   // mis-tick must not put 200 emails in the world.
   function _showShowcaseLink(sc, imported) {
-    const url = location.origin + '/s/' + sc.slug;
+    const url = sc.share_url || (location.origin + '/s/' + sc.slug);
     const esc = window.esc || (x => String(x == null ? '' : x));
     const message = (document.getElementById('extGigShowcaseMessage') || {}).value || '';
 
@@ -1339,8 +1343,25 @@
             }
           } });
         }
-        buttons.push({ text: 'Copy Link', style: n > 0 ? 'ghost' : 'primary', onClick: () => {
-          try { navigator.clipboard.writeText(url); } catch (_) { prompt('Copy this link:', url); }
+        // gf-modals closes on click unless the handler returns a Promise
+      // (gf-modals.js:166). Copying a link and having the dialog vanish is
+      // the opposite of what you want: you still have to send it.
+      // Copying a link and having the dialog vanish is the opposite of
+      // what you want -- you still have to send it. gf-modals treats a
+      // `false` return as "stay open" (gf-modals.js:177).
+      buttons.push({ text: 'Copy Link', style: n > 0 ? 'ghost' : 'primary',
+        onClick: () => {
+          const btn = [...document.querySelectorAll('button')]
+            .find(b => b.textContent.trim() === 'Copy Link');
+          const done = () => {
+            if (!btn) return;
+            btn.textContent = 'Copied \u2713';
+            setTimeout(() => { btn.textContent = 'Copy Link'; }, 2200);
+          };
+          try {
+            navigator.clipboard.writeText(url).then(done, () => prompt('Copy this link:', url));
+          } catch (_) { prompt('Copy this link:', url); }
+          return false;
         } });
         buttons.push({ text: 'Later', style: 'ghost' });
 
@@ -1471,8 +1492,6 @@
       const el = document.getElementById(id);
       if (el) el.value = '';
     });
-    const _own = document.getElementById('extGigShowcaseOwnList');
-    if (_own) _own.checked = false;
     _open();
   };
 

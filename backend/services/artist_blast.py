@@ -49,6 +49,14 @@ MAX_PER_SEND = 1000
 MAX_PER_DAY = 2000
 MIN_MINUTES_BETWEEN = 10
 
+# A send this big gets an admin alert. Not a block: a genuinely popular
+# act has a list this size and should not be stopped. But it is far past
+# what a local band pastes from their phone, so it is worth an operator
+# glancing at it. This replaced a "these are my own contacts" checkbox,
+# which asked an honest artist to click something and asked a dishonest
+# one nothing at all.
+ALERT_OVER = 200
+
 UNSUB_SALT = "artist-contact-unsubscribe"
 
 
@@ -198,6 +206,32 @@ on behalf of {_esc(artist_name)}.</p>
 # Sending
 # ──────────────────────────────────────────────────────────────────────
 
+def _alert_admin_large_send(db, artist_id, artist_name, n, subject, blast_id):
+    """Tell the operator, don't stop the artist.
+
+    Best-effort and wrapped: a failed alert must never cost an artist
+    their send.
+    """
+    try:
+        from backend.services.system_alerts import record_alert, SEVERITY_WARNING
+        total = sent_today(db, artist_id)
+        record_alert(
+            db.connection().connection,
+            alert_type="artist_blast_large",
+            severity=SEVERITY_WARNING,
+            message=(f"{artist_name} (artist {artist_id}) is emailing {n:,} "
+                     f"people in one send"),
+            details=(f"blast #{blast_id}, subject: {subject!r}. "
+                     f"{total:,} already sent by this artist in the last 24h. "
+                     f"Mail leaves GigsFill's domain, so a bought list here "
+                     f"costs the whole platform its deliverability."),
+        )
+        logger.warning("[ArtistBlast] LARGE SEND: artist %s -> %d recipients",
+                       artist_id, n)
+    except Exception as e:
+        logger.warning("[ArtistBlast] large-send alert failed: %s", e)
+
+
 def send_blast(db, artist_id, showcase_id, message, subject=None,
                base_url="https://gigsfill.com", sender=None, contact_ids=None):
     """Send one showcase's ask to the artist's mailable contacts.
@@ -253,7 +287,9 @@ def send_blast(db, artist_id, showcase_id, message, subject=None,
         def sender(to_email, subj, html):          # noqa: F811
             return _send(cfg, to_email, subj, html, reply_to=reply_to)
 
-    rsvp_url = f"{base_url}/s/{showcase['slug']}"
+    # The link with the band's name on it, falling back to /s/.
+    from backend.routes.showcases import share_url as _share
+    rsvp_url = _share(db, artist_id, showcase["slug"], base_url)
     subject = (str(subject or "").strip()
                or f"{artist_name} — can you make it?")[:160]
 
@@ -267,6 +303,10 @@ def send_blast(db, artist_id, showcase_id, message, subject=None,
     blast_id = db.execute(
         text("SELECT id FROM artist_blasts WHERE artist_id = :a "
              "ORDER BY id DESC LIMIT 1"), {"a": artist_id}).scalar()
+
+    if len(people) >= ALERT_OVER:
+        _alert_admin_large_send(db, artist_id, artist_name, len(people),
+                                subject, blast_id)
 
     sent = failed = 0
     for person in people:

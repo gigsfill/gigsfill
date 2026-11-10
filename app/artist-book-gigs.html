@@ -2544,6 +2544,12 @@
   #extGigModal .ext-sc-list label:hover { background: rgba(255,255,255,0.04); }
   #extGigModal .ext-sc-list .sc-mail { color: var(--text-gray); font-size: 0.72rem; }
 
+  /* The showcase action row in the gig VIEW modal. Scoped to that modal,
+     not #extGigModal, because that is where it renders. */
+  #extGigViewShowcase .sc-act {
+    padding: 5px 11px; font-size: 0.72rem; cursor: pointer; white-space: nowrap;
+  }
+
   #extGigModal .modal-time-row { display: flex; gap: 8px; align-items: center; }
   #extGigModal .modal-time-row input[type="time"] {
     background: rgba(255,255,255,0.04);
@@ -2730,11 +2736,10 @@
                 style="width:100%;margin-top:7px;"
                 placeholder="jo@example.com&#10;Sam Ray <sam@example.com>&#10;pat@example.com, chris@example.com"
                 title="Paste them however they come — one per line, a mail client's To: line, a spreadsheet column."></textarea>
-              <label class="ext-sc-inline" style="margin-top:7px;"
-                     title="People who know you and expect to hear from you. This mail goes out from GigsFill's domain — the same one that carries contracts and payout notices — so a bought list would get the whole platform blocked.">
-                <input type="checkbox" id="extGigShowcaseOwnList">
-                <span>These Are My Own Contacts</span>
-              </label>
+              <div style="font-size:0.72rem;color:var(--text-gray);margin-top:6px;line-height:1.5;">
+                Your people only, please &mdash; every email goes out from
+                GigsFill&#39;s domain.
+              </div>
             </details>
           </div>
         </div>
@@ -2939,7 +2944,7 @@
 <script src="/app/static/js/artist-booked-gigs-modal.js?v=5"></script>
 <script src="/app/static/js/band-calendar.js?v=36"></script>
 <script src="/app/static/js/artist-availability-marks.js?v=4"></script>
-<script src="/app/static/js/artist-external-gigs.js?v=31"></script>
+<script src="/app/static/js/artist-external-gigs.js?v=32"></script>
 <script src="/app/static/js/artist-book-gigs-init.js?v=18"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=5"></script>
 <script src="/app/static/js/onboarding-checklist.js?v=11" defer></script>

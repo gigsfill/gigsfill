@@ -110,9 +110,7 @@
       <div style="color:#64748b;font-size:0.9rem;text-align:center;padding:20px 0;">Loading…</div>
     </div>
     <div class="sc-foot">
-      Booked through <a href="https://gigsfill.com">GigsFill</a> &mdash;
-      your answer goes to the artist, not to a ticket seller.<br>
-      Nothing to pay, and no account needed.
+      Booked through <a href="https://gigsfill.com">GigsFill</a>.
     </div>
   </div>
 
@@ -124,8 +122,12 @@
   // bare token is accepted: this value is interpolated into a URL and must
   // never be able to carry a path of its own.
   var slug = (function () {
-    var m = location.pathname.match(/\/s\/([A-Za-z0-9]{4,32})\/?$/);
-    if (m) return m[1];
+    // Both shapes: /s/<token> and /<band>/<token>. The token is always
+    // the last segment, and only a bare token is accepted — this value
+    // goes into a URL and must never be able to carry a path of its own.
+    var parts = location.pathname.split("/").filter(Boolean);
+    var last = parts.length ? parts[parts.length - 1] : "";
+    if (/^[A-Za-z0-9]{4,32}$/.test(last) && last !== "s") return last;
     var q = new URLSearchParams(location.search).get("s") || "";
     return /^[A-Za-z0-9]{4,32}$/.test(q) ? q : "";
   })();
@@ -180,11 +182,7 @@
       '<strong style="color:#cbd5e1;">' + esc(prettyDate(show.rsvp_deadline)) +
       '</strong>' + (when ? ' for ' + esc(when) : '') + '.</p>' +
       '<p>Get in touch with them directly &mdash; there may still be room.</p>' +
-      (show.yes_count
-        ? '<p style="margin-top:14px;"><strong style="color:#a78bfa;">' +
-          show.yes_count + '</strong> ' +
-          (show.yes_count === 1 ? 'person said' : 'people said') + ' they were coming.</p>'
-        : '');
+      '';
   }
 
   function render() {
@@ -212,7 +210,6 @@
           ? 'Tell them you’re coming so they know what to expect at the door.'
           : 'No venue booked yet. The band is counting heads first — saying ' +
             'yes is how they get a room to say yes.') +
-        ' <strong>Free, and nothing is charged.</strong>' +
       '</div>' +
       '<div class="sc-answers">' +
         '<div class="sc-answer on" data-a="yes">I’m in</div>' +
@@ -237,11 +234,9 @@
           '<input id="f-email" type="email" inputmode="email" autocomplete="email" ' +
           'placeholder="you@example.com" required></div>' +
       '</div>' +
-      '<button class="sc-send" id="send">Send my answer</button>' +
-      (show.yes_count
-        ? '<div class="sc-count"><strong>' + show.yes_count + '</strong> ' +
-          (show.yes_count === 1 ? 'person has' : 'people have') + ' said yes so far</div>'
-        : '<div class="sc-count">Be the first to say yes</div>');
+      // No running total. Who has replied, and how many, is the artist's
+      // to know and nobody else's.
+      '<button class="sc-send" id="send">Send my answer</button>';
 
     Array.prototype.forEach.call(card.querySelectorAll(".sc-answer"), function (el) {
       el.addEventListener("click", function () {
@@ -308,11 +303,7 @@
         (show.venue_name
           ? '<p>See you at ' + esc(show.venue_name) + '.</p>'
           : '<p>They’ll email you as soon as a room is locked in.</p>') +
-        (data.yes_count
-          ? '<p style="margin-top:14px;"><strong style="color:#a78bfa;">' +
-            data.yes_count + '</strong> ' +
-            (data.yes_count === 1 ? 'person has' : 'people have') + ' said yes.</p>'
-          : '');
+        '';
     }
     card.innerHTML =
       '<div class="sc-done"><div class="tick">' +

@@ -1777,3 +1777,44 @@ def showcase_page(slug: str):
     from fastapi.responses import FileResponse
     return FileResponse("app/showcase.html", media_type="text/html",
                         headers={"Cache-Control": "no-cache"})
+
+
+# The shareable form: gigsfill.com/fridayspast/sxnymggxddc. A bare
+# /s/<token> says nothing about who is asking, and a link with the band's
+# name on it is the one someone will actually click out of a group chat.
+# /s/<token> keeps working for ever — links already sent must not rot.
+#
+# Registered after the /app mount and before routes/vanity.py's one-segment
+# catch-all, which a two-segment path can never match anyway. The handler
+# 404s unless the vanity really does own that showcase, so it cannot
+# shadow anything else that lives at two segments.
+_SHOWCASE_RESERVED = {"app", "api", "static", "s", "admin", "assets",
+                      "sitemap.xml", "robots.txt", "favicon.ico"}
+
+
+@app.get("/{vanity}/{slug}", include_in_schema=False)
+def showcase_page_vanity(vanity: str, slug: str):
+    from fastapi.responses import FileResponse
+    from fastapi import HTTPException as _HTTPException
+    from sqlalchemy import text as _text
+
+    v = (vanity or "").strip().lower()
+    sl = (slug or "").strip().lower()
+    if v in _SHOWCASE_RESERVED or not sl:
+        raise _HTTPException(404, "Not found")
+
+    from backend.db import SessionLocal as _SL
+    db = _SL()
+    try:
+        owned = db.execute(_text("""
+            SELECT 1 FROM artist_showcases sc
+              JOIN vanity_urls vu
+                ON vu.entity_type = 'artist' AND vu.entity_id = sc.artist_id
+             WHERE LOWER(vu.slug) = :v AND LOWER(sc.slug) = :s
+             LIMIT 1"""), {"v": v, "s": sl}).first()
+    finally:
+        db.close()
+    if not owned:
+        raise _HTTPException(404, "Not found")
+    return FileResponse("app/showcase.html", media_type="text/html",
+                        headers={"Cache-Control": "no-cache"})

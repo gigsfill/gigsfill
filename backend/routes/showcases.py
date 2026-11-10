@@ -91,6 +91,25 @@ def _past_deadline(row, today=None):
     return str(deadline)[:10] < (today or date.today()).isoformat()
 
 
+def share_url(db, artist_id, slug, base="https://gigsfill.com"):
+    """The link an artist actually sends.
+
+    gigsfill.com/fridayspast/sxnymggxddc, not /s/sxnymggxddc: a bare
+    token says nothing about who is asking, and the one with the band's
+    name on it is the one someone clicks out of a group chat. Falls back
+    to /s/ when the artist has no vanity slug, and /s/ keeps working for
+    ever either way.
+    """
+    try:
+        v = db.execute(
+            text("SELECT slug FROM vanity_urls "
+                 "WHERE entity_type = 'artist' AND entity_id = :a"),
+            {"a": artist_id}).scalar()
+    except Exception:
+        v = None
+    return f"{base}/{v}/{slug}" if v else f"{base}/s/{slug}"
+
+
 def _tally(db, showcase_id):
     """Counts the way they must always be presented: by answer, with the
     party sizes added up separately from the number of people who replied.
@@ -118,6 +137,7 @@ def _public_view(db, row):
     t = _tally(db, row["id"])
     return {
         "slug": row["slug"],
+        "share_url": share_url(db, row["artist_id"], row["slug"]),
         "title": row["title"],
         "pitch": row["pitch"],
         "city": row["city"],
@@ -161,6 +181,7 @@ def list_showcases(user=Depends(get_current_user), db=Depends(get_db)):
     for r in rows:
         d = dict(r)
         d["tally"] = _tally(db, r["id"])
+        d["share_url"] = share_url(db, artist_id, r["slug"])
         out.append(d)
     return {"showcases": out,
             "contact_count": contacts.count_contacts(db, artist_id),
@@ -223,7 +244,9 @@ def create_showcase(payload: dict = Body(...), user=Depends(get_current_user),
     row = db.execute(text("SELECT * FROM artist_showcases WHERE slug = :s"),
                      {"s": slug}).mappings().first()
     logger.info("[Showcase] artist %s created %s (%s)", artist_id, slug, city)
-    return dict(row)
+    out = dict(row)
+    out["share_url"] = share_url(db, artist_id, slug)
+    return out
 
 
 @router.put("/api/showcases/{showcase_id}")
@@ -301,7 +324,9 @@ def showcase_rsvps(showcase_id: int, user=Depends(get_current_user),
              "ORDER BY CASE answer WHEN 'yes' THEN 0 WHEN 'maybe' THEN 1 "
              "ELSE 2 END, created_at"),
         {"s": showcase_id}).mappings().all()
-    return {"showcase": dict(row), "tally": _tally(db, showcase_id),
+    sc = dict(row)
+    sc["share_url"] = share_url(db, artist_id, row["slug"])
+    return {"showcase": sc, "tally": _tally(db, showcase_id),
             "rsvps": [dict(r) for r in rsvps]}
 
 
@@ -330,7 +355,9 @@ def showcase_for_external_gig(external_gig_id: int,
              "ORDER BY CASE answer WHEN 'yes' THEN 0 WHEN 'maybe' THEN 1 "
              "ELSE 2 END, created_at"),
         {"s": row["id"]}).mappings().all()
-    return {"showcase": dict(row), "tally": _tally(db, row["id"]),
+    sc = dict(row)
+    sc["share_url"] = share_url(db, artist_id, row["slug"])
+    return {"showcase": sc, "tally": _tally(db, row["id"]),
             "closed": _past_deadline(row),
             "rsvps": [dict(r) for r in rsvps]}
 
@@ -443,15 +470,18 @@ def add_contacts(request: Request, payload: dict = Body(...),
                  user=Depends(get_current_user), db=Depends(get_db)):
     """Paste in a list. See services/artist_contacts.py for what it accepts.
 
-    `confirm_own_list` is required and is not a formality: mail to these
-    people leaves GigsFill's domain, the same domain that carries
-    contracts and payout notices, and a pasted list of strangers would
-    earn spam complaints against the whole platform.
+    There is no "these are my own contacts" tick any more. It asked an
+    honest artist to click something and asked a dishonest one nothing at
+    all. The controls that do work are on the SEND side: per-send and
+    per-day caps, a permanent unsubscribe, and an admin alert when a
+    blast is unusually large.
     """
     artist_id = _artist_for_user(db, user)
-    if not payload.get("confirm_own_list"):
-        raise HTTPException(400, "Please confirm these are your own contacts "
-                                 "who expect to hear from you")
+    # The "these are my own contacts" tick was removed 2026-11-10: it was
+    # friction for an honest artist and no obstacle whatever to a
+    # dishonest one, who would simply tick it. The real control is on the
+    # SEND side -- caps, a permanent unsubscribe, and an admin alert on an
+    # unusually large blast (services/artist_blast.py).
     blob = payload.get("contacts") or payload.get("blob") or ""
     if not str(blob).strip():
         raise HTTPException(400, "Nothing pasted")
@@ -611,7 +641,7 @@ def blast_preview(showcase_id: int, user=Depends(get_current_user),
     from backend.services import artist_blast
 
     artist_id = _artist_for_user(db, user)
-    _owned(db, artist_id, showcase_id)
+    row = _owned(db, artist_id, showcase_id)
     people = contacts.mailable_contacts(db, artist_id)
     return {
         "recipients": len(people),
@@ -619,6 +649,20 @@ def blast_preview(showcase_id: int, user=Depends(get_current_user),
         "sent_today": artist_blast.sent_today(db, artist_id),
         "daily_limit": artist_blast.MAX_PER_DAY,
         "blocked": artist_blast.check_allowed(db, artist_id, len(people)),
+        # What was said last time, so "email my list" does not ask the
+        # artist to write the same thing twice. Falls back to the pitch
+        # they wrote when they created the showcase.
+        "last_message": db.execute(
+            text("""SELECT body FROM artist_blasts
+                     WHERE artist_id = :a AND showcase_id = :s AND body != ''
+                     ORDER BY id DESC LIMIT 1"""),
+            {"a": artist_id, "s": showcase_id}).scalar()
+            or (row["pitch"] if "pitch" in row.keys() else None) or "",
+        "last_subject": db.execute(
+            text("""SELECT subject FROM artist_blasts
+                     WHERE artist_id = :a AND showcase_id = :s
+                     ORDER BY id DESC LIMIT 1"""),
+            {"a": artist_id, "s": showcase_id}).scalar() or "",
         "history": [dict(r) for r in db.execute(
             text("""SELECT id, subject, recipient_count, sent_count,
                            failed_count, sent_at

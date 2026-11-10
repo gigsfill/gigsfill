@@ -216,8 +216,9 @@ def send_pitch(db, artist_id, showcase_id, venue_email, message,
     subject = (str(subject or "").strip() or
                f"{artist_name} — available {showcase['target_date'] or 'soon'}"
                )[:160]
+    from backend.routes.showcases import share_url as _share
     html = render_pitch(artist_name, dict(showcase), tally, message,
-                        f"{base_url}/s/{showcase['slug']}",
+                        _share(db, artist_id, showcase["slug"], base_url),
                         contact_name=contact_name)
 
     if sender is None:
@@ -373,12 +374,14 @@ def announce_venue(db, artist_id, showcase_id, venue_name, message=None,
         def sender(to_email, subj, body_html):          # noqa: F811
             return _send(cfg, to_email, subj, body_html, reply_to=reply_to)
 
+    from backend.routes.showcases import share_url as _share
+    _share_url = _share(db, artist_id, showcase["slug"], base_url)
     subject = f"It's on — {artist_name} at {venue_name}"[:160]
     sent = failed = 0
     for person in people:
         try:
             html = render_confirmation(artist_name, dict(showcase), message,
-                                       f"{base_url}/s/{showcase['slug']}",
+                                       _share_url,
                                        recipient_name=person["name"] or "")
             if sender(person["email"], subject, html):
                 sent += 1

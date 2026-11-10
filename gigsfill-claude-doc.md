@@ -8,6 +8,24 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-10i (Owner's pass over the showcase flow):** Seven corrections, each worth recording because several reverse an earlier decision of mine.
+
+  **The "these are my own contacts" tick is gone.** The owner's objection was right and I had the trade backwards: it was friction for an honest artist and no obstacle whatever to a dishonest one, who simply ticks it. The control that actually works is on the send side — `artist_blast.ALERT_OVER` (200) raises a `warning` system alert naming the artist and the recipient count. **Not a block:** a genuinely popular act has a list that size. Caps, the permanent unsubscribe and the per-day limit are unchanged.
+
+  **The share link carries the band's name:** `gigsfill.com/fridayspast/sxnymggxddc`, via `routes/showcases.share_url()` and a `/{vanity}/{slug}` route in `main.py`. `/s/<token>` keeps working for ever — links already sent must not rot. The route is guarded twice: a reserved-prefix set (so it can never shadow `/app`, `/api` or the static mount, and says so **without a database round trip**, since it sees every two-segment path), and a join that 404s unless that vanity really owns that showcase. Both are mutation-tested; the reserved-prefix test booby-traps `SessionLocal` rather than asserting a 404, because without the guard the query simply finds nothing and 404s anyway.
+
+  **Copy Link stopped closing the dialog.** `gf-modals` treats a `false` return as "stay open" (gf-modals.js:177) — documented, and I had not used it. Copying a link and having the dialog vanish is the opposite of what you want, since you still have to send it.
+
+  **The gig modal's actions are real buttons**, not links dressed as buttons, each with hover text — "Manage" and "Open Page" explain nothing on their own.
+
+  **"Email My List" no longer asks the artist to retype the ask.** `blast-preview` returns `last_message` / `last_subject` (the previous send, falling back to the pitch written at creation) and the modal opens prefilled with "That's what you sent last time — change it, or send it again."
+
+  **The standalone page stopped looking like a form.** "Announce a show" is collapsed behind "Start one from scratch", since showcases are normally created from the gig modal where the date and town are already typed. Each card now carries the same **Email A Venue** / **We Got A Venue** actions as the gig modal, so the two places teach the same thing.
+
+  **Nothing on the public page mentions money or counts.** Removed "Free, and nothing is charged", "One tap below, and there's nothing to pay", the ticket-seller footer, and every running total — including "Be the first to say yes", which announced to the one audience that should not know it that nobody had replied. Who replied and how many is the artist's business.
+
+  Files: `backend/main.py`, `backend/routes/showcases.py`, `backend/services/artist_blast.py`, `backend/services/venue_pitch.py`, `app/showcase.html`, `app/artist-showcases.html`, `app/artist-book-gigs.html`, `app/static/js/artist-external-gigs.js` (`?v=32`). 1134 passing.
+
 - **2026-11-10h (The showcase closes the loop: pitch a venue, lock one in):** The headcount now has somewhere to go.
 
   **Email A Venue.** `services/venue_pitch.py` + `GET/POST /api/showcases/{id}/venue-pitch`. The artist types one booker's address, GigsFill writes the draft from the showcase (date, time, town, headcount) and sends it with the artist's name on the From and Reply-To. This exists because GigsFill has artists and almost no venues: a room that has never heard of the platform will not sign up to read a message, so the pitch lands in their own inbox with one link they can open without an account. The footer is the only pitch GigsFill makes for itself.

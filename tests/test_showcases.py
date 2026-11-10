@@ -342,22 +342,21 @@ def test_a_contact_list_is_not_visible_to_another_artist(db, artists):
 
 # ── the contact list ──────────────────────────────────────────────────────
 
-def test_pasting_a_list_requires_confirming_it_is_yours(db, artists):
-    """Not a formality: this mail leaves the same domain that carries
-    contracts and payout notices."""
+def test_pasting_a_list_needs_no_ceremony(db, artists):
+    """The "these are my own contacts" tick was removed on 2026-11-10: it
+    asked an honest artist to click something and asked a dishonest one
+    nothing at all. The controls that work are on the SEND side."""
     from backend.routes import showcases as sc
-    with pytest.raises(HTTPException) as e:
-        sc.add_contacts(request=None, payload={"contacts": "a@example.com"},
-                        user=artists[0]["user"], db=db)
-    assert status_of(e) == 400 and "your own" in e.value.detail
+    out = sc.add_contacts(request=None, payload={"contacts": "a@example.com"},
+                          user=artists[0]["user"], db=db)
+    assert out["added"] == 1
 
 
 def test_pasting_a_list_stores_it(db, artists):
     from backend.routes import showcases as sc
     out = sc.add_contacts(
         request=None,
-        payload={"contacts": "Jo Blog <jo@example.com>\nsam@example.com",
-                 "confirm_own_list": True},
+        payload={"contacts": "Jo Blog <jo@example.com>\nsam@example.com"},
         user=artists[0]["user"], db=db)
     assert out["added"] == 2
 
@@ -368,7 +367,7 @@ def test_unsubscribing_needs_no_account_and_gives_nothing_away(db, artists):
     from backend.routes import showcases as sc
     aid = artists[0]["artist_id"]
     sc.add_contacts(request=None,
-                    payload={"contacts": "real@example.com", "confirm_own_list": True},
+                    payload={"contacts": "real@example.com"},
                     user=artists[0]["user"], db=db)
 
     from backend.services.artist_blast import unsubscribe_token
@@ -512,8 +511,7 @@ def test_the_recipients_first_name_is_used_when_known(db, artists, outbox):
     from backend.routes import showcases as sc
     a = artists[0]
     sc.add_contacts(request=None,
-                    payload={"contacts": "Jo Blog <jo@example.com>",
-                             "confirm_own_list": True},
+                    payload={"contacts": "Jo Blog <jo@example.com>"},
                     user=a["user"], db=db)
     row = mk(db, a["user"])
     ab.send_blast(db, a["artist_id"], row["id"], message="Hello", sender=outbox)
@@ -1080,3 +1078,126 @@ def test_announcing_writes_the_venue_onto_the_calendar_row(db, artists, outbox,
                      {"g": gid}).mappings().first()
     assert gig["venue_name"] == "The Mint"
     assert gig["venue_address"] == "6010 W Pico Blvd"
+
+
+def test_an_unusually_large_blast_alerts_the_operator(db, artists, outbox,
+                                                      monkeypatch):
+    """What replaced the checkbox. Not a block — a genuinely popular act
+    has a list this size — but an operator should see it, because a bought
+    list costs the whole platform its deliverability."""
+    from backend.services import artist_blast as ab
+    from backend.routes import showcases as sc
+    a = artists[0]
+    monkeypatch.setattr(ab, "ALERT_OVER", 5)
+
+    alerts = []
+    monkeypatch.setattr(ab, "_alert_admin_large_send",
+                        lambda *args: alerts.append(args))
+
+    seed_list(db, a, 4)
+    row = mk(db, a["user"])
+    ab.send_blast(db, a["artist_id"], row["id"], message="Hi", sender=outbox)
+    assert alerts == []                      # 4 recipients, under the line
+
+    sc.add_contacts(request=None,
+                    payload={"contacts": "\n".join(f"more{i}@example.com"
+                                                   for i in range(3))},
+                    user=a["user"], db=db)
+    db.execute(text("UPDATE artist_blasts SET created_at = '2020-01-01 00:00:00'"))
+    db.commit()
+    row2 = mk(db, a["user"])
+    ab.send_blast(db, a["artist_id"], row2["id"], message="Hi", sender=outbox)
+    assert len(alerts) == 1
+    assert alerts[0][3] == 7                 # the recipient count
+
+
+def test_a_failed_alert_does_not_cost_the_artist_their_send(db, artists,
+                                                            outbox, monkeypatch):
+    """Breaks the ALERTING, not the alert function — patching the whole
+    helper to raise would only prove that a function which raises raises,
+    and would step straight over the try/except being tested."""
+    from backend.services import artist_blast as ab
+    from backend.services import system_alerts
+    a = artists[0]
+    monkeypatch.setattr(ab, "ALERT_OVER", 1)
+
+    def boom(*args, **kw):
+        raise RuntimeError("alerting is down")
+    monkeypatch.setattr(system_alerts, "record_alert", boom)
+
+    seed_list(db, a, 3)
+    row = mk(db, a["user"])
+    out = ab.send_blast(db, a["artist_id"], row["id"], message="Hi",
+                        sender=outbox)
+    assert out["sent"] == 3
+
+
+# ── the shareable link ────────────────────────────────────────────────────
+
+def test_the_share_url_carries_the_bands_name(db, artists):
+    from backend.routes import showcases as sc
+    a = artists[0]
+    db.execute(text("INSERT INTO vanity_urls (slug, entity_type, entity_id) "
+                    "VALUES ('fridayspast', 'artist', :a)"), {"a": a["artist_id"]})
+    db.commit()
+    row = mk(db, a["user"])
+    assert sc.share_url(db, a["artist_id"], row["slug"]) == \
+        f"https://gigsfill.com/fridayspast/{row['slug']}"
+    assert sc.list_showcases(user=a["user"], db=db)["showcases"][0]["share_url"] \
+        .endswith(f"/fridayspast/{row['slug']}")
+
+
+def test_an_artist_with_no_vanity_still_gets_a_working_link(db, artists):
+    """/s/<token> is the fallback and keeps working for ever — links
+    already sent must not rot."""
+    from backend.routes import showcases as sc
+    a = artists[1]
+    row = mk(db, a["user"])
+    assert sc.share_url(db, a["artist_id"], row["slug"]) == \
+        f"https://gigsfill.com/s/{row['slug']}"
+
+
+def test_one_artists_vanity_cannot_serve_anothers_showcase(db, artists,
+                                                           monkeypatch):
+    """The whole risk of a two-segment route: a loose join would let
+    /theirband/<token> render a showcase that is not theirs."""
+    import backend.main as main
+    from fastapi import HTTPException
+    a, b = artists
+    db.execute(text("INSERT INTO vanity_urls (slug, entity_type, entity_id) "
+                    "VALUES ('cannons', 'artist', :a)"), {"a": a["artist_id"]})
+    db.execute(text("INSERT INTO vanity_urls (slug, entity_type, entity_id) "
+                    "VALUES ('driftwood', 'artist', :b)"), {"b": b["artist_id"]})
+    db.commit()
+    row = mk(db, a["user"])
+
+    import backend.db as bdb
+    monkeypatch.setattr(bdb, "SessionLocal", lambda: db)
+    monkeypatch.setattr(db, "close", lambda: None)
+
+    assert main.showcase_page_vanity(vanity="cannons", slug=row["slug"])
+    with pytest.raises(HTTPException) as e:
+        main.showcase_page_vanity(vanity="driftwood", slug=row["slug"])
+    assert e.value.status_code == 404
+
+
+def test_the_vanity_route_refuses_reserved_prefixes(db, artists, monkeypatch):
+    """It must never shadow /app, /api or the static mount — and must say
+    so WITHOUT a database round trip, since this route sees every
+    two-segment path that reaches the app.
+
+    SessionLocal is booby-trapped rather than merely checking for a 404:
+    without the guard the query simply finds nothing and 404s anyway, so a
+    status assertion alone passes with the guard deleted."""
+    import backend.db as bdb
+    import backend.main as main
+    from fastapi import HTTPException
+
+    def trap():
+        raise AssertionError("reserved prefix reached the database")
+    monkeypatch.setattr(bdb, "SessionLocal", trap)
+
+    for reserved in ("app", "api", "static", "s", "admin", "favicon.ico"):
+        with pytest.raises(HTTPException) as e:
+            main.showcase_page_vanity(vanity=reserved, slug="anything")
+        assert e.value.status_code == 404
