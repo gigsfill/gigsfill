@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script>/* pre-paint hide so auth.guard.js can redirect without flashing protected DOM */ try{document.documentElement.style.visibility="hidden";}catch(_){}</script>
+<title>Showcases – GigsFill</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" type="image/svg+xml" href="/app/static/img/GIGSFILL-LOGO-BRANDMARK-FULLCOLOR.svg">
+<link rel="apple-touch-icon" href="/app/static/img/gigsfill-logo_square.png">
+<meta name="theme-color" content="#0f1419">
+<link href="/app/static/css/gigsfill.css?v=14" rel="stylesheet">
+<link href="/app/static/css/mobile.css" rel="stylesheet">
+<link href="/app/static/css/modals.css?v=4" rel="stylesheet">
+<script src="/app/static/js/auth.guard.js?v=5"></script>
+<script src="/app/static/js/api-globals.js?v=13"></script>
+<script src="/app/static/js/gf-modals.js?v=13"></script>
+<style>
+  .sh-wrap { max-width: 1000px; margin: 0 auto; padding: 28px 20px 80px; }
+  .sh-lead { color:#94a3b8; font-size:0.9rem; line-height:1.7; margin:0 0 22px; max-width:66ch; }
+  .sh-panel {
+    background:#141821; border:1px solid rgba(255,255,255,0.08);
+    border-radius:12px; padding:20px 22px; margin-bottom:18px;
+  }
+  .sh-panel h2 {
+    font-size:0.95rem; font-weight:700; color:#f3f4f6; margin:0 0 4px;
+  }
+  .sh-panel .sub { font-size:0.78rem; color:#94a3b8; margin:0 0 16px; line-height:1.6; }
+  .sh-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px; }
+  .sh-field label { display:block; font-size:0.72rem; color:#94a3b8; margin-bottom:5px; }
+  .sh-field input, .sh-field textarea, .sh-field select {
+    width:100%; padding:9px 11px; border-radius:8px; font-size:0.88rem;
+    background:#0f1219; color:#f1f5f9; border:1px solid rgba(255,255,255,0.14);
+    box-sizing:border-box; font-family:inherit;
+  }
+  .sh-field textarea { min-height:74px; resize:vertical; }
+  .sh-btn {
+    padding:10px 20px; border-radius:8px; border:0; cursor:pointer;
+    background:#8b5cf6; color:#fff; font-size:0.88rem; font-weight:600;
+  }
+  .sh-btn.ghost { background:#1a1a2e; border:1px solid rgba(255,255,255,0.16); color:#cbd5e1; }
+  .sh-btn.small { padding:6px 13px; font-size:0.76rem; }
+  .sh-btn:disabled { opacity:0.5; cursor:default; }
+  .sh-card {
+    background:#141821; border:1px solid rgba(255,255,255,0.08);
+    border-radius:12px; padding:18px 20px; margin-bottom:14px;
+  }
+  .sh-card.confirmed { border-left:3px solid #34d399; }
+  .sh-card.cancelled { opacity:0.55; }
+  .sh-card h3 { margin:0 0 3px; font-size:1.02rem; color:#f3f4f6; font-weight:700; }
+  .sh-meta { font-size:0.78rem; color:#94a3b8; margin-bottom:14px; }
+  .sh-tally { display:flex; gap:18px; flex-wrap:wrap; margin:0 0 14px; }
+  .sh-tally div { text-align:left; }
+  .sh-tally .n { font-size:1.5rem; font-weight:700; line-height:1.1; }
+  .sh-tally .l { font-size:0.68rem; color:#94a3b8; text-transform:uppercase; letter-spacing:0.05em; }
+  .sh-yes .n { color:#34d399; } .sh-maybe .n { color:#fbbf24; } .sh-no .n { color:#94a3b8; }
+  .sh-heads .n { color:#a78bfa; }
+  .sh-link {
+    display:flex; gap:8px; align-items:center; background:#0f1219; border-radius:8px;
+    padding:8px 10px; margin-bottom:12px; border:1px solid rgba(255,255,255,0.1);
+  }
+  .sh-link code { flex:1 1 auto; min-width:0; font-size:0.8rem; color:#a78bfa;
+                  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .sh-actions { display:flex; gap:8px; flex-wrap:wrap; }
+  .sh-note {
+    background:rgba(251,191,36,0.08); border-left:3px solid #f59e0b;
+    border-radius:0 8px 8px 0; padding:10px 13px; margin:0 0 14px;
+    color:#fcd34d; font-size:0.78rem; line-height:1.6;
+  }
+  .sh-rsvp-row {
+    display:flex; gap:10px; align-items:center; font-size:0.8rem;
+    padding:6px 9px; border-radius:6px; background:rgba(255,255,255,0.03);
+    margin-bottom:4px;
+  }
+  .sh-contacts-list { max-height:280px; overflow-y:auto; margin-top:12px; }
+  .sh-empty { color:#64748b; font-size:0.85rem; padding:10px 0; }
+  .sh-ok { color:#34d399; font-size:0.8rem; }
+  .sh-bad { color:#f87171; font-size:0.8rem; }
+  /* The shared .header-actions is a non-wrapping flex row. On the existing
+     artist pages it overruns 390px by 18px; with the user dropdown plus a
+     long button it overran by 182px here. Wrapping it is a local fix: the
+     global rule is shared by every page and is not mine to change on the
+     way past. */
+  @media (max-width:560px) {
+    .sh-wrap { padding:20px 14px 60px; }
+    .header-actions { flex-wrap:wrap; justify-content:flex-end; row-gap:6px; }
+    .header-inner { flex-wrap:wrap; }
+    .sh-tally { gap:14px; }
+    .sh-tally .n { font-size:1.25rem; }
+  }
+  @media (max-width:420px) {
+    /* "Back to my calendar" is the longest thing in the bar. */
+    #backBtn { font-size:0.72rem; padding:7px 11px; }
+  }
+</style>
+</head>
+<body class="dark-ui">
+
+<header class="app-header">
+  <div class="header-inner">
+    <div class="logo"><img src="/app/static/img/gigsfill-logo.png" alt="GigsFill" style="height:44px;width:auto;"></div>
+    <div class="header-actions">
+      <a class="btn ghost" id="backBtn" href="/app/artist-book-gigs.html">Back to my calendar</a>
+    </div>
+  </div>
+</header>
+<script src="/app/static/js/user-dropdown.js?v=29"></script>
+
+<div class="sh-wrap">
+  <h1 style="font-size:1.4rem;color:#f3f4f6;margin:0 0 8px;">Showcases</h1>
+  <p class="sh-lead">
+    Ask your own people whether they'd come to a show, then take the number to a
+    venue. A room is far more likely to give you a Friday when you can say
+    <em>"forty people have put their name down"</em> than when you say
+    <em>"we'll bring a crowd"</em>.
+    Nobody is charged anything &mdash; this is a headcount, not a ticket.
+  </p>
+
+  <!-- ── new showcase ───────────────────────────────────────────── -->
+  <div class="sh-panel">
+    <h2>Announce a show</h2>
+    <p class="sub">You don't need a venue or even a firm date yet. A town and a
+      rough window is enough to start counting.</p>
+    <div class="sh-grid" style="margin-bottom:12px;">
+      <div class="sh-field">
+        <label for="n-city">Town *</label>
+        <input id="n-city" type="text" placeholder="Ventura">
+      </div>
+      <div class="sh-field">
+        <label for="n-state">State</label>
+        <input id="n-state" type="text" maxlength="2" placeholder="CA">
+      </div>
+      <div class="sh-field">
+        <label for="n-date">Date</label>
+        <input id="n-date" type="date">
+      </div>
+      <div class="sh-field">
+        <label for="n-window">…or a rough window</label>
+        <input id="n-window" type="text" placeholder="early July">
+      </div>
+      <div class="sh-field">
+        <label for="n-target">Headcount you're after</label>
+        <input id="n-target" type="number" min="0" placeholder="40">
+      </div>
+    </div>
+    <div class="sh-field" style="margin-bottom:10px;">
+      <label for="n-title">Headline</label>
+      <input id="n-title" type="text" placeholder="Cannons want to play Ventura">
+    </div>
+    <div class="sh-field" style="margin-bottom:14px;">
+      <label for="n-pitch">A line or two for your people</label>
+      <textarea id="n-pitch" placeholder="Two sets, all originals, done by 10. We'll bring the PA."></textarea>
+    </div>
+    <button class="sh-btn" id="createBtn">Create the page</button>
+    <span id="createMsg" style="margin-left:10px;font-size:0.8rem;"></span>
+  </div>
+
+  <!-- ── my showcases ───────────────────────────────────────────── -->
+  <div id="list"></div>
+
+  <!-- ── contacts ───────────────────────────────────────────────── -->
+  <div class="sh-panel" id="contactsPanel">
+    <h2>My list <span id="contactCount" style="color:#94a3b8;font-weight:400;"></span></h2>
+    <p class="sub">
+      Paste them in however they come &mdash; one per line, a mail client's
+      To: line, a spreadsheet column, "Jo Blog &lt;jo@example.com&gt;". We'll
+      sort it out. This list is <strong>yours</strong>: it is never shown to
+      venues, never shown to other artists, and nothing on GigsFill emails it
+      except you.
+    </p>
+    <div class="sh-field" style="margin-bottom:10px;">
+      <textarea id="pasteBox" style="min-height:120px;"
+        placeholder="jo@example.com&#10;Sam Ray <sam@example.com>&#10;pat@example.com, chris@example.com"></textarea>
+    </div>
+    <label style="display:flex;gap:8px;align-items:flex-start;font-size:0.78rem;color:#cbd5e1;margin-bottom:12px;cursor:pointer;">
+      <input type="checkbox" id="ownList" style="margin:3px 0 0;">
+      <span>These are my own contacts &mdash; people who know me and expect to
+        hear from me. <span style="color:#94a3b8;">Mail goes out from GigsFill's
+        domain, so a bought list would get the whole platform blocked.</span></span>
+    </label>
+    <button class="sh-btn" id="importBtn">Add to my list</button>
+    <span id="importMsg" style="margin-left:10px;font-size:0.8rem;"></span>
+    <div class="sh-contacts-list" id="contactsList"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var state = { showcases: [], contacts: [], mailable: 0 };
+
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function $(id) { return document.getElementById(id); }
+  function say(el, text, ok) {
+    el.className = ok ? "sh-ok" : "sh-bad";
+    el.textContent = text;
+    if (ok) setTimeout(function () { el.textContent = ""; }, 6000);
+  }
+  function prettyDate(iso) {
+    if (!iso) return "";
+    var p = String(iso).split("-");
+    if (p.length !== 3) return iso;
+    var d = new Date(+p[0], +p[1] - 1, +p[2]);
+    return isNaN(d) ? iso : d.toLocaleDateString(undefined,
+      { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+  }
+
+  // ── showcases ───────────────────────────────────────────────────
+  async function load() {
+    try {
+      var d = await window.apiGetSafe("/api/showcases");
+      state.showcases = d.showcases || [];
+      state.mailable = d.mailable_count || 0;
+      render();
+    } catch (e) {
+      $("list").innerHTML = '<div class="sh-panel sh-bad">Could not load: ' +
+                            esc(e.message) + "</div>";
+    }
+  }
+
+  function render() {
+    var el = $("list");
+    if (!state.showcases.length) {
+      el.innerHTML = '<div class="sh-panel sh-empty">' +
+        "No showcases yet. Create one above, then send the link to your people." +
+        "</div>";
+      return;
+    }
+    el.innerHTML = state.showcases.map(card).join("");
+  }
+
+  function card(s) {
+    var t = s.tally || { yes: {}, maybe: {}, no: {} };
+    var when = s.target_date ? prettyDate(s.target_date)
+                             : (s.window_text || "no date yet");
+    var where = [s.city, s.state].filter(Boolean).join(", ");
+    var url = location.origin + "/s/" + s.slug;
+    var yes = (t.yes || {}).replies || 0;
+    var heads = (t.yes || {}).heads || 0;
+
+    return '<div class="sh-card ' + esc(s.status) + '">' +
+      '<h3>' + esc(s.title || ("A show in " + (s.city || "town"))) + '</h3>' +
+      '<div class="sh-meta">' + esc(when) + (where ? " &middot; " + esc(where) : "") +
+        (s.venue_name ? " &middot; " + esc(s.venue_name) : "") +
+        (s.status !== "gathering" ? " &middot; " + esc(s.status) : "") + "</div>" +
+
+      '<div class="sh-tally">' +
+        '<div class="sh-yes"><div class="n">' + yes + '</div><div class="l">said yes</div></div>' +
+        '<div class="sh-heads"><div class="n">' + heads + '</div><div class="l">heads incl. guests</div></div>' +
+        '<div class="sh-maybe"><div class="n">' + ((t.maybe || {}).replies || 0) + '</div><div class="l">maybe</div></div>' +
+        '<div class="sh-no"><div class="n">' + ((t.no || {}).replies || 0) + '</div><div class="l">can\'t go</div></div>' +
+        (s.target_headcount
+          ? '<div><div class="n" style="color:#64748b;">' + s.target_headcount +
+            '</div><div class="l">your target</div></div>' : "") +
+      "</div>" +
+
+      // The honest framing, every time the number is shown. A venue told 40
+      // that sees 15 never trusts us again.
+      (yes >= 5
+        ? '<div class="sh-note">' + yes + ' people <strong>said</strong> they\'d come. ' +
+          'Tell a venue exactly that &mdash; a free yes turns into a body maybe ' +
+          'half the time, and a number you oversold once is a venue you lose.</div>'
+        : "") +
+
+      '<div class="sh-link"><code>' + esc(url) + "</code>" +
+        '<button class="sh-btn ghost small" onclick="shCopy(\'' + esc(url) + '\', this)">Copy</button>' +
+        '<a class="sh-btn ghost small" href="' + esc(url) + '" target="_blank" ' +
+          'style="text-decoration:none;">Open</a>' +
+      "</div>" +
+
+      '<div class="sh-actions">' +
+        '<button class="sh-btn small" onclick="shBlast(' + s.id + ')">' +
+          "Email my list" + (state.mailable ? " (" + state.mailable + ")" : "") + "</button>" +
+        '<button class="sh-btn ghost small" onclick="shWho(' + s.id + ')">Who replied</button>' +
+        (s.status === "gathering"
+          ? '<button class="sh-btn ghost small" onclick="shConfirm(' + s.id + ')">Got a venue</button>'
+          : "") +
+        '<button class="sh-btn ghost small" onclick="shDelete(' + s.id + ')">Delete</button>' +
+      "</div></div>";
+  }
+
+  window.shCopy = function (url, btn) {
+    var done = function () { btn.textContent = "Copied"; setTimeout(function () { btn.textContent = "Copy"; }, 2000); };
+    try {
+      navigator.clipboard.writeText(url).then(done, function () { prompt("Copy this link:", url); });
+    } catch (e) { prompt("Copy this link:", url); }
+  };
+
+  $("createBtn").addEventListener("click", async function () {
+    var btn = this, msg = $("createMsg");
+    btn.disabled = true;
+    try {
+      await window.apiPostSafe("/api/showcases", {
+        city: $("n-city").value.trim(),
+        state: $("n-state").value.trim(),
+        target_date: $("n-date").value || null,
+        window_text: $("n-window").value.trim(),
+        title: $("n-title").value.trim(),
+        pitch: $("n-pitch").value.trim(),
+        target_headcount: $("n-target").value || null,
+      });
+      ["n-title", "n-pitch", "n-window"].forEach(function (i) { $(i).value = ""; });
+      say(msg, "Created — copy the link and send it out.", true);
+      await load();
+    } catch (e) {
+      say(msg, e.message, false);
+    }
+    btn.disabled = false;
+  });
+
+  window.shWho = async function (id) {
+    try {
+      var d = await window.apiGetSafe("/api/showcases/" + id + "/rsvps");
+      var rows = (d.rsvps || []).map(function (r) {
+        var colour = r.answer === "yes" ? "#34d399"
+                   : r.answer === "maybe" ? "#fbbf24" : "#94a3b8";
+        return '<div class="sh-rsvp-row">' +
+          '<span style="flex:1 1 auto;min-width:0;color:#f1f5f9;">' +
+            esc(r.name || r.email) + "</span>" +
+          '<span style="flex:0 0 auto;color:#94a3b8;font-size:0.74rem;">' +
+            esc(r.email) + "</span>" +
+          '<span style="flex:0 0 auto;width:66px;text-align:right;color:' + colour + ';">' +
+            esc(r.answer) + "</span>" +
+          '<span style="flex:0 0 auto;width:34px;text-align:right;color:#a78bfa;">' +
+            (r.party_size > 1 ? "+" + (r.party_size - 1) : "") + "</span>" +
+        "</div>";
+      }).join("");
+      window.showStyledModal(
+        "Who replied",
+        rows ? '<div style="max-height:50vh;overflow-y:auto;">' + rows + "</div>" +
+               '<p style="margin:12px 0 0;font-size:0.76rem;color:#94a3b8;">' +
+               "These people are on your list. They are never shown to a venue " +
+               "unless you show them." + "</p>"
+             : '<p style="margin:0;">Nobody yet. Send the link out.</p>',
+        [{ text: "Close", style: "ghost" }], { size: "md" });
+    } catch (e) {
+      window.showErrorModal("Could not load", e.message);
+    }
+  };
+
+  window.shBlast = async function (id) {
+    var pre;
+    try {
+      pre = await window.apiGetSafe("/api/showcases/" + id + "/blast-preview");
+    } catch (e) { return window.showErrorModal("Could not check", e.message); }
+
+    if (pre.blocked) return window.showErrorModal("Not right now", pre.blocked);
+
+    var body =
+      '<p style="margin:0 0 12px;">This goes to <strong>' + pre.recipients +
+      "</strong> " + (pre.recipients === 1 ? "person" : "people") +
+      ' on your list, with a link to your page.</p>' +
+      '<div style="margin-bottom:10px;"><label style="display:block;font-size:0.74rem;' +
+        'color:#94a3b8;margin-bottom:5px;">Subject (optional)</label>' +
+        '<input id="bl-subject" type="text" placeholder="Can you make it?" ' +
+        'style="width:100%;padding:9px 11px;border-radius:8px;background:#0f1219;' +
+        'color:#f1f5f9;border:1px solid rgba(255,255,255,0.14);box-sizing:border-box;"></div>' +
+      '<div><label style="display:block;font-size:0.74rem;color:#94a3b8;margin-bottom:5px;">' +
+        'What do you want to say?</label>' +
+        '<textarea id="bl-message" style="width:100%;min-height:96px;padding:9px 11px;' +
+        'border-radius:8px;background:#0f1219;color:#f1f5f9;font-family:inherit;' +
+        'border:1px solid rgba(255,255,255,0.14);box-sizing:border-box;" ' +
+        'placeholder="We\'re trying to put a show together and need to show a venue ' +
+        'that people will come. Two minutes of your time."></textarea></div>' +
+      '<p style="margin:10px 0 0;font-size:0.74rem;color:#94a3b8;">' +
+        "Every email carries an unsubscribe link, and anyone who uses it is off " +
+        "your list for good." + "</p>";
+
+    window.showStyledModal("Email my list", body, [
+      { text: "Cancel", style: "ghost" },
+      { text: "Send", style: "primary", onClick: async function () {
+          var subject = ($("bl-subject") || {}).value || "";
+          var message = ($("bl-message") || {}).value || "";
+          if (window.closeAllModals) window.closeAllModals();
+          try {
+            var out = await window.apiPostSafe("/api/showcases/" + id + "/blast",
+                                               { subject: subject, message: message });
+            window.showSuccessModal("Sent",
+              "Went to " + out.sent + " of " + out.recipients +
+              (out.failed ? " — " + out.failed + " didn't go through." : "."));
+          } catch (e) {
+            window.showErrorModal("Not sent", e.message);
+          }
+          load();
+        } },
+    ], { size: "md" });
+  };
+
+  window.shConfirm = function (id) {
+    window.showStyledModal("Got a venue?",
+      '<div><label style="display:block;font-size:0.74rem;color:#94a3b8;margin-bottom:5px;">' +
+      "Venue name</label>" +
+      '<input id="cf-venue" type="text" style="width:100%;padding:9px 11px;border-radius:8px;' +
+      'background:#0f1219;color:#f1f5f9;border:1px solid rgba(255,255,255,0.14);' +
+      'box-sizing:border-box;"></div>' +
+      '<p style="margin:10px 0 0;font-size:0.76rem;color:#94a3b8;">' +
+      "Everyone who said yes will see it on the page when they check back." + "</p>",
+      [{ text: "Cancel", style: "ghost" },
+       { text: "Confirm", style: "primary", onClick: async function () {
+           var v = ($("cf-venue") || {}).value || "";
+           if (window.closeAllModals) window.closeAllModals();
+           try {
+             await window.apiPutSafe("/api/showcases/" + id,
+                                     { venue_name: v, status: "confirmed" });
+           } catch (e) { window.showErrorModal("Could not save", e.message); }
+           load();
+         } }], { size: "sm" });
+  };
+
+  window.shDelete = function (id) {
+    window.showStyledModal("Delete this showcase?",
+      '<p style="margin:0;">The page stops working and the replies go with it. ' +
+      "They were given for this show, so we don't keep them attached to nothing.</p>",
+      [{ text: "Cancel", style: "ghost" },
+       { text: "Delete", style: "danger", onClick: async function () {
+           if (window.closeAllModals) window.closeAllModals();
+           try { await window.apiDeleteSafe("/api/showcases/" + id); }
+           catch (e) { window.showErrorModal("Could not delete", e.message); }
+           load();
+         } }], { size: "sm", tone: "warning" });
+  };
+
+  // ── contacts ────────────────────────────────────────────────────
+  async function loadContacts() {
+    try {
+      var d = await window.apiGetSafe("/api/artist/contacts");
+      state.contacts = d.contacts || [];
+      state.mailable = d.mailable || 0;
+      $("contactCount").textContent =
+        d.total ? "— " + d.total + " total, " + d.mailable + " mailable" : "";
+      $("contactsList").innerHTML = state.contacts.length
+        ? state.contacts.map(function (c) {
+            var off = c.unsubscribed_at || c.bounced;
+            return '<div class="sh-rsvp-row">' +
+              '<span style="flex:1 1 auto;min-width:0;color:' +
+                (off ? "#64748b" : "#f1f5f9") + ';">' + esc(c.name || c.email) + "</span>" +
+              '<span style="flex:0 0 auto;color:#94a3b8;font-size:0.74rem;">' +
+                esc(c.email) + "</span>" +
+              '<span style="flex:0 0 auto;width:92px;text-align:right;font-size:0.72rem;color:' +
+                (c.unsubscribed_at ? "#f87171" : c.bounced ? "#fbbf24" : "#64748b") + ';">' +
+                (c.unsubscribed_at ? "unsubscribed" : c.bounced ? "bounced" : esc(c.source || "")) +
+              "</span>" +
+              '<button class="sh-btn ghost small" onclick="shDropContact(' + c.id + ')">&times;</button>' +
+            "</div>";
+          }).join("")
+        : '<div class="sh-empty">Nobody yet.</div>';
+      render();
+    } catch (e) {
+      $("contactsList").innerHTML = '<div class="sh-bad">' + esc(e.message) + "</div>";
+    }
+  }
+
+  $("importBtn").addEventListener("click", async function () {
+    var btn = this, msg = $("importMsg");
+    btn.disabled = true;
+    try {
+      var out = await window.apiPostSafe("/api/artist/contacts", {
+        contacts: $("pasteBox").value,
+        confirm_own_list: $("ownList").checked,
+      });
+      var bits = [out.added + " added"];
+      if (out.updated) bits.push(out.updated + " updated");
+      if (out.skipped && out.skipped.length) bits.push(out.skipped.length + " skipped");
+      if (out.over_cap) bits.push(out.over_cap + " over the limit");
+      say(msg, bits.join(", ") + ".", true);
+      $("pasteBox").value = "";
+      await loadContacts();
+    } catch (e) {
+      say(msg, e.message, false);
+    }
+    btn.disabled = false;
+  });
+
+  window.shDropContact = async function (id) {
+    try { await window.apiDeleteSafe("/api/artist/contacts/" + id); }
+    catch (e) { window.showErrorModal("Could not remove", e.message); }
+    loadContacts();
+  };
+
+  load();
+  loadContacts();
+})();
+</script>
+<!-- Signed-in page: app-activity.js keys the trail off the filename,
+     the same as the artist calendar and the editor. -->
+<script src="/app/static/js/app-activity.js?v=5"></script>
+</body>
+</html>

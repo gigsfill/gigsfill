@@ -8,6 +8,26 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-10d (Artist showcases — demand before a venue):** New feature, built after looking at playhouse.band. An artist announces *"we want to play Ventura on Feb 22, who's in?"*, shares one link with their own people, collects named yes/no/maybe answers, and walks into a venue with a headcount instead of a promise.
+
+  **The strategic point, which is not the obvious one.** This is a *venue-acquisition* tool wearing an artist feature's clothes. GigsFill has real artists and [[no real venues]]; asking a venue to post into an empty market is a hard sell and the artist cannot help. An artist arriving with "42 people put their name down" is the most persuasive thing anyone can say to a bar owner — and the artist does that work. The output is therefore a link to send a **venue**, not a ticket.
+
+  **Deliberately not ticketing.** Nothing charges anyone. GigsFill's venues make money at the bar and want bodies, not a ticketed door; and taking money for a show that may not happen brings refunds, chargebacks and merchant-of-record duties a headcount does not need. (PlayHouse charges 20% + ~4% Stripe to the fan, holds the money and pays after the show — a different product for house concerts, and their FAQ sets a **10,000-follower floor**, which is not who signs up here.) If an artist does want money at the door, `routes/door_settle.py` already handles guarantee + % of receipts.
+
+  **The number is never a promise.** A free RSVP converts to a body maybe a third to a half of the time. Every surface says "N said yes", never "N are coming", and the artist page spells out the consequence of overselling it. A venue told 40 that sees 15 never trusts GigsFill again.
+
+  **Schema:** `artist_contacts`, `artist_showcases`, `showcase_rsvps`, `artist_blasts`. Slugs are random — the RSVP page is unauthenticated by design and a sequential id would let anyone walk every artist's list of who is coming.
+
+  **The contact list belongs to the artist.** Never merged into a platform list, never mailed by a scheduler, never visible to another artist or a venue; `artist_id` is a hard wall on every query. `services/artist_contacts.py` takes a pasted blob and copes (To: lines, `"Blog, Jo" <jo@x.com>`, CSV, spreadsheet tabs, mailto:, Google Docs zero-width junk) because "export a CSV with these headers" is a step most artists will not complete. An unsubscribe is permanent and survives a re-import of the same list.
+
+  **Blast deliverability — read before loosening anything.** This mail leaves the domain that carries contracts, verification links and payout notices. Signed per-recipient unsubscribe with no expiry; the From carries the artist's name over the platform address with Reply-To to the artist; 1,000/send, 2,000/day, 10 minutes between; empty messages refused; the artist attests the list is their own. None of this makes a bought list safe — it makes an honest list deliverable and a dishonest one visible.
+
+  **Surfaces:** `/s/<slug>` (public, noindex, phone-first, no account), `app/artist-showcases.html` (create, share, headcount, who replied, paste contacts, blast), linked from the artist calendar header.
+
+  104 tests across `test_artist_contacts.py` and `test_showcases.py`. Mutation-tested: 30 breakages, 30 caught after fixing three that passed vacuously. Two latent problems found on the way: the showcase test fixture left `GIGSFILL_DB_PATH` pointed at its own file, defeating the guard test that exists to stop a test run writing somewhere it should not; and the new public page recorded no analytics at all, which the tracker guard caught.
+
+  Files: `backend/services/artist_contacts.py`, `backend/services/artist_blast.py`, `backend/routes/showcases.py`, `backend/db.py`, `backend/main.py`, `backend/scheduler.py` (`send_email` gained `reply_to`), `backend/services/traffic_trails.py`, `app/showcase.html`, `app/artist-showcases.html`, `app/artist-book-gigs.html`. 1095 passing.
+
 - **2026-11-10c (Self-pay billing — the fees now actually get collected):** Self-pay venues had accrued platform fees as `transactions` rows at `status='fee_accrued'` since the mode shipped on 11-09, and **nothing ever charged them**. This closes it.
 
   **The engine** is `backend/services/self_pay_billing.py`. Once a month it sweeps every uninvoiced fee into one `self_pay_invoices` row per venue and charges the card off-session, with three daily retries. Monthly rather than per booking because Stripe's 2.9% + 30c is **8.9% of a $5 fee and 3.6% of a $40 invoice**; below `self_pay_min_invoice` ($10 default) a period does not bill at all and its fees roll into the next one.

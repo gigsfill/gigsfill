@@ -54,6 +54,7 @@ APP_PAGE_NAMES = {
     "user-profile":      "their profile",
     "artist-book-gigs":  "the artist calendar",
     "artist-edit":       "their artist page editor",
+    "artist-showcases":  "their showcases",
     "artist-profile":    "an artist profile",
     "venue-create-gigs": "the venue calendar",
     "venue-edit":        "their venue page editor",
