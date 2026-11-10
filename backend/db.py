@@ -1794,6 +1794,11 @@ def setup_database():
         "venue_absorbed_artist_fee INTEGER DEFAULT 0",
         "transaction_type VARCHAR DEFAULT 'single'",
         "parent_transaction_id INTEGER",
+        # Links an accrued self-pay fee to the monthly invoice that billed
+        # it. parent_transaction_id is not reusable here: an invoice is not
+        # a transactions row (transactions.gig_id is NOT NULL and an invoice
+        # spans many gigs), it lives in self_pay_invoices.
+        "self_pay_invoice_id INTEGER",
         # Jun 2026 audit: replace the "notes LIKE 'Slot {id}%'"
         # disambiguation pattern with a real column. The notes-LIKE
         # filter shipped in door_settle.py and cancel_slot_payment
@@ -1905,6 +1910,19 @@ def setup_database():
         ("self_pay_fee_type", "flat", "Self-pay venue billing: 'flat' or 'percent'"),
         ("self_pay_flat_fee", "5", "Self-pay flat fee per booking, in dollars"),
         ("self_pay_fee_percent", "5", "Self-pay fee as a percent of gig pay"),
+        # Billing of those accrued fees. Self-pay fees are deliberately NOT
+        # charged per booking: at a $5 flat fee Stripe's 2.9% + 30c is 8.9%
+        # of the charge, where one monthly invoice of $40 pays 3.6%. The
+        # fees sit as transactions rows with status='fee_accrued' until the
+        # monthly run sweeps them into one invoice.
+        ("self_pay_billing_enabled", "true",
+         "Run the monthly self-pay invoice sweep. 'false' keeps accruing but never bills."),
+        ("self_pay_billing_day", "1",
+         "Day of month the previous month's accrued fees are invoiced (1-28)."),
+        ("self_pay_min_invoice", "10",
+         "Dollars. A period totalling less than this rolls forward into the next "
+         "invoice instead of being charged — a $5 invoice loses 8.9% to Stripe's "
+         "fixed fee, two of them billed together lose 4.6%. 0 = always bill."),
         ("platform_fee_tiers", "500:10,1500:7,0:5",
          "Marginal fee schedule, 'upto:percent' cheapest-first; upto 0 = and above. "
          "Blank = flat platform_fee_venue_percent + platform_fee_artist_percent. "
@@ -2402,6 +2420,46 @@ def setup_database():
     conn2 = _setup_conn()
     c2 = conn2.cursor()
     
+    # SELF-PAY INVOICES — one month of a self-pay venue's accrued platform
+    # fees, billed in a single charge. See services/self_pay_billing.py.
+    c2.execute("""
+        CREATE TABLE IF NOT EXISTS self_pay_invoices (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            venue_id INTEGER NOT NULL,
+            -- Inclusive date bounds, 'YYYY-MM-DD'. The period a fee belongs
+            -- to is decided by the booking's created_at, not the gig date:
+            -- the fee is for the act of booking through GigsFill, which has
+            -- already happened, and gig dates run months ahead.
+            period_start TEXT NOT NULL,
+            period_end TEXT NOT NULL,
+            fee_count INTEGER NOT NULL DEFAULT 0,
+            amount_cents INTEGER NOT NULL DEFAULT 0,
+            -- open      : built, not yet charged (or rolled forward under the
+            --             minimum - see rolled_forward)
+            -- paid      : card charged and cleared
+            -- failed    : every retry exhausted; venue suspended
+            -- void      : admin cancelled it; its fees return to fee_accrued
+            status TEXT NOT NULL DEFAULT 'open',
+            attempts INTEGER NOT NULL DEFAULT 0,
+            last_attempt_at DATETIME,
+            failure_reason TEXT,
+            stripe_payment_intent_id TEXT,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            paid_at DATETIME,
+            notes TEXT,
+            FOREIGN KEY (venue_id) REFERENCES venues(id)
+        )
+    """)
+    c2.execute("CREATE INDEX IF NOT EXISTS idx_self_pay_inv_venue "
+               "ON self_pay_invoices(venue_id, period_start)")
+    c2.execute("CREATE INDEX IF NOT EXISTS idx_self_pay_inv_status "
+               "ON self_pay_invoices(status)")
+    # One invoice per venue per period. A re-run of the monthly sweep -- a
+    # restart, a manual "bill now", two scheduler processes -- must not be
+    # able to bill the same month twice.
+    c2.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_self_pay_inv_period "
+               "ON self_pay_invoices(venue_id, period_start, period_end)")
+
     # SUPPORT TICKETS
     c2.execute("""
         CREATE TABLE IF NOT EXISTS support_tickets (
@@ -3306,6 +3364,7 @@ def setup_database():
     # the double-booking race on gig_slots.
     for _idx_stmt in (
         "CREATE INDEX IF NOT EXISTS idx_transactions_parent ON transactions(parent_transaction_id) WHERE parent_transaction_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS idx_transactions_self_pay_invoice ON transactions(self_pay_invoice_id) WHERE self_pay_invoice_id IS NOT NULL",
         "CREATE INDEX IF NOT EXISTS idx_transactions_stripe_pi ON transactions(stripe_payment_intent_id)",
         "CREATE INDEX IF NOT EXISTS idx_payment_methods_user ON payment_methods(user_id)",
         "CREATE INDEX IF NOT EXISTS idx_venue_reviews_venue ON venue_reviews(venue_id, is_visible)",

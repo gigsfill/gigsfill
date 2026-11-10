@@ -178,8 +178,10 @@ def test_every_payment_intent_create_sets_a_descriptor():
         for m in re.finditer(r"PaymentIntent\.create\((.*?)\n\s*\)", src, re.DOTALL):
             sites.append((path.name, m.group(1)))
 
-    assert len(sites) == 4, (
-        f"expected 4 PaymentIntent.create sites, found {len(sites)}: "
+    # 5 since 2026-11-10: self_pay_billing.py bills a self-pay venue's
+    # accrued monthly fees, and that charge lands on the same card.
+    assert len(sites) == 5, (
+        f"expected 5 PaymentIntent.create sites, found {len(sites)}: "
         f"{[s[0] for s in sites]} — if a charge site was added or removed, "
         "confirm it sets a descriptor and update this count"
     )

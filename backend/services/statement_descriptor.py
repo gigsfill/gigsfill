@@ -147,6 +147,31 @@ def for_gig_charge(gig_date, artist_name):
     return build_suffix(gig_date=gig_date, name=artist_name, fallback="GIG")
 
 
+def for_self_pay_invoice(period_start):
+    """Venue's card statement for a month of self-pay platform fees.
+
+    "FEES OCT", not a date: this charge covers a whole month of bookings,
+    so an MMDD would point at one arbitrary day of it. The month name is
+    what a venue reconciles against.
+    """
+    month = ""
+    text = str(period_start or "").strip()[:10]
+    for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%Y/%m/%d"):
+        try:
+            month = datetime.strptime(text, fmt).strftime("%b").upper()
+            break
+        except ValueError:
+            continue
+    if isinstance(period_start, (date, datetime)):
+        month = period_start.strftime("%b").upper()
+
+    budget = suffix_budget()
+    if budget <= 0:
+        return None
+    candidate = (f"FEES {month}" if month else "FEES")[:budget].strip()
+    return candidate or None
+
+
 def for_platform_fee(gig_date):
     """Venue's card statement for a cancellation/platform fee.
 

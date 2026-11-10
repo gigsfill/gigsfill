@@ -613,6 +613,10 @@ class Transaction(Base):
     stripe_transfer_id = Column(String)
     external_transaction_id = Column(String)
 
+    # Set when a status='fee_accrued' self-pay fee is swept into a monthly
+    # invoice. See SelfPayInvoice.
+    self_pay_invoice_id = Column(Integer)
+
     gig = relationship("Gig")
     from_user = relationship("User", foreign_keys=[from_user_id])
     to_user = relationship("User", foreign_keys=[to_user_id])
@@ -1020,3 +1024,40 @@ class UserMessage(Base):
     admin_user_id = Column(Integer)
     read_by_admin = Column(Integer, default=1)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class SelfPayInvoice(Base):
+    """One month of a self-pay venue's accrued platform fees, billed once.
+
+    A self-pay venue pays its artists directly, so no money moves per
+    booking; only the platform fee is owed. Those fees are written as
+    `transactions` rows with status='fee_accrued' and collected here
+    monthly, because Stripe's 30c per charge is 6% of a $5 fee and 0.75%
+    of a $40 invoice.
+
+    Mirrors `self_pay_invoices` in db.py:setup_database() — kept in sync by
+    hand, as the rest of this file is.
+    """
+
+    __tablename__ = "self_pay_invoices"
+
+    id = Column(Integer, primary_key=True)
+    venue_id = Column(Integer, ForeignKey("venues.id"), nullable=False)
+
+    period_start = Column(Text, nullable=False)
+    period_end = Column(Text, nullable=False)
+
+    fee_count = Column(Integer, nullable=False, default=0)
+    amount_cents = Column(Integer, nullable=False, default=0)
+
+    # open | paid | failed | void
+    status = Column(Text, nullable=False, default="open")
+
+    attempts = Column(Integer, nullable=False, default=0)
+    last_attempt_at = Column(DateTime)
+    failure_reason = Column(Text)
+    stripe_payment_intent_id = Column(Text)
+
+    created_at = Column(DateTime, default=datetime.utcnow)
+    paid_at = Column(DateTime)
+    notes = Column(Text)
