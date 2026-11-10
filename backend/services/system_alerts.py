@@ -41,8 +41,10 @@ def record_alert(
     last_seen_at + refresh message. Otherwise insert a new row.
 
     `conn` must be a raw sqlite3.Connection (the webhook handler uses
-    one of these directly via _webhook_sqlite_conn). For SQLAlchemy
-    callers, use record_alert_sa() below.
+    one of these directly via _webhook_sqlite_conn). A SQLAlchemy caller
+    passes `db.connection().connection`, the DBAPI connection the session
+    is already holding. (This used to promise a record_alert_sa() helper
+    'below'; there has never been one — corrected 2026-11-10.)
     """
     if severity not in _VALID_SEVERITIES:
         severity = SEVERITY_WARNING

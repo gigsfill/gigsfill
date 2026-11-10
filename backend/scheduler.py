@@ -196,13 +196,21 @@ TEMPLATE_MAP = {
 
 
 def get_smtp_settings(cursor):
-    """Load SMTP settings from platform_settings"""
+    """Load SMTP settings from platform_settings (DBAPI cursor)."""
     cursor.execute(
         "SELECT setting_key, setting_value FROM platform_settings "
         "WHERE setting_key LIKE '%smtp%' OR setting_key LIKE '%email%'"
     )
-    settings = {row[0]: row[1] for row in cursor.fetchall()}
+    return smtp_config_from_settings({row[0]: row[1] for row in cursor.fetchall()})
 
+
+def smtp_config_from_settings(settings):
+    """Build the config send_email expects from a platform_settings dict.
+
+    Split out of get_smtp_settings so callers holding a SQLAlchemy session
+    rather than a DBAPI cursor can reach the same logic instead of keeping
+    a second copy of it that drifts.
+    """
     smtp_config = {
         'server': 'smtp.gmail.com',
         'port': 587,
@@ -2456,6 +2464,41 @@ def _scheduler_loop():
                 _c.close()
         except Exception as e:
             logger.error(f"Weekly admin digest error: {e}")
+
+        # Self-pay billing — once per calendar day. The job itself decides
+        # whether today is the billing day (it builds invoices only then),
+        # but it runs daily regardless because a failed invoice retries on
+        # its own schedule and must not have to wait for the 1st of next
+        # month. The stamp is a date string, so a scheduler restart inside
+        # the same day cannot double-run it; the unique index on
+        # (venue_id, period) means even that would be harmless.
+        try:
+            from datetime import date as _spd
+            from sqlalchemy import text
+            from backend.db import SessionLocal as _SPSL
+            from backend.services.self_pay_billing import run_billing as _run_billing
+            _spdb = _SPSL()
+            try:
+                _today = _spd.today().isoformat()
+                _stamp = _spdb.execute(text(
+                    "SELECT setting_value FROM platform_settings "
+                    "WHERE setting_key = 'self_pay_billing_last_run'")).scalar()
+                if _stamp != _today:
+                    _res = _run_billing(_spdb)
+                    _spdb.execute(text(
+                        "INSERT INTO platform_settings (setting_key, setting_value) "
+                        "VALUES ('self_pay_billing_last_run', :d) "
+                        "ON CONFLICT(setting_key) DO UPDATE SET setting_value = :d"),
+                        {"d": _today})
+                    _spdb.commit()
+                    if _res.get("built") or _res.get("charged"):
+                        logger.info("[SelfPayBilling] daily run: %d built, %d charged",
+                                    len(_res.get("built") or []),
+                                    len(_res.get("charged") or []))
+            finally:
+                _spdb.close()
+        except Exception as e:
+            logger.error(f"Self-pay billing error: {e}")
 
         # Daily traffic digest — 7am local. Same shape as the weekly one
         # above: a stamp in platform_settings makes it idempotent across

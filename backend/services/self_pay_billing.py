@@ -150,6 +150,102 @@ def is_billing_day(today, billing_day):
 
 
 # ──────────────────────────────────────────────────────────────────────
+# Telling the venue
+# ──────────────────────────────────────────────────────────────────────
+#
+# Every one of these is best-effort and wrapped: an email that fails to
+# render must never roll back a charge that succeeded, nor stop the sweep
+# reaching the next venue.
+
+def _money(cents):
+    return f"${(cents or 0) / 100:,.2f}"
+
+
+def _period_label(period_start):
+    try:
+        return datetime.strptime(period_start, "%Y-%m-%d").strftime("%B %Y")
+    except (TypeError, ValueError):
+        return str(period_start or "")
+
+
+def _fee_summary(db, invoice_id):
+    """'6 x $5.00' when every fee is the same, else a range. The venue is
+    being charged one number for several bookings and should be able to see
+    how it was arrived at without opening the site."""
+    rows = [int(r[0] or 0) for r in db.execute(
+        text("SELECT venue_charge_cents FROM transactions "
+             "WHERE self_pay_invoice_id = :id"), {"id": invoice_id}).fetchall()]
+    if not rows:
+        return ""
+    if len(set(rows)) == 1:
+        return f"{len(rows)} x {_money(rows[0])}"
+    return f"{_money(min(rows))}-{_money(max(rows))} each"
+
+
+def _venue_emails(db, venue_id):
+    """Everyone on the venue account, not just the owner — a multi-user
+    venue's billing contact is often not whoever signed up."""
+    try:
+        from backend.utils import get_all_entity_users
+        return [u["email"] for u in get_all_entity_users(db, "venue", venue_id)
+                if u.get("email")]
+    except Exception as e:
+        logger.warning("[SelfPayBilling] could not resolve venue %s emails: %s",
+                       venue_id, e)
+        return []
+
+
+def _notify_venue(db, venue_id, template_key, variables):
+    """Render a DB template and send it to the venue's users."""
+    try:
+        from backend.scheduler import (render_template, send_email,
+                                       smtp_config_from_settings)
+        settings = {r[0]: r[1] for r in db.execute(
+            text("SELECT setting_key, setting_value FROM platform_settings")
+        ).fetchall()}
+        tpl = db.execute(
+            text("SELECT subject, body FROM email_templates "
+                 "WHERE template_key = :k LIMIT 1"), {"k": template_key}
+        ).mappings().first()
+        if not tpl:
+            logger.warning("[SelfPayBilling] no email template %r", template_key)
+            return 0
+        cfg = smtp_config_from_settings(settings)
+        subject = render_template(tpl["subject"], variables)
+        body = render_template(tpl["body"], variables)
+        sent = 0
+        for addr in _venue_emails(db, venue_id):
+            if send_email(cfg, addr, subject, body):
+                sent += 1
+        logger.info("[SelfPayBilling] %s -> venue %s (%d recipient(s))",
+                    template_key, venue_id, sent)
+        return sent
+    except Exception as e:
+        logger.warning("[SelfPayBilling] %s to venue %s failed: %s",
+                       template_key, venue_id, e)
+        return 0
+
+
+def _invoice_vars(db, invoice, extra=None):
+    n = int(invoice["fee_count"] or 0)
+    v = {
+        "venue_name": db.execute(text("SELECT venue_name FROM venues WHERE id = :v"),
+                                 {"v": invoice["venue_id"]}).scalar() or "your venue",
+        "period_label": _period_label(invoice["period_start"]),
+        "amount": _money(invoice["amount_cents"]),
+        "fee_count": str(n),
+        "fee_plural": "" if n == 1 else "s",
+        "fee_summary": _fee_summary(db, invoice["id"]),
+        "max_attempts": str(MAX_ATTEMPTS),
+        "billing_url": "https://gigsfill.com/app/venue-payments.html",
+        "payments_url": "https://gigsfill.com/app/venue-payments.html",
+        "descriptor": "GIGSFILL FEES",
+    }
+    v.update(extra or {})
+    return v
+
+
+# ──────────────────────────────────────────────────────────────────────
 # Building invoices
 # ──────────────────────────────────────────────────────────────────────
 
@@ -383,7 +479,21 @@ def charge_invoice(db, invoice, stripe=None):
     db.commit()
     logger.info("[SelfPayBilling] invoice #%s PAID — venue %s, $%.2f (PI %s)",
                 inv_id, venue_id, amount / 100, getattr(pi, "id", None))
+    _notify_venue(db, venue_id, "self_pay_invoice_paid",
+                  _invoice_vars(db, invoice,
+                                {"descriptor": _descriptor_text(invoice)}))
     return True, "paid"
+
+
+def _descriptor_text(invoice):
+    """What the venue will actually see on the statement, prefix included."""
+    try:
+        from backend.services import statement_descriptor as sd
+        suffix = sd.for_self_pay_invoice(invoice["period_start"])
+        return f"{sd.configured_prefix()} {suffix}".strip() if suffix \
+            else sd.configured_prefix()
+    except Exception:
+        return "GIGSFILL"
 
 
 def _fail(db, invoice, reason):
@@ -420,7 +530,39 @@ def _fail(db, invoice, reason):
                        "venue=%s reason=%s", inv_id, n, MAX_ATTEMPTS,
                        venue_id, reason)
     db.commit()
+
+    variables = _invoice_vars(db, invoice,
+                              {"reason": reason, "attempt": str(n)})
+    if final:
+        _notify_venue(db, venue_id, "self_pay_venue_suspended", variables)
+        _alert_admin(db, invoice, reason)
+    else:
+        _notify_venue(db, venue_id, "self_pay_invoice_failed", variables)
     return False, reason
+
+
+def _alert_admin(db, invoice, reason):
+    """Final failure is the one case an operator has to know about: a venue
+    has just been pulled off the site over money."""
+    try:
+        from backend.services.system_alerts import (record_alert,
+                                                    SEVERITY_CRITICAL)
+        # record_alert takes a raw DBAPI connection, which is what the
+        # session is holding underneath. (Its docstring points at a
+        # record_alert_sa() for SQLAlchemy callers; no such function
+        # exists — checked 2026-11-10.)
+        raw = db.connection().connection
+        record_alert(
+            raw,
+            alert_type="self_pay_billing_failed",
+            severity=SEVERITY_CRITICAL,
+            message=(f"Self-pay venue {invoice['venue_id']} suspended — "
+                     f"{_money(invoice['amount_cents'])} unpaid for "
+                     f"{_period_label(invoice['period_start'])}"),
+            details=reason,
+        )
+    except Exception as e:
+        logger.warning("[SelfPayBilling] admin alert failed: %s", e)
 
 
 def _void(db, invoice_id, reason):

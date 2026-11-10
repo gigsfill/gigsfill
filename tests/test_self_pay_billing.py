@@ -24,7 +24,7 @@ SCHEMA = [
     """CREATE TABLE platform_settings (
         setting_key TEXT PRIMARY KEY, setting_value TEXT)""",
     """CREATE TABLE venues (
-        id INTEGER PRIMARY KEY AUTOINCREMENT, venue_name TEXT,
+        id INTEGER PRIMARY KEY AUTOINCREMENT, venue_name TEXT, user_id INTEGER,
         payment_status TEXT DEFAULT 'active',
         payment_suspended_at DATETIME, payment_suspension_reason TEXT)""",
     """CREATE TABLE gigs (
@@ -48,6 +48,15 @@ SCHEMA = [
         created_at DATETIME, paid_at DATETIME, notes TEXT)""",
     """CREATE UNIQUE INDEX idx_spi_period
          ON self_pay_invoices(venue_id, period_start, period_end)""",
+    """CREATE TABLE users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT, phone TEXT,
+        sms_carrier TEXT)""",
+    """CREATE TABLE entity_users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, entity_type TEXT,
+        entity_id INTEGER, user_id INTEGER)""",
+    """CREATE TABLE email_templates (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, template_key TEXT,
+        subject TEXT, body TEXT)""",
 ]
 
 
@@ -66,9 +75,21 @@ def db():
     return s
 
 
-def mk_venue(db, name="The Mint", card=True):
-    db.execute(text("INSERT INTO venues (venue_name) VALUES (:n)"), {"n": name})
+def mk_venue(db, name="The Mint", card=True, owner_email=None, extra_users=()):
+    if owner_email or extra_users:
+        db.execute(text("INSERT INTO users (email) VALUES (:e)"),
+                   {"e": owner_email or "owner@example.com"})
+        uid = db.execute(text("SELECT id FROM users ORDER BY id DESC LIMIT 1")).scalar()
+        db.execute(text("INSERT INTO venues (venue_name, user_id) VALUES (:n, :u)"),
+                   {"n": name, "u": uid})
+    else:
+        db.execute(text("INSERT INTO venues (venue_name) VALUES (:n)"), {"n": name})
     vid = db.execute(text("SELECT id FROM venues ORDER BY id DESC LIMIT 1")).scalar()
+    for addr in extra_users:
+        db.execute(text("INSERT INTO users (email) VALUES (:e)"), {"e": addr})
+        euid = db.execute(text("SELECT id FROM users ORDER BY id DESC LIMIT 1")).scalar()
+        db.execute(text("INSERT INTO entity_users (entity_type, entity_id, user_id) "
+                        "VALUES ('venue', :v, :u)"), {"v": vid, "u": euid})
     if card:
         db.execute(
             text("""INSERT INTO entity_payment_settings
@@ -506,3 +527,121 @@ def test_batching_is_what_makes_the_fee_worth_collecting():
     # And the case the minimum exists for: a single $5 fee loses 8.9%.
     lone = 500 - (500 * 0.029 + 30)
     assert round((500 - lone) / 500 * 100, 1) == 8.9
+
+
+# ── what the venue is told ────────────────────────────────────────────────
+#
+# The transport is intercepted in every one of these. Nothing here is
+# allowed to reach a real mailbox.
+
+@pytest.fixture
+def mail(db, monkeypatch):
+    """Capture outgoing mail instead of sending it, and load the real
+    templates so these assert against the copy that actually ships."""
+    from backend.email_templates import TEMPLATES
+    for key in ("self_pay_invoice_paid", "self_pay_invoice_failed",
+                "self_pay_venue_suspended"):
+        db.execute(
+            text("INSERT INTO email_templates (template_key, subject, body) "
+                 "VALUES (:k, :s, :b)"),
+            {"k": key, "s": TEMPLATES[key]["subject"], "b": TEMPLATES[key]["body"]})
+    db.commit()
+
+    sent = []
+
+    def fake_send(cfg, to_email, subject, body, **kw):
+        sent.append({"to": to_email, "subject": subject, "body": body})
+        return True
+
+    import backend.scheduler as sched
+    monkeypatch.setattr(sched, "send_email", fake_send)
+    return sent
+
+
+def test_a_paid_invoice_sends_a_receipt(db, mail):
+    v = mk_venue(db, owner_email="owner@themint.la")
+    for _ in range(6):
+        mk_fee(db, v, 500, "2026-10-14 10:00:00")
+    spb.build_invoices(db, today=NOV)
+    spb.charge_invoice(db, spb.due_invoices(db)[0], stripe=FakeStripe())
+
+    assert len(mail) == 1
+    assert mail[0]["to"] == "owner@themint.la"
+    assert mail[0]["subject"] == "GigsFill fees for October 2026 — $30.00"
+    body = mail[0]["body"]
+    assert "6 bookings" in body and "6 x $5.00" in body
+    assert "$30.00" in body
+    # The reassurance that has to be in a billing email from the platform
+    # their artists are booked through.
+    assert "pay your artists" in body
+    assert "{{" not in body, "an unrendered variable reached the venue"
+
+
+def test_everyone_on_the_venue_account_is_billed_to(db, mail):
+    """A multi-user venue's billing contact is often not whoever signed up."""
+    v = mk_venue(db, owner_email="owner@themint.la",
+                 extra_users=("books@themint.la", "acct@themint.la"))
+    for _ in range(4):
+        mk_fee(db, v, 500, "2026-10-14 10:00:00")
+    spb.build_invoices(db, today=NOV)
+    spb.charge_invoice(db, spb.due_invoices(db)[0], stripe=FakeStripe())
+    assert sorted(m["to"] for m in mail) == [
+        "acct@themint.la", "books@themint.la", "owner@themint.la"]
+
+
+def test_a_declined_card_warns_with_the_attempt_count(db, mail):
+    v = mk_venue(db, owner_email="owner@themint.la")
+    for _ in range(4):
+        mk_fee(db, v, 500, "2026-10-14 10:00:00")
+    spb.build_invoices(db, today=NOV)
+    spb.charge_invoice(db, spb.due_invoices(db)[0],
+                       stripe=FakeStripe(fail="Your card was declined."))
+    assert len(mail) == 1
+    assert mail[0]["subject"].startswith("Card declined")
+    assert "attempt 1 of 3" in mail[0]["body"]
+    assert "Your card was declined." in mail[0]["body"]
+    assert "{{" not in mail[0]["body"]
+
+
+def test_the_last_failure_sends_the_suspension_notice_not_another_warning(db, mail):
+    v = mk_venue(db, owner_email="owner@themint.la")
+    for _ in range(4):
+        mk_fee(db, v, 500, "2026-10-14 10:00:00")
+    spb.build_invoices(db, today=NOV)
+    stripe = FakeStripe(fail="declined")
+    for _ in range(spb.MAX_ATTEMPTS):
+        inv = db.execute(text("SELECT * FROM self_pay_invoices")).mappings().first()
+        spb.charge_invoice(db, inv, stripe=stripe)
+    subjects = [m["subject"] for m in mail]
+    assert sum(s.startswith("Card declined") for s in subjects) == 2
+    assert subjects[-1] == "The Mint is paused — unpaid GigsFill fees"
+    final = mail[-1]["body"]
+    # It must say what has and has not happened, or a venue reads a pause as
+    # a deletion and their artists as cancelled.
+    assert "Nothing has been deleted" in final
+    assert "artists are unaffected" in final
+
+
+def test_a_venue_with_no_users_does_not_break_the_charge(db, mail):
+    """No email address is a reason to log, not to leave the money
+    uncollected."""
+    v = mk_venue(db)                      # no owner row at all
+    for _ in range(4):
+        mk_fee(db, v, 500, "2026-10-14 10:00:00")
+    spb.build_invoices(db, today=NOV)
+    ok, _ = spb.charge_invoice(db, spb.due_invoices(db)[0], stripe=FakeStripe())
+    assert ok is True
+    assert mail == []
+    assert db.execute(text("SELECT status FROM self_pay_invoices")).scalar() == "paid"
+
+
+def test_a_broken_template_does_not_undo_a_successful_charge(db, mail):
+    v = mk_venue(db, owner_email="owner@themint.la")
+    for _ in range(4):
+        mk_fee(db, v, 500, "2026-10-14 10:00:00")
+    spb.build_invoices(db, today=NOV)
+    db.execute(text("DELETE FROM email_templates"))
+    db.commit()
+    ok, _ = spb.charge_invoice(db, spb.due_invoices(db)[0], stripe=FakeStripe())
+    assert ok is True
+    assert db.execute(text("SELECT status FROM self_pay_invoices")).scalar() == "paid"

@@ -11,6 +11,114 @@ logger = logging.getLogger("gigsfill.admin")
 
 TEMPLATES = {
 
+    # ── Self-pay billing ──────────────────────────────────────────
+    # A self-pay venue pays its artists directly, so the ONLY money
+    # GigsFill ever takes from them is the monthly platform fee these
+    # three cover. Sent from services/self_pay_billing.py. Every one of
+    # them says plainly that the artists are unaffected, because a
+    # billing email from the platform their artists are booked through
+    # otherwise reads as though a gig is at risk.
+    "self_pay_invoice_paid": {
+        "subject": "GigsFill fees for {{period_label}} — {{amount}}",
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Your GigsFill fees for {{period_label}}</h1>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Here&#39;s your receipt, {{venue_name}}. You pay your artists directly, so this charge covers only the platform fee on the bookings you made through GigsFill.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background:#f8f9fa;border-radius:6px;margin:0 0 20px 0;"><tbody><tr><td style="padding:16px 20px;font-size:15px;line-height:1.8;color:#111827;"><strong>{{period_label}}</strong><br>{{fee_count}} booking{{fee_plural}} &middot; {{fee_summary}}<br><span style='font-size:19px;font-weight:600;color:#111827;'>{{amount}}</span></td></tr></tbody></table>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">It shows on your card statement as <strong>{{descriptor}}</strong>.</p>
+<a href="{{payments_url}}" target="_blank" style="display:inline-block;background:#8b5cf6;color:#ffffff;padding:12px 26px;border-radius:6px;text-decoration:none;font-size:14px;font-weight:600;">See the bookings</a>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>'''
+    },
+
+    "self_pay_invoice_failed": {
+        "subject": "Card declined — GigsFill fees for {{period_label}}",
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">We couldn&#39;t charge your card</h1>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">{{venue_name}} &mdash; the card on file was declined for your {{period_label}} platform fees.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background:#f8f9fa;border-radius:6px;margin:0 0 20px 0;"><tbody><tr><td style="padding:16px 20px;font-size:15px;line-height:1.8;color:#111827;"><strong>{{period_label}}</strong><br>{{fee_count}} booking{{fee_plural}} &middot; {{fee_summary}}<br><span style='font-size:19px;font-weight:600;color:#111827;'>{{amount}}</span></td></tr></tbody></table>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Reason given: <em>{{reason}}</em></p>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">We&#39;ll try again in 24 hours. This is attempt {{attempt}} of {{max_attempts}} &mdash; after the last one your venue and its open gigs stop showing to artists until the balance clears.</p>
+<a href="{{billing_url}}" target="_blank" style="display:inline-block;background:#8b5cf6;color:#ffffff;padding:12px 26px;border-radius:6px;text-decoration:none;font-size:14px;font-weight:600;">Update your card</a>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>'''
+    },
+
+    "self_pay_venue_suspended": {
+        "subject": "{{venue_name}} is paused — unpaid GigsFill fees",
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Your venue has been paused</h1>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">{{venue_name}} &mdash; we tried {{max_attempts}} times to collect {{amount}} in platform fees for {{period_label}}, and the card was declined each time.</p>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Your venue and its open gigs are no longer showing to artists. Nothing has been deleted &mdash; your calendar, your roster, your contracts and your history are where you left them, and they all come back the moment the balance clears.</p>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Your artists are unaffected. You pay them directly; these fees are only for the booking tools.</p>
+<a href="{{billing_url}}" target="_blank" style="display:inline-block;background:#8b5cf6;color:#ffffff;padding:12px 26px;border-radius:6px;text-decoration:none;font-size:14px;font-weight:600;">Update your card and restore your listings</a>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>'''
+    },
+
+
     # The promise made on the empty-search panel: "we'll email you when
     # GigsFill reaches {city}". Sent by hand from the admin demand map, once
     # per person, never automatically — see routes/coverage.py:notify_town
