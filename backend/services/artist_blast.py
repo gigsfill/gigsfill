@@ -22,7 +22,8 @@ THE RISK, STATED PLAINLY
       * The From is the platform address with the ARTIST's name in front
         of it, and the reply goes to the artist. Someone who gets this
         should know in the first glance who it is from.
-      * The artist attests the list is their own when they import it.
+      * A send past ALERT_OVER raises an operator alert naming the
+        artist and the count.
 
     None of this makes a bought list safe. It makes an honest list
     deliverable and a dishonest one visible.
@@ -40,6 +41,7 @@ from itsdangerous import BadSignature, URLSafeTimedSerializer
 from sqlalchemy import text
 
 from backend.services import artist_contacts as contacts
+from backend.services.showcase_rsvp_links import rsvp_token as _rsvp_token
 
 logger = logging.getLogger("gigsfill.artist_blast")
 
@@ -151,7 +153,7 @@ def _pretty_date(iso):
 
 
 def render_blast(artist_name, showcase, message, rsvp_url, unsub_url,
-                 recipient_name=""):
+                 recipient_name="", rsvp_token=None):
     """One email. Deliberately plain: a wall of design reads as marketing,
     and this is supposed to read as the band asking."""
     when = (_pretty_date(showcase.get("target_date"))
@@ -163,6 +165,26 @@ def render_blast(artist_name, showcase, message, rsvp_url, unsub_url,
     body_lines = "".join(
         f'<p style="margin:0 0 14px 0;font-size:15px;line-height:1.65;color:#374151;">{_esc(p)}</p>'
         for p in str(message or "").strip().split("\n") if p.strip())
+
+    # Three one-tap buttons when we know who we are writing to, and the
+    # old single link when we do not (a preview, or a caller without a
+    # token). See services/showcase_rsvp_links.py for why a click lands on
+    # the page instead of recording the answer by itself.
+    if rsvp_token:
+        from backend.services.showcase_rsvp_links import answer_buttons
+        answer_block = answer_buttons(
+            rsvp_url, rsvp_token,
+            intro="Can you make it? Nothing to pay, and no account needed.")
+    else:
+        answer_block = (
+            '<p style="margin:0 0 18px 0;font-size:15px;line-height:1.65;'
+            'color:#374151;">Let us know if you can make it &mdash; it takes '
+            'one tap, there&#39;s nothing to pay and you don&#39;t need an '
+            'account.</p>\n'
+            f'<a href="{_esc(rsvp_url)}" target="_blank" '
+            'style="display:inline-block;background:#8b5cf6;color:#ffffff;'
+            'padding:13px 28px;border-radius:6px;text-decoration:none;'
+            'font-size:15px;font-weight:600;">Yes, no or maybe &rarr;</a>')
 
     detail = []
     if when:
@@ -183,10 +205,7 @@ def render_blast(artist_name, showcase, message, rsvp_url, unsub_url,
 <tbody><tr><td style="padding:14px 18px;font-size:15px;line-height:1.8;color:#111827;">
 {"<br>".join(detail) if detail else "Details to come"}
 </td></tr></tbody></table>
-<p style="margin:0 0 18px 0;font-size:15px;line-height:1.65;color:#374151;">
-Let us know if you can make it &mdash; it takes one tap, there&#39;s nothing to pay
-and you don&#39;t need an account.</p>
-<a href="{_esc(rsvp_url)}" target="_blank" style="display:inline-block;background:#8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;text-decoration:none;font-size:15px;font-weight:600;">Yes, no or maybe &rarr;</a>
+{answer_block}
 <p style="margin:20px 0 0 0;font-size:13px;line-height:1.6;color:#6b7280;">
 &mdash; {_esc(artist_name)}</p>
 </td></tr>
@@ -314,7 +333,9 @@ def send_blast(db, artist_id, showcase_id, message, subject=None,
             html = render_blast(
                 artist_name, dict(showcase), message, rsvp_url,
                 unsubscribe_url(artist_id, person["email"], base_url),
-                recipient_name=person.get("name") or "")
+                recipient_name=person.get("name") or "",
+                rsvp_token=_rsvp_token(showcase_id, person["email"],
+                                       person.get("name") or ""))
             if sender(person["email"], subject, html):
                 sent += 1
                 db.execute(

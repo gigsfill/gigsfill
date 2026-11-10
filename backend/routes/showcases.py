@@ -434,18 +434,27 @@ def announce_venue(showcase_id: int, request: Request, payload: dict = Body(...)
             db, artist_id, showcase_id,
             venue_name=payload.get("venue_name") or "",
             address=payload.get("address") or "",
+            city=payload.get("city") or "",
+            state=payload.get("state") or "",
             message=payload.get("message") or None)
     except ValueError as e:
         raise HTTPException(400, str(e))
 
     if row["external_gig_id"]:
+        # The artist's own calendar row stops saying TBD. city/state use
+        # COALESCE because announce_venue defaults them to whatever the
+        # showcase already held, and overwriting a town with a blank is
+        # how a gig loses its location.
         db.execute(
             text("""UPDATE artist_external_gigs
                        SET venue_name = :v,
-                           venue_address = COALESCE(NULLIF(:addr, ''), venue_address),
+                           venue_address = :addr,
+                           venue_city  = COALESCE(NULLIF(:city, ''), venue_city),
+                           venue_state = COALESCE(NULLIF(:st, ''), venue_state),
                            updated_at = CURRENT_TIMESTAMP
                      WHERE id = :g AND artist_id = :a"""),
-            {"v": out["venue_name"], "addr": (payload.get("address") or "").strip(),
+            {"v": out["venue_name"], "addr": out["address"],
+             "city": out["city"], "st": out["state"],
              "g": row["external_gig_id"], "a": artist_id})
         db.commit()
     return out
@@ -520,6 +529,13 @@ def public_rsvp(slug: str, request: Request, payload: dict = Body(...),
 
     Changing your mind updates the row rather than adding one: someone who
     said maybe in January and yes in February is one person.
+
+    Two ways in. The page's own form sends an email address. A one-tap
+    button in an email sends `token` instead, signed, so somebody who was
+    already asked does not have to type an address the artist already has
+    — see services/showcase_rsvp_links.py. The token is checked against
+    THIS showcase: a signed token for one showcase must not be able to
+    record an answer against another.
     """
     row = db.execute(
         text("SELECT * FROM artist_showcases WHERE slug = :s"),
@@ -531,18 +547,32 @@ def public_rsvp(slug: str, request: Request, payload: dict = Body(...),
             410, "Replies for this one closed on "
                  f"{row['rsvp_deadline']}. Ask the band if there's still room.")
 
-    email = contacts.normalise_email(payload.get("email"))
-    if not email or "@" not in email:
-        raise HTTPException(400, "We need an email so the artist can tell you "
-                                 "where and when")
+    token_name = ""
+    if payload.get("token"):
+        from backend.services.showcase_rsvp_links import read_rsvp_token
+        tok_showcase, email, token_name = read_rsvp_token(payload.get("token"))
+        if not email or tok_showcase != row["id"]:
+            raise HTTPException(400, "That link doesn't look right. Open the "
+                                     "page and answer there instead.")
+    else:
+        email = contacts.normalise_email(payload.get("email"))
+        if not email or "@" not in email:
+            raise HTTPException(400, "We need an email so the artist can tell "
+                                     "you where and when")
     answer = str(payload.get("answer") or "yes").strip().lower()
     if answer not in ANSWERS:
         raise HTTPException(400, "Answer must be yes, no or maybe")
-    try:
-        party = max(1, min(MAX_PARTY, int(payload.get("party_size") or 1)))
-    except (TypeError, ValueError):
-        party = 1
-    name = contacts.clean_name(payload.get("name"))
+    # Absent, not zero. A one-tap button carries no party size, and
+    # silently resetting someone who said "yes, three of us" back to one
+    # would quietly shrink the headcount the artist takes to a venue.
+    party = None
+    if payload.get("party_size") is not None:
+        try:
+            party = max(1, min(MAX_PARTY, int(payload.get("party_size"))))
+        except (TypeError, ValueError):
+            party = 1
+    name = contacts.clean_name(payload.get("name")) or \
+        contacts.clean_name(token_name)
 
     existing = db.execute(
         text("SELECT id FROM showcase_rsvps WHERE showcase_id = :s AND email = :e"),
@@ -550,7 +580,8 @@ def public_rsvp(slug: str, request: Request, payload: dict = Body(...),
     if existing:
         db.execute(
             text("""UPDATE showcase_rsvps
-                       SET answer = :ans, party_size = :p,
+                       SET answer = :ans,
+                           party_size = COALESCE(:p, party_size, 1),
                            name = COALESCE(NULLIF(:n, ''), name),
                            zip = COALESCE(NULLIF(:z, ''), zip),
                            note = COALESCE(NULLIF(:note, ''), note),
@@ -566,7 +597,7 @@ def public_rsvp(slug: str, request: Request, payload: dict = Body(...),
                        (showcase_id, name, email, answer, party_size, zip, note)
                     VALUES (:s, :n, :e, :ans, :p, :z, :note)"""),
             {"s": row["id"], "n": name or None, "e": email, "ans": answer,
-             "p": party, "z": (payload.get("zip") or "").strip()[:12] or None,
+             "p": party if party is not None else 1, "z": (payload.get("zip") or "").strip()[:12] or None,
              "note": (payload.get("note") or "").strip()[:400] or None})
     db.commit()
 
@@ -578,9 +609,9 @@ def public_rsvp(slug: str, request: Request, payload: dict = Body(...),
                                   city=row["city"], state=row["state"])
 
     t = _tally(db, row["id"])
-    logger.info("[Showcase] %s rsvp %s (party %d) — now %d yes",
+    logger.info("[Showcase] %s rsvp %s (party %s) — now %d yes",
                 row["slug"], answer, party, t["yes"]["replies"])
-    return {"success": True, "answer": answer,
+    return {"success": True, "answer": answer, "name": name or "",
             "yes_count": t["yes"]["replies"], "yes_heads": t["yes"]["heads"]}
 
 

@@ -2545,9 +2545,43 @@
   #extGigModal .ext-sc-list .sc-mail { color: var(--text-gray); font-size: 0.72rem; }
 
   /* The showcase action row in the gig VIEW modal. Scoped to that modal,
-     not #extGigModal, because that is where it renders. */
+     not #extGigModal, because that is where it renders.
+
+     Every one of these needs its own visible edge. Site-wide .btn.ghost is
+     deliberately borderless plain text (gigsfill.css:200), which is right
+     for one cancel link next to a primary button and wrong for a row of
+     five peers -- it read as a sentence of blue words, and you could not
+     tell where one button stopped and the next began. So the outline is
+     declared here rather than by reaching for .ghost-outline, which
+     carries its own padding and font size. */
   #extGigViewShowcase .sc-act {
-    padding: 5px 11px; font-size: 0.72rem; cursor: pointer; white-space: nowrap;
+    padding: 7px 13px;
+    font-size: 0.74rem;
+    font-weight: 600;
+    line-height: 1.2;
+    cursor: pointer;
+    white-space: nowrap;
+    border-radius: 6px;
+    border: 1px solid rgba(255,255,255,0.22) !important;
+    background: rgba(255,255,255,0.05) !important;
+    color: var(--text) !important;
+    transition: background 0.14s, border-color 0.14s, transform 0.14s;
+  }
+  #extGigViewShowcase .sc-act:hover {
+    background: rgba(255,255,255,0.10) !important;
+    border-color: rgba(255,255,255,0.38) !important;
+    transform: translateY(-1px);
+  }
+  /* Email A Venue stays filled: of the five it is the one with a cost,
+     so it should not look like Copy Link. */
+  #extGigViewShowcase .sc-act.primary {
+    background: #8b5cf6 !important;
+    border-color: #8b5cf6 !important;
+    color: #fff !important;
+  }
+  #extGigViewShowcase .sc-act.primary:hover {
+    background: #7c3aed !important;
+    border-color: #7c3aed !important;
   }
 
   #extGigModal .modal-time-row { display: flex; gap: 8px; align-items: center; }
@@ -2862,10 +2896,9 @@
             <button type="button" id="extGigFlyerRemoveBtn" style="padding:5px 12px; background:transparent; border:1px solid rgba(239,68,68,0.35); color:#fca5a5; border-radius:4px; cursor:pointer; font-size:0.78rem;">Remove flyer</button>
           </div>
         </div>
-        <label style="display:flex; align-items:center; gap:8px; font-size:0.78rem; color:var(--text-muted); font-weight:400; margin:0; cursor:pointer;">
-          <input id="extGigFlyerPublic" type="checkbox" checked style="width:auto; margin:0;">
-          <span>Visible to the public on your artist page</span>
-        </label>
+        <!-- No "visible to the public" toggle. Uploading a flyer IS the
+             decision to show it; a second checkbox only created a state
+             where the artist had a flyer and wondered why nobody saw it. -->
       </div>
     </div>
 
@@ -2944,7 +2977,10 @@
 <script src="/app/static/js/artist-booked-gigs-modal.js?v=5"></script>
 <script src="/app/static/js/band-calendar.js?v=36"></script>
 <script src="/app/static/js/artist-availability-marks.js?v=4"></script>
-<script src="/app/static/js/artist-external-gigs.js?v=32"></script>
+<!-- The two showcase dialogs, shared with artist-showcases.html. Must load
+     before artist-external-gigs.js, which calls into window.GfShowcase. -->
+<script src="/app/static/js/showcase-actions.js?v=1"></script>
+<script src="/app/static/js/artist-external-gigs.js?v=33"></script>
 <script src="/app/static/js/artist-book-gigs-init.js?v=18"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=5"></script>
 <script src="/app/static/js/onboarding-checklist.js?v=11" defer></script>

@@ -21,6 +21,24 @@
        above the fold. */
     body { background:#0f1419; }
     .sc-wrap { max-width: 520px; margin: 0 auto; padding: 28px 18px 60px; }
+    /* The "changed your mind?" row on the thank-you screen. Smaller than
+       the three big answer buttons above: this is an afterthought, not
+       the question. */
+    .sc-switch { display:flex; gap:7px; justify-content:center; }
+    .sc-switch button {
+      flex:1 1 0; min-width:0; padding:9px 6px; border-radius:8px;
+      background:rgba(255,255,255,0.05); color:#cbd5e1; cursor:pointer;
+      border:1px solid rgba(255,255,255,0.14);
+      font-size:0.8rem; font-weight:600; font-family:inherit;
+    }
+    .sc-switch button:hover:not(:disabled) {
+      background:rgba(255,255,255,0.10); border-color:rgba(255,255,255,0.3);
+    }
+    .sc-switch button.on {
+      background:rgba(139,92,246,0.18); border-color:#8b5cf6; color:#ddd6fe;
+      cursor:default;
+    }
+    .sc-switch button:disabled { opacity:0.6; cursor:default; }
     .sc-brand { text-align:center; margin-bottom: 22px; }
     .sc-brand img { height: 34px; width:auto; opacity:0.95; }
     .sc-card {
@@ -132,9 +150,22 @@
     return /^[A-Za-z0-9]{4,32}$/.test(q) ? q : "";
   })();
 
+  // A yes / maybe / no button in one of the artist's emails lands here
+  // with ?a= and ?t=. The token identifies who is answering, so there is
+  // nothing to type; the ANSWER is still recorded by this script and not
+  // by the GET, because corporate mail scanners follow every link in a
+  // message and would otherwise file answers on people's behalf.
+  var onetap = (function () {
+    var q = new URLSearchParams(location.search);
+    var a = (q.get("a") || "").toLowerCase();
+    var t = q.get("t") || "";
+    if (["yes", "no", "maybe"].indexOf(a) < 0 || t.length < 8) return null;
+    return { answer: a, token: t };
+  })();
+
   var card = document.getElementById("card");
   var show = null;
-  var answer = "yes";
+  var answer = onetap ? onetap.answer : "yes";
 
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
@@ -255,6 +286,19 @@
     });
   }
 
+  // One POST, two ways of saying who is answering. `body` is built by the
+  // caller so the token path never has to pretend the form exists.
+  async function post(body) {
+    var res = await fetch("/api/public/showcase/" + encodeURIComponent(slug) + "/rsvp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    var data = await res.json().catch(function () { return {}; });
+    if (!res.ok) throw new Error(data.detail || "That didn't go through.");
+    return data;
+  }
+
   async function send() {
     var btn = document.getElementById("send");
     var err = document.getElementById("err");
@@ -269,23 +313,31 @@
     btn.disabled = true;
     btn.textContent = "Sending…";
     try {
-      var res = await fetch("/api/public/showcase/" + encodeURIComponent(slug) + "/rsvp", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: email,
-          name: (document.getElementById("f-name").value || "").trim(),
-          answer: answer,
-          party_size: parseInt(document.getElementById("f-party").value, 10) || 1
-        })
-      });
-      var data = await res.json().catch(function () { return {}; });
-      if (!res.ok) throw new Error(data.detail || "That didn't go through.");
-      done(data);
+      done(await post({
+        email: email,
+        name: (document.getElementById("f-name").value || "").trim(),
+        answer: answer,
+        party_size: parseInt(document.getElementById("f-party").value, 10) || 1
+      }));
     } catch (e) {
       btn.disabled = false;
       btn.textContent = "Send my answer";
       err.innerHTML = '<div class="sc-err">' + esc(e.message) + '</div>';
+    }
+  }
+
+  // Answering from an email button, and switching afterwards. No
+  // party_size: the server keeps whatever was already there rather than
+  // resetting "three of us" to one.
+  async function sendToken(a) {
+    try {
+      done(await post({ token: onetap.token, answer: a }));
+    } catch (e) {
+      // The link is stale, or replies have closed. Fall back to the page
+      // they would have got anyway, with the reason on it.
+      render();
+      var err = document.getElementById("err");
+      if (err) err.innerHTML = '<div class="sc-err">' + esc(e.message) + '</div>';
     }
   }
 
@@ -305,6 +357,23 @@
           : '<p>They’ll email you as soon as a room is locked in.</p>') +
         '';
     }
+    // Switching is offered only on the token path, where we know whose
+    // answer we would be changing. On the form path the email box is
+    // still the way to do it, and three buttons that silently did
+    // nothing would be worse than none.
+    var switcher = "";
+    if (onetap) {
+      var opts = [["yes", "I’m in"], ["maybe", "Maybe"], ["no", "Can’t go"]];
+      switcher =
+        '<p style="margin:20px 0 8px;font-size:0.8rem;color:#64748b;">' +
+        'Changed your mind?</p><div class="sc-switch">' +
+        opts.map(function (o) {
+          return '<button type="button" data-a="' + o[0] + '"' +
+                 (o[0] === data.answer ? ' class="on"' : '') + '>' +
+                 o[1] + '</button>';
+        }).join("") + '</div>';
+    }
+
     card.innerHTML =
       '<div class="sc-done"><div class="tick">' +
       (data.answer === "no" ? "\u{1F44B}" : "\u{1F389}") + '</div>' +
@@ -313,7 +382,18 @@
       (data.answer === "no" ? "" :
         '<p style="margin-top:16px;font-size:0.82rem;color:#64748b;">' +
         'Know someone else who’d come? Send them this page.</p>') +
+      switcher +
       '</div>';
+
+    Array.prototype.forEach.call(card.querySelectorAll(".sc-switch button"), function (b) {
+      b.addEventListener("click", function () {
+        if (b.classList.contains("on")) return;
+        Array.prototype.forEach.call(card.querySelectorAll(".sc-switch button"),
+          function (x) { x.disabled = true; });
+        b.textContent = "…";
+        sendToken(b.getAttribute("data-a"));
+      });
+    });
   }
 
   async function load() {
@@ -327,6 +407,7 @@
       show = await res.json();
       document.title = (show.artist_name ? show.artist_name + " — " : "") +
                        "Are you coming? – GigsFill";
+      if (onetap) return sendToken(onetap.answer);
       render();
     } catch (e) {
       fail("We couldn't load it just now. Try again in a minute.");

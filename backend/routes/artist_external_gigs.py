@@ -20,7 +20,7 @@ Endpoints:
   POST   /api/artists/{artist_id}/external-gigs/{ext_id}/flyer   (multipart, 3MB cap, jpg/png)
   DELETE /api/artists/{artist_id}/external-gigs/{ext_id}/flyer
   GET    /api/artists/{artist_id}/external-gigs/{ext_id}/flyer          (auth)
-  GET    /api/public/artists/{artist_id}/external-gigs/{ext_id}/flyer   (gated on flyer_public=1)
+  GET    /api/public/artists/{artist_id}/external-gigs/{ext_id}/flyer   (public; a flyer that exists is shown)
 """
 import json, os, pathlib, mimetypes
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
@@ -130,24 +130,17 @@ def _validate_payload(data: dict, require_all: bool = True) -> dict:
     if "styles" in data:
         out["styles_json"] = _clean_tag_list(data.get("styles"), _STYLES)
 
-    # Flyer public visibility toggle — accepts bool / 0-1 / "true"/"false"
-    if "flyer_public" in data:
-        v = data.get("flyer_public")
-        if isinstance(v, bool):
-            out["flyer_public"] = 1 if v else 0
-        elif isinstance(v, (int, float)):
-            out["flyer_public"] = 1 if v else 0
-        elif isinstance(v, str):
-            out["flyer_public"] = 1 if v.strip().lower() in ("1", "true", "yes", "on") else 0
-        else:
-            out["flyer_public"] = 1
+    # No flyer_public. There used to be a "visible to the public"
+    # toggle; uploading a flyer is itself the decision to show it. A
+    # stale front-end that still sends the key is ignored here rather
+    # than being allowed to hide a flyer nobody can un-hide from the UI.
     return out
 
 
 def _row_to_dict(r) -> dict:
     """Expand JSON tag columns back to lists so the front-end doesn't parse.
-    Also normalizes flyer fields: `flyer_url` (relative endpoint the front-end
-    can use) and boolean `flyer_public` when present.
+    Also normalizes flyer fields: `flyer_url` (relative endpoint the
+    front-end can use) and its public twin.
     """
     d = dict(r)
     d["lineup"] = json.loads(d.pop("lineup_json") or "[]") if "lineup_json" in d else []
@@ -164,8 +157,6 @@ def _row_to_dict(r) -> dict:
         else:
             d["flyer_url"] = None
             d["flyer_public_url"] = None
-    if "flyer_public" in d:
-        d["flyer_public"] = bool(d["flyer_public"])
     return d
 
 
@@ -186,7 +177,7 @@ def list_external_gigs(artist_id: int, from_date: str = "", to_date: str = "",
     rows = db.execute(text(f"""
         SELECT id, artist_id, venue_name, venue_city, venue_state, venue_address,
                date, start_time, end_time, notes, artist_type, lineup_json, styles_json,
-               flyer_path, flyer_public, flyer_uploaded_at,
+               flyer_path, flyer_uploaded_at,
                created_at, updated_at
         FROM artist_external_gigs
         {where}
@@ -298,8 +289,7 @@ def public_list_external_gigs(artist_id: int, from_date: str = "",
         SELECT id, artist_id, venue_name, venue_city, venue_state, venue_address,
                date, start_time, end_time, notes,
                artist_type, lineup_json, styles_json,
-               CASE WHEN COALESCE(flyer_public,1) = 1 THEN flyer_path ELSE NULL END AS flyer_path,
-               flyer_public, flyer_uploaded_at
+               flyer_path, flyer_uploaded_at
         FROM artist_external_gigs
         {where}
         ORDER BY date ASC, start_time ASC
@@ -333,8 +323,7 @@ def public_list_all_external_gigs(from_date: str = "",
         SELECT eg.id, eg.artist_id, eg.venue_name, eg.venue_city, eg.venue_state,
                eg.venue_address, eg.date, eg.start_time, eg.end_time, eg.notes,
                eg.artist_type, eg.lineup_json, eg.styles_json,
-               CASE WHEN COALESCE(eg.flyer_public,1) = 1 THEN eg.flyer_path ELSE NULL END AS flyer_path,
-               eg.flyer_public, eg.flyer_uploaded_at,
+               eg.flyer_path, eg.flyer_uploaded_at,
                a.name        AS artist_name,
                a.band_formats AS artist_band_formats,
                a.styles       AS artist_styles
@@ -361,7 +350,7 @@ def public_list_all_external_gigs(from_date: str = "",
 # ── FLYER ENDPOINTS ─────────────────────────────────────────────────────────
 def _load_flyer_row(db, artist_id: int, ext_id: int) -> dict:
     row = db.execute(text("""
-        SELECT id, artist_id, flyer_path, COALESCE(flyer_public,1) as flyer_public
+        SELECT id, artist_id, flyer_path
         FROM artist_external_gigs
         WHERE id = :id AND artist_id = :aid
     """), {"id": ext_id, "aid": artist_id}).mappings().first()
@@ -458,7 +447,6 @@ def serve_flyer_auth(artist_id: int, ext_id: int,
 
 @router.get("/api/public/artists/{artist_id}/external-gigs/{ext_id}/flyer")
 def serve_flyer_public(artist_id: int, ext_id: int, db=Depends(get_db)):
-    row = _load_flyer_row(db, artist_id, ext_id)
-    if not row.get("flyer_public"):
-        raise HTTPException(404, "No flyer for this gig")
-    return _serve_flyer_response(row)
+    # Unauthenticated on purpose, and ungated: if the artist uploaded a
+    # flyer for a gig they chose to list, they want it seen.
+    return _serve_flyer_response(_load_flyer_row(db, artist_id, ext_id))

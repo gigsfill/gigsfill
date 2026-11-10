@@ -1018,7 +1018,7 @@ def test_somebody_who_said_no_is_not_emailed_again(db, artists, outbox):
     rsvp(db, row["slug"], "yes@example.com", answer="yes")
     rsvp(db, row["slug"], "no@example.com", answer="no")
     vp.announce_venue(db, a["artist_id"], row["id"], venue_name="The Mint",
-                      sender=outbox)
+                      address="6010 W Pico Blvd", sender=outbox)
     assert [m["to"] for m in outbox.sent] == ["yes@example.com"]
 
 
@@ -1045,7 +1045,59 @@ def test_a_venue_name_is_required_to_announce(db, artists, outbox):
     row = mk(db, a["user"])
     with pytest.raises(ValueError, match="Which venue"):
         vp.announce_venue(db, a["artist_id"], row["id"], venue_name="  ",
-                          sender=outbox)
+                          address="6010 W Pico Blvd", sender=outbox)
+
+
+def test_an_address_is_required_to_announce(db, artists, outbox):
+    """"It's at The Mint" is not an answer to "where do I go on Friday",
+    and the people being emailed cannot ask a follow-up of a send-only
+    mailbox."""
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"])
+    rsvp(db, row["slug"], "y@example.com", answer="yes")
+    with pytest.raises(ValueError, match="address"):
+        vp.announce_venue(db, a["artist_id"], row["id"],
+                          venue_name="The Mint", address="  ", sender=outbox)
+    # And nothing went out, and nothing was confirmed: the guard is before
+    # the write, not after it.
+    assert outbox.sent == []
+    assert db.execute(text("SELECT status FROM artist_showcases WHERE id = :i"),
+                      {"i": row["id"]}).scalar() == "gathering"
+
+
+def test_announcing_stores_the_address_and_can_move_the_town(db, artists, outbox):
+    """The showcase row is what the email and the public page render from,
+    so the address and town have to land on it."""
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"])
+    rsvp(db, row["slug"], "y@example.com", answer="yes")
+    out = vp.announce_venue(db, a["artist_id"], row["id"],
+                            venue_name="The Mint", address="6010 W Pico Blvd",
+                            city="Los Angeles", state="ca", sender=outbox)
+    after = db.execute(text("SELECT * FROM artist_showcases WHERE id = :i"),
+                       {"i": row["id"]}).mappings().first()
+    assert after["venue_address"] == "6010 W Pico Blvd"
+    assert after["city"] == "Los Angeles"
+    assert after["state"] == "CA"          # upper-cased, like the gig form
+    assert out["city"] == "Los Angeles"
+
+
+def test_announcing_without_a_town_keeps_the_one_already_there(db, artists,
+                                                               outbox):
+    """A blank city field must not wipe the town the artist chose when they
+    started the showcase."""
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"])
+    rsvp(db, row["slug"], "y@example.com", answer="yes")
+    vp.announce_venue(db, a["artist_id"], row["id"], venue_name="The Mint",
+                      address="6010 W Pico Blvd", city="", state="",
+                      sender=outbox)
+    after = db.execute(text("SELECT city, state FROM artist_showcases "
+                            "WHERE id = :i"), {"i": row["id"]}).mappings().first()
+    assert after["city"] == "Ventura"
 
 
 def test_announcing_writes_the_venue_onto_the_calendar_row(db, artists, outbox,
@@ -1201,3 +1253,200 @@ def test_the_vanity_route_refuses_reserved_prefixes(db, artists, monkeypatch):
         with pytest.raises(HTTPException) as e:
             main.showcase_page_vanity(vanity=reserved, slug="anything")
         assert e.value.status_code == 404
+
+
+# ── one-tap yes / no / maybe from an email ────────────────────────────────
+
+def test_a_signed_token_answers_without_an_email_address(db, artists):
+    """The whole point: somebody the artist already has on their list does
+    not retype an address the artist already has."""
+    from backend.routes import showcases as sc
+    from backend.services.showcase_rsvp_links import rsvp_token
+    a = artists[0]
+    row = mk(db, a["user"])
+    out = sc.public_rsvp(
+        slug=row["slug"], request=None,
+        payload={"token": rsvp_token(row["id"], "Jo@Example.com", "Jo Blog"),
+                 "answer": "maybe"},
+        db=db)
+    assert out["answer"] == "maybe"
+    got = db.execute(text("SELECT email, name, answer FROM showcase_rsvps "
+                          "WHERE showcase_id = :s"),
+                     {"s": row["id"]}).mappings().first()
+    assert got["email"] == "jo@example.com"      # normalised
+    assert got["name"] == "Jo Blog"              # carried by the token
+    assert got["answer"] == "maybe"
+
+
+def test_a_token_for_one_showcase_cannot_answer_another(db, artists):
+    """Without this check a single valid link would let somebody write a
+    reply onto every other showcase on the platform."""
+    from backend.routes import showcases as sc
+    from backend.services.showcase_rsvp_links import rsvp_token
+    a = artists[0]
+    mine = mk(db, a["user"])
+    theirs = mk(db, artists[1]["user"], city="Ojai")
+    with pytest.raises(HTTPException) as e:
+        sc.public_rsvp(slug=theirs["slug"], request=None,
+                       payload={"token": rsvp_token(mine["id"], "jo@example.com"),
+                                "answer": "yes"}, db=db)
+    assert status_of(e) == 400
+    # Scoped to the two showcases in play: the db fixture is shared across
+    # this module, so a global count would depend on test order.
+    assert db.execute(
+        text("SELECT COUNT(*) FROM showcase_rsvps WHERE showcase_id IN (:a, :b)"),
+        {"a": mine["id"], "b": theirs["id"]}).scalar() == 0
+
+
+def test_a_tampered_token_is_refused(db, artists):
+    from backend.routes import showcases as sc
+    from backend.services.showcase_rsvp_links import rsvp_token
+    a = artists[0]
+    row = mk(db, a["user"])
+    bad = rsvp_token(row["id"], "jo@example.com")[:-3] + "zzz"
+    with pytest.raises(HTTPException) as e:
+        sc.public_rsvp(slug=row["slug"], request=None,
+                       payload={"token": bad, "answer": "yes"}, db=db)
+    assert status_of(e) == 400
+
+
+def test_switching_by_token_keeps_the_party_size(db, artists):
+    """A one-tap button carries no party size. Resetting "three of us" to
+    one would quietly shrink the headcount the artist takes to a venue."""
+    from backend.routes import showcases as sc
+    from backend.services.showcase_rsvp_links import rsvp_token
+    a = artists[0]
+    row = mk(db, a["user"])
+    rsvp(db, row["slug"], "jo@example.com", answer="yes", party_size=3)
+    sc.public_rsvp(slug=row["slug"], request=None,
+                   payload={"token": rsvp_token(row["id"], "jo@example.com"),
+                            "answer": "maybe"}, db=db)
+    got = db.execute(text("SELECT answer, party_size FROM showcase_rsvps "
+                          "WHERE showcase_id = :s"),
+                     {"s": row["id"]}).mappings().first()
+    assert got["answer"] == "maybe"
+    assert got["party_size"] == 3
+
+
+def test_an_explicit_party_size_still_wins(db, artists):
+    """The guard above must not make the form's own number unwritable."""
+    from backend.routes import showcases as sc
+    a = artists[0]
+    row = mk(db, a["user"])
+    rsvp(db, row["slug"], "jo@example.com", answer="yes", party_size=3)
+    sc.public_rsvp(slug=row["slug"], request=None,
+                   payload={"email": "jo@example.com", "answer": "yes",
+                            "party_size": 1}, db=db)
+    assert db.execute(text("SELECT party_size FROM showcase_rsvps "
+                           "WHERE showcase_id = :s"),
+                      {"s": row["id"]}).scalar() == 1
+
+
+def test_a_token_cannot_beat_the_reply_deadline(db, artists):
+    """The deadline is the real gate, which is why the token has no expiry
+    of its own."""
+    from backend.routes import showcases as sc
+    from backend.services.showcase_rsvp_links import rsvp_token
+    a = artists[0]
+    row = mk(db, a["user"], rsvp_deadline="2020-01-01")
+    with pytest.raises(HTTPException) as e:
+        sc.public_rsvp(slug=row["slug"], request=None,
+                       payload={"token": rsvp_token(row["id"], "jo@example.com"),
+                                "answer": "yes"}, db=db)
+    assert status_of(e) == 410
+
+
+def test_the_ask_email_carries_three_one_tap_buttons(db, artists, outbox,
+                                                     monkeypatch):
+    from backend.services import artist_blast as ab
+    from backend.routes import showcases as sc
+    a = artists[0]
+    row = mk(db, a["user"])
+    sc.add_contacts(request=None, payload={"contacts": "jo@example.com"},
+                    user=a["user"], db=db)
+    monkeypatch.setattr(ab, "last_blast_at", lambda *x: None)
+    ab.send_blast(db, a["artist_id"], row["id"], message="Can you come?",
+                  sender=outbox)
+    html = outbox.sent[0]["html"]
+    for answer in ("a=yes", "a=maybe", "a=no"):
+        assert answer in html, answer
+    assert "t=" in html
+
+
+def test_the_confirmation_email_asks_again_with_buttons(db, artists, outbox):
+    """Someone who said yes to "somewhere in Ventura" has not agreed to a
+    Tuesday across town, and someone who said no may well come now there
+    is a venue and a time."""
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"], start_time="19:00", end_time="22:00")
+    rsvp(db, row["slug"], "jo@example.com", answer="yes")
+    vp.announce_venue(db, a["artist_id"], row["id"], venue_name="The Mint",
+                      address="6010 W Pico Blvd", sender=outbox)
+    html = outbox.sent[0]["html"]
+    for answer in ("a=yes", "a=maybe", "a=no"):
+        assert answer in html, answer
+
+
+def test_the_default_announcement_quotes_the_date_times_and_address(db, artists):
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"], start_time="19:00", end_time="22:00")
+    showcase = db.execute(text("SELECT * FROM artist_showcases WHERE id = :i"),
+                          {"i": row["id"]}).mappings().first()
+    msg = vp.default_confirmation(dict(showcase), "The Mint", "6010 W Pico Blvd")
+    assert "Great news!" in msg
+    assert "February 22, 2027" in msg
+    assert "7:00 PM" in msg and "10:00 PM" in msg
+    assert "The Mint" in msg
+    assert "6010 W Pico Blvd" in msg
+
+
+def test_a_blank_message_falls_back_to_the_written_one(db, artists, outbox):
+    """The artist clearing the box must not send an empty email."""
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"])
+    rsvp(db, row["slug"], "jo@example.com", answer="yes")
+    vp.announce_venue(db, a["artist_id"], row["id"], venue_name="The Mint",
+                      address="6010 W Pico Blvd", message="   ", sender=outbox)
+    assert "Great news!" in outbox.sent[0]["html"]
+
+
+def test_the_one_tap_answer_is_not_recorded_by_the_link_itself(db, artists):
+    """Mail scanners follow every URL in a message. If a GET recorded the
+    answer they would file replies on behalf of people who never opened
+    the mail, and the artist would carry that number into a venue.
+
+    So the ONLY route that writes an RSVP is the POST. Asserted against
+    the app's own route table rather than by reading the page, because the
+    page is not what a scanner talks to."""
+    import backend.main as main
+    # Only the PUBLIC rsvp path. /api/showcases/{id}/rsvps is the artist
+    # reading their own replies behind auth, and is meant to be a GET.
+    writers = [
+        r.path for r in main.app.routes
+        if "/api/public/showcase" in getattr(r, "path", "")
+        and "rsvp" in getattr(r, "path", "")
+        and set(getattr(r, "methods", []) or []) & {"GET", "HEAD"}
+    ]
+    assert writers == [], writers
+
+
+def test_the_one_tap_landing_posts_from_javascript(db):
+    """The other half of the guard above: the page has to do the writing,
+    and it has to read the answer out of the query string to do it."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "app" / "showcase.html").read_text()
+    assert 'q.get("a")' in src
+    assert 'q.get("t")' in src
+    # The call site, not just the function: deleting this one line is what
+    # would quietly turn a one-tap button back into "here is a form".
+    assert "return sendToken(onetap.answer);" in src
+    # And the token goes in the POST body, not appended to the URL.
+    assert "token: onetap.token" in src
+    # The answer is recorded BEFORE the form is painted, or the person
+    # would see the question again having just answered it. load() is the
+    # only place that may paint it, so the tap has to be handled there.
+    load_fn = src[src.index("async function load()"):]
+    assert load_fn.index("sendToken(onetap.answer)") < load_fn.index("render();")

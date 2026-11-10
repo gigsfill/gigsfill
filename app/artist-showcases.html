@@ -15,9 +15,19 @@
 <script src="/app/static/js/auth.guard.js?v=5"></script>
 <script src="/app/static/js/api-globals.js?v=13"></script>
 <script src="/app/static/js/gf-modals.js?v=13"></script>
+<!-- us-states + city autocomplete: the "We Got A Venue" dialog in
+     showcase-actions.js uses the same state dropdown and city lookup as the
+     gig modal on the calendar. Both degrade to plain text if absent. -->
+<script src="/app/static/js/us-states.js"></script>
+<script src="/app/static/js/city-autocomplete.js"></script>
+<script src="/app/static/js/showcase-actions.js?v=1"></script>
 <style>
   .sh-wrap { max-width: 1000px; margin: 0 auto; padding: 28px 20px 80px; }
-  .sh-lead { color:#94a3b8; font-size:0.9rem; line-height:1.7; margin:0 0 22px; max-width:66ch; }
+  /* No max-width. 66ch is the right measure for an essay and the wrong
+     one here: the panels below run the full 1000px, so a lead that stopped
+     two thirds of the way across read as a mistake rather than as
+     typography. */
+  .sh-lead { color:#94a3b8; font-size:0.9rem; line-height:1.7; margin:0 0 22px; }
   .sh-panel {
     background:#141821; border:1px solid rgba(255,255,255,0.08);
     border-radius:12px; padding:20px 22px; margin-bottom:18px;
@@ -115,65 +125,26 @@
     <em>"we'll bring a crowd"</em>.
     Nobody is charged anything &mdash; this is a headcount, not a ticket.
   </p>
+  <p class="sh-lead" style="margin-top:-12px;">
+    You start one on your calendar: <strong>Add Gig Not Booked With GigsFill</strong>,
+    then tick <strong>Make This a Showcase Gig?</strong> &mdash; the date, the town
+    and the times are already there. This page is where they all live afterwards,
+    along with the list of people you email about them.
+  </p>
 
-  <!-- ── new showcase ─────────────────────────────────────────────
-       Collapsed. Showcases are normally created from the gig modal on the
-       calendar, where the date, the town and the times are already typed.
-       Having the same form open here made this page look like a place you
-       have to re-enter everything. -->
-  <details class="sh-panel" style="padding:14px 18px;">
-    <summary style="cursor:pointer;font-size:0.88rem;color:#f3f4f6;font-weight:600;">
-      Start one from scratch
-      <span style="color:#94a3b8;font-weight:400;font-size:0.78rem;">&mdash;
-        or tick <strong>Make This a Showcase Gig?</strong> when you add a gig
-        on your calendar, where the date and town are already filled in</span>
-    </summary>
-    <div style="margin-top:14px;">
-      <div class="sh-grid" style="margin-bottom:12px;">
-        <div class="sh-field">
-          <label for="n-city">Town *</label>
-          <input id="n-city" type="text" placeholder="Ventura">
-        </div>
-        <div class="sh-field">
-          <label for="n-state">State</label>
-          <input id="n-state" type="text" maxlength="2" placeholder="CA">
-        </div>
-        <div class="sh-field">
-          <label for="n-date">Date</label>
-          <input id="n-date" type="date">
-        </div>
-        <div class="sh-field">
-          <label for="n-window">…or a rough window</label>
-          <input id="n-window" type="text" placeholder="early July">
-        </div>
-        <div class="sh-field">
-          <label for="n-deadline">Reply by</label>
-          <input id="n-deadline" type="date">
-        </div>
-        <div class="sh-field">
-          <label for="n-target">Headcount you're after</label>
-          <input id="n-target" type="number" min="0" placeholder="40">
-        </div>
-      </div>
-      <div class="sh-field" style="margin-bottom:10px;">
-        <label for="n-title">Headline</label>
-        <input id="n-title" type="text" placeholder="Cannons in Ventura">
-      </div>
-      <div class="sh-field" style="margin-bottom:14px;">
-        <label for="n-pitch">A line or two for your people</label>
-        <textarea id="n-pitch" placeholder="Two sets, all originals, done by 10. We'll bring the PA."></textarea>
-      </div>
-      <button class="sh-btn" id="createBtn">Create The Page</button>
-      <span id="createMsg" style="margin-left:10px;font-size:0.8rem;"></span>
-    </div>
-  </details>
+  <!-- There is no "create a showcase" form on this page any more.
+       A showcase is a gig: it has a date, a town and a time, and the
+       artist already types all three into the Add Gig modal on their
+       calendar. A second form here meant two ways to make the same thing,
+       which is two things to keep in step and one more place to wonder
+       which one is real. The calendar is the one way in. -->
 
   <!-- ── my showcases ───────────────────────────────────────────── -->
   <div id="list"></div>
 
   <!-- ── contacts ───────────────────────────────────────────────── -->
   <div class="sh-panel" id="contactsPanel">
-    <h2>My list <span id="contactCount" style="color:#94a3b8;font-weight:400;"></span></h2>
+    <h2>My List <span id="contactCount" style="color:#94a3b8;font-weight:400;"></span></h2>
     <p class="sub">
       Paste them in however they come &mdash; one per line, a mail client's
       To: line, a spreadsheet column, "Jo Blog &lt;jo@example.com&gt;". We'll
@@ -234,7 +205,9 @@
     var el = $("list");
     if (!state.showcases.length) {
       el.innerHTML = '<div class="sh-panel sh-empty">' +
-        "No showcases yet. Create one above, then send the link to your people." +
+        "No showcases yet. Add a gig on your calendar and tick " +
+        "<strong>Make This a Showcase Gig?</strong> \u2014 then the link to " +
+        "send out shows up here." +
         "</div>";
       return;
     }
@@ -311,37 +284,8 @@
   }
 
   window.shCopy = function (url, btn) {
-    var done = function () {
-      btn.textContent = "Copied \u2713";
-      setTimeout(function () { btn.textContent = "Copy Link"; }, 2200);
-    };
-    try {
-      navigator.clipboard.writeText(url).then(done, function () { prompt("Copy this link:", url); });
-    } catch (e) { prompt("Copy this link:", url); }
+    return window.GfShowcase.copyLink(url, btn);
   };
-
-  $("createBtn").addEventListener("click", async function () {
-    var btn = this, msg = $("createMsg");
-    btn.disabled = true;
-    try {
-      await window.apiPostSafe("/api/showcases", {
-        city: $("n-city").value.trim(),
-        state: $("n-state").value.trim(),
-        target_date: $("n-date").value || null,
-        rsvp_deadline: $("n-deadline").value || null,
-        window_text: $("n-window").value.trim(),
-        title: $("n-title").value.trim(),
-        pitch: $("n-pitch").value.trim(),
-        target_headcount: $("n-target").value || null,
-      });
-      ["n-title", "n-pitch", "n-window"].forEach(function (i) { $(i).value = ""; });
-      say(msg, "Created — copy the link and send it out.", true);
-      await load();
-    } catch (e) {
-      say(msg, e.message, false);
-    }
-    btn.disabled = false;
-  });
 
   window.shWho = async function (id) {
     try {
@@ -361,7 +305,7 @@
         "</div>";
       }).join("");
       window.showStyledModal(
-        "Who replied",
+        "Who Replied",
         rows ? '<div style="max-height:50vh;overflow-y:auto;">' + rows + "</div>" +
                '<p style="margin:12px 0 0;font-size:0.76rem;color:#94a3b8;">' +
                "These people are on your list. They are never shown to a venue " +
@@ -369,7 +313,7 @@
              : '<p style="margin:0;">Nobody yet. Send the link out.</p>',
         [{ text: "Close", style: "ghost" }], { size: "md" });
     } catch (e) {
-      window.showErrorModal("Could not load", e.message);
+      window.showErrorModal("Could Not Load", e.message);
     }
   };
 
@@ -377,9 +321,9 @@
     var pre;
     try {
       pre = await window.apiGetSafe("/api/showcases/" + id + "/blast-preview");
-    } catch (e) { return window.showErrorModal("Could not check", e.message); }
+    } catch (e) { return window.showErrorModal("Could Not Check", e.message); }
 
-    if (pre.blocked) return window.showErrorModal("Not right now", pre.blocked);
+    if (pre.blocked) return window.showErrorModal("Not Right Now", pre.blocked);
 
     var body =
       '<p style="margin:0 0 12px;">This goes to <strong>' + pre.recipients +
@@ -409,7 +353,7 @@
         "Every email carries an unsubscribe link, and anyone who uses it is off " +
         "your list for good." + "</p>";
 
-    window.showStyledModal("Email my list", body, [
+    window.showStyledModal("Email My List", body, [
       { text: "Cancel", style: "ghost" },
       { text: "Send", style: "primary", onClick: async function () {
           var subject = ($("bl-subject") || {}).value || "";
@@ -422,7 +366,7 @@
               "Went to " + out.sent + " of " + out.recipients +
               (out.failed ? " — " + out.failed + " didn't go through." : "."));
           } catch (e) {
-            window.showErrorModal("Not sent", e.message);
+            window.showErrorModal("Not Sent", e.message);
           }
           load();
         } },
@@ -431,130 +375,30 @@
 
   // Same two actions as the gig modal on the calendar, so an artist who
   // learns them in one place knows them in the other.
-  window.shPitchVenue = async function (id) {
-    var d;
-    try { d = await window.apiGetSafe("/api/showcases/" + id + "/venue-pitch"); }
-    catch (e) { return window.showErrorModal("Could not load", e.message); }
-
-    var fld = function (fid, label, ph, type) {
-      return '<div style="margin-bottom:9px;"><label style="display:block;' +
-        'font-size:0.72rem;color:#94a3b8;margin-bottom:4px;">' + label + "</label>" +
-        '<input id="' + fid + '" type="' + (type || "text") + '" placeholder="' + ph +
-        '" style="width:100%;padding:8px 10px;border-radius:7px;background:#0f1219;' +
-        'color:#f1f5f9;border:1px solid rgba(255,255,255,0.14);box-sizing:border-box;"></div>';
-    };
-    var already = (d.already || []).filter(function (x) { return x.sent; })
-      .map(function (x) { return esc(x.venue_name || x.venue_email); }).join(", ");
-
-    window.showStyledModal("Email A Venue",
-      '<div style="background:rgba(139,92,246,0.10);border-left:3px solid #8b5cf6;' +
-      'border-radius:0 7px 7px 0;padding:10px 13px;margin-bottom:12px;color:#c4b5fd;' +
-      'font-size:0.8rem;line-height:1.6;">' + d.headcount_line +
-      '<div style="color:#94a3b8;font-size:0.72rem;margin-top:5px;">Goes in the ' +
-      "email exactly like that &mdash; replies, not ticket sales.</div></div>" +
-      (already ? '<div style="font-size:0.75rem;color:#fbbf24;margin-bottom:10px;">' +
-        "Already asked: " + already + "</div>" : "") +
-      fld("vp2-email", "Venue booking email", "booking@thevenue.com", "email") +
-      fld("vp2-venue", "Venue name (optional)", "The Mint") +
-      fld("vp2-contact", "Who you are writing to (optional)", "Dana") +
-      '<div><label style="display:block;font-size:0.72rem;color:#94a3b8;' +
-      'margin-bottom:4px;">Your message</label><textarea id="vp2-message" ' +
-      'style="width:100%;min-height:120px;padding:8px 10px;border-radius:7px;' +
-      'background:#0f1219;color:#f1f5f9;font-family:inherit;' +
-      'border:1px solid rgba(255,255,255,0.14);box-sizing:border-box;">' +
-      esc(d.message) + "</textarea></div>",
-      [{ text: "Cancel", style: "ghost" },
-       { text: "Send", style: "primary", onClick: async function () {
-           var body = {
-             venue_email: ($("vp2-email") || {}).value || "",
-             venue_name: ($("vp2-venue") || {}).value || "",
-             contact_name: ($("vp2-contact") || {}).value || "",
-             message: ($("vp2-message") || {}).value || "",
-           };
-           if (window.closeAllModals) window.closeAllModals();
-           try {
-             var out = await window.apiPostSafe(
-               "/api/showcases/" + id + "/venue-pitch", body);
-             window.showSuccessModal("Sent",
-               "Your pitch went to " + out.venue_email + ". Replies come to you.");
-           } catch (e) { window.showErrorModal("Not sent", e.message); }
-           load();
-         } }],
-      { size: "md" });
+  // Both dialogs come from showcase-actions.js, shared with the gig modal
+  // on the calendar. shConfirm() used to live here too -- a second, simpler
+  // "got a venue?" that set the name and told nobody; nothing called it.
+  window.shPitchVenue = function (id) {
+    window.GfShowcase.pitchVenue(id, load);
   };
 
   window.shLockIn = function (id) {
-    var fld = function (fid, label, ph) {
-      return '<div style="margin-bottom:9px;"><label style="display:block;' +
-        'font-size:0.72rem;color:#94a3b8;margin-bottom:4px;">' + label + "</label>" +
-        '<input id="' + fid + '" type="text" placeholder="' + ph +
-        '" style="width:100%;padding:8px 10px;border-radius:7px;background:#0f1219;' +
-        'color:#f1f5f9;border:1px solid rgba(255,255,255,0.14);box-sizing:border-box;"></div>';
-    };
-    window.showStyledModal("We Got A Venue",
-      '<p style="margin:0 0 12px;">This turns the showcase into a real gig. ' +
-      "Everyone who said <strong>yes</strong> or <strong>maybe</strong> gets an " +
-      "email with the venue, the date and the time. People who said they " +
-      "couldn't make it are left alone.</p>" +
-      fld("lv2-venue", "Venue name", "The Mint") +
-      fld("lv2-address", "Address (optional)", "6010 W Pico Blvd, Los Angeles") +
-      '<div><label style="display:block;font-size:0.72rem;color:#94a3b8;' +
-      'margin-bottom:4px;">Anything to add? (optional)</label>' +
-      '<textarea id="lv2-message" placeholder="Leave it empty and we\'ll write it." ' +
-      'style="width:100%;min-height:80px;padding:8px 10px;border-radius:7px;' +
-      'background:#0f1219;color:#f1f5f9;font-family:inherit;' +
-      'border:1px solid rgba(255,255,255,0.14);box-sizing:border-box;"></textarea></div>',
-      [{ text: "Cancel", style: "ghost" },
-       { text: "Confirm & Tell Everyone", style: "primary", onClick: async function () {
-           var body = {
-             venue_name: ($("lv2-venue") || {}).value || "",
-             address: ($("lv2-address") || {}).value || "",
-             message: ($("lv2-message") || {}).value || "",
-           };
-           if (window.closeAllModals) window.closeAllModals();
-           try {
-             var out = await window.apiPostSafe(
-               "/api/showcases/" + id + "/announce-venue", body);
-             window.showSuccessModal("Locked in",
-               out.venue_name + " is on the gig, and " + out.notified + " of " +
-               out.recipients + " were told." +
-               (out.failed ? " " + out.failed + " didn't go through." : ""));
-           } catch (e) { window.showErrorModal("Not confirmed", e.message); }
-           load();
-         } }],
-      { size: "md" });
-  };
-
-  window.shConfirm = function (id) {
-    window.showStyledModal("Got a venue?",
-      '<div><label style="display:block;font-size:0.74rem;color:#94a3b8;margin-bottom:5px;">' +
-      "Venue name</label>" +
-      '<input id="cf-venue" type="text" style="width:100%;padding:9px 11px;border-radius:8px;' +
-      'background:#0f1219;color:#f1f5f9;border:1px solid rgba(255,255,255,0.14);' +
-      'box-sizing:border-box;"></div>' +
-      '<p style="margin:10px 0 0;font-size:0.76rem;color:#94a3b8;">' +
-      "Everyone who said yes will see it on the page when they check back." + "</p>",
-      [{ text: "Cancel", style: "ghost" },
-       { text: "Confirm", style: "primary", onClick: async function () {
-           var v = ($("cf-venue") || {}).value || "";
-           if (window.closeAllModals) window.closeAllModals();
-           try {
-             await window.apiPutSafe("/api/showcases/" + id,
-                                     { venue_name: v, status: "confirmed" });
-           } catch (e) { window.showErrorModal("Could not save", e.message); }
-           load();
-         } }], { size: "sm" });
+    var sc = null;
+    for (var i = 0; i < state.showcases.length; i++) {
+      if (state.showcases[i].id === id) { sc = state.showcases[i]; break; }
+    }
+    window.GfShowcase.lockIn(id, sc || {}, load);
   };
 
   window.shDelete = function (id) {
-    window.showStyledModal("Delete this showcase?",
+    window.showStyledModal("Delete This Showcase?",
       '<p style="margin:0;">The page stops working and the replies go with it. ' +
       "They were given for this show, so we don't keep them attached to nothing.</p>",
       [{ text: "Cancel", style: "ghost" },
        { text: "Delete", style: "danger", onClick: async function () {
            if (window.closeAllModals) window.closeAllModals();
            try { await window.apiDeleteSafe("/api/showcases/" + id); }
-           catch (e) { window.showErrorModal("Could not delete", e.message); }
+           catch (e) { window.showErrorModal("Could Not Delete", e.message); }
            load();
          } }], { size: "sm", tone: "warning" });
   };
@@ -611,7 +455,7 @@
 
   window.shDropContact = async function (id) {
     try { await window.apiDeleteSafe("/api/artist/contacts/" + id); }
-    catch (e) { window.showErrorModal("Could not remove", e.message); }
+    catch (e) { window.showErrorModal("Could Not Remove", e.message); }
     loadContacts();
   };
 

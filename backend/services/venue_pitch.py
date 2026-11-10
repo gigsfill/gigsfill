@@ -134,6 +134,31 @@ def default_message(artist_name, showcase, tally):
     )
 
 
+def default_confirmation(showcase, venue_name, address=""):
+    """What the artist sees in "Anything to add?", and can rewrite.
+
+    They already typed the venue and the address into the form directly
+    above the box; asking them to type it again in prose is how a feature
+    stops being used. The facts also appear in the email's own details
+    block, so this line is the band's voice and the block is the record.
+    """
+    when = _pretty_date(showcase.get("target_date")) or \
+        (showcase.get("window_text") or "the date we asked you about")
+    times = time_range(showcase)
+    where = ", ".join(x for x in (address,
+                                  showcase.get("city"),
+                                  showcase.get("state")) if x)
+    return (
+        "Great news! We booked a venue, so the gig on "
+        + when + (f", {times}" if times else "")
+        + f", is happening at {venue_name}"
+        + (f", {where}" if where else "") + ".\n\n"
+        "Let us know below if you can still make it \u2014 even if you "
+        "already told us, it helps to know for sure now there's a room "
+        "and a time."
+    )
+
+
 def render_pitch(artist_name, showcase, tally, message, rsvp_url,
                  contact_name="", artist_url=None):
     when = _pretty_date(showcase.get("target_date")) or \
@@ -268,11 +293,12 @@ def send_pitch(db, artist_id, showcase_id, venue_email, message,
 # ──────────────────────────────────────────────────────────────────────
 
 def render_confirmation(artist_name, showcase, message, rsvp_url,
-                        recipient_name=""):
+                        recipient_name="", rsvp_token=None):
     when = _pretty_date(showcase.get("target_date")) or \
         (showcase.get("window_text") or "")
     times = time_range(showcase)
     where = ", ".join(x for x in (showcase.get("city"), showcase.get("state")) if x)
+    street = (showcase.get("venue_address") or "").strip()
     venue = showcase.get("venue_name") or ""
     greeting = f"Hi {_esc(recipient_name.split()[0])}," if recipient_name.strip() else "Hi,"
 
@@ -287,8 +313,26 @@ def render_confirmation(artist_name, showcase, message, rsvp_url,
         facts.append(_esc(when))
     if times:
         facts.append(_esc(times))
+    if street:
+        facts.append(_esc(street))
     if where:
         facts.append(_esc(where))
+
+    # Ask again, with buttons. Someone who said yes to "somewhere in
+    # Ventura" has not agreed to this Tuesday across town, and someone
+    # who said no may well come now there is a venue and a time. This is
+    # the one moment the artist gets a second, better answer.
+    if rsvp_token:
+        from backend.services.showcase_rsvp_links import answer_buttons
+        answer_block = answer_buttons(
+            rsvp_url, rsvp_token,
+            intro="Now you know where and when \u2014 are you in?")
+    else:
+        answer_block = (
+            f'<a href="{_esc(rsvp_url)}" target="_blank" '
+            'style="display:inline-block;background:#8b5cf6;color:#ffffff;'
+            'padding:13px 28px;border-radius:6px;text-decoration:none;'
+            'font-size:15px;font-weight:600;">See the details &rarr;</a>')
 
     return f"""<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color:#f8f9fa;">
 <tbody><tr><td style="padding:36px 18px;">
@@ -302,13 +346,13 @@ def render_confirmation(artist_name, showcase, message, rsvp_url,
 <tbody><tr><td style="padding:15px 18px;font-size:16px;line-height:1.8;color:#111827;">
 {"<br>".join(facts) if facts else "Details to come"}
 </td></tr></tbody></table>
-<a href="{_esc(rsvp_url)}" target="_blank" style="display:inline-block;background:#8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;text-decoration:none;font-size:15px;font-weight:600;">See the details &rarr;</a>
+{answer_block}
 <p style="margin:20px 0 0 0;font-size:13px;line-height:1.6;color:#6b7280;">
 See you there,<br>{_esc(artist_name)}</p>
 </td></tr>
 <tr><td style="padding:18px 36px 22px 36px;background:#f8f9fa;border-top:1px solid #eee;">
 <p style="margin:0;color:#9ca3af;font-size:11px;text-align:center;">
-You said you would come, which is why you are getting this.
+You replied about this night, which is why you are getting this.
 Sent with <a href="https://gigsfill.com" style="color:#9ca3af;text-decoration:none;">GigsFill</a>.</p>
 </td></tr>
 </tbody></table>
@@ -316,12 +360,19 @@ Sent with <a href="https://gigsfill.com" style="color:#9ca3af;text-decoration:no
 
 
 def announce_venue(db, artist_id, showcase_id, venue_name, message=None,
-                   address=None, base_url="https://gigsfill.com", sender=None):
+                   address=None, city=None, state=None,
+                   base_url="https://gigsfill.com", sender=None):
     """Lock in the room and tell everyone who said yes or maybe.
 
     Only yes and maybe: someone who said they could not make it has not
     asked for a follow-up, and mailing them anyway is how a band's own
     list turns into a list people leave.
+
+    The venue, street, town and state are WRITTEN to the showcase row
+    before the emails render, so the details block in the mail and the
+    public page can never disagree with each other -- rendering from the
+    arguments while the row said something else was the obvious way to
+    get that wrong.
     """
     showcase = db.execute(
         text("SELECT * FROM artist_showcases WHERE id = :i AND artist_id = :a"),
@@ -331,14 +382,27 @@ def announce_venue(db, artist_id, showcase_id, venue_name, message=None,
     venue_name = str(venue_name or "").strip()[:160]
     if not venue_name:
         raise ValueError("Which venue?")
+    address = str(address or "").strip()[:300]
+    if not address:
+        # Mandatory, like the name. "It's at The Mint" is not an answer
+        # to "where do I go on Friday", and the people being emailed
+        # cannot ask a follow-up question of a send-only mailbox.
+        raise ValueError("We need the address so your people know where to go")
+    city = str(city or "").strip()[:120]
+    state = str(state or "").strip().upper()[:2]
 
     db.execute(
         text("""UPDATE artist_showcases
-                   SET venue_name = :v, status = 'confirmed',
+                   SET venue_name = :v,
+                       venue_address = :addr,
+                       city  = COALESCE(NULLIF(:city, ''), city),
+                       state = COALESCE(NULLIF(:st, ''), state),
+                       status = 'confirmed',
                        confirmed_at = COALESCE(confirmed_at, CURRENT_TIMESTAMP),
                        updated_at = CURRENT_TIMESTAMP
                  WHERE id = :i AND artist_id = :a"""),
-        {"v": venue_name, "i": showcase_id, "a": artist_id})
+        {"v": venue_name, "addr": address, "city": city, "st": state,
+         "i": showcase_id, "a": artist_id})
     db.commit()
     showcase = db.execute(
         text("SELECT * FROM artist_showcases WHERE id = :i"),
@@ -354,11 +418,8 @@ def announce_venue(db, artist_id, showcase_id, venue_name, message=None,
         text("SELECT name FROM artists WHERE id = :a"), {"a": artist_id}
     ).scalar() or "The band"
 
-    if not message:
-        message = (f"We got a room. {venue_name} said yes, so the night is "
-                   "on — thanks for putting your name down, it's the reason "
-                   "this happened."
-                   + (f"\n\nAddress: {address}" if address else ""))
+    if not str(message or "").strip():
+        message = default_confirmation(dict(showcase), venue_name, address)
 
     if sender is None:
         from backend.scheduler import send_email as _send, smtp_config_from_settings
@@ -376,13 +437,16 @@ def announce_venue(db, artist_id, showcase_id, venue_name, message=None,
 
     from backend.routes.showcases import share_url as _share
     _share_url = _share(db, artist_id, showcase["slug"], base_url)
+    from backend.services.showcase_rsvp_links import rsvp_token
     subject = f"It's on — {artist_name} at {venue_name}"[:160]
     sent = failed = 0
     for person in people:
         try:
-            html = render_confirmation(artist_name, dict(showcase), message,
-                                       _share_url,
-                                       recipient_name=person["name"] or "")
+            html = render_confirmation(
+                artist_name, dict(showcase), message, _share_url,
+                recipient_name=person["name"] or "",
+                rsvp_token=rsvp_token(showcase_id, person["email"],
+                                      person["name"] or ""))
             if sender(person["email"], subject, html):
                 sent += 1
             else:
@@ -394,5 +458,7 @@ def announce_venue(db, artist_id, showcase_id, venue_name, message=None,
 
     logger.info("[VenuePitch] showcase %s confirmed at %s — told %d of %d",
                 showcase_id, venue_name, sent, len(people))
-    return {"venue_name": venue_name, "notified": sent, "failed": failed,
-            "recipients": len(people)}
+    return {"venue_name": venue_name, "address": address,
+            "city": city or (showcase["city"] or ""),
+            "state": state or (showcase["state"] or ""),
+            "notified": sent, "failed": failed, "recipients": len(people)}

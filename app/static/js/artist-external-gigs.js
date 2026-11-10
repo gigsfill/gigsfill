@@ -46,6 +46,7 @@
   let _deadlinePicker = null;     // ...and on the showcase reply-by date
   let _scContacts = [];           // the artist's list, for the picker
   let _scChosen = new Set();      // ids ticked in 'Choose who'
+  let _scLoaded = {};             // showcase rows by id, as last fetched
 
   // Flyer modal state — populated in _initChrome() bindings + reset on modal
   // open. Three concerns:
@@ -279,6 +280,9 @@
 
     const esc = window.esc || (x => String(x == null ? '' : x));
     const sc = d.showcase;
+    // Kept so "We Got A Venue" can write the announcement for the artist
+    // without a second round trip for the date and times already shown.
+    _scLoaded[sc.id] = sc;
 
     // "TBD" is a placeholder in the calendar row, not a heading. A
     // showcase gig has no venue yet, so title it by what it IS.
@@ -315,7 +319,7 @@
     box.innerHTML =
       '<div class="modal-separator"></div>' +
       '<div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:14px 0 10px;">' +
-        '<strong style="font-size:0.9rem;color:var(--text);">Showcase replies</strong>' +
+        '<strong style="font-size:0.9rem;color:var(--text);">Showcase Replies</strong>' +
         (sc.rsvp_deadline
           ? '<span style="font-size:0.72rem;color:' + (d.closed ? '#fbbf24' : 'var(--text-gray)') + ';">' +
             (d.closed ? 'closed ' : 'reply by ') + esc(sc.rsvp_deadline) + '</span>'
@@ -362,135 +366,36 @@
           'title="Open the page your people see, in a new tab." ' +
           'onclick="window.open(&quot;' + esc(url) + '&quot;, &quot;_blank&quot;)">Open Page</button>' +
         '<button class="btn ghost sc-act" ' +
-          'title="All your showcases in one place \u2014 replies, contacts and past sends." ' +
-          'onclick="window.location.href=&quot;/app/artist-showcases.html&quot;">Manage</button>' +
+          'title="Every showcase you have going, and the list of people you ' +
+          'email about them \u2014 paste in more, see who has unsubscribed." ' +
+          'onclick="window.location.href=&quot;/app/artist-showcases.html&quot;">' +
+          'My List &amp; Showcases</button>' +
       '</div>';
     box.style.display = '';
   }
 
-  // ── Pitching a venue with the headcount ────────────────────────────
-  window.pitchVenue = async function (showcaseId) {
-    let d;
-    try {
-      d = await window.apiGetSafe(`/api/showcases/${showcaseId}/venue-pitch`);
-    } catch (e) { return window.showErrorModal('Could not load', e.message); }
-
-    const esc = window.esc || (x => String(x == null ? '' : x));
-    const fld = (id, label, ph, type) =>
-      '<div style="margin-bottom:9px;"><label style="display:block;font-size:0.72rem;' +
-      'color:var(--text-gray);margin-bottom:4px;">' + label + '</label>' +
-      '<input id="' + id + '" type="' + (type || 'text') + '" placeholder="' + ph + '" ' +
-      'style="width:100%;padding:8px 10px;border-radius:7px;background:#0f1219;' +
-      'color:#f1f5f9;border:1px solid rgba(255,255,255,0.14);box-sizing:border-box;"></div>';
-
-    const already = (d.already || []).filter(a => a.sent).map(a =>
-      esc(a.venue_name || a.venue_email)).join(', ');
-
-    window.showStyledModal(
-      'Email A Venue',
-      '<div style="background:rgba(139,92,246,0.10);border-left:3px solid #8b5cf6;' +
-      'border-radius:0 7px 7px 0;padding:10px 13px;margin-bottom:12px;color:#c4b5fd;' +
-      'font-size:0.8rem;line-height:1.6;">' + d.headcount_line +
-      '<div style="color:var(--text-gray);font-size:0.72rem;margin-top:5px;">' +
-      'Goes in the email exactly like that &mdash; replies, not ticket sales.</div></div>' +
-      (already
-        ? '<div style="font-size:0.75rem;color:#fbbf24;margin-bottom:10px;">' +
-          'Already asked: ' + already + '</div>'
-        : '') +
-      fld('vp-email', 'Venue booking email', 'booking@thevenue.com', 'email') +
-      fld('vp-venue', 'Venue name (optional)', 'The Mint') +
-      fld('vp-contact', 'Who you are writing to (optional)', 'Dana') +
-      '<div><label style="display:block;font-size:0.72rem;color:var(--text-gray);' +
-      'margin-bottom:4px;">Your message</label>' +
-      '<textarea id="vp-message" style="width:100%;min-height:120px;padding:8px 10px;' +
-      'border-radius:7px;background:#0f1219;color:#f1f5f9;font-family:inherit;' +
-      'border:1px solid rgba(255,255,255,0.14);box-sizing:border-box;">' +
-      esc(d.message) + '</textarea></div>' +
-      '<p style="margin:9px 0 0;font-size:0.72rem;color:var(--text-gray);">' +
-      'Sent from GigsFill with your name on it; replies come straight to you. ' +
-      esc(d.sent_today) + ' of ' + esc(d.daily_limit) + ' sent today.</p>',
-      [
-        { text: 'Cancel', style: 'ghost' },
-        { text: 'Send', style: 'primary', onClick: async () => {
-            const body = {
-              venue_email: (document.getElementById('vp-email') || {}).value || '',
-              venue_name: (document.getElementById('vp-venue') || {}).value || '',
-              contact_name: (document.getElementById('vp-contact') || {}).value || '',
-              message: (document.getElementById('vp-message') || {}).value || '',
-            };
-            if (window.closeAllModals) window.closeAllModals();
-            try {
-              const out = await window.apiPostSafe(
-                `/api/showcases/${showcaseId}/venue-pitch`, body);
-              window.showSuccessModal('Sent',
-                'Your pitch went to ' + out.venue_email + '. Replies come to you.');
-            } catch (e) {
-              window.showErrorModal('Not sent', e.message);
-            }
-          } },
-      ],
-      { size: 'md' }
-    );
+  // ── Pitching a venue, and locking one in ──────────────────────────
+  //
+  // Both dialogs live in showcase-actions.js, because the Showcases page
+  // offers the same two and the two hand-written copies had already
+  // drifted apart (one made the address optional, the other required).
+  window.pitchVenue = function (showcaseId) {
+    window.GfShowcase.pitchVenue(showcaseId, () => {
+      // Re-open nothing: the artist is looking at a success dialog. The
+      // calendar reloads so the pitch count on the gig is current next
+      // time they click it.
+      if (typeof loadExternalGigs === 'function') loadExternalGigs();
+    });
   };
 
-  // ── Locking a room in ──────────────────────────────────────────────
   window.lockInVenue = function (showcaseId) {
-    const fld = (id, label, ph) =>
-      '<div style="margin-bottom:9px;"><label style="display:block;font-size:0.72rem;' +
-      'color:var(--text-gray);margin-bottom:4px;">' + label + '</label>' +
-      '<input id="' + id + '" type="text" placeholder="' + ph + '" ' +
-      'style="width:100%;padding:8px 10px;border-radius:7px;background:#0f1219;' +
-      'color:#f1f5f9;border:1px solid rgba(255,255,255,0.14);box-sizing:border-box;"></div>';
-
-    window.showStyledModal(
-      'We Got A Venue',
-      '<p style="margin:0 0 12px;">This turns the showcase into a real gig. ' +
-      'Everyone who said <strong>yes</strong> or <strong>maybe</strong> gets ' +
-      'an email with the venue, the date and the time. People who said they ' +
-      'could not make it are left alone.</p>' +
-      fld('lv-venue', 'Venue name', 'The Mint') +
-      fld('lv-address', 'Address (optional)', '6010 W Pico Blvd, Los Angeles') +
-      '<div><label style="display:block;font-size:0.72rem;color:var(--text-gray);' +
-      'margin-bottom:4px;">Anything to add? (optional)</label>' +
-      '<textarea id="lv-message" placeholder="Leave empty and we\'ll write it." ' +
-      'style="width:100%;min-height:80px;padding:8px 10px;border-radius:7px;' +
-      'background:#0f1219;color:#f1f5f9;font-family:inherit;' +
-      'border:1px solid rgba(255,255,255,0.14);box-sizing:border-box;"></textarea></div>',
-      [
-        { text: 'Cancel', style: 'ghost' },
-        { text: 'Confirm & Tell Everyone', style: 'primary', onClick: async () => {
-            const body = {
-              venue_name: (document.getElementById('lv-venue') || {}).value || '',
-              address: (document.getElementById('lv-address') || {}).value || '',
-              message: (document.getElementById('lv-message') || {}).value || '',
-            };
-            if (window.closeAllModals) window.closeAllModals();
-            try {
-              const out = await window.apiPostSafe(
-                `/api/showcases/${showcaseId}/announce-venue`, body);
-              window.showSuccessModal('Locked in',
-                out.venue_name + ' is on the gig, and ' + out.notified +
-                ' of ' + out.recipients + ' were told.' +
-                (out.failed ? ' ' + out.failed + " didn't go through." : ''));
-              if (typeof loadExternalGigs === 'function') loadExternalGigs();
-            } catch (e) {
-              window.showErrorModal('Not confirmed', e.message);
-            }
-          } },
-      ],
-      { size: 'md' }
-    );
+    window.GfShowcase.lockIn(showcaseId, _scLoaded[showcaseId] || {}, () => {
+      if (typeof loadExternalGigs === 'function') loadExternalGigs();
+    });
   };
 
   window.copyShowcaseLink = function (url, btn) {
-    const done = () => {
-      const was = btn.textContent;
-      btn.textContent = 'Copied';
-      setTimeout(() => { btn.textContent = was; }, 2000);
-    };
-    try {
-      navigator.clipboard.writeText(url).then(done, () => prompt('Copy this link:', url));
-    } catch (e) { prompt('Copy this link:', url); }
+    return window.GfShowcase.copyLink(url, btn);
   };
 
   // Body HTML for the ext-gig detail view. Matches gig-modal.js
@@ -616,7 +521,7 @@
       return;
     }
     window.showStyledModal(
-      'Delete this flyer?',
+      'Delete This Flyer?',
       '<p style="margin:0 0 12px;color:var(--text-gray,#94a3b8);font-size:0.9rem;line-height:1.5;">' +
         'Remove the flyer from this gig? The gig itself stays — you can upload a new flyer later.' +
       '</p>' +
@@ -1339,14 +1244,11 @@
                 `Went to ${out.sent} of ${out.recipients}` +
                 (out.failed ? ` \u2014 ${out.failed} didn't go through.` : '.'));
             } catch (e) {
-              window.showErrorModal('Not sent', e.message);
+              window.showErrorModal('Not Sent', e.message);
             }
           } });
         }
-        // gf-modals closes on click unless the handler returns a Promise
-      // (gf-modals.js:166). Copying a link and having the dialog vanish is
-      // the opposite of what you want: you still have to send it.
-      // Copying a link and having the dialog vanish is the opposite of
+        // Copying a link and having the dialog vanish is the opposite of
       // what you want -- you still have to send it. gf-modals treats a
       // `false` return as "stay open" (gf-modals.js:177).
       buttons.push({ text: 'Copy Link', style: n > 0 ? 'ghost' : 'primary',
@@ -1366,7 +1268,7 @@
         buttons.push({ text: 'Later', style: 'ghost' });
 
         window.showStyledModal(
-          'Your showcase page is live',
+          'Your Showcase Page Is Live',
           (imported && imported.added
             ? '<p style="margin:0 0 10px;color:#34d399;font-size:0.85rem;">' +
               imported.added + ' contact' + (imported.added === 1 ? '' : 's') +
@@ -1514,8 +1416,6 @@
     // Restore flyer state: if this gig has a saved flyer, show it in the
     // preview panel (cache-bust with uploaded_at so a replace-then-edit
     // cycle doesn't show a stale image).
-    const pubEl = document.getElementById('extGigFlyerPublic');
-    if (pubEl) pubEl.checked = g.flyer_public !== false; // default on
     if (g.flyer_url) {
       const bust = g.flyer_uploaded_at ? `?t=${encodeURIComponent(g.flyer_uploaded_at)}` : '';
       _flyerCurrentUrl = g.flyer_url + bust;
@@ -1573,8 +1473,6 @@
     _showFlyerPreview(null);
     const input = document.getElementById('extGigFlyerInput');
     if (input) input.value = '';
-    const pub = document.getElementById('extGigFlyerPublic');
-    if (pub) pub.checked = true;
   }
 
   function _setModalTitle(t) {
@@ -1595,8 +1493,6 @@
   window.saveExternalGig = async function () {
     if (!_artistId) return;
     const dateISO = _datePicker ? _datePicker.getISO() : (document.getElementById('extGigDate').value || '');
-    const flyerPublicEl = document.getElementById('extGigFlyerPublic');
-    const flyerPublic = flyerPublicEl ? flyerPublicEl.checked : true;
     const payload = {
       venue_name:    document.getElementById('extGigVenueName').value.trim(),
       venue_city:    document.getElementById('extGigVenueCity').value.trim(),
@@ -1609,7 +1505,6 @@
       artist_type:   _selectedTag('extGigArtistTypeRow', 'type'),
       lineup:        _selectedTags('extGigLineupTags', 'lineup'),
       styles:        _selectedTags('extGigStylesTags', 'style'),
-      flyer_public:  flyerPublic,
     };
     if (!payload.venue_name)    return _status('Venue name is required.', '#ef4444');
     // Matches the server: a location, not a street address specifically.
@@ -1726,7 +1621,7 @@
       return;
     }
     window.showStyledModal(
-      'Delete this gig?',
+      'Delete This Gig?',
       '<p style="margin:0 0 12px;color:var(--text-gray,#94a3b8);font-size:0.9rem;line-height:1.5;">' +
         'Remove this external gig from your calendar? It will no longer appear on your public profile.' +
       '</p>' +

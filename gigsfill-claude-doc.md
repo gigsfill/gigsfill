@@ -2,11 +2,35 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** October 15, 2026.
+**Last updated:** November 10, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-11-10j (Second owner's pass: one-tap replies, a mandatory address, one way in):**
+
+  **The flyer "visible to the public" checkbox is gone.** It earned nothing. Uploading a flyer *is* the decision to show it, so the checkbox's only reachable effect was a state where the artist had a flyer and could not work out why nobody could see it — and the unchecked state was not visible anywhere afterwards to explain it. `GET /api/public/.../flyer` is now ungated; `_validate_payload` no longer accepts the key, so a cached front-end cannot hide a flyer either. **The `flyer_public` COLUMN stays** — dropping one in SQLite means rebuilding the table, for no gain. `tests/test_external_gig_flyer_public.py` pins that nothing reads it, which is the part that would silently come back.
+
+  **The three showcase emails now carry Yes / Maybe / No buttons.** `services/showcase_rsvp_links.py` (new). The ask email used to carry one link to the RSVP page, which meant two decisions: open the page, then answer. The second happens far less often than the first. The *confirmation* email carries them too, which is the real win — someone who said yes to "somewhere in Ventura" has not agreed to a Tuesday across town, and someone who said no may well come now there is a venue and a time. The moment the details land is the only moment the artist gets a second, better answer.
+
+  **A click does NOT record the answer.** Corporate mail scanners (Outlook SafeLinks and friends) follow every URL in a message; a GET that recorded the answer would file a yes for somebody who never opened the mail, and the artist would carry that number into a venue. So the button lands on the ordinary showcase page carrying `?a=` and `?t=`, and the **page's JavaScript** posts it — scanners do not run JS. Two tests hold the line: one asserts no GET route under `/api/public/showcase` writes an RSVP, the other that `load()` calls `sendToken` before it paints the form.
+
+  **The token** is signed with the platform key, checked against *this* showcase (a token for one showcase must not write a reply onto another), and carries no expiry — the reply deadline is the real gate and the endpoint enforces it. It is signed, not encrypted: forwarding the email passes along the ability to answer, the same trade the unsubscribe link already makes. **It is not an authentication**, and nothing heavier should be hung off it.
+
+  **`party_size` is now optional on the RSVP endpoint.** A one-tap button carries no party size, and silently resetting "yes, three of us" to one would quietly shrink the headcount the artist takes to a venue. Absent → keep what is there; present → it wins.
+
+  **"We Got A Venue" asks for a real address.** Mandatory, like the venue name: "it's at The Mint" is not an answer to "where do I go on Friday", and the people being emailed cannot ask a follow-up question of a send-only mailbox. Same fields, same order and the same `US_STATES` dropdown as the gig modal — a free-text state is how "Calif." and "CA" end up in the same column. New column `artist_showcases.venue_address`, written only by `announce_venue`, which also writes town and state back onto the `artist_external_gigs` row (both `COALESCE`d, so a blank field cannot wipe a town). The announcement is **written for the artist** — "Great news! We booked a venue, so the gig on DATE, TIMES, is happening at VENUE, ADDRESS." — and keeps rewriting until they type in it.
+
+  **Both dialogs now exist once.** `app/static/js/showcase-actions.js` (new, `window.GfShowcase`). "Email A Venue" and "We Got A Venue" were hand-written twice — once in the gig modal, once on the Showcases page — and had already drifted: one copy made the address optional, the other required it; one wrote the announcement, the other left an empty box. The drift was invisible because each page looked right on its own. `tests/test_showcase_actions_shared.py` guards it.
+
+  **Both dialogs force `tone: ""`.** `gf-modals` infers a tone from the title and then from the *body* when none is given, and the body these dialogs pass is a string carrying their own `<style>` block — `display:block` matches the negative-keyword regex, so a routine form came up in the red error livery, stripe and all.
+
+  **One way to make a showcase: the calendar.** "Start one from scratch" is deleted from `artist-showcases.html`, form and handler. A showcase *is* a gig — date, town, time — and the artist already types all three into the Add Gig modal. A second form meant two ways to make the same thing, two things to keep in step, and one more place to wonder which one is real. The page keeps its job: the contact list, and every showcase in one place with its replies and its link. The gig modal's "Manage" button is now "My List & Showcases", which says what is on the other side of it.
+
+  **The page lead lost its `max-width: 66ch`** — the right measure for an essay and the wrong one next to panels running the full 1000px.
+
+  Files: `backend/services/showcase_rsvp_links.py` (new), `app/static/js/showcase-actions.js` (new), `backend/services/venue_pitch.py`, `backend/services/artist_blast.py`, `backend/routes/showcases.py`, `backend/routes/artist_external_gigs.py`, `backend/db.py`, `app/showcase.html`, `app/artist-showcases.html`, `app/artist-book-gigs.html`, `app/static/js/artist-external-gigs.js` (`?v=33`). 1165 passing, 31 new tests.
 
 - **2026-11-10i (Owner's pass over the showcase flow):** Seven corrections, each worth recording because several reverse an earlier decision of mine.
 
@@ -92,7 +116,7 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   **The contact list belongs to the artist.** Never merged into a platform list, never mailed by a scheduler, never visible to another artist or a venue; `artist_id` is a hard wall on every query. `services/artist_contacts.py` takes a pasted blob and copes (To: lines, `"Blog, Jo" <jo@x.com>`, CSV, spreadsheet tabs, mailto:, Google Docs zero-width junk) because "export a CSV with these headers" is a step most artists will not complete. An unsubscribe is permanent and survives a re-import of the same list.
 
-  **Blast deliverability — read before loosening anything.** This mail leaves the domain that carries contracts, verification links and payout notices. Signed per-recipient unsubscribe with no expiry; the From carries the artist's name over the platform address with Reply-To to the artist; 1,000/send, 2,000/day, 10 minutes between; empty messages refused; the artist attests the list is their own. None of this makes a bought list safe — it makes an honest list deliverable and a dishonest one visible.
+  **Blast deliverability — read before loosening anything.** This mail leaves the domain that carries contracts, verification links and payout notices. Signed per-recipient unsubscribe with no expiry; the From carries the artist's name over the platform address with Reply-To to the artist; 1,000/send, 2,000/day, 10 minutes between; empty messages refused; a send past `ALERT_OVER` (200) raises an operator alert. (That alert replaced an "these are my own contacts" attestation tick on 2026-11-10 — corrected here rather than left standing, because this paragraph is headed "read before loosening anything" and a safeguard that no longer exists is worse than none listed.) None of this makes a bought list safe — it makes an honest list deliverable and a dishonest one visible.
 
   **Surfaces:** `/s/<slug>` (public, noindex, phone-first, no account), `app/artist-showcases.html` (create, share, headcount, who replied, paste contacts, blast), linked from the artist calendar header.
 

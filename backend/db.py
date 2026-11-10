@@ -2565,6 +2565,12 @@ def setup_database():
         # real date. Kept alongside status so "confirmed when?" is
         # answerable later.
         "confirmed_at DATETIME",
+        # The street, once there is a room. city/state above are the town
+        # the artist WANTED to play and exist from the moment the
+        # showcase does; this is only ever written by announce_venue, and
+        # it is mandatory there -- "it's at The Mint" is not an answer to
+        # "where do I go on Friday".
+        "venue_address TEXT",
     ])
     c2.execute("CREATE INDEX IF NOT EXISTS idx_showcase_ext_gig "
                "ON artist_showcases(external_gig_id)")
@@ -3252,10 +3258,15 @@ def setup_database():
         "lineup_json TEXT",
         "styles_json TEXT",
         # 2026-08-02: optional flyer upload. Path is relative to
-        # /opt/gigsfill/uploads/ext_flyers/. `flyer_public` gates
-        # exposure via /api/public/... (artist opts out by unchecking
-        # "visible to the public" on the upload — defaults ON). Cron
-        # sweep prunes rows where date < now-30d and clears the columns.
+        # /opt/gigsfill/uploads/ext_flyers/. Cron sweep prunes rows where
+        # date < now-30d and clears the columns.
+        #
+        # `flyer_public` is RETIRED (2026-11-10) and no code reads it. It
+        # gated the public flyer endpoint behind a "visible to the public"
+        # checkbox, which only created a state where an artist had a flyer
+        # and could not work out why nobody saw it. Uploading is now the
+        # decision to show it. The column stays because dropping one in
+        # SQLite means rebuilding the table for no gain; leave it alone.
         "flyer_path TEXT",
         "flyer_public INTEGER DEFAULT 1",
         "flyer_uploaded_at TIMESTAMP",

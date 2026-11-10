@@ -1,0 +1,113 @@
+""""Email A Venue" and "We Got A Venue" exist once.
+
+Both dialogs are reachable from two places: the gig modal on the artist's
+calendar (artist-book-gigs.html) and the cards on artist-showcases.html.
+They were written twice, by hand, and drifted — one copy made the address
+optional while the other required it, and one wrote the announcement for
+the artist while the other left an empty box. Extracted to
+app/static/js/showcase-actions.js on 2026-11-10.
+
+These tests exist because the drift is invisible: each page looked right
+on its own.
+"""
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+JS = ROOT / "app" / "static" / "js"
+SHARED = JS / "showcase-actions.js"
+CAL = JS / "artist-external-gigs.js"
+BOOK = ROOT / "app" / "artist-book-gigs.html"
+PAGE = ROOT / "app" / "artist-showcases.html"
+
+
+def test_both_pages_load_the_shared_module():
+    for page in (BOOK, PAGE):
+        assert "showcase-actions.js" in page.read_text(), page.name
+
+
+def test_the_module_loads_before_the_calendar_script_that_calls_it():
+    """window.GfShowcase has to exist by the time artist-external-gigs.js
+    runs. Both are classic scripts, so order on the page is the contract."""
+    src = BOOK.read_text()
+    assert src.index("showcase-actions.js") < src.index("artist-external-gigs.js?v")
+
+
+def test_neither_caller_builds_its_own_dialog():
+    """The giveaway is a field id. If either page starts declaring its own
+    venue/address inputs again, the copies are back."""
+    for page in (CAL, PAGE):
+        src = page.read_text()
+        for own in ("lv-venue", "lv2-venue", "vp-email", "vp2-email",
+                    "announce-venue\", {", "announce-venue', {"):
+            assert own not in src, (page.name, own)
+
+
+def test_only_the_shared_module_posts_the_announcement():
+    """One place builds the body, so one place decides what is required."""
+    posters = [p.name for p in JS.glob("*.js") if "announce-venue" in p.read_text()]
+    assert posters == ["showcase-actions.js"], posters
+
+    pages = [p.name for p in (ROOT / "app").glob("*.html")
+             if "announce-venue" in p.read_text()]
+    assert pages == [], pages
+
+
+def test_the_address_is_required_in_the_only_dialog_there_is():
+    src = SHARED.read_text()
+    fn = src[src.index("function lockIn("):src.index("async function pitchVenue(")]
+    assert 'if (!val("gfsc-address"))' in fn
+    assert 'if (!val("gfsc-venue"))' in fn
+
+
+def test_a_validation_failure_keeps_the_dialog_open():
+    """gf-modals treats a `false` return as "stay open" (gf-modals.js:177).
+    A dialog that closed on a validation failure would throw away
+    everything the artist typed."""
+    src = SHARED.read_text()
+    assert "return false;" in src[src.index("function fail("):][:400]
+    fn = src[src.index("function lockIn("):src.index("async function pitchVenue(")]
+    # Every guard returns through fail(), and the close only happens after
+    # the POST resolves.
+    assert fn.index("apiPostSafe") < fn.index("closeAllModals")
+
+
+def test_the_headers_are_title_case():
+    """Asked for explicitly: "capitalize all words in headers"."""
+    src = SHARED.read_text()
+    for header in ('"We Got A Venue"', '"Email A Venue"', '"Locked In"',
+                   '"Could Not Load"', '"Venue Name"', '"Address"',
+                   "<label>City / State</label>",
+                   "<label>Anything To Add?</label>",
+                   '"Venue Booking Email"', "<label>Your Message</label>"):
+        assert header in src, header
+
+
+def test_the_state_is_a_dropdown_not_free_text():
+    """"Calif." and "CA" in the same column is how a town stops being
+    searchable. The gig modal uses US_STATES; so does this."""
+    src = SHARED.read_text()
+    assert "US_STATES" in src
+    assert '<select id="gfsc-state"' in src
+
+
+def test_both_dialogs_force_a_neutral_tone():
+    """gf-modals infers a tone from the title and then from the BODY when
+    none is given (gf-modals.js:_inferTone). The body these dialogs pass
+    is a string carrying this module's own <style> block, and
+    "display:block" matches the negative-keyword regex — so a routine form
+    came up in the red error livery, stripe and all.
+
+    tone:"" is the documented way to force neutral."""
+    src = SHARED.read_text()
+    assert src.count('tone: ""') == 2, src.count('tone: ""')
+    # And the trap is still there, so this is not a stale workaround.
+    gfm = (JS / "gf-modals.js").read_text()
+    assert "_inferTone(opts.title, messageText)" in gfm
+    assert "block(ed)?" in gfm
+
+
+def test_an_error_clears_when_the_artist_starts_fixing_it():
+    """Leaving the complaint up until the next submit reads as "still
+    wrong" while they are typing the answer to it."""
+    src = SHARED.read_text()
+    assert src.count('fail("gfsc-err", "");') >= 3

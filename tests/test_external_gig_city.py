@@ -37,10 +37,17 @@ def test_the_autocomplete_itself_is_kept():
 
 def test_other_forms_still_validate():
     """Signup and profile cities DO feed search and radius matching, so the
-    opt-out must stay scoped to this one form."""
-    optouts = [p.name for p in (ROOT / "app" / "static" / "js").glob("*.js")
-               if "validate: false" in p.read_text()]
-    assert optouts == ["artist-external-gigs.js"], optouts
+    opt-out must stay scoped to the artist's own private gig records.
+
+    showcase-actions.js is on the list for the same reason as the modal it
+    was extracted from: the city in its "We Got A Venue" dialog is written
+    straight onto an artist_external_gigs row and feeds nothing. Adding a
+    name here is a deliberate act -- it means somebody has checked that
+    the city on that form is display-only."""
+    allowed = {"artist-external-gigs.js", "showcase-actions.js"}
+    optouts = {p.name for p in (ROOT / "app" / "static" / "js").glob("*.js")
+               if "validate: false" in p.read_text()}
+    assert optouts == allowed, optouts
 
 
 def test_the_block_is_a_capture_phase_document_handler():
