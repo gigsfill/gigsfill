@@ -44,6 +44,7 @@ PAGE_NAMES = {
     "reset_password": "Password reset",
     "invite_accept":  "a band invitation",
     "invite_declined":"a declined invitation",
+    "showcase_rsvp":  "an artist's \"are you coming?\" page",
 }
 
 # Signed-in pages, keyed by the filename app-activity.js reports. Anything

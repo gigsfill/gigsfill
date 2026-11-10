@@ -387,15 +387,72 @@ def public_rsvp(slug: str, request: Request, payload: dict = Body(...),
 
 @router.get("/api/public/showcase-unsubscribe")
 @limiter.limit("60/hour")
-def public_unsubscribe(request: Request, a: int = None, e: str = None,
-                       db=Depends(get_db)):
+def public_unsubscribe(request: Request, t: str = None, db=Depends(get_db)):
     """One-click unsubscribe from an artist's list.
+
+    The token is signed, so this cannot be used to unsubscribe somebody
+    else out of spite, and it never expires — an opt-out link that has
+    expired is a spam complaint instead of an opt-out.
 
     Always answers the same way whether or not the address was on the
     list: this endpoint is public, and a different answer would turn it
     into a way to ask who an artist has.
     """
-    if a and e:
-        contacts.unsubscribe(db, int(a), e, reason="link")
+    from backend.services.artist_blast import read_unsubscribe_token
+    artist_id, email = read_unsubscribe_token(t)
+    if artist_id and email:
+        contacts.unsubscribe(db, artist_id, email, reason="link")
     return {"success": True,
             "message": "You're unsubscribed. You won't hear from this artist again."}
+
+
+@router.post("/api/showcases/{showcase_id}/blast")
+@limiter.limit("6/hour")
+def blast_showcase(showcase_id: int, request: Request, payload: dict = Body(...),
+                   user=Depends(get_current_user), db=Depends(get_db)):
+    """Email the artist's own list the "are you coming?" ask.
+
+    The limits and the reasoning live in services/artist_blast.py; what
+    matters here is that a limit comes back as a sentence the artist can
+    act on, not a 500.
+    """
+    from backend.services import artist_blast
+
+    artist_id = _artist_for_user(db, user)
+    _owned(db, artist_id, showcase_id)
+    try:
+        return artist_blast.send_blast(
+            db, artist_id, showcase_id,
+            message=payload.get("message") or "",
+            subject=payload.get("subject"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.get("/api/showcases/{showcase_id}/blast-preview")
+def blast_preview(showcase_id: int, user=Depends(get_current_user),
+                  db=Depends(get_db)):
+    """Who it would go to, and what stands in the way — before sending.
+
+    An artist pressing send on an email to 300 people should know the
+    number first.
+    """
+    from backend.services import artist_blast
+
+    artist_id = _artist_for_user(db, user)
+    _owned(db, artist_id, showcase_id)
+    people = contacts.mailable_contacts(db, artist_id)
+    return {
+        "recipients": len(people),
+        "total_contacts": contacts.count_contacts(db, artist_id),
+        "sent_today": artist_blast.sent_today(db, artist_id),
+        "daily_limit": artist_blast.MAX_PER_DAY,
+        "blocked": artist_blast.check_allowed(db, artist_id, len(people)),
+        "history": [dict(r) for r in db.execute(
+            text("""SELECT id, subject, recipient_count, sent_count,
+                           failed_count, sent_at
+                      FROM artist_blasts
+                     WHERE artist_id = :a AND showcase_id = :s
+                     ORDER BY id DESC LIMIT 10"""),
+            {"a": artist_id, "s": showcase_id}).mappings().all()],
+    }

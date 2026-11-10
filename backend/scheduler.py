@@ -307,7 +307,7 @@ def render_template(template_str, variables):
 
 
 def send_email(smtp_config, to_email, subject, body_html,
-               unsub_user_id=None, unsub_type=None):
+               unsub_user_id=None, unsub_type=None, reply_to=None):
     """Send a single email.
 
     `unsub_user_id` + `unsub_type` add the RFC 8058 one-click unsubscribe
@@ -317,6 +317,11 @@ def send_email(smtp_config, to_email, subject, body_html,
     working unsubscribe from bulk senders since Feb 2024, and the penalty
     lands on the sending domain — which is the same domain that carries
     contracts and payout notices.
+
+    `reply_to` points replies somewhere other than the sending address.
+    Used by an artist's own blast: a fan hitting reply should reach the
+    band, not booking@gigsfill.com, where nobody would know what the
+    message was about.
     """
     from backend.email_service import transport_needs_password
     if not smtp_config['username'] or (transport_needs_password()
@@ -333,6 +338,8 @@ def send_email(smtp_config, to_email, subject, body_html,
             msg['From'] = smtp_config['from_email']
         msg['To'] = to_email
         msg['Subject'] = subject
+        if reply_to:
+            msg['Reply-To'] = reply_to
         if unsub_user_id and unsub_type:
             from backend.email_service import decorate_unsubscribe
             body_html = decorate_unsubscribe(

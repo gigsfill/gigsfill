@@ -371,9 +371,13 @@ def test_unsubscribing_needs_no_account_and_gives_nothing_away(db, artists):
                     payload={"contacts": "real@example.com", "confirm_own_list": True},
                     user=artists[0]["user"], db=db)
 
-    on = sc.public_unsubscribe(request=None, a=aid, e="real@example.com", db=db)
-    off = sc.public_unsubscribe(request=None, a=aid, e="never@example.com", db=db)
-    assert on == off
+    from backend.services.artist_blast import unsubscribe_token
+    on = sc.public_unsubscribe(
+        request=None, t=unsubscribe_token(aid, "real@example.com"), db=db)
+    off = sc.public_unsubscribe(
+        request=None, t=unsubscribe_token(aid, "never@example.com"), db=db)
+    forged = sc.public_unsubscribe(request=None, t="not-a-real-token", db=db)
+    assert on == off == forged
 
     from backend.services import artist_contacts as ac
     assert all(c["email"] != "real@example.com" for c in ac.mailable_contacts(db, aid))
@@ -389,3 +393,248 @@ def test_deleting_a_showcase_takes_its_rsvps_with_it(db, artists):
     left = db.execute(text("SELECT COUNT(*) FROM showcase_rsvps "
                            "WHERE showcase_id = :i"), {"i": row["id"]}).scalar()
     assert left == 0
+
+
+# ── blasting the artist's own list ────────────────────────────────────────
+#
+# The transport is intercepted in every one of these. Nothing here is
+# allowed to reach a real mailbox.
+
+@pytest.fixture
+def outbox():
+    sent = []
+
+    def sender(to_email, subject, html):
+        sent.append({"to": to_email, "subject": subject, "html": html})
+        return True
+    sender.sent = sent
+    return sender
+
+
+def seed_list(db, artist, n=5):
+    from backend.routes import showcases as sc
+    blob = "\n".join(f"Fan {i} <fan{i}@example.com>" for i in range(n))
+    sc.add_contacts(request=None,
+                    payload={"contacts": blob, "confirm_own_list": True},
+                    user=artist["user"], db=db)
+
+
+def test_a_blast_goes_to_everyone_mailable(db, artists, outbox):
+    from backend.services import artist_blast as ab
+    a = artists[0]
+    seed_list(db, a, 5)
+    row = mk(db, a["user"])
+    out = ab.send_blast(db, a["artist_id"], row["id"],
+                        message="We're trying to put a show together.",
+                        sender=outbox)
+    assert out["sent"] == 5 and out["failed"] == 0
+    assert sorted(m["to"] for m in outbox.sent) == [
+        f"fan{i}@example.com" for i in range(5)]
+
+
+def test_a_blast_skips_anyone_who_unsubscribed(db, artists, outbox):
+    from backend.services import artist_blast as ab
+    from backend.services import artist_contacts as ac
+    a = artists[0]
+    seed_list(db, a, 4)
+    ac.unsubscribe(db, a["artist_id"], "fan1@example.com")
+    row = mk(db, a["user"])
+    out = ab.send_blast(db, a["artist_id"], row["id"], message="Hello",
+                        sender=outbox)
+    assert out["sent"] == 3
+    assert "fan1@example.com" not in [m["to"] for m in outbox.sent]
+
+
+def test_every_email_carries_a_working_unsubscribe(db, artists, outbox):
+    """The single thing that keeps this off a blocklist."""
+    from backend.services import artist_blast as ab
+    from backend.services import artist_contacts as ac
+    a = artists[0]
+    seed_list(db, a, 2)
+    row = mk(db, a["user"])
+    ab.send_blast(db, a["artist_id"], row["id"], message="Hello", sender=outbox)
+
+    html = outbox.sent[0]["html"]
+    assert "Unsubscribe" in html
+    token = html.split("showcase-unsubscribe?t=")[1].split('"')[0]
+    aid, email = ab.read_unsubscribe_token(token)
+    assert (aid, email) == (a["artist_id"], "fan0@example.com")
+
+    # ...and it actually takes effect.
+    ac.unsubscribe(db, aid, email)
+    assert "fan0@example.com" not in [c["email"]
+                                      for c in ac.mailable_contacts(db, aid)]
+
+
+def test_each_recipient_gets_their_own_unsubscribe_link(db, artists, outbox):
+    """A shared link would unsubscribe whoever clicked it from nothing, or
+    everyone from everything."""
+    from backend.services import artist_blast as ab
+    a = artists[0]
+    seed_list(db, a, 3)
+    row = mk(db, a["user"])
+    ab.send_blast(db, a["artist_id"], row["id"], message="Hello", sender=outbox)
+    tokens = [m["html"].split("showcase-unsubscribe?t=")[1].split('"')[0]
+              for m in outbox.sent]
+    assert len(set(tokens)) == 3
+    assert [ab.read_unsubscribe_token(t)[1] for t in tokens] == [
+        f"fan{i}@example.com" for i in range(3)]
+
+
+def test_an_unsubscribe_token_cannot_be_forged(db, artists):
+    """Otherwise anyone could unsubscribe anyone else out of spite."""
+    from backend.services import artist_blast as ab
+    good = ab.unsubscribe_token(artists[0]["artist_id"], "fan0@example.com")
+    assert ab.read_unsubscribe_token(good + "x") == (None, None)
+    assert ab.read_unsubscribe_token("eyJhIjo5OSwiZSI6ImFAYi5jb20ifQ") == (None, None)
+
+
+def test_the_email_says_who_it_is_from_and_links_the_rsvp_page(db, artists, outbox):
+    from backend.services import artist_blast as ab
+    a = artists[0]
+    seed_list(db, a, 1)
+    row = mk(db, a["user"])
+    out = ab.send_blast(db, a["artist_id"], row["id"],
+                        message="Two sets, all originals.", sender=outbox)
+
+    html = outbox.sent[0]["html"]
+    assert "Cannons" in html                       # the artist, by name
+    assert f"/s/{row['slug']}" in html             # one link, to the page
+    assert "Two sets, all originals." in html      # what they wrote
+    assert "February 22, 2027" in html             # when
+    assert "Ventura" in html                       # where
+    assert "nothing to pay" in html.lower()        # the honest framing
+    assert out["subject"].startswith("Cannons")
+
+
+def test_the_recipients_first_name_is_used_when_known(db, artists, outbox):
+    from backend.services import artist_blast as ab
+    from backend.routes import showcases as sc
+    a = artists[0]
+    sc.add_contacts(request=None,
+                    payload={"contacts": "Jo Blog <jo@example.com>",
+                             "confirm_own_list": True},
+                    user=a["user"], db=db)
+    row = mk(db, a["user"])
+    ab.send_blast(db, a["artist_id"], row["id"], message="Hello", sender=outbox)
+    assert "Hi Jo," in outbox.sent[0]["html"]
+
+
+def test_an_empty_message_is_refused(db, artists, outbox):
+    """An empty email from a band nobody is expecting reads as spam."""
+    from backend.services import artist_blast as ab
+    a = artists[0]
+    seed_list(db, a, 2)
+    row = mk(db, a["user"])
+    with pytest.raises(ValueError, match="line or two"):
+        ab.send_blast(db, a["artist_id"], row["id"], message="   ", sender=outbox)
+    assert outbox.sent == []
+
+
+def test_a_blast_with_nobody_to_send_to_says_so(db, artists, outbox):
+    from backend.services import artist_blast as ab
+    a = artists[1]                     # no contacts imported
+    row = mk(db, a["user"])
+    with pytest.raises(ValueError, match="Nobody to send to"):
+        ab.send_blast(db, a["artist_id"], row["id"], message="Hello",
+                      sender=outbox)
+
+
+def test_two_sends_in_a_row_are_refused(db, artists, outbox):
+    """A double send is the fastest way to get marked as spam."""
+    from backend.services import artist_blast as ab
+    a = artists[0]
+    seed_list(db, a, 3)
+    row = mk(db, a["user"])
+    ab.send_blast(db, a["artist_id"], row["id"], message="Hello", sender=outbox)
+    with pytest.raises(ValueError, match="moment ago"):
+        ab.send_blast(db, a["artist_id"], row["id"], message="Hello again",
+                      sender=outbox)
+
+
+def test_the_daily_cap_counts_what_was_actually_sent(db, artists, outbox):
+    from backend.services import artist_blast as ab
+    a = artists[0]
+    seed_list(db, a, 3)
+    row = mk(db, a["user"])
+    ab.send_blast(db, a["artist_id"], row["id"], message="Hello", sender=outbox)
+    assert ab.sent_today(db, a["artist_id"]) == 3
+
+
+def test_a_cancelled_show_cannot_be_blasted(db, artists, outbox):
+    from backend.routes import showcases as sc
+    from backend.services import artist_blast as ab
+    a = artists[0]
+    seed_list(db, a, 2)
+    row = mk(db, a["user"])
+    sc.update_showcase(showcase_id=row["id"], payload={"status": "cancelled"},
+                       user=a["user"], db=db)
+    with pytest.raises(ValueError, match="isn't taking replies"):
+        ab.send_blast(db, a["artist_id"], row["id"], message="Hello",
+                      sender=outbox)
+
+
+def test_an_artist_cannot_blast_another_artists_showcase(db, artists, outbox):
+    from backend.services import artist_blast as ab
+    a, b = artists
+    seed_list(db, b, 2)
+    row = mk(db, a["user"])
+    with pytest.raises(ValueError, match="No such showcase"):
+        ab.send_blast(db, b["artist_id"], row["id"], message="Hello",
+                      sender=outbox)
+    assert outbox.sent == []
+
+
+def test_the_send_is_recorded_for_the_artist_to_see(db, artists, outbox):
+    from backend.services import artist_blast as ab
+    a = artists[0]
+    seed_list(db, a, 4)
+    row = mk(db, a["user"])
+    out = ab.send_blast(db, a["artist_id"], row["id"], message="Hello",
+                        sender=outbox)
+    rec = db.execute(text("SELECT * FROM artist_blasts WHERE id = :i"),
+                     {"i": out["blast_id"]}).mappings().first()
+    assert rec["recipient_count"] == 4 and rec["sent_count"] == 4
+    assert rec["failed_count"] == 0 and rec["sent_at"]
+
+
+def test_a_failing_transport_is_counted_not_swallowed(db, artists):
+    from backend.services import artist_blast as ab
+    a = artists[0]
+    seed_list(db, a, 3)
+    row = mk(db, a["user"])
+
+    calls = []
+
+    def flaky(to_email, subject, html):
+        calls.append(to_email)
+        return len(calls) != 2          # the second one fails
+
+    out = ab.send_blast(db, a["artist_id"], row["id"], message="Hello",
+                        sender=flaky)
+    assert (out["sent"], out["failed"]) == (2, 1)
+    # ...and one bad address does not stop the rest of the send.
+    assert len(calls) == 3
+
+
+def test_a_transport_that_raises_does_not_stop_the_send(db, artists):
+    """Different path from one that returns False: a bad address can make
+    the mail library throw, and that must not strand the other 200 people
+    mid-blast."""
+    from backend.services import artist_blast as ab
+    a = artists[0]
+    seed_list(db, a, 4)
+    row = mk(db, a["user"])
+
+    calls = []
+
+    def explodes(to_email, subject, html):
+        calls.append(to_email)
+        if to_email == "fan1@example.com":
+            raise RuntimeError("550 mailbox unavailable")
+        return True
+
+    out = ab.send_blast(db, a["artist_id"], row["id"], message="Hello",
+                        sender=explodes)
+    assert (out["sent"], out["failed"]) == (3, 1)
+    assert len(calls) == 4
