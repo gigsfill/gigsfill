@@ -1053,13 +1053,12 @@ window._adminConfirm = function(opts) {
       // the trailing action button — a column of dates or words reads from
       // its left edge, and that edge has to be the label's edge.
       const COL = {
-        // The venue name no longer absorbs all the slack. It took every
-        // spare pixel, which pushed the data columns to the far right of a
-        // wide panel; the spacer soaks up the remainder instead so the
-        // columns sit left where they can be read together. The basis is
-        // deliberately tight (the name and its sub-line ellipsis when they
-        // run long) because every pixel it gives up becomes breathing room
-        // between Status and the button for labels that grow.
+        // The venue name holds a fixed basis and the spacer that follows it
+        // takes every spare pixel, so Added / Self-Pay / Status / button
+        // travel as one right-justified block: the three data columns keep
+        // their own spacing and finish flush against the action button,
+        // which is where the eye goes to act on a row. The name and its
+        // sub-line ellipsis when they outgrow the basis.
         venue:  'flex:0 1 232px;min-width:0;',
         added:  'flex:0 0 auto;width:92px;text-align:left;',
         // Wide enough for the longest label this cell ever holds —
@@ -1085,6 +1084,7 @@ window._adminConfirm = function(opts) {
                     letter-spacing:0.04em;position:sticky;top:0;background:#12131c;z-index:2;">
           <span style="${COL.venue}cursor:pointer;" onclick="setVenueSort('name')"
                 title="Sort by venue name">Venue${caret('name')}</span>
+          <span style="${COL.spacer}"></span>
           <span style="${COL.added}cursor:pointer;" onclick="setVenueSort('date')"
                 title="Sort by when the venue was added">Added${caret('date')}</span>
           <span style="${COL.selfpay}cursor:pointer;" onclick="setVenueSort('selfpay')"
@@ -1100,7 +1100,6 @@ window._adminConfirm = function(opts) {
               <option value="self_pay"${statusFilter === 'self_pay' ? ' selected' : ''}>Self-Pay (${counts.self_pay})</option>
             </select>
           </span>
-          <span style="${COL.spacer}"></span>
           <span style="${COL.action}"></span>
         </div>`;
 
@@ -1135,6 +1134,10 @@ window._adminConfirm = function(opts) {
               ${sub ? `<span style="display:block;font-size:0.65rem;color:var(--text-gray);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${window.esc ? window.esc(sub) : sub}</span>` : ''}
               ${suspended && v.notes ? `<span style="display:block;font-size:0.63rem;color:#f59e0b;font-style:italic;margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${window.esc ? window.esc(v.notes) : v.notes}</span>` : ''}
             </span>
+            <!-- The slack sits HERE, between the name and the data, so the
+                 data columns ride right and end flush against the action
+                 button instead of trailing off in the middle of the row. -->
+            <span style="${COL.spacer}"></span>
             <!-- Restored to the original Free Trial status + button on
                  2026-11-09. The three-way <select> that briefly replaced it
                  crowded the row and buried the free-trial action. Self-pay
@@ -1163,7 +1166,6 @@ window._adminConfirm = function(opts) {
             <span style="font-size:0.7rem;white-space:nowrap;${COL.status}color:${
               selfPay ? '#34d399' : (suspended ? '#f59e0b' : 'var(--text-gray)')};">${
               selfPay ? '💳 Self-Pay' : (suspended ? '🎟 Free Trial' : 'Standard')}</span>
-            <span style="${COL.spacer}"></span>
             <button ${selfPay || v.is_deleted ? 'disabled' : ''} onclick="toggleVenueOverride(${v.id}, ${!suspended}, this.dataset.vname)" data-vname="${window.escAttr ? window.escAttr(v.venue_name || '') : (v.venue_name||'')}"
               title="${v.is_deleted ? 'This venue is deleted — billing settings would apply to nothing.' : (selfPay ? 'Untick Venue Self-Pay? first — a venue cannot be both self-pay (a fee accrues) and free trial (no fee).' : '')}"
               style="white-space:nowrap;padding:3px 10px;font-size:0.7rem;border-radius:5px;${COL.action}

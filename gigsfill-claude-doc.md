@@ -8,6 +8,12 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-10a (Venue list: the data columns ride right):** The owner reversed yesterday's grouping — Added, Self-Pay and the status dropdown now sit as one right-justified block flush against the Set Free Trial button, instead of grouping on the left.
+
+  One change does it: the flexible spacer moved from between Status and the button to immediately after the venue name, in both the header and the rows. Nothing else moved — the column widths and the 10px gaps between them are untouched, so the block kept its internal spacing and simply travelled. Measured at 1600px: **Added 301 → 973, Self-Pay 403 → 1075, Status 627 → 1299**, Status ending at 1403 and the button starting at 1413 — the same 10px that separates every other column. Header and rows identical.
+
+  Files: `app/static/js/admin-platform.js` (`?v=36`). 967 passing.
+
 - **2026-11-09h (Right-justified action, uniform section headings, counts on every filter option):** Three owner requests from one pass over Payment Settings.
 
   **The action button sits on the row's right edge now.** The spacer was *after* the button, so the button floated mid-row. Spacer and button swapped places in both the header and the rows; the button is the row's last child and lands 10px from its edge (exactly the row's own padding). Its label stays centred: the button itself wears `COL.action`, so a `text-align:right` there would right-align the *label* — the bug fixed in `b298ed2` — and the right edge comes from the spacer instead.
