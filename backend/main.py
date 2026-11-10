@@ -1766,3 +1766,14 @@ app.include_router(user_message_routes.router)
 # to RSVP would kill the conversion the whole feature exists to produce.
 from backend.routes import showcases as showcase_routes
 app.include_router(showcase_routes.router)
+
+
+# The shareable link an artist actually sends: gigsfill.com/s/<slug>.
+# A long /app/showcase.html?s=... would survive a text message but nobody
+# would paste it into a Facebook post. The page reads the slug from its
+# own path, so this serves the same file for every showcase.
+@app.get("/s/{slug}")
+def showcase_page(slug: str):
+    from fastapi.responses import FileResponse
+    return FileResponse("app/showcase.html", media_type="text/html",
+                        headers={"Cache-Control": "no-cache"})
