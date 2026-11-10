@@ -8,6 +8,14 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-10b (Venue column stops truncating):** Names and the "city · state · email" sub-line were ellipsing at a fixed 232px while 662px of empty space sat immediately to their right — the spacer added in 11-10a held it.
+
+  The venue cell *is* the spacer now: `flex:0 1 232px` → `flex:1 1 232px`, and the standalone `COL.spacer` element is gone from the header and the rows (the key is removed from `COL` too). The cell growing pushes the data columns right by exactly what the spacer did, so Added / Self-Pay / Status / button did not move — `addedX` still 973 at 1600px — but the slack is now *inside* the cell where the text can use it. At 1600px the cell is 904px against a longest line of 289px.
+
+  Verified down to a 1024px viewport (cell 328px): nothing clips. `scrollWidth` is useless for this — Chrome clamps it to `clientWidth` when `text-overflow:ellipsis` applies, so an "sw === cw" pass proves nothing — the check measures each text node's natural width with a `Range` instead. Mutation-tested by forcing the cells to 150px, which the same check reports as 4 clipped lines.
+
+  Files: `app/static/js/admin-platform.js` (`?v=37`). 967 passing.
+
 - **2026-11-10a (Venue list: the data columns ride right):** The owner reversed yesterday's grouping — Added, Self-Pay and the status dropdown now sit as one right-justified block flush against the Set Free Trial button, instead of grouping on the left.
 
   One change does it: the flexible spacer moved from between Status and the button to immediately after the venue name, in both the header and the rows. Nothing else moved — the column widths and the 10px gaps between them are untouched, so the block kept its internal spacing and simply travelled. Measured at 1600px: **Added 301 → 973, Self-Pay 403 → 1075, Status 627 → 1299**, Status ending at 1403 and the button starting at 1413 — the same 10px that separates every other column. Header and rows identical.

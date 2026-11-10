@@ -1053,13 +1053,14 @@ window._adminConfirm = function(opts) {
       // the trailing action button — a column of dates or words reads from
       // its left edge, and that edge has to be the label's edge.
       const COL = {
-        // The venue name holds a fixed basis and the spacer that follows it
-        // takes every spare pixel, so Added / Self-Pay / Status / button
-        // travel as one right-justified block: the three data columns keep
-        // their own spacing and finish flush against the action button,
-        // which is where the eye goes to act on a row. The name and its
-        // sub-line ellipsis when they outgrow the basis.
-        venue:  'flex:0 1 232px;min-width:0;',
+        // flex-grow, so this cell absorbs every spare pixel in the row and
+        // the text inside it gets that room: the name and the
+        // "city - state - email" sub-line only ellipsis once the window is
+        // genuinely narrow, instead of at a fixed 232px with empty space
+        // beside them. Growing here also keeps Added / Self-Pay / Status /
+        // button right-justified as one block -- the cell does the job the
+        // separate spacer used to do.
+        venue:  'flex:1 1 232px;min-width:0;',
         added:  'flex:0 0 auto;width:92px;text-align:left;',
         // Wide enough for the longest label this cell ever holds —
         // "Venue Self-Pay? ($5.00)" — with room to spare. At 196px the
@@ -1070,7 +1071,6 @@ window._adminConfirm = function(opts) {
         // text-align here is the LABEL's alignment: centred. The button
         // lands on the row's right edge because the spacer precedes it.
         action: 'flex:0 0 auto;width:128px;text-align:center;',
-        spacer: 'flex:1 1 auto;',
       };
 
       const caret = m => order === m ? ' &#9660;' : '';
@@ -1084,7 +1084,6 @@ window._adminConfirm = function(opts) {
                     letter-spacing:0.04em;position:sticky;top:0;background:#12131c;z-index:2;">
           <span style="${COL.venue}cursor:pointer;" onclick="setVenueSort('name')"
                 title="Sort by venue name">Venue${caret('name')}</span>
-          <span style="${COL.spacer}"></span>
           <span style="${COL.added}cursor:pointer;" onclick="setVenueSort('date')"
                 title="Sort by when the venue was added">Added${caret('date')}</span>
           <span style="${COL.selfpay}cursor:pointer;" onclick="setVenueSort('selfpay')"
@@ -1134,10 +1133,6 @@ window._adminConfirm = function(opts) {
               ${sub ? `<span style="display:block;font-size:0.65rem;color:var(--text-gray);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${window.esc ? window.esc(sub) : sub}</span>` : ''}
               ${suspended && v.notes ? `<span style="display:block;font-size:0.63rem;color:#f59e0b;font-style:italic;margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${window.esc ? window.esc(v.notes) : v.notes}</span>` : ''}
             </span>
-            <!-- The slack sits HERE, between the name and the data, so the
-                 data columns ride right and end flush against the action
-                 button instead of trailing off in the middle of the row. -->
-            <span style="${COL.spacer}"></span>
             <!-- Restored to the original Free Trial status + button on
                  2026-11-09. The three-way <select> that briefly replaced it
                  crowded the row and buried the free-trial action. Self-pay
