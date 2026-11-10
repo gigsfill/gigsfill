@@ -77,6 +77,20 @@ def _artist_for_user(db, user, artist_id=None):
     return int(artist_id)
 
 
+def _past_deadline(row, today=None):
+    """True once the reply window has closed.
+
+    Compared as date strings, which is safe for 'YYYY-MM-DD' and avoids
+    pulling a timezone into something the artist thinks of as a day on a
+    calendar. The deadline day itself still counts as open.
+    """
+    deadline = (row.get("rsvp_deadline") if hasattr(row, "get")
+                else row["rsvp_deadline"])
+    if not deadline:
+        return False
+    return str(deadline)[:10] < (today or date.today()).isoformat()
+
+
 def _tally(db, showcase_id):
     """Counts the way they must always be presented: by answer, with the
     party sizes added up separately from the number of people who replied.
@@ -112,6 +126,8 @@ def _public_view(db, row):
         "window_text": row["window_text"],
         "venue_name": row["venue_name"],
         "status": row["status"],
+        "rsvp_deadline": row["rsvp_deadline"],
+        "closed": _past_deadline(row),
         "artist_name": (artist or {}).get("name") or "",
         "artist_city": (artist or {}).get("city") or "",
         "artist_state": (artist or {}).get("state") or "",
@@ -169,6 +185,16 @@ def create_showcase(payload: dict = Body(...), user=Depends(get_current_user),
     if not city:
         raise HTTPException(400, "Which town? People answer 'is this near me' first")
 
+    deadline = (payload.get("rsvp_deadline") or "").strip()[:10] or None
+    if deadline:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", deadline):
+            raise HTTPException(400, "rsvp_deadline must be YYYY-MM-DD")
+        # A deadline after the gig is a reply that arrives too late to be
+        # worth having: the artist needs the number to take to a venue.
+        if target_date and deadline > target_date:
+            raise HTTPException(400, "The reply-by date has to be on or "
+                                     "before the date of the show")
+
     slug = _slug()
     for _ in range(5):
         if not db.execute(text("SELECT 1 FROM artist_showcases WHERE slug = :s"),
@@ -179,12 +205,15 @@ def create_showcase(payload: dict = Body(...), user=Depends(get_current_user),
     db.execute(
         text("""INSERT INTO artist_showcases
                    (artist_id, slug, title, pitch, city, state, target_date,
-                    window_text, target_headcount, status)
-                VALUES (:a, :slug, :t, :p, :c, :st, :d, :w, :hc, 'gathering')"""),
+                    window_text, target_headcount, rsvp_deadline,
+                    external_gig_id, status)
+                VALUES (:a, :slug, :t, :p, :c, :st, :d, :w, :hc, :dl,
+                        :ext, 'gathering')"""),
         {"a": artist_id, "slug": slug, "t": title or None,
          "p": (payload.get("pitch") or "").strip()[:2000] or None,
          "c": city, "st": (payload.get("state") or "").strip()[:2].upper() or None,
-         "d": target_date, "w": window_text,
+         "d": target_date, "w": window_text, "dl": deadline,
+         "ext": int(payload.get("external_gig_id") or 0) or None,
          "hc": int(payload.get("target_headcount") or 0) or None})
     db.commit()
     row = db.execute(text("SELECT * FROM artist_showcases WHERE slug = :s"),
@@ -213,6 +242,12 @@ def update_showcase(showcase_id: int, payload: dict = Body(...),
             raise HTTPException(400, "target_date must be YYYY-MM-DD")
         fields.append("target_date = :target_date")
         params["target_date"] = d or None
+    if "rsvp_deadline" in payload:
+        dl = (payload.get("rsvp_deadline") or "").strip()[:10]
+        if dl and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", dl):
+            raise HTTPException(400, "rsvp_deadline must be YYYY-MM-DD")
+        fields.append("rsvp_deadline = :rsvp_deadline")
+        params["rsvp_deadline"] = dl or None
     if "target_headcount" in payload:
         fields.append("target_headcount = :hc")
         params["hc"] = int(payload.get("target_headcount") or 0) or None
@@ -259,6 +294,36 @@ def showcase_rsvps(showcase_id: int, user=Depends(get_current_user),
              "ELSE 2 END, created_at"),
         {"s": showcase_id}).mappings().all()
     return {"showcase": dict(row), "tally": _tally(db, showcase_id),
+            "rsvps": [dict(r) for r in rsvps]}
+
+
+@router.get("/api/showcases/for-external-gig/{external_gig_id}")
+def showcase_for_external_gig(external_gig_id: int,
+                              user=Depends(get_current_user), db=Depends(get_db)):
+    """The showcase attached to a gig on the artist's own calendar.
+
+    Clicking the gig is where an artist naturally looks for "how many said
+    yes", so the answer has to be reachable from there and not only from
+    the Showcases page. Returns `{"showcase": null}` rather than a 404 when
+    there is none: the caller is asking a question, not fetching a thing
+    it believes exists.
+    """
+    artist_id = _artist_for_user(db, user)
+    row = db.execute(
+        text("SELECT * FROM artist_showcases "
+             "WHERE external_gig_id = :e AND artist_id = :a "
+             "ORDER BY id DESC LIMIT 1"),
+        {"e": external_gig_id, "a": artist_id}).mappings().first()
+    if not row:
+        return {"showcase": None}
+    rsvps = db.execute(
+        text("SELECT name, email, answer, party_size, note, created_at "
+             "FROM showcase_rsvps WHERE showcase_id = :s "
+             "ORDER BY CASE answer WHEN 'yes' THEN 0 WHEN 'maybe' THEN 1 "
+             "ELSE 2 END, created_at"),
+        {"s": row["id"]}).mappings().all()
+    return {"showcase": dict(row), "tally": _tally(db, row["id"]),
+            "closed": _past_deadline(row),
             "rsvps": [dict(r) for r in rsvps]}
 
 
@@ -314,6 +379,9 @@ def public_showcase(slug: str, request: Request, db=Depends(get_db)):
         {"s": (slug or "").strip().lower()[:32]}).mappings().first()
     if not row or row["status"] == "cancelled":
         raise HTTPException(404, "This show isn't taking replies")
+    # A closed showcase still RENDERS — someone following an old link
+    # should be told the window shut, not shown a 404 that reads like the
+    # band made it up. Only the POST refuses.
     return _public_view(db, row)
 
 
@@ -331,6 +399,10 @@ def public_rsvp(slug: str, request: Request, payload: dict = Body(...),
         {"s": (slug or "").strip().lower()[:32]}).mappings().first()
     if not row or row["status"] in ("cancelled", "past"):
         raise HTTPException(404, "This show isn't taking replies")
+    if _past_deadline(row):
+        raise HTTPException(
+            410, "Replies for this one closed on "
+                 f"{row['rsvp_deadline']}. Ask the band if there's still room.")
 
     email = contacts.normalise_email(payload.get("email"))
     if not email or "@" not in email:
@@ -421,10 +493,12 @@ def blast_showcase(showcase_id: int, request: Request, payload: dict = Body(...)
     artist_id = _artist_for_user(db, user)
     _owned(db, artist_id, showcase_id)
     try:
+        ids = payload.get("contact_ids")
         return artist_blast.send_blast(
             db, artist_id, showcase_id,
             message=payload.get("message") or "",
-            subject=payload.get("subject"))
+            subject=payload.get("subject"),
+            contact_ids=(list(ids) if isinstance(ids, list) else None))
     except ValueError as e:
         raise HTTPException(400, str(e))
 

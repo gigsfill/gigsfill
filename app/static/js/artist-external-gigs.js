@@ -43,6 +43,9 @@
   let _initedChrome = false;      // one-shot: state dropdown + autocompletes
   let _venuesCache = null;        // GigsFill venues, fetched lazily
   let _datePicker = null;         // GfDatePicker instance on extGigDate
+  let _deadlinePicker = null;     // ...and on the showcase reply-by date
+  let _scContacts = [];           // the artist's list, for the picker
+  let _scChosen = new Set();      // ids ticked in 'Choose who'
 
   // Flyer modal state — populated in _initChrome() bindings + reset on modal
   // open. Three concerns:
@@ -250,7 +253,114 @@
         flyerBtn.onclick = () => window.editExternalGigFromView();
       }
     }
+    // Showcase results, if this gig has one. Fetched after the modal is
+    // already open and painted: an artist clicking a gig bubble is asking
+    // about the gig, and one extra request must not delay what they asked
+    // for. The block appends when the answer arrives.
+    const scBox = document.getElementById('extGigViewShowcase');
+    if (scBox) {
+      scBox.innerHTML = '';
+      scBox.style.display = 'none';
+      _loadShowcaseResults(g.id, scBox);
+    }
+
     document.getElementById('extGigViewModal').classList.remove('hidden');
+  };
+
+  async function _loadShowcaseResults(gigId, box) {
+    if (!gigId) return;
+    let d;
+    try {
+      const r = await fetch(`/api/showcases/for-external-gig/${gigId}`,
+                            { credentials: 'include' });
+      d = await r.json();
+    } catch (e) { return; }
+    if (!d || !d.showcase) return;          // most gigs have none
+
+    const esc = window.esc || (x => String(x == null ? '' : x));
+    const sc = d.showcase;
+
+    // "TBD" is a placeholder in the calendar row, not a heading. A
+    // showcase gig has no venue yet, so title it by what it IS.
+    const titleEl = document.getElementById('extGigViewTitle');
+    if (titleEl && /^(tbd|)$/i.test((titleEl.textContent || '').trim())) {
+      titleEl.textContent = sc.title ||
+        ('Showcase' + (sc.city ? ' \u2014 ' + sc.city : ''));
+    }
+    const t = d.tally || {};
+    const yes = (t.yes || {}).replies || 0;
+    const heads = (t.yes || {}).heads || 0;
+    const url = location.origin + '/s/' + sc.slug;
+
+    const stat = (n, label, colour) =>
+      '<div style="text-align:left;min-width:62px;">' +
+      '<div style="font-size:1.45rem;font-weight:700;line-height:1.1;color:' + colour + ';">' +
+      n + '</div><div style="font-size:0.62rem;text-transform:uppercase;' +
+      'letter-spacing:0.05em;color:var(--text-gray);">' + label + '</div></div>';
+
+    const rows = (d.rsvps || []).map(r => {
+      const c = r.answer === 'yes' ? '#34d399'
+              : r.answer === 'maybe' ? '#fbbf24' : 'var(--text-gray)';
+      return '<div style="display:flex;gap:10px;align-items:center;font-size:0.76rem;' +
+        'padding:4px 7px;border-radius:5px;background:rgba(255,255,255,0.03);">' +
+        '<span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;' +
+        'white-space:nowrap;color:var(--text);">' + esc(r.name || r.email) + '</span>' +
+        (r.party_size > 1
+          ? '<span style="flex:0 0 auto;color:#a78bfa;">+' + (r.party_size - 1) + '</span>'
+          : '') +
+        '<span style="flex:0 0 auto;width:54px;text-align:right;color:' + c + ';">' +
+        esc(r.answer) + '</span></div>';
+    }).join('');
+
+    box.innerHTML =
+      '<div class="modal-separator"></div>' +
+      '<div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:14px 0 10px;">' +
+        '<strong style="font-size:0.9rem;color:var(--text);">Showcase replies</strong>' +
+        (sc.rsvp_deadline
+          ? '<span style="font-size:0.72rem;color:' + (d.closed ? '#fbbf24' : 'var(--text-gray)') + ';">' +
+            (d.closed ? 'closed ' : 'reply by ') + esc(sc.rsvp_deadline) + '</span>'
+          : '') +
+      '</div>' +
+      '<div style="display:flex;gap:18px;flex-wrap:wrap;margin-bottom:10px;">' +
+        stat(yes, 'said yes', '#34d399') +
+        stat(heads, 'heads', '#a78bfa') +
+        stat((t.maybe || {}).replies || 0, 'maybe', '#fbbf24') +
+        stat((t.no || {}).replies || 0, "can't go", 'var(--text-gray)') +
+      '</div>' +
+      // Never "N are coming". A venue told 40 that sees 15 never trusts
+      // the number again, and the artist is the one who repeats it.
+      (yes >= 5
+        ? '<div style="background:rgba(251,191,36,0.08);border-left:3px solid #f59e0b;' +
+          'border-radius:0 6px 6px 0;padding:8px 11px;margin-bottom:10px;color:#fcd34d;' +
+          'font-size:0.74rem;line-height:1.55;">' + yes + ' people <strong>said</strong> ' +
+          'they would come. Tell a venue exactly that &mdash; a free yes becomes a body ' +
+          'maybe half the time.</div>'
+        : '') +
+      (rows
+        ? '<div style="display:flex;flex-direction:column;gap:3px;max-height:180px;' +
+          'overflow-y:auto;margin-bottom:10px;">' + rows + '</div>'
+        : '<div style="color:var(--text-gray);font-size:0.78rem;margin-bottom:10px;">' +
+          'Nobody has replied yet.</div>') +
+      '<div style="display:flex;gap:7px;flex-wrap:wrap;">' +
+        '<button class="btn ghost" style="padding:5px 11px;font-size:0.72rem;" ' +
+          'onclick="window.copyShowcaseLink(\'' + esc(url) + '\', this)">Copy Link</button>' +
+        '<a class="btn ghost" style="padding:5px 11px;font-size:0.72rem;text-decoration:none;" ' +
+          'href="' + esc(url) + '" target="_blank">Open Page</a>' +
+        '<a class="btn ghost" style="padding:5px 11px;font-size:0.72rem;text-decoration:none;" ' +
+          'href="/app/artist-showcases.html">Manage</a>' +
+      '</div>';
+    box.style.display = '';
+  }
+
+  window.copyShowcaseLink = function (url, btn) {
+    const done = () => {
+      const was = btn.textContent;
+      btn.textContent = 'Copied';
+      setTimeout(() => { btn.textContent = was; }, 2000);
+    };
+    try {
+      navigator.clipboard.writeText(url).then(done, () => prompt('Copy this link:', url));
+    } catch (e) { prompt('Copy this link:', url); }
   };
 
   // Body HTML for the ext-gig detail view. Matches gig-modal.js
@@ -479,12 +589,19 @@
       });
     }
 
-    // Dark date picker on the date field
+    // Dark date picker on the date fields. The native <input type="date">
+    // popup is white in Chrome and cannot be themed, which is why every
+    // other date on this site goes through GfDatePicker.
     if (window.GfDatePicker) {
       const dateEl = document.getElementById('extGigDate');
       if (dateEl && !dateEl._gfDatePicker) {
         _datePicker = new window.GfDatePicker(dateEl);
         dateEl._gfDatePicker = _datePicker;
+      }
+      const dlEl = document.getElementById('extGigShowcaseDeadline');
+      if (dlEl && !dlEl._gfDatePicker) {
+        _deadlinePicker = new window.GfDatePicker(dlEl);
+        dlEl._gfDatePicker = _deadlinePicker;
       }
     }
 
@@ -819,26 +936,185 @@
   // is everything a showcase needs, so this costs one tick. Offered only
   // when ADDING: a showcase is created once, and ticking it again while
   // editing would make a second page for the same night.
+  // Tracks whether the artist has typed in the message box. Once they
+  // have, the generated default stops overwriting it -- re-deriving it
+  // from a changed date would silently throw away what they wrote.
+  let _showcaseMsgEdited = false;
+
   function _setShowcaseRowVisible(on) {
     const row = document.getElementById('extGigShowcaseRow');
     const box = document.getElementById('extGigMakeShowcase');
     if (box) box.checked = false;
     if (row) row.style.display = on ? '' : 'none';
+    _showcaseMsgEdited = false;
+    _applyShowcaseMode(false);
+  }
+
+  function _prettyDate(iso) {
+    const p = String(iso || '').split('-');
+    if (p.length !== 3) return '';
+    const d = new Date(+p[0], +p[1] - 1, +p[2]);
+    return isNaN(d) ? '' : d.toLocaleDateString(undefined,
+      { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+  }
+
+  // "Friday, February 27, 2027" + "Ventura" -> the message the artist
+  // almost certainly wants, which they can then change.
+  function _defaultShowcaseMessage() {
+    const when = _prettyDate(_datePicker ? _datePicker.getISO() : '');
+    const city = (document.getElementById('extGigVenueCity') || {}).value || '';
+    const town = city.trim();
+    return "Hey everyone \u2014 we want to play " +
+      (when || "a night soon") + ", " +
+      (town
+        ? "we're not sure where yet, but it will be somewhere in " + town + ". "
+        : "venue to be confirmed. ") +
+      "Can you make it? One tap below, nothing to pay.";
+  }
+
+  function _refreshShowcaseMessage() {
+    const box = document.getElementById('extGigShowcaseMessage');
+    if (!box || _showcaseMsgEdited) return;
+    box.value = _defaultShowcaseMessage();
+  }
+
+  // Ticking the box changes what the rest of the form MEANS: there is no
+  // venue and no address yet, and the town is the thing being proposed.
+  function _applyShowcaseMode(on) {
+    const fields  = document.getElementById('extGigShowcaseFields');
+    const venue   = document.getElementById('extGigVenueName');
+    const address = document.getElementById('extGigVenueAddress');
+    const city    = document.getElementById('extGigVenueCity');
+    if (fields) fields.style.display = on ? '' : 'none';
+
+    if (venue) {
+      if (on) {
+        if (!venue.dataset.preShowcase) venue.dataset.preShowcase = venue.value || '';
+        venue.value = 'TBD';
+        venue.readOnly = true;
+        venue.style.opacity = '0.6';
+      } else {
+        venue.readOnly = false;
+        venue.style.opacity = '';
+        if (venue.dataset.preShowcase !== undefined) {
+          venue.value = venue.dataset.preShowcase;
+          delete venue.dataset.preShowcase;
+        }
+      }
+    }
+    if (address) {
+      address.disabled = on;
+      // Blacked out, not merely greyed: there IS no address, and a field
+      // that looks fillable invites someone to invent one.
+      address.style.background = on ? '#0b0d12' : '';
+      address.style.opacity = on ? '0.45' : '';
+      address.placeholder = on ? 'No venue yet \u2014 nothing to put here'
+                               : 'Street address (optional if you add a city)';
+      if (on) address.value = '';
+    }
+    if (city && on) {
+      city.placeholder = 'Which town do you want to play?';
+      city.focus();
+    } else if (city) {
+      city.placeholder = 'e.g. Nashville';
+    }
+
+    if (on) {
+      _refreshShowcaseMessage();
+      _refreshShowcaseListCount();
+      // Two weeks before the gig, or a week out if the gig is sooner --
+      // a default nobody has to think about, and still changeable.
+      const dl = document.getElementById('extGigShowcaseDeadline');
+      if (dl && !dl.value && _deadlinePicker) {
+        const iso = _datePicker ? _datePicker.getISO() : '';
+        const p = String(iso || '').split('-');
+        if (p.length === 3) {
+          const gig = new Date(+p[0], +p[1] - 1, +p[2]);
+          const soon = new Date(); soon.setDate(soon.getDate() + 7);
+          const two = new Date(gig); two.setDate(two.getDate() - 14);
+          const pick = (two > soon) ? two : (soon < gig ? soon : gig);
+          const pad = n => String(n).padStart(2, '0');
+          _deadlinePicker.setISO(
+            `${pick.getFullYear()}-${pad(pick.getMonth() + 1)}-${pad(pick.getDate())}`);
+        }
+      }
+    }
+  }
+
+  // The artist's saved list, so they can send to everyone, to a chosen
+  // few, or to nobody. Fetched once per modal open.
+  async function _refreshShowcaseListCount() {
+    const lbl = document.getElementById('extGigScAllLabel');
+    try {
+      const r = await fetch('/api/artist/contacts', { credentials: 'include' });
+      const d = await r.json();
+      _scContacts = (d.contacts || []).filter(
+        c => !c.unsubscribed_at && !c.bounced);
+      _scChosen = new Set(_scContacts.map(c => c.id));
+      if (lbl) {
+        lbl.textContent = _scContacts.length
+          ? `Everyone on my list (${_scContacts.length})`
+          : 'Everyone on my list (empty)';
+      }
+    } catch (e) {
+      _scContacts = [];
+      if (lbl) lbl.textContent = 'Everyone on my list';
+    }
+    _renderScPicker();
+  }
+
+  function _renderScPicker() {
+    const list = document.getElementById('extGigScList');
+    const count = document.getElementById('extGigScCount');
+    if (!list) return;
+    const q = ((document.getElementById('extGigScSearch') || {}).value || '')
+      .trim().toLowerCase();
+    const esc = window.esc || (x => String(x == null ? '' : x));
+    const shown = _scContacts.filter(c => !q ||
+      (c.email || '').toLowerCase().includes(q) ||
+      (c.name || '').toLowerCase().includes(q));
+
+    list.innerHTML = shown.length
+      ? shown.map(c =>
+          '<label><input type="checkbox" data-cid="' + c.id + '"' +
+          (_scChosen.has(c.id) ? ' checked' : '') + '>' +
+          '<span style="flex:1 1 auto;min-width:0;overflow:hidden;' +
+          'text-overflow:ellipsis;white-space:nowrap;">' +
+          esc(c.name || c.email) + '</span>' +
+          (c.name ? '<span class="sc-mail">' + esc(c.email) + '</span>' : '') +
+          '</label>').join('')
+      : '<div style="color:var(--text-gray);font-size:0.76rem;padding:6px;">' +
+        (_scContacts.length ? 'Nobody matches that.'
+                            : 'Your list is empty \u2014 add people below.') +
+        '</div>';
+
+    if (count) {
+      count.textContent = _scChosen.size + ' selected';
+    }
+  }
+
+  function _scMode() {
+    const on = document.querySelector('input[name="extGigScWho"]:checked');
+    return on ? on.value : 'all';
+  }
+
+  function _applyScMode() {
+    const picker = document.getElementById('extGigScPicker');
+    if (picker) picker.style.display = _scMode() === 'some' ? '' : 'none';
+    if (_scMode() === 'some') _renderScPicker();
   }
 
   async function _createShowcaseFor(payload) {
-    // Title it after the venue when there is one -- "Cannons at The Mint"
-    // is what a fan recognises in a text message.
     // _artistName, not the DOM: the label falls back to the literal
-    // "This artist" when the name has not loaded (line ~949), and
-    // "This artist at The Mint" is not a title to send to anybody.
+    // "This artist" when the name has not loaded, and "This artist in
+    // Ventura" is not a title to send to anybody. The same string can
+    // reach _artistName itself, hence the second guard.
     let who = (_artistName || '').trim();
-    // The same fallback label can reach _artistName itself, and
-    // "This artist at The Mint" is not a title to send to anybody.
     if (who === 'This artist' || who === '—') who = '';
-    const title = payload.venue_name
-      ? `${who ? who + ' at ' : ''}${payload.venue_name}`
-      : '';
+    // A showcase has no venue, so the TOWN is the title: "Cannons in
+    // Ventura" is what a fan recognises in a text message.
+    const town = (payload.venue_city || '').trim();
+    const title = who ? (town ? `${who} in ${town}` : who) : town;
     const r = await fetch('/api/showcases', {
       method: 'POST', credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
@@ -846,9 +1122,15 @@
         city: payload.venue_city || payload.venue_name,
         state: payload.venue_state || '',
         target_date: payload.date,
-        venue_name: payload.venue_name,
+        rsvp_deadline:
+          (document.getElementById('extGigShowcaseDeadline') || {}).value || null,
+        external_gig_id: payload.__gig_id || null,
+        // No venue_name. "TBD" is a placeholder in the artist's own
+        // calendar row, not a venue, and on the public page it reads as a
+        // mistake rather than as "we are still finding a room".
         title: title.slice(0, 140),
-        pitch: payload.notes || '',
+        pitch: (document.getElementById('extGigShowcaseMessage') || {}).value
+               || payload.notes || '',
       }),
     });
     if (!r.ok) {
@@ -858,29 +1140,164 @@
     return r.json();
   }
 
-  function _showShowcaseLink(sc) {
+  // Pasted addresses are stored BEFORE the send, so the list survives
+  // even if the send is declined or fails.
+  async function _importShowcaseEmails() {
+    const box = document.getElementById('extGigShowcaseEmails');
+    const own = document.getElementById('extGigShowcaseOwnList');
+    const blob = box ? (box.value || '').trim() : '';
+    if (!blob) return { added: 0 };
+    if (!own || !own.checked) {
+      throw new Error('Tick the box to confirm those contacts are your own.');
+    }
+    const r = await fetch('/api/artist/contacts', {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contacts: blob, confirm_own_list: true }),
+    });
+    if (!r.ok) {
+      const e = await r.json().catch(() => ({}));
+      throw new Error(e.detail || 'Could not save those contacts');
+    }
+    return r.json();
+  }
+
+  // The send is one deliberate click, not a side effect of Save. A
+  // mis-tick must not put 200 emails in the world.
+  function _showShowcaseLink(sc, imported) {
     const url = location.origin + '/s/' + sc.slug;
     const esc = window.esc || (x => String(x == null ? '' : x));
-    window.showStyledModal(
-      'Your showcase page is live',
-      '<p style="margin:0 0 12px;">Send this to your people. They tap yes, no ' +
-      'or maybe &mdash; no account, nothing to pay &mdash; and the headcount ' +
-      'lands on your Showcases page.</p>' +
-      '<div style="display:flex;gap:8px;align-items:center;background:rgba(0,0,0,0.25);' +
-      'border:1px solid rgba(255,255,255,0.12);border-radius:8px;padding:9px 11px;">' +
-      '<code style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;' +
-      'white-space:nowrap;color:#a78bfa;font-size:0.84rem;">' + esc(url) + '</code></div>',
-      [
-        { text: 'Copy Link', style: 'primary', onClick: () => {
-            try { navigator.clipboard.writeText(url); } catch (_) { prompt('Copy this link:', url); }
-          } },
-        { text: 'Open Showcases', style: 'ghost', onClick: () => {
-            window.location.href = '/app/artist-showcases.html';
-          } },
-        { text: 'Done', style: 'ghost' },
-      ],
-      { size: 'sm' }
-    );
+    const message = (document.getElementById('extGigShowcaseMessage') || {}).value || '';
+
+    // Who the artist chose, decided before the modal closed.
+    const mode = _scMode();
+    const chosen = (mode === 'some') ? [..._scChosen] : null;
+
+    fetch(`/api/showcases/${sc.id}/blast-preview`, { credentials: 'include' })
+      .then(r => r.json()).catch(() => ({ recipients: 0 }))
+      .then(pre => {
+        const n = (mode === 'none') ? 0
+                : (mode === 'some') ? (chosen || []).length
+                : (pre.recipients || 0);
+        const buttons = [];
+        if (n > 0 && !pre.blocked) {
+          buttons.push({ text: `Send to ${n}`, style: 'primary', onClick: async () => {
+            if (window.closeAllModals) window.closeAllModals();
+            try {
+              const out = await window.apiPostSafe(`/api/showcases/${sc.id}/blast`,
+                                                   chosen ? { message, contact_ids: chosen }
+                                                          : { message });
+              window.showSuccessModal('Sent',
+                `Went to ${out.sent} of ${out.recipients}` +
+                (out.failed ? ` \u2014 ${out.failed} didn't go through.` : '.'));
+            } catch (e) {
+              window.showErrorModal('Not sent', e.message);
+            }
+          } });
+        }
+        buttons.push({ text: 'Copy Link', style: n > 0 ? 'ghost' : 'primary', onClick: () => {
+          try { navigator.clipboard.writeText(url); } catch (_) { prompt('Copy this link:', url); }
+        } });
+        buttons.push({ text: 'Later', style: 'ghost' });
+
+        window.showStyledModal(
+          'Your showcase page is live',
+          (imported && imported.added
+            ? '<p style="margin:0 0 10px;color:#34d399;font-size:0.85rem;">' +
+              imported.added + ' contact' + (imported.added === 1 ? '' : 's') +
+              ' added to your list.</p>'
+            : '') +
+          '<p style="margin:0 0 12px;">They tap yes, no or maybe &mdash; no ' +
+          'account, nothing to pay &mdash; and the headcount lands on your ' +
+          'Showcases page.</p>' +
+          '<div style="display:flex;gap:8px;align-items:center;background:rgba(0,0,0,0.25);' +
+          'border:1px solid rgba(255,255,255,0.12);border-radius:8px;padding:9px 11px;' +
+          'margin-bottom:12px;">' +
+          '<code style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;' +
+          'white-space:nowrap;color:#a78bfa;font-size:0.84rem;">' + esc(url) + '</code></div>' +
+          (pre.blocked
+            ? '<p style="margin:0;color:#fbbf24;font-size:0.82rem;">' + esc(pre.blocked) + '</p>'
+            : n > 0
+              ? '<p style="margin:0;color:var(--text-gray);font-size:0.82rem;">' +
+                'Nothing has been emailed yet. <strong>Send to ' + n + '</strong> ' +
+                'does it now; you can also do it later from Showcases.</p>'
+              : mode === 'none'
+                ? '<p style="margin:0;color:var(--text-gray);font-size:0.82rem;">' +
+                  'You chose not to email anyone. Share the link yourself, or ' +
+                  'send to your list later from Showcases.</p>'
+                : '<p style="margin:0;color:var(--text-gray);font-size:0.82rem;">' +
+                  'Nobody to email yet \u2014 send the link around, or add ' +
+                  'contacts on the Showcases page.</p>'),
+          buttons,
+          { size: 'sm' }
+        );
+      });
+  }
+
+  function _bindShowcaseInputs() {
+    const box = document.getElementById('extGigMakeShowcase');
+    if (box && !box.dataset.bound) {
+      box.dataset.bound = '1';
+      box.addEventListener('change', () => _applyShowcaseMode(box.checked));
+    }
+    const msg = document.getElementById('extGigShowcaseMessage');
+    if (msg && !msg.dataset.bound) {
+      msg.dataset.bound = '1';
+      msg.addEventListener('input', () => { _showcaseMsgEdited = true; });
+    }
+    const city = document.getElementById('extGigVenueCity');
+    if (city && !city.dataset.scBound) {
+      city.dataset.scBound = '1';
+      city.addEventListener('input', () => {
+        if ((document.getElementById('extGigMakeShowcase') || {}).checked) {
+          _refreshShowcaseMessage();
+        }
+      });
+    }
+
+    document.querySelectorAll('input[name="extGigScWho"]').forEach(r => {
+      if (r.dataset.bound) return;
+      r.dataset.bound = '1';
+      r.addEventListener('change', _applyScMode);
+    });
+
+    const search = document.getElementById('extGigScSearch');
+    if (search && !search.dataset.bound) {
+      search.dataset.bound = '1';
+      search.addEventListener('input', _renderScPicker);
+    }
+
+    const list = document.getElementById('extGigScList');
+    if (list && !list.dataset.bound) {
+      list.dataset.bound = '1';
+      // Delegated: the rows are rebuilt on every search keystroke.
+      list.addEventListener('change', e => {
+        const cid = e.target && e.target.dataset ? e.target.dataset.cid : null;
+        if (!cid) return;
+        if (e.target.checked) _scChosen.add(+cid); else _scChosen.delete(+cid);
+        const count = document.getElementById('extGigScCount');
+        if (count) count.textContent = _scChosen.size + ' selected';
+      });
+    }
+
+    const selAll = document.getElementById('extGigScAll');
+    if (selAll && !selAll.dataset.bound) {
+      selAll.dataset.bound = '1';
+      selAll.addEventListener('click', e => {
+        e.preventDefault();
+        _scContacts.forEach(c => _scChosen.add(c.id));
+        _renderScPicker();
+      });
+    }
+    const selNone = document.getElementById('extGigScNone');
+    if (selNone && !selNone.dataset.bound) {
+      selNone.dataset.bound = '1';
+      selNone.addEventListener('click', e => {
+        e.preventDefault();
+        _scChosen.clear();
+        _renderScPicker();
+      });
+    }
   }
 
   // ── MODAL OPEN/CLOSE ────────────────────────────────────────────────
@@ -900,7 +1317,14 @@
     _setModalTitle('ADD GIG NOT BOOKED WITH GIGSFILL');
     _setSaveLabel('Add Gig');
     _showDeleteBtn(false);
+    _bindShowcaseInputs();
     _setShowcaseRowVisible(true);
+    ['extGigShowcaseDeadline', 'extGigShowcaseEmails'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    });
+    const _own = document.getElementById('extGigShowcaseOwnList');
+    if (_own) _own.checked = false;
     _open();
   };
 
@@ -1076,9 +1500,14 @@
       let newShowcase = null;
       const wantsShowcase = !_editingId &&
         ((document.getElementById('extGigMakeShowcase') || {}).checked);
+      let imported = null;
       if (wantsShowcase) {
         if (btn) btn.textContent = 'Creating showcase…';
         try {
+          imported = await _importShowcaseEmails();
+          // The calendar row this belongs to, so clicking the gig can show
+          // the replies.
+          payload.__gig_id = gigId;
           newShowcase = await _createShowcaseFor(payload);
         } catch (e) {
           _status('Gig saved, but the showcase failed: ' + e.message, '#f59e0b');
@@ -1091,7 +1520,7 @@
       await loadExternalGigs();
       setTimeout(() => {
         closeExtGigModal();
-        if (newShowcase) _showShowcaseLink(newShowcase);
+        if (newShowcase) _showShowcaseLink(newShowcase, imported);
       }, 400);
     } catch (e) {
       _status('✗ ' + (e.message || 'Save failed'), '#ef4444');

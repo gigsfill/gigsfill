@@ -199,8 +199,14 @@ on behalf of {_esc(artist_name)}.</p>
 # ──────────────────────────────────────────────────────────────────────
 
 def send_blast(db, artist_id, showcase_id, message, subject=None,
-               base_url="https://gigsfill.com", sender=None):
+               base_url="https://gigsfill.com", sender=None, contact_ids=None):
     """Send one showcase's ask to the artist's mailable contacts.
+
+    `contact_ids` narrows it to a chosen few. The chosen set is always
+    INTERSECTED with the mailable list rather than used in its place: an
+    id that has since unsubscribed or bounced must not be mailable again
+    by being named explicitly, and an id belonging to another artist must
+    not resolve at all.
 
     `sender` is injected by the tests so nothing can reach a real mailbox.
     Returns a summary; raises ValueError with a human sentence when a
@@ -218,6 +224,9 @@ def send_blast(db, artist_id, showcase_id, message, subject=None,
                          "band nobody is expecting reads as spam")
 
     people = contacts.mailable_contacts(db, artist_id)
+    if contact_ids is not None:
+        wanted = {int(c) for c in contact_ids if str(c).strip().isdigit()}
+        people = [p for p in people if p["id"] in wanted]
     problem = check_allowed(db, artist_id, len(people))
     if problem:
         raise ValueError(problem)

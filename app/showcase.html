@@ -150,6 +150,19 @@
       { weekday: "long", month: "long", day: "numeric", year: "numeric" });
   }
 
+  function deadlineText(iso) {
+    var p = String(iso || "").split("-");
+    if (p.length !== 3) return "";
+    var end = new Date(+p[0], +p[1] - 1, +p[2]);
+    var now = new Date(); now.setHours(0, 0, 0, 0);
+    var days = Math.round((end - now) / 86400000);
+    if (days <= 0) return "Last day to reply";
+    if (days === 1) return "Reply by tomorrow";
+    if (days <= 14) return "Reply within " + days + " days";
+    return "Reply by " + end.toLocaleDateString(undefined,
+      { month: "long", day: "numeric" });
+  }
+
   function fail(msg) {
     card.innerHTML =
       '<div class="sc-done"><div class="tick">\u{1F3B8}</div>' +
@@ -157,7 +170,25 @@
       '</p><p>Ask the band for a fresh one.</p></div>';
   }
 
+  function renderClosed() {
+    var when = show.target_date ? prettyDate(show.target_date)
+                                : (show.window_text || "");
+    card.innerHTML =
+      '<div class="sc-done"><div class="tick">\u23F0</div>' +
+      '<h2>Replies have closed</h2>' +
+      '<p>' + esc(show.artist_name || "The band") + ' needed answers by ' +
+      '<strong style="color:#cbd5e1;">' + esc(prettyDate(show.rsvp_deadline)) +
+      '</strong>' + (when ? ' for ' + esc(when) : '') + '.</p>' +
+      '<p>Get in touch with them directly &mdash; there may still be room.</p>' +
+      (show.yes_count
+        ? '<p style="margin-top:14px;"><strong style="color:#a78bfa;">' +
+          show.yes_count + '</strong> ' +
+          (show.yes_count === 1 ? 'person said' : 'people said') + ' they were coming.</p>'
+        : '');
+  }
+
   function render() {
+    if (show.closed) return renderClosed();
     var when = show.target_date ? prettyDate(show.target_date)
                                 : (show.window_text || "Date to be confirmed");
     var where = [show.city, show.state].filter(Boolean).join(", ");
@@ -169,6 +200,8 @@
       '<div class="sc-where">' +
         '<span>\u{1F4C5} ' + esc(when) + '</span>' +
         (where ? '<span>\u{1F4CD} ' + esc(where) + '</span>' : '') +
+        (show.rsvp_deadline
+          ? '<span>\u23F3 ' + esc(deadlineText(show.rsvp_deadline)) + '</span>' : '') +
         (show.venue_name ? '<span>\u{1F3DB}️ ' + esc(show.venue_name) + '</span>' : '') +
       '</div>' +
       (show.pitch ? '<div class="sc-pitch">' + esc(show.pitch) + '</div>' : '') +

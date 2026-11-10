@@ -8,6 +8,24 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-10g (Showcase gigs: a reply deadline, a contact picker, and results on the calendar):** Four rounds of owner feedback on the showcase flow, all in one pass.
+
+  **A reply-by date.** `artist_showcases.rsvp_deadline`, additive-migrated because the table shipped that morning without it. An open-ended "are you coming?" gets answered later, which means never — and the artist needs the number *before* they walk into a venue. A deadline after the gig is refused. The deadline **day itself stays open** (`<`, not `<=`): off by one here shuts the page a day early in front of the artist's own people. A closed page still *renders* and says the window shut, rather than 404ing in a way that reads like the band made it up; only the POST refuses, with 410.
+
+  **The modal now says what a showcase gig IS.** Ticking the box changes what the rest of the form means — there is no venue yet — so Venue Name becomes `TBD` and read-only, Address is disabled and blacked out (a field that looks fillable invites someone to invent an address), and City/State becomes the field that matters. Untick and the previous venue comes back.
+
+  **The message writes itself** from the date and the town — *"Hey everyone — we want to play Friday, February 26, 2027, we're not sure where yet, but it will be somewhere in Ventura. Can you make it?"* — and re-derives when either changes, until the artist types, after which it never overwrites them.
+
+  **Who to ask:** everyone / choose who (searchable, select-all, clear) / nobody. `send_blast` gained `contact_ids`, always **intersected** with the mailable list rather than used in its place: a named id that has since unsubscribed must not become mailable again, and another artist's id must not resolve at all. An empty choice is refused rather than falling back to "send to all 200".
+
+  **Results where the artist clicks.** `GET /api/showcases/for-external-gig/{id}` — clicking the gig bubble is where an artist looks for "how many said yes", and the Showcases page is where they go to *manage*. Returns `{"showcase": null}` rather than 404 because every gig bubble asks and most have none.
+
+  **Three CSS findings, each measured rather than eyeballed.** The site's global `input` rule gives every input 10px of vertical padding, which on a 16px tick made a 42px row with the box floating above its own words; a shared modal rule stacks label contents in a *column*, which is what actually put the tick above the text; and `<input type="date">`'s native popup is white and unthemable, so the reply-by field uses `GfDatePicker` like every other date on the site (verified: `gf-date-popup`, background `rgb(26,26,46)`).
+
+  *Verification note:* one browser run reported every radio as invisible. The cause was the test pressing Escape to dismiss the date picker, which closed the whole modal. Tracing the ancestor chain found `#extGigModal d=none` and ended a hunt for a CSS bug that did not exist.
+
+  Files: `backend/db.py`, `backend/routes/showcases.py`, `backend/services/artist_blast.py`, `app/artist-book-gigs.html`, `app/static/js/artist-external-gigs.js` (`?v=30`), `app/showcase.html`, `app/artist-showcases.html`. 1113 passing.
+
 - **2026-11-10e (Self-pay emails: three became two, and the receipt is itemised):** Owner's call. The receipt now lists **every booking the charge covers** — gig date, artist, fee, then the count and the total — because a venue charged one number for several gigs has to be able to check it against their own diary without logging in, and because an itemised line turns a dispute into a two-minute conversation.
 
   **Two emails, not three.** The declined-card warning and the suspension notice were separate templates saying mostly the same things, which is two places to keep the same facts straight. They are now one `self_pay_invoice_failed` with a `{{#suspended}}` / `{{#retrying}}` block — the service sets exactly one. `render_template` has no inverted `{{^var}}`, and teaching the shared renderer a new syntax that 67 templates would inherit was not worth one email. `self_pay_venue_suspended` is gone from the file **and** deleted from the DB (the file→DB sync upserts and never deletes, so a retired template lingers otherwise).

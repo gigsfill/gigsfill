@@ -638,3 +638,210 @@ def test_a_transport_that_raises_does_not_stop_the_send(db, artists):
                         sender=explodes)
     assert (out["sent"], out["failed"]) == (3, 1)
     assert len(calls) == 4
+
+
+# ── the reply deadline ────────────────────────────────────────────────────
+#
+# An open-ended "are you coming?" gets answered later, which means never.
+# The artist needs the number BEFORE they walk into a venue.
+
+def test_a_deadline_is_stored_and_published(db, artists):
+    from backend.routes import showcases as sc
+    row = mk(db, artists[0]["user"], rsvp_deadline="2027-02-01")
+    assert row["rsvp_deadline"] == "2027-02-01"
+    pub = sc.public_showcase(slug=row["slug"], request=None, db=db)
+    assert pub["rsvp_deadline"] == "2027-02-01"
+    assert pub["closed"] is False
+
+
+def test_a_deadline_after_the_show_is_refused(db, artists):
+    """A reply that lands after the gig is a reply too late to be worth
+    having."""
+    from backend.routes import showcases as sc
+    with pytest.raises(HTTPException) as e:
+        sc.create_showcase(
+            payload={"city": "Ventura", "target_date": "2027-02-22",
+                     "rsvp_deadline": "2027-03-01"},
+            user=artists[0]["user"], db=db)
+    assert status_of(e) == 400 and "on or before" in e.value.detail
+
+
+def test_a_malformed_deadline_is_refused(db, artists):
+    from backend.routes import showcases as sc
+    with pytest.raises(HTTPException) as e:
+        sc.create_showcase(payload={"city": "Ventura", "target_date": "2027-02-22",
+                                    "rsvp_deadline": "next friday"},
+                           user=artists[0]["user"], db=db)
+    assert status_of(e) == 400
+
+
+def test_replies_are_refused_once_the_deadline_has_passed(db, artists):
+    row = mk(db, artists[0]["user"], rsvp_deadline="2020-01-01")
+    with pytest.raises(HTTPException) as e:
+        rsvp(db, row["slug"], "late@example.com")
+    assert status_of(e) == 410
+    assert "2020-01-01" in e.value.detail
+
+
+def test_the_deadline_day_itself_is_still_open(db, artists):
+    """A deadline of "Friday" means you can reply on Friday. Off by one
+    here shuts the page a day early, in front of the artist's own people."""
+    import datetime as _dt
+    today = _dt.date.today().isoformat()
+    row = mk(db, artists[0]["user"], target_date="2099-01-01", rsvp_deadline=today)
+    out = rsvp(db, row["slug"], "ontime@example.com")
+    assert out["success"] is True
+
+
+def test_a_closed_showcase_still_renders_rather_than_404ing(db, artists):
+    """Someone following an old link should be told the window shut, not
+    shown a 404 that reads like the band made the whole thing up."""
+    from backend.routes import showcases as sc
+    row = mk(db, artists[0]["user"], rsvp_deadline="2020-01-01")
+    pub = sc.public_showcase(slug=row["slug"], request=None, db=db)
+    assert pub["closed"] is True
+    assert pub["rsvp_deadline"] == "2020-01-01"
+
+
+def test_no_deadline_means_open_forever(db, artists):
+    from backend.routes import showcases as sc
+    row = mk(db, artists[0]["user"])
+    assert row["rsvp_deadline"] is None
+    assert sc.public_showcase(slug=row["slug"], request=None, db=db)["closed"] is False
+    assert rsvp(db, row["slug"], "any@example.com")["success"] is True
+
+
+def test_the_deadline_can_be_changed_later(db, artists):
+    from backend.routes import showcases as sc
+    row = mk(db, artists[0]["user"], rsvp_deadline="2027-01-01")
+    out = sc.update_showcase(showcase_id=row["id"],
+                             payload={"rsvp_deadline": "2027-02-10"},
+                             user=artists[0]["user"], db=db)
+    assert out["rsvp_deadline"] == "2027-02-10"
+    cleared = sc.update_showcase(showcase_id=row["id"],
+                                 payload={"rsvp_deadline": ""},
+                                 user=artists[0]["user"], db=db)
+    assert cleared["rsvp_deadline"] is None
+
+
+# ── reachable from the gig on the calendar ────────────────────────────────
+#
+# Clicking the gig is where an artist looks for "how many said yes". The
+# Showcases page is where they go to manage; the calendar is where they
+# already are.
+
+def test_a_showcase_can_be_found_from_its_calendar_gig(db, artists):
+    from backend.routes import showcases as sc
+    row = mk(db, artists[0]["user"], external_gig_id=55)
+    rsvp(db, row["slug"], "a@example.com", answer="yes", party_size=2)
+    rsvp(db, row["slug"], "b@example.com", answer="maybe")
+    rsvp(db, row["slug"], "c@example.com", answer="no")
+
+    out = sc.showcase_for_external_gig(external_gig_id=55,
+                                       user=artists[0]["user"], db=db)
+    assert out["showcase"]["slug"] == row["slug"]
+    assert out["tally"]["yes"]["replies"] == 1
+    assert out["tally"]["yes"]["heads"] == 2
+    assert out["tally"]["maybe"]["replies"] == 1
+    assert [r["email"] for r in out["rsvps"]] == [
+        "a@example.com", "b@example.com", "c@example.com"]
+
+
+def test_a_gig_with_no_showcase_answers_null_rather_than_404ing(db, artists):
+    """The caller is asking a question, not fetching a thing it believes
+    exists — every gig bubble asks this, and most have no showcase."""
+    from backend.routes import showcases as sc
+    out = sc.showcase_for_external_gig(external_gig_id=9999,
+                                       user=artists[0]["user"], db=db)
+    assert out == {"showcase": None}
+
+
+def test_another_artists_gig_id_reveals_nothing(db, artists):
+    """External gig ids are sequential and guessable, so the artist scope
+    is the only thing standing between one artist and another's repliers."""
+    from backend.routes import showcases as sc
+    mk(db, artists[0]["user"], external_gig_id=77)
+    out = sc.showcase_for_external_gig(external_gig_id=77,
+                                       user=artists[1]["user"], db=db)
+    assert out == {"showcase": None}
+
+
+def test_the_calendar_view_reports_a_closed_window(db, artists):
+    from backend.routes import showcases as sc
+    mk(db, artists[0]["user"], external_gig_id=88, rsvp_deadline="2020-01-01")
+    out = sc.showcase_for_external_gig(external_gig_id=88,
+                                       user=artists[0]["user"], db=db)
+    assert out["closed"] is True
+
+
+# ── sending to a chosen few ───────────────────────────────────────────────
+
+def test_a_blast_can_be_narrowed_to_chosen_contacts(db, artists, outbox):
+    from backend.services import artist_blast as ab
+    from backend.services import artist_contacts as ac
+    a = artists[0]
+    seed_list(db, a, 5)
+    ids = {c["email"]: c["id"] for c in ac.mailable_contacts(db, a["artist_id"])}
+    row = mk(db, a["user"])
+    out = ab.send_blast(db, a["artist_id"], row["id"], message="Hello",
+                        sender=outbox,
+                        contact_ids=[ids["fan1@example.com"], ids["fan3@example.com"]])
+    assert out["sent"] == 2
+    assert sorted(m["to"] for m in outbox.sent) == [
+        "fan1@example.com", "fan3@example.com"]
+
+
+def test_naming_an_unsubscribed_contact_does_not_mail_them(db, artists, outbox):
+    """The chosen set is intersected with the mailable list, never used in
+    its place. An opt-out must not be undone by being named explicitly."""
+    from backend.services import artist_blast as ab
+    from backend.services import artist_contacts as ac
+    a = artists[0]
+    seed_list(db, a, 4)
+    ids = {c["email"]: c["id"] for c in ac.mailable_contacts(db, a["artist_id"])}
+    gone = ids["fan2@example.com"]
+    ac.unsubscribe(db, a["artist_id"], "fan2@example.com")
+    row = mk(db, a["user"])
+    out = ab.send_blast(db, a["artist_id"], row["id"], message="Hello",
+                        sender=outbox, contact_ids=[gone, ids["fan0@example.com"]])
+    assert out["sent"] == 1
+    assert [m["to"] for m in outbox.sent] == ["fan0@example.com"]
+
+
+def test_another_artists_contact_id_cannot_be_mailed(db, artists, outbox):
+    """Contact ids are sequential. The artist scope on mailable_contacts is
+    what stops one artist mailing another's list."""
+    from backend.services import artist_blast as ab
+    from backend.services import artist_contacts as ac
+    a, b = artists
+    seed_list(db, a, 2)
+    seed_list(db, b, 2)
+    theirs = [c["id"] for c in ac.mailable_contacts(db, b["artist_id"])]
+    row = mk(db, a["user"])
+    with pytest.raises(ValueError, match="Nobody to send to"):
+        ab.send_blast(db, a["artist_id"], row["id"], message="Hello",
+                      sender=outbox, contact_ids=theirs)
+    assert outbox.sent == []
+
+
+def test_an_empty_choice_is_refused_rather_than_sending_to_everyone(db, artists, outbox):
+    """The dangerous failure mode: "I picked nobody" must not fall back to
+    "send to all 200"."""
+    from backend.services import artist_blast as ab
+    a = artists[0]
+    seed_list(db, a, 5)
+    row = mk(db, a["user"])
+    with pytest.raises(ValueError, match="Nobody to send to"):
+        ab.send_blast(db, a["artist_id"], row["id"], message="Hello",
+                      sender=outbox, contact_ids=[])
+    assert outbox.sent == []
+
+
+def test_no_contact_ids_still_means_everyone(db, artists, outbox):
+    from backend.services import artist_blast as ab
+    a = artists[0]
+    seed_list(db, a, 3)
+    row = mk(db, a["user"])
+    out = ab.send_blast(db, a["artist_id"], row["id"], message="Hello",
+                        sender=outbox, contact_ids=None)
+    assert out["sent"] == 3

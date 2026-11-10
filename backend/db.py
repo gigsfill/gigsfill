@@ -2528,7 +2528,17 @@ def setup_database():
             venue_name TEXT,
             venue_id INTEGER,
             gig_id INTEGER,
+            -- The artist's own calendar row this came from. Distinct from
+            -- gig_id: external and GigsFill gig ids overlap, so one column
+            -- holding either would silently point at the wrong row.
+            external_gig_id INTEGER,
             target_headcount INTEGER,
+            -- 'YYYY-MM-DD'. The last day someone may reply. An open-ended
+            -- "are you coming?" gets answered later, which means never --
+            -- and the artist needs the headcount BEFORE they walk into a
+            -- venue, not on the night. After it passes the page says so
+            -- and the RSVP endpoint refuses.
+            rsvp_deadline TEXT,
             -- gathering | confirmed | cancelled | past
             status TEXT DEFAULT 'gathering',
             closed_at DATETIME,
@@ -2541,6 +2551,14 @@ def setup_database():
                "ON artist_showcases(slug)")
     c2.execute("CREATE INDEX IF NOT EXISTS idx_showcase_artist "
                "ON artist_showcases(artist_id, status)")
+    # CREATE TABLE IF NOT EXISTS will not add a column to a table that
+    # already exists, and this one shipped on 2026-11-10 without it.
+    _add_columns(c2, "artist_showcases", [
+        "rsvp_deadline TEXT",
+        "external_gig_id INTEGER",
+    ])
+    c2.execute("CREATE INDEX IF NOT EXISTS idx_showcase_ext_gig "
+               "ON artist_showcases(external_gig_id)")
 
     c2.execute("""
         CREATE TABLE IF NOT EXISTS showcase_rsvps (

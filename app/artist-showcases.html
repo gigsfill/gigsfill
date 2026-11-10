@@ -139,6 +139,10 @@
         <input id="n-window" type="text" placeholder="early July">
       </div>
       <div class="sh-field">
+        <label for="n-deadline">Reply by</label>
+        <input id="n-deadline" type="date">
+      </div>
+      <div class="sh-field">
         <label for="n-target">Headcount you're after</label>
         <input id="n-target" type="number" min="0" placeholder="40">
       </div>
@@ -242,11 +246,19 @@
     var url = location.origin + "/s/" + s.slug;
     var yes = (t.yes || {}).replies || 0;
     var heads = (t.yes || {}).heads || 0;
+    // Compared as date strings: 'YYYY-MM-DD' sorts correctly and the
+    // deadline day itself still counts as open, matching the server.
+    var closed = !!s.rsvp_deadline &&
+      String(s.rsvp_deadline).slice(0, 10) < new Date().toISOString().slice(0, 10);
 
     return '<div class="sh-card ' + esc(s.status) + '">' +
       '<h3>' + esc(s.title || ("A show in " + (s.city || "town"))) + '</h3>' +
       '<div class="sh-meta">' + esc(when) + (where ? " &middot; " + esc(where) : "") +
         (s.venue_name ? " &middot; " + esc(s.venue_name) : "") +
+        (s.rsvp_deadline
+          ? ' &middot; <span style="color:' + (closed ? "#fbbf24" : "#94a3b8") + ';">' +
+            (closed ? "replies closed " : "reply by ") + esc(s.rsvp_deadline) + "</span>"
+          : "") +
         (s.status !== "gathering" ? " &middot; " + esc(s.status) : "") + "</div>" +
 
       '<div class="sh-tally">' +
@@ -274,8 +286,9 @@
       "</div>" +
 
       '<div class="sh-actions">' +
-        '<button class="sh-btn small" onclick="shBlast(' + s.id + ')">' +
-          "Email my list" + (state.mailable ? " (" + state.mailable + ")" : "") + "</button>" +
+        (closed ? "" :
+          '<button class="sh-btn small" onclick="shBlast(' + s.id + ')">' +
+          "Email my list" + (state.mailable ? " (" + state.mailable + ")" : "") + "</button>") +
         '<button class="sh-btn ghost small" onclick="shWho(' + s.id + ')">Who replied</button>' +
         (s.status === "gathering"
           ? '<button class="sh-btn ghost small" onclick="shConfirm(' + s.id + ')">Got a venue</button>'
@@ -299,6 +312,7 @@
         city: $("n-city").value.trim(),
         state: $("n-state").value.trim(),
         target_date: $("n-date").value || null,
+        rsvp_deadline: $("n-deadline").value || null,
         window_text: $("n-window").value.trim(),
         title: $("n-title").value.trim(),
         pitch: $("n-pitch").value.trim(),

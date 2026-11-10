@@ -2295,6 +2295,11 @@
 
   <div id="extGigViewBody"></div>
 
+  <!-- Showcase replies, when this gig has a showcase. Filled in after the
+       modal opens by _loadShowcaseResults — the artist clicked a gig, and
+       one extra request must not delay what they asked for. -->
+  <div id="extGigViewShowcase" style="display:none;"></div>
+
   <!-- Footer buttons — same visual pattern as regular gig-modal (four
        stretched buttons). Flyer button (leftmost) is dual-purpose:
        "🎨 View Event Flyer" when a flyer exists → lightbox;
@@ -2455,6 +2460,90 @@
 
   /* Time row: two <input type="time"> with a "to" separator, dark styling
      that matches the venue modal's time inputs. */
+  /* ── Showcase section ──────────────────────────────────────────────
+     Boxed and tinted so it reads as a choice about what KIND of thing is
+     being added, not as another field to fill in. */
+  #extGigModal .ext-showcase-box {
+    border: 1px solid rgba(139,92,246,0.35);
+    background: rgba(139,92,246,0.06);
+    border-radius: 10px;
+    padding: 13px 15px;
+    margin: 0 0 18px;
+  }
+  #extGigModal .ext-sc-tick {
+    display: flex; align-items: center; gap: 9px; cursor: pointer;
+    font-size: 0.92rem; font-weight: 600; color: var(--text);
+  }
+  #extGigModal .ext-sc-tick input { margin: 0; cursor: pointer; }
+  /* Every label and control in here carries a title= instead of a badge:
+     the hint is on the row, and the cursor is the affordance. */
+  #extGigModal .ext-showcase-box label[title],
+  #extGigModal .ext-showcase-box .modal-control[title] { cursor: help; }
+  #extGigModal .ext-showcase-box input,
+  #extGigModal .ext-showcase-box textarea,
+  #extGigModal .ext-showcase-box a { cursor: auto; }
+  #extGigModal .ext-showcase-box input[type="checkbox"],
+  #extGigModal .ext-showcase-box input[type="radio"] { cursor: pointer; }
+  /* A tick and its words on ONE line, vertically centred. Wrapped text
+     under a checkbox is what made this section hard to read. */
+  #extGigModal .ext-sc-inline {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 0.78rem; color: var(--text-gray); cursor: pointer;
+    white-space: nowrap;
+  }
+  #extGigModal .ext-sc-inline input { margin: 0; flex: 0 0 auto; }
+
+  /* The shared modal CSS collapses these to zero width inside a flex
+     .modal-control — the ticks and radios rendered as nothing at all.
+     Sized explicitly here rather than touching modals-legacy.css, which
+     every modal on the site reads. */
+  #extGigModal .ext-showcase-box input[type="radio"],
+  #extGigModal .ext-showcase-box input[type="checkbox"] {
+    display: inline-block;
+    width: 16px; height: 16px;
+    min-width: 16px; min-height: 16px;
+    flex: 0 0 16px;
+    /* The global `input` rule gives every input 10px of vertical padding.
+       On a 16px tick that is a 42px row with the box sitting above its
+       own words — which is what made this section hard to read. */
+    padding: 0; margin: 0;
+    vertical-align: middle;
+  }
+  /* flex-direction:row explicitly: a shared modal rule stacks label
+     contents in a COLUMN, which put every tick above its own words
+     rather than beside them. */
+  #extGigModal .ext-showcase-box label {
+    margin: 0; padding: 0; line-height: 1.35;
+    flex-direction: row; align-items: center;
+  }
+  #extGigModal .ext-showcase-box input[type="text"],
+  #extGigModal .ext-showcase-box textarea {
+    display: block; width: 100%; flex: 1 1 auto; min-width: 0;
+  }
+  #extGigModal #extGigShowcaseDeadline { flex: 0 0 180px; width: 180px; }
+  #extGigModal #extGigScPicker { width: 100%; }
+  #extGigModal #extGigScPasteWrap { width: 100%; }
+  #extGigModal #extGigShowcaseFields { margin-top: 14px; }
+  #extGigModal #extGigShowcaseFields .modal-row:last-child { margin-bottom: 0; }
+  #extGigModal .ext-sc-choice { display: flex; gap: 16px; flex-wrap: wrap; }
+  #extGigModal .ext-sc-choice label {
+    display: flex; align-items: center; gap: 6px; cursor: pointer;
+    font-size: 0.82rem; color: var(--text);
+  }
+  #extGigModal .ext-sc-choice input { margin: 0; cursor: pointer; }
+  #extGigModal .ext-sc-list {
+    max-height: 190px; overflow-y: auto; display: flex;
+    flex-direction: column; gap: 2px;
+    border: 1px solid rgba(255,255,255,0.10); border-radius: 7px; padding: 5px;
+  }
+  #extGigModal .ext-sc-list label {
+    display: flex; align-items: center; gap: 8px; cursor: pointer;
+    font-size: 0.78rem; padding: 4px 6px; border-radius: 5px;
+    color: var(--text);
+  }
+  #extGigModal .ext-sc-list label:hover { background: rgba(255,255,255,0.04); }
+  #extGigModal .ext-sc-list .sc-mail { color: var(--text-gray); font-size: 0.72rem; }
+
   #extGigModal .modal-time-row { display: flex; gap: 8px; align-items: center; }
   #extGigModal .modal-time-row input[type="time"] {
     background: rgba(255,255,255,0.04);
@@ -2551,6 +2640,106 @@
   </p>
 
   <section class="modal-section">
+
+    <!-- SHOWCASE — first, and boxed, because ticking it changes what the
+         rest of the form MEANS. A showcase gig has no venue yet: the
+         artist is proposing a TOWN and a DATE and asking their own people
+         whether they would come, so Venue Name becomes TBD, Address is
+         disabled (there is no address to give) and City/State is the
+         field that matters. Hidden while EDITING (_setShowcaseRowVisible):
+         a showcase is created once, and a second tick would make a second
+         page for the same night.
+
+         The explanations are tooltips, not body copy. Spelled out inline
+         they read as instructions the artist must get through before the
+         form they came for; on hover they are there when wanted. -->
+    <div id="extGigShowcaseRow" class="ext-showcase-box">
+      <label class="ext-sc-tick"
+             title="No venue yet — you pick a town and a date, and ask your own people whether they would come. You walk into a venue with a headcount instead of a promise. Free for them, nothing is charged, no account needed.">
+        <input type="checkbox" id="extGigMakeShowcase">
+        <span>Make This a Showcase Gig?</span>
+      </label>
+
+      <!-- Everything below appears only when the box is ticked. -->
+      <div id="extGigShowcaseFields" style="display:none;">
+
+        <div class="modal-row">
+          <label title="The last day people can answer. An open-ended &quot;are you coming?&quot; gets answered later, which means never — and you need the number before you talk to a venue.">
+            Reply by
+          </label>
+          <div class="modal-control"
+               title="The last day people can answer. An open-ended &quot;are you coming?&quot; gets answered later, which means never — and you need the number before you talk to a venue.">
+            <input id="extGigShowcaseDeadline" type="text" readonly class="gf-date-input"
+                   placeholder="mm/dd/yyyy" style="width:180px;"
+                   title="The last day people can answer. You need the number before you talk to a venue.">
+          </div>
+        </div>
+
+        <div class="modal-row" style="align-items:start;">
+          <label style="padding-top:8px;"
+                 title="Written for you from the date and the town — change it however you like. Every email carries a link to your page and an unsubscribe.">
+            Email
+          </label>
+          <div class="modal-control" style="flex:1;"
+               title="Written for you from the date and the town — change it however you like. Every email carries a link to your page and an unsubscribe.">
+            <textarea id="extGigShowcaseMessage" rows="4" maxlength="2000"
+              style="width:100%;" placeholder="What do you want to say?"
+              title="Written for you from the date and the town — change it however you like. Every email carries a link to your page and an unsubscribe."></textarea>
+          </div>
+        </div>
+
+        <div class="modal-row" style="align-items:start;">
+          <label style="padding-top:8px;"
+                 title="Send to everyone you have saved, pick particular people, or paste in new addresses. Anyone who unsubscribes stays off for good.">
+            Who to ask
+          </label>
+          <div class="modal-control" style="flex:1;flex-direction:column;align-items:stretch;gap:8px;"
+               title="Send to everyone you have saved, pick particular people, or paste in new addresses. Anyone who unsubscribes stays off for good.">
+
+            <div class="ext-sc-choice">
+              <label title="Everyone on your saved list who has not unsubscribed or bounced.">
+                <input type="radio" name="extGigScWho" value="all" checked>
+                <span id="extGigScAllLabel">Everyone on my list</span>
+              </label>
+              <label title="Tick only the people you want to ask this time. The rest stay on your list.">
+                <input type="radio" name="extGigScWho" value="some">
+                <span>Choose who</span>
+              </label>
+              <label title="Nobody is emailed. You get the link to share yourself.">
+                <input type="radio" name="extGigScWho" value="none">
+                <span>Nobody yet</span>
+              </label>
+            </div>
+
+            <div id="extGigScPicker" style="display:none;">
+              <input id="extGigScSearch" type="text" placeholder="Search your list…"
+                     style="width:100%;margin-bottom:6px;">
+              <div style="display:flex;gap:10px;align-items:center;margin-bottom:6px;font-size:0.74rem;">
+                <a href="#" id="extGigScAll" style="color:#a78bfa;text-decoration:none;">Select all</a>
+                <a href="#" id="extGigScNone" style="color:var(--text-gray);text-decoration:none;">Clear</a>
+                <span id="extGigScCount" style="margin-left:auto;color:var(--text-gray);"></span>
+              </div>
+              <div id="extGigScList" class="ext-sc-list"></div>
+            </div>
+
+            <details id="extGigScPasteWrap">
+              <summary style="cursor:pointer;font-size:0.78rem;color:var(--text-gray);">
+                Add new people
+              </summary>
+              <textarea id="extGigShowcaseEmails" rows="3" maxlength="60000"
+                style="width:100%;margin-top:7px;"
+                placeholder="jo@example.com&#10;Sam Ray <sam@example.com>&#10;pat@example.com, chris@example.com"
+                title="Paste them however they come — one per line, a mail client's To: line, a spreadsheet column."></textarea>
+              <label class="ext-sc-inline" style="margin-top:7px;"
+                     title="People who know you and expect to hear from you. This mail goes out from GigsFill's domain — the same one that carries contracts and payout notices — so a bought list would get the whole platform blocked.">
+                <input type="checkbox" id="extGigShowcaseOwnList">
+                <span>These are my own contacts</span>
+              </label>
+            </details>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <div class="modal-row">
       <label>Artist</label>
@@ -2683,28 +2872,6 @@
        blue) + Close (ghost). Same three-button stretched layout as the
        venue Create Gig modal in edit mode. Primary button label swaps
        between "Add Gig" and "Save Changes" via _setSaveLabel() in JS. -->
-  <!-- Showcase. An artist adding a gig they booked themselves has already
-       typed the date, the venue and the town — which is everything a
-       showcase needs — so this is the one place where turning a gig into
-       "who's coming?" costs a single tick. Hidden while EDITING an
-       existing gig (see _setShowcaseRowVisible in artist-external-gigs.js):
-       the showcase is created once, and a second tick would make a second
-       page for the same night. -->
-  <div class="modal-row" id="extGigShowcaseRow" style="align-items:start;">
-    <label style="padding-top:8px;">Showcase</label>
-    <div class="modal-control" style="flex:1;flex-direction:column;align-items:stretch;gap:6px;">
-      <label style="display:flex;gap:9px;align-items:flex-start;cursor:pointer;font-size:0.88rem;color:var(--text);">
-        <input type="checkbox" id="extGigMakeShowcase" style="margin:3px 0 0;cursor:pointer;">
-        <span>Make This a Showcase Gig?</span>
-      </label>
-      <div style="color:var(--text-gray);font-size:0.78rem;line-height:1.55;">
-        Creates a page you can send your people &mdash; they tap yes, no or
-        maybe, and you get a headcount for the night. Free for them, nothing
-        is charged, and no account needed.
-      </div>
-    </div>
-  </div>
-
   <div class="modal-actions">
     <button id="extGigDeleteBtn" class="btn ghost" onclick="deleteExternalGig()" style="display:none;">Delete Gig</button>
     <button class="btn primary" id="extGigSaveBtn" onclick="saveExternalGig()">Add Gig</button>
@@ -2772,7 +2939,7 @@
 <script src="/app/static/js/artist-booked-gigs-modal.js?v=5"></script>
 <script src="/app/static/js/band-calendar.js?v=36"></script>
 <script src="/app/static/js/artist-availability-marks.js?v=4"></script>
-<script src="/app/static/js/artist-external-gigs.js?v=25"></script>
+<script src="/app/static/js/artist-external-gigs.js?v=30"></script>
 <script src="/app/static/js/artist-book-gigs-init.js?v=18"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=5"></script>
 <script src="/app/static/js/onboarding-checklist.js?v=11" defer></script>
