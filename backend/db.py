@@ -2460,6 +2460,131 @@ def setup_database():
     c2.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_self_pay_inv_period "
                "ON self_pay_invoices(venue_id, period_start, period_end)")
 
+    # ══════════════════════════════════════════════════════════════
+    # ARTIST SHOWCASES — demand before a venue
+    # ══════════════════════════════════════════════════════════════
+    #
+    # An artist announces "we want to play Ventura on Feb 22; who's in?",
+    # collects named yes/no/maybe answers from their own people, and walks
+    # into a venue with a headcount instead of a promise. See
+    # services/artist_contacts.py and routes/showcases.py.
+    #
+    # Nothing here charges anyone. A reservation is free and is not a
+    # ticket: GigsFill's venues make their money at the bar and want
+    # bodies, not a ticketed door, and taking money for a show that may
+    # not happen is a refund, chargeback and merchant-of-record problem
+    # this does not need in order to be useful.
+
+    # The artist's OWN mailing list. Never merged into any platform list,
+    # never mailed by a scheduler, never visible to another artist or a
+    # venue. artist_id is a hard wall on every read.
+    c2.execute("""
+        CREATE TABLE IF NOT EXISTS artist_contacts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            artist_id INTEGER NOT NULL,
+            email TEXT NOT NULL,
+            name TEXT,
+            phone TEXT,
+            city TEXT,
+            state TEXT,
+            zip TEXT,
+            -- 'paste' (typed or pasted in), 'rsvp' (they answered a
+            -- showcase), 'import' (a file)
+            source TEXT DEFAULT 'paste',
+            -- Unsubscribes are permanent and survive a re-import of the
+            -- same list, which artists will do.
+            unsubscribed_at DATETIME,
+            unsubscribe_reason TEXT,
+            bounced INTEGER DEFAULT 0,
+            last_emailed_at DATETIME,
+            deleted_at DATETIME,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (artist_id) REFERENCES artists(id)
+        )
+    """)
+    c2.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_artist_contacts_unique "
+               "ON artist_contacts(artist_id, email)")
+    c2.execute("CREATE INDEX IF NOT EXISTS idx_artist_contacts_artist "
+               "ON artist_contacts(artist_id)")
+
+    c2.execute("""
+        CREATE TABLE IF NOT EXISTS artist_showcases (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            artist_id INTEGER NOT NULL,
+            -- The public URL. Random, not sequential: the page is
+            -- unauthenticated by design and a guessable id would let
+            -- anyone walk every artist's list of who is coming.
+            slug TEXT NOT NULL,
+            title TEXT,
+            pitch TEXT,
+            city TEXT,
+            state TEXT,
+            -- EITHER a fixed date, OR free text like "early July" for the
+            -- announce-before-you-have-a-date case. Both may be set once
+            -- a date firms up.
+            target_date TEXT,
+            window_text TEXT,
+            venue_name TEXT,
+            venue_id INTEGER,
+            gig_id INTEGER,
+            target_headcount INTEGER,
+            -- gathering | confirmed | cancelled | past
+            status TEXT DEFAULT 'gathering',
+            closed_at DATETIME,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (artist_id) REFERENCES artists(id)
+        )
+    """)
+    c2.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_showcase_slug "
+               "ON artist_showcases(slug)")
+    c2.execute("CREATE INDEX IF NOT EXISTS idx_showcase_artist "
+               "ON artist_showcases(artist_id, status)")
+
+    c2.execute("""
+        CREATE TABLE IF NOT EXISTS showcase_rsvps (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            showcase_id INTEGER NOT NULL,
+            contact_id INTEGER,
+            name TEXT,
+            email TEXT NOT NULL,
+            -- yes | no | maybe. Changeable: someone who said maybe in
+            -- January and yes in February is one person, one row.
+            answer TEXT NOT NULL DEFAULT 'yes',
+            party_size INTEGER DEFAULT 1,
+            zip TEXT,
+            note TEXT,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (showcase_id) REFERENCES artist_showcases(id)
+        )
+    """)
+    c2.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_rsvp_unique "
+               "ON showcase_rsvps(showcase_id, email)")
+    c2.execute("CREATE INDEX IF NOT EXISTS idx_rsvp_showcase "
+               "ON showcase_rsvps(showcase_id, answer)")
+
+    # One row per send, for the rate limit and so an artist can see what
+    # they have already sent to whom.
+    c2.execute("""
+        CREATE TABLE IF NOT EXISTS artist_blasts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            artist_id INTEGER NOT NULL,
+            showcase_id INTEGER,
+            subject TEXT,
+            body TEXT,
+            recipient_count INTEGER DEFAULT 0,
+            sent_count INTEGER DEFAULT 0,
+            failed_count INTEGER DEFAULT 0,
+            sent_at DATETIME,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (artist_id) REFERENCES artists(id)
+        )
+    """)
+    c2.execute("CREATE INDEX IF NOT EXISTS idx_artist_blasts_artist "
+               "ON artist_blasts(artist_id, created_at)")
+
     # SUPPORT TICKETS
     c2.execute("""
         CREATE TABLE IF NOT EXISTS support_tickets (
