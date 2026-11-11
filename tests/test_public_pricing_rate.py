@@ -182,9 +182,20 @@ def test_the_old_fields_remain_the_fallback():
     assert "p.venue_fee_percent" in fn and "p.artist_fee_percent" in fn
 
 
-def test_the_step_down_sentence_is_only_shown_when_there_is_one():
+def test_the_panel_does_not_describe_the_schedule():
+    """The panel briefly carried "On the first $1,000 of each gig; less
+    above that", built from `rate_step_dollars`. The owner read it against
+    the bands they had set and called it wrong (2026-11-11): one of three
+    thresholds cannot describe a schedule, and a public panel that
+    half-describes the price list is worse than one that quotes the rate
+    and stops. The rate, the minimum and the stock note are all it says.
+
+    The fields stay on the endpoint (the test above still holds them) for
+    anything that wants them; this is about what the page prints."""
     src = HOME.read_text()
     fn = src[src.index("async function _renderPricing"):]
     fn = fn[:fn.index("function openFeatureModal")]
-    assert "p.rate_steps_down" in fn
-    assert "p.rate_step_dollars > 0" in fn
+    code = "\n".join(ln for ln in fn.splitlines() if not ln.strip().startswith("//"))
+    assert "rate_step_dollars" not in code
+    assert "rate_steps_down" not in code
+    assert "less above that" not in src

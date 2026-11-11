@@ -925,13 +925,13 @@
 
     const fee = pick('fee'), min = pick('min'), head = pick('headline'), note = pick('note');
     if (fee) fee.textContent = _fmtPct(pct);
-    // The schedule is progressive. Quoting the first tier and saying
-    // nothing would be quoting the highest rate anyone ever pays as if
-    // it were the only one.
-    if (note && pct > 0 && p.rate_steps_down && p.rate_step_dollars > 0) {
-      note.textContent = `On the first $${Number(p.rate_step_dollars).toLocaleString()} ` +
-        `of each gig; less above that. ` + note.textContent;
-    }
+    // No sentence about where the schedule steps down. It said "on the
+    // first $1,000" from `rate_step_dollars`, and the owner read that as
+    // simply wrong against the bands they had set (2026-11-11): one
+    // threshold out of three cannot describe a schedule, and a public
+    // panel that half-describes the price list is worse than one that
+    // quotes the rate and stops. The fields stay on /api/pricing for
+    // anything that wants them; this panel does not print them.
     // A side that pays nothing has no minimum and no cap to state, and the
     // stock copy ("deducted from your payout") would describe a deduction
     // that never happens.
