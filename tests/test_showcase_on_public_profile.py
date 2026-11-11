@@ -203,33 +203,95 @@ def test_the_day_header_is_left_justified(page):
     assert ".v2-cal-head.day #v2ModalTitle { margin-right: auto; }" in css
 
 
-def test_the_calendar_opens_on_a_month_that_has_something_in_it():
-    """2026-11-11: "artist public calendar is not showing the showcase gig
-    bubble". It was -- in December, while the grid opened on November,
-    which held one past date. A visitor reading a band's diary wants the
-    next thing they are playing, not a page of empty cells to click past.
-    Confirmed in Chromium afterwards: the page opens on December 2026 with
-    both showcase bubbles on screen."""
+def test_the_calendar_opens_on_the_current_month():
+    """2026-11-11: an earlier pass opened it on the month of the next
+    date, which the owner turned down -- "no, don't open it on next
+    dates. show current date/month". The grid spills into the next month
+    anyway, and that is where those dates show."""
     src = JS.read_text()
-    fn = src[src.index("function firstBusyMonth("):src.index("function renderCal(")]
-    # Upcoming only -- a diary full of last year is not where to open.
-    assert ">= today" in fn
-    # This month wins when it has anything, so a band playing on the 30th
-    # does not get skipped past on the 2nd. The guard itself, not the
-    # variable it reads -- deleting the line leaves the variable behind.
-    assert ('if (dates.some(function (d) { return d.slice(0, 7) === thisMonth; }))'
-            in fn)
-    # And an artist with nothing coming up still opens on today.
-    assert "if (!dates.length) return now;" in fn
-    assert "calCursor = firstBusyMonth();" in src
+    assert "calCursor = new Date();" in src
+    assert "firstBusyMonth" not in src
 
 
-def test_the_month_is_chosen_from_both_kinds_of_date():
-    """Showcases are external gigs; a calendar that only looked at GigsFill
-    bookings would skip straight past the very dates this is about."""
+def test_the_spill_over_days_carry_their_gigs():
+    """"November shows Dec 1-5 blackened out, like it should. show the
+    bubbles in these blackened dates." They were a number and nothing
+    else, so two December showcases were invisible in the November grid
+    with the cells for them sitting right there."""
     src = JS.read_text()
-    fn = src[src.index("function firstBusyMonth("):src.index("function renderCal(")]
-    assert "calGigs.concat(calExternal)" in fn
+    fn = src[src.index("function renderCal()"):src.index("function extAsGig(")]
+    # One builder, used by all three loops -- leading, this month, trailing.
+    assert fn.count("html += cell(") == 3
+    assert "function cell(ds, num, other)" in fn
+    # The neighbouring days get REAL dates, or they would look up gigs for
+    # the wrong day: `new Date(y, m, -i)` is last month counting back,
+    # `new Date(y, m + 1, k)` is next month counting on.
+    assert "new Date(y, m, -i)" in fn
+    assert "new Date(y, m + 1, k)" in fn
+
+
+@pytest.mark.parametrize("js", ["app/static/js/artist-profile-v2.js",
+                                "app/static/js/venue-profile-v2.js"])
+def test_both_profile_grids_build_every_cell_the_same_way(js):
+    """The artist and venue grids are near-copies, and a fix applied to
+    one of them is exactly the kind of thing that drifts. Both draw the
+    neighbouring months' days through the same builder as their own."""
+    src = (ROOT / js).read_text()
+    fn = src[src.index("function renderCal()"):]
+    fn = fn[:fn.index("$(\"v2CalGrid\").innerHTML = html;")]
+    assert "function cell(ds, num, other)" in fn, js
+    assert fn.count("html += cell(") == 3, js
+    assert '<div class="v2-cal-cell other"><div class="v2-cal-num">' not in fn, js
+
+
+def test_a_spill_over_day_with_a_gig_opens_like_any_other():
+    """A bubble you can see and cannot click is worse than no bubble."""
+    src = JS.read_text()
+    fn = src[src.index("function cell(ds, num, other)"):src.index("// Leading days carry")]
+    assert "v2OpenDay(" in fn
+    assert "busy ?" in fn
+
+
+@pytest.mark.parametrize("page", [ARTIST_PAGE, VENUE_PAGE])
+def test_the_blackened_days_stay_blackened(page):
+    """"keep the days blackened". The dimming had to move from `opacity`
+    to the colours: an opacity on the cell takes the bubble down with it
+    and nothing can lift a child back out of it. The numbers below are
+    what the dimmed cell composites to, so a cell with a gig is
+    pixel-identical to the empty ones beside it -- confirmed by sampling
+    both in Chromium: rgb(12, 17, 27) each."""
+    css = page.read_text()
+    block = css[css.index(".v2-cal-cell.other.booked {"):]
+    block = block[:block.index("}")]
+    assert "opacity: 1" in block
+    assert "rgb(12, 17, 27)" in block         # the blackened background
+    assert "rgb(16, 20, 31)" in block         # ...and its border
+    # The date keeps the faded look the whole cell used to have.
+    assert ".v2-cal-cell.other.booked .v2-cal-num { opacity: 0.32; }" in css
+
+
+@pytest.mark.parametrize("page", [ARTIST_PAGE, VENUE_PAGE])
+def test_those_colours_still_match_the_tokens_they_came_from(page):
+    """They are a composite of three values on this page. If any of them
+    changes, these two are wrong and nothing else would say so."""
+    css = page.read_text()
+    ground = re.search(r"--v2-ground:\s*#([0-9a-fA-F]{6})", css).group(1)
+    raise2 = re.search(r"--v2-raise-2:\s*#([0-9a-fA-F]{6})", css).group(1)
+    line = re.search(r"--v2-line-soft:\s*rgba\(([\d\s,]+),\s*([\d.]+)\)", css)
+    rgb = lambda h: tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+    g, c = rgb(ground), rgb(raise2)
+    a = 0.32                                   # .v2-cal-cell.other
+    bg = tuple(round(g[i] * (1 - a) + c[i] * a) for i in range(3))
+    bc_rgb = tuple(int(x) for x in line.group(1).split(","))
+    ba = float(line.group(2))
+    over = tuple(c[i] * (1 - ba) + bc_rgb[i] * ba for i in range(3))
+    bc = tuple(round(g[i] * (1 - a) + over[i] * a) for i in range(3))
+    block = css[css.index(".v2-cal-cell.other.booked {"):]
+    block = block[:block.index("}")]
+    assert f"rgb({bg[0]}, {bg[1]}, {bg[2]})" in block, (
+        f"the blackened background should composite to {bg}")
+    assert f"rgb({bc[0]}, {bc[1]}, {bc[2]})" in block, (
+        f"its border should composite to {bc}")
 
 
 # ── the public RSVP page ──────────────────────────────────────────────────

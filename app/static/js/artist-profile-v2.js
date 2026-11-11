@@ -576,24 +576,6 @@
     });
   }
 
-  /* The month to open on: this one if anything upcoming falls in it,
-     otherwise the month of the next date there is. Falls back to today
-     when the artist has nothing coming up -- an empty current month is
-     the honest answer then. */
-  function firstBusyMonth() {
-    var now = new Date();
-    var today = iso(now);
-    var dates = calGigs.concat(calExternal)
-      .map(function (g) { return String(g.date || ""); })
-      .filter(function (d) { return d >= today; })
-      .sort();
-    if (!dates.length) return now;
-    var thisMonth = today.slice(0, 7);
-    if (dates.some(function (d) { return d.slice(0, 7) === thisMonth; })) return now;
-    var p = dates[0].split("-");
-    return new Date(+p[0], +p[1] - 1, 1);
-  }
-
   function renderCal() {
     var y = calCursor.getFullYear(), m = calCursor.getMonth();
     $("v2CalMonth").textContent = CAL_MONTHS[m] + " " + y;
@@ -604,30 +586,32 @@
     var todayStr = iso(new Date());
     var html = "";
 
-    // Leading days carry real numbers rather than blanks, so the grid reads
-    // as a continuous month rather than starting with holes.
-    for (var i = first - 1; i >= 0; i--) {
-      html += '<div class="v2-cal-cell other"><div class="v2-cal-num">' +
-              (prevLast - i) + "</div></div>";
-    }
-    for (var d = 1; d <= days; d++) {
-      var ds = y + "-" + String(m + 1).padStart(2, "0") + "-" + String(d).padStart(2, "0");
+    /* One builder for every cell in the grid, including the days either
+       side of this month that the grid spills into. Those used to be a
+       number and nothing else -- so two showcases on Dec 2 and Dec 3 were
+       invisible in the November grid although the cells for them were
+       sitting right there at the bottom (2026-11-11, owner). They stay
+       dimmed, because they are not this month; they just carry what is on
+       them. */
+    function cell(ds, num, other) {
       var onDay = calGigs.filter(function (g) { return String(g.date) === ds; });
       var extDay = calExternal.filter(function (g) { return String(g.date) === ds; });
       var busy = onDay.length || extDay.length;
-      var cls = "v2-cal-cell" + (busy ? " booked" : "") + (ds === todayStr ? " today" : "");
+      var cls = "v2-cal-cell" + (other ? " other" : "") +
+                (busy ? " booked" : "") + (ds === todayStr ? " today" : "");
       // Every date with something on it opens the detail view, including
       // self-reported ones. They have no gig record behind them, so the
       // detail is built from what the artist typed in (see extAsGig).
       var click = busy ? ' onclick="v2OpenDay(\'' + ds + '\')"' : "";
-      html += '<div class="' + cls + '"' + click + '><div class="v2-cal-num">' + d + "</div>";
+      var out = '<div class="' + cls + '"' + click +
+                '><div class="v2-cal-num">' + num + "</div>";
       // Time and venue, the way the artist's own calendar reads. A bare time
       // in a cell says a night is taken but not where, which is the one thing
       // a visitor reading someone's diary actually wants off the grid. The
       // full text stays in the tooltip for when the cell truncates.
       onDay.forEach(function (g) {
-        html += '<div class="v2-cal-gig" title="' + esc(calLabel(g, g.venue_name)) + '">' +
-                esc(calLabel(g, g.venue_name)) + "</div>";
+        out += '<div class="v2-cal-gig" title="' + esc(calLabel(g, g.venue_name)) + '">' +
+               esc(calLabel(g, g.venue_name)) + "</div>";
       });
       // 2026-10-05: these render identically to GigsFill bookings. They were
       // greyed with a dashed border to avoid implying a booking we brokered,
@@ -636,16 +620,28 @@
       // visual languages in one grid just read as a rendering bug.
       extDay.forEach(function (g) {
         var label = calLabelExt(g);
-        html += '<div class="v2-cal-gig' + (isGathering(g) ? " showcase" : "") +
-                '" title="' + esc(label) + '">' + esc(label) + "</div>";
+        out += '<div class="v2-cal-gig' + (isGathering(g) ? " showcase" : "") +
+               '" title="' + esc(label) + '">' + esc(label) + "</div>";
       });
-      html += "</div>";
+      return out + "</div>";
+    }
+
+    // Leading days carry real numbers rather than blanks, so the grid reads
+    // as a continuous month rather than starting with holes.
+    for (var i = first - 1; i >= 0; i--) {
+      var pd = new Date(y, m, -i);            // last month, counting back
+      html += cell(iso(pd), prevLast - i, true);
+    }
+    for (var d = 1; d <= days; d++) {
+      html += cell(
+        y + "-" + String(m + 1).padStart(2, "0") + "-" + String(d).padStart(2, "0"),
+        d, false);
     }
     // Trailing days so the final week isn't a ragged row.
     var cells = first + days;
     var trail = (7 - (cells % 7)) % 7;
     for (var k = 1; k <= trail; k++) {
-      html += '<div class="v2-cal-cell other"><div class="v2-cal-num">' + k + "</div></div>";
+      html += cell(iso(new Date(y, m + 1, k)), k, true);
     }
     $("v2CalGrid").innerHTML = html;
     wireCalendarSubscribe();
@@ -1151,13 +1147,6 @@
     renderNav();
 
     calGigs = gigs;
-    // Open on the first month that HAS something, when this one does not.
-    // The owner's two December showcases were on the page all along and
-    // invisible: the grid opened on November, which held one past date,
-    // and nothing said "there is more next month". A visitor reading a
-    // band's diary wants the next thing they are playing, not a page of
-    // empty cells they have to click past.
-    calCursor = firstBusyMonth();
     // The calendar is on the page now, so it has to be drawn on load rather
     // than when a modal opens. It is always present — an empty month is the
     // honest answer to "when are they free", which is the point of showing

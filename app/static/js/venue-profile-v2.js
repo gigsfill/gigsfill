@@ -604,15 +604,20 @@
     var todayStr = iso(new Date());
     var html = "";
 
-    for (var i = first - 1; i >= 0; i--) {
-      html += '<div class="v2-cal-cell other"><div class="v2-cal-num">' + (prevLast - i) + "</div></div>";
-    }
-    for (var d = 1; d <= days; d++) {
-      var ds = y + "-" + String(m + 1).padStart(2, "0") + "-" + String(d).padStart(2, "0");
+    /* One builder for every cell, the days either side of this month
+       included. They used to be a number and nothing else, so an open
+       night on the 1st was invisible in the previous month's grid with
+       the cell for it sitting right there. They stay dimmed -- they are
+       not this month -- they just carry what is on them. Same change as
+       artist-profile-v2.js, made at the same time; the two grids are
+       near-copies and this is exactly the kind of thing that drifts. */
+    function cell(ds, num, other) {
       var onDay = calGigs.filter(function (g) { return String(g.date) === ds; });
-      var cls = "v2-cal-cell" + (onDay.length ? " booked" : "") + (ds === todayStr ? " today" : "");
+      var cls = "v2-cal-cell" + (other ? " other" : "") +
+                (onDay.length ? " booked" : "") + (ds === todayStr ? " today" : "");
       var click = onDay.length ? ' onclick="v2OpenDay(\'' + ds + '\')"' : "";
-      html += '<div class="' + cls + '"' + click + '><div class="v2-cal-num">' + d + "</div>";
+      var out = '<div class="' + cls + '"' + click +
+                '><div class="v2-cal-num">' + num + "</div>";
       onDay.forEach(function (g) {
         // Open nights are the ones an artist can act on, so they read
         // differently from nights already filled.
@@ -630,16 +635,25 @@
         var _f = window.formatTime12Hour;
         var span = (g.start_time && g.end_time && _f)
           ? (_f(g.start_time) + " \u2013 " + _f(g.end_time) + " \u00b7 ") : "";
-        html += '<div class="v2-cal-gig' + (isOpen ? " ext" : "") + '" title="' +
-                esc(span + (isOpen ? "Open \u2014 an artist can still take this night"
-                                   : ("Booked \u2014 " + who))) + '">' +
-                esc(calLabel(g, who)) + "</div>";
+        out += '<div class="v2-cal-gig' + (isOpen ? " ext" : "") + '" title="' +
+               esc(span + (isOpen ? "Open \u2014 an artist can still take this night"
+                                  : ("Booked \u2014 " + who))) + '">' +
+               esc(calLabel(g, who)) + "</div>";
       });
-      html += "</div>";
+      return out + "</div>";
+    }
+
+    for (var i = first - 1; i >= 0; i--) {
+      html += cell(iso(new Date(y, m, -i)), prevLast - i, true);
+    }
+    for (var d = 1; d <= days; d++) {
+      html += cell(
+        y + "-" + String(m + 1).padStart(2, "0") + "-" + String(d).padStart(2, "0"),
+        d, false);
     }
     var cells = first + days, trail = (7 - (cells % 7)) % 7;
     for (var k = 1; k <= trail; k++) {
-      html += '<div class="v2-cal-cell other"><div class="v2-cal-num">' + k + "</div></div>";
+      html += cell(iso(new Date(y, m + 1, k)), k, true);
     }
     $("v2CalGrid").innerHTML = html;
   }

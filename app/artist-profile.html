@@ -583,6 +583,25 @@ try {
   }
   @media (max-width: 760px) { .v2-cal-cell { min-height: 76px; padding: 5px; } }
   .v2-cal-cell.other { opacity: 0.32; }
+  /* ...unless there is a gig on it. The cell stays blackened -- it is not
+     this month -- but the gig on it reads at full strength, which was the
+     whole point of drawing it (2026-11-11, owner: "show the bubbles in
+     these blackened dates", then "keep the days blackened").
+
+     The blackening moves from `opacity` to the colours themselves: an
+     opacity on the cell takes the bubble down with it, and nothing can
+     lift a child back out of it. rgb(12,17,27) and rgb(16,20,31) are what
+     this page's own dimmed cell composites to -- cell #182031 and its
+     rgba(148,163,184,0.08) border at 0.32 over the #070a11 body -- so a
+     cell with a gig on it is pixel-identical to the empty ones beside
+     it. If those tokens change, these two follow. */
+  .v2-cal-cell.other.booked {
+    opacity: 1;
+    background: rgb(12, 17, 27);
+    border-color: rgb(16, 20, 31);
+  }
+  /* The date itself keeps the faded look the whole cell used to have. */
+  .v2-cal-cell.other.booked .v2-cal-num { opacity: 0.32; }
   .v2-cal-cell.today { border-color: var(--cyan); }
   .v2-cal-num { color: var(--v2-dim); font-variant-numeric: tabular-nums; margin-bottom: 4px; }
   .v2-cal-cell.booked { background: rgba(139,92,246,0.14); border-color: rgba(139,92,246,0.45); }
@@ -1000,7 +1019,7 @@ try {
 <script src="/app/static/js/gf-hero-video.js?v=2"></script>
 <!-- gf-analytics defines gfTrackPageView, which the profile script calls as soon as it resolves the entity id — it must load first. -->
 <script src="/app/static/js/gf-analytics.js?v=2"></script>
-<script src="/app/static/js/artist-profile-v2.js?v=50"></script>
+<script src="/app/static/js/artist-profile-v2.js?v=52"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/gf-logo-link.js?v=1"></script>
 <script src="/app/static/js/maintenance-banner.js"></script>
