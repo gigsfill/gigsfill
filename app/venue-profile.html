@@ -582,6 +582,15 @@ try {
   .v2-cal-head.day #v2CalHeading { display: none; }
   #v2CalBackBtn { display: none; }
   .v2-cal-head.day #v2CalBackBtn { display: inline-flex; }
+  /* Left-justified in day view. The `.v2-allbtn { margin-left: auto }`
+     above is written for the grid, where it pushes the controls to the
+     right of the CALENDAR heading -- but in day view that heading is
+     hidden, so the auto margin landed on the Back button and shoved the
+     way out, and the date after it, over to the right-hand side. The
+     date takes the auto margin instead, so "<- Back to calendar" and the
+     date sit at the left and the remaining controls stay right. */
+  .v2-cal-head.day .v2-allbtn { margin-left: 0; }
+  .v2-cal-head.day #v2ModalTitle { margin-right: auto; }
   /* The grid body was padded for a modal; the section wrapper owns that now. */
   #sec-calendar .v2-cal-body { padding: 0; }
   @media (max-width: 760px) {

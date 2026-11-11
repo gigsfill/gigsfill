@@ -733,7 +733,15 @@
     .calendar .gig.showcase-gathering {
       background: linear-gradient(135deg, #f0abfc, #a855f7) !important;
       border-style: dashed !important;
+      /* 2px so the dashes actually read -- that dash is one of the three
+         cues this bubble carries. The padding gives the extra pixel back
+         on each side, so a showcase bubble is EXACTLY the height of every
+         other one: 2px padding + 1px border = 1px padding + 2px border.
+         It was a pixel taller than its neighbours in every week it
+         appeared in, which is the kind of thing you see without being
+         able to say what you are seeing. */
       border-width: 2px !important;
+      padding: 1px 7px !important;
       color: #0b0b14 !important;
       font-weight: 800 !important;
       letter-spacing: 0.02em !important;

@@ -8,6 +8,24 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-11e (Seventh owner's pass: a showcase stops reading as a booking, everywhere else it appears):**
+
+  **The 4-week digest called a showcase BOOKED.** From the owner's own inbox: `Wed, Dec 02, 2026 · TBD - Thousand Oaks, CA / Slot 1 · 7:00 PM – 10:00 PM · Fridays Past · BOOKED`. Both nights were showcases with no venue. `_fetch_artist_external_gigs_for_digest` hard-codes every external gig's slot status to `'booked'`; it now LEFT JOINs `artist_showcases` and emits `showcase` / `showcase_confirmed` / `booked`, which `_status_badge_html` renders as a violet SHOWCASE chip — the colour it wears on the calendar, in the gig modal and on the Showcases page.
+
+  **The headcount rides with the badge**: `18 yes · 4 maybe · 3 no`, counted by `_showcase_tally_for_digest`, which mirrors `counts()` in `showcase-actions.js` — YES and MAYBE by **heads**, NO by **replies**. Two surfaces showing the same three numbers differently would be worse than showing them nowhere, so a test reads both implementations. A showcase nobody has answered yet prints no tally at all: a row of zeroes in the artist's inbox is a reminder they have not sent the email, which the page already tells them.
+
+  **The subject stopped counting showcases as bookings.** "4 Booked Gigs Next 4 Weeks" for two nights with no venue is the same mistake one line higher up. It reads "2 Bookings + 2 Showcases Next 4 Weeks" now; a CONFIRMED showcase counts as a booking, because it has a room and a date. Found by rendering the owner's real digest read-only: the first version of this also decremented the count in the *heading over the list*, so two gigs were listed under "Your upcoming gigs (0)".
+
+  **Showcases on the artist's public profile.** They were always in the public external-gigs feed, but came through as a booking at a venue called "TBD". `/api/public/artists/{id}/external-gigs` now carries `showcase_status`, and the profile calendar draws a gathering showcase violet and dashed reading `◉ 7:00 PM · SHOWCASE · Thousand Oaks`, with the day view showing a SHOWCASE chip and "Venue to be confirmed" instead of naming a room that does not exist. Deliberately **not** published: the share slug and the tally. The slug is the artist's to hand out and the public RSVP page shows no counts for the same reason — a test pins that neither leaks into the feed.
+
+  **The day view's header is left-justified.** `.v2-allbtn { margin-left: auto }` is written for the grid, where it pushes the controls right of the CALENDAR heading. In day view that heading is hidden, so the auto margin landed on the Back button and shoved it — and the date after it — to the right-hand side. Fixed on the artist and venue profiles both.
+
+  **The showcase bubble is exactly the size of every other bubble.** Its 2px border (the dash is one of the three colourblind-safe cues) was adding a pixel top and bottom; the padding gives it back, `1px + 2px == 2px + 1px`. Measured in Chromium: every bubble 21.61px.
+
+  **Smaller:** "My List" → **"My Email List"**, and its heading carries just the number — `My Email List (247)`. It read `— 247 total, 245 mailable`, which invites the question "why would any of them not be mailable?", the answer being an unsubscribe or a hard bounce, which is the list working as designed. The public RSVP buttons are title case: **I'm In / Maybe / Can't Go**.
+
+  Files: `backend/services/open_gig_digest.py`, `backend/routes/artist_external_gigs.py`, `app/static/js/artist-profile-v2.js` (`?v=49`), `app/artist-profile.html`, `app/venue-profile.html`, `app/artist-showcases.html`, `app/artist-book-gigs.html`, `app/showcase.html`. 1278 passing, 31 new tests; 13 deliberate breakages, 13 caught.
+
 - **2026-11-11d (Sixth owner's pass: a logo that goes home, a header that matches, and who was last here):**
 
   **The tally squares lost their tooltips.** "No need for the hover text on the square buttons, since they now go somewhere when clicked." A square that opens the replies modal explains itself by doing it. The squares in the hover card never had one — they are still plain `<div>`s there, because that card cannot be clicked.

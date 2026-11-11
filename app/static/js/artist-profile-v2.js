@@ -525,6 +525,23 @@
     return icon + (t || who || "Booked");
   }
 
+  // A showcase with no room yet is not a booking at a venue called "TBD",
+  // which is how it was reading here. Same word, same violet, same dash as
+  // the artist's own calendar, so a visitor and the band are looking at the
+  // same thing. A CONFIRMED showcase has a venue and a date and renders as
+  // any other gig -- which is also what the artist's calendar does with it.
+  function isGathering(g) {
+    return !!g && !!g.showcase_status && g.showcase_status !== "confirmed";
+  }
+
+  function calLabelExt(g) {
+    if (!isGathering(g)) return calLabel(g, g.venue_name);
+    var t = g.start_time && window.formatTime12Hour
+              ? window.formatTime12Hour(g.start_time) : "";
+    return "\u25C9 " + (t ? t + " \u00b7 " : "") +
+           "SHOWCASE \u00b7 " + (g.venue_city || "TBD");
+  }
+
   // The public feed needs no credential -- it carries exactly what this page
   // already shows, minus pay. So the "subscribe" affordance is just the URL,
   // offered the two ways calendars actually take one.
@@ -600,8 +617,9 @@
       // date the band is playing is a date the band is playing, and two
       // visual languages in one grid just read as a rendering bug.
       extDay.forEach(function (g) {
-        html += '<div class="v2-cal-gig" title="' + esc(calLabel(g, g.venue_name)) + '">' +
-                esc(calLabel(g, g.venue_name)) + "</div>";
+        var label = calLabelExt(g);
+        html += '<div class="v2-cal-gig' + (isGathering(g) ? " showcase" : "") +
+                '" title="' + esc(label) + '">' + esc(label) + "</div>";
       });
       html += "</div>";
     }
@@ -641,6 +659,10 @@
       state: x.venue_state,
       postal_code: "",
       band_formats: (x.lineup || []).join(","),
+      // Carried through so the day view can say what this night is. A
+      // confirmed showcase is just a gig by then, so only the gathering
+      // ones are marked.
+      _gathering: isGathering(x),
       // Nothing to fetch: the artist whose page this is, is the act.
       _slots: []
     };
@@ -685,10 +707,13 @@
           encodeURIComponent(addr) + '" target="_blank" rel="noopener noreferrer" ' +
           'title="Open in Google Maps">' + esc(addr) + "</a></div>"
         : "";
-      var venue = g.venue_id
-        ? '<a href="/app/venue-profile.html?venue_id=' + Number(g.venue_id) +
-          '" target="_blank" rel="noopener">' + esc(g.venue_name || "") + "</a>"
-        : esc(g.venue_name || "");
+      var venue = g._gathering
+        ? '<span class="v2-day-sc">\u25C9 Showcase</span>' +
+          '<span class="v2-day-tbc">Venue to be confirmed</span>'
+        : g.venue_id
+          ? '<a href="/app/venue-profile.html?venue_id=' + Number(g.venue_id) +
+            '" target="_blank" rel="noopener">' + esc(g.venue_name || "") + "</a>"
+          : esc(g.venue_name || "");
       var who = (g._slots || []).filter(function (sl) {
         return sl.status === "booked" && sl.artist_name;
       }).map(function (sl) { return esc(sl.artist_name); });

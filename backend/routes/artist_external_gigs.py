@@ -285,14 +285,29 @@ def public_list_external_gigs(artist_id: int, from_date: str = "",
     # visitor never sees a `flyer_url` for a flyer the artist opted out
     # of publishing. artist_id is included so _row_to_dict can build the
     # /api/public/artists/{aid}/external-gigs/{id}/flyer URL.
+    # 2026-11-11: a showcase is one of these rows with an artist_showcases
+    # row pointing at it, and on the public page it was rendering as an
+    # ordinary gig at a venue called "TBD". The status rides along so the
+    # profile calendar can say SHOWCASE. Deliberately NOT the slug and NOT
+    # the tally: the share link is the artist's to hand out, and who has
+    # replied is nobody else's business -- the public RSVP page itself
+    # shows no counts for the same reason.
+    where_e = where.replace("artist_id = :aid", "e.artist_id = :aid") \
+                   .replace("date >= :fromDate", "e.date >= :fromDate") \
+                   .replace("date <= :toDate", "e.date <= :toDate")
     rows = db.execute(text(f"""
-        SELECT id, artist_id, venue_name, venue_city, venue_state, venue_address,
-               date, start_time, end_time, notes,
-               artist_type, lineup_json, styles_json,
-               flyer_path, flyer_uploaded_at
-        FROM artist_external_gigs
-        {where}
-        ORDER BY date ASC, start_time ASC
+        SELECT e.id, e.artist_id, e.venue_name, e.venue_city, e.venue_state,
+               e.venue_address, e.date, e.start_time, e.end_time, e.notes,
+               e.artist_type, e.lineup_json, e.styles_json,
+               e.flyer_path, e.flyer_uploaded_at,
+               (SELECT s.status FROM artist_showcases s
+                 WHERE s.external_gig_id = e.id
+                   AND s.artist_id = e.artist_id
+                   AND s.status != 'cancelled'
+                 ORDER BY s.id ASC LIMIT 1) AS showcase_status
+        FROM artist_external_gigs e
+        {where_e}
+        ORDER BY e.date ASC, e.start_time ASC
     """), params).mappings().all()
     return [_row_to_dict(r) for r in rows]
 

@@ -518,6 +518,15 @@ try {
   #sec-calendar.shut .v2-cal-head { border-bottom: 0; margin-bottom: 0; padding-bottom: 0; }
   #sec-calendar.shut #v2CalToggle { margin-left: auto; }
   .v2-cal-head.day #v2CalBackBtn { display: inline-flex; }
+  /* Left-justified in day view. The `.v2-allbtn { margin-left: auto }`
+     above is written for the grid, where it pushes the controls to the
+     right of the CALENDAR heading -- but in day view that heading is
+     hidden, so the auto margin landed on the Back button and shoved the
+     way out, and the date after it, over to the right-hand side. The
+     date takes the auto margin instead, so "<- Back to calendar" and the
+     date sit at the left and the remaining controls stay right. */
+  .v2-cal-head.day .v2-allbtn { margin-left: 0; }
+  .v2-cal-head.day #v2ModalTitle { margin-right: auto; }
   /* The grid body was padded for a modal; the section wrapper owns that now. */
   #sec-calendar .v2-cal-body { padding: 0; }
   @media (max-width: 760px) {
@@ -587,6 +596,24 @@ try {
        edge in the app read as the same white. */
     border: 1px solid #c4b5fd;
   }
+  /* A showcase the band is still counting heads for. Dashed and violet,
+     the same two cues it carries on the artist's own calendar -- and the
+     word SHOWCASE is in the text itself, which is the cue that works for
+     a colourblind reader. Same 1px border and same padding as its
+     neighbours, so it is exactly the same size. */
+  .v2-cal-gig.showcase {
+    background: rgba(168,85,247,0.55);
+    border: 1px dashed #fdf4ff;
+    font-weight: 700;
+  }
+  .v2-day-sc {
+    display: inline-block; margin-right: 8px; padding: 1px 8px;
+    border-radius: 999px; background: rgba(168,85,247,0.25);
+    border: 1px dashed #d8b4fe; color: #e9d5ff;
+    font-family: 'Oswald', sans-serif; font-size: 0.68rem;
+    letter-spacing: 0.06em; text-transform: uppercase; vertical-align: 1px;
+  }
+  .v2-day-tbc { color: var(--v2-dim); font-weight: 400; }
   .v2-cal-legend { display: flex; gap: 16px; margin-top: 14px; font-size: 0.74rem; color: var(--v2-dim); }
   .v2-cal-key { display: inline-block; width: 11px; height: 11px; border-radius: 3px;
                 background: rgba(139,92,246,0.45); margin-right: 6px; vertical-align: -1px; }
@@ -973,7 +1000,7 @@ try {
 <script src="/app/static/js/gf-hero-video.js?v=2"></script>
 <!-- gf-analytics defines gfTrackPageView, which the profile script calls as soon as it resolves the entity id — it must load first. -->
 <script src="/app/static/js/gf-analytics.js?v=2"></script>
-<script src="/app/static/js/artist-profile-v2.js?v=48"></script>
+<script src="/app/static/js/artist-profile-v2.js?v=49"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/gf-logo-link.js?v=1"></script>
 <script src="/app/static/js/maintenance-banner.js"></script>

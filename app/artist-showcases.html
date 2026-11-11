@@ -230,7 +230,7 @@
 
   <!-- ── contacts ───────────────────────────────────────────────── -->
   <section class="panel sh-panel" id="contactsPanel">
-    <h2>My List <span id="contactCount" style="color:#94a3b8;font-weight:400;"></span></h2>
+    <h2>My Email List <span id="contactCount" style="color:#94a3b8;font-weight:400;"></span></h2>
     <p class="sub">
       Paste them in however they come &mdash; one per line, a mail client's
       To: line, a spreadsheet column, "Jo Blog &lt;jo@example.com&gt;". We'll
@@ -471,9 +471,12 @@
       cPage.total = d.total || 0;
       cPage.limit = d.limit || cPage.limit;
 
-      $("contactCount").textContent =
-        cPage.total ? "\u2014 " + cPage.total + " total, " + state.mailable +
-                      " mailable" : "";
+      // Just the number, in the heading: "My Email List (247)". It used
+      // to read "- 247 total, 245 mailable", which invited the question
+      // "why would any of them not be mailable?" -- the answer being an
+      // unsubscribe or a hard bounce, which is the list working as it
+      // should and not something to put in a heading.
+      $("contactCount").textContent = cPage.total ? "(" + cPage.total + ")" : "";
       renderContacts();
       render();
     } catch (e) {

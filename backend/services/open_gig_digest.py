@@ -281,6 +281,33 @@ def _fetch_artist_booked_gigs_live(cursor, artist_id: int, window_days: int = 28
     return out
 
 
+def _showcase_tally_for_digest(cursor, showcase_id: int) -> dict:
+    """YES / MAYBE / NO as the app presents them.
+
+    Mirrors `counts()` in app/static/js/showcase-actions.js, which is the
+    only other place these three numbers are shown: YES and MAYBE count
+    HEADS (the person plus whoever they said they would bring), NO counts
+    REPLIES (the guests somebody would have brought are not separately
+    declining). The digest must not disagree with the calendar about how
+    many people are coming.
+    """
+    out = {"yes": 0, "maybe": 0, "no": 0, "replies": 0}
+    try:
+        rows = cursor.execute(
+            "SELECT answer, COUNT(*), SUM(COALESCE(party_size, 1)) "
+            "FROM showcase_rsvps WHERE showcase_id = ? GROUP BY answer",
+            (int(showcase_id),)).fetchall()
+    except Exception:
+        return out
+    for answer, replies, heads in rows:
+        a = str(answer or "").lower()
+        if a not in ("yes", "maybe", "no"):
+            continue
+        out["replies"] += int(replies or 0)
+        out[a] = int(replies or 0) if a == "no" else int(heads or 0)
+    return out
+
+
 def _fetch_artist_external_gigs_for_digest(cursor, artist_id: int,
                                              window_days: int = 28) -> list[dict]:
     """Return external (non-GigsFill) gigs the artist logged themselves,
@@ -292,17 +319,30 @@ def _fetch_artist_external_gigs_for_digest(cursor, artist_id: int,
     schedule, not just GigsFill bookings.
     """
     rows = cursor.execute(f"""
-        SELECT id, venue_name, venue_city, venue_state,
-               date, start_time, end_time, artist_type
-        FROM artist_external_gigs
-        WHERE artist_id = ?
-          AND date >= date('now')
-          AND date <= date('now', '+{int(window_days)} days')
-        ORDER BY date ASC, start_time ASC
+        SELECT e.id, e.venue_name, e.venue_city, e.venue_state,
+               e.date, e.start_time, e.end_time, e.artist_type,
+               s.id, s.status
+        FROM artist_external_gigs e
+        LEFT JOIN artist_showcases s
+               ON s.external_gig_id = e.id
+              AND s.artist_id = e.artist_id
+              AND s.status != 'cancelled'
+        WHERE e.artist_id = ?
+          AND e.date >= date('now')
+          AND e.date <= date('now', '+{int(window_days)} days')
+        ORDER BY e.date ASC, e.start_time ASC, s.id ASC
     """, (artist_id,)).fetchall()
     out = []
+    seen_ext_ids = set()
     for r in rows:
-        (eid, v_name, v_city, v_state, gdate, gstart, gend, a_type) = r
+        (eid, v_name, v_city, v_state, gdate, gstart, gend, a_type,
+         sc_id, sc_status) = r
+        # The join can only duplicate a gig if one calendar row somehow
+        # carries two live showcases. Take the first and move on rather
+        # than printing the same night twice.
+        if eid in seen_ext_ids:
+            continue
+        seen_ext_ids.add(eid)
         out.append({
             # gig_id None → renderer switches date to plain text (no link
             # into the artist calendar since there's no real gig row).
@@ -321,12 +361,19 @@ def _fetch_artist_external_gigs_for_digest(cursor, artist_id: int,
             "slots": [{
                 "slot_number": 1,
                 "start_time": gstart, "end_time": gend,
-                "status": "booked",
+                # A showcase is not a booking. It was reading "BOOKED"
+                # in the digest while the calendar called it a showcase
+                # and the artist had no venue -- 2026-11-11, owner.
+                "status": ("showcase_confirmed"
+                           if sc_id and str(sc_status) == "confirmed"
+                           else "showcase" if sc_id else "booked"),
                 "artist_type": a_type,
                 "deal_type": "flat", "door_pct": 0,
                 "effective_pay": 0,
             }],
             "_is_external": True,
+            "_showcase": (_showcase_tally_for_digest(cursor, int(sc_id))
+                          if sc_id else None),
         })
     return out
 
@@ -918,6 +965,13 @@ def _render_digest_email_live(*, salutation: str, rows: list[dict],
             label, bg, fg = "Awaiting Venue Countersign", "#dbeafe", "#1d4ed8"
         elif s == "pending_venue_approval":
             label, bg, fg = "Awaiting Venue Approval", "#fef3c7", "#b45309"
+        # Violet, the colour a showcase wears everywhere else on the
+        # site -- the calendar bubble, the gig modal's banner, the badge
+        # on the Showcases page.
+        elif s == "showcase":
+            label, bg, fg = "Showcase", "#ede9fe", "#6d28d9"
+        elif s == "showcase_confirmed":
+            label, bg, fg = "Showcase &mdash; Confirmed", "#ede9fe", "#6d28d9"
         else:
             return ""
         # Prefix the separator dot so the badge sits on the same line
@@ -928,6 +982,24 @@ def _render_digest_email_live(*, salutation: str, rows: list[dict],
             f"<span style='display:inline-block;padding:1px 8px;border-radius:999px;"
             f"background:{bg};color:{fg};font-size:11px;font-weight:700;"
             f"text-transform:uppercase;letter-spacing:0.04em;'>{label}</span>"
+        )
+
+    def _tally_html(sc) -> str:
+        """"14 yes &middot; 6 maybe &middot; 3 no", beside the SHOWCASE
+        badge. A showcase with nobody on it yet says nothing: a row of
+        zeroes in the artist's inbox is a reminder that they have not
+        sent the email, which the page itself already tells them."""
+        if not sc or not (sc.get("replies") or 0):
+            return ""
+        parts = []
+        for key, word in (("yes", "yes"), ("maybe", "maybe"), ("no", "no")):
+            parts.append(
+                f"<b style='color:#111827;'>{int(sc.get(key) or 0)}</b> "
+                f"<span style='color:#6b7280;'>{word}</span>"
+            )
+        return (
+            " <span style='color:#9ca3af;'>·</span> "
+            + " <span style='color:#d1d5db;'>·</span> ".join(parts)
         )
 
     def _fmt_line(g):
@@ -1042,6 +1114,11 @@ def _render_digest_email_live(*, salutation: str, rows: list[dict],
             sn = s.get("slot_number")
             slot_label = f"Slot {sn}" if sn is not None else "Slot"
             status_badge = _status_badge_html(s.get("status") or "") if is_booked_section else ""
+            # The headcount rides with the badge: the whole point of a
+            # showcase is the number, and an artist reading this line is
+            # deciding whether they have enough to walk into a room with.
+            if is_booked_section and g.get("_showcase"):
+                status_badge += _tally_html(g.get("_showcase"))
 
             variants = s.get("variants") or []
 
@@ -1110,16 +1187,28 @@ def _render_digest_email_live(*, salutation: str, rows: list[dict],
     # Subject — combine open + booked counts when both exist.
     open_count = len(rows)
     booked_count = len(booked_rows)
+    # A showcase still GATHERING is not a booking: there is no venue and
+    # nobody has agreed to anything. Counting it as one is the same thing
+    # the slot badge was doing before 2026-11-11, one line higher up. A
+    # CONFIRMED showcase has a room and a date, so it counts with the
+    # artist's other self-logged gigs.
+    showcase_count = sum(
+        1 for b in booked_rows
+        if any((sl or {}).get("status") == "showcase" for sl in (b.get("slots") or []))
+    )
+    # NOT booked_count itself: that one is the heading over the list and
+    # has to count the rows underneath it.
+    subject_bookings = booked_count - showcase_count
     open_venues = {int(r["venue_id"]) for r in rows} if rows else set()
-    if booked_count and open_count:
-        subj = (
-            f"{open_count} Open Gig{'s' if open_count != 1 else ''} + "
-            f"{booked_count} Booking{'s' if booked_count != 1 else ''} Next 4 Weeks"
-        )
-    elif booked_count:
-        subj = (
-            f"{booked_count} Booked Gig{'s' if booked_count != 1 else ''} Next 4 Weeks"
-        )
+    if subject_bookings or showcase_count:
+        parts = []
+        if open_count:
+            parts.append(f"{open_count} Open Gig{'s' if open_count != 1 else ''}")
+        if subject_bookings:
+            parts.append(f"{subject_bookings} Booking{'s' if subject_bookings != 1 else ''}")
+        if showcase_count:
+            parts.append(f"{showcase_count} Showcase{'s' if showcase_count != 1 else ''}")
+        subj = " + ".join(parts) + " Next 4 Weeks"
     else:
         subj = (
             f"{open_count} Open Gig{'s' if open_count != 1 else ''} "

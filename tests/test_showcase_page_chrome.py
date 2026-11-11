@@ -109,6 +109,20 @@ def test_every_header_link_that_needs_an_artist_id_gets_one():
     assert "artist_id=" in fn
 
 
+def test_the_contact_list_is_named_and_counted_plainly():
+    """2026-11-11, the owner: "'1 total, 1 mailable', what is this 1
+    mailable? they should all be mailable, remove this." The heading
+    carries the number and nothing else; an unsubscribe or a hard bounce
+    is the list working as it should, not a statistic for a heading."""
+    src = PAGE.read_text()
+    assert '<h2>My Email List <span id="contactCount"' in src
+    line = src[src.index('$("contactCount").textContent'):]
+    line = line[:line.index(";") + 1]
+    assert "cPage.total" in line
+    assert "mailable" not in line, line
+    assert "total," not in line, line
+
+
 def test_the_page_uses_the_sites_container_and_panels():
     src = PAGE.read_text()
     assert '<main class="container sh-wrap">' in src

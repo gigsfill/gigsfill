@@ -13,6 +13,7 @@ Hence three signals, any one of which carries on its own:
 These tests pin all three, plus the banner and headcount on the hover
 card and the view modal — the two other places the same gig appears.
 """
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,6 +57,30 @@ def test_the_bubble_is_dashed_and_pulses():
     assert "border-style: dashed" in block
     assert "gig-showcase-pulse" in block
     assert "@keyframes gig-showcase-pulse" in css
+
+
+def test_the_bubble_is_exactly_the_size_of_every_other_one():
+    """2026-11-11, the owner: "it's too high right now, should be the
+    exact same size as all the other gig bubbles." The 2px border was
+    adding a pixel top and bottom. The border stays -- the dash is one of
+    the three cues -- and the padding gives the pixel back, so
+    1px padding + 2px border == the base 2px padding + 1px border.
+    Measured in Chromium afterwards: every bubble 21.61px tall."""
+    css = BOOK.read_text()
+    base = css[css.index("    .calendar .gig {"):]
+    base = base[:base.index("}")]
+    base_pad = re.search(r"padding:\s*(\d+)px (\d+)px", base)
+    block = css[css.index(".calendar .gig.showcase-gathering {"):]
+    block = block[:block.index("}")]
+    sc_pad = re.search(r"padding:\s*(\d+)px (\d+)px", block)
+    sc_bw = re.search(r"border-width:\s*(\d+)px", block)
+    assert sc_pad, "the thicker border is not compensated at all"
+    # The site-wide border is 1px (one rule, further down the sheet).
+    base_bw = 1
+    for axis in (1, 2):
+        assert (int(base_pad.group(axis)) + base_bw
+                == int(sc_pad.group(axis)) + int(sc_bw.group(1))), (
+            f"axis {axis}: showcase bubbles are a different size")
 
 
 def test_nothing_else_on_the_calendar_is_dashed():
