@@ -8,6 +8,26 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-11b (Fourth owner's pass: drafts that write themselves, and the ways out of a page):**
+
+  **"Back to my calendar" logged people out.** It pointed at a bare `/app/artist-book-gigs.html`, which without `?artist_id=N` bounces the visitor to the login screen — "it takes me to the homepage and I can't log in again". The href is now resolved from `/api/me` the same way `gf-logo-link.js` does it on the other app pages, with `user-profile.html` as the literal fallback for an account with no artist. The **logo** was a bare `<img>` in a `<div>` with nothing to click; it is wrapped in an `<a>` to `/app/index.html`. Note that the other 18 app pages send the logo to the user's *calendar* via `gf-logo-link.js` — the owner asked for the homepage here, and the explicit `<a>` is also what makes `gf-logo-link` leave it alone if it is ever loaded on this page.
+
+  **Branded tooltips.** `gf-tooltip.js` was loaded on every app page except this one, so its `title=` attributes drew the browser's white box against a dark UI.
+
+  **The pitch draft writes itself from what the artist types.** `default_message()` takes `venue_name` and `contact_name` and weaves them in — "Hi Dana, we're Cannons and we'd like to play at The Mint…" — and **drops the blanks entirely** when they are empty, because a cold email with nobody's name on it is honest while "Hi , we'd like to play " is a mistake the artist has to notice and clean up. Mirrored in `showcase-actions.js` because those two fields are typed in that very dialog, with a test holding the two copies to the same sentences.
+
+  **The pitch email carries the artist's name, phone and email**, from the logged-in user's own account. A booker will not create an account to reply, and Reply-To is invisible until they hit reply, so the details go in the body where they can be read, copied or dialled (`tel:`). `artists.booking_contact` is only the fallback: it is one free-text field in the shape "John Carta - john@x.com - (805) 231-0046", so it cannot be split and may be years old. Each line is omitted when missing, so the block never prints a label with nothing after it. The dialog shows the same block — a stale phone number is worth catching before it reaches a booker.
+
+  **Both outgoing dialogs show the headcount** they are about to quote or mail, and every written-for-you box is tall enough (`240px`) that the whole draft is on screen when the dialog opens. An artist who has to scroll to find out what GigsFill is about to send in their name will not read it, and reading it is the one thing they must do there.
+
+  **`_pretty_date` lost its zero padding** (`%-d`, matching `artist_blast.py` and the JS mirror). A one-character difference between the client draft and the server default meant "December 03" went out whenever the artist did not touch the box.
+
+  **"Email My List" stopped looking like a form.** The subject is one line of text carrying the real default with a "change" link — right nineteen times in twenty, and asking every time is what made the dialog feel like work. The body is prefilled with the last send, falling back to the pitch written at creation. The dialog moved into `showcase-actions.js`; the Showcases page had a second hand-written copy, which is exactly how the other two drifted.
+
+  **Public RSVP page:** the wordmark used `gigsfill-logo_light.png` — the LIGHT-background variant, whose GIGS is dark — so on `#0f1419` it vanished and the logo read "FILL". The 🎉/👋 on the answer screen are gone (a party popper over "Noted" is the site being pleased with itself at someone who just said they cannot come). "Know someone else who'd come? Send them this page." was an instruction with nothing to press; it is now an **Invite someone** button using `navigator.share` on a phone and the clipboard everywhere else.
+
+  Files: `backend/services/venue_pitch.py`, `backend/routes/showcases.py`, `app/static/js/showcase-actions.js` (`?v=3`), `app/static/js/artist-external-gigs.js` (`?v=35`), `app/artist-showcases.html`, `app/artist-book-gigs.html`, `app/showcase.html`. 1215 passing, 22 new tests; 13 deliberate breakages, 13 caught.
+
 - **2026-11-11a (Third owner's pass: the headcount, the list, and a calendar you can read):**
 
   **A latent crash, found on the way in.** `_renderExtGigBody()` in `artist-external-gigs.js` called a bare `_esc()` that was **never defined** — not in that file, not globally. Verified in a browser: calling `openViewExternalGigModal()` threw `ReferenceError: _esc is not defined` on the first row of the body, before `classList.remove('hidden')` ever ran. The file defines `_escape()`; the view-modal renderer was written against the other spelling. Fixed by defining `_esc()` as a hoisted declaration and making `_escape()` an alias. A test counts DEFINITIONS rather than grepping the name, which the 13 call sites would satisfy on their own.

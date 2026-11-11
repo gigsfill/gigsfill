@@ -58,7 +58,28 @@
     "  border:1px solid rgba(255,255,255,0.14); }",
     ".gfsc-f input:focus, .gfsc-f select:focus, .gfsc-f textarea:focus {",
     "  outline:none; border-color:rgba(139,92,246,0.65); }",
-    ".gfsc-f textarea { min-height:128px; line-height:1.55; resize:vertical; }",
+    /* Tall enough that the whole written-for-you draft is on screen when
+       the dialog opens. An artist who has to scroll a box to find out
+       what GigsFill is about to send in their name will not read it, and
+       the one thing they must do here is read it. `.tall` is the pitch,
+       which runs four paragraphs. */
+    ".gfsc-f textarea { min-height:140px; line-height:1.55; resize:vertical; }",
+    ".gfsc-f textarea.tall { min-height:240px; }",
+    ".gfsc-sig { margin-top:10px; padding:9px 11px; border-radius:8px;",
+    "  background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.09);",
+    "  font-size:0.78rem; color:#cbd5e1; }",
+    ".gfsc-sig strong { color:#f1f5f9; }",
+    /* Subject as a line of text with a change link, not a form field. It
+       is right nineteen times in twenty and asking for it every time is
+       what made this dialog feel like work. */
+    ".gfsc-subject { display:flex; gap:10px; align-items:baseline;",
+    "  margin-bottom:11px; font-size:0.82rem; color:#cbd5e1; }",
+    ".gfsc-subject > span { flex:1 1 auto; min-width:0; overflow:hidden;",
+    "  text-overflow:ellipsis; white-space:nowrap; }",
+    ".gfsc-subject strong { color:#94a3b8; font-weight:600; }",
+    ".gfsc-subject button { flex:0 0 auto; background:none; border:0;",
+    "  padding:0; cursor:pointer; font-size:0.76rem; font-family:inherit;",
+    "  color:#a78bfa; text-decoration:underline; }",
     ".gfsc-row { display:flex; gap:9px; }",
     ".gfsc-row .gfsc-city { flex:1 1 auto; min-width:0; }",
     ".gfsc-row .gfsc-state { flex:0 0 86px; }",
@@ -203,10 +224,17 @@
 
   function lockIn(showcaseId, showcase, onDone) {
     var sc = showcase || {};
+    var c = counts(sc.tally);
 
     window.showStyledModal(
       "We Got A Venue",
       style() +
+      // Who is about to hear from you, before you press the button.
+      (sc.tally ? tallyHtml(sc.tally) +
+        '<div class="gfsc-hint" style="margin:6px 0 14px;">' +
+        "Yes and Maybe get the email \u2014 " + (c.no === 1 ? "the 1 who" : "the " +
+        c.no + " who") + " said no " + (c.no === 1 ? "is" : "are") +
+        " left alone.</div>" : "") +
       '<p style="margin:0 0 14px;font-size:0.9rem;line-height:1.6;">' +
       "This turns the showcase into a real gig. Everyone who said " +
       "<strong>yes</strong> or <strong>maybe</strong> gets an email with the " +
@@ -228,7 +256,7 @@
       stateOptions(sc.state) + "</select></div></div>" +
 
       '<div class="gfsc-f"><label>Anything To Add?</label>' +
-      '<textarea id="gfsc-message"></textarea>' +
+      '<textarea id="gfsc-message" class="tall"></textarea>' +
       '<div class="gfsc-hint">Written for you from the venue and address ' +
       "above. Change any of it — once you type here we stop rewriting " +
       "it.</div></div>" +
@@ -304,6 +332,59 @@
 
   // ── Email A Venue ───────────────────────────────────────────────────
 
+  /* Mirrors default_message() in services/venue_pitch.py. Built here too
+     because the venue and the booker's name it weaves in are typed in
+     this very dialog, so there is nothing for the server to prefill from
+     at the time it builds the draft.
+
+     When neither is filled in this is an honest cold email. The point of
+     interpolating at all is that "Hi , we'd like to play " is a mistake
+     the artist has to notice and clean up, so the blanks are DROPPED
+     rather than left empty. */
+  function defaultPitch(artistName, sc, venueName, contactName) {
+    sc = sc || {};
+    var when = prettyDate(sc.target_date) ||
+               (sc.window_text || "a date that suits you");
+    var a = time12(sc.start_time), b = time12(sc.end_time);
+    var times = (a && b) ? (a + " \u2013 " + b) : (a || "");
+    var town = (sc.city || "").trim();
+    var venue = (venueName || "").trim();
+    var first = (contactName || "").trim().split(" ")[0];
+
+    var opener = first ? ("Hi " + first + ", we're " + artistName)
+                       : ("We're " + artistName);
+    var where = venue ? (" at " + venue) : (town ? (" in " + town) : "");
+    return opener + " and we'd like to play" + where + " " + when +
+      (times ? ", " + times : "") + ".\n\n" +
+      "We've already asked our own mailing list who would come, and the " +
+      "replies are below. Everyone who said yes gave their name and email " +
+      "\u2014 they're our people, not a guess.\n\n" +
+      "If the night works for you, tell us what you need and we'll sort " +
+      "out the details.";
+  }
+
+  /* What the booker will see at the bottom of the mail. Shown in the
+     dialog because a stale phone number is worth catching BEFORE it goes
+     out, and because "where did my number come from?" is otherwise a
+     mystery. */
+  function signatureHtml(artistName, contact) {
+    contact = contact || {};
+    var bits = [];
+    if (contact.name) bits.push(esc(contact.name));
+    if (contact.phone) bits.push(esc(contact.phone));
+    if (contact.email) bits.push(esc(contact.email));
+    if (!bits.length && contact.fallback) bits.push(esc(contact.fallback));
+    return '<div class="gfsc-sig"><strong>Signed off as</strong> ' +
+      esc(artistName) + (bits.length ? " \u2014 " + bits.join(" \u00b7 ") : "") +
+      '<div class="gfsc-hint" style="margin-top:3px;">' +
+      (bits.length
+        ? "Goes in the email so the booker can ring you without an account. " +
+          "Change it on your profile."
+        : "Your profile has no phone or email on it \u2014 the booker will " +
+          "only be able to reply to this message.") +
+      "</div></div>";
+  }
+
   async function pitchVenue(showcaseId, onDone) {
     var d;
     try {
@@ -314,15 +395,19 @@
 
     var already = (d.already || []).filter(function (x) { return x.sent; })
       .map(function (x) { return esc(x.venue_name || x.venue_email); }).join(", ");
+    var artistName = d.artist_name || "Your band";
 
     window.showStyledModal(
       "Email A Venue",
       style() +
+      // The numbers themselves, not only the sentence about them: the
+      // artist is about to quote these to a room and should see them.
+      tallyHtml(d.tally) +
       '<div style="background:rgba(139,92,246,0.10);border-left:3px solid #8b5cf6;' +
-      'border-radius:0 7px 7px 0;padding:10px 13px;margin-bottom:12px;color:#c4b5fd;' +
+      'border-radius:0 7px 7px 0;padding:10px 13px;margin:12px 0;color:#c4b5fd;' +
       'font-size:0.8rem;line-height:1.6;">' + d.headcount_line +
       '<div style="color:#94a3b8;font-size:0.72rem;margin-top:5px;">Goes in the ' +
-      "email exactly like that — replies, not ticket sales.</div></div>" +
+      "email exactly like that \u2014 replies, not ticket sales.</div></div>" +
       (already
         ? '<div style="font-size:0.75rem;color:#fbbf24;margin-bottom:10px;">' +
           "Already asked: " + already + "</div>"
@@ -332,8 +417,13 @@
       field("gfsc-vname", "Venue Name", "The Mint") +
       field("gfsc-vcontact", "Who You Are Writing To", "Dana") +
       '<div class="gfsc-f"><label>Your Message</label>' +
-      '<textarea id="gfsc-vmessage">' + esc(d.message) + "</textarea></div>" +
-      '<p class="gfsc-hint" style="margin-bottom:0;">Sent from GigsFill with ' +
+      '<textarea id="gfsc-vmessage" class="tall">' + esc(d.message) +
+      "</textarea>" +
+      '<div class="gfsc-hint">Written for you. Fill in the venue or the ' +
+      "booker's name above and it rewrites itself \u2014 leave them blank " +
+      "and it stays a straight cold email. Type here and we stop.</div></div>" +
+      signatureHtml(artistName, d.contact) +
+      '<p class="gfsc-hint" style="margin:8px 0 0;">Sent from GigsFill with ' +
       "your name on it; replies come straight to you. " +
       esc(d.sent_today) + " of " + esc(d.daily_limit) + " sent today.</p>" +
       '<div class="gfsc-err" id="gfsc-err"></div>',
@@ -363,10 +453,120 @@
       ],
       { size: "md", tone: "" }          // see the note in lockIn()
     );
+
+    // Same contract as the announcement box: rewrite until they type.
+    var edited = false;
+    var msg = $("gfsc-vmessage");
+    var redraw = function () {
+      if (edited || !msg) return;
+      msg.value = defaultPitch(artistName, d.showcase,
+                               val("gfsc-vname"), val("gfsc-vcontact"));
+    };
+    if (msg) msg.addEventListener("input", function () { edited = true; });
+    ["gfsc-vname", "gfsc-vcontact"].forEach(function (id) {
+      var el = $(id);
+      if (!el) return;
+      el.addEventListener("input", redraw);
+    });
     var em = $("gfsc-vemail");
     if (em) {
       em.addEventListener("input", function () { fail("gfsc-err", ""); });
       em.focus();
+    }
+  }
+
+  // ── Email My List ───────────────────────────────────────────────────
+
+  /* The same ask the artist already wrote, ready to send again.
+   *
+   * They wrote it once, on the calendar, when they made the showcase.
+   * Opening this and finding an empty box -- or a form asking for a
+   * subject line -- is being asked to write it a second time, which is
+   * how a feature stops being used. So:
+   *
+   *   - the message is prefilled with what went out last time, falling
+   *     back to the pitch they typed at creation;
+   *   - the subject is one line of text with the real default in it, and
+   *     a "change" link for the once in twenty times anyone wants to.
+   *
+   * Shared, because this is reachable from the Showcases page and the
+   * creation flow quotes the same words.
+   */
+  async function emailList(showcaseId, onDone) {
+    var pre;
+    try {
+      pre = await window.apiGetSafe(
+        "/api/showcases/" + showcaseId + "/blast-preview");
+    } catch (e) {
+      return window.showErrorModal("Could Not Check", e.message);
+    }
+    if (pre.blocked) return window.showErrorModal("Not Right Now", pre.blocked);
+
+    var subject = pre.last_subject || pre.default_subject || "";
+
+    window.showStyledModal(
+      "Email My List",
+      style() +
+      '<p style="margin:0 0 14px;font-size:0.9rem;line-height:1.6;">' +
+      "This goes to <strong>" + pre.recipients + "</strong> " +
+      (pre.recipients === 1 ? "person" : "people") +
+      " on your list, with a link to your page.</p>" +
+
+      '<div class="gfsc-subject" id="gfsc-subjrow">' +
+      "<span><strong>Subject:</strong> " + esc(subject) + "</span>" +
+      '<button type="button" id="gfsc-subjedit">change</button></div>' +
+      '<div class="gfsc-f" id="gfsc-subjbox" style="display:none;">' +
+      '<label>Subject</label><input id="gfsc-subject" type="text" value="' +
+      esc(subject) + '"></div>' +
+
+      '<div class="gfsc-f"><label>What Do You Want To Say?</label>' +
+      '<textarea id="gfsc-blast" class="tall">' +
+      esc(pre.last_message || "") + "</textarea>" +
+      '<div class="gfsc-hint">' +
+      (pre.last_message
+        ? "That's what you sent last time \u2014 send it again, or change it."
+        : "Write a line or two and we'll add the date and the buttons.") +
+      "</div></div>" +
+
+      '<p class="gfsc-hint" style="margin:10px 0 0;">Every email carries an ' +
+      "unsubscribe link, and anyone who uses it is off your list for good.</p>" +
+      '<div class="gfsc-err" id="gfsc-err"></div>',
+      [
+        { text: "Cancel", style: "ghost" },
+        { text: "Send To " + pre.recipients, style: "primary",
+          onClick: async function () {
+            var message = ($("gfsc-blast") || {}).value || "";
+            if (!message.trim()) {
+              return fail("gfsc-err", "Write a line or two first.");
+            }
+            fail("gfsc-err", "");
+            try {
+              var out = await window.apiPostSafe(
+                "/api/showcases/" + showcaseId + "/blast",
+                { subject: val("gfsc-subject"), message: message });
+              if (window.closeAllModals) window.closeAllModals();
+              window.showSuccessModal("Sent",
+                "Went to " + out.sent + " of " + out.recipients +
+                (out.failed ? " \u2014 " + out.failed + " didn't go through." : "."));
+              if (typeof onDone === "function") onDone(out);
+            } catch (e) {
+              return fail("gfsc-err", e.message || "Not sent.");
+            }
+          } }
+      ],
+      { size: "md", tone: "" }
+    );
+
+    var edit = $("gfsc-subjedit");
+    if (edit) edit.addEventListener("click", function () {
+      $("gfsc-subjrow").style.display = "none";
+      $("gfsc-subjbox").style.display = "";
+      $("gfsc-subject").focus();
+    });
+    var box = $("gfsc-blast");
+    if (box) {
+      box.addEventListener("input", function () { fail("gfsc-err", ""); });
+      box.focus();
     }
   }
 
@@ -396,6 +596,7 @@
     badgeHtml: badgeHtml,
     lockIn: lockIn,
     pitchVenue: pitchVenue,
+    emailList: emailList,
     copyLink: copyLink,
     defaultAnnouncement: defaultAnnouncement
   };

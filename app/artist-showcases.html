@@ -20,7 +20,10 @@
      gig modal on the calendar. Both degrade to plain text if absent. -->
 <script src="/app/static/js/us-states.js"></script>
 <script src="/app/static/js/city-autocomplete.js"></script>
-<script src="/app/static/js/showcase-actions.js?v=2"></script>
+<script src="/app/static/js/showcase-actions.js?v=3"></script>
+<!-- Branded tooltips. Every other app page loads this; without it the
+     title= attributes on this page drew the browser's own white box. -->
+<script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script>
   /* The tally chrome lives with the code that builds it, so this page and
      the gig modal cannot drift apart on what a "yes" looks like. */
@@ -160,9 +163,21 @@
 
 <header class="app-header">
   <div class="header-inner">
-    <div class="logo"><img src="/app/static/img/gigsfill-logo.png" alt="GigsFill" style="height:44px;width:auto;"></div>
+    <!-- The logo goes home. Wrapped in an <a> rather than left to
+         gf-logo-link.js, which sends it to the user's calendar on the
+         other app pages -- here the owner asked for the homepage, and an
+         <a> is what gf-logo-link checks for before it touches anything. -->
+    <div class="logo"><a href="/app/index.html" title="GigsFill home"><img
+      src="/app/static/img/gigsfill-logo.png" alt="GigsFill"
+      style="height:44px;width:auto;display:block;"></a></div>
     <div class="header-actions">
-      <a class="btn ghost" id="backBtn" href="/app/artist-book-gigs.html">Back to my calendar</a>
+      <!-- href is filled in by JS from the signed-in user. A bare
+           /app/artist-book-gigs.html has no artist_id, and that page
+           bounces a visitor without one straight back out to the login
+           screen -- which is what "it takes me to the homepage and I
+           can't log in again" was. The literal href here is only the
+           fallback for a user whose account somehow has no artist. -->
+      <a class="btn ghost" id="backBtn" href="/app/user-profile.html">Back to my calendar</a>
     </div>
   </div>
 </header>
@@ -380,61 +395,10 @@
     }
   };
 
-  window.shBlast = async function (id) {
-    var pre;
-    try {
-      pre = await window.apiGetSafe("/api/showcases/" + id + "/blast-preview");
-    } catch (e) { return window.showErrorModal("Could Not Check", e.message); }
-
-    if (pre.blocked) return window.showErrorModal("Not Right Now", pre.blocked);
-
-    var body =
-      '<p style="margin:0 0 12px;">This goes to <strong>' + pre.recipients +
-      "</strong> " + (pre.recipients === 1 ? "person" : "people") +
-      ' on your list, with a link to your page.</p>' +
-      '<div style="margin-bottom:10px;"><label style="display:block;font-size:0.74rem;' +
-        'color:#94a3b8;margin-bottom:5px;">Subject (optional)</label>' +
-        '<input id="bl-subject" type="text" placeholder="' +
-        esc(pre.default_subject || "Can you make it?") + '" ' +
-        'value="' + esc(pre.last_subject || "") + '" ' +
-        'style="width:100%;padding:9px 11px;border-radius:8px;background:#0f1219;' +
-        'color:#f1f5f9;border:1px solid rgba(255,255,255,0.14);box-sizing:border-box;"></div>' +
-      // Prefilled with what went out last time, or with the pitch written
-      // when the showcase was created. Asking an artist to retype the same
-      // ask every time is how a feature stops being used.
-      '<div><label style="display:block;font-size:0.74rem;color:#94a3b8;margin-bottom:5px;">' +
-        'What do you want to say?</label>' +
-        '<textarea id="bl-message" style="width:100%;min-height:120px;padding:9px 11px;' +
-        'border-radius:8px;background:#0f1219;color:#f1f5f9;font-family:inherit;' +
-        'border:1px solid rgba(255,255,255,0.14);box-sizing:border-box;">' +
-        esc(pre.last_message || "") + '</textarea>' +
-        (pre.last_message
-          ? '<div style="font-size:0.72rem;color:#94a3b8;margin-top:5px;">' +
-            "That's what you sent last time &mdash; change it, or send it again." +
-            '</div>'
-          : '') + '</div>' +
-      '<p style="margin:10px 0 0;font-size:0.74rem;color:#94a3b8;">' +
-        "Every email carries an unsubscribe link, and anyone who uses it is off " +
-        "your list for good." + "</p>";
-
-    window.showStyledModal("Email My List", body, [
-      { text: "Cancel", style: "ghost" },
-      { text: "Send", style: "primary", onClick: async function () {
-          var subject = ($("bl-subject") || {}).value || "";
-          var message = ($("bl-message") || {}).value || "";
-          if (window.closeAllModals) window.closeAllModals();
-          try {
-            var out = await window.apiPostSafe("/api/showcases/" + id + "/blast",
-                                               { subject: subject, message: message });
-            window.showSuccessModal("Sent",
-              "Went to " + out.sent + " of " + out.recipients +
-              (out.failed ? " — " + out.failed + " didn't go through." : "."));
-          } catch (e) {
-            window.showErrorModal("Not Sent", e.message);
-          }
-          load();
-        } },
-    ], { size: "md" });
+  // Shared with the rest of the showcase dialogs, so an artist who meets
+  // this once meets the same thing everywhere.
+  window.shBlast = function (id) {
+    window.GfShowcase.emailList(id, load);
   };
 
   // Same two actions as the gig modal on the calendar, so an artist who
@@ -466,6 +430,25 @@
            load();
          } }], { size: "sm", tone: "warning" });
   };
+
+  // ── where "Back to my calendar" actually goes ───────────────────
+  // artist-book-gigs.html needs ?artist_id=N. Without it the page bounces
+  // the visitor out to the login screen, which is how this button
+  // stranded people. Resolved from /api/me, exactly as gf-logo-link.js
+  // does it on the other app pages.
+  (async function wireBack() {
+    var back = document.getElementById("backBtn");
+    if (!back) return;
+    try {
+      var r = await fetch("/api/me", { credentials: "include" });
+      if (!r.ok) return;                       // keep the profile fallback
+      var me = await r.json();
+      var artists = Array.isArray(me.artists) ? me.artists : [];
+      if (artists.length) {
+        back.href = "/app/artist-book-gigs.html?artist_id=" + artists[0].id;
+      }
+    } catch (e) { /* keep the fallback */ }
+  })();
 
   // ── contacts ────────────────────────────────────────────────────
   // Paged and searchable: a working act's list runs to hundreds and the

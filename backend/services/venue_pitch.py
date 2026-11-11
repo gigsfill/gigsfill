@@ -91,10 +91,17 @@ def headcount_line(tally):
 
 
 def _pretty_date(iso):
+    """"Thursday, December 3, 2026" -- %-d, not %d.
+
+    The zero-padded form reads as a form field rather than as a date, and
+    more to the point artist_blast.py and the JS that mirrors these
+    drafts both print it unpadded. A draft that differed from the server
+    default by one character meant "December 03" went out whenever the
+    artist did not touch the box."""
     from datetime import datetime
     for fmt in ("%Y-%m-%d",):
         try:
-            return datetime.strptime(str(iso)[:10], fmt).strftime("%A, %B %d, %Y")
+            return datetime.strptime(str(iso)[:10], fmt).strftime("%A, %B %-d, %Y")
         except (TypeError, ValueError):
             pass
     return str(iso or "")
@@ -116,16 +123,64 @@ def time_range(showcase):
     return f"{a} – {b}" if a and b else (a or "")
 
 
-def default_message(artist_name, showcase, tally):
-    """What the artist sees in the box, and can rewrite before sending."""
+def artist_contact(db, artist_id):
+    """Who the venue should ring, from the logged-in artist's own account.
+
+    A cold email to a booker that does not say who sent it or how to
+    reach them is a dead end: the booker will not create an account to
+    reply, and Reply-To alone is invisible until they hit reply. So the
+    name, the phone and the address go in the body where a booker can
+    see them, copy them, or print them.
+
+    The user row is authoritative because it is structured. `booking_contact`
+    on the artist is a single free-text field in the shape "John Carta -
+    john@example.com - (805) 231-0046", so it is only the fallback -- it
+    cannot be split reliably and may be years out of date.
+    """
+    row = db.execute(
+        text("""SELECT u.first_name, u.last_name, u.email, u.phone,
+                       a.name AS band, a.booking_contact
+                  FROM artists a JOIN users u ON u.id = a.user_id
+                 WHERE a.id = :a"""), {"a": artist_id}).mappings().first()
+    if not row:
+        return {"name": "", "email": "", "phone": "", "band": "",
+                "fallback": ""}
+    person = " ".join(x for x in ((row["first_name"] or "").strip(),
+                                  (row["last_name"] or "").strip()) if x)
+    return {
+        "name": person,
+        "email": (row["email"] or "").strip(),
+        "phone": (row["phone"] or "").strip(),
+        "band": (row["band"] or "").strip(),
+        # Only shown when the structured fields give us nothing at all.
+        "fallback": (row["booking_contact"] or "").strip(),
+    }
+
+
+def default_message(artist_name, showcase, tally, venue_name="",
+                    contact_name=""):
+    """What the artist sees in the box, and can rewrite before sending.
+
+    The venue and the booker's name are woven IN when the artist has
+    typed them, and left out entirely when they have not -- a draft that
+    says "Hi there, we'd like to play your venue" is an honest cold
+    email, where one that says "Hi , we'd like to play " is a mistake
+    the artist has to notice and clean up.
+    """
     when = _pretty_date(showcase.get("target_date")) or \
         (showcase.get("window_text") or "a date that suits you")
     times = time_range(showcase)
     town = (showcase.get("city") or "").strip()
+    venue_name = str(venue_name or "").strip()
+    first = str(contact_name or "").strip().split(" ")[0] if contact_name else ""
+
+    opener = (f"Hi {first}, we're {artist_name}" if first
+              else f"We're {artist_name}")
+    where = (f" at {venue_name}" if venue_name
+             else (f" in {town}" if town else ""))
     return (
-        f"We're {artist_name} and we'd like to play {when}"
-        + (f", {times}" if times else "")
-        + (f" in {town}" if town else "") + ".\n\n"
+        f"{opener} and we'd like to play{where} {when}"
+        + (f", {times}" if times else "") + ".\n\n"
         "We've already asked our own mailing list who would come, and the "
         "replies are below. Everyone who said yes gave their name and email "
         "— they're our people, not a guess.\n\n"
@@ -159,8 +214,35 @@ def default_confirmation(showcase, venue_name, address=""):
     )
 
 
+def _signature(artist_name, contact):
+    """Name, phone, email, in the body where a booker can read them.
+
+    Reply-To alone is invisible until somebody hits reply, and a booker
+    deciding whether to ring a band should not have to. Each line is
+    omitted when we do not have it, so the block never shows a label
+    with nothing after it.
+    """
+    contact = contact or {}
+    lines = [f'<strong style="color:#111827;">{_esc(artist_name)}</strong>']
+    if contact.get("name"):
+        lines.append(_esc(contact["name"]))
+    if contact.get("phone"):
+        # tel: so it is tappable on a phone, which is how a booker who
+        # has decided to ring actually rings.
+        lines.append(f'<a href="tel:{_esc(contact["phone"])}" '
+                     f'style="color:#6b21a8;text-decoration:none;">'
+                     f'{_esc(contact["phone"])}</a>')
+    if contact.get("email"):
+        lines.append(f'<a href="mailto:{_esc(contact["email"])}" '
+                     f'style="color:#6b21a8;text-decoration:none;">'
+                     f'{_esc(contact["email"])}</a>')
+    if len(lines) == 1 and contact.get("fallback"):
+        lines.append(_esc(contact["fallback"]))
+    return "<br>".join(lines)
+
+
 def render_pitch(artist_name, showcase, tally, message, rsvp_url,
-                 contact_name="", artist_url=None):
+                 contact_name="", artist_url=None, contact=None):
     when = _pretty_date(showcase.get("target_date")) or \
         (showcase.get("window_text") or "")
     times = time_range(showcase)
@@ -196,8 +278,8 @@ def render_pitch(artist_name, showcase, tally, message, rsvp_url,
 <span style="display:block;margin-top:6px;font-size:13px;color:#6b21a8;">These are replies, not ticket sales &mdash; people telling us they intend to come.</span>
 </td></tr></tbody></table>
 <a href="{_esc(rsvp_url)}" target="_blank" style="display:inline-block;background:#8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;text-decoration:none;font-size:15px;font-weight:600;">See who's coming &rarr;</a>
-<p style="margin:20px 0 0 0;font-size:13px;line-height:1.6;color:#6b7280;">
-Thanks,<br>{_esc(artist_name)}</p>
+<p style="margin:22px 0 0 0;font-size:14px;line-height:1.7;color:#4b5563;">
+Thanks,<br>{_signature(artist_name, contact)}</p>
 </td></tr>
 <tr><td style="padding:18px 36px 22px 36px;background:#f8f9fa;border-top:1px solid #eee;">
 <p style="margin:0 0 6px 0;color:#6b7280;font-size:12px;line-height:1.6;text-align:center;">
@@ -244,7 +326,8 @@ def send_pitch(db, artist_id, showcase_id, venue_email, message,
     from backend.routes.showcases import share_url as _share
     html = render_pitch(artist_name, dict(showcase), tally, message,
                         _share(db, artist_id, showcase["slug"], base_url),
-                        contact_name=contact_name)
+                        contact_name=contact_name,
+                        contact=artist_contact(db, artist_id))
 
     if sender is None:
         from backend.scheduler import send_email as _send, smtp_config_from_settings

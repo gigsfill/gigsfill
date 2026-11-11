@@ -99,7 +99,11 @@ def test_both_dialogs_force_a_neutral_tone():
 
     tone:"" is the documented way to force neutral."""
     src = SHARED.read_text()
-    assert src.count('tone: ""') == 2, src.count('tone: ""')
+    # Every dialog in this module, not a fixed number -- a new one that
+    # forgets is exactly the bug.
+    dialogs = src.count("window.showStyledModal(")
+    assert dialogs >= 3
+    assert src.count('tone: ""') == dialogs, (src.count('tone: ""'), dialogs)
     # And the trap is still there, so this is not a stale workaround.
     gfm = (JS / "gf-modals.js").read_text()
     assert "_inferTone(opts.title, messageText)" in gfm
@@ -162,3 +166,75 @@ def test_a_gathering_showcase_says_so_and_a_confirmed_one_says_that():
     assert "Showcase Gig" in fn
     assert "Confirmed" in fn
     assert 'status === "confirmed"' in fn
+
+
+# ── the dialogs show what is about to be sent ─────────────────────────────
+
+def test_the_pitch_dialog_mirrors_the_servers_draft():
+    """Built in the browser too, because the venue and booker it weaves
+    in are typed in that very dialog. Two copies of one sentence, so a
+    test holds them to the same shape."""
+    js = SHARED.read_text()
+    py = (ROOT / "backend" / "services" / "venue_pitch.py").read_text()
+    fn = js[js.index("function defaultPitch("):js.index("function signatureHtml(")]
+    for phrase in ("and we'd like to play",
+                   "We've already asked our own mailing list who would come",
+                   "If the night works for you"):
+        assert phrase in fn, phrase
+        assert phrase in py, phrase
+    # And the same rule for the blanks: dropped, not left empty.
+    assert 'first ? ("Hi " + first' in fn
+    assert 'venue ? (" at " + venue)' in fn
+
+
+def test_every_written_for_you_box_shows_all_of_itself():
+    """An artist who has to scroll a box to find out what GigsFill is
+    about to send in their name will not read it, and reading it is the
+    one thing they must do here."""
+    js = SHARED.read_text()
+    assert "textarea.tall { min-height:240px" in js
+    # Both long drafts use it.
+    assert 'id="gfsc-message" class="tall"' in js      # We Got A Venue
+    assert 'id="gfsc-vmessage" class="tall"' in js     # Email A Venue
+    assert 'id="gfsc-blast" class="tall"' in js        # Email My List
+
+
+def test_the_artists_own_details_are_shown_before_they_send():
+    """A stale phone number is worth catching before it reaches a booker,
+    not after."""
+    js = SHARED.read_text()
+    fn = js[js.index("function signatureHtml("):js.index("async function pitchVenue(")]
+    assert "contact.phone" in fn
+    assert "contact.email" in fn
+    # And it says so when there is nothing to show, rather than printing
+    # an empty line.
+    assert "no phone or email" in fn
+
+
+def test_both_outgoing_dialogs_show_the_headcount():
+    """The artist is about to quote these numbers to a room, or mail the
+    people behind them. Either way they should see them first."""
+    js = SHARED.read_text()
+    for name in ("function lockIn(", "async function pitchVenue("):
+        fn = js[js.index(name):]
+        fn = fn[:fn.index("\n  }\n")]
+        assert "tallyHtml(" in fn, name
+
+
+def test_email_my_list_does_not_ask_for_a_subject_up_front():
+    """Right nineteen times in twenty. Asking every time is what made
+    this dialog feel like being handed a form."""
+    js = SHARED.read_text()
+    fn = js[js.index("async function emailList("):js.index("  // ── Copy Link")]
+    assert "gfsc-subjrow" in fn          # the line of text
+    assert "gfsc-subjedit" in fn         # ...with a change link
+    assert "last_message" in fn          # and the body is already written
+
+
+def test_the_showcases_page_uses_the_shared_blast_dialog():
+    """It was a second hand-written copy; that is how the other two
+    drifted."""
+    page = PAGE.read_text()
+    assert "GfShowcase.emailList(" in page
+    assert "bl-subject" not in page
+    assert "bl-message" not in page

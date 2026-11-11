@@ -1531,3 +1531,138 @@ def test_the_preview_hands_the_ui_the_real_default(db, artists):
     row = mk(db, a["user"])
     pre = sc.blast_preview(showcase_id=row["id"], user=a["user"], db=db)
     assert pre["default_subject"] == ab.default_subject("Cannons")
+
+
+def test_email_my_list_opens_with_what_the_artist_already_wrote(db, artists):
+    """Asked for twice. The artist wrote the ask once, on the calendar,
+    when they made the showcase. Opening "Email My List" and finding an
+    empty box is being asked to write it again."""
+    from backend.routes import showcases as sc
+    a = artists[0]
+    row = mk(db, a["user"], pitch="Hey everyone, we want to play Feb 27. "
+                                  "Can you make it?")
+    pre = sc.blast_preview(showcase_id=row["id"], user=a["user"], db=db)
+    assert pre["last_message"] == ("Hey everyone, we want to play Feb 27. "
+                                   "Can you make it?")
+
+
+def test_and_after_a_send_it_opens_with_what_went_out(db, artists, outbox,
+                                                      monkeypatch):
+    """Once there IS a previous send, that is the thing to repeat --
+    including any edit the artist made on the way."""
+    from backend.routes import showcases as sc
+    from backend.services import artist_blast as ab
+    a = artists[0]
+    row = mk(db, a["user"], pitch="The original pitch.")
+    sc.add_contacts(request=None, payload={"contacts": "jo@example.com"},
+                    user=a["user"], db=db)
+    monkeypatch.setattr(ab, "last_blast_at", lambda *x: None)
+    ab.send_blast(db, a["artist_id"], row["id"],
+                  message="What I actually sent.", sender=outbox)
+    pre = sc.blast_preview(showcase_id=row["id"], user=a["user"], db=db)
+    assert pre["last_message"] == "What I actually sent."
+
+
+# ── the pitch draft ───────────────────────────────────────────────────────
+
+def test_the_draft_weaves_in_the_venue_and_the_booker_when_given(db, artists):
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"], start_time="19:00", end_time="22:00")
+    sc = dict(db.execute(text("SELECT * FROM artist_showcases WHERE id = :i"),
+                         {"i": row["id"]}).mappings().first())
+    msg = vp.default_message("Cannons", sc, {}, venue_name="The Mint",
+                             contact_name="Dana Reeves")
+    assert msg.startswith("Hi Dana, we're Cannons")
+    assert "at The Mint" in msg
+
+
+def test_and_leaves_them_out_when_not(db, artists):
+    """A cold email with nobody's name on it is honest. One that reads
+    "Hi , we'd like to play " is a mistake the artist has to clean up."""
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"])
+    sc = dict(db.execute(text("SELECT * FROM artist_showcases WHERE id = :i"),
+                         {"i": row["id"]}).mappings().first())
+    msg = vp.default_message("Cannons", sc, {})
+    assert msg.startswith("We're Cannons")
+    assert "Hi ," not in msg
+    assert "play  " not in msg
+    assert " at " not in msg.split("\n")[0]
+    assert "in Ventura" in msg          # falls back to the town
+
+
+def test_only_the_first_name_of_the_booker_is_used(db, artists):
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"])
+    sc = dict(db.execute(text("SELECT * FROM artist_showcases WHERE id = :i"),
+                         {"i": row["id"]}).mappings().first())
+    msg = vp.default_message("Cannons", sc, {}, contact_name="Dana Reeves")
+    assert "Hi Dana," in msg
+    assert "Reeves" not in msg
+
+
+def test_the_date_in_a_draft_is_not_zero_padded(db, artists):
+    """The JS that mirrors this draft in the dialog prints "December 3".
+    A server default that said "December 03" went out whenever the artist
+    did not touch the box."""
+    from backend.services import venue_pitch as vp
+    assert vp._pretty_date("2026-12-03") == "Thursday, December 3, 2026"
+
+
+def test_the_pitch_email_carries_the_artists_name_phone_and_email(db, artists):
+    """A booker will not make an account to reply, and Reply-To is
+    invisible until they hit reply."""
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"])
+    sc = dict(db.execute(text("SELECT * FROM artist_showcases WHERE id = :i"),
+                         {"i": row["id"]}).mappings().first())
+    html = vp.render_pitch(
+        "Cannons", sc, {}, "Hello", "https://gigsfill.com/x",
+        contact={"name": "John Carta", "email": "john@example.com",
+                 "phone": "(805) 231-0046", "fallback": ""})
+    assert "John Carta" in html
+    assert "(805) 231-0046" in html
+    assert "john@example.com" in html
+    assert "tel:(805) 231-0046" in html        # tappable on a phone
+
+
+def test_the_signature_never_shows_a_blank_line(db, artists):
+    """Each line is omitted when we do not have it, so the block cannot
+    print a label with nothing after it."""
+    from backend.services import venue_pitch as vp
+    html = vp.render_pitch("Cannons", {}, {}, "Hello", "u",
+                           contact={"name": "", "email": "", "phone": "",
+                                    "fallback": ""})
+    assert "Thanks,<br><strong" in html
+    assert "<br><br>" not in html
+
+
+def test_booking_contact_is_only_the_fallback(db, artists):
+    """It is one free-text field in the shape "John - j@x.com - 805",
+    so it cannot be split and may be years old. Used only when the user
+    row gives us nothing."""
+    from backend.services import venue_pitch as vp
+    rich = vp.render_pitch("Cannons", {}, {}, "Hi", "u",
+                           contact={"name": "John Carta", "email": "j@x.com",
+                                    "phone": "", "fallback": "STALE - old@x.com"})
+    assert "STALE" not in rich
+    bare = vp.render_pitch("Cannons", {}, {}, "Hi", "u",
+                           contact={"name": "", "email": "", "phone": "",
+                                    "fallback": "STALE - old@x.com"})
+    assert "STALE" in bare
+
+
+def test_the_draft_endpoint_hands_the_dialog_the_contact(db, artists):
+    """So the artist sees the phone number the booker will see, and can
+    catch a stale one before it goes out."""
+    from backend.routes import showcases as sc
+    a = artists[0]
+    row = mk(db, a["user"])
+    d = sc.venue_pitch_draft(showcase_id=row["id"], user=a["user"], db=db)
+    assert "contact" in d
+    assert set(d["contact"]) >= {"name", "email", "phone", "fallback"}
+    assert d["artist_name"] == "Cannons"

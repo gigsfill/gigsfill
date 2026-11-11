@@ -381,6 +381,11 @@ def venue_pitch_draft(showcase_id: int, user=Depends(get_current_user),
         "tally": tally,
         "headcount_line": venue_pitch.headcount_line(tally),
         "message": venue_pitch.default_message(artist_name, dict(row), tally),
+        "artist_name": artist_name,
+        # Name, phone and email, shown in the modal so the artist can see
+        # what the booker will see -- and spot a stale phone number before
+        # it goes out rather than after.
+        "contact": venue_pitch.artist_contact(db, artist_id),
         "already": venue_pitch.already_pitched(db, showcase_id),
         "sent_today": venue_pitch.sent_today(db, artist_id),
         "daily_limit": venue_pitch.MAX_PITCHES_PER_DAY,

@@ -99,7 +99,19 @@
     }
     .sc-count strong { color:#a78bfa; }
     .sc-done { text-align:center; padding:12px 0 4px; }
-    .sc-done .tick { font-size:2.6rem; }
+    .sc-invite {
+      margin-top: 22px; padding-top: 18px;
+      border-top: 1px solid rgba(255,255,255,0.08);
+    }
+    .sc-invite p { margin: 0 0 10px; font-size: 0.86rem; color: #94a3b8; }
+    .sc-invite button {
+      display: inline-block; padding: 11px 22px; border-radius: 9px;
+      background: rgba(139,92,246,0.15); color: #ddd6fe;
+      border: 1px solid rgba(139,92,246,0.55); cursor: pointer;
+      font-size: 0.88rem; font-weight: 600; font-family: inherit;
+    }
+    .sc-invite button:hover { background: rgba(139,92,246,0.28); color: #fff; }
+    .sc-invite-note { margin-top: 9px; font-size: 0.78rem; color: #34d399; }
     .sc-done h2 { color:#f3f4f6; font-size:1.25rem; margin:10px 0 8px; }
     .sc-done p { color:#94a3b8; font-size:0.9rem; line-height:1.6; margin:0 0 6px; }
     .sc-err {
@@ -122,7 +134,10 @@
 <body>
   <div class="sc-wrap">
     <div class="sc-brand">
-      <a href="https://gigsfill.com"><img src="/app/static/img/gigsfill-logo_light.png" alt="GigsFill"></a>
+      <!-- gigsfill-logo.png, not _light.png. The "_light" variant is the
+           one for LIGHT backgrounds: its GIGS is dark, so on this page's
+           #0f1419 it simply vanished and the wordmark read "FILL". -->
+      <a href="https://gigsfill.com"><img src="/app/static/img/gigsfill-logo.png" alt="GigsFill"></a>
     </div>
     <div class="sc-card" id="card">
       <div style="color:#64748b;font-size:0.9rem;text-align:center;padding:20px 0;">Loading…</div>
@@ -374,16 +389,43 @@
         }).join("") + '</div>';
     }
 
+    // No emoji. A party popper over "Noted" is the site being pleased
+    // with itself at someone who just said they cannot come.
     card.innerHTML =
-      '<div class="sc-done"><div class="tick">' +
-      (data.answer === "no" ? "\u{1F44B}" : "\u{1F389}") + '</div>' +
+      '<div class="sc-done">' +
       '<h2>' + (data.answer === "no" ? "Noted" : "You’re on the list") + '</h2>' +
       body +
+      // "Send them this page" was an instruction with nothing to press.
+      // The artist's reach is the whole point of a showcase, so the one
+      // thing a yes can do next gets a real button.
       (data.answer === "no" ? "" :
-        '<p style="margin-top:16px;font-size:0.82rem;color:#64748b;">' +
-        'Know someone else who’d come? Send them this page.</p>') +
+        '<div class="sc-invite">' +
+        '<p>Know someone else who’d come?</p>' +
+        '<button type="button" id="share">Invite someone</button>' +
+        '<div class="sc-invite-note" id="share-note"></div></div>') +
       switcher +
       '</div>';
+
+    var shareBtn = document.getElementById("share");
+    if (shareBtn) shareBtn.addEventListener("click", function () {
+      var note = document.getElementById("share-note");
+      var url = location.origin + location.pathname;
+      var title = (show.artist_name || "A band") + " — are you in?";
+      // The native sheet where there is one: on a phone, which is where
+      // this page is read, it offers the messaging app the invite is
+      // actually going to go through.
+      if (navigator.share) {
+        navigator.share({ title: title, text: title, url: url })
+          .catch(function () { /* dismissed — not an error */ });
+        return;
+      }
+      var done = function (msg) { if (note) note.textContent = msg; };
+      try {
+        navigator.clipboard.writeText(url).then(
+          function () { done("Link copied — paste it to whoever you like."); },
+          function () { prompt("Copy this link:", url); });
+      } catch (e) { prompt("Copy this link:", url); }
+    });
 
     Array.prototype.forEach.call(card.querySelectorAll(".sc-switch button"), function (b) {
       b.addEventListener("click", function () {
