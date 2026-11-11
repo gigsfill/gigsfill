@@ -678,6 +678,11 @@
     <ul>
       <li><strong>Find gigs in your area.</strong> Interactive calendar with city, distance, gig-type, and pay filters.</li>
       <li><strong>One-click booking.</strong> No back-and-forth emails. See an open slot, book it, you're done.</li>
+      <!-- Second in the list on purpose. The first question a new artist
+           has is "is there anything here for me", and on a night when the
+           answer would otherwise be "not yet", this is the one thing that
+           works with no venues at all. -->
+      <li><strong>Showcase gigs.</strong> No venue yet? Pick a date, ask your own mailing list who would come, and walk into a room with a number instead of a promise. Nobody is charged anything &mdash; it&rsquo;s a headcount, not a ticket.</li>
       <li><strong>Media-rich profile.</strong> Bio, photos, audio, video, and links to Spotify, Instagram, YouTube, and more.</li>
       <li><strong>Get notified first.</strong> Become a venue's Preferred Artist and the open-gig blast hits your inbox before anyone else.</li>
       <li><strong>Digital contracts.</strong> Sign, countersign, and store every contract right on the gig.</li>
@@ -880,10 +885,14 @@
     if (n <= 0) return '';
     return n % 1 === 0 ? `($${Math.round(n)} minimum)` : `($${n.toFixed(2)} minimum)`;
   }
+  // "10% of gig fee" — the rate, not the payer's share of it. Those are
+  // two different numbers and this panel printed the wrong one: with the
+  // artist free the venue's share is 100, so it read "100% per booked
+  // gig" to anyone who opened For Venues (2026-11-11, owner).
   function _fmtPct(pct) {
     const n = Number(pct) || 0;
     if (n <= 0) return 'No fee';
-    return n % 1 === 0 ? `${Math.round(n)}% per booked gig` : `${n.toFixed(1)}% per booked gig`;
+    return n % 1 === 0 ? `${Math.round(n)}% of gig fee` : `${n.toFixed(1)}% of gig fee`;
   }
   // One parenthetical, not two — "($5 minimum) (capped at $30)" reads like
   // two separate caveats when it is one range.
@@ -905,11 +914,24 @@
     const root = document.getElementById(side === 'artist' ? 'artistPricingBlock' : 'venuePricingBlock');
     if (!root) return;
     const pick = (role) => root.querySelector(`[data-role="${side}-${role}"]`);
-    const pct = Number(side === 'artist' ? p.artist_fee_percent : p.venue_fee_percent) || 0;
+    // `*_rate_percent` is what a gig is charged; `*_fee_percent` is that
+    // side's share of the fee. Older responses carry only the second, so
+    // the fallback keeps an un-deployed API from blanking the panel.
+    const rate = side === 'artist' ? p.artist_rate_percent : p.venue_rate_percent;
+    const pct = Number(rate != null ? rate
+                       : (side === 'artist' ? p.artist_fee_percent
+                                            : p.venue_fee_percent)) || 0;
     const minD = side === 'artist' ? p.artist_min_fee_dollars : p.venue_min_fee_dollars;
 
     const fee = pick('fee'), min = pick('min'), head = pick('headline'), note = pick('note');
     if (fee) fee.textContent = _fmtPct(pct);
+    // The schedule is progressive. Quoting the first tier and saying
+    // nothing would be quoting the highest rate anyone ever pays as if
+    // it were the only one.
+    if (note && pct > 0 && p.rate_steps_down && p.rate_step_dollars > 0) {
+      note.textContent = `On the first $${Number(p.rate_step_dollars).toLocaleString()} ` +
+        `of each gig; less above that. ` + note.textContent;
+    }
     // A side that pays nothing has no minimum and no cap to state, and the
     // stock copy ("deducted from your payout") would describe a deduction
     // that never happens.

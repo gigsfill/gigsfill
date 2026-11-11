@@ -341,7 +341,16 @@ def public_list_all_external_gigs(from_date: str = "",
                eg.flyer_path, eg.flyer_uploaded_at,
                a.name        AS artist_name,
                a.band_formats AS artist_band_formats,
-               a.styles       AS artist_styles
+               a.styles       AS artist_styles,
+               -- Same as the per-artist feed: a showcase is one of these
+               -- rows with a live artist_showcases row pointing at it, and
+               -- on a city calendar it was drawing as a booked gig at a
+               -- venue called "TBD".
+               (SELECT s.status FROM artist_showcases s
+                 WHERE s.external_gig_id = eg.id
+                   AND s.artist_id = eg.artist_id
+                   AND s.status != 'cancelled'
+                 ORDER BY s.id ASC LIMIT 1) AS showcase_status
         FROM artist_external_gigs eg
         JOIN artists a ON a.id = eg.artist_id AND a.deleted_at IS NULL
         WHERE eg.date >= :fromDate AND eg.date <= :toDate

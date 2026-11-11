@@ -230,6 +230,28 @@
     /* Audit fix (May 2026 part 9): multi-slot gig with some slots open and
        some booked — was indistinguishable from fully-booked red before. */
     .gig.partial { background: #f59e0b; }
+    /* A showcase still counting heads. Violet, dashed, and the bubble
+       says SHOWCASE -- the same three cues it carries on the artist's
+       calendar and public profile, so the same thing looks the same
+       wherever it turns up. It does NOT pulse here: on the artist's own
+       calendar the blink earns its place among five other colours, but
+       on a public city grid it would be the one thing on the page
+       demanding attention.
+
+       Scoped `.calendar .gig` and !important to match the two rules
+       further down this file, which carry both and would otherwise win
+       outright -- that is also why the padding gives back the pixel the
+       2px border takes: 1px + 2px == the 2px + 1px every other bubble
+       here gets. */
+    .calendar .gig.showcase {
+      background: linear-gradient(135deg, #f0abfc, #a855f7) !important;
+      --gig-edge: #fdf4ff;
+      border-style: dashed !important;
+      border-width: 2px !important;
+      padding: 1px 7px !important;
+      color: #0b0b14 !important;
+      font-weight: 800 !important;
+    }
 
     /* Gigs container with custom scrollbar */
     .gigs-container {
@@ -892,7 +914,7 @@
 
 <script src="/app/static/js/city-autocomplete.js?v=3"></script>
 <script src="/app/static/js/gf-analytics.js?v=2"></script>
-<script src="/app/static/js/public-gigs.js?v=28"></script>
+<script src="/app/static/js/public-gigs.js?v=30"></script>
 
 <script src="/app/static/js/gf-modals.js?v=14"></script>
 <script src="/app/static/js/venue-gig-details-modal.js?v=4"></script>

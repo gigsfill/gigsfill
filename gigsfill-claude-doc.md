@@ -8,6 +8,20 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-11h (Tenth owner's pass: showcases on the city calendar, on the homepage, and a pricing panel that quotes the rate):**
+
+  **The city calendar had showcases as bookings at a venue called "TBD".** `/api/public/external-gigs` — the city-wide listing, a second query in the same file as the per-artist one and the one that had *not* been taught about showcases — now carries `showcase_status`, and `public-gigs.js` draws a gathering showcase violet, dashed and reading `◉ 7:00 PM · SHOWCASE · <town>`, with the modal behind it saying "venue to be confirmed" rather than naming a room that does not exist. It does **not** pulse: on the artist's own calendar the blink earns its place among five other colours, but on a public city grid it would be the one thing demanding attention.
+
+  Worth knowing for the next bubble: this page carries its own `.calendar .gig { padding: 2px 8px !important }` and `border: 1px solid !important`, which beat a plain `.gig.showcase` rule outright — the first attempt here silently did nothing, measured as `padding 2px/8px, border solid` on an element whose class was right. Scoped and `!important` to match, with the padding giving back the pixel the 2px border takes. Chromium: 21.61px either way.
+
+  **The showcase is advertised where people are told what GigsFill does.** A bullet in the homepage "For Artists" panel, third in the list — the first question a new artist has is whether there is anything here for them, and on a night when the answer is otherwise "not yet", this is the one thing that works with no venues at all. The **welcome email** says the same thing to a verified artist, for the same reason (see `artist_signups_ahead_of_venues`). Both carry the two sentences the feature always has to carry: it produces a headcount, and nobody is charged.
+
+  **For Venues said "100% per booked gig".** Two different numbers had been conflated: `platform_fee_venue_percent` is the venue's **share** of the fee — 100, correctly, because artists are free — while the **rate** comes from `platform_fee_tiers`, which is what `gross_fee_cents` charges whenever it is set (today 10% on the first $1,000, 7.5% to $2,500, 5% above). The panel printed the share.
+
+  `/api/pricing` now reads **every key the fee code reads** (`platform_fees.SETTING_KEYS`) instead of a hand-written subset that omitted the tiers — it could not have quoted the real rate even in principle — and returns `venue_rate_percent` / `artist_rate_percent` (the rate each side pays on a gig) alongside the existing share fields, plus `rate_steps_down` and `rate_step_dollars`. The panel reads **"10% of gig fee ($5 minimum) — On the first $1,000 of each gig; less above that."** and follows the admin's settings: change the tiers and the number changes. Nothing about what anyone is charged moved; this is the display catching up with the charge.
+
+  Files: `backend/routes/artist_external_gigs.py`, `backend/routes/pricing.py`, `app/static/js/public-gigs.js` (`?v=30`), `app/public-gigs.html`, `app/index.html`, `backend/email_templates.py`. 1342 passing, 32 new tests; 20 deliberate breakages, 20 caught.
+
 - **2026-11-11g (Ninth owner's pass: the month that opens, and a mark that clears):**
 
   **"The artist public calendar is not showing the showcase gig bubble."** It was — in **December**, while the grid opened on **November**. The first attempt opened the grid on the month of the next upcoming date; the owner turned that down (*"no, don't open it on next dates, show current date/month... November shows Dec 1-5 blackened out, like it should. show the bubbles in these blackened dates, keep this simple"*) and they were right: the November grid already draws Dec 1–5 in its last row, and those cells were a number and nothing else.

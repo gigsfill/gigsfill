@@ -1279,6 +1279,11 @@ TEMPLATES = {
 </div>
 {{#is_artist}}
 <p style="margin: 0 0 8px 0; font-size: 14px; line-height: 1.6; color: #4b5563;"><strong style="color: #111827;">Once verified as an Artist:</strong> complete your profile, browse open gigs in your area, and start booking shows.</p>
+<!-- 2026-11-11: artists are arriving ahead of venues, so a real one can
+     verify, look at an empty calendar and never come back. A showcase is
+     the one thing on GigsFill that works with no venues at all, which
+     makes it the right thing to put in front of them on day one. -->
+<p style="margin: 0 0 8px 0; font-size: 14px; line-height: 1.6; color: #4b5563;"><strong style="color: #111827;">No gigs near you yet?</strong> Start a <strong style="color: #111827;">showcase</strong> &mdash; pick a date, ask your own mailing list who would come, and take that headcount to a venue. Nobody is charged anything; it is a headcount, not a ticket.</p>
 {{/is_artist}}
 {{#is_venue}}
 <p style="margin: 0 0 8px 0; font-size: 14px; line-height: 1.6; color: #4b5563;"><strong style="color: #111827;">Once verified as a Venue:</strong> finish setting up your venue, post gigs, and connect with talented performers.</p>

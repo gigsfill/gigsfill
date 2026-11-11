@@ -42,15 +42,20 @@ def get_public_pricing(request: Request, venue_id: int | None = None, db=Depends
         "artist_min_fee_dollars": 0.0,
       }
     """
+    # Every key the fee code reads, not a hand-written subset: this page
+    # quotes what a booking is charged, so it has to see what the charge
+    # sees. `platform_fee_tiers` was missing from the old list, which is
+    # how the panel came to print the venue's SHARE of the fee (100%) as
+    # though it were the rate.
+    from backend.services import platform_fees as _pf
+
     settings = {}
     try:
-        for r in db.execute(text(
-            "SELECT setting_key, setting_value FROM platform_settings "
-            "WHERE setting_key IN ('platform_fee_percent', "
-            "'platform_fee_split', 'platform_min_fee', 'platform_max_fee', "
-            "'platform_fee_venue_percent', 'platform_fee_artist_percent')"
-        )).fetchall():
-            settings[r[0]] = r[1]
+        rows = db.execute(text(
+            "SELECT setting_key, setting_value FROM platform_settings"
+        )).fetchall()
+        wanted = set(_pf.SETTING_KEYS)
+        settings = {r[0]: r[1] for r in rows if r[0] in wanted}
     except Exception:
         pass
 
@@ -89,7 +94,6 @@ def get_public_pricing(request: Request, venue_id: int | None = None, db=Depends
     # page told artists they pay a fee they do not pay. It now asks the same
     # module production charges from, and splits the minimum with the same
     # function, so marketing copy cannot drift from the invoice again.
-    from backend.services import platform_fees as _pf
     venue_pct, artist_pct = _pf.resolve_percents(settings)
     if venue_absorbs:
         venue_pct, artist_pct = (venue_pct or 0.0) + (artist_pct or 0.0), 0.0
@@ -98,6 +102,32 @@ def get_public_pricing(request: Request, venue_id: int | None = None, db=Depends
     venue_min = _v_min_cents / 100.0
     artist_min = _a_min_cents / 100.0
     max_fee_dollars = _f("platform_max_fee", 0.0)
+
+    # ── what a booking is actually charged ──────────────────────────────
+    #
+    # 2026-11-11. `venue_fee_percent` is the venue's SHARE of the fee, and
+    # with the artist free that share is 100 — so the homepage was printing
+    # "100% per booked gig" at anyone reading the pricing panel. The rate
+    # itself comes from `platform_fee_tiers`, which is what
+    # `gross_fee_cents` charges whenever it is set, and the flat percents
+    # only decide who pays. Two numbers, and the panel had the wrong one.
+    #
+    # The headline is the FIRST tier: progressive, so a gig pays it on its
+    # first dollars and real gigs ($200-$500) pay it on all of them. When
+    # later tiers are cheaper the page says so rather than quoting a rate
+    # that silently improves.
+    tiers = _pf.parse_tiers(settings.get("platform_fee_tiers"))
+    if tiers:
+        headline_pct = float(tiers[0][1])
+        steps_down = any(float(t[1]) < headline_pct for t in tiers[1:])
+        first_threshold = (tiers[0][0] or 0) / 100.0
+    else:
+        headline_pct = (venue_pct or 0.0) + (artist_pct or 0.0)
+        steps_down = False
+        first_threshold = 0.0
+
+    _denom = (venue_pct or 0.0) + (artist_pct or 0.0)
+    _v_share = (venue_pct or 0.0) / _denom if _denom else 0.0
 
     return {
         "fee_percent":            fee_percent,
@@ -109,4 +139,11 @@ def get_public_pricing(request: Request, venue_id: int | None = None, db=Depends
         "venue_min_fee_dollars":  venue_min,
         "artist_min_fee_dollars": artist_min,
         "venue_absorbs_artist_fee": venue_absorbs,
+        # The rate each side pays on a gig, as opposed to their share of
+        # the fee. This is what the pricing panels print.
+        "venue_rate_percent":     round(headline_pct * _v_share, 4),
+        "artist_rate_percent":    round(headline_pct * (1.0 - _v_share), 4)
+                                  if _denom else 0.0,
+        "rate_steps_down":        steps_down,
+        "rate_step_dollars":      first_threshold if steps_down else 0.0,
     }

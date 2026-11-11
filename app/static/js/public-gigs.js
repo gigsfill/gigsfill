@@ -121,6 +121,13 @@ document.addEventListener("DOMContentLoaded", async () => {
     return R * c;
   }
 
+  /* A showcase that has not found a room yet. A CONFIRMED one has a
+     venue and a date, so it reads as any other gig -- which is what the
+     artist's own calendar does with it too. */
+  function isGatheringShowcase(g) {
+    return !!g && !!g.showcase_status && g.showcase_status !== 'confirmed';
+  }
+
   function getGigClass(gig) {
     if (gig.status === "booked") {
       return "booked";
@@ -210,6 +217,16 @@ document.addEventListener("DOMContentLoaded", async () => {
           const icons = { 'Live Band': '🎸', 'DJ': '🎧', 'Comedian': '🎤', 'Trivia Host': '🧠', 'Open Mic MC':'🎙️', 'Karaoke MC':'🎶' };
           const icon = (icons[g.artist_type] || '🎵') + ' ';
           div.textContent = `${icon}${formatTime12Hour(g.start_time)} · ${g.venue_name}`;
+          // A showcase the band is still counting heads for: violet,
+          // dashed, and the word SHOWCASE in the bubble itself -- the
+          // same three cues it carries on the artist's own calendar and
+          // on their public profile. The town replaces the venue, which
+          // does not exist yet.
+          if (isGatheringShowcase(g)) {
+            div.className = 'gig showcase';
+            div.textContent =
+              `◉ ${formatTime12Hour(g.start_time)} · SHOWCASE · ${g.city || 'TBD'}`;
+          }
           div.onclick = e => {
             e.stopPropagation();
             openGigModal(g);
@@ -614,7 +631,11 @@ document.addEventListener("DOMContentLoaded", async () => {
       <div style="font-size:0.95rem;line-height:2;">
         <div><span style="${labelStyle}">Date:</span> ${_escHtml(gig.date)}</div>
         ${timeStr ? `<div><span style="${labelStyle}">Time:</span> ${_escHtml(timeStr)}</div>` : ''}
-        <div><span style="${labelStyle}">Venue:</span> ${_escHtml(gig.venue_name || '')}</div>
+        <div><span style="${labelStyle}">Venue:</span> ${
+          isGatheringShowcase(gig)
+            ? '<span style="color:#c4b5fd;font-weight:600;">◉ Showcase</span> ' +
+              '<span style="color:var(--text-muted);">— venue to be confirmed</span>'
+            : _escHtml(gig.venue_name || '')}</div>
         <div><span style="${labelStyle}">Location:</span> <span style="display:inline-block;line-height:1.5;">${locationHtml || 'N/A'}</span></div>
       </div>
     `;
@@ -711,6 +732,10 @@ document.addEventListener("DOMContentLoaded", async () => {
         (ext || []).forEach(e => {
           allGigs.push({
             _is_external: true,
+            // 'gathering' | 'confirmed' | null. A showcase with no room
+            // yet is not a booking at a venue called "TBD", which is how
+            // it was reading here (2026-11-11, owner).
+            showcase_status: e.showcase_status || null,
             // Sentinel gig-id so key-lookups don't collide with real ids.
             // Prefixed so any accidental /api/gigs/{id}/... call throws
             // instead of hitting a random real gig.
