@@ -422,6 +422,14 @@
             'title="A room said yes. Puts the venue on this gig and emails ' +
             'everyone who said yes or maybe with the details." ' +
             'onclick="window.lockInVenue(' + sc.id + ')">We Got A Venue</button>') +
+        // Asking more people is how the number grows, and until now the
+        // only way back to it was the Showcases page -- "go back and edit
+        // the gig and choose this option again" had nowhere to happen.
+        // The dialog remembers who was picked last time.
+        '<button class="btn ghost sc-act" ' +
+          'title="Send the ask again \u2014 to everyone, or to the people you ' +
+          'pick. It opens with whoever you chose last time already ticked." ' +
+          'onclick="window.emailShowcaseList(' + sc.id + ')">Email My List</button>' +
         '<button class="btn ghost sc-act" ' +
           'title="Copy the link to share: ' + esc(url) + '" ' +
           'onclick="window.copyShowcaseLink(&quot;' + esc(url) + '&quot;, this)">Copy Link</button>' +
@@ -442,6 +450,15 @@
   // Both dialogs live in showcase-actions.js, because the Showcases page
   // offers the same two and the two hand-written copies had already
   // drifted apart (one made the address optional, the other required).
+  window.emailShowcaseList = function (showcaseId) {
+    window.GfShowcase.emailList(showcaseId, () => {
+      // The tally on the bubble and in the hover card does not change by
+      // sending, but the "nobody has replied" line will as answers come
+      // in, and the artist is about to go and look.
+      if (typeof loadExternalGigs === 'function') loadExternalGigs();
+    });
+  };
+
   window.pitchVenue = function (showcaseId) {
     window.GfShowcase.pitchVenue(showcaseId, () => {
       // Re-open nothing: the artist is looking at a success dialog. The

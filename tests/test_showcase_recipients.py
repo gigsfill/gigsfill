@@ -144,6 +144,19 @@ def test_a_modal_button_can_carry_an_id():
     assert "if (b.id) btn.id = b.id;" in js
 
 
+def test_the_gig_modal_has_a_way_back_to_the_send():
+    """"Go back and edit the gig and choose this option again" had
+    nowhere to happen: the showcase view modal offered Email A Venue, We
+    Got A Venue, Copy Link, Open Page and the Showcases page, but no way
+    to email the list a second time."""
+    src = EXTJS.read_text()
+    assert "window.emailShowcaseList" in src
+    assert "GfShowcase.emailList" in src
+    body = src[src.index("'<div style=\"display:flex;gap:7px;flex-wrap:wrap;\">'"):]
+    body = body[:body.index("box.style.display")]
+    assert "Email My List" in body
+
+
 # ── remembering the pick ──────────────────────────────────────────────────
 
 @pytest.fixture(scope="module")
