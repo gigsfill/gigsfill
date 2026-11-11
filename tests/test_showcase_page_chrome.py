@@ -74,3 +74,63 @@ def test_the_answer_screen_has_no_emoji():
     done = done[:done.index("async function load()")]
     for emoji in ("\\u{1F389}", "\\u{1F44B}", "🎉", "👋"):
         assert emoji not in done, emoji
+
+
+# ── the page looks like the rest of the app ───────────────────────────────
+
+def test_the_header_carries_the_same_buttons_as_the_other_artist_pages():
+    """It had one button where every other artist page has four, which is
+    what made it read as a page from somewhere else."""
+    src = PAGE.read_text()
+    head = src[src.index('<header class="app-header">'):src.index("</header>")]
+    for label in ("Book Gigs", "Artist Profile", "Edit Artist Profile",
+                  "User Profile"):
+        assert label in head, label
+    assert 'class="app-header"' in head
+    assert 'class="header-inner"' in head
+    assert 'class="header-actions"' in head
+
+
+def test_every_header_link_that_needs_an_artist_id_gets_one():
+    """This page is reached without ?artist_id= in the URL, so the hrefs
+    are resolved from /api/me -- and a link left pointing at a bare
+    artist page bounces the visitor to the login screen."""
+    src = PAGE.read_text()
+    fn = src[src.index("async function wireHeader()"):]
+    fn = fn[:fn.index("\n  })();")]
+    for el in ("backBtn", "artistEditBtn", "artistProfileBtn"):
+        assert el in fn, el
+    assert "artist_id=" in fn
+
+
+def test_the_page_uses_the_sites_container_and_panels():
+    src = PAGE.read_text()
+    assert '<main class="container sh-wrap">' in src
+    assert 'class="panel sh-panel"' in src
+    assert "'<div class=\"panel sh-card '" in src
+    # And states .panel in the same tokens the calendar does, because
+    # gigsfill.css has no .panel rule -- each page declares it.
+    block = src[src.index(".panel, .sh-panel, .sh-card {"):]
+    block = block[:block.index("}")]
+    assert "var(--card)" in block
+    assert "var(--border)" in block
+
+
+def test_the_page_loads_the_same_stylesheets_as_the_other_artist_pages():
+    """Uniform chrome is mostly uniform CSS."""
+    def sheets(p):
+        import re
+        return set(re.findall(r"static/css/([a-z-]+)\.css", p.read_text()))
+    mine = sheets(PAGE)
+    theirs = sheets(APP / "artist-edit.html")
+    assert theirs <= mine, theirs - mine
+
+
+def test_the_calendar_links_to_the_showcases_page():
+    """Asked for: a Showcase Gigs button, to the left of Show All Booked
+    Gigs."""
+    book = (APP / "artist-book-gigs.html").read_text()
+    assert 'id="artistShowcasesBtn"' in book
+    assert (book.index('id="artistShowcasesBtn"')
+            < book.index('id="artistShowAllBookedBtn"'))
+    assert "/app/artist-showcases.html" in book

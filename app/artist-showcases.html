@@ -20,10 +20,13 @@
      gig modal on the calendar. Both degrade to plain text if absent. -->
 <script src="/app/static/js/us-states.js"></script>
 <script src="/app/static/js/city-autocomplete.js"></script>
-<script src="/app/static/js/showcase-actions.js?v=3"></script>
+<script src="/app/static/js/showcase-actions.js?v=4"></script>
 <!-- Branded tooltips. Every other app page loads this; without it the
      title= attributes on this page drew the browser's own white box. -->
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
+<!-- Upgrades the Artist Profile link to the artist's vanity URL, the same
+     way every other artist page does it. -->
+<script src="/app/static/js/vanity-url-editor.js?v=4"></script>
 <script>
   /* The tally chrome lives with the code that builds it, so this page and
      the gig modal cannot drift apart on what a "yes" looks like. */
@@ -35,15 +38,26 @@
   });
 </script>
 <style>
-  .sh-wrap { max-width: 1000px; margin: 0 auto; padding: 28px 20px 80px; }
+  /* .container (gigsfill.css:363) already gives this max-width, the auto
+     margins and the side padding -- the same as every other page. All
+     that is left is the vertical rhythm. */
+  .sh-wrap { padding-top: 28px; padding-bottom: 80px; }
   /* No max-width. 66ch is the right measure for an essay and the wrong
      one here: the panels below run the full 1000px, so a lead that stopped
      two thirds of the way across read as a mistake rather than as
      typography. */
   .sh-lead { color:#94a3b8; font-size:0.9rem; line-height:1.7; margin:0 0 22px; }
-  .sh-panel {
-    background:#141821; border:1px solid rgba(255,255,255,0.08);
-    border-radius:12px; padding:20px 22px; margin-bottom:18px;
+  /* The site's panel, token for token, as artist-book-gigs.html declares
+     it (`.tab-content section.panel`). gigsfill.css has no .panel rule of
+     its own -- each page states it -- so "use the shared class" would
+     have produced an unstyled block. Same --card, same --border, same
+     12px, so this page's blocks are the ones on the calendar. */
+  .panel, .sh-panel, .sh-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px 22px;
+    margin-bottom: 18px;
   }
   .sh-panel h2 {
     font-size:0.95rem; font-weight:700; color:#f3f4f6; margin:0 0 4px;
@@ -64,10 +78,7 @@
   .sh-btn.ghost { background:#1a1a2e; border:1px solid rgba(255,255,255,0.16); color:#cbd5e1; }
   .sh-btn.small { padding:6px 13px; font-size:0.76rem; }
   .sh-btn:disabled { opacity:0.5; cursor:default; }
-  .sh-card {
-    background:#141821; border:1px solid rgba(255,255,255,0.08);
-    border-radius:12px; padding:18px 20px; margin-bottom:14px;
-  }
+
   .sh-card.confirmed { border-left:3px solid #34d399; }
   .sh-card.cancelled { opacity:0.55; }
   .sh-card h3 { margin:0 0 3px; font-size:1.08rem; color:#f3f4f6; font-weight:700; }
@@ -88,11 +99,8 @@
     border-radius:0 8px 8px 0; padding:10px 13px; margin:0 0 14px;
     color:#fcd34d; font-size:0.78rem; line-height:1.6;
   }
-  .sh-rsvp-row {
-    display:flex; gap:10px; align-items:center; font-size:0.8rem;
-    padding:6px 9px; border-radius:6px; background:rgba(255,255,255,0.03);
-    margin-bottom:4px;
-  }
+  /* .sh-rsvp-row is gone with the hand-written "who replied" list it
+     styled -- that modal now comes from showcase-actions.js. */
   .sh-contacts-list { max-height:420px; overflow-y:auto; margin-top:10px; }
   .sh-search {
     display:flex; gap:10px; align-items:center; margin-top:16px;
@@ -147,7 +155,7 @@
      global rule is shared by every page and is not mine to change on the
      way past. */
   @media (max-width:560px) {
-    .sh-wrap { padding:20px 14px 60px; }
+    .sh-wrap { padding-top:20px; padding-bottom:60px; }
     .header-actions { flex-wrap:wrap; justify-content:flex-end; row-gap:6px; }
     .header-inner { flex-wrap:wrap; }
     .sh-tally { gap:14px; }
@@ -161,6 +169,10 @@
 </head>
 <body class="dark-ui">
 
+<!-- Same header as every other artist page: same markup, same button
+     set, same order, so this stops reading as a page from somewhere
+     else. The hrefs that need an artist_id are filled in by JS below,
+     because this page is reached without one in the URL. -->
 <header class="app-header">
   <div class="header-inner">
     <!-- The logo goes home. Wrapped in an <a> rather than left to
@@ -169,21 +181,24 @@
          <a> is what gf-logo-link checks for before it touches anything. -->
     <div class="logo"><a href="/app/index.html" title="GigsFill home"><img
       src="/app/static/img/gigsfill-logo.png" alt="GigsFill"
-      style="height:44px;width:auto;display:block;"></a></div>
+      style="height:44px;width:auto;flex-shrink:0;display:block;"></a></div>
     <div class="header-actions">
-      <!-- href is filled in by JS from the signed-in user. A bare
+      <!-- hrefs are filled in by JS from the signed-in user. A bare
            /app/artist-book-gigs.html has no artist_id, and that page
            bounces a visitor without one straight back out to the login
            screen -- which is what "it takes me to the homepage and I
-           can't log in again" was. The literal href here is only the
+           can't log in again" was. The literal hrefs here are only the
            fallback for a user whose account somehow has no artist. -->
-      <a class="btn ghost" id="backBtn" href="/app/user-profile.html">Back to my calendar</a>
+      <a class="btn ghost" id="backBtn" href="/app/user-profile.html">Book Gigs</a>
+      <a class="btn ghost" id="artistProfileBtn" href="/app/artist-profile.html" target="_blank">Artist Profile</a>
+      <a class="btn ghost" id="artistEditBtn" href="/app/user-profile.html">Edit Artist Profile</a>
+      <a class="btn ghost" href="/app/user-profile.html">User Profile</a>
     </div>
   </div>
 </header>
 <script src="/app/static/js/user-dropdown.js?v=29"></script>
 
-<div class="sh-wrap">
+<main class="container sh-wrap">
   <h1 style="font-size:1.4rem;color:#f3f4f6;margin:0 0 8px;">Showcases</h1>
   <p class="sh-lead">
     Ask your own people whether they'd come to a show, then take the number to a
@@ -210,7 +225,7 @@
   <div id="list"></div>
 
   <!-- ── contacts ───────────────────────────────────────────────── -->
-  <div class="sh-panel" id="contactsPanel">
+  <section class="panel sh-panel" id="contactsPanel">
     <h2>My List <span id="contactCount" style="color:#94a3b8;font-weight:400;"></span></h2>
     <p class="sub">
       Paste them in however they come &mdash; one per line, a mail client's
@@ -235,8 +250,8 @@
     </div>
     <div class="sh-contacts-list" id="contactsList"></div>
     <div class="sh-pager" id="contactPager"></div>
-  </div>
-</div>
+  </section>
+</main>
 
 <script>
 (function () {
@@ -272,7 +287,7 @@
       state.mailable = d.mailable_count || 0;
       render();
     } catch (e) {
-      $("list").innerHTML = '<div class="sh-panel sh-bad">Could not load: ' +
+      $("list").innerHTML = '<div class="panel sh-panel sh-bad">Could not load: ' +
                             esc(e.message) + "</div>";
     }
   }
@@ -280,7 +295,7 @@
   function render() {
     var el = $("list");
     if (!state.showcases.length) {
-      el.innerHTML = '<div class="sh-panel sh-empty">' +
+      el.innerHTML = '<div class="panel sh-panel sh-empty">' +
         "No showcases yet. Add a gig on your calendar and tick " +
         "<strong>Make This a Showcase Gig?</strong> \u2014 then the link to " +
         "send out shows up here." +
@@ -305,7 +320,7 @@
     // for a night, not for a title they wrote themselves -- "Thu, Dec 3,
     // 2026 \u00b7 Thousand Oaks, CA" is what they are trying to find. The
     // title drops to the line under it, and the reply-by under that.
-    return '<div class="sh-card ' + esc(s.status) + '">' +
+    return '<div class="panel sh-card ' + esc(s.status) + '">' +
       '<div style="margin-bottom:12px;">' +
         window.GfShowcase.badgeHtml(s) + "</div>" +
       "<h3>" + esc(when) + (where ? " &middot; " + esc(where) : "") + "</h3>" +
@@ -320,7 +335,7 @@
           : "No reply deadline") +
         (s.status !== "gathering" ? " &middot; " + esc(s.status) : "") + "</div>" +
 
-      window.GfShowcase.tallyHtml(s.tally) +
+      window.GfShowcase.tallyHtml(s.tally, s.id) +
 
       // The honest framing, every time the number is shown. A venue told 40
       // that sees 15 never trusts us again.
@@ -365,34 +380,11 @@
     return window.GfShowcase.copyLink(url, btn);
   };
 
-  window.shWho = async function (id) {
-    try {
-      var d = await window.apiGetSafe("/api/showcases/" + id + "/rsvps");
-      var rows = (d.rsvps || []).map(function (r) {
-        var colour = r.answer === "yes" ? "#34d399"
-                   : r.answer === "maybe" ? "#fbbf24" : "#94a3b8";
-        return '<div class="sh-rsvp-row">' +
-          '<span style="flex:1 1 auto;min-width:0;color:#f1f5f9;">' +
-            esc(r.name || r.email) + "</span>" +
-          '<span style="flex:0 0 auto;color:#94a3b8;font-size:0.74rem;">' +
-            esc(r.email) + "</span>" +
-          '<span style="flex:0 0 auto;width:66px;text-align:right;color:' + colour + ';">' +
-            esc(r.answer) + "</span>" +
-          '<span style="flex:0 0 auto;width:34px;text-align:right;color:#a78bfa;">' +
-            (r.party_size > 1 ? "+" + (r.party_size - 1) : "") + "</span>" +
-        "</div>";
-      }).join("");
-      window.showStyledModal(
-        "Who Replied",
-        rows ? '<div style="max-height:50vh;overflow-y:auto;">' + rows + "</div>" +
-               '<p style="margin:12px 0 0;font-size:0.76rem;color:#94a3b8;">' +
-               "These people are on your list. They are never shown to a venue " +
-               "unless you show them." + "</p>"
-             : '<p style="margin:0;">Nobody yet. Send the link out.</p>',
-        [{ text: "Close", style: "ghost" }], { size: "md" });
-    } catch (e) {
-      window.showErrorModal("Could Not Load", e.message);
-    }
+  // The same modal the tally squares open, on the Yes tab. It used to be
+  // its own list with all three answers mixed together, so "who are my
+  // six maybes" meant reading past the fourteen yeses.
+  window.shWho = function (id) {
+    window.GfShowcase.showReplies(id, "yes");
   };
 
   // Shared with the rest of the showcase dialogs, so an artist who meets
@@ -436,18 +428,27 @@
   // the visitor out to the login screen, which is how this button
   // stranded people. Resolved from /api/me, exactly as gf-logo-link.js
   // does it on the other app pages.
-  (async function wireBack() {
-    var back = document.getElementById("backBtn");
-    if (!back) return;
+  (async function wireHeader() {
     try {
       var r = await fetch("/api/me", { credentials: "include" });
-      if (!r.ok) return;                       // keep the profile fallback
+      if (!r.ok) return;                       // keep the profile fallbacks
       var me = await r.json();
       var artists = Array.isArray(me.artists) ? me.artists : [];
-      if (artists.length) {
-        back.href = "/app/artist-book-gigs.html?artist_id=" + artists[0].id;
+      if (!artists.length) return;
+      var id = artists[0].id;
+      var set = function (el, href) {
+        el = document.getElementById(el);
+        if (el) el.href = href;
+      };
+      set("backBtn", "/app/artist-book-gigs.html?artist_id=" + id);
+      set("artistEditBtn", "/app/artist-edit.html?artist_id=" + id);
+      set("artistProfileBtn", "/app/artist-profile.html?artist_id=" + id);
+      // The vanity URL when the artist has one, exactly as the other
+      // pages do it -- this link is the one an artist sends people.
+      if (typeof window.applyVanityToLinks === "function") {
+        window.applyVanityToLinks("artist", id, ["#artistProfileBtn"]);
       }
-    } catch (e) { /* keep the fallback */ }
+    } catch (e) { /* keep the fallbacks */ }
   })();
 
   // ── contacts ────────────────────────────────────────────────────

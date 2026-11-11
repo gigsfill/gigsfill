@@ -8,6 +8,22 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-11c (Fifth owner's pass: one replies modal, and a page that belongs):**
+
+  **The tally squares are buttons into a tabbed replies modal.** Clicking YES / MAYBE / NO opens `GfShowcase.showReplies()` on *that* answer; "Who Replied" opens the same modal on Yes. It used to be a separate hand-written list with all three answers mixed together, so "who are my six maybes" meant reading past the fourteen yeses. Each row carries the name, the address, `+N` for guests and any note they left. The tab counts come from the same `counts()` as the squares, so a tab cannot say 6 while the square it was opened from says 4.
+
+  **A square is a `<button>` only when it has somewhere to go.** `tallyHtml(tally, showcaseId)` — with an id it renders buttons, without one (the hover card, which is a tooltip and cannot be clicked) plain `<div>`s, so nothing offers a click that does nothing. One **delegated** listener on `document` covers every square: the gig modal builds its tally after an async fetch and the Showcases page rebuilds its cards on every reload, so per-element binding would miss both. A test pins which call site asks for which, because getting that argument wrong is silent.
+
+  Caught on the way: the sizing rule was `.gfsc-tally > div`, so the moment the squares became buttons they lost their width and the labels spilled out of 40px boxes. Now `> div, > button`.
+
+  **The Showcases page looks like the rest of the app.** Same header markup and the same four buttons as every other artist page (Book Gigs / Artist Profile / Edit Artist Profile / User Profile), with the hrefs that need an `artist_id` resolved from `/api/me` — this page is reached without one in the URL, and a link left pointing at a bare artist page bounces the visitor to the login screen. `<main class="container">` and `.panel` in place of the bespoke `.sh-wrap` / `.sh-panel`.
+
+  **`.panel` had to be declared, not inherited.** `gigsfill.css` has no `.panel` rule — each page states its own (the calendar does it at `artist-book-gigs.html:1274`). Reaching for the "shared class" alone produced an unstyled block; the page now declares it in the same tokens, `var(--card)` over `var(--border)` at 12px, so its blocks are the ones on the calendar. `gigsfill-modern.css`, which *does* define `.panel`, is not loaded on any artist page and was not added.
+
+  **A "◉ Showcase Gigs" button on the calendar**, left of "Show All Booked Gigs", violet and dashed to match the showcase bubbles below it.
+
+  Files: `app/static/js/showcase-actions.js` (`?v=4`), `app/static/js/artist-external-gigs.js` (`?v=36`), `app/artist-showcases.html`, `app/artist-book-gigs.html`. 1228 passing, 13 new tests; 11 deliberate breakages, 11 caught.
+
 - **2026-11-11b (Fourth owner's pass: drafts that write themselves, and the ways out of a page):**
 
   **"Back to my calendar" logged people out.** It pointed at a bare `/app/artist-book-gigs.html`, which without `?artist_id=N` bounces the visitor to the login screen — "it takes me to the homepage and I can't log in again". The href is now resolved from `/api/me` the same way `gf-logo-link.js` does it on the other app pages, with `user-profile.html` as the literal fallback for an account with no artist. The **logo** was a bare `<img>` in a `<div>` with nothing to click; it is wrapped in an `<a>` to `/app/index.html`. Note that the other 18 app pages send the logo to the user's *calendar* via `gf-logo-link.js` — the owner asked for the homepage here, and the explicit `<a>` is also what makes `gf-logo-link` leave it alone if it is ever loaded on this page.

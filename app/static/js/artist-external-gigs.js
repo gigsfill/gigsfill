@@ -382,7 +382,7 @@
             (d.closed ? 'closed ' : 'reply by ') + esc(sc.rsvp_deadline) + '</span>'
           : '') +
       '</div>' +
-      window.GfShowcase.tallyHtml(d.tally) +
+      window.GfShowcase.tallyHtml(d.tally, sc.id) +
       // Never "N are coming". A venue told 40 that sees 15 never trusts
       // the number again, and the artist is the one who repeats it.
       (c.yesReplies >= 5

@@ -152,7 +152,10 @@
 
   var TALLY_CSS = [
     ".gfsc-tally { display:flex; gap:10px; flex-wrap:wrap; }",
-    ".gfsc-tally > div {",
+    /* div OR button: the squares become real buttons as soon as they have
+       a showcase to open, and a selector that only matched divs left them
+       unsized -- the labels spilled out of 40px boxes. */
+    ".gfsc-tally > div, .gfsc-tally > button {",
     "  flex:0 0 auto; min-width:74px; text-align:center; padding:7px 10px;",
     "  border-radius:9px; background:rgba(255,255,255,0.04);",
     "  border:1px solid rgba(255,255,255,0.08); }",
@@ -163,6 +166,44 @@
     ".gfsc-tally .yes .n { color:#34d399; }",
     ".gfsc-tally .maybe .n { color:#fbbf24; }",
     ".gfsc-tally .no .n { color:#94a3b8; }",
+    /* A clickable square has to look clickable. Buttons reset their own
+       chrome because a <button> inherits none of the <div> styling the
+       hover card's static version gets. */
+    ".gfsc-tally.live > button { font-family:inherit; cursor:pointer;",
+    "  transition:background 0.14s, border-color 0.14s, transform 0.14s; }",
+    ".gfsc-tally.live > button:hover { background:rgba(255,255,255,0.09);",
+    "  border-color:rgba(255,255,255,0.3); transform:translateY(-1px); }",
+    ".gfsc-tally.live > button:focus-visible { outline:2px solid #a78bfa;",
+    "  outline-offset:2px; }",
+
+    /* The replies modal: three tabs carrying the same numbers as the
+       squares, so a tab cannot say 6 while the square says 4. */
+    ".gfsc-tabs { display:flex; gap:8px; margin-bottom:14px; }",
+    ".gfsc-tabs button { flex:1 1 0; min-width:0; padding:9px 6px;",
+    "  border-radius:9px; cursor:pointer; font-family:inherit;",
+    "  background:rgba(255,255,255,0.04); color:#cbd5e1;",
+    "  border:1px solid rgba(255,255,255,0.09); text-align:center; }",
+    ".gfsc-tabs button:hover { background:rgba(255,255,255,0.08); }",
+    ".gfsc-tabs button.on { background:rgba(255,255,255,0.09);",
+    "  border-color:var(--tab); }",
+    ".gfsc-tabs .n { display:block; font-size:1.3rem; font-weight:700;",
+    "  line-height:1.05; font-variant-numeric:tabular-nums; color:#94a3b8; }",
+    ".gfsc-tabs button.on .n { color:var(--tab); }",
+    ".gfsc-tabs .l { display:block; font-size:0.62rem; letter-spacing:0.08em;",
+    "  text-transform:uppercase; margin-top:3px; font-weight:600; }",
+    ".gfsc-replies { max-height:46vh; overflow-y:auto; }",
+    ".gfsc-reply { display:flex; gap:10px; align-items:center;",
+    "  flex-wrap:wrap; font-size:0.82rem; padding:7px 10px; border-radius:7px;",
+    "  background:rgba(255,255,255,0.03); margin-bottom:4px; }",
+    ".gfsc-reply .who { flex:1 1 auto; min-width:0; color:#f1f5f9;",
+    "  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }",
+    ".gfsc-reply .mail { flex:0 1 auto; min-width:0; color:#94a3b8;",
+    "  font-size:0.74rem; overflow:hidden; text-overflow:ellipsis;",
+    "  white-space:nowrap; }",
+    ".gfsc-reply .guests { flex:0 0 auto; color:#a78bfa; font-weight:700; }",
+    ".gfsc-reply .note { flex:1 1 100%; color:#94a3b8; font-size:0.76rem;",
+    "  font-style:italic; }",
+    ".gfsc-empty { color:#64748b; font-size:0.85rem; padding:14px 2px; }",
     /* The badge. Deliberately loud: a showcase is not a booked gig and
        every surface that shows one has to say so before anything else. */
     ".gfsc-badge {",
@@ -178,18 +219,37 @@
 
   /* Each number sits centred OVER its word -- the label is what the
      number means, so they belong in one column. */
-  function tallyHtml(tally) {
+  function tallyHtml(tally, showcaseId) {
     var c = counts(tally);
-    var cell = function (cls, n, label) {
-      return '<div class="' + cls + '"><div class="n">' + n +
-             '</div><div class="l">' + label + "</div></div>";
+    // With an id the squares are real buttons into the replies modal,
+    // opening on the answer that was clicked. Without one -- the hover
+    // card, which is a tooltip and cannot be clicked -- they are plain
+    // divs, so nothing offers a click that does nothing.
+    var live = showcaseId != null;
+    var cell = function (a, n, label) {
+      var inner = '<div class="n">' + n + '</div><div class="l">' + label + "</div>";
+      if (!live) return '<div class="' + a + '">' + inner + "</div>";
+      return '<button type="button" class="' + a + '" data-sc="' + showcaseId +
+        '" data-a="' + a + '" title="See everyone who said ' + label.toLowerCase() +
+        '.">' + inner + "</button>";
     };
-    return '<div class="gfsc-tally">' +
+    return '<div class="gfsc-tally' + (live ? " live" : "") + '">' +
       cell("yes", c.yes, "Yes") +
       cell("maybe", c.maybe, "Maybe") +
       cell("no", c.no, "No") +
       "</div>";
   }
+
+  /* One delegated listener for every tally square on the page, however
+     and whenever it was rendered -- the gig modal builds its own after
+     an async fetch, and the Showcases page rebuilds its cards on every
+     reload. */
+  document.addEventListener("click", function (e) {
+    var btn = e.target.closest ? e.target.closest(".gfsc-tally.live button") : null;
+    if (!btn) return;
+    e.preventDefault();
+    showReplies(+btn.getAttribute("data-sc"), btn.getAttribute("data-a"));
+  });
 
   /* "SHOWCASE GIG" until a room is locked in, then "SHOWCASE \u2014
      CONFIRMED". Same words everywhere, so the calendar, the hover card
@@ -199,6 +259,97 @@
     return '<span class="gfsc-badge' + (confirmed ? " confirmed" : "") + '">' +
       (confirmed ? "\u2605 Showcase \u2014 Confirmed" : "\u25C9 Showcase Gig") +
       "</span>";
+  }
+
+  // ── Who replied ─────────────────────────────────────────────────────
+
+  /* One modal, three tabs, reached two ways: by clicking a tally square
+   * (which opens on that answer) or by "Who Replied" (which opens on
+   * Yes). Previously the squares were decoration and the only way to see
+   * a name was a separate list that showed all three answers mixed
+   * together -- so "who are my six maybes" meant reading past the
+   * fourteen yeses.
+   *
+   * The tab labels carry the same numbers as the squares, from the same
+   * counts(), so a tab cannot say 6 while the square says 4.
+   */
+  var ANSWERS = ["yes", "maybe", "no"];
+  var ANSWER_LABEL = { yes: "Yes", maybe: "Maybe", no: "No" };
+  var ANSWER_COLOUR = { yes: "#34d399", maybe: "#fbbf24", no: "#94a3b8" };
+
+  function _repliesRows(rsvps, answer) {
+    var rows = (rsvps || []).filter(function (r) { return r.answer === answer; });
+    if (!rows.length) {
+      return '<div class="gfsc-empty">' +
+        (answer === "no" ? "Nobody has said no." :
+         answer === "maybe" ? "No maybes." : "Nobody has said yes yet.") +
+        "</div>";
+    }
+    return rows.map(function (r) {
+      var named = !!(r.name && r.name.trim());
+      var guests = (r.party_size || 1) - 1;
+      return '<div class="gfsc-reply">' +
+        '<span class="who">' + esc(named ? r.name : r.email) + "</span>" +
+        (named ? '<span class="mail">' + esc(r.email) + "</span>" : "") +
+        (guests > 0
+          ? '<span class="guests" title="' + esc(r.name || r.email) +
+            " is bringing " + guests + (guests === 1 ? " other person" : " others") +
+            '">+' + guests + "</span>"
+          : "") +
+        (r.note ? '<div class="note">' + esc(r.note) + "</div>" : "") +
+        "</div>";
+    }).join("");
+  }
+
+  /* `answer` is which tab opens. Anything unrecognised falls back to
+     "yes" rather than showing an empty modal. */
+  async function showReplies(showcaseId, answer) {
+    var d;
+    try {
+      d = await window.apiGetSafe("/api/showcases/" + showcaseId + "/rsvps");
+    } catch (e) {
+      return window.showErrorModal("Could Not Load", e.message);
+    }
+    var open = ANSWERS.indexOf(answer) >= 0 ? answer : "yes";
+    var c = counts(d.tally);
+    var n = { yes: c.yes, maybe: c.maybe, no: c.no };
+
+    window.showStyledModal(
+      "Who Replied",
+      style() +
+      '<div class="gfsc-tabs" id="gfsc-tabs">' +
+      ANSWERS.map(function (a) {
+        return '<button type="button" data-a="' + a + '"' +
+          (a === open ? ' class="on"' : "") + ' style="--tab:' +
+          ANSWER_COLOUR[a] + '"><span class="n">' + n[a] + "</span>" +
+          '<span class="l">' + ANSWER_LABEL[a] + "</span></button>";
+      }).join("") + "</div>" +
+      ANSWERS.map(function (a) {
+        return '<div class="gfsc-replies" data-pane="' + a + '"' +
+          (a === open ? "" : ' style="display:none;"') + ">" +
+          _repliesRows(d.rsvps, a) + "</div>";
+      }).join("") +
+      '<p class="gfsc-hint" style="margin-top:12px;">These people are on ' +
+      "your list. They are never shown to a venue unless you show them. " +
+      "Yes counts the guests they said they'd bring; No counts people.</p>",
+      [{ text: "Close", style: "ghost" }],
+      { size: "md", tone: "" }
+    );
+
+    var tabs = $("gfsc-tabs");
+    if (!tabs) return;
+    tabs.addEventListener("click", function (e) {
+      var btn = e.target.closest ? e.target.closest("button[data-a]") : null;
+      if (!btn) return;
+      var a = btn.getAttribute("data-a");
+      Array.prototype.forEach.call(tabs.querySelectorAll("button"),
+        function (x) { x.classList.toggle("on", x === btn); });
+      Array.prototype.forEach.call(
+        document.querySelectorAll(".gfsc-replies"),
+        function (p) {
+          p.style.display = (p.getAttribute("data-pane") === a) ? "" : "none";
+        });
+    });
   }
 
   // ── We Got A Venue ──────────────────────────────────────────────────
@@ -593,6 +744,7 @@
     TALLY_CSS: TALLY_CSS,
     counts: counts,
     tallyHtml: tallyHtml,
+    showReplies: showReplies,
     badgeHtml: badgeHtml,
     lockIn: lockIn,
     pitchVenue: pitchVenue,

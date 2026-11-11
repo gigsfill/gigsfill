@@ -1755,6 +1755,10 @@
 <button class="btn ghost" id="nextMonth">Next ▶</button>
 </div>
 <div style="text-align:right; padding: 0 0 8px 0; display:flex; justify-content:flex-end; gap:8px;">
+  <!-- Violet and dashed, matching the showcase bubbles on the calendar
+       below it, so the button and the thing it is about look related
+       without anyone having to be told. -->
+  <a id="artistShowcasesBtn" href="/app/artist-showcases.html" style="font-size:0.75rem; color:var(--text-muted); background:transparent; text-decoration:none; padding:4px 10px; border:1px dashed rgba(168,85,247,0.45); border-radius:6px; transition:all 0.2s; cursor:pointer;" onmouseover="this.style.borderColor='rgba(240,171,252,0.9)';this.style.color='#f0abfc'" onmouseout="this.style.borderColor='rgba(168,85,247,0.45)';this.style.color='var(--text-muted)'" title="Your showcases: the replies so far, the people you email about them, and the link to send out.">◉ Showcase Gigs</a>
   <button id="artistShowAllBookedBtn" type="button" style="font-size:0.75rem; color:var(--text-muted); background:transparent; text-decoration:none; padding:4px 10px; border:1px solid rgba(255,255,255,0.1); border-radius:6px; transition:all 0.2s; cursor:pointer;" onmouseover="this.style.borderColor='rgba(34,197,94,0.4)';this.style.color='#22c55e'" onmouseout="this.style.borderColor='rgba(255,255,255,0.1)';this.style.color='var(--text-muted)'">📋 Show All Booked Gigs</button>
   <button id="artistSubscribeBtn" type="button" style="font-size:0.75rem; color:var(--text-muted); background:transparent; padding:4px 10px; border:1px solid rgba(255,255,255,0.1); border-radius:6px; transition:all 0.2s; cursor:pointer;" onmouseover="this.style.borderColor='rgba(168,85,247,0.4)';this.style.color='#a855f7'" onmouseout="this.style.borderColor='rgba(255,255,255,0.1)';this.style.color='var(--text-muted)'" title="Add this calendar to Google, Apple or Outlook so it stays up to date">🔗 Subscribe to Calendar Feed</button>
 </div>
@@ -3035,7 +3039,7 @@
 <script src="/app/static/js/artist-availability-marks.js?v=4"></script>
 <!-- The two showcase dialogs, shared with artist-showcases.html. Must load
      before artist-external-gigs.js, which calls into window.GfShowcase. -->
-<script src="/app/static/js/showcase-actions.js?v=3"></script>
+<script src="/app/static/js/showcase-actions.js?v=4"></script>
 <script>
   /* Tally + badge chrome, from the module that builds them. */
   (function () {
@@ -3045,7 +3049,7 @@
     document.head.appendChild(st);
   })();
 </script>
-<script src="/app/static/js/artist-external-gigs.js?v=35"></script>
+<script src="/app/static/js/artist-external-gigs.js?v=36"></script>
 <script src="/app/static/js/artist-book-gigs-init.js?v=18"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=5"></script>
 <script src="/app/static/js/onboarding-checklist.js?v=11" defer></script>

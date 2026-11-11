@@ -238,3 +238,83 @@ def test_the_showcases_page_uses_the_shared_blast_dialog():
     assert "GfShowcase.emailList(" in page
     assert "bl-subject" not in page
     assert "bl-message" not in page
+
+
+# ── who replied ───────────────────────────────────────────────────────────
+
+def _replies_fn():
+    src = SHARED.read_text()
+    return src[src.index("async function showReplies("):
+               src.index("  // ── We Got A Venue")]
+
+
+def test_the_replies_modal_has_a_tab_per_answer():
+    """"Who are my six maybes" used to mean reading past the fourteen
+    yeses in one mixed list."""
+    fn = _replies_fn()
+    assert 'ANSWERS.indexOf(answer) >= 0 ? answer : "yes"' in fn
+    assert "gfsc-tabs" in fn
+    assert "data-pane" in fn
+
+
+def test_the_tabs_carry_the_same_numbers_as_the_squares():
+    """Both from counts(), so a tab cannot say 6 while the square it was
+    opened from says 4."""
+    fn = _replies_fn()
+    assert "counts(d.tally)" in fn
+    assert "{ yes: c.yes, maybe: c.maybe, no: c.no }" in fn
+
+
+def test_a_tally_square_is_a_button_only_when_it_can_open_something():
+    """The hover card is a tooltip. Squares that look clickable there
+    would be offering a click that does nothing."""
+    js = SHARED.read_text()
+    fn = js[js.index("function tallyHtml("):js.index("  /* One delegated")]
+    assert "var live = showcaseId != null;" in fn
+    assert "if (!live) return '<div" in fn
+    assert 'data-sc="' in fn and 'data-a="' in fn
+
+
+def test_the_hover_card_asks_for_the_static_version():
+    """One argument, and getting it wrong is silent."""
+    ext = (ROOT / "app" / "static" / "js" / "artist-external-gigs.js").read_text()
+    hover = ext[ext.index("function _hoverPayload("):]
+    hover = hover[:hover.index("\n  }\n")]
+    assert "tallyHtml(sc.tally)" in hover          # no id -> plain divs
+    assert "tallyHtml(sc.tally," not in hover
+
+
+def test_the_gig_modal_and_the_card_ask_for_the_live_one():
+    ext = (ROOT / "app" / "static" / "js" / "artist-external-gigs.js").read_text()
+    assert "tallyHtml(d.tally, sc.id)" in ext
+    assert "tallyHtml(s.tally, s.id)" in PAGE.read_text()
+
+
+def test_the_squares_are_sized_whichever_element_they_are():
+    """The sizing rule once matched only `> div`. The moment the squares
+    became buttons they lost their width and the labels spilled out."""
+    js = SHARED.read_text()
+    assert '".gfsc-tally > div, .gfsc-tally > button {"' in js
+
+
+def test_who_replied_opens_the_same_modal():
+    """It was a second list, with its own markup and all three answers
+    mixed together."""
+    page = PAGE.read_text()
+    fn = page[page.index("window.shWho = function"):]
+    fn = fn[:fn.index("\n  };")]
+    assert 'GfShowcase.showReplies(id, "yes")' in fn
+    # The old markup is gone. Stripped of comments, because the note
+    # saying it went is not the thing being checked for.
+    code = "\n".join(ln for ln in page.splitlines()
+                     if not ln.strip().startswith(("//", "/*", "*")))
+    assert "sh-rsvp-row" not in code
+
+
+def test_one_delegated_listener_covers_every_square():
+    """The gig modal builds its tally after an async fetch and the
+    Showcases page rebuilds its cards on every reload, so per-element
+    binding would miss both."""
+    js = SHARED.read_text()
+    assert 'document.addEventListener("click"' in js
+    assert '.gfsc-tally.live button' in js
