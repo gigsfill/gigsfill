@@ -45,6 +45,20 @@ def _flyer_dir(artist_id: int) -> pathlib.Path:
     d.mkdir(parents=True, exist_ok=True)
     return d
 
+
+def remove_flyer_files(artist_id: int, ext_id: int) -> None:
+    """Delete the flyer image for a gig row, whatever extension it has.
+
+    The DB row goes away with the gig; the file on disk is ours to tidy.
+    Named rather than inlined because the Showcases page can delete this
+    same calendar row from the other end (see services/showcase_cleanup).
+    """
+    for e in _FLYER_ALLOWED.values():
+        p = _flyer_dir(artist_id) / f"{ext_id}{e}"
+        if p.exists():
+            try: p.unlink()
+            except Exception: pass
+
 # Whitelists so an artist can't inject arbitrary strings into the tag columns.
 # Keep in sync with the pill lists in artist-book-gigs.html + the venue Create
 # Gig modal (venue.create-gigs.js _VCG_STYLE_OPTIONS).
@@ -251,19 +265,24 @@ def delete_external_gig(artist_id: int, ext_id: int,
     check_artist_access(db, artist_id, user.id)
     # Clean up any uploaded flyer file first — DB delete cascades logically
     # but the file on disk is our responsibility.
-    for e in _FLYER_ALLOWED.values():
-        p = _flyer_dir(artist_id) / f"{ext_id}{e}"
-        if p.exists():
-            try: p.unlink()
-            except Exception: pass
+    remove_flyer_files(artist_id, ext_id)
+    # A showcase gig is this row plus an artist_showcases row holding the
+    # pitch, the share link and the replies. Deleting only this half left
+    # the showcase listed on the Showcases page against a date that no
+    # longer existed (2026-11-11, owner: "it's not showing on calendar,
+    # but it is showing on showcases page").
+    from backend.services import showcase_cleanup
     n = db.execute(
         text("DELETE FROM artist_external_gigs WHERE id = :id AND artist_id = :aid"),
         {"id": ext_id, "aid": artist_id}
     ).rowcount
+    # After the row count, not before: a DELETE for somebody else's gig, or
+    # one already gone, must not reach into artist_showcases at all.
+    removed = showcase_cleanup.purge_for_external_gig(db, artist_id, ext_id) if n else []
     db.commit()
     if not n:
         raise HTTPException(404, "External gig not found")
-    return {"ok": True}
+    return {"ok": True, "showcases_removed": len(removed)}
 
 
 # Public read endpoint — used by the artist public profile calendar so
@@ -342,10 +361,9 @@ def public_list_all_external_gigs(from_date: str = "",
                a.name        AS artist_name,
                a.band_formats AS artist_band_formats,
                a.styles       AS artist_styles,
-               -- Same as the per-artist feed: a showcase is one of these
-               -- rows with a live artist_showcases row pointing at it, and
-               -- on a city calendar it was drawing as a booked gig at a
-               -- venue called "TBD".
+               -- Kept so the page can refuse to draw a showcase that
+               -- somehow reaches it; the WHERE below means it only ever
+               -- comes back NULL or 'confirmed'.
                (SELECT s.status FROM artist_showcases s
                  WHERE s.external_gig_id = eg.id
                    AND s.artist_id = eg.artist_id
@@ -354,6 +372,25 @@ def public_list_all_external_gigs(from_date: str = "",
         FROM artist_external_gigs eg
         JOIN artists a ON a.id = eg.artist_id AND a.deleted_at IS NULL
         WHERE eg.date >= :fromDate AND eg.date <= :toDate
+          -- A showcase that has not found a room yet does not belong on a
+          -- public city calendar at all (2026-11-11, owner). Briefly it
+          -- was drawn here, violet and marked SHOWCASE; the owner's
+          -- objection is not how it looked but who would be looking:
+          -- strangers browsing a town. Either they can RSVP, and the
+          -- headcount an artist carries to a venue is padded with people
+          -- who have never heard of the band, or they cannot, and the
+          -- entry is an advert for a gig that may never happen. The
+          -- number is the whole product here, and it is only worth
+          -- anything while it comes from the artist's own list, so the
+          -- row stays on the artist's calendar and their own profile and
+          -- is not published city-wide. A CONFIRMED showcase has a real
+          -- room and a real address (`announce_venue` writes both back
+          -- onto this row), so it is an ordinary gig and still appears.
+          AND NOT EXISTS (
+                SELECT 1 FROM artist_showcases s
+                 WHERE s.external_gig_id = eg.id
+                   AND s.artist_id = eg.artist_id
+                   AND s.status NOT IN ('cancelled', 'confirmed'))
         ORDER BY eg.date ASC, eg.start_time ASC
     """), {"fromDate": from_date, "toDate": to_date}).mappings().all()
     out = []

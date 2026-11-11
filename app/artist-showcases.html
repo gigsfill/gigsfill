@@ -415,9 +415,21 @@
   };
 
   window.shDelete = function (id) {
+    // The date on the artist's calendar goes too (2026-11-11) -- left
+    // behind it read as an ordinary gig at a venue called "TBD". Except
+    // once the room is confirmed: that row is a real gig now, and
+    // deleting the headcount record must not take it off their calendar.
+    var row = null;
+    for (var k = 0; k < state.showcases.length; k++) {
+      if (state.showcases[k].id === id) { row = state.showcases[k]; break; }
+    }
+    var keepsGig = !!row && row.status === "confirmed";
     window.showStyledModal("Delete This Showcase?",
       '<p style="margin:0;">The page stops working and the replies go with it. ' +
-      "They were given for this show, so we don't keep them attached to nothing.</p>",
+      "They were given for this show, so we don't keep them attached to nothing." +
+      (keepsGig
+        ? " The gig itself stays on your calendar."
+        : " The date comes off your calendar too.") + "</p>",
       [{ text: "Cancel", style: "ghost" },
        { text: "Delete", style: "danger", onClick: async function () {
            if (window.closeAllModals) window.closeAllModals();

@@ -101,6 +101,18 @@ def feed(db, artist_id):
     return x.public_list_external_gigs(artist_id=artist_id, db=db)
 
 
+def city(db, from_date="2026-12-01", to_date="2026-12-31"):
+    """The city-wide feed, keyed by external-gig id.
+
+    By id and not by date: the module's database is shared, every test
+    here puts a row in Thousand Oaks, and this feed is every artist's,
+    so two tests' rows land on one day and a date key hides one of them.
+    """
+    from backend.routes import artist_external_gigs as x
+    return {r["id"]: r for r in x.public_list_all_external_gigs(
+        from_date=from_date, to_date=to_date, db=db)}
+
+
 def test_a_showcase_is_marked_in_the_public_feed(db):
     a = mk_artist(db)
     mk_showcase(db, a, mk_external(db, a))
@@ -300,91 +312,93 @@ CITY_JS = ROOT / "app/static/js/public-gigs.js"
 CITY_PAGE = ROOT / "app/public-gigs.html"
 
 
-def test_the_city_feed_marks_showcases(db):
-    """The city-wide listing is a second query in the same file as the
-    per-artist one, and only the per-artist one had been taught about
-    showcases -- so the same gig read SHOWCASE on the band's own page
-    and "7:00 PM · TBD" on the city calendar."""
+def test_the_city_feed_leaves_out_a_showcase_with_no_room(db):
+    """2026-11-11, the owner, after seeing them drawn here: "random people
+    clicking Yes, could mislead an artist and conflate their attendance
+    when they contact venues, so i'm leaning towards not having them on
+    the city public calendar. only on artist calendar."
+
+    The objection is not how it looked -- it was violet, dashed and marked
+    SHOWCASE -- but who is looking: strangers browsing a town. Either they
+    can RSVP, and the headcount the artist carries to a venue is padded
+    with people who have never heard of the band, or they cannot, and the
+    entry advertises a gig that may never happen. The count is the whole
+    product, and it is only worth anything while it comes from the
+    artist's own list."""
     a = mk_artist(db)
-    mk_showcase(db, a, mk_external(db, a, date="2026-12-02"))
-    mk_external(db, a, venue="The Deck", date="2026-12-03")
-    from backend.routes import artist_external_gigs as x
-    rows = {r["date"]: r for r in x.public_list_all_external_gigs(
-        from_date="2026-12-01", to_date="2026-12-31", db=db)}
-    assert rows["2026-12-02"]["showcase_status"] == "gathering"
-    assert rows["2026-12-03"]["showcase_status"] is None
+    hidden = mk_external(db, a, date="2026-12-02")
+    mk_showcase(db, a, hidden)
+    shown = mk_external(db, a, venue="The Deck", date="2026-12-03")
+    rows = city(db)
+    assert hidden not in rows
+    assert rows[shown]["showcase_status"] is None
 
 
-def test_the_merged_row_carries_the_flag():
-    """The city page reshapes every external gig into its own gig shape
-    before anything renders. A field left out there is a field the grid
-    can never see."""
+def test_a_confirmed_showcase_is_an_ordinary_gig_again(db):
+    """`announce_venue` writes the room and the street onto this very row,
+    so there is nothing provisional left to hide -- and hiding it would
+    lose the artist a real gig off the city calendar."""
+    a = mk_artist(db)
+    ext = mk_external(db, a, venue="The Mint", date="2026-12-04")
+    mk_showcase(db, a, ext, status="confirmed")
+    assert city(db)[ext]["venue_name"] == "The Mint"
+
+
+def test_a_cancelled_showcase_does_not_hide_the_date(db):
+    """The gig row outlives the showcase; a date the artist keeps on their
+    calendar after calling the showcase off is still their gig."""
+    a = mk_artist(db)
+    ext = mk_external(db, a, date="2026-12-05")
+    mk_showcase(db, a, ext, status="cancelled")
+    assert ext in city(db)
+
+
+def test_another_artists_showcase_does_not_hide_this_gig(db):
+    """The suppressing subquery is correlated on artist_id as well as the
+    gig id; without that, one artist's showcase could take another
+    artist's gig off the public calendar."""
+    a, b = mk_artist(db), mk_artist(db)
+    ext = mk_external(db, a, venue="The Deck", date="2026-12-06")
+    mk_showcase(db, b, ext)
+    assert ext in city(db)
+
+
+def test_the_artists_own_public_page_still_shows_it(db):
+    """Asked for in the same breath -- "only on artist calendar" -- and the
+    audience is the difference: the band's own page is read by people who
+    came looking for the band. It still publishes no slug and no tally,
+    so nobody can RSVP from there either."""
+    a = mk_artist(db)
+    mk_showcase(db, a, mk_external(db, a, date="2026-12-07"))
+    rows = feed(db, a)
+    assert rows[0]["showcase_status"] == "gathering"
+    assert "slug" not in rows[0] and "tally" not in rows[0]
+
+
+def test_the_page_does_not_draw_showcases():
+    """The bubble, the word, the violet CSS and the modal's "venue to be
+    confirmed" all go. A page that still knows how to draw one is a page
+    one relaxed WHERE clause away from drawing it."""
+    src = CITY_JS.read_text()
+    css = re.sub(r"/\*.*?\*/", "", CITY_PAGE.read_text(), flags=re.S)
+    assert "SHOWCASE" not in src
+    assert "gig showcase" not in src
+    assert "venue to be confirmed" not in src
+    assert ".gig.showcase" not in css
+
+
+def test_the_page_refuses_one_that_reaches_it_anyway():
+    """Two places enforce this: the endpoint drops the rows, and the merge
+    skips any that arrive. The endpoint is the rule; this is the second
+    line, so a change there cannot quietly put a fake booking back on a
+    public grid."""
     src = CITY_JS.read_text()
     merge = src[src.index("const extResp = await fetch('/api/public/external-gigs')"):]
     merge = merge[:merge.index("gigs = [...allGigs];")]
-    assert "showcase_status: e.showcase_status" in merge
-
-
-def test_the_bubble_branches_on_it():
-    src = CITY_JS.read_text()
-    fn = src[src.index("dayGigs.forEach(g => {"):]
-    fn = fn[:fn.index("gigsContainer.appendChild(div);")]
-    assert "if (isGatheringShowcase(g)) {" in fn
-    assert "div.className = 'gig showcase';" in fn
-
-
-def test_the_city_calendar_says_the_word():
-    src = CITY_JS.read_text()
-    assert "SHOWCASE" in src
-    assert "isGatheringShowcase" in src
-    # The town stands in for the venue, which does not exist yet.
-    assert "g.city || 'TBD'" in src
-
-
-def test_the_city_calendar_does_not_name_a_venue_that_does_not_exist():
-    """It was drawing a booked gig at a venue called "TBD" -- in the
-    bubble and again in the modal behind it."""
-    src = CITY_JS.read_text()
-    assert "venue to be confirmed" in src
-
-
-def test_only_a_gathering_showcase_gets_the_treatment_on_the_city_grid():
-    src = CITY_JS.read_text()
-    fn = src[src.index("function isGatheringShowcase("):src.index("function getGigClass(")]
+    assert "if (isUnconfirmedShowcase(e)) return;" in merge
+    fn = src[src.index("function isUnconfirmedShowcase("):]
+    fn = fn[:fn.index("\n  }")]
     assert "!== 'confirmed'" in fn
-
-
-def test_the_city_bubble_is_the_size_of_its_neighbours():
-    """This page carries its own `.calendar .gig { padding ... !important }`
-    and `border: 1px !important`, which beat a plain `.gig.showcase` rule
-    outright -- the first attempt here silently did nothing. Scoped and
-    !important to match, with the padding giving back the pixel the 2px
-    border takes. Measured in Chromium: 21.61px either way."""
-    css = CITY_PAGE.read_text()
-    block = css[css.index(".calendar .gig.showcase {"):]
-    block = block[:block.index("}")]
-    assert "dashed" in block
-    sc_pad = re.search(r"padding:\s*(\d+)px (\d+)px !important", block)
-    sc_bw = re.search(r"border-width:\s*(\d+)px !important", block)
-    assert sc_pad and sc_bw, block
-    # The rule it is competing with, further down the same file.
-    base = re.search(r"\.calendar \.gig \{(?:(?!\}).)*?padding:\s*(\d+)px (\d+)px"
-                     r"\s*!important", css, re.S)
-    assert base, "the page's own .calendar .gig padding rule has moved"
-    for axis in (1, 2):
-        assert (int(base.group(axis)) + 1
-                == int(sc_pad.group(axis)) + int(sc_bw.group(1))), (
-            f"axis {axis}: the showcase bubble is a different size")
-
-
-def test_the_city_bubble_does_not_blink():
-    """On the artist's own calendar the pulse earns its place among five
-    other colours. On a public city grid it would be the one thing on the
-    page demanding attention."""
-    css = CITY_PAGE.read_text()
-    block = css[css.index(".calendar .gig.showcase {"):]
-    block = block[:block.index("}")]
-    assert "animation" not in block
 
 
 # ── the public RSVP page ──────────────────────────────────────────────────

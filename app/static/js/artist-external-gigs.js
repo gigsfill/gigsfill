@@ -1739,14 +1739,27 @@
   // + red danger button. Falls back to native confirm if gf-modals isn't
   // loaded for some reason.
   function _confirmDelete(_id, doDelete) {
+    // A showcase gig is two things -- this date, and the showcase page
+    // with the replies on it -- and deleting the date now deletes both.
+    // The confirmation has to say so: the replies came from the artist's
+    // own list, and a button that quietly throws them away is worse than
+    // the orphaned card this fixes (2026-11-11).
+    const sc = _scByGig[_id];
+    const n = sc && sc.tally ? (sc.tally.total_replies || 0) : 0;
     if (typeof window.showStyledModal !== 'function') {
-      if (confirm('Delete this external gig? This cannot be undone.')) doDelete();
+      if (confirm(sc ? 'Delete this showcase, including its page and any replies?'
+                     : 'Delete this external gig? This cannot be undone.')) doDelete();
       return;
     }
     window.showStyledModal(
-      'Delete This Gig?',
+      sc ? 'Delete This Showcase?' : 'Delete This Gig?',
       '<p style="margin:0 0 12px;color:var(--text-gray,#94a3b8);font-size:0.9rem;line-height:1.5;">' +
-        'Remove this external gig from your calendar? It will no longer appear on your public profile.' +
+        (sc
+          ? 'This removes the date and the showcase itself — the share page stops '
+            + 'working and ' + (n === 1 ? 'the 1 reply goes' : 'the ' + n + ' replies go')
+            + ' with it. They were given for this show, so we don\'t keep them '
+            + 'attached to nothing.'
+          : 'Remove this external gig from your calendar? It will no longer appear on your public profile.') +
       '</p>' +
       '<p style="margin:0;color:var(--text-gray,#94a3b8);font-size:0.82rem;line-height:1.5;">' +
         '<strong style="color:#fca5a5;">This cannot be undone.</strong>' +

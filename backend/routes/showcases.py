@@ -302,16 +302,23 @@ def update_showcase(showcase_id: int, payload: dict = Body(...),
 @router.delete("/api/showcases/{showcase_id}")
 def delete_showcase(showcase_id: int, user=Depends(get_current_user),
                     db=Depends(get_db)):
+    from backend.services import showcase_cleanup
+    from backend.routes.artist_external_gigs import remove_flyer_files
+
     artist_id = _artist_for_user(db, user)
-    _owned(db, artist_id, showcase_id)
+    row = _owned(db, artist_id, showcase_id)
     # The RSVPs go too: they were given for this show, and keeping them
-    # attached to nothing is a list nobody consented to.
-    db.execute(text("DELETE FROM showcase_rsvps WHERE showcase_id = :i"),
-               {"i": showcase_id})
-    db.execute(text("DELETE FROM artist_showcases WHERE id = :i AND artist_id = :a"),
-               {"i": showcase_id, "a": artist_id})
+    # attached to nothing is a list nobody consented to. So does the date
+    # this showcase put on the artist's calendar -- left behind, it read as
+    # an ordinary gig at a venue called "TBD" (2026-11-11). A CONFIRMED
+    # showcase is the exception: `announce_venue` wrote a real room and
+    # street onto that row, so it is a gig the artist is playing and it
+    # stays.
+    gig_id = showcase_cleanup.purge_showcase(db, artist_id, row)
     db.commit()
-    return {"success": True}
+    if gig_id:
+        remove_flyer_files(artist_id, gig_id)
+    return {"success": True, "external_gig_removed": gig_id}
 
 
 @router.get("/api/showcases/{showcase_id}/rsvps")
