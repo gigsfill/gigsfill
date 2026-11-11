@@ -8,6 +8,16 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-11g (Ninth owner's pass: the month that opens, and a mark that clears):**
+
+  **"The artist public calendar is not showing the showcase gig bubble."** It was — in **December**, while the grid opened on **November**, which held one past date. The two showcases had been on the page since the morning and nothing said there was anything next month. `firstBusyMonth()` now picks the month of the next upcoming date when this month has none (either kind — showcases are external gigs, so a check that only looked at GigsFill bookings would have skipped exactly these), falling back to today for an artist with nothing coming up. Confirmed in Chromium on the real data, on `/app/artist-profile.html?artist_id=1` and on the vanity URL: opens on December 2026 with both bubbles on screen.
+
+  **Clearing a day off now shows on the booking calendar at once.** Two modules draw days off: `band-calendar.js` (the Availability tab's grid, which updates in place) and `artist-availability-marks.js` (the initials on the booking calendar). The second caches the month it fetched — `if (key === _loadedKey) return true` — and nothing told it a day had changed, so switching tabs redrew the same stale marks and only F5 fixed it. Every mutation in `band-calendar.js` (a day clicked, a day's scope changed, a weekday's worth saved from the sheet) now fires `gf:days-off-changed` **after the server agrees**, and the marks module drops its cached key and repaints.
+
+  Asked for as "auto refresh page"; built as a repaint. A reload would throw away the tab, the month and anything half-typed in order to redraw two squares — a test forbids `location.reload` in both modules. Verified in Chromium: mark present → day cleared → mark gone → day marked again → mark back, no reload.
+
+  Files: `app/static/js/artist-profile-v2.js` (`?v=50`), `app/static/js/band-calendar.js` (`?v=37`), `app/static/js/artist-availability-marks.js` (`?v=5`). 1308 passing, 9 new tests; 10 deliberate breakages, 10 caught.
+
 - **2026-11-11f (Eighth owner's pass: who the showcase email goes to):**
 
   Reported as one thing — *"clicking 'Choose Who' and it says your list is empty"* — and it was three.

@@ -152,6 +152,16 @@
     if (await load()) inject();
   }
 
+  /* A day marked or cleared on the Availability tab must show on the
+     calendar tab straight away -- switching tabs is not a page load, and
+     `load()` short-circuits on the month it already has, so without
+     dropping that key the mark sat there until the page was reloaded.
+     band-calendar.js fires this on every change it makes. */
+  async function forceRefresh() {
+    _loadedKey = "";
+    await refresh();
+  }
+
   function start() {
     _artistId = new URLSearchParams(window.location.search).get("artist_id");
     if (!_artistId) return;
@@ -170,7 +180,9 @@
     _mo.observe(cal, { childList: true, subtree: true });
   }
 
-  window.gfAvailabilityMarks = { refresh: refresh };
+  document.addEventListener("gf:days-off-changed", forceRefresh);
+
+  window.gfAvailabilityMarks = { refresh: refresh, forceRefresh: forceRefresh };
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", start);

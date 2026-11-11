@@ -203,6 +203,35 @@ def test_the_day_header_is_left_justified(page):
     assert ".v2-cal-head.day #v2ModalTitle { margin-right: auto; }" in css
 
 
+def test_the_calendar_opens_on_a_month_that_has_something_in_it():
+    """2026-11-11: "artist public calendar is not showing the showcase gig
+    bubble". It was -- in December, while the grid opened on November,
+    which held one past date. A visitor reading a band's diary wants the
+    next thing they are playing, not a page of empty cells to click past.
+    Confirmed in Chromium afterwards: the page opens on December 2026 with
+    both showcase bubbles on screen."""
+    src = JS.read_text()
+    fn = src[src.index("function firstBusyMonth("):src.index("function renderCal(")]
+    # Upcoming only -- a diary full of last year is not where to open.
+    assert ">= today" in fn
+    # This month wins when it has anything, so a band playing on the 30th
+    # does not get skipped past on the 2nd. The guard itself, not the
+    # variable it reads -- deleting the line leaves the variable behind.
+    assert ('if (dates.some(function (d) { return d.slice(0, 7) === thisMonth; }))'
+            in fn)
+    # And an artist with nothing coming up still opens on today.
+    assert "if (!dates.length) return now;" in fn
+    assert "calCursor = firstBusyMonth();" in src
+
+
+def test_the_month_is_chosen_from_both_kinds_of_date():
+    """Showcases are external gigs; a calendar that only looked at GigsFill
+    bookings would skip straight past the very dates this is about."""
+    src = JS.read_text()
+    fn = src[src.index("function firstBusyMonth("):src.index("function renderCal(")]
+    assert "calGigs.concat(calExternal)" in fn
+
+
 # ── the public RSVP page ──────────────────────────────────────────────────
 
 def test_the_answer_buttons_are_title_case():

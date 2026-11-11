@@ -556,6 +556,18 @@
     if (this.selected) this.showDetail(this.selected);
   };
 
+  /* Days off are drawn in two places: this grid, and the little initials
+     on the booking calendar (artist-availability-marks.js), which caches
+     its month and had no way to know a day had changed. Clearing a day
+     here left the mark sitting on the calendar tab until the page was
+     reloaded. Anything that changes a day off says so, once. */
+  function announceChange(day) {
+    try {
+      document.dispatchEvent(new CustomEvent("gf:days-off-changed",
+                                             { detail: { day: day || null } }));
+    } catch (_) { /* old browser, no CustomEvent constructor */ }
+  }
+
   // One click does both jobs the band asked for: it toggles you, and it shows
   // who else cannot play that day.
   Cal.prototype.onDay = async function (day) {
@@ -583,6 +595,7 @@
       this.applyLocal(day, j.off, j.scope);
       this.selected = day;
       this.status(j.off ? "Marked off" : "Marked available", "ok");
+      announceChange(day);
     } catch (e) {
       this.status("Could not save that day.", "err");
     }
@@ -643,6 +656,7 @@
       this.selected = day;
       this._loadedKey = "";          // scope changed; the grid must refetch
       await this.load();
+      announceChange(day);
     } catch (e) {
       this.status("Could not save that.", "err");
     }
@@ -804,6 +818,7 @@
                     j.removed + " cleared", "ok");
         self._loadedKey = "";
         await self.load();
+        announceChange(null);
       } catch (e) {
         btn.disabled = false; btn.textContent = "Save";
         self.status("Could not save those dates.", "err");

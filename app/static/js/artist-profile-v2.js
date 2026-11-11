@@ -576,6 +576,24 @@
     });
   }
 
+  /* The month to open on: this one if anything upcoming falls in it,
+     otherwise the month of the next date there is. Falls back to today
+     when the artist has nothing coming up -- an empty current month is
+     the honest answer then. */
+  function firstBusyMonth() {
+    var now = new Date();
+    var today = iso(now);
+    var dates = calGigs.concat(calExternal)
+      .map(function (g) { return String(g.date || ""); })
+      .filter(function (d) { return d >= today; })
+      .sort();
+    if (!dates.length) return now;
+    var thisMonth = today.slice(0, 7);
+    if (dates.some(function (d) { return d.slice(0, 7) === thisMonth; })) return now;
+    var p = dates[0].split("-");
+    return new Date(+p[0], +p[1] - 1, 1);
+  }
+
   function renderCal() {
     var y = calCursor.getFullYear(), m = calCursor.getMonth();
     $("v2CalMonth").textContent = CAL_MONTHS[m] + " " + y;
@@ -1133,6 +1151,13 @@
     renderNav();
 
     calGigs = gigs;
+    // Open on the first month that HAS something, when this one does not.
+    // The owner's two December showcases were on the page all along and
+    // invisible: the grid opened on November, which held one past date,
+    // and nothing said "there is more next month". A visitor reading a
+    // band's diary wants the next thing they are playing, not a page of
+    // empty cells they have to click past.
+    calCursor = firstBusyMonth();
     // The calendar is on the page now, so it has to be drawn on load rather
     // than when a modal opens. It is always present — an empty month is the
     // honest answer to "when are they free", which is the point of showing
