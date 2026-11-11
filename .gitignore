@@ -64,3 +64,6 @@ g.pay
 # Geo databases: 131 MB of third-party binaries, refreshed from
 # download.db-ip.com rather than versioned. See Changelog 2026-10-09f.
 data/geoip/
+
+# ─── Video renders (large binaries; scripts and source are tracked) ────────
+video/out/

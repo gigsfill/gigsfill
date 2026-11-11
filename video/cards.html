@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>GigsFill — video cards</title>
+<!--
+  The open and close card every GigsFill feature video shares.
+
+  Nothing here animates by itself. `window.renderCard(opts, t)` draws the
+  card as it looks at exactly t seconds, and the frame renderer
+  (make_cards.py) steps t one frame at a time and screenshots. CSS
+  animations and transitions would be at the mercy of when the
+  screenshot lands; this way frame 37 is the same picture every time the
+  video is built, on any machine, at any frame rate.
+
+  Open:  black, logo a little above centre, VENUES or ARTISTS underlined
+         beneath it, then the feature name.  (Spec: the owner, 2026-11-11.)
+  Close: the same logo, the address, and one line of why.
+-->
+<style>
+  @font-face {
+    font-family: "Montserrat";
+    src: url("fonts/montserrat-var.woff2") format("woff2");
+    font-weight: 100 900;         /* one variable file covers every weight */
+    font-display: block;          /* never paint a frame in the fallback */
+  }
+
+  :root {
+    --ink: #ffffff;
+    --violet: #8b5cf6;            /* the logo's purple */
+    --dim: #9aa0ad;
+  }
+
+  html, body {
+    margin: 0; padding: 0;
+    width: 1920px; height: 1080px;
+    background: #000;
+    overflow: hidden;
+  }
+  body {
+    font-family: "Montserrat", system-ui, sans-serif;
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* One stage, absolutely placed, so nothing reflows between frames. */
+  #stage { position: relative; width: 1920px; height: 1080px; }
+
+  .mid {
+    position: absolute; left: 0; width: 100%;
+    text-align: center;
+    will-change: transform, opacity;
+  }
+
+  /* Logo sits above the optical centre: the words below it need the room,
+     and a logo on the true centre line reads as low once type is under it. */
+  #logo   { top: 300px; }
+  #logo img { width: 760px; height: auto; display: inline-block; }
+
+  #audience { top: 640px; }
+  #audience .word {
+    display: inline-block;
+    font-weight: 700; font-size: 56px; letter-spacing: 0.22em;
+    text-indent: 0.22em;                 /* the tracking adds a trailing gap */
+    padding-bottom: 18px;
+    position: relative;
+  }
+  /* The underline is drawn, not a border, so it can wipe in from the left. */
+  #audience .rule {
+    position: absolute; left: 0; bottom: 0; height: 4px;
+    background: var(--violet);
+    width: 100%; transform-origin: left center;
+  }
+
+  #feature { top: 760px; }
+  #feature .word {
+    font-weight: 900; font-size: 104px; letter-spacing: -0.01em;
+  }
+
+  /* ── close card ─────────────────────────────────────────────────── */
+  #url { top: 640px; }
+  #url .word {
+    font-weight: 900; font-size: 88px; letter-spacing: 0.01em;
+    color: var(--violet);
+  }
+
+  #cta { top: 790px; }
+  #cta .line1 {
+    font-weight: 700; font-size: 46px; letter-spacing: 0.01em;
+  }
+  #cta .line2 {
+    margin-top: 22px;
+    font-weight: 500; font-size: 32px; letter-spacing: 0.06em;
+    color: var(--dim);
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="mid" id="logo"><img src="../app/static/img/gigsfill-logo.png" alt=""></div>
+
+  <div class="mid" id="audience"><span class="word"><span id="audienceText"></span><i class="rule"></i></span></div>
+  <div class="mid" id="feature"><span class="word" id="featureText"></span></div>
+
+  <div class="mid" id="url"><span class="word">gigsfill.com</span></div>
+  <div class="mid" id="cta">
+    <div class="line1" id="ctaLine1"></div>
+    <div class="line2" id="ctaLine2"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  // ── easing ────────────────────────────────────────────────────────
+  // One curve, used for everything, so the two cards move alike.
+  function easeOut(x) { return 1 - Math.pow(1 - x, 3); }
+
+  /** 0 before `start`, 1 after `start + dur`, eased in between. */
+  function phase(t, start, dur) {
+    if (t <= start) return 0;
+    if (t >= start + dur) return 1;
+    return easeOut((t - start) / dur);
+  }
+
+  function set(el, p, rise) {
+    el.style.opacity = p;
+    el.style.transform = "translateY(" + ((1 - p) * (rise || 0)).toFixed(2) + "px)";
+  }
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  /**
+   * Draw the card as it looks at `t` seconds.
+   *
+   * opts = {
+   *   kind:     "open" | "close",
+   *   audience: "VENUES" | "ARTISTS",
+   *   feature:  "Calendar",
+   *   cta:      ["headline", "subhead"]      // close card only
+   * }
+   */
+  window.renderCard = function (opts, t) {
+    var open = opts.kind !== "close";
+
+    $("audienceText").textContent = opts.audience || "";
+    $("featureText").textContent = opts.feature || "";
+    var cta = opts.cta || [];
+    $("ctaLine1").textContent = cta[0] || "";
+    $("ctaLine2").textContent = cta[1] || "";
+
+    // Only one card's furniture is on screen at a time.
+    $("audience").style.display = open ? "" : "none";
+    $("feature").style.display  = open ? "" : "none";
+    $("url").style.display      = open ? "none" : "";
+    $("cta").style.display      = open ? "none" : "";
+
+    // The logo lands first on both cards; everything else follows it in.
+    set($("logo"), phase(t, 0.00, 0.70), 26);
+
+    if (open) {
+      var a = phase(t, 0.45, 0.55);
+      set($("audience"), a, 18);
+      // The rule wipes in just behind the word it underlines.
+      document.querySelector("#audience .rule").style.transform =
+        "scaleX(" + phase(t, 0.70, 0.45).toFixed(3) + ")";
+      set($("feature"), phase(t, 0.95, 0.60), 22);
+    } else {
+      set($("url"), phase(t, 0.45, 0.55), 18);
+      set($("cta"), phase(t, 0.80, 0.60), 18);
+    }
+  };
+
+  // The renderer waits on this: a frame painted before the webfont or the
+  // logo has loaded is a frame in DejaVu Sans with a hole in it.
+  window.cardReady = (async function () {
+    await document.fonts.load('900 104px "Montserrat"');
+    await document.fonts.load('700 56px "Montserrat"');
+    await document.fonts.ready;
+    var img = document.querySelector("#logo img");
+    if (!img.complete) {
+      await new Promise(function (res) { img.onload = img.onerror = res; });
+    }
+    return true;
+  })();
+})();
+</script>
+</body>
+</html>
