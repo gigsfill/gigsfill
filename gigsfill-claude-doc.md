@@ -2,11 +2,35 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** November 10, 2026.
+**Last updated:** November 11, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-11-11a (Third owner's pass: the headcount, the list, and a calendar you can read):**
+
+  **A latent crash, found on the way in.** `_renderExtGigBody()` in `artist-external-gigs.js` called a bare `_esc()` that was **never defined** — not in that file, not globally. Verified in a browser: calling `openViewExternalGigModal()` threw `ReferenceError: _esc is not defined` on the first row of the body, before `classList.remove('hidden')` ever ran. The file defines `_escape()`; the view-modal renderer was written against the other spelling. Fixed by defining `_esc()` as a hoisted declaration and making `_escape()` an alias. A test counts DEFINITIONS rather than grepping the name, which the 13 call sites would satisfy on their own.
+
+  **"Heads" is gone; the tally is YES / MAYBE / NO.** Nobody could say what "heads" was without being told. It is the same people plus the friends they said they would bring, so it is folded into YES — somebody answering "yes, three of us" counts three, which is the number the artist is going to quote anyway. **NO counts REPLIES, not heads**: the guests someone would have brought are not separately declining. This is a *display* decision only; `headcount_line()` in `venue_pitch.py` still spells both figures out for the venue email, which is the one place the distinction earns its keep, and a test pins that it was not simplified along with the rest. Each number is centred over its word.
+
+  **A showcase gig is unmistakable on the calendar.** The owner is colourblind and this calendar already spends green on open, red on booked, cyan on booked-by-me, blue on a pending contract and amber on a blast, so a sixth hue on its own is not a reasonable thing to ask anyone to read. Three signals, any one of which carries alone: the bubble literally reads **"SHOWCASE · <town>"** (the word first, so narrow-cell truncation eats the town and never the label); the border is **dashed**, and a test asserts nothing else on the calendar is; and it **pulses**, stopping on hover and entirely under `prefers-reduced-motion`.
+
+  **The badge and the headcount follow the gig everywhere it appears** — a `SHOWCASE GIG` pill at the top of the view modal (above the title, not beside it), and the same pill plus the YES/MAYBE/NO tally and the reply-by date at the top of the **hover card**, which is the question an artist is hovering to ask. `bannerHtml` is the one field on the hover payload that is not escaped on the way in; the contract is written next to it and nothing user-typed reaches it. `loadExternalGigs()` now fetches `/api/showcases` alongside the gigs in one `Promise.all` — per-gig lookups at modal-open time are too late to colour a bubble.
+
+  **The contact list is paged and searchable.** `GET /api/artist/contacts` takes `q`, `limit` and `offset`, clamps `limit` to 500, and returns `matched` counted with the **same predicate** as the rows — otherwise "showing 50 of 312" and the pager would disagree about what matched and offer pages that come back empty. The page shows 50 at a time with a debounced search that returns to page 1. The gig modal's "Choose Who" picker asks for 500 and says so when there are more; **"Everyone On My List" is unaffected either way**, because that mode sends no `contact_ids` and the server mails its own full mailable list.
+
+  **Three things wrong with each row, now fixed:** the address was printed **twice** for anyone with no name against them (the first column fell back to the email, the second always printed it); a dim `source` column said "paste" on nearly every row and told the artist nothing; and the remove control was a grey ghost button that read as disabled — it is the site's red ✕ now.
+
+  **Re-pasting a deleted contact brings them back.** An unsubscribe is the *recipient's* decision and stays permanent. A delete is the artist's own tidying, and pasting the address back is them undoing it. Before this the soft-deleted row was found by the duplicate check, skipped, and left invisible: "0 added, 0 updated" and no way to work out where the contact went. It could not simply insert either — the row still occupies the unique index on `(artist_id, email)`. `import_contacts` now returns `restored`.
+
+  **Duplicates** were already safe and still are: a unique index on `(artist_id, email)`, an application-level check, and within-paste dedup in the parser.
+
+  **The blast subject** is now `"<Artist> New Gig - Can You Make It?"` — the band's name first, because that is the only word in the inbox list the recipient recognises, and the question last so it survives truncation on a phone. `blast-preview` returns `default_subject` so the placeholder in the box is the real subject rather than a paraphrase that drifts.
+
+  **Showcase cards lead with the date.** "Thu, Dec 3, 2026 · Thousand Oaks, CA" as the headline, the title under it, the reply-by under that — an artist scanning the page is looking for a night, not for a title they wrote themselves.
+
+  Files: `backend/services/artist_contacts.py`, `backend/services/artist_blast.py`, `backend/routes/showcases.py`, `app/static/js/showcase-actions.js` (`?v=2`), `app/static/js/artist-external-gigs.js` (`?v=34`), `app/static/js/gig-hover-card.js` (`?v=24`), `app/static/css/gig-hover-card.css` (`?v=11`), `app/artist-book-gigs.html`, `app/artist-showcases.html`. 1193 passing, 28 new tests; 11 deliberate breakages, 11 caught.
 
 - **2026-11-10j (Second owner's pass: one-tap replies, a mandatory address, one way in):**
 

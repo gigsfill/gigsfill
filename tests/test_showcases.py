@@ -1450,3 +1450,84 @@ def test_the_one_tap_landing_posts_from_javascript(db):
     # only place that may paint it, so the tap has to be handled there.
     load_fn = src[src.index("async function load()"):]
     assert load_fn.index("sendToken(onetap.answer)") < load_fn.index("render();")
+
+
+# ── the list, paged ───────────────────────────────────────────────────────
+
+def test_the_contacts_endpoint_pages_and_counts_the_same_way(db, artists):
+    from backend.routes import showcases as sc
+    a = artists[0]
+    sc.add_contacts(request=None, user=a["user"], db=db, payload={
+        "contacts": "\n".join(f"p{i:03d}@example.com" for i in range(1, 121))})
+
+    first = sc.get_contacts(user=a["user"], db=db)
+    assert len(first["contacts"]) == sc.CONTACTS_PAGE
+    assert first["matched"] == 120
+    assert first["total"] == 120
+
+    last = sc.get_contacts(offset=100, user=a["user"], db=db)
+    assert len(last["contacts"]) == 20
+    assert last["offset"] == 100
+
+    hit = sc.get_contacts(q="p007", user=a["user"], db=db)
+    assert hit["matched"] == 1
+    assert len(hit["contacts"]) == 1
+    assert hit["total"] == 120          # still says how big the list is
+
+
+def test_a_hand_made_request_cannot_ask_for_the_whole_table(db, artists):
+    """The cap is the point of paging. A client asking for 100,000 rows
+    gets 500."""
+    from backend.routes import showcases as sc
+    a = artists[0]
+    out = sc.get_contacts(limit=100000, offset=-5, user=a["user"], db=db)
+    assert out["limit"] == 500
+    assert out["offset"] == 0
+
+
+def test_a_junk_limit_falls_back_rather_than_500ing(db, artists):
+    from backend.routes import showcases as sc
+    a = artists[0]
+    out = sc.get_contacts(limit="lots", offset="back a bit",
+                          user=a["user"], db=db)
+    assert out["limit"] == sc.CONTACTS_PAGE
+    assert out["offset"] == 0
+
+
+def test_the_blast_subject_names_the_band_and_asks(db, artists, outbox,
+                                                   monkeypatch):
+    from backend.services import artist_blast as ab
+    from backend.routes import showcases as sc
+    a = artists[0]
+    row = mk(db, a["user"])
+    sc.add_contacts(request=None, payload={"contacts": "jo@example.com"},
+                    user=a["user"], db=db)
+    monkeypatch.setattr(ab, "last_blast_at", lambda *x: None)
+    out = ab.send_blast(db, a["artist_id"], row["id"], message="Come?",
+                        sender=outbox)
+    assert out["subject"] == "Cannons New Gig - Can You Make It?"
+    assert outbox.sent[0]["subject"] == "Cannons New Gig - Can You Make It?"
+
+
+def test_the_artists_own_subject_still_wins(db, artists, outbox, monkeypatch):
+    from backend.services import artist_blast as ab
+    from backend.routes import showcases as sc
+    a = artists[0]
+    row = mk(db, a["user"])
+    sc.add_contacts(request=None, payload={"contacts": "jo@example.com"},
+                    user=a["user"], db=db)
+    monkeypatch.setattr(ab, "last_blast_at", lambda *x: None)
+    out = ab.send_blast(db, a["artist_id"], row["id"], message="Come?",
+                        subject="  Back at The Mint  ", sender=outbox)
+    assert out["subject"] == "Back at The Mint"
+
+
+def test_the_preview_hands_the_ui_the_real_default(db, artists):
+    """So the placeholder in the box is what will actually be sent, not a
+    paraphrase of it that drifts."""
+    from backend.routes import showcases as sc
+    from backend.services import artist_blast as ab
+    a = artists[0]
+    row = mk(db, a["user"])
+    pre = sc.blast_preview(showcase_id=row["id"], user=a["user"], db=db)
+    assert pre["default_subject"] == ab.default_subject("Cannons")

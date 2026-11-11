@@ -203,18 +203,32 @@ def import_contacts(db, artist_id, blob, source="paste"):
     rows = parsed["contacts"][:MAX_IMPORT]
     over = max(0, len(parsed["contacts"]) - MAX_IMPORT)
 
-    added = updated = 0
+    added = updated = restored = 0
     for row in rows:
+        # No deleted_at filter: the row still occupies the unique index on
+        # (artist_id, email), so a soft-deleted contact HAS to be found
+        # here or the insert below hits a constraint error.
         existing = db.execute(
-            text("SELECT id, name, unsubscribed_at FROM artist_contacts "
-                 "WHERE artist_id = :a AND email = :e"),
+            text("SELECT id, name, unsubscribed_at, deleted_at "
+                 "FROM artist_contacts WHERE artist_id = :a AND email = :e"),
             {"a": artist_id, "e": row["email"]},
         ).mappings().first()
 
         if existing:
-            # Re-importing must never resurrect an unsubscribe. Someone who
+            # Re-importing must never resurrect an UNSUBSCRIBE. Someone who
             # opted out stays out even if the artist pastes the old list
-            # again, which they will.
+            # again, which they will. That is the recipient's decision.
+            #
+            # A DELETE is the artist's own tidying, and pasting the address
+            # back is them undoing it. Before this, the row was found,
+            # skipped, and stayed invisible -- the artist got "0 added, 0
+            # updated" and no way to work out where their contact went.
+            if existing["deleted_at"]:
+                db.execute(
+                    text("UPDATE artist_contacts SET deleted_at = NULL, "
+                         "updated_at = CURRENT_TIMESTAMP WHERE id = :i"),
+                    {"i": existing["id"]})
+                restored += 1
             if row["name"] and not existing["name"]:
                 db.execute(
                     text("UPDATE artist_contacts SET name = :n, updated_at = CURRENT_TIMESTAMP "
@@ -231,19 +245,26 @@ def import_contacts(db, artist_id, blob, source="paste"):
 
     db.commit()
     logger.info("[ArtistContacts] artist %s imported %d new, %d updated, "
-                "%d skipped, %d over cap", artist_id, added, updated,
-                len(parsed["skipped"]), over)
-    return {"added": added, "updated": updated, "skipped": parsed["skipped"],
+                "%d restored, %d skipped, %d over cap", artist_id, added,
+                updated, restored, len(parsed["skipped"]), over)
+    return {"added": added, "updated": updated, "restored": restored,
+            "skipped": parsed["skipped"],
             "duplicates": parsed["duplicates"], "over_cap": over,
             "total": count_contacts(db, artist_id)}
 
 
-def count_contacts(db, artist_id, mailable_only=False):
+def count_contacts(db, artist_id, mailable_only=False, query=None):
     sql = ("SELECT COUNT(*) FROM artist_contacts WHERE artist_id = :a "
            "AND deleted_at IS NULL")
+    params = {"a": artist_id}
     if mailable_only:
         sql += " AND unsubscribed_at IS NULL AND COALESCE(bounced, 0) = 0"
-    return int(db.execute(text(sql), {"a": artist_id}).scalar() or 0)
+    if query:
+        # Same predicate as list_contacts, so "showing 50 of 312" and the
+        # rows underneath can never disagree about what matched.
+        sql += " AND (LOWER(email) LIKE :q OR LOWER(COALESCE(name,'')) LIKE :q)"
+        params["q"] = f"%{str(query).strip().lower()}%"
+    return int(db.execute(text(sql), params).scalar() or 0)
 
 
 def list_contacts(db, artist_id, limit=500, offset=0, query=None):

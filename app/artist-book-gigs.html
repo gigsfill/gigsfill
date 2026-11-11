@@ -710,6 +710,50 @@
       animation: gig-approval-pulse 1.5s ease-in-out infinite;
     }
 
+    /* SHOWCASE, STILL GATHERING — violet, DASHED, and blinking.
+     *
+     * This calendar already spends green on open, red on booked, cyan on
+     * booked-by-me, blue on my pending contract and amber on a blast. A
+     * sixth hue on its own would be asking a colourblind artist to tell
+     * violet from blue at 0.65rem, which is not a reasonable thing to
+     * ask. So the colour is the LEAST of the three signals here:
+     *
+     *   1. the bubble literally reads "SHOWCASE · <town>";
+     *   2. the border is dashed, and nothing else on this calendar is;
+     *   3. it pulses.
+     *
+     * Any one of those survives on its own. The pulse stops on hover so
+     * the thing holds still while being read, and stops entirely under
+     * prefers-reduced-motion -- a blinking element is a genuine problem
+     * for some people, and the dashes and the word still carry it. */
+    @keyframes gig-showcase-pulse {
+      0%, 100% { opacity: 1;    box-shadow: 0 4px 14px rgba(168, 85, 247, 0.55); }
+      50%      { opacity: 0.55; box-shadow: 0 4px 24px rgba(240, 171, 252, 0.95); }
+    }
+    .calendar .gig.showcase-gathering {
+      background: linear-gradient(135deg, #f0abfc, #a855f7) !important;
+      border-style: dashed !important;
+      border-width: 2px !important;
+      color: #0b0b14 !important;
+      font-weight: 800 !important;
+      letter-spacing: 0.02em !important;
+      animation: gig-showcase-pulse 1.6s ease-in-out infinite !important;
+      cursor: pointer;
+    }
+    .calendar .gig.showcase-gathering:hover {
+      animation: none !important;
+      opacity: 1 !important;
+      box-shadow: 0 4px 22px rgba(240, 171, 252, 0.85) !important;
+    }
+    .gig-row.showcase-gathering {
+      animation: gig-showcase-pulse 1.6s ease-in-out infinite;
+      color: #0b0b14;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .calendar .gig.showcase-gathering,
+      .gig-row.showcase-gathering { animation: none !important; opacity: 1 !important; }
+    }
+
     /* BLAST OPEN — urgent yellow/amber, open to anyone nearby */
     @keyframes gig-blast-pulse {
       0%, 100% { opacity: 1; box-shadow: 0 4px 14px rgba(245, 158, 11, 0.5); }
@@ -813,6 +857,9 @@
     .calendar .gig.waitlisted-mine       { --gig-edge:#93c5fd }
     .calendar .gig.waitlist-pending      { --gig-edge:#fca5a5 }
     .calendar .gig.blast-open            { --gig-edge:#fcd34d }
+    /* Near-white, so the dashes read against the violet underneath --
+       that dash is one of the three cues and must not be subtle. */
+    .calendar .gig.showcase-gathering    { --gig-edge:#fdf4ff }
     /* Dimmed states: a muted edge, or the border out-reads the bubble it is
        drawn on — these are at 0.6 opacity and struck through on purpose. */
     .calendar .gig.started,
@@ -1345,7 +1392,7 @@
      gf-modals dialogs that build their DOM before modals.css arrived. -->
 <link href="/app/static/css/gigsfill.css?v=14" rel="stylesheet"/>
 
-<link href="/app/static/css/gig-hover-card.css?v=10" rel="stylesheet"/>
+<link href="/app/static/css/gig-hover-card.css?v=11" rel="stylesheet"/>
 <link href="/app/static/css/mobile.css" rel="stylesheet"/>
 <link href="/app/static/css/modals.css?v=4" rel="stylesheet"/>
 <link href="/app/static/css/modals-legacy.css?v=1" rel="stylesheet"/>
@@ -2287,6 +2334,12 @@
      openViewExternalGigModal() in artist-external-gigs.js. -->
 <div class="modal-overlay hidden" id="extGigViewModal">
 <div class="modal modal-clean" role="dialog" aria-modal="true" aria-labelledby="extGigViewTitle" style="max-width:640px;">
+  <!-- Above the title, not beside it. A showcase is not a booked gig,
+       and the first thing on the modal has to say so before the artist
+       reads a venue name that is still "TBD". Filled in (and hidden
+       again) by _setShowcaseBanner() in artist-external-gigs.js. -->
+  <div id="extGigViewBanner" style="display:none; margin-bottom:12px;"></div>
+
   <div class="modal-header-row" style="display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px; flex-wrap:wrap;">
     <h2 id="extGigViewTitle" style="margin:0; font-size:1.15rem; letter-spacing:0.02em;">Gig Details</h2>
     <button onclick="closeExtGigViewModal()" style="background:none;border:none;color:var(--text-gray);font-size:1.4rem;cursor:pointer;padding:0 6px;line-height:1;" title="Close" aria-label="Close">&times;</button>
@@ -2317,6 +2370,9 @@
 
 <!-- Scope the shared button styling to the view modal too. -->
 <style>
+  /* The tally and badge chrome is injected from showcase-actions.js
+     (GfShowcase.TALLY_CSS) at load, so this page, the hover card and the
+     Showcases page cannot drift on what a "yes" looks like. */
   #extGigViewModal .modal-actions {
     display: flex; justify-content: flex-end; gap: 10px;
     margin-top: 20px; padding-top: 20px;
@@ -2979,13 +3035,22 @@
 <script src="/app/static/js/artist-availability-marks.js?v=4"></script>
 <!-- The two showcase dialogs, shared with artist-showcases.html. Must load
      before artist-external-gigs.js, which calls into window.GfShowcase. -->
-<script src="/app/static/js/showcase-actions.js?v=1"></script>
-<script src="/app/static/js/artist-external-gigs.js?v=33"></script>
+<script src="/app/static/js/showcase-actions.js?v=2"></script>
+<script>
+  /* Tally + badge chrome, from the module that builds them. */
+  (function () {
+    if (!window.GfShowcase) return;
+    var st = document.createElement("style");
+    st.textContent = window.GfShowcase.TALLY_CSS;
+    document.head.appendChild(st);
+  })();
+</script>
+<script src="/app/static/js/artist-external-gigs.js?v=34"></script>
 <script src="/app/static/js/artist-book-gigs-init.js?v=18"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=5"></script>
 <script src="/app/static/js/onboarding-checklist.js?v=11" defer></script>
 <script src="/app/static/js/maintenance-banner.js"></script>
-<script src="/app/static/js/gig-hover-card.js?v=23"></script>
+<script src="/app/static/js/gig-hover-card.js?v=24"></script>
 <script src="/app/static/js/sw-register.js"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/gf-logo-link.js?v=1"></script>

@@ -462,11 +462,39 @@ def announce_venue(showcase_id: int, request: Request, payload: dict = Body(...)
 
 # ─── the artist's contact list ───────────────────────────────────────────
 
+CONTACTS_PAGE = 50
+
+
 @router.get("/api/artist/contacts")
-def get_contacts(q: str = None, user=Depends(get_current_user), db=Depends(get_db)):
+def get_contacts(q: str = None, limit: int = CONTACTS_PAGE, offset: int = 0,
+                 user=Depends(get_current_user), db=Depends(get_db)):
+    """One page of the artist's list, searchable.
+
+    Paged because an artist with a real list has hundreds of addresses and
+    the page used to render every one of them into a 280px scroller. The
+    caps are belt and braces: `limit` is clamped here so a hand-made
+    request cannot ask for the whole table, and `matched` is counted with
+    the SAME predicate as the rows so the "showing 50 of 312" line and the
+    rows underneath can never disagree.
+    """
     artist_id = _artist_for_user(db, user)
+    try:
+        limit = max(1, min(500, int(limit)))
+    except (TypeError, ValueError):
+        limit = CONTACTS_PAGE
+    try:
+        offset = max(0, int(offset))
+    except (TypeError, ValueError):
+        offset = 0
+    q = (q or "").strip() or None
     return {
-        "contacts": contacts.list_contacts(db, artist_id, query=q),
+        "contacts": contacts.list_contacts(db, artist_id, query=q,
+                                           limit=limit, offset=offset),
+        "limit": limit,
+        "offset": offset,
+        # What this query matched, vs the whole list. Both, because the
+        # page has to say "no matches" differently from "no contacts".
+        "matched": contacts.count_contacts(db, artist_id, query=q),
         "total": contacts.count_contacts(db, artist_id),
         "mailable": contacts.count_contacts(db, artist_id, mailable_only=True),
         "max_import": contacts.MAX_IMPORT,
@@ -679,6 +707,11 @@ def blast_preview(showcase_id: int, user=Depends(get_current_user),
         "total_contacts": contacts.count_contacts(db, artist_id),
         "sent_today": artist_blast.sent_today(db, artist_id),
         "daily_limit": artist_blast.MAX_PER_DAY,
+        # What send_blast would use if the artist leaves the box empty, so
+        # the placeholder is the real subject and not a paraphrase of it.
+        "default_subject": artist_blast.default_subject(
+            db.execute(text("SELECT name FROM artists WHERE id = :a"),
+                       {"a": artist_id}).scalar() or "The band"),
         "blocked": artist_blast.check_allowed(db, artist_id, len(people)),
         # What was said last time, so "email my list" does not ask the
         # artist to write the same thing twice. Falls back to the pitch

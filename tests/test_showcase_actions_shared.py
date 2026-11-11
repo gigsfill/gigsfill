@@ -111,3 +111,54 @@ def test_an_error_clears_when_the_artist_starts_fixing_it():
     wrong" while they are typing the answer to it."""
     src = SHARED.read_text()
     assert src.count('fail("gfsc-err", "");') >= 3
+
+
+# ── the headcount, as it is shown ─────────────────────────────────────────
+
+def test_the_tally_is_yes_maybe_no_and_nothing_else():
+    """"Heads" used to sit beside "said yes" as a fourth figure and
+    nobody could say what it was without being told."""
+    src = SHARED.read_text()
+    fn = src[src.index("function tallyHtml("):src.index("function badgeHtml(")]
+    for label in ('"Yes"', '"Maybe"', '"No"'):
+        assert label in fn, label
+    assert "heads" not in fn.lower()
+    assert "said yes" not in fn.lower()
+
+
+def test_yes_counts_the_guests_and_no_does_not():
+    """Somebody who answers "yes, three of us" counts three -- that is
+    the number the artist quotes to a venue. Three people did not say NO
+    because one person did, so NO counts replies."""
+    src = SHARED.read_text()
+    fn = src[src.index("function counts("):src.index("var TALLY_CSS")]
+    assert "yes: y.heads" in fn
+    assert "maybe: m.heads" in fn
+    assert "no: n.replies" in fn
+
+
+def test_the_venue_email_still_spells_both_figures_out():
+    """Folding heads into YES is a DISPLAY decision. The pitch to a venue
+    is the one place the distinction earns its keep, and it must not have
+    been simplified along with the rest."""
+    vp = (ROOT / "backend" / "services" / "venue_pitch.py").read_text()
+    fn = vp[vp.index("def headcount_line("):]
+    fn = fn[:fn.index("\n\n\ndef ")]
+    assert "heads" in fn
+    assert "replies" in fn
+
+
+def test_the_number_is_centred_over_its_word():
+    """Asked for explicitly. text-align on the cell, not the number, so
+    both the figure and the label share one centre line."""
+    css = SHARED.read_text()
+    block = css[css.index("var TALLY_CSS"):css.index("function tallyHtml(")]
+    assert "text-align:center" in block.replace(" ", "")
+
+
+def test_a_gathering_showcase_says_so_and_a_confirmed_one_says_that():
+    src = SHARED.read_text()
+    fn = src[src.index("function badgeHtml("):src.index("  // ── We Got A Venue")]
+    assert "Showcase Gig" in fn
+    assert "Confirmed" in fn
+    assert 'status === "confirmed"' in fn

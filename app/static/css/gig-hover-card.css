@@ -224,3 +224,30 @@
   border-color: rgba(124, 107, 255, 0.42);
   color: #c4b5fd;
 }
+
+/* ── Showcase banner ──────────────────────────────────────────────────
+   The badge and headcount a showcase gig carries, rendered above the
+   header by renderCard(). The card is narrow, so the tally cells shrink
+   here rather than in the shared stylesheet they come from — the gig
+   modal and the Showcases page have room and should keep it. */
+.gf-gig-hover-card .gf-ghc-banner {
+  margin: 0 0 10px;
+  padding: 0 0 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+}
+.gf-gig-hover-card .gf-ghc-banner .gfsc-tally {
+  margin-top: 9px;
+  gap: 6px;
+}
+.gf-gig-hover-card .gf-ghc-banner .gfsc-tally > div {
+  min-width: 0;
+  flex: 1 1 0;
+  padding: 5px 4px;
+}
+.gf-gig-hover-card .gf-ghc-banner .gfsc-tally .n { font-size: 1.15rem; }
+.gf-gig-hover-card .gf-ghc-banner .gfsc-tally .l { font-size: 0.56rem; }
+.gf-gig-hover-card .gfsc-hover-by {
+  margin-top: 8px;
+  font-size: 0.7rem;
+  color: #94a3b8;
+}

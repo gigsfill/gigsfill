@@ -370,6 +370,16 @@
     el.setAttribute('role', 'tooltip');
     const rows = [];
 
+    // Caller-supplied HTML, rendered ABOVE the header. The only producer
+    // is the showcase badge + headcount from showcase-actions.js, and the
+    // contract is explicit: the CALLER escapes everything it puts here,
+    // because this is the one field on the payload that is not escaped on
+    // the way in. Nothing user-typed reaches it -- the badge is a fixed
+    // string and the tally is three integers.
+    if (p.bannerHtml) {
+      rows.push(`<div class="gf-ghc-banner">${p.bannerHtml}</div>`);
+    }
+
     // Backward-compat: older payloads used a flat `header` string.
     if (p.header && !p.headerPrefix && !(p.artistChips && p.artistChips.length)) {
       rows.push(`<div class="gf-ghc-header${p.isOpen ? ' gf-ghc-open-header' : ''}">${esc(p.header)}</div>`);

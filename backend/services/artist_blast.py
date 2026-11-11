@@ -152,6 +152,16 @@ def _pretty_date(iso):
         return str(iso)
 
 
+def default_subject(artist_name):
+    """What goes out when the artist does not type one.
+
+    The band's name first: it is the only word in the inbox list the
+    recipient recognises. The question last, so it is what survives being
+    truncated on a phone.
+    """
+    return f"{artist_name} New Gig - Can You Make It?"
+
+
 def render_blast(artist_name, showcase, message, rsvp_url, unsub_url,
                  recipient_name="", rsvp_token=None):
     """One email. Deliberately plain: a wall of design reads as marketing,
@@ -310,7 +320,7 @@ def send_blast(db, artist_id, showcase_id, message, subject=None,
     from backend.routes.showcases import share_url as _share
     rsvp_url = _share(db, artist_id, showcase["slug"], base_url)
     subject = (str(subject or "").strip()
-               or f"{artist_name} — can you make it?")[:160]
+               or default_subject(artist_name))[:160]
 
     row = db.execute(
         text("""INSERT INTO artist_blasts

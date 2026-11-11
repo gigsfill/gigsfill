@@ -292,3 +292,69 @@ def test_an_rsvp_does_not_un_unsubscribe_anyone(db):
 def test_an_rsvp_with_no_address_stores_nothing(db):
     assert ac.upsert_from_rsvp(db, 1, "") is None
     assert ac.count_contacts(db, 1) == 0
+
+
+def test_re_pasting_a_deleted_contact_brings_them_back(db):
+    """An unsubscribe is the RECIPIENT's decision and is permanent. A
+    delete is the artist's own tidying, and pasting the address back is
+    them undoing it.
+
+    Before this, the soft-deleted row was found by the duplicate check,
+    skipped, and left invisible -- the artist got "0 added, 0 updated"
+    and no way to work out where their contact went. It could not simply
+    insert either: the row still occupies the unique index."""
+    ac.import_contacts(db, 1, "jo@example.com")
+    cid = db.execute(text("SELECT id FROM artist_contacts")).scalar()
+    ac.delete_contact(db, 1, cid)
+    assert ac.list_contacts(db, 1) == []
+
+    out = ac.import_contacts(db, 1, "jo@example.com")
+    assert out["restored"] == 1
+    assert out["added"] == 0                      # not a second row
+    assert len(ac.list_contacts(db, 1)) == 1
+    assert len(ac.mailable_contacts(db, 1)) == 1
+    assert db.execute(text("SELECT COUNT(*) FROM artist_contacts")).scalar() == 1
+
+
+def test_restoring_a_deleted_contact_does_not_resurrect_an_unsubscribe(db):
+    """The two states are independent, and the one that protects the
+    recipient wins. Someone who opted out and was then deleted must not
+    come back mailable."""
+    ac.import_contacts(db, 1, "jo@example.com")
+    ac.unsubscribe(db, 1, "jo@example.com")
+    cid = db.execute(text("SELECT id FROM artist_contacts")).scalar()
+    ac.delete_contact(db, 1, cid)
+
+    out = ac.import_contacts(db, 1, "jo@example.com")
+    assert out["restored"] == 1                   # visible again
+    assert ac.mailable_contacts(db, 1) == []      # but still never mailed
+    assert db.execute(
+        text("SELECT unsubscribed_at FROM artist_contacts")).scalar() is not None
+
+
+def test_counting_uses_the_same_predicate_as_listing(db):
+    """The page prints "showing 50 of N" above the rows. If the count and
+    the rows disagreed about what matched, the pager would offer pages
+    that come back empty."""
+    ac.import_contacts(db, 1, "jo@example.com\nsam@example.com\npat@elsewhere.com")
+    assert ac.count_contacts(db, 1) == 3
+    assert ac.count_contacts(db, 1, query="example.com") == 2
+    assert len(ac.list_contacts(db, 1, query="example.com")) == 2
+    # And a deleted row leaves both.
+    cid = db.execute(text("SELECT id FROM artist_contacts WHERE email = :e"),
+                     {"e": "jo@example.com"}).scalar()
+    ac.delete_contact(db, 1, cid)
+    assert ac.count_contacts(db, 1, query="example.com") == 1
+    assert len(ac.list_contacts(db, 1, query="example.com")) == 1
+
+
+def test_paging_walks_the_whole_list_once(db):
+    """Every contact appears on exactly one page, and no page repeats
+    one -- the ORDER BY has to be stable for that to hold."""
+    ac.import_contacts(db, 1, "\n".join(
+        f"person{i:03d}@example.com" for i in range(1, 26)))
+    seen = []
+    for off in range(0, 25, 10):
+        seen += [c["email"] for c in ac.list_contacts(db, 1, limit=10, offset=off)]
+    assert len(seen) == 25
+    assert len(set(seen)) == 25

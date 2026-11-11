@@ -47,6 +47,7 @@
   let _scContacts = [];           // the artist's list, for the picker
   let _scChosen = new Set();      // ids ticked in 'Choose who'
   let _scLoaded = {};             // showcase rows by id, as last fetched
+  let _scByGig = {};              // showcase rows by external_gig_id
 
   // Flyer modal state — populated in _initChrome() bindings + reset on modal
   // open. Three concerns:
@@ -75,14 +76,23 @@
   // ── LOAD ────────────────────────────────────────────────────────────
   async function loadExternalGigs() {
     if (!_artistId) return;
-    try {
-      const r = await fetch(`/api/artists/${_artistId}/external-gigs`, { credentials: 'include' });
-      if (!r.ok) { _extGigs = []; return; }
-      _extGigs = await r.json();
-    } catch (e) {
-      console.warn('[extGigs] load failed:', e);
-      _extGigs = [];
-    }
+    // Both at once. The showcases are needed at BUBBLE time -- to colour
+    // the gig and to put the headcount in the hover card -- so fetching
+    // them per gig when a modal opens is too late. One request covers the
+    // whole calendar; most artists have a handful of showcases.
+    const [gigs, shows] = await Promise.all([
+      fetch(`/api/artists/${_artistId}/external-gigs`, { credentials: 'include' })
+        .then(r => (r.ok ? r.json() : []))
+        .catch(e => { console.warn('[extGigs] load failed:', e); return []; }),
+      fetch('/api/showcases', { credentials: 'include' })
+        .then(r => (r.ok ? r.json() : {}))
+        .catch(() => ({})),
+    ]);
+    _extGigs = Array.isArray(gigs) ? gigs : [];
+    _scByGig = {};
+    ((shows && shows.showcases) || []).forEach(sc => {
+      if (sc.external_gig_id) _scByGig[sc.external_gig_id] = sc;
+    });
     injectExternalBubbles();
   }
   window.reloadExternalGigs = loadExternalGigs;
@@ -166,13 +176,25 @@
     // from artist-book-gigs.html:656 (.calendar .gig.booked-mine). Also
     // tag the element as ext-gig-bubble so injectExternalBubbles() can
     // find and dedupe on re-render.
-    d.className = 'gig booked-mine ext-gig-bubble';
+    const sc = _scByGig[g.id] || null;
+    // A showcase that has not found a room yet is NOT a booked gig, and
+    // the calendar must not imply it is. It gets its own class -- violet,
+    // dashed, pulsing -- plus the word SHOWCASE in the bubble itself.
+    // The word is the part that actually works: colour alone is no use to
+    // a colourblind artist, and this calendar already spends green, red,
+    // cyan, blue and amber on other states.
+    const gathering = !!sc && sc.status !== 'confirmed';
+    d.className = 'gig ext-gig-bubble ' +
+      (gathering ? 'showcase-gathering' : 'booked-mine');
     const time = _fmtTime12(g.start_time || '');
-    const icon = _ICONS[g.artist_type] || '🎵';
-    const venueLine = g.venue_name || '(venue)';
+    const icon = gathering ? '◉' : (_ICONS[g.artist_type] || '🎵');
+    const venueLine = gathering
+      ? ('SHOWCASE · ' + (g.venue_city || 'TBD'))
+      : (g.venue_name || '(venue)');
     d.textContent = `${icon} ${time ? time + ' · ' : ''}${venueLine}`;
     d.title = [
-      venueLine + (time ? '  ' + time : ''),
+      gathering ? 'SHOWCASE GIG — no venue yet' : '',
+      (g.venue_name || '') + (time ? '  ' + time : ''),
       [g.venue_city, g.venue_state].filter(Boolean).join(', '),
       g.notes ? '\n' + g.notes : '',
     ].filter(Boolean).join('\n');
@@ -190,7 +212,7 @@
     // __card payload so gig-hover-card.js renders the identical shape
     // (header / date-time / venue / location / lineup + style chips).
     if (typeof window.attachGigHoverCard === 'function') {
-      window.attachGigHoverCard(d, _hoverPayload(g));
+      window.attachGigHoverCard(d, _hoverPayload(g, sc));
     }
     return d;
   }
@@ -199,14 +221,27 @@
   // emits from payloadFromGig(). Kept in sync with the same helper on
   // artist-profile.html. Header renders as "Booked — {ArtistName}" so
   // external gigs read identically to real booked gigs in the hover.
-  function _hoverPayload(g) {
+  function _hoverPayload(g, sc) {
     const start = g.start_time || '';
     const end   = g.end_time   || '';
     const city  = g.venue_city || '';
     const state = g.venue_state || '';
+    const gathering = !!sc && sc.status !== 'confirmed';
     return {
       __card: true,
-      headerPrefix: 'Booked — ',
+      // Rendered above everything else in the card, by gig-hover-card.js.
+      // The tally comes with it so the artist gets the number without
+      // opening anything -- which is the question they are hovering to ask.
+      bannerHtml: sc && window.GfShowcase
+        ? window.GfShowcase.badgeHtml(sc) +
+          window.GfShowcase.tallyHtml(sc.tally) +
+          (sc.rsvp_deadline
+            ? '<div class="gfsc-hover-by">' +
+              (_pastDeadline(sc.rsvp_deadline) ? 'replies closed ' : 'reply by ') +
+              _esc(_fmtDateLong(sc.rsvp_deadline)) + '</div>'
+            : '')
+        : '',
+      headerPrefix: gathering ? 'Showcase — ' : 'Booked — ',
       artistChips: _artistName ? [{ id: _artistId, name: _artistName }] : [],
       openSlotsSuffix: '',
       isOpen: false,
@@ -223,6 +258,28 @@
     };
   }
 
+  // 'YYYY-MM-DD' compares correctly as a string, and the deadline day
+  // itself still counts as open -- matching _past_deadline() on the
+  // server, which uses `<` and not `<=`.
+  function _pastDeadline(iso) {
+    return !!iso && String(iso).slice(0, 10) <
+           new Date().toISOString().slice(0, 10);
+  }
+
+  // The banner at the top of the view modal. Hidden again for an ordinary
+  // gig, because the element is reused across every gig the artist clicks.
+  function _setShowcaseBanner(sc) {
+    const el = document.getElementById('extGigViewBanner');
+    if (!el) return;
+    if (!sc || !window.GfShowcase) {
+      el.style.display = 'none';
+      el.innerHTML = '';
+      return;
+    }
+    el.innerHTML = window.GfShowcase.badgeHtml(sc);
+    el.style.display = '';
+  }
+
   // ── VIEW MODAL ──────────────────────────────────────────────────────
   // Read-only details view that mirrors the visual language of the
   // regular gig-modal (gig-modal.js renderGigModal). Populated at open
@@ -235,6 +292,10 @@
     const body = document.getElementById('extGigViewBody');
     const title = document.getElementById('extGigViewTitle');
     if (!body || !title) return;
+    // Cleared first, then set again by _loadShowcaseResults if this gig
+    // has one. The element is reused for every gig the artist clicks, so
+    // without this the last showcase's badge sits above a booked gig.
+    _setShowcaseBanner(_scByGig[g.id] || null);
     title.textContent = g.venue_name || 'Gig Details';
     body.innerHTML = _renderExtGigBody(g);
 
@@ -291,16 +352,12 @@
       titleEl.textContent = sc.title ||
         ('Showcase' + (sc.city ? ' \u2014 ' + sc.city : ''));
     }
-    const t = d.tally || {};
-    const yes = (t.yes || {}).replies || 0;
-    const heads = (t.yes || {}).heads || 0;
+    const c = window.GfShowcase.counts(d.tally);
     const url = sc.share_url || (location.origin + '/s/' + sc.slug);
-
-    const stat = (n, label, colour) =>
-      '<div style="text-align:left;min-width:62px;">' +
-      '<div style="font-size:1.45rem;font-weight:700;line-height:1.1;color:' + colour + ';">' +
-      n + '</div><div style="font-size:0.62rem;text-transform:uppercase;' +
-      'letter-spacing:0.05em;color:var(--text-gray);">' + label + '</div></div>';
+    // The banner at the very top of the modal, before anything else: a
+    // showcase is not a booked gig, and the first thing the artist sees
+    // has to say so.
+    _setShowcaseBanner(sc);
 
     const rows = (d.rsvps || []).map(r => {
       const c = r.answer === 'yes' ? '#34d399'
@@ -325,21 +382,19 @@
             (d.closed ? 'closed ' : 'reply by ') + esc(sc.rsvp_deadline) + '</span>'
           : '') +
       '</div>' +
-      '<div style="display:flex;gap:18px;flex-wrap:wrap;margin-bottom:10px;">' +
-        stat(yes, 'said yes', '#34d399') +
-        stat(heads, 'heads', '#a78bfa') +
-        stat((t.maybe || {}).replies || 0, 'maybe', '#fbbf24') +
-        stat((t.no || {}).replies || 0, "can't go", 'var(--text-gray)') +
-      '</div>' +
+      window.GfShowcase.tallyHtml(d.tally) +
       // Never "N are coming". A venue told 40 that sees 15 never trusts
       // the number again, and the artist is the one who repeats it.
-      (yes >= 5
+      (c.yesReplies >= 5
         ? '<div style="background:rgba(251,191,36,0.08);border-left:3px solid #f59e0b;' +
-          'border-radius:0 6px 6px 0;padding:8px 11px;margin-bottom:10px;color:#fcd34d;' +
-          'font-size:0.74rem;line-height:1.55;">' + yes + ' people <strong>said</strong> ' +
-          'they would come. Tell a venue exactly that &mdash; a free yes becomes a body ' +
+          'border-radius:0 6px 6px 0;padding:8px 11px;margin:10px 0;color:#fcd34d;' +
+          'font-size:0.74rem;line-height:1.55;">' + c.yesReplies +
+          ' people <strong>said</strong> they would come' +
+          (c.yes > c.yesReplies
+            ? ' (' + c.yes + " counting the people they're bringing)" : '') +
+          '. Tell a venue exactly that &mdash; a free yes becomes a body ' +
           'maybe half the time.</div>'
-        : '') +
+        : '<div style="height:10px;"></div>') +
       (rows
         ? '<div style="display:flex;flex-direction:column;gap:3px;max-height:180px;' +
           'overflow-y:auto;margin-bottom:10px;">' + rows + '</div>'
@@ -905,9 +960,19 @@
     });
   }
 
-  function _escape(s) {
-    return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+  // HTML escaping. TWO names because the file grew two call sites that
+  // spell it differently -- _escape() here and _esc() in the view-modal
+  // renderer, which was never defined. That is not a style nit: a bare
+  // undefined identifier is a ReferenceError, and it fired on the first
+  // line of _renderExtGigBody(), so clicking an external gig threw before
+  // the modal was ever unhidden. A function declaration, not a const, so
+  // it is hoisted above every caller in this IIFE.
+  function _esc(s) {
+    return String(s == null ? '' : s).replace(
+      /[&<>"']/g,
+      c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
   }
+  function _escape(s) { return _esc(s); }
 
   // ── END-TIME FLIP PROMPT ────────────────────────────────────────────
   // Ported verbatim from venue.create-gigs.js:1279 — same "Did you mean..."
@@ -1121,7 +1186,6 @@
 
   function _renderScPicker() {
     const list = document.getElementById('extGigScList');
-    const count = document.getElementById('extGigScCount');
     if (!list) return;
     const q = ((document.getElementById('extGigScSearch') || {}).value || '')
       .trim().toLowerCase();
@@ -1144,9 +1208,20 @@
                             : 'Your list is empty \u2014 add people below.') +
         '</div>';
 
-    if (count) {
-      count.textContent = _scChosen.size + ' Selected';
-    }
+    _setScCount();
+  }
+
+  // One place writes this label. The truncation note has to appear
+  // wherever the count does, or ticking boxes in a capped list looks
+  // complete when it is not.
+  function _setScCount() {
+    const count = document.getElementById('extGigScCount');
+    if (!count) return;
+    count.textContent = _scChosen.size + ' Selected' +
+      (_scTruncated
+        ? ' \u2014 first ' + _scContacts.length + ' of ' + _scMailable +
+          '. Use Everyone On My List to reach them all.'
+        : '');
   }
 
   function _scMode() {
@@ -1346,8 +1421,7 @@
         const cid = e.target && e.target.dataset ? e.target.dataset.cid : null;
         if (!cid) return;
         if (e.target.checked) _scChosen.add(+cid); else _scChosen.delete(+cid);
-        const count = document.getElementById('extGigScCount');
-        if (count) count.textContent = _scChosen.size + ' Selected';
+        _setScCount();
       });
     }
 

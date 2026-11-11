@@ -20,7 +20,17 @@
      gig modal on the calendar. Both degrade to plain text if absent. -->
 <script src="/app/static/js/us-states.js"></script>
 <script src="/app/static/js/city-autocomplete.js"></script>
-<script src="/app/static/js/showcase-actions.js?v=1"></script>
+<script src="/app/static/js/showcase-actions.js?v=2"></script>
+<script>
+  /* The tally chrome lives with the code that builds it, so this page and
+     the gig modal cannot drift apart on what a "yes" looks like. */
+  document.addEventListener("DOMContentLoaded", function () {
+    if (!window.GfShowcase) return;
+    var st = document.createElement("style");
+    st.textContent = window.GfShowcase.TALLY_CSS;
+    document.head.appendChild(st);
+  });
+</script>
 <style>
   .sh-wrap { max-width: 1000px; margin: 0 auto; padding: 28px 20px 80px; }
   /* No max-width. 66ch is the right measure for an essay and the wrong
@@ -57,14 +67,12 @@
   }
   .sh-card.confirmed { border-left:3px solid #34d399; }
   .sh-card.cancelled { opacity:0.55; }
-  .sh-card h3 { margin:0 0 3px; font-size:1.02rem; color:#f3f4f6; font-weight:700; }
+  .sh-card h3 { margin:0 0 3px; font-size:1.08rem; color:#f3f4f6; font-weight:700; }
+  .sh-card .sh-sub { font-size:0.88rem; color:#cbd5e1; margin-bottom:3px; }
   .sh-meta { font-size:0.78rem; color:#94a3b8; margin-bottom:14px; }
-  .sh-tally { display:flex; gap:18px; flex-wrap:wrap; margin:0 0 14px; }
-  .sh-tally div { text-align:left; }
-  .sh-tally .n { font-size:1.5rem; font-weight:700; line-height:1.1; }
-  .sh-tally .l { font-size:0.68rem; color:#94a3b8; text-transform:uppercase; letter-spacing:0.05em; }
-  .sh-yes .n { color:#34d399; } .sh-maybe .n { color:#fbbf24; } .sh-no .n { color:#94a3b8; }
-  .sh-heads .n { color:#a78bfa; }
+  /* The tally itself comes from showcase-actions.js (GfShowcase.TALLY_CSS),
+     injected once below, so this page and the gig modal cannot drift. */
+  .gfsc-tally { margin:0 0 14px; }
   .sh-link {
     display:flex; gap:8px; align-items:center; background:#0f1219; border-radius:8px;
     padding:8px 10px; margin-bottom:12px; border:1px solid rgba(255,255,255,0.1);
@@ -82,7 +90,51 @@
     padding:6px 9px; border-radius:6px; background:rgba(255,255,255,0.03);
     margin-bottom:4px;
   }
-  .sh-contacts-list { max-height:280px; overflow-y:auto; margin-top:12px; }
+  .sh-contacts-list { max-height:420px; overflow-y:auto; margin-top:10px; }
+  .sh-search {
+    display:flex; gap:10px; align-items:center; margin-top:16px;
+    padding-top:14px; border-top:1px solid rgba(255,255,255,0.07);
+  }
+  .sh-search input {
+    flex:1 1 auto; min-width:0; padding:9px 11px; border-radius:8px;
+    background:#0f1219; color:#f1f5f9; font-size:0.86rem; font-family:inherit;
+    border:1px solid rgba(255,255,255,0.14);
+  }
+  .sh-search input:focus { outline:none; border-color:rgba(139,92,246,0.65); }
+  .sh-search span { flex:0 0 auto; font-size:0.76rem; color:#94a3b8; }
+  .sh-pager {
+    display:flex; gap:8px; align-items:center; justify-content:center;
+    margin-top:10px; font-size:0.78rem; color:#94a3b8;
+  }
+  .sh-pager:empty { display:none; }
+  /* One contact. The address is the identity, so it gets the room; the
+     status, when there is one, sits right. There is no "source" column
+     any more -- it said "paste" on nearly every row, which told the
+     artist nothing they did not already know. */
+  .sh-contact {
+    display:flex; gap:10px; align-items:center; font-size:0.82rem;
+    padding:6px 9px; border-radius:6px; background:rgba(255,255,255,0.03);
+    margin-bottom:4px;
+  }
+  .sh-contact .who {
+    flex:1 1 auto; min-width:0; color:#f1f5f9;
+    overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  }
+  .sh-contact .mail {
+    flex:0 1 auto; min-width:0; color:#94a3b8; font-size:0.74rem;
+    overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  }
+  .sh-contact .flag { flex:0 0 auto; font-size:0.7rem; }
+  /* The same red X as everywhere else on the site, not a grey ghost
+     button that looked disabled. */
+  .sh-contact .drop {
+    flex:0 0 auto; width:24px; height:24px; padding:0; line-height:1;
+    display:flex; align-items:center; justify-content:center;
+    border-radius:6px; cursor:pointer; font-size:0.95rem;
+    background:rgba(239,68,68,0.12); color:#f87171;
+    border:1px solid rgba(239,68,68,0.35);
+  }
+  .sh-contact .drop:hover { background:rgba(239,68,68,0.25); color:#fecaca; }
   .sh-empty { color:#64748b; font-size:0.85rem; padding:10px 0; }
   .sh-ok { color:#34d399; font-size:0.8rem; }
   .sh-bad { color:#f87171; font-size:0.8rem; }
@@ -158,7 +210,16 @@
     </div>
     <button class="sh-btn" id="importBtn">Add to my list</button>
     <span id="importMsg" style="margin-left:10px;font-size:0.8rem;"></span>
+
+    <!-- Search + paging. A working act's list runs to hundreds, and the
+         whole thing used to render into one 280px scroller. -->
+    <div class="sh-search">
+      <input id="contactSearch" type="search" autocomplete="off"
+             placeholder="Search your list by name or address&hellip;">
+      <span id="contactShowing"></span>
+    </div>
     <div class="sh-contacts-list" id="contactsList"></div>
+    <div class="sh-pager" id="contactPager"></div>
   </div>
 </div>
 
@@ -215,43 +276,45 @@
   }
 
   function card(s) {
-    var t = s.tally || { yes: {}, maybe: {}, no: {} };
     var when = s.target_date ? prettyDate(s.target_date)
                              : (s.window_text || "no date yet");
     var where = [s.city, s.state].filter(Boolean).join(", ");
     var url = s.share_url || (location.origin + "/s/" + s.slug);
-    var yes = (t.yes || {}).replies || 0;
-    var heads = (t.yes || {}).heads || 0;
+    var c = window.GfShowcase.counts(s.tally);
     // Compared as date strings: 'YYYY-MM-DD' sorts correctly and the
     // deadline day itself still counts as open, matching the server.
     var closed = !!s.rsvp_deadline &&
       String(s.rsvp_deadline).slice(0, 10) < new Date().toISOString().slice(0, 10);
 
+    // THE DATE IS THE HEADLINE. An artist scanning this page is looking
+    // for a night, not for a title they wrote themselves -- "Thu, Dec 3,
+    // 2026 \u00b7 Thousand Oaks, CA" is what they are trying to find. The
+    // title drops to the line under it, and the reply-by under that.
     return '<div class="sh-card ' + esc(s.status) + '">' +
-      '<h3>' + esc(s.title || ("A show in " + (s.city || "town"))) + '</h3>' +
-      '<div class="sh-meta">' + esc(when) + (where ? " &middot; " + esc(where) : "") +
-        (s.venue_name ? " &middot; " + esc(s.venue_name) : "") +
+      '<div style="margin-bottom:12px;">' +
+        window.GfShowcase.badgeHtml(s) + "</div>" +
+      "<h3>" + esc(when) + (where ? " &middot; " + esc(where) : "") + "</h3>" +
+      '<div class="sh-sub">' +
+        esc(s.title || ("A show in " + (s.city || "town"))) +
+        (s.venue_name ? " &middot; " + esc(s.venue_name) : "") + "</div>" +
+      '<div class="sh-meta">' +
         (s.rsvp_deadline
-          ? ' &middot; <span style="color:' + (closed ? "#fbbf24" : "#94a3b8") + ';">' +
-            (closed ? "replies closed " : "reply by ") + esc(s.rsvp_deadline) + "</span>"
-          : "") +
+          ? '<span style="color:' + (closed ? "#fbbf24" : "#94a3b8") + ';">' +
+            (closed ? "replies closed " : "reply by ") +
+            esc(prettyDate(s.rsvp_deadline)) + "</span>"
+          : "No reply deadline") +
         (s.status !== "gathering" ? " &middot; " + esc(s.status) : "") + "</div>" +
 
-      '<div class="sh-tally">' +
-        '<div class="sh-yes"><div class="n">' + yes + '</div><div class="l">said yes</div></div>' +
-        '<div class="sh-heads"><div class="n">' + heads + '</div><div class="l">heads incl. guests</div></div>' +
-        '<div class="sh-maybe"><div class="n">' + ((t.maybe || {}).replies || 0) + '</div><div class="l">maybe</div></div>' +
-        '<div class="sh-no"><div class="n">' + ((t.no || {}).replies || 0) + '</div><div class="l">can\'t go</div></div>' +
-        (s.target_headcount
-          ? '<div><div class="n" style="color:#64748b;">' + s.target_headcount +
-            '</div><div class="l">your target</div></div>' : "") +
-      "</div>" +
+      window.GfShowcase.tallyHtml(s.tally) +
 
       // The honest framing, every time the number is shown. A venue told 40
       // that sees 15 never trusts us again.
-      (yes >= 5
-        ? '<div class="sh-note">' + yes + ' people <strong>said</strong> they\'d come. ' +
-          'Tell a venue exactly that &mdash; a free yes turns into a body maybe ' +
+      (c.yesReplies >= 5
+        ? '<div class="sh-note">' + c.yesReplies + ' people <strong>said</strong> ' +
+          "they'd come" +
+          (c.yes > c.yesReplies
+            ? " (" + c.yes + " counting the people they're bringing)" : "") +
+          '. Tell a venue exactly that &mdash; a free yes turns into a body maybe ' +
           'half the time, and a number you oversold once is a venue you lose.</div>'
         : "") +
 
@@ -331,7 +394,8 @@
       ' on your list, with a link to your page.</p>' +
       '<div style="margin-bottom:10px;"><label style="display:block;font-size:0.74rem;' +
         'color:#94a3b8;margin-bottom:5px;">Subject (optional)</label>' +
-        '<input id="bl-subject" type="text" placeholder="Can you make it?" ' +
+        '<input id="bl-subject" type="text" placeholder="' +
+        esc(pre.default_subject || "Can you make it?") + '" ' +
         'value="' + esc(pre.last_subject || "") + '" ' +
         'style="width:100%;padding:9px 11px;border-radius:8px;background:#0f1219;' +
         'color:#f1f5f9;border:1px solid rgba(255,255,255,0.14);box-sizing:border-box;"></div>' +
@@ -404,33 +468,100 @@
   };
 
   // ── contacts ────────────────────────────────────────────────────
+  // Paged and searchable: a working act's list runs to hundreds and the
+  // page used to render every row into one short scroller.
+  var cPage = { q: "", offset: 0, limit: 50, matched: 0, total: 0 };
+
   async function loadContacts() {
     try {
-      var d = await window.apiGetSafe("/api/artist/contacts");
+      var qs = "?limit=" + cPage.limit + "&offset=" + cPage.offset +
+               (cPage.q ? "&q=" + encodeURIComponent(cPage.q) : "");
+      var d = await window.apiGetSafe("/api/artist/contacts" + qs);
       state.contacts = d.contacts || [];
       state.mailable = d.mailable || 0;
+      cPage.matched = d.matched || 0;
+      cPage.total = d.total || 0;
+      cPage.limit = d.limit || cPage.limit;
+
       $("contactCount").textContent =
-        d.total ? "— " + d.total + " total, " + d.mailable + " mailable" : "";
-      $("contactsList").innerHTML = state.contacts.length
-        ? state.contacts.map(function (c) {
-            var off = c.unsubscribed_at || c.bounced;
-            return '<div class="sh-rsvp-row">' +
-              '<span style="flex:1 1 auto;min-width:0;color:' +
-                (off ? "#64748b" : "#f1f5f9") + ';">' + esc(c.name || c.email) + "</span>" +
-              '<span style="flex:0 0 auto;color:#94a3b8;font-size:0.74rem;">' +
-                esc(c.email) + "</span>" +
-              '<span style="flex:0 0 auto;width:92px;text-align:right;font-size:0.72rem;color:' +
-                (c.unsubscribed_at ? "#f87171" : c.bounced ? "#fbbf24" : "#64748b") + ';">' +
-                (c.unsubscribed_at ? "unsubscribed" : c.bounced ? "bounced" : esc(c.source || "")) +
-              "</span>" +
-              '<button class="sh-btn ghost small" onclick="shDropContact(' + c.id + ')">&times;</button>' +
-            "</div>";
-          }).join("")
-        : '<div class="sh-empty">Nobody yet.</div>';
+        cPage.total ? "\u2014 " + cPage.total + " total, " + state.mailable +
+                      " mailable" : "";
+      renderContacts();
       render();
     } catch (e) {
       $("contactsList").innerHTML = '<div class="sh-bad">' + esc(e.message) + "</div>";
     }
+  }
+
+  function renderContacts() {
+    var showing = $("contactShowing");
+    if (showing) {
+      showing.textContent = !cPage.matched ? ""
+        : (cPage.offset + 1) + "\u2013" +
+          Math.min(cPage.offset + state.contacts.length, cPage.matched) +
+          " of " + cPage.matched;
+    }
+
+    $("contactsList").innerHTML = state.contacts.length
+      ? state.contacts.map(function (c) {
+          var off = c.unsubscribed_at || c.bounced;
+          // The address is shown ONCE. It used to appear in both columns
+          // for anyone with no name against them, because the first
+          // column fell back to the email and the second always printed
+          // it.
+          var named = !!(c.name && c.name.trim());
+          return '<div class="sh-contact">' +
+            '<span class="who"' + (off ? ' style="color:#64748b;"' : "") + ">" +
+              esc(named ? c.name : c.email) + "</span>" +
+            (named ? '<span class="mail">' + esc(c.email) + "</span>" : "") +
+            (c.unsubscribed_at
+              ? '<span class="flag" style="color:#f87171;">unsubscribed</span>'
+              : c.bounced
+                ? '<span class="flag" style="color:#fbbf24;">bounced</span>'
+                : "") +
+            '<button class="drop" title="Remove ' + esc(c.email) +
+              ' from your list." onclick="shDropContact(' + c.id + ')">' +
+              "\u00d7</button>" +
+          "</div>";
+        }).join("")
+      : '<div class="sh-empty">' +
+        (cPage.q ? "Nobody on your list matches \u201c" + esc(cPage.q) + "\u201d."
+                 : "Nobody yet \u2014 paste some addresses above.") + "</div>";
+
+    var pager = $("contactPager");
+    if (!pager) return;
+    var last = Math.max(0, Math.ceil(cPage.matched / cPage.limit) - 1);
+    var page = Math.floor(cPage.offset / cPage.limit);
+    pager.innerHTML = (cPage.matched > cPage.limit)
+      ? '<button class="sh-btn ghost small" id="cPrev"' +
+        (page <= 0 ? " disabled" : "") + ">\u2190 Back</button>" +
+        "<span>Page " + (page + 1) + " of " + (last + 1) + "</span>" +
+        '<button class="sh-btn ghost small" id="cNext"' +
+        (page >= last ? " disabled" : "") + ">Next \u2192</button>"
+      : "";
+    if ($("cPrev")) $("cPrev").onclick = function () {
+      cPage.offset = Math.max(0, cPage.offset - cPage.limit); loadContacts();
+    };
+    if ($("cNext")) $("cNext").onclick = function () {
+      cPage.offset = cPage.offset + cPage.limit; loadContacts();
+    };
+  }
+
+  // Debounced: one request per pause in typing, not one per keystroke.
+  // A new search always returns to the first page -- staying on page 4 of
+  // a result set that now has one page shows an empty list and looks
+  // broken.
+  var cSearchTimer = null;
+  if ($("contactSearch")) {
+    $("contactSearch").addEventListener("input", function () {
+      var v = this.value;
+      clearTimeout(cSearchTimer);
+      cSearchTimer = setTimeout(function () {
+        cPage.q = v.trim();
+        cPage.offset = 0;
+        loadContacts();
+      }, 220);
+    });
   }
 
   $("importBtn").addEventListener("click", async function () {

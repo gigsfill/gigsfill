@@ -99,6 +99,87 @@
     return false;
   }
 
+  // ── The headcount, and the badge ────────────────────────────────────
+
+  /* YES / MAYBE / NO, and nothing else.
+   *
+   * "Heads" used to sit beside "said yes" as a fourth figure, and nobody
+   * could say what it was without being told. It is the same people plus
+   * the friends they said they would bring, so it is folded into YES:
+   * somebody who answers "yes, three of us" counts three, which is the
+   * number the artist is going to quote to a venue anyway.
+   *
+   * NO is counted in REPLIES, not heads. The guests someone would have
+   * brought are not separately declining, and three people did not say no
+   * because one person did.
+   *
+   * None of this changes headcount_line() in services/venue_pitch.py,
+   * which still spells both figures out for the venue email -- that is
+   * the one place the distinction earns its keep.
+   */
+  function counts(tally) {
+    var t = tally || {};
+    var y = t.yes || {}, m = t.maybe || {}, n = t.no || {};
+    return {
+      yes: y.heads || 0,
+      maybe: m.heads || 0,
+      no: n.replies || 0,
+      // Kept for anywhere that needs "people, not bodies".
+      yesReplies: y.replies || 0
+    };
+  }
+
+  var TALLY_CSS = [
+    ".gfsc-tally { display:flex; gap:10px; flex-wrap:wrap; }",
+    ".gfsc-tally > div {",
+    "  flex:0 0 auto; min-width:74px; text-align:center; padding:7px 10px;",
+    "  border-radius:9px; background:rgba(255,255,255,0.04);",
+    "  border:1px solid rgba(255,255,255,0.08); }",
+    ".gfsc-tally .n { font-size:1.45rem; font-weight:700; line-height:1.05;",
+    "  font-variant-numeric: tabular-nums; }",
+    ".gfsc-tally .l { font-size:0.62rem; letter-spacing:0.08em;",
+    "  text-transform:uppercase; color:#94a3b8; margin-top:3px; font-weight:600; }",
+    ".gfsc-tally .yes .n { color:#34d399; }",
+    ".gfsc-tally .maybe .n { color:#fbbf24; }",
+    ".gfsc-tally .no .n { color:#94a3b8; }",
+    /* The badge. Deliberately loud: a showcase is not a booked gig and
+       every surface that shows one has to say so before anything else. */
+    ".gfsc-badge {",
+    "  display:inline-flex; align-items:center; gap:7px;",
+    "  padding:5px 12px; border-radius:999px;",
+    "  font-size:0.68rem; font-weight:800; letter-spacing:0.12em;",
+    "  text-transform:uppercase; color:#0b0b14;",
+    "  background:linear-gradient(135deg,#f0abfc,#a855f7);",
+    "  border:1px dashed rgba(255,255,255,0.55); }",
+    ".gfsc-badge.confirmed {",
+    "  background:linear-gradient(135deg,#6ee7b7,#10b981); border-style:solid; }"
+  ].join("\n");
+
+  /* Each number sits centred OVER its word -- the label is what the
+     number means, so they belong in one column. */
+  function tallyHtml(tally) {
+    var c = counts(tally);
+    var cell = function (cls, n, label) {
+      return '<div class="' + cls + '"><div class="n">' + n +
+             '</div><div class="l">' + label + "</div></div>";
+    };
+    return '<div class="gfsc-tally">' +
+      cell("yes", c.yes, "Yes") +
+      cell("maybe", c.maybe, "Maybe") +
+      cell("no", c.no, "No") +
+      "</div>";
+  }
+
+  /* "SHOWCASE GIG" until a room is locked in, then "SHOWCASE \u2014
+     CONFIRMED". Same words everywhere, so the calendar, the hover card
+     and the modal cannot describe the same gig differently. */
+  function badgeHtml(showcase) {
+    var confirmed = showcase && showcase.status === "confirmed";
+    return '<span class="gfsc-badge' + (confirmed ? " confirmed" : "") + '">' +
+      (confirmed ? "\u2605 Showcase \u2014 Confirmed" : "\u25C9 Showcase Gig") +
+      "</span>";
+  }
+
   // ── We Got A Venue ──────────────────────────────────────────────────
 
   /* Mirrors default_confirmation() in backend/services/venue_pitch.py,
@@ -309,6 +390,10 @@
   }
 
   window.GfShowcase = {
+    TALLY_CSS: TALLY_CSS,
+    counts: counts,
+    tallyHtml: tallyHtml,
+    badgeHtml: badgeHtml,
     lockIn: lockIn,
     pitchVenue: pitchVenue,
     copyLink: copyLink,
