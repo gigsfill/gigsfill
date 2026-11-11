@@ -25,15 +25,21 @@ def test_back_to_my_calendar_carries_an_artist_id():
     assert "/app/artist-book-gigs.html" not in tag, tag
 
 
-def test_the_logo_goes_somewhere():
-    """It was a bare <img> in a <div>: nothing to click. gf-logo-link.js
-    is not loaded here, and it skips any logo already wrapped in an <a>
-    anyway, so the link is explicit."""
+def test_the_logo_goes_to_this_users_calendar():
+    """It started as a bare <img> in a <div>: nothing to click. It was
+    then wrapped in an <a> to the homepage, which logged people out --
+    2026-11-11, the owner asked for the calendar instead, which is where
+    the logo goes on all 18 other app pages. gf-logo-link.js resolves
+    which calendar from /api/me, and the one thing that makes it leave a
+    logo alone is finding it already inside an <a>."""
     src = PAGE.read_text()
+    assert '<script src="/app/static/js/gf-logo-link.js' in src
     logo = src[src.index('<div class="logo">'):]
     logo = logo[:logo.index("</div>")]
-    assert "<a href=" in logo
-    assert "/app/index.html" in logo
+    assert "<a href=" not in logo, (
+        "gf-logo-link.js skips a logo that is already a link, so this one "
+        "would keep going wherever the <a> points")
+    assert "/app/index.html" not in logo
 
 
 def test_the_tooltips_are_the_branded_ones():

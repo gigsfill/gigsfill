@@ -48,11 +48,12 @@ class EntityUsersManager {
     
     // Column headers
     const headerHtml = `
-      <div class="entity-users-header" style="display: grid; grid-template-columns: 120px 120px 1fr 140px 80px; gap: 16px; padding: 8px 16px; background: rgba(139, 92, 246, 0.1); border: 1px solid rgba(139, 92, 246, 0.3); border-radius: 6px; margin-bottom: 8px;">
+      <div class="entity-users-header" style="display: grid; grid-template-columns: 120px 120px 1fr 140px 110px 80px; gap: 16px; padding: 8px 16px; background: rgba(139, 92, 246, 0.1); border: 1px solid rgba(139, 92, 246, 0.3); border-radius: 6px; margin-bottom: 8px;">
         <span style="font-size: 0.75rem; font-weight: 600; color: var(--text-gray); text-transform: uppercase; letter-spacing: 0.05em;">First Name</span>
         <span style="font-size: 0.75rem; font-weight: 600; color: var(--text-gray); text-transform: uppercase; letter-spacing: 0.05em;">Last Name</span>
         <span style="font-size: 0.75rem; font-weight: 600; color: var(--text-gray); text-transform: uppercase; letter-spacing: 0.05em;">Email</span>
         <span style="font-size: 0.75rem; font-weight: 600; color: var(--text-gray); text-transform: uppercase; letter-spacing: 0.05em;">Phone</span>
+        <span style="font-size: 0.75rem; font-weight: 600; color: var(--text-gray); text-transform: uppercase; letter-spacing: 0.05em;">Last Login</span>
         <span></span>
       </div>
     `;
@@ -63,6 +64,38 @@ class EntityUsersManager {
     // Inline onclick args use jsAttr (JSON.stringify-based) which produces
     // its own outer quotes — emitting `${jsAttr(x)}` not `'${jsAttr(x)}'`.
     const _jsa = window.jsAttr || JSON.stringify;
+    // Last Login: who is actually using this account. The server sends
+    // users.last_login, a naive UTC timestamp, so it needs the Z before
+    // the browser reads it as local time -- without it a 9am login in
+    // California reads as 1am.
+    //
+    // Relative, because "3d ago" answers the question the column exists
+    // to answer and "Nov 8, 2026, 9:14 AM" makes you do the arithmetic.
+    // The exact stamp is still there on hover.
+    const lastLoginHtml = (u) => {
+      const raw = u.last_login;
+      const muted = 'color: var(--text-muted); font-size: 0.8rem;';
+      // Never logged in is different from no account at all: an invited
+      // address with no GigsFill user has nothing to report.
+      if (!raw) {
+        return u.user_id
+          ? `<span style="${muted}" title="This user has not signed in since login tracking started.">Never</span>`
+          : `<span style="${muted}">&mdash;</span>`;
+      }
+      const dt = new Date(String(raw).includes('Z') || /[+-]\d\d:?\d\d$/.test(String(raw))
+        ? raw : String(raw).replace(' ', 'T') + 'Z');
+      if (isNaN(dt.getTime())) return `<span style="${muted}">&mdash;</span>`;
+      const mins = Math.floor((Date.now() - dt.getTime()) / 60000);
+      let label;
+      if (mins < 2) label = 'just now';
+      else if (mins < 60) label = mins + 'm ago';
+      else if (mins < 60 * 24) label = Math.floor(mins / 60) + 'h ago';
+      else if (mins < 60 * 24 * 30) label = Math.floor(mins / 1440) + 'd ago';
+      else label = dt.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+      // Anything inside a week is current activity; older fades back.
+      const colour = mins < 60 * 24 * 7 ? 'var(--text)' : 'var(--text-gray)';
+      return `<span style="color: ${colour}; font-size: 0.8rem;" title="${_e(dt.toLocaleString())}">${_e(label)}</span>`;
+    };
     const _e = (s) => (typeof esc === 'function' ? esc(s) : String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'));
     const rowsHtml = this.users.map(user => {
       const isPending = user.role === 'pending';
@@ -121,11 +154,12 @@ class EntityUsersManager {
 
       return `
         <div class="entity-item" ${clickHandler}>
-          <div style="display: grid; grid-template-columns: 120px 120px 1fr 140px 80px; gap: 16px; align-items: center; padding: 12px 16px;">
+          <div style="display: grid; grid-template-columns: 120px 120px 1fr 140px 110px 80px; gap: 16px; align-items: center; padding: 12px 16px;">
             <span style="color: ${isInvitation ? 'var(--text-gray)' : 'var(--text)'}; font-size: 0.875rem; font-style: ${isInvitation ? 'italic' : 'normal'};">${_e(user.first_name || '-')}</span>
             <span style="color: ${isInvitation ? 'var(--text-gray)' : 'var(--text)'}; font-size: 0.875rem; font-style: ${isInvitation ? 'italic' : 'normal'};">${_e(user.last_name || '-')}</span>
             <span style="color: var(--text-gray); font-size: 0.875rem; overflow: hidden; text-overflow: ellipsis;">${_e(user.email || '-')}</span>
             <span style="color: var(--text-gray); font-size: 0.875rem;">${_e(user.phone || '-')}</span>
+            ${lastLoginHtml(user)}
             ${statusHtml}
           </div>
         </div>

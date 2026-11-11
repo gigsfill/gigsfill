@@ -639,6 +639,17 @@
       font-size: 0.8rem !important;
       padding: 8px 20px !important;
     }
+    /* ...but the header is not this page's form. It is shared chrome, and
+       the compact pass above was shrinking its buttons to 0.75rem/5px
+       while the calendar drew the same header at gigsfill.css's own
+       0.8125rem/8px -- so the two pages' headers looked like two
+       different sites. These restore the base metrics inside the header
+       only. Keep them in step with .btn in gigsfill.css. */
+    .app-header .btn,
+    .app-header .btn.primary {
+      font: 600 0.8125rem/1 'Inter', sans-serif !important;
+      padding: 8px 16px !important;
+    }
     input[type="checkbox"] {
       width: 16px !important;
       height: 16px !important;

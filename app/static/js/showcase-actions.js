@@ -229,9 +229,10 @@
     var cell = function (a, n, label) {
       var inner = '<div class="n">' + n + '</div><div class="l">' + label + "</div>";
       if (!live) return '<div class="' + a + '">' + inner + "</div>";
+      // No title=. A square that opens the replies modal explains itself
+      // by doing it; a tooltip saying so is one more thing to read.
       return '<button type="button" class="' + a + '" data-sc="' + showcaseId +
-        '" data-a="' + a + '" title="See everyone who said ' + label.toLowerCase() +
-        '.">' + inner + "</button>";
+        '" data-a="' + a + '">' + inner + "</button>";
     };
     return '<div class="gfsc-tally' + (live ? " live" : "") + '">' +
       cell("yes", c.yes, "Yes") +

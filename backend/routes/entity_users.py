@@ -63,7 +63,8 @@ def get_artist_users(
                 u.first_name,
                 u.last_name,
                 u.email,
-                u.phone
+                u.phone,
+                u.last_login
             FROM entity_users eu
             JOIN users u ON eu.user_id = u.id
             WHERE eu.entity_type = 'artist' AND eu.entity_id = :aid
@@ -81,7 +82,8 @@ def get_artist_users(
     if not owner_in_list:
         owner_info = db.execute(
             text("""
-                SELECT id as user_id, first_name, last_name, email, phone
+                SELECT id as user_id, first_name, last_name, email, phone,
+                       last_login
                 FROM users WHERE id = :uid
             """),
             {"uid": artist_owner}
@@ -96,14 +98,15 @@ def get_artist_users(
                 "first_name": owner_info['first_name'],
                 "last_name": owner_info['last_name'],
                 "email": owner_info['email'],
-                "phone": owner_info['phone']
+                "phone": owner_info['phone'],
+                "last_login": owner_info['last_login'],
             })
     
     # Also include pending/declined invitations
     invitations = db.execute(
         text("""
             SELECT ei.id, ei.invited_email, ei.status, ei.token, ei.created_at,
-                   u.first_name, u.last_name, u.phone
+                   u.first_name, u.last_name, u.phone, u.last_login
             FROM entity_invitations ei
             LEFT JOIN users u ON LOWER(u.email) = LOWER(ei.invited_email)
             WHERE ei.entity_type = 'artist' AND ei.entity_id = :aid
@@ -125,6 +128,7 @@ def get_artist_users(
                 "last_name":  inv['last_name'],
                 "email": inv['invited_email'],
                 "phone": inv['phone'],
+                "last_login": inv['last_login'],
                 "invitation_id": inv['id'],
                 "invitation_token": inv['token']
             })
@@ -172,7 +176,8 @@ def get_venue_users(
                 u.first_name,
                 u.last_name,
                 u.email,
-                u.phone
+                u.phone,
+                u.last_login
             FROM entity_users eu
             JOIN users u ON eu.user_id = u.id
             WHERE eu.entity_type = 'venue' AND eu.entity_id = :vid
@@ -190,7 +195,8 @@ def get_venue_users(
     if not owner_in_list:
         owner_info = db.execute(
             text("""
-                SELECT id as user_id, first_name, last_name, email, phone
+                SELECT id as user_id, first_name, last_name, email, phone,
+                       last_login
                 FROM users WHERE id = :uid
             """),
             {"uid": venue_owner}
@@ -205,14 +211,15 @@ def get_venue_users(
                 "first_name": owner_info['first_name'],
                 "last_name": owner_info['last_name'],
                 "email": owner_info['email'],
-                "phone": owner_info['phone']
+                "phone": owner_info['phone'],
+                "last_login": owner_info['last_login'],
             })
     
     # Also include pending/declined invitations
     invitations = db.execute(
         text("""
             SELECT ei.id, ei.invited_email, ei.status, ei.token, ei.created_at,
-                   u.first_name, u.last_name, u.phone
+                   u.first_name, u.last_name, u.phone, u.last_login
             FROM entity_invitations ei
             LEFT JOIN users u ON LOWER(u.email) = LOWER(ei.invited_email)
             WHERE ei.entity_type = 'venue' AND ei.entity_id = :vid
@@ -233,6 +240,7 @@ def get_venue_users(
                 "last_name":  inv['last_name'],
                 "email": inv['invited_email'],
                 "phone": inv['phone'],
+                "last_login": inv['last_login'],
                 "invitation_id": inv['id'],
                 "invitation_token": inv['token']
             })

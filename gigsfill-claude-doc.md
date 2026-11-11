@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-11d (Sixth owner's pass: a logo that goes home, a header that matches, and who was last here):**
+
+  **The tally squares lost their tooltips.** "No need for the hover text on the square buttons, since they now go somewhere when clicked." A square that opens the replies modal explains itself by doing it. The squares in the hover card never had one — they are still plain `<div>`s there, because that card cannot be clicked.
+
+  **The Showcases page logo goes to the artist's calendar.** This reverses the decision in 2026-11-11b: it was wrapped in an `<a>` to `/app/index.html`, and the homepage is the logged-out page, so the one surface meant to get you back into the app put you outside it. It is a bare `<img>` again and the page loads `gf-logo-link.js`, which is how the other 18 app pages do it — the script resolves `?artist_id=`/`?venue_id=` from the URL, falls back to `/api/me`, and **skips any logo already inside an `<a>`**, which is exactly what the old wrapper was doing to it. Verified in a browser: clicking the logo lands on `/app/artist-book-gigs.html?artist_id=42`.
+
+  **The edit pages' headers were a size and a half small.** `artist-edit.html` (and its twin `venue-edit.html`) end their stylesheet with a "COMPACT OVERRIDES — match venue-create-gigs density" block whose `.btn { font-size: 0.75rem !important; padding: 5px 12px !important }` is **unscoped**: written for the page's own form, it caught the shared header too, so the same header drawn next to the calendar's was visibly different. Both pages now carry an `.app-header .btn, .app-header .btn.primary` exemption restoring gigsfill.css's own `600 0.8125rem/1 Inter` and `8px 16px`. The form stays dense — that part was deliberate. Measured with the pages' real CSS and no JS (they redirect without a session): all four of artist-book-gigs / artist-edit / venue-create-gigs / venue-edit now report **13px, 8px/16px, 29px tall, header 60px**. A test ties the exemption's numbers to the `.btn` rule in `gigsfill.css`, so they cannot drift apart the next time the base button changes.
+
+  **A Last Login column on the Users tab** — the team list on the artist and venue calendars (`entity_users`), not the admin Directory, which has had one since 2026-10-12v. `u.last_login` added to four queries in `routes/entity_users.py`: the member query and the invitation join, in each of the two near-identical handlers. The owner back-fill and the invitation rows are **dict literals**, which is where a new field silently goes missing, so each has its own test. Relative in the UI ("just now", "5h ago", "3d ago", then a date), greyed past a week; **"Never"** for someone who has not logged in is deliberately distinct from **"—"** for an invited address with no account. The stamp is naive UTC and gets a `Z` before parsing — without it every login reads eight hours early.
+
+  Files: `app/static/js/showcase-actions.js` (`?v=5`), `app/artist-showcases.html`, `app/artist-edit.html`, `app/venue-edit.html`, `backend/routes/entity_users.py`, `app/static/js/entity-users.js` (`?v=8` on both calendars). 1247 passing, 19 new tests; 12 deliberate breakages, 12 caught — two of which initially slipped through and sharpened the tests that missed them (a `gf-logo-link.js` check satisfied by the word in a comment, and a `'Z'` check satisfied by the `.includes('Z')` beside it).
+
 - **2026-11-11c (Fifth owner's pass: one replies modal, and a page that belongs):**
 
   **The tally squares are buttons into a tabbed replies modal.** Clicking YES / MAYBE / NO opens `GfShowcase.showReplies()` on *that* answer; "Who Replied" opens the same modal on Yes. It used to be a separate hand-written list with all three answers mixed together, so "who are my six maybes" meant reading past the fourteen yeses. Each row carries the name, the address, `+N` for guests and any note they left. The tab counts come from the same `counts()` as the squares, so a tab cannot say 6 while the square it was opened from says 4.
@@ -4716,6 +4728,8 @@ entity_invitations ← pending email invites to join an artist/venue team
 ```
 
 `utils.check_venue_access(db, vid, uid)` and `check_artist_access(db, aid, uid)` are the centralized authorization checks: pass if user is the direct owner OR has an `entity_users` row. `get_all_entity_users(db, type, id)` returns the full list including the owner — used everywhere notifications/emails go out so all team members are notified.
+
+`GET /api/entity-users/{artist|venue}/{id}` returns a **bare array** (see `tests/test_entity_users_contract.py`) of one row per team member, plus the owner back-filled by hand when they have no `entity_users` row, plus pending/declined invitations with `user_id: None`. Every one of those three row shapes carries `last_login` as of 2026-11-11 — the owner back-fill and the invitation rows are built as dict literals, so they are where a new field goes missing. `users.last_login` is stamped by `routes/auth.py` on every successful login and is **naive UTC**: `entity-users.js` appends the `Z` before parsing, or a 9am login in California reads as 1am. Rendered relative ("5h ago", "3d ago"), greyed past a week, "Never" for a user who has not logged in since tracking started, and an em-dash for an invited address with no account.
 
 ### Gigs and slots
 

@@ -290,6 +290,19 @@ def test_the_gig_modal_and_the_card_ask_for_the_live_one():
     assert "tallyHtml(s.tally, s.id)" in PAGE.read_text()
 
 
+def test_a_tally_square_carries_no_tooltip():
+    """Asked for: "no need for the hover text on the square buttons,
+    since they now go somewhere when clicked." A square that opens the
+    replies modal explains itself by doing it."""
+    js = SHARED.read_text()
+    fn = js[js.index("function tallyHtml("):js.index("  /* One delegated")]
+    # Comment lines stripped: the note saying the tooltip went is not the
+    # thing being checked for.
+    code = "\n".join(ln for ln in fn.splitlines()
+                     if not ln.strip().startswith("//"))
+    assert "title=" not in code, code
+
+
 def test_the_squares_are_sized_whichever_element_they_are():
     """The sizing rule once matched only `> div`. The moment the squares
     became buttons they lost their width and the labels spilled out."""

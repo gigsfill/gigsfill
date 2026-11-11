@@ -20,13 +20,17 @@
      gig modal on the calendar. Both degrade to plain text if absent. -->
 <script src="/app/static/js/us-states.js"></script>
 <script src="/app/static/js/city-autocomplete.js"></script>
-<script src="/app/static/js/showcase-actions.js?v=4"></script>
+<script src="/app/static/js/showcase-actions.js?v=5"></script>
 <!-- Branded tooltips. Every other app page loads this; without it the
      title= attributes on this page drew the browser's own white box. -->
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <!-- Upgrades the Artist Profile link to the artist's vanity URL, the same
      way every other artist page does it. -->
 <script src="/app/static/js/vanity-url-editor.js?v=4"></script>
+<!-- The logo goes to the user's calendar, as it does on every other app
+     page. This script resolves which calendar from /api/me and skips any
+     logo already wrapped in an <a> -- so the logo here stays a bare img. -->
+<script src="/app/static/js/gf-logo-link.js?v=1"></script>
 <script>
   /* The tally chrome lives with the code that builds it, so this page and
      the gig modal cannot drift apart on what a "yes" looks like. */
@@ -175,13 +179,13 @@
      because this page is reached without one in the URL. -->
 <header class="app-header">
   <div class="header-inner">
-    <!-- The logo goes home. Wrapped in an <a> rather than left to
-         gf-logo-link.js, which sends it to the user's calendar on the
-         other app pages -- here the owner asked for the homepage, and an
-         <a> is what gf-logo-link checks for before it touches anything. -->
-    <div class="logo"><a href="/app/index.html" title="GigsFill home"><img
+    <!-- Deliberately NOT wrapped in an <a>: gf-logo-link.js (loaded
+         above) wires it to this user's own calendar, which is where the
+         logo goes on every other app page. Wrapping it in an <a> is the
+         one thing that would make that script leave it alone. -->
+    <div class="logo"><img
       src="/app/static/img/gigsfill-logo.png" alt="GigsFill"
-      style="height:44px;width:auto;flex-shrink:0;display:block;"></a></div>
+      style="height:44px;width:auto;flex-shrink:0;display:block;"></div>
     <div class="header-actions">
       <!-- hrefs are filled in by JS from the signed-in user. A bare
            /app/artist-book-gigs.html has no artist_id, and that page
