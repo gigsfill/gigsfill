@@ -8,6 +8,24 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-11f (Eighth owner's pass: who the showcase email goes to):**
+
+  Reported as one thing — *"clicking 'Choose Who' and it says your list is empty"* — and it was three.
+
+  **A ReferenceError on every render.** `_scTruncated` and `_scMailable` were **read** by `_setScCount()` and declared nowhere, so the picker threw after writing its rows and before the "N selected" line — which is why that line was permanently blank. Reproduced in Chromium (`ReferenceError: _scTruncated is not defined`, twice per open) and fixed by declaring them and setting both from the response.
+
+  **The picker asked for one page and called it the list.** `fetch('/api/artist/contacts')` with no `limit` gets `CONTACTS_PAGE` (50). An artist with 300 contacts would tick fifty boxes believing they had chosen everyone. It asks for the server's cap of 500 now, and `_scTruncated` says so when there are more.
+
+  **"Your list is empty" was shown while the request was still in flight** — which is what the owner saw, with two people saved. The picker renders *before* the fetch as well as after, so the first thing anyone sees is "Loading your list…"; when it really is empty it says what to do about it instead.
+
+  **Pasted addresses now count as chosen.** `Add New People` saves to the list, but those people did not exist when the picker was drawn, so with "Choose Who" on they were saved and then **left out of the send** — the opposite of what typing someone into the form means. `import_contacts` returns the ids it touched (added, restored, or already there, never an unsubscribe) and the creation flow unions them into the chosen set.
+
+  **The choice is remembered.** `artist_blasts.recipient_ids` (JSON, **NULL means everyone**) records who was picked; `blast-preview` returns `last_recipient_ids` and the contact list itself, and **Email My List** opens on "Choose Who" with those people ticked. NULL is deliberately not an array naming today's list: a list that has grown must come back as everyone, including whoever joined since. Anyone who has unsubscribed in the meantime is dropped on the way out as well as on the way in, and a pick that has entirely gone falls back to everyone rather than opening an empty picker.
+
+  `gf-modals` buttons take an optional `id`, so the send button can say "Send To 2" and change as boxes are ticked — there was no other way for a dialog's body to reach its own footer.
+
+  Files: `app/static/js/artist-external-gigs.js` (`?v=37`), `app/static/js/showcase-actions.js` (`?v=6`), `app/static/js/gf-modals.js` (`?v=14`, all 16 pages), `backend/services/artist_contacts.py`, `backend/services/artist_blast.py`, `backend/routes/showcases.py`, `backend/db.py`. 1298 passing, 20 new tests; 15 deliberate breakages, 15 caught.
+
 - **2026-11-11e (Seventh owner's pass: a showcase stops reading as a booking, everywhere else it appears):**
 
   **The 4-week digest called a showcase BOOKED.** From the owner's own inbox: `Wed, Dec 02, 2026 · TBD - Thousand Oaks, CA / Slot 1 · 7:00 PM – 10:00 PM · Fridays Past · BOOKED`. Both nights were showcases with no venue. `_fetch_artist_external_gigs_for_digest` hard-codes every external gig's slot status to `'booked'`; it now LEFT JOINs `artist_showcases` and emits `showcase` / `showcase_confirmed` / `booked`, which `_status_badge_html` renders as a violet SHOWCASE chip — the colour it wears on the calendar, in the gig modal and on the Showcases page.

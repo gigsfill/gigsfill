@@ -46,6 +46,14 @@
   let _deadlinePicker = null;     // ...and on the showcase reply-by date
   let _scContacts = [];           // the artist's list, for the picker
   let _scChosen = new Set();      // ids ticked in 'Choose who'
+  // _scTruncated and _scMailable were READ by _setScCount and never
+  // declared anywhere, so every render of the picker threw
+  // "ReferenceError: _scTruncated is not defined" -- after the rows were
+  // written but before the "N selected" line, which is why that line was
+  // always blank. Declared here, set from the response.
+  let _scTruncated = false;       // more on the list than the picker holds
+  let _scMailable = 0;            // how many there really are
+  let _scLoading = false;         // the list is on its way
   let _scLoaded = {};             // showcase rows by id, as last fetched
   let _scByGig = {};              // showcase rows by external_gig_id
 
@@ -1166,21 +1174,33 @@
   // few, or to nobody. Fetched once per modal open.
   async function _refreshShowcaseListCount() {
     const lbl = document.getElementById('extGigScAllLabel');
+    // Rendered now as well as after, so clicking "Choose Who" while this
+    // is in flight shows "Loading your list" rather than the flat lie
+    // "Your list is empty" -- which is exactly what the owner hit, with
+    // two people saved.
+    _scLoading = true;
+    _renderScPicker();
     try {
-      const r = await fetch('/api/artist/contacts', { credentials: 'include' });
+      // Ask for the whole list, up to the server's own cap. Without a
+      // limit this got one PAGE (50) and silently called it the list.
+      const r = await fetch('/api/artist/contacts?limit=500',
+                            { credentials: 'include' });
       const d = await r.json();
       _scContacts = (d.contacts || []).filter(
         c => !c.unsubscribed_at && !c.bounced);
+      _scMailable = typeof d.mailable === 'number' ? d.mailable : _scContacts.length;
+      _scTruncated = _scMailable > _scContacts.length;
       _scChosen = new Set(_scContacts.map(c => c.id));
       if (lbl) {
-        lbl.textContent = _scContacts.length
-          ? `Everyone On My List (${_scContacts.length})`
+        lbl.textContent = _scMailable
+          ? `Everyone On My List (${_scMailable})`
           : 'Everyone On My List (Empty)';
       }
     } catch (e) {
-      _scContacts = [];
+      _scContacts = []; _scMailable = 0; _scTruncated = false;
       if (lbl) lbl.textContent = 'Everyone On My List';
     }
+    _scLoading = false;
     _renderScPicker();
   }
 
@@ -1204,8 +1224,10 @@
           (c.name ? '<span class="sc-mail">' + esc(c.email) + '</span>' : '') +
           '</label>').join('')
       : '<div style="color:var(--text-gray);font-size:0.76rem;padding:6px;">' +
-        (_scContacts.length ? 'Nobody matches that.'
-                            : 'Your list is empty \u2014 add people below.') +
+        (_scLoading ? 'Loading your list\u2026'
+         : _scContacts.length ? 'Nobody matches that.'
+         : 'Nobody saved yet \u2014 paste addresses into Add New People ' +
+           'below. They are saved to your list and emailed this time.') +
         '</div>';
 
     _setScCount();
@@ -1298,8 +1320,18 @@
     const message = (document.getElementById('extGigShowcaseMessage') || {}).value || '';
 
     // Who the artist chose, decided before the modal closed.
+    //
+    // Addresses typed into "Add New People" count as chosen. They were
+    // saved to the list a moment ago by _importShowcaseEmails, and they
+    // are not in _scChosen because they did not exist when the picker
+    // was drawn -- so "Choose Who" plus a pasted address used to save
+    // that person and then leave them out of the send, which is the
+    // opposite of what typing them in means.
     const mode = _scMode();
-    const chosen = (mode === 'some') ? [..._scChosen] : null;
+    const pasted = (imported && Array.isArray(imported.ids)) ? imported.ids : [];
+    const chosen = (mode === 'some')
+      ? [...new Set([..._scChosen, ...pasted])]
+      : null;
 
     fetch(`/api/showcases/${sc.id}/blast-preview`, { credentials: 'include' })
       .then(r => r.json()).catch(() => ({ recipients: 0 }))

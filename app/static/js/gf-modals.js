@@ -21,7 +21,7 @@
  *   showErrorModal(title, message, onClose)         — red-stripe error
  *   closeAllModals()                                — clear stack
  *
- * `buttons` array entries: { text, style?: 'primary'|'ghost'|'danger', onClick? }
+ * `buttons` array entries: { text, style?: 'primary'|'ghost'|'danger', onClick?, id? }
  *   - onClick may return false to prevent the modal from closing (useful for
  *     async confirmation that needs to leave the modal open until done)
  *
@@ -151,6 +151,10 @@
                                 : b.style === 'danger' ? 'danger'
                                 : 'primary');
         btn.textContent = b.text || 'OK';
+        // Optional `id`, so a dialog whose body changes what the button
+        // should say can find it. Nothing else here is addressable from
+        // the body's own script.
+        if (b.id) btn.id = b.id;
         btn.onclick = () => {
           let stayOpen = false;
           // Accept both `onClick` (new convention) and `action` (legacy convention
@@ -221,7 +225,7 @@
   // ── Public helpers ─────────────────────────────────────────────────────
 
   // showStyledModal(title, content, buttons, opts)
-  //   buttons: [{ text, style: 'primary'|'ghost'|'danger', onClick }]
+  //   buttons: [{ text, style: 'primary'|'ghost'|'danger', onClick, id? }]
   //   opts:    { size, tone, dismissible, onClose, bodyFlush }
   window.showStyledModal = function (title, content, buttons, opts) {
     const o = Object.assign({ title, content, buttons }, opts || {});

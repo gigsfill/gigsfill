@@ -247,8 +247,24 @@ def import_contacts(db, artist_id, blob, source="paste"):
     logger.info("[ArtistContacts] artist %s imported %d new, %d updated, "
                 "%d restored, %d skipped, %d over cap", artist_id, added,
                 updated, restored, len(parsed["skipped"]), over)
+    # The ids of everyone in THIS paste -- new, restored, or already
+    # there. The showcase form pastes addresses and picks people in the
+    # same breath, and someone typed into the box on purpose has plainly
+    # been chosen; without this they were saved to the list and left out
+    # of the send. Unsubscribes are excluded: pasting an address back
+    # does not undo somebody's opt-out, so it must not reappear as a
+    # ticked recipient either.
+    ids = []
+    if rows:
+        found = db.execute(
+            text("SELECT id, email FROM artist_contacts "
+                 "WHERE artist_id = :a AND deleted_at IS NULL "
+                 "AND unsubscribed_at IS NULL"),
+            {"a": artist_id}).mappings().all()
+        wanted = {r["email"] for r in rows}
+        ids = [int(f["id"]) for f in found if f["email"] in wanted]
     return {"added": added, "updated": updated, "restored": restored,
-            "skipped": parsed["skipped"],
+            "skipped": parsed["skipped"], "ids": ids,
             "duplicates": parsed["duplicates"], "over_cap": over,
             "total": count_contacts(db, artist_id)}
 

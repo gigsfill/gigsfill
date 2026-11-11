@@ -28,6 +28,7 @@ PUBLIC SURFACE
     is random rather than sequential — otherwise anyone could walk every
     artist's list of who is coming.
 """
+import json
 import logging
 import re
 import secrets
@@ -739,4 +740,36 @@ def blast_preview(showcase_id: int, user=Depends(get_current_user),
                      WHERE artist_id = :a AND showcase_id = :s
                      ORDER BY id DESC LIMIT 10"""),
             {"a": artist_id, "s": showcase_id}).mappings().all()],
+        # WHO it went to last time. null = everyone, which is not the
+        # same as a list that happens to name everybody: a list that has
+        # grown since must come back offering the new people too.
+        # Intersected with the mailable list on the way out as well as on
+        # the way in, so an address that unsubscribed since cannot come
+        # back pre-ticked.
+        "last_recipient_ids": _last_recipient_ids(db, artist_id, showcase_id,
+                                                  people),
+        # The list itself, so the picker does not need a second request
+        # and cannot show a different set from the one being counted.
+        "contacts": [{"id": p["id"], "email": p["email"],
+                      "name": p.get("name") or ""} for p in people],
     }
+
+
+def _last_recipient_ids(db, artist_id, showcase_id, mailable):
+    """The ids picked on the last send of THIS showcase, or None for
+    "everyone". Anything no longer mailable is dropped."""
+    raw = db.execute(
+        text("""SELECT recipient_ids FROM artist_blasts
+                 WHERE artist_id = :a AND showcase_id = :s
+                 ORDER BY id DESC LIMIT 1"""),
+        {"a": artist_id, "s": showcase_id}).scalar()
+    if not raw:
+        return None
+    try:
+        ids = set(int(i) for i in json.loads(raw))
+    except (ValueError, TypeError):
+        return None
+    live = [p["id"] for p in mailable if p["id"] in ids]
+    # Everybody picked has since gone. Offering an empty picker would be
+    # a dialog with nothing to send to; "everyone" is the honest default.
+    return live or None

@@ -28,6 +28,7 @@ THE RISK, STATED PLAINLY
     None of this makes a bought list safe. It makes an honest list
     deliverable and a dishonest one visible.
 """
+import json
 import logging
 from datetime import timedelta
 
@@ -322,12 +323,19 @@ def send_blast(db, artist_id, showcase_id, message, subject=None,
     subject = (str(subject or "").strip()
                or default_subject(artist_name))[:160]
 
+    # WHO was picked, so the next send can offer the same people back
+    # rather than making the artist tick fourteen boxes again. NULL, not
+    # an array of everyone: a list that has grown since must come back as
+    # "everyone" and not as yesterday's everyone.
+    picked = (json.dumps(sorted(p["id"] for p in people))
+              if contact_ids is not None else None)
     row = db.execute(
         text("""INSERT INTO artist_blasts
-                   (artist_id, showcase_id, subject, body, recipient_count)
-                VALUES (:a, :s, :subj, :body, :n)"""),
+                   (artist_id, showcase_id, subject, body, recipient_count,
+                    recipient_ids)
+                VALUES (:a, :s, :subj, :body, :n, :ids)"""),
         {"a": artist_id, "s": showcase_id, "subj": subject,
-         "body": str(message)[:4000], "n": len(people)})
+         "body": str(message)[:4000], "n": len(people), "ids": picked})
     db.commit()
     blast_id = db.execute(
         text("SELECT id FROM artist_blasts WHERE artist_id = :a "

@@ -2617,6 +2617,12 @@ def setup_database():
     """)
     c2.execute("CREATE INDEX IF NOT EXISTS idx_artist_blasts_artist "
                "ON artist_blasts(artist_id, created_at)")
+    # 2026-11-11: WHO was picked, as a JSON array of artist_contacts ids.
+    # NULL means everyone mailable, which is not the same as an empty
+    # list and must stay distinguishable: the next send offers last
+    # time's selection back, and "everyone" has to come back as everyone
+    # even after the list has grown.
+    _add_columns(c2, "artist_blasts", ["recipient_ids TEXT"])
 
     # Venues an artist has pitched with a showcase's headcount. One row
     # per send, so the artist can see who they have already asked -- the

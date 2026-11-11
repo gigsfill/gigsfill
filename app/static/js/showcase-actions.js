@@ -85,7 +85,32 @@
     ".gfsc-row .gfsc-state { flex:0 0 86px; }",
     ".gfsc-req { color:#f87171; }",
     ".gfsc-hint { font-size:0.72rem; color:#94a3b8; margin-top:4px; }",
-    ".gfsc-err { color:#fca5a5; font-size:0.78rem; min-height:16px; margin-top:4px; }"
+    ".gfsc-err { color:#fca5a5; font-size:0.78rem; min-height:16px; margin-top:4px; }",
+    /* Who it goes to. Two choices and a list -- the list is only on
+       screen while "choose who" is picked, because an open list of
+       everybody is a wall of addresses in a dialog about writing an
+       email. */
+    ".gfsc-who { display:flex; gap:16px; margin-bottom:9px; font-size:0.82rem; }",
+    ".gfsc-who label { display:flex; gap:6px; align-items:center;",
+    "  cursor:pointer; color:#cbd5e1; white-space:nowrap; }",
+    ".gfsc-who input { accent-color:#8b5cf6; }",
+    ".gfsc-pick { border:1px solid rgba(255,255,255,0.12); border-radius:8px;",
+    "  background:#0f1219; margin-bottom:11px; }",
+    ".gfsc-pick .hd { display:flex; gap:12px; align-items:center;",
+    "  padding:7px 10px; border-bottom:1px solid rgba(255,255,255,0.08);",
+    "  font-size:0.74rem; color:#94a3b8; }",
+    ".gfsc-pick .hd button { background:none; border:0; padding:0; cursor:pointer;",
+    "  font-family:inherit; font-size:0.74rem; color:#a78bfa; text-decoration:underline; }",
+    ".gfsc-pick .hd .n { margin-left:auto; }",
+    ".gfsc-pick .rows { max-height:190px; overflow:auto; padding:4px; }",
+    ".gfsc-pick .rows label { display:flex; gap:8px; align-items:center;",
+    "  padding:5px 7px; border-radius:6px; cursor:pointer; font-size:0.82rem;",
+    "  color:#e2e8f0; }",
+    ".gfsc-pick .rows label:hover { background:rgba(255,255,255,0.05); }",
+    ".gfsc-pick .rows .who { flex:1 1 auto; min-width:0; overflow:hidden;",
+    "  text-overflow:ellipsis; white-space:nowrap; }",
+    ".gfsc-pick .rows .mail { flex:0 0 auto; color:#94a3b8; font-size:0.74rem; }",
+    ".gfsc-pick .rows input { accent-color:#8b5cf6; }"
   ].join("\n");
 
   function style() { return "<style>" + CSS + "</style>"; }
@@ -644,6 +669,82 @@
    * Shared, because this is reachable from the Showcases page and the
    * creation flow quotes the same words.
    */
+  /* Who it goes to.
+   *
+   * Everyone is the default and the common case. "Choose who" exists for
+   * the second and third send -- ask the ones who have not answered, ask
+   * the people in that town -- and when it is used, the choice is
+   * remembered: the next time this dialog opens for the same showcase,
+   * the same people are already ticked (see _last_recipient_ids on the
+   * server, which drops anyone who has unsubscribed since).
+   */
+  function pickerHtml(people, chosen) {
+    var all = !chosen;
+    var rows = people.map(function (p) {
+      var named = !!(p.name && String(p.name).trim());
+      return '<label><input type="checkbox" class="gfsc-cb" value="' + p.id + '"' +
+        (all || chosen.indexOf(p.id) >= 0 ? " checked" : "") + ">" +
+        '<span class="who">' + esc(named ? p.name : p.email) + "</span>" +
+        (named ? '<span class="mail">' + esc(p.email) + "</span>" : "") +
+        "</label>";
+    }).join("");
+    return '<div class="gfsc-who">' +
+        '<label><input type="radio" name="gfsc-who" value="all"' +
+        (all ? " checked" : "") + '> Everyone (' + people.length + ")</label>" +
+        '<label><input type="radio" name="gfsc-who" value="some"' +
+        (all ? "" : " checked") + "> Choose Who</label>" +
+      "</div>" +
+      '<div class="gfsc-pick" id="gfsc-pick"' + (all ? ' style="display:none;"' : "") + ">" +
+        '<div class="hd"><button type="button" id="gfsc-pick-all">Select All</button>' +
+        '<button type="button" id="gfsc-pick-none">Clear</button>' +
+        '<span class="n" id="gfsc-pick-n"></span></div>' +
+        '<div class="rows">' + rows + "</div>" +
+      "</div>";
+  }
+
+  /* The ids to send, or null for everyone. Null and "every box happens to
+     be ticked" are different answers: null means the server mails whoever
+     is mailable at send time. */
+  function pickedIds() {
+    var mode = document.querySelector('input[name="gfsc-who"]:checked');
+    if (!mode || mode.value === "all") return null;
+    return Array.prototype.map.call(
+      document.querySelectorAll(".gfsc-cb:checked"),
+      function (b) { return +b.value; });
+  }
+
+  function wirePicker() {
+    var pick = $("gfsc-pick");
+    if (!pick) return;
+    var count = function () {
+      var n = document.querySelectorAll(".gfsc-cb:checked").length;
+      var lbl = $("gfsc-pick-n");
+      if (lbl) lbl.textContent = n + " selected";
+      var send = document.getElementById("gfsc-sendbtn");
+      var ids = pickedIds();
+      if (send) send.textContent = "Send To " + (ids ? ids.length : _allCount);
+    };
+    Array.prototype.forEach.call(
+      document.querySelectorAll('input[name="gfsc-who"]'), function (r) {
+        r.addEventListener("change", function () {
+          pick.style.display = r.value === "some" && r.checked ? "" : "none";
+          count();
+        });
+      });
+    pick.addEventListener("change", count);
+    var set = function (on) {
+      Array.prototype.forEach.call(document.querySelectorAll(".gfsc-cb"),
+        function (b) { b.checked = on; });
+      count();
+    };
+    var a = $("gfsc-pick-all"), n = $("gfsc-pick-none");
+    if (a) a.addEventListener("click", function () { set(true); });
+    if (n) n.addEventListener("click", function () { set(false); });
+    count();
+  }
+
+  var _allCount = 0;
+
   async function emailList(showcaseId, onDone) {
     var pre;
     try {
@@ -655,14 +756,18 @@
     if (pre.blocked) return window.showErrorModal("Not Right Now", pre.blocked);
 
     var subject = pre.last_subject || pre.default_subject || "";
+    var people = pre.contacts || [];
+    _allCount = pre.recipients;
+    // null unless a previous send picked particular people, in which case
+    // those come back ticked and the dialog opens on "choose who".
+    var chosen = pre.last_recipient_ids || null;
 
     window.showStyledModal(
       "Email My List",
       style() +
-      '<p style="margin:0 0 14px;font-size:0.9rem;line-height:1.6;">' +
-      "This goes to <strong>" + pre.recipients + "</strong> " +
-      (pre.recipients === 1 ? "person" : "people") +
-      " on your list, with a link to your page.</p>" +
+      '<p style="margin:0 0 11px;font-size:0.9rem;line-height:1.6;">' +
+      "This goes to the people you pick below, with a link to your page.</p>" +
+      pickerHtml(people, chosen) +
 
       '<div class="gfsc-subject" id="gfsc-subjrow">' +
       "<span><strong>Subject:</strong> " + esc(subject) + "</span>" +
@@ -686,16 +791,23 @@
       [
         { text: "Cancel", style: "ghost" },
         { text: "Send To " + pre.recipients, style: "primary",
+          id: "gfsc-sendbtn",
           onClick: async function () {
             var message = ($("gfsc-blast") || {}).value || "";
             if (!message.trim()) {
               return fail("gfsc-err", "Write a line or two first.");
             }
+            var ids = pickedIds();
+            if (ids && !ids.length) {
+              return fail("gfsc-err",
+                "Tick at least one person, or switch to Everyone.");
+            }
             fail("gfsc-err", "");
             try {
+              var body = { subject: val("gfsc-subject"), message: message };
+              if (ids) body.contact_ids = ids;
               var out = await window.apiPostSafe(
-                "/api/showcases/" + showcaseId + "/blast",
-                { subject: val("gfsc-subject"), message: message });
+                "/api/showcases/" + showcaseId + "/blast", body);
               if (window.closeAllModals) window.closeAllModals();
               window.showSuccessModal("Sent",
                 "Went to " + out.sent + " of " + out.recipients +
@@ -708,6 +820,8 @@
       ],
       { size: "md", tone: "" }
     );
+
+    wirePicker();
 
     var edit = $("gfsc-subjedit");
     if (edit) edit.addEventListener("click", function () {
