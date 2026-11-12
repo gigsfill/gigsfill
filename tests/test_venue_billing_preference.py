@@ -299,3 +299,45 @@ def test_the_banner_has_no_stray_percent_sign_left_in_the_markup():
             / "app/venue-create-gigs.html").read_text()
     assert 'service fee of <span id="venueFeePercent">…</span>.' in html
     assert 'id="venueFeePercent">…</span>%' not in html
+
+
+# ── the words on the panel ────────────────────────────────────────────────
+
+def panel_js():
+    from pathlib import Path
+    return (Path(__file__).resolve().parents[1]
+            / "app/static/js/venue-billing-mode.js").read_text()
+
+
+def test_the_full_service_pill_names_the_gig_fee_as_well_as_ours():
+    """The owner, 2026-11-12: "10% of the gig fee ($5 minimum)" has to become
+    "Your published Gig Fee + 10% of Gig Fee ($5 minimum)". The card is
+    charged the artist's pay AND our fee, and the first phrasing read as
+    though the fee were the whole charge — understating it by an order of
+    magnitude."""
+    js = panel_js()
+    assert 'Your published Gig Fee + " + rate + "% of Gig Fee' in js
+    assert '"% of the gig fee"' not in js
+
+
+def test_no_price_is_written_into_the_panel():
+    """Both numbers follow platform_settings. A literal here is how the
+    panel and the invoice come apart."""
+    js = panel_js()
+    for literal in ('"10%', "'10%", '"$5', "'$5", '"5%', "'5%"):
+        assert literal not in js, literal
+
+
+def test_the_panel_spells_check_the_american_way():
+    js = panel_js()
+    assert "cash, check," in js
+    assert "cheque" not in js
+
+
+def test_saving_does_not_raise_a_success_dialog():
+    """The radio and the price pill have already moved by then; a modal
+    that only restates the screen is one more thing to dismiss (the owner,
+    2026-11-12). The failure path keeps its dialog."""
+    js = panel_js()
+    assert '"Saved"' not in js
+    assert '"Could not change this"' in js

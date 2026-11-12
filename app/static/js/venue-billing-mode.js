@@ -73,7 +73,7 @@
 
     var fs = state.full_service, sp = state.self_pay;
     var rate = fs.rate_percent;
-    var fsPrice = rate + "% of the gig fee" +
+    var fsPrice = "Your published Gig Fee + " + rate + "% of Gig Fee" +
       (fs.min_fee_dollars ? " (" + money(fs.min_fee_dollars) + " minimum)" : "") +
       (fs.max_fee_dollars ? ", capped at " + money(fs.max_fee_dollars) : "");
 
@@ -102,7 +102,7 @@
         note: needCard
           ? "Add a payment method above first — the monthly booking fee is billed to it."
           : "",
-        tip: "You pay the artist however you like — cash, cheque, your own " +
+        tip: "You pay the artist however you like — cash, check, your own " +
              "transfer — and GigsFill never touches that money. We charge only " +
              "for the booking tools: " + sp.summary + ", billed once a month on " +
              "the " + ordinal(sp.billing_day) + " rather than per gig" +
@@ -266,14 +266,7 @@
       render();                                   // the radio goes back
       return;
     }
-    await load();
-    if (window.showPaymentModal) {
-      window.showPaymentModal("Saved",
-        mode === "self_pay"
-          ? "You pay your artists directly from your next booking on."
-          : "GigsFill pays your artists from your next booking on.",
-        "success");
-    }
+    await load();      // the panel re-renders; it IS the confirmation
   }
 
   async function load() {
