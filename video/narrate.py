@@ -35,12 +35,21 @@ import wave
 ROOT = pathlib.Path(__file__).resolve().parent
 SCRIPTS = ROOT / "scripts"
 CACHE = SCRIPTS / "_voice"
-# 2.5, not the newer 3.8: measured on the same line, 3.8 SPEAKS the style
-# prompt ("Read calmly and plainly:" added 2.5 seconds of someone saying
-# "read calmly and plainly"), while 2.5 applies it -- 2.93s bare against
-# 4.09s styled, which is the same words delivered slower. It returns raw
-# L16 PCM rather than a wav container, which `speak` wraps.
-MODEL = "gemini-2.5-flash-preview-tts"
+# Two models, and the choice is a trade.
+#
+# gemini-2.5-flash-preview-tts takes a style prompt properly: measured on
+# one line, 2.93s bare against 4.09s styled -- the same words, delivered
+# slower. gemini-3.8-flash-tts does not; it SPEAKS the instruction
+# ("Read calmly and plainly:" came back as 2.5 extra seconds of someone
+# saying "read calmly and plainly").
+#
+# But the free tier gives 2.5 ten requests a DAY, which is not enough for
+# one eight-line video, let alone a second take. 3.8 is the one with room
+# to work, so it is the default and STYLE is empty -- a style prompt here
+# would be read out loud. Set --model for the other one when the quota
+# allows and the delivery matters more than the number of takes.
+MODEL = "gemini-3.8-flash-tts"
+STYLED_MODEL = "gemini-2.5-flash-preview-tts"
 
 # Google's prebuilt voices worth auditioning for this. The default is a
 # low, unhurried one: the videos are 60 seconds of somebody showing you
@@ -53,6 +62,11 @@ DEFAULT_VOICE = "Charon"
 # it to stop performing.
 STYLE = ("Say in a calm, plain, unhurried voice, like someone showing a "
          "colleague their tool rather than selling it: ")
+
+
+def style_for(model):
+    """Only the model that applies the instruction gets one."""
+    return STYLE if model == STYLED_MODEL else ""
 
 
 def api_key():
@@ -78,9 +92,9 @@ def _pace():
     _last_call[0] = time.monotonic()
 
 
-def speak(key, text, voice, dest: pathlib.Path, tries=4):
+def speak(key, text, voice, dest: pathlib.Path, tries=4, model=MODEL):
     body = {
-        "contents": [{"parts": [{"text": STYLE + text}]}],
+        "contents": [{"parts": [{"text": style_for(model) + text}]}],
         "generationConfig": {
             "responseModalities": ["AUDIO"],
             "speechConfig": {"voiceConfig": {
@@ -89,7 +103,7 @@ def speak(key, text, voice, dest: pathlib.Path, tries=4):
     }
     req = urllib.request.Request(
         f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{MODEL}:generateContent",
+        f"{model}:generateContent",
         data=json.dumps(body).encode(),
         headers={"Content-Type": "application/json", "x-goog-api-key": key})
     _pace()
@@ -108,7 +122,7 @@ def speak(key, text, voice, dest: pathlib.Path, tries=4):
             print(f"  (rate limited, waiting {delay:.0f}s)", file=sys.stderr)
             time.sleep(delay)
             _last_call[0] = 0.0
-            return speak(key, text, voice, dest, tries - 1)
+            return speak(key, text, voice, dest, tries - 1, model)
         sys.exit(f"TTS failed ({e.code}): {msg}")
     part = data["candidates"][0]["content"]["parts"][0]["inlineData"]
     raw = base64.b64decode(part["data"])
@@ -189,6 +203,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("slug")
     ap.add_argument("--voice", default=DEFAULT_VOICE)
+    ap.add_argument("--model", default=MODEL,
+                    help=f"{MODEL} (default) or {STYLED_MODEL}")
     ap.add_argument("--voices", action="store_true",
                     help="speak the first line in every voice and stop")
     ap.add_argument("--length", type=float, default=None,
@@ -202,16 +218,16 @@ def main():
         out = CACHE / "auditions"
         for v in VOICES:
             dest = out / f"{v}.wav"
-            speak(key, lines[0][1], v, dest)
+            speak(key, lines[0][1], v, dest, model=args.model)
             print(f"{v:10s} {duration(dest):4.1f}s  {dest}")
         return
 
     clips = []
     for start, text in lines:
-        h = hashlib.sha1(f"{args.voice}|{MODEL}|{text}".encode()).hexdigest()[:12]
+        h = hashlib.sha1(f"{args.voice}|{args.model}|{text}".encode()).hexdigest()[:12]
         dest = CACHE / args.slug / f"{h}.wav"
         if not dest.exists():
-            speak(key, text, args.voice, dest)
+            speak(key, text, args.voice, dest, model=args.model)
         clips.append((start, dest))
         print(f"  {start:5.1f}s  {duration(dest):4.1f}s  {text[:58]}")
 

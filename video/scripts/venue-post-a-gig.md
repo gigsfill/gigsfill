@@ -20,13 +20,18 @@ arrives after the click is narration explaining what you just watched.
 | 5 | 0:33 | "Need two acts? Add a second slot, with its own hours and its own pay." | Slot 2: 10 to 12, two hundred, DJ. |
 | 6 | 0:50 | "Anything they should know goes in the notes." | Load-in note typed. |
 | 7 | 0:56 | "Post it, and it's live to every artist in range." | Create Gig. The night that was empty now carries the gig. |
-| — | 1:02 | "No listing fee, nothing monthly. You pay when the gig is booked and played." | **Close card** — gigsfill.com |
+| — | 1:02 | "No listing fee, nothing monthly. You pay after the gig is played." | **Close card** — gigsfill.com |
 
 ## Notes to self when cutting
 
 * Line 7 is the one that has to land. Everything before it is setup.
 * Do not say "easy" or "simple" anywhere. Show it taking a minute and
   let the viewer conclude it.
+* **Nothing is charged at booking.** The venue's card is charged after
+  the gig has been played, and the artist's payout fires the day after
+  that. The first draft of the close card said "Pay when it's booked",
+  which is the sentence a venue repeats to their boss, and it was wrong
+  (the owner caught it, 2026-11-12).
 * The fee line must match `platform_settings` on the day it is recorded
   (today: 10% of the gig fee, $5 minimum, charged after the gig). Quote
   the rate, never the venue's 100% *share* of the fee — that is the

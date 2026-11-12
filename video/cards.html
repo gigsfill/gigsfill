@@ -18,6 +18,16 @@
   Close: the same logo, the address, and one line of why.
 -->
 <style>
+  /* The brand face is Thonburi, which ships with macOS and is on no font
+     CDN. Install it on the box (any .ttf/.ttc into /usr/local/share/fonts
+     then `fc-cache -f`) and Chromium picks it up by family name -- which
+     is why it is named first here rather than loaded with @font-face: a
+     .ttc collection is not reliably loadable that way.
+
+     make_cards.py checks which family actually rendered and refuses to
+     render frames in a fallback without saying so. A card quietly set in
+     the wrong face is the kind of thing nobody notices until it is on
+     YouTube. */
   @font-face {
     font-family: "Montserrat";
     src: url("fonts/montserrat-var.woff2") format("woff2");
@@ -27,18 +37,19 @@
 
   :root {
     --ink: #ffffff;
-    --violet: #8b5cf6;            /* the logo's purple */
-    --dim: #9aa0ad;
+    --violet: #8b5cf6;            /* brand purple */
+    --black: #231f20;             /* brand black -- not #000 */
+    --dim: #9d9799;               /* the black, lifted; keeps the warm cast */
   }
 
   html, body {
     margin: 0; padding: 0;
     width: 1920px; height: 1080px;
-    background: #000;
+    background: var(--black);
     overflow: hidden;
   }
   body {
-    font-family: "Montserrat", system-ui, sans-serif;
+    font-family: "Thonburi", "Montserrat", system-ui, sans-serif;
     color: var(--ink);
     -webkit-font-smoothing: antialiased;
   }
@@ -74,13 +85,13 @@
 
   #feature { top: 760px; }
   #feature .word {
-    font-weight: 900; font-size: 104px; letter-spacing: -0.01em;
+    font-weight: 700; font-size: 104px; letter-spacing: -0.01em;
   }
 
   /* ── close card ─────────────────────────────────────────────────── */
   #url { top: 640px; }
   #url .word {
-    font-weight: 900; font-size: 88px; letter-spacing: 0.01em;
+    font-weight: 700; font-size: 88px; letter-spacing: 0.01em;
     color: var(--violet);
   }
 
@@ -175,7 +186,7 @@
   // The renderer waits on this: a frame painted before the webfont or the
   // logo has loaded is a frame in DejaVu Sans with a hole in it.
   window.cardReady = (async function () {
-    await document.fonts.load('900 104px "Montserrat"');
+    await document.fonts.load('700 104px "Montserrat"');
     await document.fonts.load('700 56px "Montserrat"');
     await document.fonts.ready;
     var img = document.querySelector("#logo img");
@@ -184,6 +195,38 @@
     }
     return true;
   })();
+
+  /** Which family the browser really used for the big type.
+   *
+   * By measuring, not by asking. `document.fonts.check('104px "Thonburi"')`
+   * returns TRUE on a machine with no Thonburi on it -- the method only
+   * reports on @font-face rules it has loaded, and assumes any other
+   * family is a system font that exists. It cheerfully certified a card
+   * set in Montserrat as Thonburi (2026-11-12).
+   *
+   * So: set the string in `"Candidate", monospace` and in `monospace`
+   * alone. If the candidate is missing, the text falls through to
+   * monospace and the two widths are identical. If it is present, a
+   * proportional face measures differently.
+   */
+  window.renderedFamily = function () {
+    var SAMPLE = "GIGSFILL Calendar Post a Gig 0123";
+    var ctx = document.createElement("canvas").getContext("2d");
+    function width(stack) {
+      ctx.font = '700 104px ' + stack;
+      return ctx.measureText(SAMPLE).width;
+    }
+    var mono = width("monospace");
+    var el = document.getElementById("featureText");
+    var want = getComputedStyle(el).fontFamily.split(",")
+                 .map(function (f) { return f.trim().replace(/^["']|["']$/g, ""); });
+    for (var i = 0; i < want.length; i++) {
+      var f = want[i];
+      if (f === "monospace" || f === "sans-serif" || f === "system-ui") continue;
+      if (Math.abs(width('"' + f + '", monospace') - mono) > 0.5) return f;
+    }
+    return "(fallback)";
+  };
 })();
 </script>
 </body>

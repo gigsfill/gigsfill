@@ -34,10 +34,19 @@ W, H = 1920, 1080
 # What the close card says. Venues and artists are told different true
 # things: a venue's question is what it costs, an artist's is whether
 # there is anything here for them.
+# What the close card says. Venues and artists are told different true
+# things: a venue's question is what it costs, an artist's is whether
+# there is anything here for them.
+#
+# "Pay when it's booked" was wrong and the owner caught it (2026-11-12):
+# nothing is charged at booking. The venue's card is charged after the
+# gig has been played, and the artist's payout fires the day after that.
+# Getting this backwards in a video is worse than in a help page -- it
+# is the sentence a venue repeats to their boss.
 CTA = {
-    "VENUES":  ["Post a gig. Pay when it's booked.",
+    "VENUES":  ["Post a gig. Pay after it's played.",
                 "No monthly fees · No subscriptions"],
-    "ARTISTS": ["Find gigs. Get paid on time.",
+    "ARTISTS": ["Find gigs. Get paid the day after.",
                 "Always free for artists"],
 }
 
@@ -75,6 +84,8 @@ def main():
     ap.add_argument("--open-seconds", type=float, default=3.2)
     ap.add_argument("--close-seconds", type=float, default=4.0)
     ap.add_argument("--keep-frames", action="store_true")
+    ap.add_argument("--require-font", default=None,
+                    help="fail unless the type renders in this family")
     args = ap.parse_args()
 
     work = pathlib.Path(tempfile.mkdtemp(prefix="gf-cards-"))
@@ -89,6 +100,21 @@ def main():
             # Fonts and the logo, before any frame is painted.
             page.evaluate("() => window.cardReady")
             page.wait_for_function("() => document.fonts.status === 'loaded'")
+
+            # Which face actually rendered. The brand font is Thonburi,
+            # which is not installed on every machine that might build
+            # these, and a card silently set in the fallback is the kind
+            # of thing nobody notices until it is on YouTube.
+            page.evaluate("([o, t]) => window.renderCard(o, t)",
+                          [{"kind": "open", "audience": args.audience,
+                            "feature": args.feature}, 9])
+            family = page.evaluate("() => window.renderedFamily()")
+            print(f"type set in: {family}")
+            if args.require_font and family != args.require_font:
+                browser.close()
+                sys.exit(f"wanted {args.require_font}, got {family} -- "
+                         f"install the font (any .ttf/.ttc into "
+                         f"/usr/local/share/fonts, then `fc-cache -f`)")
 
             for kind, secs in (("open", args.open_seconds),
                                ("close", args.close_seconds)):
