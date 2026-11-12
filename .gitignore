@@ -67,3 +67,5 @@ data/geoip/
 
 # ─── Video renders (large binaries; scripts and source are tracked) ────────
 video/out/
+video/scripts/_voice/
+video/scripts/*.wav

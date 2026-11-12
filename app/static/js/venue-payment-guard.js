@@ -17,6 +17,21 @@
       if (!res.ok) return;
       const data = await res.json();
 
+      // A demo venue can never have a card, and it exists to be shown to a
+      // real business. `/payment-status` was taught that on 2026-10-14 --
+      // "a mockup that opens on Venue Suspended is worse than no mockup" --
+      // and returns `is_test` so the pages can skip this gate. The create-gig
+      // gate respects it; this guard did not, and the test lives one `||`
+      // away from the status it was given: `!data.has_card` fires even when
+      // the status it just read says "active". So every demo venue opened on
+      // "Venue Suspended -- you cannot create new gigs". 2026-11-11.
+      if (data.is_test) {
+        window._venuePaymentStatus = data;
+        dismissSuspensionModal();
+        suspensionActive = false;
+        return;
+      }
+
       if (data.payment_status === 'suspended' || !data.has_card) {
         // Check if onboarding is still incomplete — if so, let the checklist handle it
         try {

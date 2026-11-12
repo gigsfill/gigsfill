@@ -54,6 +54,36 @@ never production:
 It is the same code and the same CSS, so it is the same product on
 screen.
 
+    video/demo_env.py   builds the scratch DB, starts the instance on
+                        :8099, signs up the cast through the real
+                        signup endpoint, and deals the month
+    video/cursor.js     a cursor the recording can see (Playwright moves
+                        a real mouse; nothing in the frame shows it)
+    video/record.py     drives a flow and assembles the cut
+    video/explore.py    for writing a flow: stand it up, click around,
+                        dump what the page calls its buttons
+
+Two things the scratch instance needs that a real account does not:
+`email_verified`, and the rows that say the venue is set up (a card, tax
+settings, the checklist's visit log). Without them a new account opens
+on the Setup Checklist, which is a different video. The demo venue is
+also `is_test`, which is the product's own flag for "this exists to be
+shown to a real business".
+
+Known artifact: `/api/stripe/venue/{id}/payment-method` 500s on the
+demo instance because it has no Stripe keys. It is invisible on screen
+and does not happen in production, where Stripe is configured.
+
+Run a take:
+
+    systemd-run --scope -q -p MemoryMax=2000M -p MemorySwapMax=0 \
+      /opt/tools/pw-venv/bin/python video/record.py venue-post-a-gig
+
+A failed take screenshots itself to `out/<slug>-FAILED.png`. The reason
+is always on screen -- the first three failures here were a form
+validation the flow had not satisfied, a hidden element matched by a
+careless selector, and a login racing a redirect.
+
 ### The narration
 
 Written here as `scripts/<slug>.md`: the spoken lines, and beside each
