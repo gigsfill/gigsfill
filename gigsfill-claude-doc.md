@@ -8,6 +8,28 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-12e (A reminder that sent nothing, and the reason that was lucky):**
+
+  **"Remind Artists Now" returned 200 and delivered nothing.** Gig 629, reported by the owner. The log: `[REMIND] SMTP not configured — nothing sent` / `sent=0/6`.
+
+  `gig_reminders._smtp()` kept **its own copy** of the mail-configuration check and required a password. There is no password. DigitalOcean blocks outbound SMTP from this droplet, so `email_service._smtp_send` goes out through the **Zoho Mail HTTPS API** and ignores these credentials entirely; `platform_email_password` is legitimately empty while the running service has three Zoho accounts configured. This is the guard that took **all** platform mail down for forty hours on 2026-10-14, reintroduced in one feature because the condition was copied instead of shared. A password now matters only when there is no Zoho transport, i.e. local dev against a real SMTP server. One test greps the whole backend for the condition coming back.
+
+  **And the transport being broken is the only reason this was not a disaster.** Fixing it would have made the send real — from **Venue Demo** (`is_test=1`), on a platform where **every venue was a demo and 18 of 26 artists were real people**, to every real artist within twenty miles, about a gig that does not exist. The owner saw it first: *"if I'm emailing artists within the area that a gig is open, that looks bad... just realized this is a serious problem."*
+
+  **The rule already existed and the manual path had never learned it.** The scheduler's automatic blasts carry `JOIN venues v ON ... COALESCE(v.is_test, 0) = 0` with the comment *"A test venue never solicits real artists"*, and `open_gig_digest` does the same. "Remind Artists Now" resolves its **own** recipients, so it bypassed all of that. The guard now lives in `_SHARED_EXCLUSIONS`, the fragment the preferred query and the radius query both splice in, so the two cannot drift apart on it:
+
+  ```sql
+  AND (:venue_is_test = 0 OR COALESCE(a.is_test, 0) = 1)
+  ```
+
+  A demo venue still reaches demo artists, so the feature can be shown and filmed; it simply cannot reach anyone real.
+
+  **Residue worth knowing:** the failed send still stamped `radius_blast_token` on gig 629 before the mail step, and per 2026-10-12j a stamped token also silently waives the venue's frequency limit. The cooldown, by contrast, rolled itself back correctly.
+
+  *Verification:* 5 + 5 tests, 3 deliberate breakages, 3 caught. The test fixture needed eight columns and five tables added to the conftest mirror (`artists.is_test/latitude/longitude/band_formats/styles/has_own_equipment`, `venues.artist_frequency_days`, `gig_slots.requires_equipment`, `gig_waitlist.offer_declined`, plus `venue_artist_bans`, `gig_artist_declines`, `gig_cancelled_artists`, `email_preferences`, `venue_email_notifications`) — the recipient query touches a lot of surface, which is itself why nobody had tested it end to end. **1413 passing.**
+
+  Files: `backend/services/gig_reminders.py`, `tests/conftest.py`, `tests/test_reminder_smtp_guard.py` (new), `tests/test_demo_venue_never_mails_real_artists.py` (new).
+
 - **2026-11-12d (Who pays is decided when the gig ends, and the venue is reminded that morning):**
 
   **The reminder is the point; the timing rule is what makes it actionable.** The owner: *"how do we remind the venue user to make sure they remember to pay the artists... this is important so they don't overpay."* On full service the card is charged after the show, so cash handed over on the night is money given away. On self-pay nothing is collected, so an artist who is not paid on the night is simply not paid. Either way the venue finds out later, from the artist.

@@ -255,6 +255,22 @@ def _email_enabled(db, user_id, ntype=NOTIFICATION_TYPE) -> bool:
 # queries, not the scheduler's positional ones.
 _SHARED_EXCLUSIONS = """
           AND a.deleted_at IS NULL
+          -- A TEST VENUE NEVER SOLICITS REAL ARTISTS.
+          --
+          -- The scheduler's automatic blasts have carried this rule since
+          -- they were written (`JOIN venues v ON ... COALESCE(v.is_test,0)=0`
+          -- in scheduler.py, and open_gig_digest). The MANUAL "Remind
+          -- Artists Now" button did not, because it resolves its own
+          -- recipients -- so a demo venue pressing it aimed at every real
+          -- artist within twenty miles. Nobody was mailed only because a
+          -- separate bug had the transport switched off; fixing that bug
+          -- would have turned this into a live send (found 2026-11-12,
+          -- when every venue on the platform was still a demo and 18 of
+          -- 26 artists were real people).
+          --
+          -- A demo venue still reaches demo artists, so the feature can be
+          -- shown and filmed. It simply cannot reach anyone real.
+          AND (:venue_is_test = 0 OR COALESCE(a.is_test, 0) = 1)
           AND a.id NOT IN (SELECT artist_id FROM venue_artist_bans WHERE venue_id = :vid)
           AND a.id NOT IN (SELECT artist_id FROM gig_artist_declines WHERE gig_id = :gid)
           AND a.id NOT IN (SELECT artist_id FROM gig_cancelled_artists WHERE gig_id = :gid)
@@ -466,7 +482,10 @@ def build_recipients(db, gig: dict, want_preferred: bool, want_radius: bool,
     """
     gid, vid = int(gig["id"]), int(gig["venue_id"])
     slots = _open_slots(db, gid, gig)
-    params = {"gid": gid, "vid": vid, "gdate": gig.get("date")}
+    _vt = db.execute(text("SELECT COALESCE(is_test, 0) AS t FROM venues WHERE id = :v"),
+                     {"v": vid}).mappings().first()
+    params = {"gid": gid, "vid": vid, "gdate": gig.get("date"),
+              "venue_is_test": int(_vt["t"]) if _vt else 0}
     # Names, not just counts. "1 artist" is ambiguous the moment a venue
     # has two preferred acts — on one date it means the band inside the
     # frequency limit got waived in, on another it means the *other* band.

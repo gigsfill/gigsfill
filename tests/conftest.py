@@ -86,6 +86,17 @@ def db():
             -- touching one of those queries failed on the schema rather than
             -- on the behaviour it was written to check.
             deleted_at DATETIME,
+            -- Mirrors backend/db.py. A demo artist exists to be shown in a
+            -- demo; a test VENUE may only ever solicit these, never a real
+            -- artist (see gig_reminders._SHARED_EXCLUSIONS).
+            is_test INTEGER DEFAULT 0,
+            latitude REAL,
+            longitude REAL,
+            -- What an act is and plays; the reminder matches these against
+            -- the open slot before deciding an artist is a candidate.
+            band_formats VARCHAR,
+            styles VARCHAR,
+            has_own_equipment INTEGER DEFAULT 0,
             FOREIGN KEY (user_id) REFERENCES users(id)
         )
     """))
@@ -107,6 +118,9 @@ def db():
             -- Resolved from `state` on first use and cached back here; the
             -- gig-end calculation needs it to turn "10pm" into an instant.
             timezone VARCHAR,
+            -- How often the same act may play here. The reminder refuses to
+            -- email an artist the booking page would then turn away.
+            artist_frequency_days INTEGER,
             -- A tombstoned venue keeps its row so historical joins render
             -- "[Deleted] X"; check_venue_access refuses every write to one.
             deleted_at DATETIME,
@@ -145,6 +159,9 @@ def db():
             artist_type VARCHAR,
             band_formats VARCHAR,
             styles VARCHAR,
+            -- Mirrors backend/db.py. The reminder's eligibility check reads
+            -- it when matching an act to an open slot.
+            requires_equipment INTEGER DEFAULT 0,
             -- Door-deal columns (Jun 2026). Tests that exercise door split
             -- can SELECT/INSERT these directly; defaults match production
             -- (flat pay with no door terms).
@@ -322,6 +339,9 @@ def db():
             artist_id INTEGER NOT NULL,
             notified INTEGER DEFAULT 0,
             notified_at DATETIME,
+            -- An artist who turned a hold offer down is not asked again by
+            -- the reminder; mirrors backend/db.py.
+            offer_declined INTEGER DEFAULT 0,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """))
@@ -366,6 +386,33 @@ def db():
     # a venue was on and when — `billing_mode` alone answers "what is it
     # now", and the rule is that the arrangement in force when a gig ENDS
     # governs that gig. Kept in sync by hand.
+    # Small exclusion tables the reminder's recipient query joins against.
+    # Mirrors backend/db.py; without them the query fails on the schema
+    # rather than on the behaviour a test is checking.
+    for _ddl in (
+        "CREATE TABLE venue_artist_bans (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "venue_id INTEGER NOT NULL, artist_id INTEGER NOT NULL)",
+        "CREATE TABLE gig_artist_declines (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "gig_id INTEGER NOT NULL, artist_id INTEGER NOT NULL, user_id INTEGER, "
+        "source TEXT DEFAULT 'email', created_at DATETIME DEFAULT CURRENT_TIMESTAMP, "
+        "UNIQUE(gig_id, artist_id))",
+        "CREATE TABLE gig_cancelled_artists (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "gig_id INTEGER NOT NULL, artist_id INTEGER NOT NULL)",
+        "CREATE TABLE venue_email_notifications (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "venue_id INTEGER, notification_key TEXT, enabled INTEGER DEFAULT 1, "
+        "time_value INTEGER, time_unit TEXT, waive_frequency INTEGER, "
+        "blast_all_enabled INTEGER DEFAULT 0, blast_all_radius INTEGER DEFAULT 20)",
+        "CREATE TABLE email_preferences (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "user_id INTEGER NOT NULL, notification_type VARCHAR NOT NULL, "
+        "enabled BOOLEAN DEFAULT 1)",
+        "CREATE TABLE gig_reminder_log (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "gig_id INTEGER NOT NULL, venue_id INTEGER NOT NULL, user_id INTEGER, "
+        "audience TEXT, source TEXT DEFAULT 'manual', "
+        "recipient_count INTEGER DEFAULT 0, "
+        "sent_at DATETIME DEFAULT CURRENT_TIMESTAMP)",
+    ):
+        session.execute(text(_ddl))
+
     session.execute(text("""
         CREATE TABLE venue_billing_mode_history (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
