@@ -28,6 +28,19 @@
      render frames in a fallback without saying so. A card quietly set in
      the wrong face is the kind of thing nobody notices until it is on
      YouTube. */
+  /* The brand face, as delivered: Thonburi Regular, 400, no bold cut.
+     Declared at 400 and used at 400 everywhere, because asking a face
+     for a weight it does not have gets a synthesised one -- Chromium
+     smears the outline sideways, and at 104px that is visible. If the
+     Bold ever arrives, add it as a second @font-face at 700 and the
+     headings can ask for it. */
+  @font-face {
+    font-family: "Thonburi";
+    src: url("fonts/thonburi-regular.ttf") format("truetype");
+    font-weight: 400;
+    font-display: block;
+  }
+
   @font-face {
     font-family: "Montserrat";
     src: url("fonts/montserrat-var.woff2") format("woff2");
@@ -38,8 +51,12 @@
   :root {
     --ink: #ffffff;
     --violet: #8b5cf6;            /* brand purple */
-    --black: #231f20;             /* brand black -- not #000 */
-    --dim: #9d9799;               /* the black, lifted; keeps the warm cast */
+    /* Real black. #231f20 is the brand black and it is the right ink on
+       paper, but as a full-frame background it reads as washed grey next
+       to the logo's white -- the owner called it on sight (2026-11-12).
+       A title card wants the screen to disappear. */
+    --black: #000000;
+    --dim: #9a9aa0;
   }
 
   html, body {
@@ -71,7 +88,7 @@
   #audience { top: 640px; }
   #audience .word {
     display: inline-block;
-    font-weight: 700; font-size: 56px; letter-spacing: 0.22em;
+    font-weight: 400; font-size: 54px; letter-spacing: 0.26em;
     text-indent: 0.22em;                 /* the tracking adds a trailing gap */
     padding-bottom: 18px;
     position: relative;
@@ -85,23 +102,27 @@
 
   #feature { top: 760px; }
   #feature .word {
-    font-weight: 700; font-size: 104px; letter-spacing: -0.01em;
+    font-weight: 400; font-size: 112px; letter-spacing: 0.005em;
   }
 
   /* ── close card ─────────────────────────────────────────────────── */
-  #url { top: 640px; }
+  /* Three things, evenly spaced: the logo (300-478), the address, and
+     one line underneath. The address sits on the optical centre of the
+     gap rather than low in it, which is where it was. */
+  #url { top: 556px; }
   #url .word {
-    font-weight: 700; font-size: 88px; letter-spacing: 0.01em;
+    font-weight: 400; font-size: 92px; letter-spacing: 0.01em;
     color: var(--violet);
   }
 
-  #cta { top: 790px; }
-  #cta .line1 {
-    font-weight: 700; font-size: 46px; letter-spacing: 0.01em;
-  }
+  #cta { top: 745px; }
+  /* One line, the same on every video. The per-audience sell line that
+     used to sit above it is gone (2026-11-12): the close is a signature,
+     and a signature that changes is not one. What a venue pays and when
+     is in the narration, which is where a claim belongs -- it can be
+     corrected without re-rendering a card. */
   #cta .line2 {
-    margin-top: 22px;
-    font-weight: 500; font-size: 32px; letter-spacing: 0.06em;
+    font-weight: 400; font-size: 34px; letter-spacing: 0.06em;
     color: var(--dim);
   }
 </style>
@@ -115,7 +136,6 @@
 
   <div class="mid" id="url"><span class="word">gigsfill.com</span></div>
   <div class="mid" id="cta">
-    <div class="line1" id="ctaLine1"></div>
     <div class="line2" id="ctaLine2"></div>
   </div>
 </div>
@@ -154,12 +174,11 @@
    */
   window.renderCard = function (opts, t) {
     var open = opts.kind !== "close";
+    $("stage").style.opacity = 1;
 
     $("audienceText").textContent = opts.audience || "";
     $("featureText").textContent = opts.feature || "";
-    var cta = opts.cta || [];
-    $("ctaLine1").textContent = cta[0] || "";
-    $("ctaLine2").textContent = cta[1] || "";
+    $("ctaLine2").textContent = opts.cta || "";
 
     // Only one card's furniture is on screen at a time.
     $("audience").style.display = open ? "" : "none";
@@ -180,14 +199,25 @@
     } else {
       set($("url"), phase(t, 0.45, 0.55), 18);
       set($("cta"), phase(t, 0.80, 0.60), 18);
+
+      // Hold, then go. The last narration line ends about four seconds
+      // in; cutting to nothing right after it reads as the file running
+      // out rather than the video ending (the owner, 2026-11-12: "give
+      // it time to breathe"). `fadeFrom` is set by the renderer from the
+      // card's own length, so the fade always lands at the end however
+      // long the card is.
+      var out = opts.fadeFrom || 1e9;
+      var gone = Math.min(1, Math.max(0, (t - out) / 0.9));
+      $("stage").style.opacity = 1 - gone;
     }
   };
 
   // The renderer waits on this: a frame painted before the webfont or the
   // logo has loaded is a frame in DejaVu Sans with a hole in it.
   window.cardReady = (async function () {
-    await document.fonts.load('700 104px "Montserrat"');
-    await document.fonts.load('700 56px "Montserrat"');
+    await document.fonts.load('400 112px "Thonburi"');
+    await document.fonts.load('400 54px "Thonburi"');
+    await document.fonts.load('400 112px "Montserrat"');
     await document.fonts.ready;
     var img = document.querySelector("#logo img");
     if (!img.complete) {
@@ -213,7 +243,7 @@
     var SAMPLE = "GIGSFILL Calendar Post a Gig 0123";
     var ctx = document.createElement("canvas").getContext("2d");
     function width(stack) {
-      ctx.font = '700 104px ' + stack;
+      ctx.font = '400 112px ' + stack;
       return ctx.measureText(SAMPLE).width;
     }
     var mono = width("monospace");

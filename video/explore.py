@@ -108,6 +108,28 @@ def main(outdir):
                     "#gigModal input, .gfm-modal input, [id*=odal] input",
                     "els => els.filter(e=>e.offsetParent).map(e => (e.id||'?') + '|' + "
                     "(e.className||'') + '|' + e.type + '|' + (e.value||''))"))
+                # Hold Gig and Recurring Gig: what do they open?
+                for name, sel in (("hold", "text=Hold Gig"),
+                                  ("recurring", "text=Recurring Gig")):
+                    el = pg.query_selector(sel)
+                    print(f"{name} button:", bool(el),
+                          "| enabled:" , el.is_enabled() if el else None,
+                          "| classes:", el.get_attribute("class") if el else None)
+                    if el and el.is_enabled():
+                        el.click()
+                        pg.wait_for_timeout(1200)
+                        pg.screenshot(path=str(out / f"06-{name}.png"))
+                        print(f"  after {name}, visible fields:",
+                              pg.eval_on_selector_all(
+                                  "input, select, button",
+                                  "els => els.filter(e => e.offsetParent).map(e => "
+                                  "(e.id||'?') + ':' + e.tagName.toLowerCase() + ':' + "
+                                  "(e.type||'') + ':' + (e.textContent||'').trim().slice(0,18))"
+                              )[-14:])
+                        el2 = pg.query_selector(sel)
+                        if el2:
+                            el2.click(); pg.wait_for_timeout(700)
+
                 print("rows before:", pg.eval_on_selector_all(
                     ".slot-row", "e => e.length"))
                 pg.click("#addSlotBtn")

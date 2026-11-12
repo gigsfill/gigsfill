@@ -31,24 +31,16 @@ OUT = ROOT / "out"
 FPS = 30
 W, H = 1920, 1080
 
-# What the close card says. Venues and artists are told different true
-# things: a venue's question is what it costs, an artist's is whether
-# there is anything here for them.
-# What the close card says. Venues and artists are told different true
-# things: a venue's question is what it costs, an artist's is whether
-# there is anything here for them.
+# What the close card says, under the address. One line, the same on
+# every video -- the close is a signature, and a signature that changes
+# is not one (the owner, 2026-11-12, cutting the per-audience sell line).
 #
-# "Pay when it's booked" was wrong and the owner caught it (2026-11-12):
-# nothing is charged at booking. The venue's card is charged after the
-# gig has been played, and the artist's payout fires the day after that.
-# Getting this backwards in a video is worse than in a help page -- it
-# is the sentence a venue repeats to their boss.
-CTA = {
-    "VENUES":  ["Post a gig. Pay after it's played.",
-                "No monthly fees · No subscriptions"],
-    "ARTISTS": ["Find gigs. Get paid the day after.",
-                "Always free for artists"],
-}
+# It has to be true for both sides: artists pay nothing at all, and
+# venues have no monthly fee and no subscription. What a venue pays and
+# WHEN is in the narration instead, where a claim can be corrected
+# without re-rendering a card -- which matters, because the first version
+# of that claim ("Pay when it's booked") was wrong.
+CTA = "No monthly fees · No subscriptions"
 
 
 def render(page, opts, seconds, dest: pathlib.Path):
@@ -78,11 +70,12 @@ def encode(frames_dir: pathlib.Path, dest: pathlib.Path):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--audience", required=True, choices=sorted(CTA))
+    ap.add_argument("--audience", required=True,
+                    choices=["VENUES", "ARTISTS"])
     ap.add_argument("--feature", required=True)
     ap.add_argument("--slug", required=True)
     ap.add_argument("--open-seconds", type=float, default=3.2)
-    ap.add_argument("--close-seconds", type=float, default=4.0)
+    ap.add_argument("--close-seconds", type=float, default=9.0)
     ap.add_argument("--keep-frames", action="store_true")
     ap.add_argument("--require-font", default=None,
                     help="fail unless the type renders in this family")
@@ -119,7 +112,11 @@ def main():
             for kind, secs in (("open", args.open_seconds),
                                ("close", args.close_seconds)):
                 opts = {"kind": kind, "audience": args.audience,
-                        "feature": args.feature, "cta": CTA[args.audience]}
+                        "feature": args.feature, "cta": CTA}
+                if kind == "close":
+                    # Start the fade 0.9s before the end, so the card
+                    # holds for everything before that.
+                    opts["fadeFrom"] = max(0.0, secs - 0.9)
                 frames = render(page, opts, secs, work / kind)
                 dest = OUT / f"{args.slug}-{kind}.mp4"
                 encode(work / kind, dest)

@@ -312,6 +312,17 @@ def mark_set_up(db_path):
             con.execute("INSERT OR IGNORE INTO onboarding_visits "
                         "(entity_type, entity_id, task_key) VALUES (?, ?, ?)",
                         (etype, eid, k))
+    # Three acts the room already knows. The Hold Gig panel offers a gig
+    # to these first, in order, and with an empty list it has nothing to
+    # show -- "My Artists (0)" is a true thing about a brand-new venue
+    # and the wrong thing to film.
+    for name in ("The Harbor Lights", "Nora Vance", "The Wild Mile"):
+        row = con.execute("SELECT id FROM artists WHERE name = ?", (name,)).fetchone()
+        if row:
+            con.execute("INSERT OR IGNORE INTO preferred_artists "
+                        "(venue_id, artist_id, status) VALUES (?, ?, 'approved')",
+                        (vid, row[0]))
+
     con.commit()
     con.close()
 

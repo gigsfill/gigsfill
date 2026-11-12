@@ -19,6 +19,7 @@ seeded by demo_env, with invented people in it.
 import argparse
 import json
 import pathlib
+import re
 import subprocess
 import sys
 import time
@@ -36,6 +37,10 @@ FPS = 30
 # make_cards.py's default open-card length, which is what the finished
 # cut puts in front of the body.
 OPEN_CARD = 3.2
+# Set from --music-db; a one-element list so build_audio can read it
+# without being handed the whole argparse namespace.
+MUSIC_DB = [-10.0]
+MUSIC_SOLO_DB = [-1.0]
 
 
 # ── the hand ──────────────────────────────────────────────────────────────
@@ -172,6 +177,14 @@ def venue_post_a_gig(demo, st: Stage):
     st.click(f"{row2} >> .slot-artist-type", settle=0.2)
     page.select_option(f"{row2} >> .slot-artist-type", label="🎧 DJ")
     st.beat(0.7)
+
+    # Door Split, shown rather than described: the pill swaps the flat
+    # fee for a guarantee plus a cut of the door. Filled in, held, then
+    # switched back -- this gig posts at the flat 200.
+    st.click(f"{row2} >> .slot-door-toggle-btn", settle=0.9)
+    st.type_into(f"{row2} >> .slot-door-guarantee", "100", delay=130, settle=0.4)
+    st.type_into(f"{row2} >> .slot-door-pct", "20", delay=130, settle=1.5)
+    st.click(f"{row2} >> .slot-door-toggle-btn", settle=1.0)
     # A DJ slot keeps its style chips hidden, so this is "if the form
     # asks", not "if the element exists" -- the chips are in the DOM
     # either way.
@@ -185,12 +198,34 @@ def venue_post_a_gig(demo, st: Stage):
                  "Two sets. Load in from the alley door after 6.",
                  delay=30, settle=0.7)
 
+    # Hold Gig: offer it to the acts this room already knows before it
+    # goes out to everyone. The pill is a <label> over a hidden checkbox,
+    # so the label is what gets clicked -- clicking the text inside it
+    # hits the row, which swallows the event.
+    st.click("label.hold-master-pill", settle=1.4)
+    st.beat(1.6)                                    # the panel, and the order
+    st.click("label.hold-master-pill", settle=1.0)  # back off; not this gig
+
+    # Recurring: every Friday, not just this one.
+    st.click(".recurring-toggle-row >> nth=1 >> label.recurring-master-pill",
+             settle=1.3)
+    # The gig's own weekday is ticked for you when the panel opens (see
+    # venue.create-gigs.js: "Auto-check the gig's day of week if no days
+    # are selected yet"). The first take CLICKED Friday, which turned it
+    # OFF, left no day selected, and walked into the validation alert on
+    # save -- on camera. Point at it instead; it is already on.
+    st.point_at('label.day-pill:has-text("Fri")', 0.7)
+    st.beat(0.9)
+    st.retype("#endAfter", "6", delay=140, settle=1.2)
+    st.beat(0.8)
+
     st.click("#saveGig", settle=1.8)                # live
     page.wait_for_timeout(1200)
 
-    # End on the calendar, with the night that was empty now carrying it.
+    # End on the calendar, with the nights that were empty now carrying
+    # the series.
     st.glide(960, 620, 0.7)
-    st.beat(1.8)
+    st.beat(2.6)
     st.mark("end")
 
 
@@ -237,6 +272,131 @@ def narration(slug):
     return wav if wav.exists() else None
 
 
+def music_for(slug):
+    """The bed, if there is one.
+
+    `video/music/<slug>.*` wins -- a track chosen for this video. Failing
+    that `video/music/default.*`, a track for the whole series. Failing
+    that the synthesised bed from music.py, which owes nobody anything
+    but is not as good as a real one.
+    """
+    folder = ROOT / "music"
+    kinds = (".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg")
+    for stem in (slug, "default"):
+        for f in sorted(folder.glob(f"{stem}.*")):
+            if f.suffix.lower() in kinds:
+                return f
+    # ...and if there is exactly one track in there, that is the track.
+    # Naming it `default.mp3` is a convention, not a hoop to jump through
+    # when someone has dropped in the file they want used.
+    loose = [f for f in sorted(folder.iterdir())
+             if f.is_file() and f.suffix.lower() in kinds]
+    if len(loose) == 1:
+        return loose[0]
+    bed = ROOT / "scripts" / f"{slug}-bed.wav"
+    return bed if bed.exists() else None
+
+
+def soundtrack(voice, music, seconds, dest: pathlib.Path, music_db=-12.0,
+               solo_db=-4.0, first=3.3, last_end=None):
+    """Voice over music, at one level all the way through.
+
+    It used to duck: `sidechaincompress` keyed on the voice pulled the
+    bed down under every line. Textbook, and wrong here -- the owner
+    heard the music drop out whenever anyone spoke and asked for it to
+    stay constant (2026-11-12). A bed that moves draws attention to
+    itself; one that sits still is just the room. So the level is picked
+    once, low enough to live under the voice for the whole video.
+
+    The music is looped if it is short, trimmed if it is long, and fades
+    at both ends so it never just stops.
+
+    Levels, measured rather than guessed. With ducking, -13 dB gave a
+    music-only passage of -25.9 dB mean. Without it the same level would
+    sit on top of the voice, so it comes down to -17: still audible on
+    its own, and about 14 dB under a speaking line, which is where a bed
+    stops competing. A product video is watched at whatever volume the
+    laptop was already at, so the voice has to win by a wide margin --
+    but a bed nobody can hear is not a bed, it is a file that made the
+    render slower.
+    """
+    if not music:
+        return voice
+    if last_end is None:
+        last_end = seconds - 6.0
+
+    # The bed is looped to fill the video (`-stream_loop -1` below), and
+    # a loop that lands inside the picture is audible as the track
+    # starting over -- which is what happened at 114.2s against a 106.8s
+    # cue, four seconds from the end (the owner, 2026-11-12). Nothing
+    # said so: the filter graph loops without complaint. So say so. The
+    # fix is never a longer loop, it is a shorter cut.
+    # How long the bed really is, which is NOT how long its file is.
+    # This track runs 106.8s and stops playing at about 99: the last
+    # seven seconds are a decaying tail that measures -28 dB, then -47,
+    # then nothing. A video cut to the file length therefore ends on
+    # silence -- the 105s cut measured -30.6 dB under the held logo --
+    # which reads as the audio dropping out, the same fault as a bed
+    # that restarts. So the length that matters is the audible one, and
+    # the cut is sized to it rather than the other way round.
+    bed = audible_seconds(music)
+    if bed and seconds > bed + 1.0:
+        print(f"  ! the cut is {seconds:.1f}s and {music.name} plays for "
+              f"{bed:.1f}s -- the ending will be silent, or the bed will "
+              f"restart. Speed the body up or shorten the take.",
+              file=sys.stderr)
+    seek = 0.0
+
+    low = 10 ** (music_db / 20.0)             # under the voice
+    high = 10 ** (solo_db / 20.0)             # when nobody is speaking
+    fade = 1.4
+    ramp = 1.2
+
+    # The envelope, in three moves: the cue comes in at full strength,
+    # steps down as the first line starts, and comes back up once the
+    # last one has finished -- so the open and the hold at the end have
+    # music in them rather than a whisper. Ducking under every single
+    # line was the previous try and the owner heard it pumping; this
+    # moves twice in ninety seconds and both moves are under something.
+    a, b = first - 0.6, first + 0.6            # down, around the first line
+    c, d = last_end + 0.2, last_end + 0.2 + ramp
+    env = (f"if(lt(t,{a:.2f}),{high:.4f},"
+           f"if(lt(t,{b:.2f}),{high:.4f}+({low:.4f}-{high:.4f})*(t-{a:.2f})/{b - a:.2f},"
+           f"if(lt(t,{c:.2f}),{low:.4f},"
+           f"if(lt(t,{d:.2f}),{low:.4f}+({high:.4f}-{low:.4f})*(t-{c:.2f})/{ramp:.2f},"
+           f"{high:.4f}))))")
+
+    # Level the track before anything else. This one swings 20 dB on its
+    # own -- a soft intro at -22.6 dB mean, a full chorus at -12.5, an
+    # outro at -31.4 -- so a fixed gain cannot hold a bed steady under a
+    # voice: the same number that sits nicely under the chorus leaves the
+    # intro inaudible and the outro gone. `dynaudnorm` evens it out over
+    # a moving window. Settings measured, not chosen: f=250:g=15:m=12
+    # left the outro 7 dB down, f=100:g=5:m=30 flattened everything
+    # (which pumps), these hold intro/chorus/outro within 2 dB.
+    # It is what makes "the bed is at -12 dB" a true
+    # statement about every second of it rather than about its average.
+    chain = (
+        f"[1:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=mono,"
+        f"atrim={seek:.3f}:{seek + seconds:.3f},asetpts=N/SR/TB,"
+        f"dynaudnorm=f=150:g=9:p=0.95:m=20,"
+        f"volume=eval=frame:volume='{env}',"
+        f"afade=t=in:st=0:d=0.8,afade=t=out:st={max(0.0, seconds - fade):.3f}:"
+        f"d={fade}[bed];"
+        f"[0:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=mono[voc];"
+        f"[voc][bed]amix=inputs=2:normalize=0:duration=longest[mix];"
+        f"[mix]alimiter=limit=0.95[out]"
+    )
+    subprocess.run([
+        "ffmpeg", "-y", "-loglevel", "error",
+        "-i", str(voice),
+        "-stream_loop", "-1", "-i", str(music),
+        "-filter_complex", chain, "-map", "[out]",
+        "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "1", str(dest),
+    ], check=True)
+    return dest
+
+
 def write_timing(slug, stage, head, speed, card_seconds):
     """When each step happens in the FINISHED cut.
 
@@ -281,14 +441,80 @@ def join(parts, dest: pathlib.Path, audio=None):
         # -shortest, so a narration track that outruns the picture cannot
         # extend the video with a black tail.
         args += ["-map", f"{n}:a", "-c:a", "aac", "-b:a", "160k", "-shortest"]
-    args += [str(dest)]
+    # +faststart moves the moov atom to the front of the file. Without it
+    # ffmpeg writes it last, and a browser streaming the file over HTTP
+    # cannot find the header until it has the whole thing -- Firefox
+    # reports that as "No video with supported format and MIME type
+    # found", which sounds like a codec problem and is not one. Every
+    # upload target (YouTube included) prefers it too.
+    args += ["-movflags", "+faststart", str(dest)]
     subprocess.run(args, check=True)
+
+
+def build_audio(slug, body, final):
+    """Whatever sound this cut has: voice, bed, both, or neither."""
+    voice, music = narration(slug), music_for(slug)
+    if not voice and not music:
+        return None, ""
+    seconds = (OPEN_CARD + probe_seconds(body)
+               + probe_seconds(OUT / f"{slug}-close.mp4"))
+    if voice and music:
+        track = OUT / f"{slug}-audio.wav"
+        cues = ROOT / "scripts" / f"{slug}-cues.json"
+        edges = json.loads(cues.read_text()) if cues.exists() else {}
+        return (soundtrack(voice, music, seconds, track,
+                           music_db=MUSIC_DB[0], solo_db=MUSIC_SOLO_DB[0],
+                           first=edges.get("first", 3.3),
+                           last_end=edges.get("last_end")),
+                " + voice + music")
+    if voice:
+        return voice, " + voice"
+    track = OUT / f"{slug}-audio.wav"
+    return soundtrack(None, music, seconds, track) or music, " + music"
+
+
+def audible_seconds(path, floor_db=-40.0):
+    """Where the music stops, not where the file does.
+
+    `silencedetect` reports the first run of quiet at the end; if there
+    is none, the track plays to its last sample. A tail below -40 dBFS
+    is not a bed, it is a fade somebody already applied.
+    """
+    out = subprocess.run(
+        ["ffmpeg", "-v", "info", "-i", str(path),
+         "-af", f"silencedetect=noise={floor_db}dB:d=0.5", "-f", "null", "-"],
+        capture_output=True, text=True).stderr
+    total = probe_seconds(path)
+    starts = re.findall(r"silence_start: ([0-9.]+)", out)
+    ends = re.findall(r"silence_end: ([0-9.]+)", out)
+    # Only a silence that runs to the end of the file counts: a quiet bar
+    # in the middle of a track is still the track. ffmpeg closes the last
+    # run at EOF with a silence_end equal to the duration, so "no end" and
+    # "ends where the file ends" are the same case -- checking only for a
+    # missing end found nothing on a track whose tail is plainly silent.
+    if starts:
+        last = float(starts[-1])
+        if not ends or abs(float(ends[-1]) - total) < 0.25:
+            return last
+    return total
+
+
+def probe_seconds(path):
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "default=nw=1:nk=1", str(path)],
+        capture_output=True, text=True).stdout.strip()
+    return float(out or 0)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("slug", choices=sorted(FLOWS))
     ap.add_argument("--body-only", action="store_true")
+    ap.add_argument("--music-db", type=float, default=-10.0,
+                    help="bed level under the voice (default -10)")
+    ap.add_argument("--music-solo-db", type=float, default=-1.0,
+                    help="bed level where nobody is speaking (default -1)")
     ap.add_argument("--from-body", action="store_true",
                     help="re-cut the body already in out/, no filming")
     ap.add_argument("--speed", type=float, default=1.0,
@@ -297,6 +523,8 @@ def main():
     args = ap.parse_args()
 
     audience, feature, flow = FLOWS[args.slug]
+    MUSIC_DB[0] = args.music_db
+    MUSIC_SOLO_DB[0] = args.music_solo_db
     OUT.mkdir(parents=True, exist_ok=True)
 
     if args.from_body:
@@ -305,14 +533,30 @@ def main():
         body = OUT / f"{args.slug}-body.mp4"
         if not body.exists():
             sys.exit(f"no body to re-cut: {body}")
+        # Cards older than cards.html are cards from before the last edit.
+        # A colour change sat unrendered through three re-cuts because
+        # --from-body only re-joins, and nothing said so (2026-11-12).
+        design = (ROOT / "cards.html").stat().st_mtime
+        stale = [k for k in ("open", "close")
+                 if (OUT / f"{args.slug}-{k}.mp4").exists()
+                 and (OUT / f"{args.slug}-{k}.mp4").stat().st_mtime < design]
+        if stale:
+            sys.exit(f"{', '.join(stale)} card(s) predate cards.html -- "
+                     f"re-run make_cards.py before re-cutting")
         if args.speed != 1.0:
             fast = OUT / f"{args.slug}-body-{args.speed:g}x.mp4"
-            transcode(body, fast, speed=args.speed)
+            # Only if it is missing or older than the body it came from:
+            # most re-cuts are about the cards or the voice track, and
+            # re-encoding a minute of 1080p to change neither is four
+            # minutes of this droplet for nothing.
+            if not fast.exists() or fast.stat().st_mtime < body.stat().st_mtime:
+                transcode(body, fast, speed=args.speed)
             body = fast
         final = OUT / f"{args.slug}.mp4"
+        audio, what = build_audio(args.slug, body, final)
         join([OUT / f"{args.slug}-open.mp4", body,
-              OUT / f"{args.slug}-close.mp4"], final, audio=narration(args.slug))
-        print(f"cut:  {final}{' + voice' if narration(args.slug) else ''}")
+              OUT / f"{args.slug}-close.mp4"], final, audio=audio)
+        print(f"cut:  {final}{what}")
         return
     raw_dir = OUT / f"_raw-{args.slug}"
     raw_dir.mkdir(exist_ok=True)
@@ -379,7 +623,11 @@ def main():
     tail = stage.marks.get("end")
     length = (tail + 0.4 - head) if tail else None
     body = OUT / f"{args.slug}-body.mp4"
-    transcode(raw, body, start=head, duration=length, speed=args.speed)
+    # 1x on disk, always. The speed-up is part of the CUT -- applied
+    # below and by --from-body -- so that re-cutting a take at the speed
+    # it was filmed at cannot square it, and so the pace can change
+    # without re-filming.
+    transcode(raw, body, start=head, duration=length)
     write_timing(args.slug, stage, head, args.speed, card_seconds=OPEN_CARD)
     for f in raw_dir.glob("*.webm"):
         f.unlink()
@@ -391,6 +639,11 @@ def main():
     print(f"body: {body}  ({cut:.1f}s, trimmed {head:.1f}s of head"
           f"{'' if args.speed == 1 else f', {args.speed}x'})")
 
+    if args.speed != 1.0:
+        fast = OUT / f"{args.slug}-body-{args.speed:g}x.mp4"
+        transcode(body, fast, speed=args.speed)
+        body = fast
+
     if not args.body_only:
         for kind in ("open", "close"):
             card = OUT / f"{args.slug}-{kind}.mp4"
@@ -401,9 +654,10 @@ def main():
                     "--slug", args.slug], check=True)
                 break
         final = OUT / f"{args.slug}.mp4"
+        audio, what = build_audio(args.slug, body, final)
         join([OUT / f"{args.slug}-open.mp4", body,
-              OUT / f"{args.slug}-close.mp4"], final, audio=narration(args.slug))
-        print(f"cut:  {final}{' + voice' if narration(args.slug) else ''}")
+              OUT / f"{args.slug}-close.mp4"], final, audio=audio)
+        print(f"cut:  {final}{what}")
 
     print(f"({time.time() - started:.0f}s)")
 

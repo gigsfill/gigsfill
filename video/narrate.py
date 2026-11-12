@@ -63,10 +63,39 @@ DEFAULT_VOICE = "Charon"
 STYLE = ("Say in a calm, plain, unhurried voice, like someone showing a "
          "colleague their tool rather than selling it: ")
 
+# Named deliveries, so a take can be asked for by name rather than by a
+# sentence retyped slightly differently each time -- the style text is
+# part of a clip's cache key, and a stray comma in it re-speaks the whole
+# script at ten requests a day.
+#
+# Accent lives here and not in the voice: Google's prebuilt voices are
+# all the same General American, and the only lever on where the reader
+# sounds like they are from is this instruction, which means only
+# STYLED_MODEL can take one at all.
+STYLES = {
+    "plain": STYLE,
+    "british": ("Say in a calm, plain, unhurried British accent -- "
+                "southern English, educated, understated, not posh and "
+                "not an impression -- like someone showing a colleague "
+                "their tool rather than selling it: "),
+}
+
+# Set from --style; a one-element list so style_for can read it without
+# being handed the whole argparse namespace.
+STYLE_OVERRIDE = [None]
+
 
 def style_for(model):
-    """Only the model that applies the instruction gets one."""
-    return STYLE if model == STYLED_MODEL else ""
+    """Only the model that applies the instruction gets one.
+
+    The others SPEAK it: "Read calmly and plainly:" came back as 2.5
+    extra seconds of someone saying "read calmly and plainly". So asking
+    gemini-3.8-* for an accent does not get a quiet refusal, it gets the
+    request itself read out at the top of the line.
+    """
+    if model != STYLED_MODEL:
+        return ""
+    return STYLE if STYLE_OVERRIDE[0] is None else STYLE_OVERRIDE[0]
 
 
 def api_key():
@@ -160,16 +189,19 @@ def parse(slug):
     lines = []
     for row in re.findall(r"^\|(.+)\|\s*$", src, re.M):
         cells = [c.strip() for c in row.split("|")]
-        if len(cells) < 4 or not re.match(r"^\d+:\d\d$", cells[1]):
+        # m:ss, and m:ss.s -- cues are set against measured clip lengths,
+        # and a tenth of a second is the difference between a line that
+        # leads its picture and one that labels it after the fact.
+        if len(cells) < 4 or not re.match(r"^\d+:\d\d(\.\d+)?$", cells[1]):
             continue
         said = cells[2]
         if "*(silence)*" in said or not said.strip('"“” '):
             continue
-        m, s = cells[1].split(":")
+        mm, ss = cells[1].split(":")
         text = said.strip().strip('"“”')
         # Markdown emphasis is for the reader of the script, not the voice.
         text = re.sub(r"[*_`]", "", text)
-        lines.append((int(m) * 60 + int(s), text))
+        lines.append((int(mm) * 60 + float(ss), text))
     if not lines:
         sys.exit(f"no narration rows found in scripts/{slug}.md")
     return lines
@@ -207,9 +239,18 @@ def main():
                     help=f"{MODEL} (default) or {STYLED_MODEL}")
     ap.add_argument("--voices", action="store_true",
                     help="speak the first line in every voice and stop")
+    ap.add_argument("--style", default=None,
+                    help=f"delivery: {' | '.join(STYLES)}, or a literal "
+                         f"instruction. Only {STYLED_MODEL} obeys it.")
     ap.add_argument("--length", type=float, default=None,
                     help="seconds of track to write (default: the video's)")
     args = ap.parse_args()
+
+    if args.style:
+        STYLE_OVERRIDE[0] = STYLES.get(args.style, args.style)
+        if args.model != STYLED_MODEL:
+            sys.exit(f"--style only works on {STYLED_MODEL}; every other "
+                     f"model reads the instruction out loud")
 
     key = api_key()
     lines = parse(args.slug)
@@ -224,7 +265,13 @@ def main():
 
     clips = []
     for start, text in lines:
-        h = hashlib.sha1(f"{args.voice}|{args.model}|{text}".encode()).hexdigest()[:12]
+        # The style is part of the key, but only when there IS one: an
+        # empty field appended unconditionally would change every hash
+        # and re-speak ten already-cached lines at ten requests a day.
+        style = style_for(args.model)
+        h = hashlib.sha1(
+            f"{args.voice}|{args.model}{'|' + style if style else ''}|{text}"
+            .encode()).hexdigest()[:12]
         dest = CACHE / args.slug / f"{h}.wav"
         if not dest.exists():
             speak(key, text, args.voice, dest, model=args.model)
@@ -239,12 +286,48 @@ def main():
             print(f"  ! line at {s1:.0f}s runs {over:.1f}s into the next cue",
                   file=sys.stderr)
 
-    video = ROOT / "out" / f"{args.slug}.mp4"
-    total = args.length or (duration(video) if video.exists()
-                            else clips[-1][0] + duration(clips[-1][1]) + 1)
+    # How long the track has to be. The PIECES, not the finished cut:
+    # the cut on disk is the previous version until this track exists and
+    # is joined into it, so reading its length mixes the voice to the
+    # length of the video it is replacing -- which silently threw away a
+    # closing line that started after the old ending (2026-11-12).
+    out = ROOT / "out"
+    open_card, close_card = (out / f"{args.slug}-open.mp4",
+                             out / f"{args.slug}-close.mp4")
+    # The sped-up body, whatever speed it was cut at. This used to name
+    # `-body-1.5x.mp4` literally, so the day the speed became 1.6x it
+    # silently fell through to the 1x take and would have mixed the voice
+    # to a 174-second video. Newest wins, which is the one just rendered.
+    fast = sorted(out.glob(f"{args.slug}-body-*x.mp4"),
+                  key=lambda f: f.stat().st_mtime)
+    body = fast[-1] if fast else out / f"{args.slug}-body.mp4"
+    if open_card.exists() and close_card.exists() and body.exists():
+        measured = duration(open_card) + duration(body) + duration(close_card)
+    else:
+        measured = duration(out / f"{args.slug}.mp4")
+    total = args.length or measured or (
+        clips[-1][0] + duration(clips[-1][1]) + 1)
+
+    last_end = clips[-1][0] + duration(clips[-1][1])
+    if last_end > total + 0.05:
+        print(f"  ! the last line ends at {last_end:.1f}s but the video is "
+              f"{total:.1f}s -- it would be cut off", file=sys.stderr)
     track = SCRIPTS / f"{args.slug}.wav"
     mix(clips, track, total)
-    print(f"track: {track}  ({duration(track):.1f}s)")
+
+    # When the voice starts and stops, for the music envelope. The bed
+    # should be up before anyone speaks and up again after the last line
+    # -- which the mixer can only do if it knows where those edges are,
+    # and silence-detecting a track that already has music under it is a
+    # worse way to find out than writing them down here.
+    cues = SCRIPTS / f"{args.slug}-cues.json"
+    cues.write_text(json.dumps({
+        "first": round(clips[0][0], 2),
+        "last_end": round(clips[-1][0] + duration(clips[-1][1]), 2),
+        "total": round(total, 2),
+    }, indent=2))
+    print(f"track: {track}  ({duration(track):.1f}s, voice "
+          f"{clips[0][0]:.1f}-{clips[-1][0] + duration(clips[-1][1]):.1f}s)")
 
 
 if __name__ == "__main__":

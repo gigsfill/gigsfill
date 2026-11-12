@@ -2,11 +2,29 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** November 11, 2026.
+**Last updated:** November 12, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-11-12a (Feature videos: a cut sized to the music, and a British read):**
+
+  **The bed restarted four seconds from the end.** The first finished cut of VENUES / Post a Gig ran 114.2s over a 106.8s track, and the mixer loops the bed to fill the video without comment, so the owner heard the cue end and start again: *"the music cue ends before the video then restarts, this is bad."* Their own fix was the right one — *"seems like we can speed up the mouse dragging around the screen... if we speed it all up, the voiceover will sound tighter as well. this will shorten video length and the music will fit again."*
+
+  The body went from 1.6x to 1.9x (158.4s take → 83.4s), which with the 3.2s open card and a 13.8s close puts the cut at **100.4s**. The take itself is untouched: speed belongs to the cut, so this was a re-encode and a re-time, not a re-shoot.
+
+  **And the bed is not 106.8s long, it is about 99.** Fitting inside the file was not enough. The track's last seven seconds are a decaying tail — -12 dB at 1:36, -28 at 1:40, -47 at 1:42, nothing by 1:44 — so the first 105s attempt did not restart the music, it ended on silence under the held logo, measured at **-30.6 dB** where the looping version had measured -13.5. That reads as the audio dropping out: the same fault as a restart, arrived at from the other side. An intermediate attempt to seek into the track so its *file* ended with the video made it worse (-66 dB), because the thing being aligned was silence.
+
+  `record.py` now measures the bed's **audible** length with `silencedetect` (`audible_seconds`, floor -40 dBFS, counting only a silence that runs to EOF — ffmpeg closes that run with a `silence_end` equal to the duration, so checking for a *missing* end finds nothing) and says so when a cut outruns it. The video is cut to where the music plays, and the track's own closing bars are the ending: the hold at 1:37 measures **-12.2 dB**.
+
+  **The voice is British now**, at the owner's suggestion (*"maybe a british accent voice?"*). Accent is not a property of the voice here — Google's prebuilt voices are all the same General American — it is a line in the style prompt, which means only `gemini-2.5-flash-preview-tts` can take one at all; every other model reads the instruction out loud. `narrate.py` gained `--style` with named deliveries (`plain`, `british`) and puts the style in each clip's cache key *only when there is one*, so the ten already-cached American clips were not invalidated and re-spoken against a quota of ten requests a day.
+
+  The British read is slower — the closing line went 6.4s → 8.7s, the script 42s → 47s — which is why the close card grew 12.0s → 13.8s. That dependency is now written into the script notes: re-speak the last line in another voice and the card has to be re-rendered to match, or the ending holds for two seconds and reads as the file running out.
+
+  **Two pipeline bugs fixed in passing.** `narrate.py` looked for `out/<slug>-body-1.5x.mp4` by name, so the day the speed became 1.6x it silently fell through to the 1x take and would have mixed the voice against a 174-second video; it globs `-body-*x.mp4` now, newest first. And the close card's fade is driven from the card's own length, so a 13.8s card fades at 12.9s without anything being hand-adjusted.
+
+  Doc: new **Section 21 — Feature videos**, and `video/` added to the repo layout; the pipeline had three commits behind it and no section. Files: `video/record.py`, `video/narrate.py`, `video/scripts/venue-post-a-gig.md`, `app/static/preview/post-a-gig-50d879963b.mp4`. No app code and no tests touched — nothing here runs in the request path.
 
 - **2026-11-11i (Eleventh owner's pass: showcases off the public city calendar, and one delete that deletes all of it):**
 
@@ -4727,6 +4745,18 @@ gigsfill/
 │   ├── migrate_sqlite_to_postgres.py
 │   └── reset_gigs_db.py
 │
+├── video/                         ← Feature-video pipeline (not part of the app)
+│   ├── demo_env.py                ← Spins up a throwaway instance with invented data
+│   ├── record.py                  ← Films a flow in Chromium, cuts, mixes, joins
+│   ├── make_cards.py              ← Renders the open/close title cards frame by frame
+│   ├── cards.html                 ← The cards themselves (renderCard(opts, t))
+│   ├── narrate.py                 ← Script table → Google TTS → one voice track
+│   ├── music.py                   ← Synthesised fallback bed
+│   ├── scripts/<slug>.md          ← Narration table: cue time, line, what's on screen
+│   ├── music/                     ← The real bed (one track, any name)
+│   ├── fonts/                     ← Thonburi Regular, the brand face
+│   └── out/                       ← Renders (gitignored)
+│
 ├── tests/
 │   ├── conftest.py
 │   ├── test_data_integrity.py
@@ -6311,6 +6341,74 @@ For changes to anything in: **booking pipeline, payout scheduler, transactions t
 | Add a new tab to artist-book-gigs | Edit `app/artist-book-gigs.html` (add `<button>` and `<div class="tab-content">`), wire in `artist-book-gigs-init.js:switchTab` |
 | Change auth behavior | `routes/auth.py` + `app/static/js/auth.guard.js` (frontend gate) |
 | Change theme colors | `app/static/css/gigsfill.css` `:root` |
+
+---
+
+## 21. Feature videos (`video/`)
+
+Short, narrated screen-capture videos of one GigsFill feature each, in
+the shape dropcue.app uses: an open card, the real app being driven, a
+close card. Nothing here is part of the running site — the only thing
+the app serves is the finished `.mp4` under `app/static/preview/`.
+
+**The take is real.** `demo_env.py` stands up a throwaway instance (its
+own SQLite file, its own rate-limit counters, SMTP pointed at a closed
+port, `is_test=1` on the venue) and seeds it with invented people;
+`record.py` drives it in Chromium with a visible cursor and a real
+mouse, and Playwright records the screen. There is no mock-up and no
+after-the-fact animation. Production is never touched.
+
+**The pieces, and why they are separate.** `make_cards.py` renders the
+open and close cards by calling `renderCard(opts, t)` in `cards.html`
+once per frame and screenshotting, rather than letting CSS animate and
+hoping the screenshot lands in the right place — frame 37 is the same
+picture on every machine. `narrate.py` turns the script table into one
+voice track. `record.py --from-body` re-cuts what is already filmed. So
+a wording change costs a minute, not a re-shoot.
+
+**Four things that have each gone wrong once and are now guarded:**
+
+1. **The body on disk is always 1×.** Speed belongs to the cut, so
+   re-cutting a take at the speed it was filmed cannot square it
+   (1.5 × 1.5 = 2.25×, which happened).
+2. **The cards are checked against `cards.html`'s mtime.** `--from-body`
+   only re-joins, so a colour change sat unrendered through three
+   re-cuts with nothing saying so.
+3. **The bed is checked against the cut's length.** The music is looped
+   to fill the video, and a loop landing inside the picture is audible
+   as the track starting over. The mixer now names the overrun. The fix
+   is a shorter cut, never a longer loop.
+4. **`-movflags +faststart`.** Without it the `moov` atom is written
+   last and Firefox reports "No video with supported format and MIME
+   type found", which sounds like a codec problem and is not one.
+
+**Narration.** Google's TTS, free tier, **10 requests per day per
+model** — the binding constraint on everything here. Clips are cached by
+a hash of voice, model, style and text, so re-timing a script costs
+nothing and only changed lines are re-spoken. Only
+`gemini-2.5-flash-preview-tts` applies a style prompt; every other model
+reads the instruction out loud. Accent lives in that prompt, not in the
+voice: the prebuilt voices are all the same General American.
+
+**The script file is the source of truth for timing.** `scripts/<slug>.md`
+is a table of cue time, line, and what is on screen. The cue times are
+not estimates — `record.py` writes `out/<slug>-timing.json` recording
+where every click really lands in the finished cut, after the head trim,
+the speed-up and the open card, and the script is set to that. A line
+starts a beat *before* the thing it describes.
+
+**Current state.** One video finished: VENUES / Post a Gig, 105.0s
+(3.2s open + 88.0s body at 1.8× + 13.8s close), British read, music bed
+106.8s so it plays once. Five more in the slate: VENUES/Calendar,
+VENUES/Payments, ARTISTS/Find Gigs, ARTISTS/Showcases, ARTISTS/Getting
+Paid.
+
+**Claims in these videos are claims.** The fee line has to match
+`platform_settings` on the day it is recorded, and "the day after it's
+played" is real — `routes/gigs.py` sets the charge for the day after the
+gig at the venue's local `payment_processing_hour`. A first draft said
+"Pay when it's booked", which is false and is the sentence a venue would
+have repeated to their boss.
 
 ---
 
