@@ -255,22 +255,6 @@ def _email_enabled(db, user_id, ntype=NOTIFICATION_TYPE) -> bool:
 # queries, not the scheduler's positional ones.
 _SHARED_EXCLUSIONS = """
           AND a.deleted_at IS NULL
-          -- A TEST VENUE NEVER SOLICITS REAL ARTISTS.
-          --
-          -- The scheduler's automatic blasts have carried this rule since
-          -- they were written (`JOIN venues v ON ... COALESCE(v.is_test,0)=0`
-          -- in scheduler.py, and open_gig_digest). The MANUAL "Remind
-          -- Artists Now" button did not, because it resolves its own
-          -- recipients -- so a demo venue pressing it aimed at every real
-          -- artist within twenty miles. Nobody was mailed only because a
-          -- separate bug had the transport switched off; fixing that bug
-          -- would have turned this into a live send (found 2026-11-12,
-          -- when every venue on the platform was still a demo and 18 of
-          -- 26 artists were real people).
-          --
-          -- A demo venue still reaches demo artists, so the feature can be
-          -- shown and filmed. It simply cannot reach anyone real.
-          AND (:venue_is_test = 0 OR COALESCE(a.is_test, 0) = 1)
           AND a.id NOT IN (SELECT artist_id FROM venue_artist_bans WHERE venue_id = :vid)
           AND a.id NOT IN (SELECT artist_id FROM gig_artist_declines WHERE gig_id = :gid)
           AND a.id NOT IN (SELECT artist_id FROM gig_cancelled_artists WHERE gig_id = :gid)
@@ -472,7 +456,7 @@ def over_frequency_limit(db, gig: dict, artist_id: int) -> bool:
 
 
 def build_recipients(db, gig: dict, want_preferred: bool, want_radius: bool,
-                     waive_frequency: bool = False) -> dict:
+                     waive_frequency: bool = False, exclude_artist_ids=None) -> dict:
     """Who should hear about this gig, split by audience.
 
     Preferred and radius are kept separate all the way through because the
@@ -482,10 +466,7 @@ def build_recipients(db, gig: dict, want_preferred: bool, want_radius: bool,
     """
     gid, vid = int(gig["id"]), int(gig["venue_id"])
     slots = _open_slots(db, gid, gig)
-    _vt = db.execute(text("SELECT COALESCE(is_test, 0) AS t FROM venues WHERE id = :v"),
-                     {"v": vid}).mappings().first()
-    params = {"gid": gid, "vid": vid, "gdate": gig.get("date"),
-              "venue_is_test": int(_vt["t"]) if _vt else 0}
+    params = {"gid": gid, "vid": vid, "gdate": gig.get("date")}
     # Names, not just counts. "1 artist" is ambiguous the moment a venue
     # has two preferred acts — on one date it means the band inside the
     # frequency limit got waived in, on another it means the *other* band.
@@ -496,9 +477,17 @@ def build_recipients(db, gig: dict, want_preferred: bool, want_radius: bool,
 
     waive = frequency_waived(db, gig, explicit=waive_frequency)
 
+    # Artists the venue unticked in the recipient list. Applied here rather
+    # than at the send, so the counts the dialog shows and the people who
+    # actually get mail are the same set -- a preview that disagrees with
+    # the send is worse than no preview (2026-11-12).
+    dropped = {int(x) for x in (exclude_artist_ids or []) if str(x).strip()}
+
     def _collect(rows, bucket):
         for r in rows:
             a = dict(r)
+            if dropped and int(a["artist_id"]) in dropped:
+                continue
             if not _eligible(db, a, slots, gig):
                 # Worth naming separately: an act with nobody free that
                 # night is a different fact from one inside the frequency
@@ -734,6 +723,24 @@ def send_reminder_emails(db, gig: dict, recipients: dict, note: str) -> int:
     # goes to many people, so it is text, never markup.
     note_html = _html.escape(note or "")
 
+    # Where this actually gets delivered. A demo venue's outreach goes to
+    # the platform admin instead of to the artists it names -- every venue
+    # on the platform is currently a demo and most artists are real people,
+    # so an un-redirected send is a blast to real musicians about a gig
+    # that does not exist. See services/demo_mail.py.
+    #
+    # `False` means "demo venue, and no admin address to send to": fail
+    # closed rather than fall through to the real list.
+    from backend.services import demo_mail
+    redirect = demo_mail.redirect_for_venue(db, gig.get("venue_id"))
+    if redirect is False:
+        logger.error("[REMIND] demo venue %s has no admin address — nothing sent",
+                     gig.get("venue_id"))
+        return 0
+    if redirect:
+        logger.info("[REMIND] demo venue %s — delivering to %s instead of the "
+                    "artists named", gig.get("venue_id"), redirect)
+
     sent = 0
     for bucket in ("preferred", "radius"):
         for a in recipients.get(bucket, []):
@@ -760,8 +767,14 @@ def send_reminder_emails(db, gig: dict, recipients: dict, note: str) -> int:
             try:
                 msg = MIMEMultipart("alternative")
                 msg["From"] = smtp["from"]
-                msg["To"] = a["email"]
-                msg["Subject"] = _render(tpl["subject"], variables)
+                msg["To"] = redirect or a["email"]
+                _subject = _render(tpl["subject"], variables)
+                if redirect:
+                    # Name who it was really for, in the subject, so a
+                    # redirected inbox is readable rather than a pile of
+                    # identical messages.
+                    _subject = demo_mail.label(a.get("name"), a.get("email")) + _subject
+                msg["Subject"] = _subject
                 body = _render(tpl["body"], variables)
                 body = decorate_unsubscribe(msg, body, a["user_id"],
                                             NOTIFICATION_TYPE, smtp["from_email"], base)

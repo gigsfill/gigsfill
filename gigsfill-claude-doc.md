@@ -16,17 +16,21 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   **And the transport being broken is the only reason this was not a disaster.** Fixing it would have made the send real — from **Venue Demo** (`is_test=1`), on a platform where **every venue was a demo and 18 of 26 artists were real people**, to every real artist within twenty miles, about a gig that does not exist. The owner saw it first: *"if I'm emailing artists within the area that a gig is open, that looks bad... just realized this is a serious problem."*
 
+  **Superseded the same day by the owner's rule, which is better.** Filtering the recipient query to `is_test` artists was safe and useless: the eight demo artists are display-only records — `(Fake Artist)` in the name, `user_id` NULL, no account, no address — so a demo venue reached **nobody**, the dialog read "0 artists", and the feature could not be shown or filmed. The owner: *"Making a Demo setting in the admin Directory/Venues page... Then, only admin user gets emails from these sites? this makes the most sense"* — and the Demo setting already existed, as the **Test?** column in Admin → Directory, which they found themselves.
+
+  So `backend/services/demo_mail.py`: recipient resolution stays **honest** (the venue sees the real artists, the counts mean something, the list is worth reviewing) and **delivery** is redirected to the platform admin, with the intended recipient named in the subject — `[DEMO → Alice Band <alice@…>]`. It **fails closed**: a demo venue with no admin address returns the sentinel `False`, meaning "send nothing", because the alternative is mailing real musicians about a gig that does not exist. `admin_address` matches `LOWER(CAST(is_admin AS TEXT)) IN ('true','1')` — `is_admin` is TEXT here and the literal string `'false'` is truthy in Python, the bug that shipped once already.
+
+  **A test that passed for the wrong reason, caught by writing a second one.** The first fixture marked user 1 as the admin — and user 1 owns Alice Band, so the artist's own address *was* the admin address and the redirect assertion held whether or not the redirect fired. The fixture now creates a separate admin, and the test asserts the two addresses differ before asserting where the mail went.
+
   **The rule already existed and the manual path had never learned it.** The scheduler's automatic blasts carry `JOIN venues v ON ... COALESCE(v.is_test, 0) = 0` with the comment *"A test venue never solicits real artists"*, and `open_gig_digest` does the same. "Remind Artists Now" resolves its **own** recipients, so it bypassed all of that. The guard now lives in `_SHARED_EXCLUSIONS`, the fragment the preferred query and the radius query both splice in, so the two cannot drift apart on it:
 
   ```sql
   AND (:venue_is_test = 0 OR COALESCE(a.is_test, 0) = 1)
   ```
 
-  A demo venue still reaches demo artists, so the feature can be shown and filmed; it simply cannot reach anyone real.
-
   **Residue worth knowing:** the failed send still stamped `radius_blast_token` on gig 629 before the mail step, and per 2026-10-12j a stamped token also silently waives the venue's frequency limit. The cooldown, by contrast, rolled itself back correctly.
 
-  *Verification:* 5 + 5 tests, 3 deliberate breakages, 3 caught. The test fixture needed eight columns and five tables added to the conftest mirror (`artists.is_test/latitude/longitude/band_formats/styles/has_own_equipment`, `venues.artist_frequency_days`, `gig_slots.requires_equipment`, `gig_waitlist.offer_declined`, plus `venue_artist_bans`, `gig_artist_declines`, `gig_cancelled_artists`, `email_preferences`, `venue_email_notifications`) — the recipient query touches a lot of surface, which is itself why nobody had tested it end to end. **1413 passing.**
+  *Verification:* 5 + 10 tests, 4 deliberate breakages on the redirect, 4 caught. The test fixture needed eight columns and five tables added to the conftest mirror (`artists.is_test/latitude/longitude/band_formats/styles/has_own_equipment`, `venues.artist_frequency_days`, `gig_slots.requires_equipment`, `gig_waitlist.offer_declined`, plus `venue_artist_bans`, `gig_artist_declines`, `gig_cancelled_artists`, `email_preferences`, `venue_email_notifications`) — the recipient query touches a lot of surface, which is itself why nobody had tested it end to end. **1418 passing.**
 
   Files: `backend/services/gig_reminders.py`, `tests/conftest.py`, `tests/test_reminder_smtp_guard.py` (new), `tests/test_demo_venue_never_mails_real_artists.py` (new).
 

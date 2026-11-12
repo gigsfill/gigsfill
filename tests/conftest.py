@@ -67,6 +67,11 @@ def db():
             email VARCHAR UNIQUE NOT NULL,
             password_hash VARCHAR NOT NULL,
             role VARCHAR DEFAULT 'user',
+            -- TEXT in production, not boolean: the literal string 'false'
+            -- is truthy in Python, which is how an admin gate once shipped
+            -- open (Changelog 2026-05-04). Mirrored as TEXT so tests meet
+            -- the same trap the code does.
+            is_admin TEXT DEFAULT 'false',
             phone VARCHAR,
             sms_carrier VARCHAR,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -402,6 +407,10 @@ def db():
         "venue_id INTEGER, notification_key TEXT, enabled INTEGER DEFAULT 1, "
         "time_value INTEGER, time_unit TEXT, waive_frequency INTEGER, "
         "blast_all_enabled INTEGER DEFAULT 0, blast_all_radius INTEGER DEFAULT 20)",
+        # File is canonical, DB is runtime: _populate_email_templates syncs
+        # backend/email_templates.py into this on startup.
+        "CREATE TABLE email_templates (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "template_key VARCHAR, notification_type VARCHAR, subject TEXT, body TEXT)",
         "CREATE TABLE email_preferences (id INTEGER PRIMARY KEY AUTOINCREMENT, "
         "user_id INTEGER NOT NULL, notification_type VARCHAR NOT NULL, "
         "enabled BOOLEAN DEFAULT 1)",

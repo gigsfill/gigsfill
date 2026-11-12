@@ -1,48 +1,47 @@
-"""A demo venue must not solicit real artists.
+"""A demo venue's mail goes to the admin, never to real artists.
 
 2026-11-12. The owner pressed "Remind Artists Now" on gig 629 at
-**Venue Demo** (`is_test=1`) and it resolved six recipients — drawn from
-a platform where every venue was a demo and **18 of 26 artists were real
-people**. Nothing arrived only because a separate bug had the mail
-transport switched off; fixing that bug would have turned a silent no-op
-into a live blast to real musicians about a gig that does not exist.
+**Venue Demo** (`is_test=1`) and it resolved six recipients — on a
+platform where every venue is a demo and **18 of 26 artists are real
+musicians who signed up**. Nothing arrived only because a separate bug
+had the mail transport switched off; fixing that bug would have turned a
+silent no-op into a blast to real people about a gig that does not exist.
 
-The owner, on realising it: *"if I'm emailing artists within the area
-that a gig is open, that looks bad... just realized this is a serious
-problem and doesn't look good."*
+The first fix filtered the recipient query to `is_test` artists. Safe,
+and useless: the eight demo artists are display-only records —
+`(Fake Artist)` in the name, `user_id` NULL, no account, no address — so
+a demo venue reached **nobody**, the dialog read "0 artists", and the
+feature could not be shown or filmed.
 
-The rule already existed. The scheduler's automatic blasts have carried
-it since they were written —
+The owner's rule replaced it:
 
-    JOIN venues v ON v.id = g.venue_id AND COALESCE(v.is_test, 0) = 0
-    -- A test venue never solicits real artists.
+    "Making a Demo setting in the admin Directory/Venues page, so admin
+     can turn a new venue into a demo venue if wants to? Then, only admin
+     user gets emails from these sites? this makes the most sense"
 
-— and so does `open_gig_digest`. The MANUAL button resolved its own
-recipients and never learned it.
-
-A demo venue still reaches demo artists, so the feature can be shown and
-filmed. It simply cannot reach anyone real.
+So the recipient list stays honest — the venue sees the real artists and
+the counts mean something — and DELIVERY is redirected to the platform
+admin with the intended recipient named in the subject.
 """
 import pytest
 from sqlalchemy import text
 
+from backend.services import demo_mail
 from backend.services import gig_reminders as gr
 
 
 @pytest.fixture
 def stage(db, seed_entities):
-    """One demo venue, one real artist and one demo artist, both preferred."""
     db.execute(text("UPDATE venues SET is_test = 1 WHERE id = 20"))
-    db.execute(text("UPDATE artists SET is_test = 0 WHERE id = 10"))   # real
+    # A SEPARATE admin user. The first draft marked user 1 as admin, and
+    # user 1 owns Alice Band — so the artist's own address was the admin
+    # address and the redirect test passed whether or not it fired.
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
-        VALUES (90, 'Demo', 'Act', 'demo-act@example.com', 'x')"""))
-    db.execute(text("""
-        INSERT INTO artists (id, user_id, name, city, state, is_test)
-        VALUES (90, 90, 'Demo Act', 'Nashville', 'TN', 1)"""))
+        INSERT INTO users (id, first_name, last_name, email, password_hash, is_admin)
+        VALUES (99, 'Platform', 'Admin', 'admin@gigsfill.com', 'x', 'true')"""))
     db.execute(text("""
         INSERT INTO preferred_artists (venue_id, artist_id, status)
-        VALUES (20, 10, 'approved'), (20, 90, 'approved')"""))
+        VALUES (20, 10, 'approved')"""))
     db.execute(text("""
         INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay, status)
         VALUES (700, 20, '2099-01-01', '20:00', '23:00', 300, 'open')"""))
@@ -51,53 +50,129 @@ def stage(db, seed_entities):
                                status, artist_type)
         VALUES (700, 1, '20:00', '23:00', 300, 'open', 'solo')"""))
     db.commit()
-    # `_artist_matches_slot` needs a type on both sides or nobody is a
-    # candidate — which is right, and makes an empty result ambiguous, so
-    # the control test below proves the query finds people at all.
     return {"id": 700, "venue_id": 20, "date": "2099-01-01",
             "artist_type": "solo", "band_formats": None, "styles": None}
 
 
-def names(out):
-    return sorted(r["name"] for r in out["preferred"] + out["radius"])
+# ── the list stays honest ─────────────────────────────────────────────────
 
-
-def test_a_demo_venue_reaches_only_demo_artists(db, stage):
+def test_a_demo_venue_still_sees_its_real_recipients(db, stage):
+    """The first fix muted this to nothing, which made the dialog read
+    "0 artists" and the feature unusable. The venue is reviewing who would
+    be contacted; that list has to be real."""
     out = gr.build_recipients(db, stage, want_preferred=True, want_radius=False)
-    assert names(out) == ["Demo Act"], (
-        "a demo venue resolved a real artist as a recipient")
+    assert [r["name"] for r in out["preferred"]] == ["Alice Band"]
 
 
-def test_a_real_venue_still_reaches_its_real_artists(db, stage):
-    """The guard must not be a blanket mute — the whole feature runs
-    through this query."""
+# ── delivery is redirected ────────────────────────────────────────────────
+
+def test_mail_for_a_demo_venue_goes_to_the_admin(db, stage):
+    assert demo_mail.redirect_for_venue(db, 20) == "admin@gigsfill.com"
+
+
+def test_a_real_venue_is_not_redirected(db, stage):
     db.execute(text("UPDATE venues SET is_test = 0 WHERE id = 20"))
     db.commit()
-    out = gr.build_recipients(db, stage, want_preferred=True, want_radius=False)
-    assert "Alice Band" in names(out)
+    assert demo_mail.redirect_for_venue(db, 20) is None
 
 
-def test_the_radius_search_carries_the_same_guard(db, stage):
-    """Preferred and radius are two separate queries. The one that reaches
-    strangers is the one that matters most here."""
-    db.execute(text("DELETE FROM preferred_artists WHERE venue_id = 20"))
-    db.execute(text("UPDATE artists SET latitude = 36.16, longitude = -86.78 "
-                    "WHERE id IN (10, 90)"))
+def test_a_demo_venue_with_no_admin_fails_closed(db, stage):
+    """False, not None. None means "send normally", which here would mean
+    mailing real musicians about a gig that does not exist."""
+    db.execute(text("UPDATE users SET is_admin = 'false'"))
     db.commit()
-    gig = dict(stage, v_lat=36.16, v_lon=-86.78, blast_radius=20)
-    out = gr.build_recipients(db, gig, want_preferred=False, want_radius=True)
-    assert names(out) == ["Demo Act"], (
-        "the radius blast reached a real artist from a demo venue")
+    assert demo_mail.redirect_for_venue(db, 20) is False
 
 
-def test_the_guard_is_in_the_fragment_both_queries_share():
-    """Preferred and radius must not be able to drift apart on this."""
-    assert ":venue_is_test" in gr._SHARED_EXCLUSIONS
+def test_is_admin_is_text_so_false_must_not_pass(db, stage):
+    """`is_admin` is TEXT in this schema. The literal string 'false' is
+    truthy in Python and a plain WHERE is_admin would select it — the bug
+    that shipped to production once already (see Changelog 2026-05-04)."""
+    db.execute(text("UPDATE users SET is_admin = 'false' WHERE id = 99"))
+    db.commit()
+    assert demo_mail.admin_address(db) is None
+
+
+def test_the_subject_names_who_it_was_really_for():
+    out = demo_mail.label("Alice Band", "alice@example.com")
+    assert out.startswith("[DEMO")
+    assert "Alice Band" in out and "alice@example.com" in out
+
+
+def test_the_send_addresses_the_admin_not_the_artist(db, stage, monkeypatch):
+    """The whole point, at the one place a message gets an address."""
+    captured = []
+    import backend.email_service as es
+    monkeypatch.setattr(es, "_smtp_send",
+                        lambda h, p, u, pw, msg: captured.append(msg))
+    monkeypatch.setattr(gr, "_smtp", lambda db_: {
+        "server": "x", "port": 465, "user": "u", "password": "p",
+        "from": "GigsFill <booking@gigsfill.com>",
+        "from_email": "booking@gigsfill.com"})
+    db.execute(text(
+        "INSERT INTO email_templates (template_key, subject, body) "
+        "VALUES ('venue_gig_reminder', 'Gig at {{venue_name}}', '<p>hi</p>')"))
+    db.commit()
+
+    rec = gr.build_recipients(db, stage, want_preferred=True, want_radius=False)
+    gig = dict(stage, venue_name="Bobs Bar")
+    gr.send_reminder_emails(db, gig, rec, note="")
+
+    assert captured, "nothing was sent"
+    artist_email = db.execute(text(
+        "SELECT u.email FROM artists a JOIN users u ON u.id = a.user_id "
+        "WHERE a.id = 10")).scalar()
+    assert artist_email != "admin@gigsfill.com", (
+        "the fixture must not give the artist the admin's address, or this "
+        "test passes whether or not the redirect fires")
+    for msg in captured:
+        assert msg["To"] == "admin@gigsfill.com", msg["To"]
+        assert msg["Subject"].startswith("[DEMO")
+
+
+def test_a_demo_venue_with_no_admin_sends_nothing_at_all(db, stage, monkeypatch):
+    captured = []
+    import backend.email_service as es
+    monkeypatch.setattr(es, "_smtp_send",
+                        lambda h, p, u, pw, msg: captured.append(msg))
+    monkeypatch.setattr(gr, "_smtp", lambda db_: {
+        "server": "x", "port": 465, "user": "u", "password": "p",
+        "from": "f", "from_email": "f@x.com"})
+    db.execute(text("UPDATE users SET is_admin = 'false'"))
+    db.execute(text(
+        "INSERT INTO email_templates (template_key, subject, body) "
+        "VALUES ('venue_gig_reminder', 's', 'b')"))
+    db.commit()
+    rec = gr.build_recipients(db, stage, want_preferred=True, want_radius=False)
+    assert gr.send_reminder_emails(db, dict(stage, venue_name="x"), rec, "") == 0
+    assert captured == []
+
+
+def test_a_real_venue_still_reaches_its_artist(db, stage, monkeypatch):
+    """The redirect must not become a blanket mute once real venues exist."""
+    captured = []
+    import backend.email_service as es
+    monkeypatch.setattr(es, "_smtp_send",
+                        lambda h, p, u, pw, msg: captured.append(msg))
+    monkeypatch.setattr(gr, "_smtp", lambda db_: {
+        "server": "x", "port": 465, "user": "u", "password": "p",
+        "from": "f", "from_email": "f@x.com"})
+    db.execute(text("UPDATE venues SET is_test = 0 WHERE id = 20"))
+    db.execute(text(
+        "INSERT INTO email_templates (template_key, subject, body) "
+        "VALUES ('venue_gig_reminder', 's', 'b')"))
+    db.commit()
+    artist_email = db.execute(text(
+        "SELECT u.email FROM artists a JOIN users u ON u.id = a.user_id "
+        "WHERE a.id = 10")).scalar()
+    rec = gr.build_recipients(db, stage, want_preferred=True, want_radius=False)
+    gr.send_reminder_emails(db, dict(stage, venue_name="x"), rec, "")
+    assert [m["To"] for m in captured] == [artist_email]
 
 
 def test_the_scheduler_blasts_still_carry_their_own_guard():
-    """The rule this restores. If the automatic blasts ever lose it, the
-    manual one being fixed will not save anybody."""
+    """Those exclude test venues at the query. Different mechanism, same
+    intent; if they ever lose it, the redirect is the only thing left."""
     from pathlib import Path
     sched = (Path(__file__).resolve().parents[1] / "backend/scheduler.py").read_text()
     assert sched.count("COALESCE(v.is_test, 0) = 0") >= 2
