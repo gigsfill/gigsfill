@@ -95,6 +95,18 @@ def db():
             user_id INTEGER NOT NULL,
             venue_name VARCHAR NOT NULL,
             city VARCHAR, state VARCHAR,
+            -- Mirrors backend/db.py. absorbs_artist_fee changes which rate
+            -- a venue is quoted; payment_status is where a suspension for
+            -- non-payment lives (NOT venue_payment_overrides, which is the
+            -- free-trial/self-pay arrangement). Kept in sync by hand.
+            absorbs_artist_fee INTEGER DEFAULT 0,
+            payment_status VARCHAR DEFAULT 'active',
+            payment_suspended_at DATETIME,
+            payment_suspension_reason TEXT,
+            is_test INTEGER DEFAULT 0,
+            -- A tombstoned venue keeps its row so historical joins render
+            -- "[Deleted] X"; check_venue_access refuses every write to one.
+            deleted_at DATETIME,
             FOREIGN KEY (user_id) REFERENCES users(id)
         )
     """))
@@ -188,6 +200,10 @@ def db():
             -- like the rest of this fixture schema.
             venue_absorbed_artist_fee INTEGER DEFAULT 0,
             slot_id INTEGER,
+            -- Set when a self-pay fee is attached to a monthly invoice. The
+            -- billing sweep's backlog is "self_pay_invoice_id IS NULL", with
+            -- no date window, which is what makes it safe to re-run.
+            self_pay_invoice_id INTEGER,
             notes TEXT,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (gig_id) REFERENCES gigs(id)
@@ -348,6 +364,8 @@ def db():
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             venue_id INTEGER NOT NULL UNIQUE,
             payments_suspended BOOLEAN DEFAULT 0,
+            suspended_by INTEGER,
+            suspended_at DATETIME,
             fee_pct_override REAL,
             zero_pay_booking_count INTEGER DEFAULT 0,
             last_zero_pay_at DATETIME,

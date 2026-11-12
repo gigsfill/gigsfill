@@ -88,6 +88,45 @@ def get_payout_time():
     return 17, 0
 
 
+def suspends_charge(override_row):
+    """Should this venue's already-scheduled charge be suspended instead?
+
+    `venue_payment_overrides.payments_suspended` means "do not move money
+    for this venue's gigs", and TWO different arrangements set it:
+
+        payments_suspended=1, billing_mode NULL        -> free trial
+        payments_suspended=1, billing_mode 'self_pay'  -> self-pay
+
+    Only the free trial suspends a charge, and the difference is an
+    invariant rather than a preference. A booking made while a venue is
+    self-pay never produces a row the payout loop can see: `book_gig`
+    writes it as transaction_type='self_pay_fee', status='fee_accrued',
+    and the loop selects only ('venue_charge','single') in
+    ('scheduled','charge_retry'). So a venue_charge reaching the loop for
+    a self-pay venue was necessarily booked while that venue was still
+    full service -- an artist accepted a gig GigsFill promised to pay for,
+    and the venue changed arrangement afterwards.
+
+    Suspending it strands that artist: no charge, no transfer, and a note
+    reading "Free trial venue - direct payment" that nobody reads. The
+    arrangement a booking was made under is the arrangement it is honoured
+    under; the new one starts with the next booking.
+
+    Latent since self-pay shipped (2026-11-09), when only an admin could
+    set the mode. Found on 2026-11-12 making it a venue-facing setting,
+    which turns it from a support action into something a venue can do to
+    itself by accident.
+    """
+    if not override_row or not override_row["payments_suspended"]:
+        return False
+    try:
+        mode = override_row["billing_mode"]
+    except (KeyError, IndexError, TypeError):
+        mode = None
+    return (mode or "").strip().lower() != "self_pay"
+
+
+
 def process_payouts_now():
     """Process all pending payouts: charge venue card, then transfer to artist.
 
@@ -221,10 +260,10 @@ def process_payouts_now():
 
             # Check free trial FIRST — applies to both test and live modes
             free_trial_check = conn.execute(
-                "SELECT payments_suspended FROM venue_payment_overrides WHERE venue_id = ?",
+                "SELECT payments_suspended, billing_mode FROM venue_payment_overrides WHERE venue_id = ?",
                 (venue_id,)
             ).fetchone()
-            if free_trial_check and free_trial_check["payments_suspended"]:
+            if suspends_charge(free_trial_check):
                 logger.info(f"Txn {txn_id}: Venue {venue_id} on free trial — marking suspended, skipping charge")
                 conn.execute(
                     "UPDATE transactions SET status = 'suspended', notes = COALESCE(notes || ' | ', '') || 'Free trial venue — direct payment' WHERE id = ?",
@@ -232,6 +271,10 @@ def process_payouts_now():
                 )
                 conn.commit()
                 continue
+            if free_trial_check and free_trial_check["payments_suspended"]:
+                logger.info(
+                    f"Txn {txn_id}: Venue {venue_id} is self-pay now, but this "
+                    f"booking predates the switch — charging as booked")
 
             # Auto-settle unfiled door deals at $0 receipts. If the venue
             # never POSTed to /api/gigs/{id}/slots/{sid}/settle, the slot

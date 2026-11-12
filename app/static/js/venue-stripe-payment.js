@@ -113,14 +113,30 @@ async function loadVenueCard() {
   var venueId = params.get("venue_id");
   if (!venueId) return;
   
-  // Always fetch fee percentage (independent of card status)
+  // The fee rate, independent of card status.
+  //
+  // 2026-11-12: this read `platform_fee_percent` from /api/stripe/config,
+  // which is `resolve_percents()[0]` -- the venue's SHARE of the fee, 100,
+  // because artists are free. Every venue's Payments tab therefore read
+  // "a GigsFill service fee of 100%". The RATE comes from the tier
+  // schedule; /api/pricing computes it in one place (platform_fees.
+  // headline_rates) so this panel, the homepage and the billing
+  // preference below cannot quote three different prices. Same bug the
+  // homepage had until 2026-11-11.
   try {
-    var cfgRes = await fetch('/api/stripe/config', { credentials: 'include' });
-    if (cfgRes.ok) {
-      var cfg = await cfgRes.json();
+    var pricingRes = await fetch('/api/pricing?venue_id=' + encodeURIComponent(venueId),
+                                 { credentials: 'include' });
+    if (pricingRes.ok) {
+      var pricing = await pricingRes.json();
       var feeEl = document.getElementById('venueFeePercent');
-      if (feeEl && cfg.platform_fee_percent != null) {
-        feeEl.textContent = Number(cfg.platform_fee_percent) % 1 === 0 ? cfg.platform_fee_percent : Number(cfg.platform_fee_percent).toFixed(1);
+      if (feeEl && pricing.venue_rate_percent != null) {
+        var rate = Number(pricing.venue_rate_percent);
+        var txt = (rate % 1 === 0 ? rate : rate.toFixed(1)) + '%';
+        var min = Number(pricing.venue_min_fee_dollars || 0);
+        if (min > 0) {
+          txt += ' ($' + (min % 1 === 0 ? min : min.toFixed(2)) + ' minimum)';
+        }
+        feeEl.textContent = txt;
       }
     }
   } catch(e) {}
@@ -946,6 +962,10 @@ function exportVenueBilling(format) {
 async function loadVenuePaymentSettings() {
   await loadVenueCard();
   loadVenueBillingHistory();
+  // Who Pays the Artist (venue-billing-mode.js). It loads itself on
+  // DOMContentLoaded too; this is for the tab being opened later, and for
+  // the refresh after a card is added — "self-pay" is disabled without one.
+  if (window.loadVenueBillingMode) window.loadVenueBillingMode();
 }
 
 window.venueSaveCard = venueSaveCard;

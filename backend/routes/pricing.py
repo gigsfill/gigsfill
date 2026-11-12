@@ -116,18 +116,10 @@ def get_public_pricing(request: Request, venue_id: int | None = None, db=Depends
     # first dollars and real gigs ($200-$500) pay it on all of them. When
     # later tiers are cheaper the page says so rather than quoting a rate
     # that silently improves.
-    tiers = _pf.parse_tiers(settings.get("platform_fee_tiers"))
-    if tiers:
-        headline_pct = float(tiers[0][1])
-        steps_down = any(float(t[1]) < headline_pct for t in tiers[1:])
-        first_threshold = (tiers[0][0] or 0) / 100.0
-    else:
-        headline_pct = (venue_pct or 0.0) + (artist_pct or 0.0)
-        steps_down = False
-        first_threshold = 0.0
-
-    _denom = (venue_pct or 0.0) + (artist_pct or 0.0)
-    _v_share = (venue_pct or 0.0) / _denom if _denom else 0.0
+    # One copy of this arithmetic, in platform_fees, because a venue's own
+    # billing panel quotes the same price and a second copy is how the two
+    # drift apart.
+    _rates = _pf.headline_rates(settings, venue_absorbs=venue_absorbs)
 
     return {
         "fee_percent":            fee_percent,
@@ -141,9 +133,8 @@ def get_public_pricing(request: Request, venue_id: int | None = None, db=Depends
         "venue_absorbs_artist_fee": venue_absorbs,
         # The rate each side pays on a gig, as opposed to their share of
         # the fee. This is what the pricing panels print.
-        "venue_rate_percent":     round(headline_pct * _v_share, 4),
-        "artist_rate_percent":    round(headline_pct * (1.0 - _v_share), 4)
-                                  if _denom else 0.0,
-        "rate_steps_down":        steps_down,
-        "rate_step_dollars":      first_threshold if steps_down else 0.0,
+        "venue_rate_percent":     _rates["venue_rate_percent"],
+        "artist_rate_percent":    _rates["artist_rate_percent"],
+        "rate_steps_down":        _rates["steps_down"],
+        "rate_step_dollars":      _rates["step_dollars"],
     }

@@ -2288,6 +2288,87 @@
 /* Modal overlay fix for hidden class */
 .modal-overlay.hidden { display: none !important; }
 #emailSentMsg.show { opacity: 1 !important; }
+
+/* ── Who Pays the Artist (Payments tab) ────────────────────────────────
+   Two choices, each a card, with the price on the face of it. Rendered by
+   venue-billing-mode.js; the numbers come from platform_settings. */
+.gf-bill-opt {
+  display: block; position: relative;
+  border: 1px solid var(--border); border-radius: 10px;
+  padding: 16px 18px 16px 44px; margin-bottom: 12px;
+  background: rgba(255,255,255,0.02); cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.gf-bill-opt:hover { border-color: rgba(139,92,246,0.5); }
+.gf-bill-opt.is-on { border-color: #8b5cf6; background: rgba(139,92,246,0.08); }
+.gf-bill-opt.is-off { opacity: 0.55; cursor: not-allowed; }
+.gf-bill-opt input { position: absolute; left: 16px; top: 20px; accent-color: #8b5cf6; }
+.gf-bill-main { display: block; }
+.gf-bill-title {
+  display: block; font-size: 0.95rem; font-weight: 700; color: var(--text-white);
+  margin-bottom: 3px;
+}
+.gf-bill-sub { display: block; font-size: 0.8rem; color: var(--text-gray); line-height: 1.5; }
+.gf-bill-price {
+  display: inline-block; margin-top: 8px; font-size: 0.8rem; font-weight: 700;
+  color: #8b5cf6; background: rgba(139,92,246,0.12);
+  border: 1px solid rgba(139,92,246,0.3); border-radius: 999px; padding: 3px 12px;
+}
+.gf-bill-note { display: block; margin-top: 8px; font-size: 0.75rem; color: #f59e0b; }
+.gf-bill-foot {
+  font-size: 0.75rem; color: var(--text-gray); line-height: 1.6;
+  border-top: 1px solid var(--border); padding-top: 12px; margin-top: 4px;
+}
+.gf-bill-locked {
+  font-size: 0.8rem; color: var(--text-gray); line-height: 1.6;
+  background: rgba(255,255,255,0.03); border: 1px solid var(--border);
+  border-radius: 8px; padding: 14px 16px;
+}
+
+/* The ⓘ. `title=` cannot hold the fee breakdown and never shows on touch,
+   so this is a real element: hover on a mouse, tap/focus elsewhere. */
+.gf-tip {
+  display: inline-block; margin-left: 6px; cursor: help;
+  color: var(--text-gray); font-size: 0.85rem; position: relative;
+}
+.gf-tip-body {
+  display: none; position: absolute; left: 0; top: calc(100% + 8px);
+  width: min(340px, 78vw); z-index: 50;
+  background: #11162a; border: 1px solid rgba(139,92,246,0.45);
+  border-radius: 8px; padding: 12px 14px;
+  font-size: 0.75rem; font-weight: 400; line-height: 1.6; color: #cbd5e1;
+  box-shadow: 0 12px 32px rgba(0,0,0,0.55); white-space: normal;
+}
+.gf-tip:hover .gf-tip-body, .gf-tip:focus .gf-tip-body,
+.gf-tip:focus-within .gf-tip-body { display: block; }
+/* Near the right edge the tooltip would otherwise push the page sideways. */
+@media (max-width: 640px) { .gf-tip-body { left: auto; right: 0; } }
+
+/* The confirmation. Left-aligned and scrollable, because it carries a list
+   of money consequences and a centred paragraph cannot. */
+.gf-bm-scrim {
+  position: fixed; inset: 0; background: rgba(0,0,0,0.65); z-index: 10001;
+  display: flex; align-items: center; justify-content: center; padding: 16px;
+}
+.gf-bm-box {
+  background: #1a1f2e; border: 1px solid rgba(139,92,246,0.4);
+  border-radius: 12px; padding: 24px; width: 100%; max-width: 480px;
+  max-height: 86vh; overflow-y: auto; text-align: left;
+  box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+}
+.gf-bm-title { font-size: 1rem; font-weight: 700; color: #8b5cf6; margin: 0 0 10px 0; }
+.gf-bm-title.is-warn { color: #f59e0b; }
+.gf-bm-lead { font-size: 0.82rem; color: #f59e0b; margin: 0 0 12px 0; line-height: 1.6; }
+.gf-bm-list { margin: 0 0 20px 0; padding-left: 20px; }
+.gf-bm-list li { font-size: 0.82rem; color: #cbd5e1; line-height: 1.65; margin-bottom: 10px; }
+.gf-bm-list b { color: #fff; }
+.gf-bm-actions { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
+.gf-bm-actions button {
+  padding: 10px 20px; border-radius: 6px; font-size: 0.85rem;
+  font-weight: 600; cursor: pointer;
+}
+.gf-bm-cancel { background: transparent; color: var(--text-gray); border: 1px solid #333; }
+.gf-bm-ok { background: #8b5cf6; color: #fff; border: none; }
   </style>
 <script src="/app/static/js/security.js?v=2"></script>
 <!-- api-globals.js exports window.apiGetSafe/PostSafe/PutSafe/DeleteSafe
@@ -3009,7 +3090,7 @@
 
   <!-- Stripe Card Notice -->
   <div style="margin-bottom: 16px; padding: 14px 18px; border-radius: 8px; background: rgba(99, 91, 255, 0.1); border: 1px solid rgba(99, 91, 255, 0.3); font-size: 0.8rem; line-height: 1.6; color: var(--text-gray); text-align: left;">
-    <strong style="color: #635bff;">💳 How Payments Work:</strong> The artist is paid automatically the day after the gig is completed. The payment includes the Gig Pay plus a GigsFill service fee of <span id="venueFeePercent">…</span>%.
+    <strong style="color: #635bff;">💳 How Payments Work:</strong> The artist is paid automatically the day after the gig is completed. The payment includes the Gig Pay plus a GigsFill service fee of <span id="venueFeePercent">…</span>.
   </div>
 
   <!-- Jul 2026: TPSO / 1099-NEC exception callout — venues are NOT required
@@ -3154,6 +3235,24 @@
     </div>
   </div>
   
+  <!-- Who Pays the Artist — the venue's own billing preference.
+       2026-11-12. This was admin-only (venue_payment_overrides.billing_mode,
+       since 2026-11-09); the admin control stays, both write the same column.
+       Everything rendered here comes from /api/venues/{id}/billing-mode, which
+       reads platform_settings — no fee is written into this markup. -->
+  <div class="content-card" id="venueBillingModeCard" style="background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-top: 16px;">
+    <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:0 0 6px 0;">
+      <h2 class="section-header gradient-title" style="margin:0;font-size:1rem;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;">Who Pays the Artist</h2>
+    </div>
+    <p style="color: var(--text-gray); font-size: 0.8rem; margin: 0 0 18px 0; line-height: 1.6;">
+      Either GigsFill collects from you and pays the artist, or you pay the artist
+      yourself and we charge only a booking fee. Hover the ⓘ on each for the detail.
+    </p>
+    <div id="venueBillingModeBody">
+      <div class="gf-bill-locked">Loading…</div>
+    </div>
+  </div>
+
   <!-- Billing History -->
   <div class="content-card" style="background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-top: 16px;">
     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin:0 0 20px 0;">
@@ -4035,7 +4134,8 @@
 
 <script src="https://js.stripe.com/v3/" async></script>
 <script src="/app/static/js/ach-verify-panel.js?v=1" defer></script>
-<script src="/app/static/js/venue-stripe-payment.js?v=30" defer></script>
+<script src="/app/static/js/venue-stripe-payment.js?v=31" defer></script>
+<script src="/app/static/js/venue-billing-mode.js?v=1" defer></script>
 <script src="/app/static/js/venue-payment-guard.js?v=3" defer></script>
 <script src="/app/static/js/onboarding-checklist.js?v=11" defer></script>
 <script src="/app/static/js/messages.js?v=9"></script>

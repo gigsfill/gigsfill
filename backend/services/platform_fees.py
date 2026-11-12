@@ -378,6 +378,50 @@ def gross_fee_cents(amount_cents, settings, fee_pct=None):
 # would make the tier schedule mean two different things.
 
 
+def headline_rates(settings, venue_absorbs=False):
+    """What a gig is charged, split by who pays it.
+
+    Two numbers get confused here and the homepage printed the wrong one
+    for months. `platform_fee_venue_percent` is a SHARE of the fee -- 100,
+    because artists are free -- while the RATE comes from
+    `platform_fee_tiers`, which is what `gross_fee_cents` charges whenever
+    it is set. This returns the rate each side pays.
+
+    The headline is the FIRST tier: the schedule is progressive, so a gig
+    pays it on its first dollars and real gigs ($200-$500) pay it on all
+    of them. `steps_down` says whether later tiers are cheaper, so a
+    caller can avoid quoting a rate that silently improves.
+
+    One function because two callers -- the public pricing panel and a
+    venue's own billing preference -- must quote the same price, and the
+    way that goes wrong is a second copy of this arithmetic.
+    """
+    venue_pct, artist_pct = resolve_percents(settings)
+    if venue_absorbs:
+        venue_pct, artist_pct = (venue_pct or 0.0) + (artist_pct or 0.0), 0.0
+
+    tiers = parse_tiers(settings.get("platform_fee_tiers"))
+    if tiers:
+        headline = float(tiers[0][1])
+        steps_down = any(float(t[1]) < headline for t in tiers[1:])
+        first_threshold = (tiers[0][0] or 0) / 100.0
+    else:
+        headline = (venue_pct or 0.0) + (artist_pct or 0.0)
+        steps_down = False
+        first_threshold = 0.0
+
+    denom = (venue_pct or 0.0) + (artist_pct or 0.0)
+    v_share = (venue_pct or 0.0) / denom if denom else 0.0
+    return {
+        "venue_pct": venue_pct,
+        "artist_pct": artist_pct,
+        "venue_rate_percent": round(headline * v_share, 4),
+        "artist_rate_percent": round(headline * (1.0 - v_share), 4) if denom else 0.0,
+        "steps_down": steps_down,
+        "step_dollars": first_threshold if steps_down else 0.0,
+    }
+
+
 DEFAULT_SELF_PAY_FLAT = 5.0
 DEFAULT_SELF_PAY_PCT = 5.0
 

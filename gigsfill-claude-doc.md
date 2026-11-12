@@ -8,6 +8,31 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-12c (The venue chooses who pays the artist — and is told what that does to gigs already booked):**
+
+  **The feature video says the venue chooses; now it does.** `venue_payment_overrides.billing_mode` has existed since 2026-11-09, but only an admin could set it, which is why the 2026-11-12a entry recorded the caveat that *"you choose" is true of the arrangement and not yet of the interface*. The owner read that and asked for the interface: a preference on the Payments tab, between **Payment Method** and **Billing History**, with hover text and fees that follow the admin settings. **The admin control stays** — both write the same column, and support still needs to set it for a venue on the phone.
+
+  **A latent bug that this would have shipped as a self-service footgun.** `payments_suspended` is set by BOTH arrangements that skip Stripe:
+
+  | payments_suspended | billing_mode | meaning |
+  |---|---|---|
+  | 1 | NULL | free trial — no fee at all |
+  | 1 | `self_pay` | venue pays artists directly, a fee accrues |
+
+  and `payout_scheduler.py` read that column alone. So a venue with gigs already booked under full service, switching to self-pay, had **every scheduled charge marked `'suspended'` with a note reading "Free trial venue — direct payment"**. Those artists had accepted gigs GigsFill promised to pay for. Nobody would have been told, and the venue would not know it now owed them.
+
+  The fix is an invariant, not a judgement call, and it lives in a named predicate (`suspends_charge`) so there is one copy of it: **a booking made while a venue is self-pay never produces a row the payout loop can see.** `book_gig` writes it as `transaction_type='self_pay_fee'`, `status='fee_accrued'`, and the loop selects only `('venue_charge','single')` in `('scheduled','charge_retry')`. A `venue_charge` reaching that loop for a self-pay venue was therefore necessarily booked while the venue was still full service. The arrangement a booking was made under is the arrangement it is honoured under; the new one starts with the next booking. Free trial is untouched.
+
+  **The confirmation is the feature, not decoration** (the owner: *"bring up popup alert telling venue user what will happen if they toggle this preference, if existing gigs are affected"*). `GET /api/venues/{id}/billing-mode` returns a `mid_flight` block — gigs GigsFill has promised to pay and what they are worth, gigs the venue owes under direct pay, and fees accrued but not yet invoiced — and the dialog turns it into sentences. With work in flight it leads amber: *"GigsFill will still pay the 1 gig you have already booked — $300 in artist pay... **Do not pay those artists yourself.**"*
+
+  **Three guards on the switch itself**, each with a test that fails without it: self-pay **requires a card on file** (the monthly invoice is charged to one, and a venue switching without one simply fails that invoice a month later and gets suspended for it); a **free-trial venue cannot change its own billing** (ending a trial has conversion consequences this endpoint does not handle); and switching back **UPDATEs** the override row rather than DELETEing it as the admin endpoint does, because that row also carries `fee_pct_override`, the zero-pay counters and admin's notes. Nothing here touches `venues.payment_status` — that is where a suspension for **non-payment** lives, and if this endpoint touched it the billing preference would be a way to un-suspend yourself.
+
+  **A live bug found in a render of the new panel.** The banner at the top of every venue's Payments tab read *"a GigsFill service fee of **100%**"*. `/api/stripe/config` returns `platform_fee_percent` = `resolve_percents()[0]`, which is the venue's **share** of the fee — 100, because artists are free — not the rate. Exactly the mistake the homepage made until 2026-11-11, in a second place nobody had looked. It reads **"10% ($5 minimum)"** now, from `/api/pricing`. The rate arithmetic moved into `platform_fees.headline_rates`, so the homepage panel, this banner and the new preference cannot quote three different prices.
+
+  *Verification:* the panel was rendered in Chromium against a real seeded instance, not asserted on markup — placement between Payment Method and Billing History confirmed by measured offsets (507px / 1000px), the panel adds **0px** of horizontal overflow at 400px wide (the page's existing 416px is the billing table, inside its own scroll container), the tooltip opens on hover and focus, and the switch was driven end to end with a booked gig in place so the amber branch really rendered. 24 new tests, 8 deliberate breakages, 8 caught. 1385 passing.
+
+  Files: `backend/routes/venues.py` (two endpoints), `backend/payout_scheduler.py` (`suspends_charge`), `backend/services/platform_fees.py` (`headline_rates`), `backend/routes/pricing.py`, `app/venue-create-gigs.html`, `app/static/js/venue-billing-mode.js` (new), `app/static/js/venue-stripe-payment.js` (`?v=31`), `tests/conftest.py` (schema mirror: `venues.absorbs_artist_fee/payment_status/deleted_at/is_test`, `venue_payment_overrides.suspended_by/at`, `transactions.self_pay_invoice_id`), `tests/test_venue_billing_preference.py` (new).
+
 - **2026-11-12b (Feature videos: four speeds in one take, and a bed that starts on frame one):**
 
   **One speed for a whole take is a compromise.** The owner timed the dull part themselves — *":33-:43 is too slow, speed this video part up a lot, can free up a ton of space, we can add this space at the end to make room for more voiceover"* — and that stretch is the second slot's hours, pay and type being entered: four retypes in a row with nothing to read. A flat rate has to average that against the shots that need air, which makes one slow and the other a blur.
@@ -448,7 +473,7 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   **The artist-facing disclosure is the part that matters most, and it is not a technical decision.** The pitch is "contract and payment handled"; on a self-pay gig only the first half is true. `/api/gigs/public` now returns **`venue_pays_direct`** so the booking UI can label the gig *before* an artist commits — without that, the first unpaid artist blames GigsFill, and with eight local acts that is not recoverable. The flag follows `billing_mode` alone (lower-cased, so a hand-edited `Self_Pay` still discloses) and is deliberately **0 for free-trial venues**, which also pay directly but are a short onboarding arrangement rather than the standing deal.
 
-  Per-venue control is the **Venue Free Trials** area, now a three-way selector (Standard / Self-pay / Free trial) whose confirm text spells out the money consequence. `_flag_zero_pay_booking` is unreachable for these venues because the branch returns first — so admin gets no false "routing pay off-platform" alerts, which self-pay makes legitimate.
+  Per-venue control is the **Venue Free Trials** area, now a three-way selector (Standard / Self-pay / Free trial) whose confirm text spells out the money consequence. **(2026-11-12: the venue can also set this itself, on the Payments tab — `PUT /api/venues/{id}/billing-mode`. Both write the same column; see the 2026-11-12c entry, especially the payout-scheduler invariant that keeps a switch from stranding gigs already booked.)** `_flag_zero_pay_booking` is unreachable for these venues because the branch returns first — so admin gets no false "routing pay off-platform" alerts, which self-pay makes legitimate.
 
   **Deliberately NOT built yet: the billing.** Fees accrue as `transaction_type='self_pay_fee'`, `status='fee_accrued'`, with `venue_charge_cents` holding the fee alone — never the gig pay. Nothing charges them. **Bill monthly, not per booking**: a venue doing 8 × $300 nets $116.22 billed once versus $114.12 billed eight times, because Stripe's 30c fixed fee lands once instead of eight times, and a cancelled gig just never gets billed instead of needing a refund. That job, a card-on-file authorisation, and a consequence for non-payment (listings paused) are the remaining work — **self-pay collects nothing until they exist**, which is why the mode should not be offered to a venue yet.
 
@@ -6345,6 +6370,9 @@ For changes to anything in: **booking pipeline, payout scheduler, transactions t
 | Task | File(s) |
 |---|---|
 | Change platform fee % | Admin → Platform Settings (`platform_fee_percent`). Code: `routes/stripe_connect.py:get_stripe_keys`, `routes/gigs.py:_create_booking_transaction` |
+| Quote the fee RATE anywhere | `services/platform_fees.py:headline_rates` — never `platform_fee_venue_percent`, which is the venue's *share* (100). Two pages printed "100%" by reading the share |
+| Change who pays the artist | Venue: Payments tab → Who Pays the Artist (`routes/venues.py:set_venue_billing_mode`). Admin: Payments → Venue Free Trials. Both write `venue_payment_overrides.billing_mode` |
+| Change what suspends a scheduled charge | `payout_scheduler.py:suspends_charge` — free trial suspends, self-pay must not (a self-pay booking never creates a row that loop can see) |
 | Change fee split mode | Admin → Platform Settings (`platform_fee_split`). Same code paths |
 | Add a new email template | Define in `email_templates.py` (key + subject + body), restart for DB sync, then call `email_service.send_notification_email(user_email, user_id, template_key, vars)` from the right dispatch site |
 | Add a new notification type | Append to `notification_service.create_notification` callers + ensure the type appears in user prefs UI + add a default in the `email_preferences` defaults if it's a blast type |

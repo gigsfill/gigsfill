@@ -1427,3 +1427,243 @@ async def set_default_template_setting(venue_id: int, request: Request, user=Dep
     db.commit()
     return {"ok": True}
 
+
+
+# ── billing preference ────────────────────────────────────────────────────
+#
+# 2026-11-12. Who pays the artist: GigsFill (full service — we charge the
+# venue's card for pay + fee and transfer to the artist) or the venue
+# itself (self-pay — we charge a booking fee for the tools and never touch
+# the gig money).
+#
+# The mode already existed as `venue_payment_overrides.billing_mode`, set
+# by an admin. This makes it the venue's own setting, which is what the
+# feature video claims. **The admin control stays** — the two write the
+# same column, and support still needs to set it for a venue on the phone.
+#
+# Everything a panel displays comes from `platform_settings` through
+# `platform_fees`, never from a number typed into the HTML: change the fee
+# in Admin and this page changes with it.
+
+_SELF_PAY = "self_pay"
+# A transaction that has not yet taken the venue's money. Anything in this
+# set is a promise GigsFill has made to an artist and has still to keep.
+_UNCHARGED = ("scheduled", "charge_retry", "pending", "processing")
+
+
+def _billing_settings(db):
+    from backend.services import platform_fees as pf
+    rows = db.execute(text(
+        "SELECT setting_key, setting_value FROM platform_settings")).fetchall()
+    wanted = set(pf.SETTING_KEYS) | {
+        "self_pay_fee_type", "self_pay_flat_fee", "self_pay_fee_percent",
+        "self_pay_billing_day", "self_pay_min_invoice",
+        "self_pay_billing_enabled",
+    }
+    return {r[0]: r[1] for r in rows if r[0] in wanted}
+
+
+def _billing_state(db, venue_id):
+    """The venue's current arrangement, and what is mid-flight under it."""
+    row = db.execute(text(
+        "SELECT payments_suspended, billing_mode, billing_mode_set_by "
+        "FROM venue_payment_overrides WHERE venue_id = :vid"),
+        {"vid": venue_id}).mappings().first()
+    suspended = bool(row and row["payments_suspended"])
+    mode = ((row["billing_mode"] if row else "") or "").strip().lower()
+    if suspended and mode == _SELF_PAY:
+        current = _SELF_PAY
+    elif suspended:
+        # payments_suspended with no billing_mode is a free trial: GigsFill
+        # charges nothing at all. That is an arrangement support makes, not
+        # a preference, so the venue cannot change it from here.
+        current = "free_trial"
+    else:
+        current = "full_service"
+    return current, (row["billing_mode_set_by"] if row else None)
+
+
+def _mid_flight(db, venue_id):
+    """Bookings already made whose payment arrangement is already fixed.
+
+    This is what the confirmation has to say out loud. A venue switching to
+    self-pay is not switching the gigs it has already booked: an artist
+    accepted those on the understanding that GigsFill pays, and the payout
+    scheduler honours them (see the self-pay branch there). Likewise fees
+    already accrued still appear on the next invoice after switching back —
+    the monthly sweep selects on `self_pay_invoice_id IS NULL`, which has no
+    date window in it.
+    """
+    gigsfill_pays = db.execute(text(f"""
+        SELECT COUNT(DISTINCT t.gig_id) AS gigs,
+               COALESCE(SUM(t.artist_payout_cents), 0) AS cents
+          FROM transactions t JOIN gigs g ON g.id = t.gig_id
+         WHERE g.venue_id = :vid
+           AND COALESCE(t.transaction_type, 'single') IN ('venue_charge', 'single')
+           AND t.status IN ({','.join("'" + s + "'" for s in _UNCHARGED)})
+           AND g.date >= DATE('now', 'localtime')
+    """), {"vid": venue_id}).mappings().first()
+
+    accrued = db.execute(text("""
+        SELECT COUNT(*) AS fees, COALESCE(SUM(venue_charge_cents), 0) AS cents
+          FROM transactions t JOIN gigs g ON g.id = t.gig_id
+         WHERE g.venue_id = :vid
+           AND t.transaction_type = 'self_pay_fee'
+           AND t.status = 'fee_accrued'
+           AND t.self_pay_invoice_id IS NULL
+    """), {"vid": venue_id}).mappings().first()
+
+    you_pay = db.execute(text("""
+        SELECT COUNT(DISTINCT t.gig_id) AS gigs
+          FROM transactions t JOIN gigs g ON g.id = t.gig_id
+         WHERE g.venue_id = :vid
+           AND t.transaction_type = 'self_pay_fee'
+           AND g.date >= DATE('now', 'localtime')
+    """), {"vid": venue_id}).mappings().first()
+
+    return {
+        "gigsfill_pays_gigs": int(gigsfill_pays["gigs"] or 0),
+        "gigsfill_pays_cents": int(gigsfill_pays["cents"] or 0),
+        "you_pay_gigs": int(you_pay["gigs"] or 0),
+        "accrued_fee_count": int(accrued["fees"] or 0),
+        "accrued_fee_cents": int(accrued["cents"] or 0),
+    }
+
+
+@router.get("/api/venues/{venue_id}/billing-mode")
+def get_venue_billing_mode(venue_id: int, user=Depends(get_current_user),
+                           db=Depends(get_db)):
+    from backend.services import platform_fees as pf
+    from backend.utils import check_venue_access
+    check_venue_access(db, venue_id, user.id)
+
+    settings = _billing_settings(db)
+    current, set_by = _billing_state(db, venue_id)
+    absorbs = db.execute(text(
+        "SELECT COALESCE(absorbs_artist_fee, 0) AS a FROM venues WHERE id = :vid"),
+        {"vid": venue_id}).mappings().first()
+    rates = pf.headline_rates(settings, venue_absorbs=bool(absorbs and absorbs["a"]))
+
+    card = db.execute(text(
+        "SELECT stripe_payment_method_id FROM entity_payment_settings "
+        "WHERE entity_type = 'venue' AND entity_id = :vid"),
+        {"vid": venue_id}).mappings().first()
+    has_card = bool(card and card.get("stripe_payment_method_id"))
+
+    def _f(key, default):
+        try:
+            return float(settings.get(key, default))
+        except (TypeError, ValueError):
+            return default
+
+    # The same $300 gig costed both ways, from the same functions that
+    # charge it. An example beats a rate: "5% of gig pay" and "$5 per
+    # booking" are not comparable until a number is put through both.
+    example_cents = 30000
+    return {
+        "mode": current,
+        "changeable": current in ("full_service", _SELF_PAY),
+        "locked_reason": (
+            "Your venue is on a free trial — GigsFill charges nothing at all "
+            "while it runs. Contact us to change how you're billed."
+            if current == "free_trial" else None),
+        "set_by_admin": bool(set_by),
+        "has_card": has_card,
+        "self_pay_billing_enabled": str(
+            settings.get("self_pay_billing_enabled", "")).strip().lower()
+            in ("1", "true", "yes", "on"),
+        "mid_flight": _mid_flight(db, venue_id),
+        "full_service": {
+            "rate_percent": rates["venue_rate_percent"],
+            "rate_steps_down": rates["steps_down"],
+            "min_fee_dollars": _f("platform_min_fee", 0.0),
+            "max_fee_dollars": _f("platform_max_fee", 0.0),
+            "example_gig_dollars": example_cents / 100.0,
+            "example_fee_dollars": pf.gross_fee_cents(example_cents, settings) / 100.0,
+        },
+        "self_pay": {
+            "fee_type": (settings.get("self_pay_fee_type") or "flat").strip().lower(),
+            "summary": pf.self_pay_summary(settings),
+            "billing_day": int(_f("self_pay_billing_day", 1)),
+            "min_invoice_dollars": _f("self_pay_min_invoice", 0.0),
+            "example_gig_dollars": example_cents / 100.0,
+            "example_fee_dollars": pf.self_pay_fee_cents(example_cents, settings) / 100.0,
+        },
+    }
+
+
+@router.put("/api/venues/{venue_id}/billing-mode")
+async def set_venue_billing_mode(venue_id: int, request: Request,
+                                 user=Depends(get_current_user),
+                                 db=Depends(get_db)):
+    from backend.utils import check_venue_access
+    check_venue_access(db, venue_id, user.id)
+
+    body = await request.json()
+    want = (body.get("mode") or "").strip().lower()
+    if want not in ("full_service", _SELF_PAY):
+        raise HTTPException(400, "mode must be 'full_service' or 'self_pay'")
+
+    current, _ = _billing_state(db, venue_id)
+    if current == "free_trial":
+        # Ending a free trial has consequences this endpoint does not
+        # handle (the admin one converts audit rows into real charges).
+        raise HTTPException(
+            409, "This venue is on a free trial. Contact GigsFill to change "
+                 "how you're billed.")
+    if current == want:
+        return {"ok": True, "mode": current, "changed": False}
+
+    if want == _SELF_PAY:
+        # Self-pay is not "no card needed": the monthly invoice for the
+        # booking fees is charged to one, and a venue that switches with
+        # no card on file simply fails that invoice a month later and gets
+        # suspended for it. Refuse now, with the reason.
+        card = db.execute(text(
+            "SELECT stripe_payment_method_id FROM entity_payment_settings "
+            "WHERE entity_type = 'venue' AND entity_id = :vid"),
+            {"vid": venue_id}).mappings().first()
+        if not (card and card.get("stripe_payment_method_id")):
+            raise HTTPException(
+                400, "Add a payment method first — booking fees are billed "
+                     "to it once a month.")
+
+    now = utcnow_naive()
+    exists = db.execute(text(
+        "SELECT id FROM venue_payment_overrides WHERE venue_id = :vid"),
+        {"vid": venue_id}).fetchone()
+    if want == _SELF_PAY:
+        if exists:
+            db.execute(text("""
+                UPDATE venue_payment_overrides
+                   SET payments_suspended = 1, billing_mode = 'self_pay',
+                       billing_mode_set_by = :uid, billing_mode_set_at = :now
+                 WHERE venue_id = :vid"""),
+                {"vid": venue_id, "uid": user.id, "now": now})
+        else:
+            db.execute(text("""
+                INSERT INTO venue_payment_overrides
+                    (venue_id, payments_suspended, suspended_by, suspended_at,
+                     notes, billing_mode, billing_mode_set_by, billing_mode_set_at)
+                VALUES (:vid, 1, :uid, :now, :notes, 'self_pay', :uid, :now)"""),
+                {"vid": venue_id, "uid": user.id, "now": now,
+                 "notes": "Self-pay chosen by the venue"})
+    else:
+        # Back to full service. The row is UPDATEd, not deleted: it also
+        # carries admin's own fields (fee_pct_override, the zero-pay
+        # counters, notes), and a venue flipping a preference must not
+        # wipe those. Nothing here touches `venues.payment_status`, which
+        # is where a suspension for non-payment lives — otherwise this
+        # setting would be a way to un-suspend yourself.
+        db.execute(text("""
+            UPDATE venue_payment_overrides
+               SET payments_suspended = 0, billing_mode = NULL,
+                   billing_mode_set_by = :uid, billing_mode_set_at = :now
+             WHERE venue_id = :vid"""),
+            {"vid": venue_id, "uid": user.id, "now": now})
+    db.commit()
+
+    logger.info("venue %s billing mode %s -> %s by user %s",
+                venue_id, current, want, user.id)
+    return {"ok": True, "mode": want, "changed": True,
+            "mid_flight": _mid_flight(db, venue_id)}
