@@ -42,13 +42,13 @@ arrives after the click is narration explaining what you just watched.
 | 1 | 0:03.3 | "You need a band for Friday. Here's the whole job." | The venue's month. The empty Friday is clicked (5.6). |
 | 2 | 0:07.6 | "Name it, set your hours, and say what the gig pays." | Title typed (8.5); end time 9 to 10 (11.3); pay 300 to 350 (14.1). |
 | 3 | 0:15.0 | "Say who you're after — a band, a DJ, a trivia host — and the kind of night it is." | Live Band (16.4); Full Band, Rock, Indie (19–25). |
-| 4 | 0:26.8 | "Need two acts? Add a second slot, with its own hours and its own pay." | Add Slot (28.3); slot 2 hours and pay (31–38). |
-| 5 | 0:43.0 | "Or skip the guarantee and split the door instead." | Door Split clicked (44.4): guarantee 100 plus 20% of the door, then switched back (55.1). |
-| 6 | 0:56.6 | "Anything they should know goes in the notes." | Notes field (57.9); the load-in line typed (59.7). |
-| 7 | 1:01.6 | "Hold it for the acts you already know, and they get first refusal before anyone else sees it." | Hold Gig opens (63.1): preferred artists in order, 24 hours each. |
-| 8 | 1:08.2 | "Or set it to repeat, and fill every Friday at once." | Recurring (69.6): Friday already ticked, ends after 6 (76.2). |
-| 9 | 1:18.4 | "Post it, and it's live to every artist in range." | Create Gig (79.9). The month fills with the series. |
-| — | 1:27.4 | "No monthly fees. Just a small fee per gig, the day after it's played. Go to GigsFill dot com to get started." | **Close card** (86.6–100.4, 13.8s) — hold, then a quick fade. Music back up. |
+| 4 | 0:26.8 | "Need two acts? Add a second slot, with its own hours and its own pay." | Add Slot (28.3); slot 2 hours, pay and type at 3.4× (31–36). |
+| 5 | 0:37.0 | "Or skip the guarantee and split the door instead." | Door Split clicked (38.3): guarantee 100 plus 20% of the door, then switched back (49.1). |
+| 6 | 0:50.6 | "Anything they should know goes in the notes." | Notes field (51.8); the load-in line typed (53.7). |
+| 7 | 0:55.5 | "Hold it for the acts you already know, and they get first refusal before anyone else sees it." | Hold Gig opens (57.1): preferred artists in order, 24 hours each. |
+| 8 | 1:02.0 | "Or set it to recurring and create the same gig to repeat as many times as you want." | Recurring (63.5): Friday already ticked, ends after 6 (70.2). |
+| 9 | 1:12.0 | "Post it and it's live to every artist within range of your venue. Now your preferred Artists can auto-book these gigs, filling your calendar for you." | Create Gig (73.9), then the month filling with the series at 1.4× to 82.9. |
+| — | 1:23.7 | "You choose if you want to pay the artists directly after gigs, or automate payments through the site. Go to GigsFill dot com to get started today." | **Close card** (82.9–97.9, 15.0s) — hold, then a quick fade. Music back up. |
 
 ## Notes to self when cutting
 

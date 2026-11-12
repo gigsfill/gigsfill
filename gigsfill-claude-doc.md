@@ -8,6 +8,22 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-12b (Feature videos: four speeds in one take, and a bed that starts on frame one):**
+
+  **One speed for a whole take is a compromise.** The owner timed the dull part themselves — *":33-:43 is too slow, speed this video part up a lot, can free up a ton of space, we can add this space at the end to make room for more voiceover"* — and that stretch is the second slot's hours, pay and type being entered: four retypes in a row with nothing to read. A flat rate has to average that against the shots that need air, which makes one slow and the other a blur.
+
+  `record.py` now cuts a body from a **plan**: a list of `(start, end, speed)` in the 1x take's own clock, trimmed and re-timed in one filter graph and concatenated (`respeed`). For venue-post-a-gig: 1.9x, then **3.4x** through the second slot and the travel to Door Split, back to 1.9x for the features, and **1.4x** for the closing shot of the month filling with the series — the one thing in the video anyone needs time to look at, and now the one the last narration line plays over. The dull stretch went 10.5s → 7.6s; the closing shot went 6.5s → 9.0s.
+
+  `plan_map(plan, t, total)` maps any point in the take to where it lands in the finished cut, and `write_timing` uses it, so cue times still come from measurement rather than arithmetic by hand. With one speed that was error-prone; with four it would be hopeless.
+
+  **The bed started a second late.** *"Start the music on frame one of the video, now it starts a second after."* Two causes, stacked: the file has 0.37s of digital silence before its fade-in, and the mixer applied its own `afade=t=in:d=0.8` on top. `audible_seconds` became `bed_window`, which returns **both** edges of the music — the bed is trimmed to its first audible sample and there is no fade-in. The first 100ms of the cut now measures -19.3 dB mean / -11.5 dB peak, where it had been silence.
+
+  **Four narration lines changed, three at the owner's dictation.** The old line 8 ("Or set it to repeat") came back from the model with "Recurring" jumbled, and is now *"Or set it to recurring and create the same gig to repeat as many times as you want."* Line 9 gained the auto-book claim; the close gained the self-pay one and ends *"Go to GigsFill dot com to get started today."* Both claims were checked against the code before being recorded: preferred artists really do auto-book without per-gig approval (`routes/gigs.py:3021`), and `venue_payment_overrides.billing_mode` really does have a `self_pay` mode. **One caveat recorded here for whoever reads it next:** billing_mode is set by an *admin*, not by the venue — there is no self-serve toggle — so "you choose" is true of the arrangement and not yet of the interface.
+
+  The longer lines (line 9 at 9.5s, the close at 9.9s) are what the freed time paid for. Close card 13.8s → 15.0s; the cut is **97.9s**, voice 3.3-93.6s, a 3.3s hold then the fade. Published at `post-a-gig-498c4f357b.mp4`.
+
+  Files: `video/record.py`, `video/scripts/venue-post-a-gig.md`, `app/static/preview/post-a-gig-498c4f357b.mp4`. No app code, no tests — nothing here runs in the request path.
+
 - **2026-11-12a (Feature videos: a cut sized to the music, and a British read):**
 
   **The bed restarted four seconds from the end.** The first finished cut of VENUES / Post a Gig ran 114.2s over a 106.8s track, and the mixer loops the bed to fill the video without comment, so the owner heard the cue end and start again: *"the music cue ends before the video then restarts, this is bad."* Their own fix was the right one — *"seems like we can speed up the mouse dragging around the screen... if we speed it all up, the voiceover will sound tighter as well. this will shorten video length and the music will fit again."*
@@ -6370,14 +6386,20 @@ a wording change costs a minute, not a re-shoot.
 
 1. **The body on disk is always 1×.** Speed belongs to the cut, so
    re-cutting a take at the speed it was filmed cannot square it
-   (1.5 × 1.5 = 2.25×, which happened).
+   (1.5 × 1.5 = 2.25×, which happened). Pacing lives in `PLANS` as
+   `(start, end, speed)` segments, and `plan_map` maps any point in the
+   take to where it lands in the cut, so cue times stay measured.
 2. **The cards are checked against `cards.html`'s mtime.** `--from-body`
    only re-joins, so a colour change sat unrendered through three
    re-cuts with nothing saying so.
-3. **The bed is checked against the cut's length.** The music is looped
-   to fill the video, and a loop landing inside the picture is audible
-   as the track starting over. The mixer now names the overrun. The fix
-   is a shorter cut, never a longer loop.
+3. **The bed is measured by ear, at both ends** (`bed_window`). A file is
+   longer than its music: this track runs 106.8s and stops playing at
+   about 99, so a cut made to the file length ends on silence under the
+   held logo -- as audible a fault as the loop restarting, which is what
+   happens if the cut is longer still. And a file *begins* before its
+   music, so the bed is trimmed to its first audible sample and gets no
+   fade-in, or the opening card plays over a second of nothing. The
+   mixer names an overrun; the fix is a shorter cut, never a longer loop.
 4. **`-movflags +faststart`.** Without it the `moov` atom is written
    last and Firefox reports "No video with supported format and MIME
    type found", which sounds like a codec problem and is not one.
@@ -6397,9 +6419,10 @@ where every click really lands in the finished cut, after the head trim,
 the speed-up and the open card, and the script is set to that. A line
 starts a beat *before* the thing it describes.
 
-**Current state.** One video finished: VENUES / Post a Gig, 105.0s
-(3.2s open + 88.0s body at 1.8× + 13.8s close), British read, music bed
-106.8s so it plays once. Five more in the slate: VENUES/Calendar,
+**Current state.** One video finished: VENUES / Post a Gig, 97.9s
+(3.2s open + 79.7s body + 15.0s close), British read, music bed trimmed
+to its audible window so it starts on frame one and plays once. The body
+runs at four speeds, not one: see `PLANS` in `record.py`. Five more in the slate: VENUES/Calendar,
 VENUES/Payments, ARTISTS/Find Gigs, ARTISTS/Showcases, ARTISTS/Getting
 Paid.
 

@@ -236,6 +236,74 @@ FLOWS = {
 
 # ── assembly ──────────────────────────────────────────────────────────────
 
+# Per-video pacing. A single rate for a whole take is a compromise: the
+# stretch that needs air and the stretch that is four fields being typed
+# want different speeds, and averaging them makes one slow and the other
+# a blur. A plan is a list of (start, end, speed) in the 1x body's own
+# clock -- `end` of None meaning "to the end of the take" -- and the
+# segments must tile it with no gaps.
+#
+# venue-post-a-gig: the owner timed the dull part themselves (":33-:43 is
+# too slow... can free up a ton of space, we can add this space at the
+# end", 2026-11-12). That is the second slot's hours, pay and type being
+# entered -- four retypes in a row, nothing to read. It plays at 3.4x.
+# The closing shot, the month filling with the series, goes the other
+# way: 1.4x, because it is the only thing in the video anyone needs time
+# to actually look at, and because the last narration line now runs over
+# it.
+PLANS = {
+    "venue-post-a-gig": [(0.0, 52.0, 1.9), (52.0, 78.0, 3.4),
+                         (78.0, 146.0, 1.9), (146.0, None, 1.4)],
+}
+
+
+def plan_for(slug, speed):
+    """The segments to cut a body into, or one segment at `speed`."""
+    return PLANS.get(slug) or [(0.0, None, speed)]
+
+
+def plan_map(plan, t, total):
+    """Where `t` in the 1x take lands in the sped-up body.
+
+    Narration is written against the picture, so every cue time in the
+    script comes through here. Doing it by hand with one speed was
+    already a source of slips; with four it would be hopeless.
+    """
+    out = 0.0
+    for start, end, speed in plan:
+        end = total if end is None else end
+        if t <= start:
+            break
+        out += (min(t, end) - start) / speed
+    return out
+
+
+def respeed(src: pathlib.Path, dest: pathlib.Path, plan, total):
+    """Play one file at several speeds and join the pieces.
+
+    Each segment is trimmed, re-timed and concatenated in one graph, so
+    there are no intermediate files to go stale. `setpts` wants
+    PTS-STARTPTS or every segment after the first keeps the source's
+    timestamps and the concat produces a file with a frozen hour in it.
+    """
+    n = len(plan)
+    chains = [f"[0:v]split={n}" + "".join(f"[s{i}]" for i in range(n))]
+    for i, (start, end, speed) in enumerate(plan):
+        trim = f"trim=start={start:.3f}"
+        if end is not None:
+            trim += f":end={end:.3f}"
+        chains.append(f"[s{i}]{trim},setpts=(PTS-STARTPTS)/{speed}[v{i}]")
+    chains.append("".join(f"[v{i}]" for i in range(n))
+                  + f"concat=n={n}:v=1:a=0[cat]")
+    chains.append(f"[cat]fps={FPS},format=yuv420p[out]")
+    subprocess.run([
+        "ffmpeg", "-y", "-loglevel", "error", "-i", str(src),
+        "-filter_complex", ";".join(chains), "-map", "[out]",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", str(dest),
+    ], check=True)
+    return dest
+
+
 def transcode(src: pathlib.Path, dest: pathlib.Path,
               start=0.0, duration=None, speed=1.0):
     """Playwright writes VP8 webm at whatever size it likes. One H.264 at
@@ -331,21 +399,15 @@ def soundtrack(voice, music, seconds, dest: pathlib.Path, music_db=-12.0,
     # cue, four seconds from the end (the owner, 2026-11-12). Nothing
     # said so: the filter graph loops without complaint. So say so. The
     # fix is never a longer loop, it is a shorter cut.
-    # How long the bed really is, which is NOT how long its file is.
-    # This track runs 106.8s and stops playing at about 99: the last
-    # seven seconds are a decaying tail that measures -28 dB, then -47,
-    # then nothing. A video cut to the file length therefore ends on
-    # silence -- the 105s cut measured -30.6 dB under the held logo --
-    # which reads as the audio dropping out, the same fault as a bed
-    # that restarts. So the length that matters is the audible one, and
-    # the cut is sized to it rather than the other way round.
-    bed = audible_seconds(music)
-    if bed and seconds > bed + 1.0:
+    # The bed's audible window, which is not its file. The cut is sized
+    # to where the music PLAYS; see bed_window.
+    seek, bed_end = bed_window(music)
+    plays = bed_end - seek
+    if plays and seconds > plays + 1.0:
         print(f"  ! the cut is {seconds:.1f}s and {music.name} plays for "
-              f"{bed:.1f}s -- the ending will be silent, or the bed will "
+              f"{plays:.1f}s -- the ending will be silent, or the bed will "
               f"restart. Speed the body up or shorten the take.",
               file=sys.stderr)
-    seek = 0.0
 
     low = 10 ** (music_db / 20.0)             # under the voice
     high = 10 ** (solo_db / 20.0)             # when nobody is speaking
@@ -381,8 +443,7 @@ def soundtrack(voice, music, seconds, dest: pathlib.Path, music_db=-12.0,
         f"atrim={seek:.3f}:{seek + seconds:.3f},asetpts=N/SR/TB,"
         f"dynaudnorm=f=150:g=9:p=0.95:m=20,"
         f"volume=eval=frame:volume='{env}',"
-        f"afade=t=in:st=0:d=0.8,afade=t=out:st={max(0.0, seconds - fade):.3f}:"
-        f"d={fade}[bed];"
+        f"afade=t=out:st={max(0.0, seconds - fade):.3f}:d={fade}[bed];"
         f"[0:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=mono[voc];"
         f"[voc][bed]amix=inputs=2:normalize=0:duration=longest[mix];"
         f"[mix]alimiter=limit=0.95[out]"
@@ -397,7 +458,7 @@ def soundtrack(voice, music, seconds, dest: pathlib.Path, music_db=-12.0,
     return dest
 
 
-def write_timing(slug, stage, head, speed, card_seconds):
+def write_timing(slug, stage, head, plan, total, card_seconds):
     """When each step happens in the FINISHED cut.
 
     Narration is written against the picture, and the picture's clock is
@@ -407,12 +468,18 @@ def write_timing(slug, stage, head, speed, card_seconds):
     really lands, so the script can be set to the video instead of the
     video edited to the script.
     """
-    steps = [{"at": round(card_seconds + (at - head) / speed, 2),
-              "took": round(took / speed, 2), "what": what}
-             for what, took, at in stage.log]
+    steps = []
+    for what, took, at in stage.log:
+        landed = plan_map(plan, at - head, total)
+        began = plan_map(plan, max(0.0, at - head - took), total)
+        steps.append({"at": round(card_seconds + landed, 2),
+                      "took": round(landed - began, 2), "what": what})
     dest = OUT / f"{slug}-timing.json"
     dest.write_text(json.dumps({
-        "open_card": card_seconds, "speed": speed, "head_trimmed": round(head, 2),
+        "open_card": card_seconds,
+        "plan": [[a, b, sp] for a, b, sp in plan],
+        "body_seconds": round(plan_map(plan, total, total), 2),
+        "head_trimmed": round(head, 2),
         "steps": steps,
     }, indent=2))
     return dest
@@ -473,30 +540,43 @@ def build_audio(slug, body, final):
     return soundtrack(None, music, seconds, track) or music, " + music"
 
 
-def audible_seconds(path, floor_db=-40.0):
-    """Where the music stops, not where the file does.
+def bed_window(path, floor_db=-40.0):
+    """(first audible second, last audible second) of a music file.
 
-    `silencedetect` reports the first run of quiet at the end; if there
-    is none, the track plays to its last sample. A tail below -40 dBFS
-    is not a bed, it is a fade somebody already applied.
+    Both ends matter and for different reasons.
+
+    The END, because a file is longer than its music: this track runs
+    106.8s and stops playing at about 99, so a cut made to the file
+    length finishes on silence under the held logo -- measured -30.6 dB,
+    which reads as the audio dropping out, the same fault as a bed that
+    restarts.
+
+    The START, because a file begins before its music: this one has
+    0.37s of digital silence and then fades in, and on top of that the
+    mixer used to apply its own 0.8s fade. Together that is more than a
+    second of nothing over the opening card, which the owner heard at
+    once -- "Start the music on frame one of the video, now it starts a
+    second after" (2026-11-12). So the bed is trimmed to its first
+    audible sample and there is no fade-in at all.
     """
     out = subprocess.run(
         ["ffmpeg", "-v", "info", "-i", str(path),
-         "-af", f"silencedetect=noise={floor_db}dB:d=0.5", "-f", "null", "-"],
+         "-af", f"silencedetect=noise={floor_db}dB:d=0.25", "-f", "null", "-"],
         capture_output=True, text=True).stderr
     total = probe_seconds(path)
-    starts = re.findall(r"silence_start: ([0-9.]+)", out)
-    ends = re.findall(r"silence_end: ([0-9.]+)", out)
-    # Only a silence that runs to the end of the file counts: a quiet bar
-    # in the middle of a track is still the track. ffmpeg closes the last
-    # run at EOF with a silence_end equal to the duration, so "no end" and
-    # "ends where the file ends" are the same case -- checking only for a
+    starts = [float(x) for x in re.findall(r"silence_start: ([0-9.]+)", out)]
+    ends = [float(x) for x in re.findall(r"silence_end: ([0-9.]+)", out)]
+    head = ends[0] if starts and starts[0] < 0.05 and ends else 0.0
+    # Only a silence running to the end of the file counts: a quiet bar
+    # mid-track is still the track. ffmpeg closes the last run at EOF
+    # with a silence_end equal to the duration, so "no end" and "ends
+    # where the file ends" are the same case -- checking only for a
     # missing end found nothing on a track whose tail is plainly silent.
-    if starts:
-        last = float(starts[-1])
-        if not ends or abs(float(ends[-1]) - total) < 0.25:
-            return last
-    return total
+    tail = total
+    if starts and starts[-1] > head:
+        if not ends or abs(ends[-1] - total) < 0.25:
+            tail = starts[-1]
+    return head, tail
 
 
 def probe_seconds(path):
@@ -543,14 +623,16 @@ def main():
         if stale:
             sys.exit(f"{', '.join(stale)} card(s) predate cards.html -- "
                      f"re-run make_cards.py before re-cutting")
-        if args.speed != 1.0:
-            fast = OUT / f"{args.slug}-body-{args.speed:g}x.mp4"
+        plan = plan_for(args.slug, args.speed)
+        if plan != [(0.0, None, 1.0)]:
+            tag = "-".join(f"{sp:g}" for _, _, sp in plan)
+            fast = OUT / f"{args.slug}-body-{tag}x.mp4"
             # Only if it is missing or older than the body it came from:
             # most re-cuts are about the cards or the voice track, and
             # re-encoding a minute of 1080p to change neither is four
             # minutes of this droplet for nothing.
             if not fast.exists() or fast.stat().st_mtime < body.stat().st_mtime:
-                transcode(body, fast, speed=args.speed)
+                respeed(body, fast, plan, probe_seconds(body))
             body = fast
         final = OUT / f"{args.slug}.mp4"
         audio, what = build_audio(args.slug, body, final)
@@ -628,7 +710,9 @@ def main():
     # it was filmed at cannot square it, and so the pace can change
     # without re-filming.
     transcode(raw, body, start=head, duration=length)
-    write_timing(args.slug, stage, head, args.speed, card_seconds=OPEN_CARD)
+    body_1x = probe_seconds(body)
+    write_timing(args.slug, stage, head, plan_for(args.slug, args.speed),
+                 body_1x, card_seconds=OPEN_CARD)
     for f in raw_dir.glob("*.webm"):
         f.unlink()
     raw_dir.rmdir()
@@ -639,9 +723,11 @@ def main():
     print(f"body: {body}  ({cut:.1f}s, trimmed {head:.1f}s of head"
           f"{'' if args.speed == 1 else f', {args.speed}x'})")
 
-    if args.speed != 1.0:
-        fast = OUT / f"{args.slug}-body-{args.speed:g}x.mp4"
-        transcode(body, fast, speed=args.speed)
+    plan = plan_for(args.slug, args.speed)
+    if plan != [(0.0, None, 1.0)]:
+        tag = "-".join(f"{sp:g}" for _, _, sp in plan)
+        fast = OUT / f"{args.slug}-body-{tag}x.mp4"
+        respeed(body, fast, plan, body_1x)
         body = fast
 
     if not args.body_only:
