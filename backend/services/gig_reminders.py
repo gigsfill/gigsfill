@@ -601,7 +601,29 @@ def _smtp(db) -> dict:
     s = {r["setting_key"]: r["setting_value"] for r in rows}
     user = s.get("platform_email") or s.get("smtp_email") or ""
     pwd = s.get("platform_email_password") or s.get("smtp_password") or ""
-    if not user or not pwd:
+    if not user:
+        return {}
+    # A PASSWORD IS NOT REQUIRED, and demanding one here is why "Remind
+    # Artists Now" reported success and sent nothing (owner, 2026-11-12:
+    # gig 629, 6 recipients resolved, 0 delivered).
+    #
+    # Production does not send over SMTP at all: DigitalOcean blocks
+    # outbound 25/465/587 from this droplet, so `email_service._smtp_send`
+    # goes out through the Zoho Mail HTTPS API and ignores these
+    # credentials entirely. `platform_email_password` is therefore
+    # legitimately EMPTY -- and a guard that rejects an empty one took all
+    # platform mail down for forty hours on 2026-10-14. This module kept
+    # its own copy of the check and reintroduced the same fault in one
+    # feature.
+    #
+    # So the password only matters when there is no Zoho transport to use,
+    # which is local dev against a real SMTP server.
+    try:
+        from backend.services import zoho_mail
+        have_transport = zoho_mail.is_configured()
+    except Exception:
+        have_transport = False
+    if not have_transport and not pwd:
         return {}
     from email.utils import formataddr
     name = s.get("platform_email_from_name") or ""

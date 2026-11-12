@@ -453,3 +453,104 @@ def reconcile_ended_self_pay_gigs(db, now_utc=None):
             except Exception:
                 pass
     return fixed
+
+
+# ── saying it, in one place ───────────────────────────────────────────────
+#
+# 2026-11-12. Who pays the artist is the most consequential fact about a
+# gig that was not shown anywhere: `venue_pays_direct` existed on one query
+# and was rendered by nothing, and a self-pay gig was labelled "Free Trial
+# Venue" in the modal and in four emails -- right instruction, wrong label,
+# and for the venue materially wrong, because "your card will not be
+# charged" omitted the booking fee that was accruing.
+#
+# One function so the modal, the booking feed, the emails and the contract
+# cannot each invent their own wording. The owner chose the label: "who
+# pays the artist", not "who pays the gig fee" -- in this codebase "gig
+# fee" has meant both the platform fee and the artist's pay, and that exact
+# ambiguity is what printed "a GigsFill service fee of 100%" on every
+# venue's Payments tab for months.
+
+LABEL = "Who pays the artist"
+
+
+def disclosure(db, gig_id, venue_id=None, venue_name=None):
+    """One answer to "who pays the artist", for every surface that shows it.
+
+    `settled` is the tense. The arrangement can change until the gig ends,
+    so an upcoming gig says what WILL happen if nothing changes and a
+    finished one says what DID happen -- `mode_for_gig` already picks the
+    moment, this only picks the words. Saying "will be paid" about a gig
+    last March, or "was paid" about one tonight, are different kinds of
+    wrong and both erode the line's credibility.
+    """
+    from backend.utils import utcnow_naive
+    if venue_id is None or venue_name is None:
+        row = db.execute(text(
+            "SELECT g.venue_id, v.venue_name FROM gigs g "
+            "JOIN venues v ON v.id = g.venue_id WHERE g.id = :g"),
+            {"g": gig_id}).mappings().first()
+        if row:
+            venue_id = venue_id if venue_id is not None else row["venue_id"]
+            venue_name = venue_name or row["venue_name"]
+    venue_name = venue_name or "The venue"
+
+    mode = mode_for_gig(db, gig_id, venue_id)
+    end = gig_end_utc(db, gig_id)
+    settled = bool(end and end <= utcnow_naive())
+
+    if mode == FULL_SERVICE:
+        artist = ("GigsFill paid you the day after the gig."
+                  if settled else
+                  "GigsFill — your payout is sent the day after the gig.")
+        venue = ("GigsFill paid the artist; your card was charged after the gig."
+                 if settled else
+                 "GigsFill — we charge your card after the gig and pay the "
+                 "artist the next day. Don't pay them on the night as well.")
+    elif mode == SELF_PAY:
+        artist = (f"{venue_name} paid you directly."
+                  if settled else
+                  f"{venue_name} pays you directly on the night — GigsFill "
+                  f"is not processing this payment.")
+        venue = ("You paid the artist directly."
+                 if settled else
+                 "You do — pay the artist directly on the night. GigsFill "
+                 "is not collecting this money.")
+    else:                                   # free trial
+        artist = (f"{venue_name} paid you directly."
+                  if settled else
+                  f"{venue_name} pays you directly — GigsFill is not "
+                  f"processing payment for this gig.")
+        venue = ("You paid the artist directly."
+                 if settled else
+                 "You do — this gig is on your free trial, so GigsFill is "
+                 "not processing payment. Arrange it with the artist.")
+
+    return {
+        "mode": mode,
+        "settled": settled,
+        "label": LABEL,
+        "artist": artist,
+        "venue": venue,
+        # Shown next to the line on an upcoming gig, for the side that can
+        # actually change it.
+        "venue_can_change": not settled and mode != FREE_TRIAL,
+    }
+
+
+def disclosure_vars(db, gig_id, venue_id=None, venue_name=None, prefix="pays"):
+    """`disclosure` flattened into email-template variables.
+
+    `render_template` has sections but no inverted section, so exactly one
+    of the three mode flags is ever set and the other two leave nothing
+    behind.
+    """
+    d = disclosure(db, gig_id, venue_id, venue_name)
+    return {
+        f"{prefix}_label": d["label"],
+        f"{prefix}_artist": d["artist"],
+        f"{prefix}_venue": d["venue"],
+        f"{prefix}_is_self_pay": "1" if d["mode"] == SELF_PAY else "",
+        f"{prefix}_is_full_service": "1" if d["mode"] == FULL_SERVICE else "",
+        f"{prefix}_is_free_trial": "1" if d["mode"] == FREE_TRIAL else "",
+    }
