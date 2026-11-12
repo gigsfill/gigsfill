@@ -2375,6 +2375,24 @@ def _scheduler_loop():
         except Exception as e:
             logger.error(f"Waitlist expiry check error: {e}")
 
+        # Who pays the artist tonight, and reconciling a gig whose venue
+        # changed its mind during the day. Every loop (10 min) because the
+        # rule is that a venue may switch right up to the moment a gig
+        # ends -- a sweep on a slower clock would settle gigs against a
+        # mode that was already stale. Both are cheap: one indexed query
+        # each, and the reminder is deduped by a UNIQUE gig_id.
+        try:
+            from backend.db import SessionLocal as _SL
+            from backend.services import billing_mode as _bm
+            _bdb = _SL()
+            try:
+                _bm.send_day_of_payment_reminders(_bdb)
+                _bm.reconcile_ended_self_pay_gigs(_bdb)
+            finally:
+                _bdb.close()
+        except Exception as e:
+            logger.error(f"Billing-mode sweep error: {e}")
+
         # Bounce inbox poll: every 30 minutes when bounce_check_enabled. No-op
         # when disabled — the function reads the flag itself and returns fast.
         if now - last_bounce_run >= 1800:

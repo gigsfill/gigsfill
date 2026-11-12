@@ -514,7 +514,8 @@ def _flag_zero_pay_booking(db, venue_id, gig_id, artist_id, slot_id, reason):
         logger.warning(f"[ZERO_PAY_FLAG] tracking failed for venue {venue_id}: {e}", exc_info=True)
 
 
-def _create_booking_transaction(db, gig_id, venue_id, artist_id, pay_amount, gig_date, slot_id=None):
+def _create_booking_transaction(db, gig_id, venue_id, artist_id, pay_amount, gig_date,
+                                slot_id=None, assume_full_service=False):
     """
     Create/update transaction records when a slot is booked.
 
@@ -562,7 +563,13 @@ def _create_booking_transaction(db, gig_id, venue_id, artist_id, pay_amount, gig
                  "FROM venue_payment_overrides WHERE venue_id = :vid"),
             {"vid": venue_id}
         ).mappings().first()
-        if free_trial and free_trial["payments_suspended"]:
+        # `assume_full_service` is set by the reconciliation sweep, which
+        # rebuilds a booking whose venue was self-pay when it was booked and
+        # full service by the time the gig ended (2026-11-12: the arrangement
+        # in force at gig END governs, so a switch during the day has to be
+        # honoured in both directions). It must NOT consult the override row,
+        # because the override row is exactly what has changed.
+        if not assume_full_service and free_trial and free_trial["payments_suspended"]:
             try:
                 _ft_amt = int(float(pay_amount or 0) * 100)
                 # Self-pay venues sit on this same branch — no money moves for

@@ -87,7 +87,8 @@
         price: esc(fsPrice),
         tip: "We charge your saved payment method for the artist's pay plus our " +
              "fee once the gig has been played, then transfer the artist their " +
-             "money the following day. On a " + money(fs.example_gig_dollars) +
+             "money the following day. You can switch a gig to direct pay " +
+             "any time before it ends. On a " + money(fs.example_gig_dollars) +
              " gig our fee is " + money(fs.example_fee_dollars) + ". Artists are " +
              "never charged. Contracts, receipts and 1099-K reporting are handled " +
              "for you.",
@@ -109,14 +110,18 @@
              (sp.min_invoice_dollars
                ? " (nothing is billed below " + money(sp.min_invoice_dollars) +
                  "; it rolls into the next month)" : "") +
-             ". On a " + money(sp.example_gig_dollars) + " gig that is " +
+             ". You can hand a gig back to GigsFill any time before it " +
+             "ends. On a " + money(sp.example_gig_dollars) + " gig that is " +
              money(sp.example_fee_dollars) + ". Artists see on the listing that " +
              "you pay directly, before they book.",
       });
 
     html += '<div class="gf-bill-foot">' +
-      "Changing this affects gigs you book from now on. " +
-      "Gigs already booked keep the arrangement they were booked under." +
+      "<b>This applies to every gig that hasn't finished yet</b>, including " +
+      "ones already booked. You can change it right up until a gig ends — " +
+      "a gig that ends at 10:00 PM counts whatever this says at 9:59. " +
+      "Once a gig is over that night is settled, and the change applies to " +
+      "the next one. We email the artists when it changes." +
       "</div>";
     box.innerHTML = html;
 
@@ -134,40 +139,50 @@
   /* What actually happens to work already in flight. Returns a list of
      plain sentences; an empty list means nothing is affected and the
      confirmation can be a short one. */
+  /* The rule, set by the owner 2026-11-12: the arrangement in force when a
+     gig ENDS governs that gig. So this is not a change that starts with the
+     next booking -- it moves every gig that has not finished yet, and those
+     are the sentences that matter. */
   function consequences(want) {
     var m = state.mid_flight || {}, out = [];
     if (want === "self_pay") {
       if (m.gigsfill_pays_gigs) {
-        out.push("<b>GigsFill will still pay the " + m.gigsfill_pays_gigs + " " +
-          plural(m.gigsfill_pays_gigs, "gig") + " you have already booked</b> — " +
-          money(m.gigsfill_pays_cents / 100) + " in artist pay. Those artists " +
-          "accepted on that basis, so your card will still be charged for them " +
-          "after each gig. <b>Do not pay those artists yourself.</b>");
+        out.push("<b>Your " + m.gigsfill_pays_gigs + " booked " +
+          plural(m.gigsfill_pays_gigs, "gig") + " " +
+          (m.gigsfill_pays_gigs === 1 ? "moves" : "move") +
+          " to direct pay too</b> \u2014 " + money(m.gigsfill_pays_cents / 100) +
+          " in artist pay that <b>you will now owe the " +
+          plural(m.gigsfill_pays_gigs, "artist") + " yourself</b>, on the night. " +
+          "GigsFill will not charge your card for it and will not pay them.");
+        out.push("Those artists booked expecting GigsFill to pay them, so we " +
+          "will email them that it has changed.");
       }
-      out.push("From your next booking on, you pay the artist directly and " +
-        "GigsFill bills only the booking fee.");
-      // Not just new ones: /api/gigs/public computes venue_pays_direct
-      // live from billing_mode, so every gig of yours still open to be
-      // booked starts carrying the label the moment this is saved.
+      out.push("You pay the artist directly; GigsFill bills only the booking fee.");
       out.push("Every listing of yours still open for booking will show " +
         "artists that you pay directly, before they book.");
     } else {
       if (m.you_pay_gigs) {
-        out.push("<b>You still pay the " + m.you_pay_gigs + " " +
-          plural(m.you_pay_gigs, "gig") + " you booked while on direct pay.</b> " +
-          "GigsFill never collected that money and will not pay those artists.");
+        out.push("<b>Your " + m.you_pay_gigs + " booked " +
+          plural(m.you_pay_gigs, "gig") + " " +
+          (m.you_pay_gigs === 1 ? "moves" : "move") +
+          " to GigsFill paying too.</b> We will charge your card after each " +
+          "one and pay the artist the next day \u2014 <b>so do not pay them " +
+          "on the night as well.</b>");
+        out.push("Those artists were expecting to collect from you, so we " +
+          "will email them that it has changed.");
       }
       if (m.accrued_fee_count) {
         out.push("Your " + m.accrued_fee_count + " unbilled booking " +
           plural(m.accrued_fee_count, "fee") + " (" +
-          money(m.accrued_fee_cents / 100) + ") will still appear on your next " +
-          "monthly invoice.");
+          money(m.accrued_fee_cents / 100) + ") for gigs already played will " +
+          "still appear on your next monthly invoice.");
       }
-      out.push("From your next booking on, we charge your card after the gig " +
-        "and pay the artist for you.");
+      out.push("GigsFill charges your card after the gig and pays the artist " +
+        "for you.");
       out.push("Your open listings will stop telling artists that you pay " +
         "directly.");
     }
+    out.push("Gigs that have already finished are settled and do not change.");
     return out;
   }
 

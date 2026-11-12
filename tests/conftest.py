@@ -104,6 +104,9 @@ def db():
             payment_suspended_at DATETIME,
             payment_suspension_reason TEXT,
             is_test INTEGER DEFAULT 0,
+            -- Resolved from `state` on first use and cached back here; the
+            -- gig-end calculation needs it to turn "10pm" into an instant.
+            timezone VARCHAR,
             -- A tombstoned venue keeps its row so historical joins render
             -- "[Deleted] X"; check_venue_access refuses every write to one.
             deleted_at DATETIME,
@@ -358,6 +361,29 @@ def db():
             ('platform_fee_percent', '10'),
             ('platform_fee_split', 'split'),
             ('platform_min_fee', '0')
+    """))
+    # Mirrors backend/db.py. Append-only record of which billing arrangement
+    # a venue was on and when — `billing_mode` alone answers "what is it
+    # now", and the rule is that the arrangement in force when a gig ENDS
+    # governs that gig. Kept in sync by hand.
+    session.execute(text("""
+        CREATE TABLE venue_billing_mode_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            venue_id INTEGER NOT NULL,
+            mode TEXT NOT NULL,
+            changed_at DATETIME NOT NULL,
+            changed_by INTEGER,
+            source TEXT
+        )
+    """))
+    session.execute(text("""
+        CREATE TABLE venue_payment_reminder_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            gig_id INTEGER NOT NULL UNIQUE,
+            venue_id INTEGER,
+            mode TEXT,
+            sent_at DATETIME NOT NULL
+        )
     """))
     session.execute(text("""
         CREATE TABLE venue_payment_overrides (

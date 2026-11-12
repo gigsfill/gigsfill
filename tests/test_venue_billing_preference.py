@@ -18,7 +18,6 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import text
 
-from backend.payout_scheduler import suspends_charge
 from backend.routes import venues as vr
 
 
@@ -61,41 +60,142 @@ def give_card(db, venue_id=20, pm="pm_live_1"):
     db.commit()
 
 
-# ── the bug this feature would have shipped ───────────────────────────────
-
-def test_a_free_trial_still_suspends_a_scheduled_charge():
-    """Unchanged behaviour, and the reason the column is ambiguous at all."""
-    assert suspends_charge({"payments_suspended": 1, "billing_mode": None}) is True
-    assert suspends_charge({"payments_suspended": 1, "billing_mode": ""}) is True
-
-
-def test_self_pay_does_not_suspend_a_charge_booked_before_the_switch():
-    """The whole point. A venue_charge can only reach the payout loop if it
-    was created under full service — a self-pay booking writes
-    transaction_type='self_pay_fee', status='fee_accrued', which that
-    query cannot select. So this row is a promise to an artist."""
-    assert suspends_charge({"payments_suspended": 1,
-                            "billing_mode": "self_pay"}) is False
+# ── which arrangement governs a gig ───────────────────────────────────────
+#
+# The rule, set by the owner 2026-11-12: the arrangement in force when the
+# gig ENDS governs that gig. "If the gig ends at 10pm, they have until
+# 9:59pm to change that setting and the site should honor it."
+#
+# This REPLACED an earlier rule — "gigs already booked keep the arrangement
+# they were booked under" — which protected artists from a late switch but
+# made the day-of reminder useless: a reminder you cannot act on is noise.
+# What makes the late switch safe instead is that the artist is told, and
+# that nothing has moved yet (the card is charged the day AFTER the gig).
 
 
-def test_a_hand_edited_billing_mode_still_counts_as_self_pay():
-    for spelling in ("Self_Pay", " SELF_PAY ", "self_pay\n"):
-        assert suspends_charge({"payments_suspended": 1,
-                                "billing_mode": spelling}) is False, spelling
+def test_a_venue_with_no_history_is_on_full_service():
+    """The default, and why the schema backfills a row for every venue
+    already on self-pay: without it every past moment reads full_service
+    and a card gets charged that was never meant to be."""
+    from datetime import datetime
+    from backend.services import billing_mode as bm
+
+    class _Db:
+        def execute(self, *a, **k):
+            class _R:
+                def mappings(self2):
+                    class _M:
+                        def first(self3): return None
+                    return _M()
+            return _R()
+    assert bm.mode_at(_Db(), 20, datetime(2026, 11, 12)) == bm.FULL_SERVICE
 
 
-def test_a_venue_with_no_override_row_is_never_suspended():
-    assert suspends_charge(None) is False
-    assert suspends_charge({"payments_suspended": 0, "billing_mode": None}) is False
+def test_the_mode_at_a_moment_is_the_one_in_force_then(db, seed_entities):
+    from datetime import datetime
+    from backend.services import billing_mode as bm
+    bm.record_change(db, 20, "self_pay", when=datetime(2026, 11, 10, 12, 0))
+    bm.record_change(db, 20, "full_service", when=datetime(2026, 11, 11, 12, 0))
+    db.commit()
+    assert bm.mode_at(db, 20, datetime(2026, 11, 9)) == bm.FULL_SERVICE
+    assert bm.mode_at(db, 20, datetime(2026, 11, 10, 18, 0)) == bm.SELF_PAY
+    assert bm.mode_at(db, 20, datetime(2026, 11, 12)) == bm.FULL_SERVICE
 
 
-def test_the_scheduler_calls_the_predicate_rather_than_reading_the_column():
-    """A second copy of this condition in the loop is how it drifts back."""
+def test_two_changes_after_the_gig_do_not_reach_back(db, seed_entities):
+    """Why there is a history table rather than one `billing_mode_set_at`
+    column: with a single timestamp, a venue that changes twice makes the
+    last-known value unreconstructable."""
+    from datetime import datetime
+    from backend.services import billing_mode as bm
+    gig_end = datetime(2026, 11, 10, 22, 0)
+    bm.record_change(db, 20, "self_pay", when=datetime(2026, 11, 10, 21, 59))
+    bm.record_change(db, 20, "full_service", when=datetime(2026, 11, 10, 23, 0))
+    bm.record_change(db, 20, "self_pay", when=datetime(2026, 11, 11, 9, 0))
+    db.commit()
+    assert bm.mode_at(db, 20, gig_end) == bm.SELF_PAY
+
+
+def test_the_9_59_rule(db, seed_entities):
+    """The owner's own example, as a test."""
+    from datetime import datetime
+    from backend.services import billing_mode as bm
+    ends = datetime(2026, 11, 10, 22, 0)
+    bm.record_change(db, 20, "self_pay", when=datetime(2026, 11, 10, 21, 59))
+    db.commit()
+    assert bm.mode_at(db, 20, ends) == bm.SELF_PAY, "9:59 counts"
+
+    bm.record_change(db, 20, "full_service", when=datetime(2026, 11, 10, 22, 1))
+    db.commit()
+    assert bm.mode_at(db, 20, ends) == bm.SELF_PAY, "22:01 is too late"
+
+
+def test_a_gig_running_past_midnight_ends_the_next_day(db, seed_entities):
+    """10pm-1am ends at 1am TOMORROW. Treating it as the same day would end
+    the gig twenty-one hours early and put a venue's change on the wrong
+    side of it."""
+    from backend.services import billing_mode as bm
+    db.execute(text("UPDATE venues SET timezone = 'America/New_York' WHERE id = 20"))
+    db.execute(text(
+        "INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay, status) "
+        "VALUES (900, 20, '2026-11-20', '22:00', '01:00', 300, 'booked')"))
+    db.commit()
+    end = bm.gig_end_utc(db, 900)
+    # 1am on the 21st, New York (UTC-5 in November) -> 06:00 UTC.
+    assert end.strftime("%Y-%m-%d %H:%M") == "2026-11-21 06:00", end
+
+
+def test_an_ordinary_evening_gig_ends_the_same_day(db, seed_entities):
+    from backend.services import billing_mode as bm
+    db.execute(text("UPDATE venues SET timezone = 'America/New_York' WHERE id = 20"))
+    db.execute(text(
+        "INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay, status) "
+        "VALUES (901, 20, '2026-11-20', '20:00', '23:00', 300, 'booked')"))
+    db.commit()
+    assert bm.gig_end_utc(db, 901).strftime("%Y-%m-%d %H:%M") == "2026-11-21 04:00"
+
+
+def test_a_free_trial_is_not_a_billing_mode(db, seed_entities):
+    """It shares payments_suspended with self-pay and is told apart by
+    billing_mode being NULL. It never enters the history."""
+    from backend.services import billing_mode as bm
+    db.execute(text("INSERT INTO venue_payment_overrides (venue_id, payments_suspended) "
+                    "VALUES (20, 1)"))
+    db.commit()
+    assert bm.is_free_trial(db, 20) is True
+    db.execute(text("UPDATE venue_payment_overrides SET billing_mode = 'self_pay' "
+                    "WHERE venue_id = 20"))
+    db.commit()
+    assert bm.is_free_trial(db, 20) is False
+
+
+def test_the_payout_gate_only_decides_free_trial_now():
+    """Self-pay is decided per gig by governing_mode, not by this row."""
+    from backend.payout_scheduler import is_free_trial_row
+    assert is_free_trial_row({"payments_suspended": 1, "billing_mode": None}) is True
+    assert is_free_trial_row({"payments_suspended": 1, "billing_mode": "self_pay"}) is False
+    assert is_free_trial_row({"payments_suspended": 1, "billing_mode": " SELF_PAY "}) is False
+    assert is_free_trial_row(None) is False
+    assert is_free_trial_row({"payments_suspended": 0, "billing_mode": None}) is False
+
+
+def test_the_scheduler_asks_for_the_mode_at_gig_end():
     from pathlib import Path
-    src = Path(vr.__file__).resolve().parents[2] / "backend/payout_scheduler.py"
-    body = src.read_text()
-    assert "if suspends_charge(free_trial_check):" in body
-    assert body.count('free_trial_check["payments_suspended"]') == 1
+    src = (Path(__file__).resolve().parents[1] / "backend/payout_scheduler.py").read_text()
+    assert "if governing_mode(txn[\"gig_id\"], venue_id) == \"self_pay\":" in src
+    assert "convert_to_self_pay(" in src
+
+
+def test_governing_mode_falls_back_to_full_service_on_error(monkeypatch):
+    """Never guess self-pay on an error: that silently skips a charge an
+    artist is waiting on. Full service is the recoverable direction."""
+    from backend import payout_scheduler as ps
+    import backend.db as bdb
+
+    def boom():
+        raise RuntimeError("no db")
+    monkeypatch.setattr(bdb, "SessionLocal", boom)
+    assert ps.governing_mode(1, 1) == "full_service"
 
 
 # ── what the panel quotes ─────────────────────────────────────────────────
@@ -341,3 +441,161 @@ def test_saving_does_not_raise_a_success_dialog():
     js = panel_js()
     assert '"Saved"' not in js
     assert '"Could not change this"' in js
+
+
+# ── telling people, and settling the night ────────────────────────────────
+
+@pytest.fixture
+def mail(monkeypatch):
+    """Intercept the transport. Nothing in a test may reach a real inbox."""
+    sent = []
+
+    def fake(self, user_email, user_id, notification_type, variables, _smtp_server=None):
+        sent.append({"to": user_email, "template": notification_type,
+                     "vars": dict(variables)})
+        return True
+
+    from backend.email_service import EmailService
+    monkeypatch.setattr(EmailService, "send_notification_email", fake)
+    return sent
+
+
+def test_switching_records_the_change_in_the_history(db, seed_entities, mail):
+    from backend.services import billing_mode as bm
+    give_card(db)
+    put(20, "self_pay", db)
+    rows = db.execute(text(
+        "SELECT mode, source, changed_by FROM venue_billing_mode_history "
+        "WHERE venue_id = 20 ORDER BY id")).mappings().all()
+    assert [r["mode"] for r in rows] == ["self_pay"]
+    assert rows[0]["source"] == "venue" and rows[0]["changed_by"] == 2
+
+    put(20, "full_service", db)
+    modes = [r["mode"] for r in db.execute(text(
+        "SELECT mode FROM venue_billing_mode_history WHERE venue_id = 20 "
+        "ORDER BY id")).mappings().all()]
+    assert modes == ["self_pay", "full_service"]
+
+
+def test_artists_with_bookings_are_told_when_it_changes(db, seed_booked_gig, mail):
+    """They agreed to a gig having been told how they'd be paid, and that
+    has just changed under them. The amount has not."""
+    give_card(db)
+    db.execute(text(
+        "INSERT INTO gig_slots (gig_id, slot_number, start_time, end_time, pay, "
+        "status, artist_id) VALUES (100, 1, '20:00', '23:00', 200, 'booked', 10)"))
+    db.commit()
+    put(20, "self_pay", db)
+    notices = [m for m in mail
+               if m["template"] == "artist_payment_arrangement_changed"]
+    assert notices, "the artist was not told"
+    assert notices[0]["vars"]["self_pay"] == "1"
+    assert notices[0]["vars"]["full_service"] == ""
+
+
+def test_a_venue_with_no_bookings_emails_nobody(db, seed_entities, mail):
+    give_card(db)
+    put(20, "self_pay", db)
+    assert [m for m in mail
+            if m["template"] == "artist_payment_arrangement_changed"] == []
+
+
+def test_the_day_of_reminder_says_which_arrangement_tonight_is(db, seed_booked_gig, mail):
+    from datetime import datetime, timedelta
+    from backend.services import billing_mode as bm
+    db.execute(text("UPDATE venues SET timezone = 'America/New_York' WHERE id = 20"))
+    today = (datetime.utcnow() - timedelta(hours=5)).date().isoformat()
+    db.execute(text("UPDATE gigs SET date = :d WHERE id = 100"), {"d": today})
+    db.execute(text(
+        "INSERT INTO gig_slots (gig_id, slot_number, start_time, end_time, pay, "
+        "status, artist_id) VALUES (100, 1, '20:00', '23:00', 300, 'booked', 10)"))
+    db.commit()
+    # 3pm New York, comfortably after the 9am send hour.
+    bm.send_day_of_payment_reminders(db, now_utc=datetime.utcnow().replace(
+        hour=20, minute=0, second=0, microsecond=0))
+    notes = [m for m in mail
+             if m["template"] == "venue_payment_arrangement_reminder"]
+    assert notes, "no reminder sent"
+    v = notes[0]["vars"]
+    assert v["full_service"] == "1" and v["self_pay"] == ""
+    assert "Alice Band" in v["artist_name"]
+    assert "venue_id=20" in v["settings_url"]
+    # The charge named in full: the artist's pay AND the fee.
+    assert "artist pay" in v["charge_label"] and "fee" in v["charge_label"]
+
+
+def test_the_day_of_reminder_is_sent_once_per_gig(db, seed_booked_gig, mail):
+    from datetime import datetime, timedelta
+    from backend.services import billing_mode as bm
+    db.execute(text("UPDATE venues SET timezone = 'America/New_York' WHERE id = 20"))
+    today = (datetime.utcnow() - timedelta(hours=5)).date().isoformat()
+    db.execute(text("UPDATE gigs SET date = :d WHERE id = 100"), {"d": today})
+    db.execute(text(
+        "INSERT INTO gig_slots (gig_id, slot_number, start_time, end_time, pay, "
+        "status, artist_id) VALUES (100, 1, '20:00', '23:00', 300, 'booked', 10)"))
+    db.commit()
+    when = datetime.utcnow().replace(hour=20, minute=0, second=0, microsecond=0)
+    for _ in range(4):                       # the loop runs every ten minutes
+        bm.send_day_of_payment_reminders(db, now_utc=when)
+    assert len([m for m in mail
+                if m["template"] == "venue_payment_arrangement_reminder"]) == 1
+
+
+def test_nothing_is_sent_before_the_morning(db, seed_booked_gig, mail):
+    from datetime import datetime, timedelta
+    from backend.services import billing_mode as bm
+    db.execute(text("UPDATE venues SET timezone = 'America/New_York' WHERE id = 20"))
+    today = (datetime.utcnow() - timedelta(hours=5)).date().isoformat()
+    db.execute(text("UPDATE gigs SET date = :d WHERE id = 100"), {"d": today})
+    db.execute(text(
+        "INSERT INTO gig_slots (gig_id, slot_number, start_time, end_time, pay, "
+        "status, artist_id) VALUES (100, 1, '20:00', '23:00', 300, 'booked', 10)"))
+    db.commit()
+    # 06:00 UTC is 1am in New York.
+    bm.send_day_of_payment_reminders(db, now_utc=datetime.utcnow().replace(
+        hour=6, minute=0, second=0, microsecond=0))
+    assert [m for m in mail
+            if m["template"] == "venue_payment_arrangement_reminder"] == []
+
+
+def test_a_free_trial_venue_gets_no_day_of_reminder(db, seed_booked_gig, mail):
+    """They pay directly too, but that is an arrangement they were walked
+    through, not a switch they can throw by accident."""
+    from datetime import datetime, timedelta
+    from backend.services import billing_mode as bm
+    db.execute(text("UPDATE venues SET timezone = 'America/New_York' WHERE id = 20"))
+    db.execute(text("INSERT INTO venue_payment_overrides (venue_id, payments_suspended) "
+                    "VALUES (20, 1)"))
+    today = (datetime.utcnow() - timedelta(hours=5)).date().isoformat()
+    db.execute(text("UPDATE gigs SET date = :d WHERE id = 100"), {"d": today})
+    db.execute(text(
+        "INSERT INTO gig_slots (gig_id, slot_number, start_time, end_time, pay, "
+        "status, artist_id) VALUES (100, 1, '20:00', '23:00', 300, 'booked', 10)"))
+    db.commit()
+    bm.send_day_of_payment_reminders(db, now_utc=datetime.utcnow().replace(
+        hour=20, minute=0, second=0, microsecond=0))
+    assert [m for m in mail
+            if m["template"] == "venue_payment_arrangement_reminder"] == []
+
+
+def test_both_templates_exist_and_carry_both_branches():
+    from backend.email_templates import TEMPLATES
+    for key in ("venue_payment_arrangement_reminder",
+                "artist_payment_arrangement_changed"):
+        body = TEMPLATES[key]["body"]
+        assert "{{#self_pay}}" in body and "{{/self_pay}}" in body, key
+        assert "{{#full_service}}" in body and "{{/full_service}}" in body, key
+
+
+def test_the_reminder_renders_one_branch_at_a_time():
+    """`render_template` has no inverted section, so exactly one of the two
+    flags is set by the sender and the other must leave nothing behind."""
+    from backend.email_templates import TEMPLATES
+    from backend.scheduler import render_template
+    body = TEMPLATES["venue_payment_arrangement_reminder"]["body"]
+    out = render_template(body, {"self_pay": "1", "artist_name": "Alice Band"})
+    assert "paying Alice Band yourself" in out
+    assert "GigsFill is paying" not in out
+    out2 = render_template(body, {"full_service": "1", "artist_name": "Alice Band"})
+    assert "GigsFill is paying Alice Band for you" in out2
+    assert "yourself" not in out2.split("Please do not pay them again")[0][-200:]

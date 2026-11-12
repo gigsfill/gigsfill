@@ -1661,9 +1661,25 @@ async def set_venue_billing_mode(venue_id: int, request: Request,
                    billing_mode_set_by = :uid, billing_mode_set_at = :now
              WHERE venue_id = :vid"""),
             {"vid": venue_id, "uid": user.id, "now": now})
+    # Append to the history BEFORE committing, so "what was the mode at
+    # 9:59pm" and "what is the mode" can never disagree. mode_at() reads
+    # this table; see services/billing_mode.py for why the column alone is
+    # not enough.
+    from backend.services import billing_mode as bm
+    bm.record_change(db, venue_id, want, changed_by=user.id, source="venue",
+                     when=now)
     db.commit()
 
     logger.info("venue %s billing mode %s -> %s by user %s",
                 venue_id, current, want, user.id)
+    # Artists who have already booked a gig here were told at booking how
+    # they would be paid, and that has just changed under them. The money
+    # is the same either way -- the venue still owes it -- but nobody would
+    # otherwise tell them which hand it comes from.
+    try:
+        bm.notify_artists_of_change(db, venue_id, want)
+    except Exception as err:
+        logger.warning("venue %s: could not notify artists of billing change: %s",
+                       venue_id, err)
     return {"ok": True, "mode": want, "changed": True,
             "mid_flight": _mid_flight(db, venue_id)}

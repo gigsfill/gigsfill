@@ -1,0 +1,455 @@
+"""Which arrangement governs a gig, and when it was in force.
+
+2026-11-12. `venue_payment_overrides.billing_mode` says what a venue's
+arrangement is *now*. That is not the question money asks. The question
+money asks is: when this gig ended, was GigsFill paying the artist, or
+was the venue?
+
+**The rule, set by the owner:** the arrangement in force when the gig
+ENDS governs that gig.
+
+    "If the gig ends at 10pm, they have until 9:59pm to change that
+     setting and the site should honor it."  (2026-11-12)
+
+So a venue standing at the back of the room can still change its mind,
+and a change made after the band has packed up does not reach back. This
+replaces an earlier rule -- "gigs already booked keep the arrangement
+they were booked under" -- which protected artists from a late switch but
+made the day-of reminder useless: a reminder you cannot act on is noise.
+
+What makes the late switch safe instead is that the artist is TOLD
+(`notify_artists_of_change`), and that nothing has moved yet: the venue's
+card is charged the day after the gig, so at gig end there is still only
+an intention.
+
+Deriving the answer from `billing_mode_set_at` alone works until a venue
+changes twice, so every change is appended to `venue_billing_mode_history`
+and `mode_at()` reads it.
+"""
+import logging
+from datetime import datetime, timedelta
+
+from sqlalchemy import text
+
+logger = logging.getLogger("gigsfill.billing_mode")
+
+FULL_SERVICE = "full_service"
+SELF_PAY = "self_pay"
+FREE_TRIAL = "free_trial"
+
+
+def record_change(db, venue_id, mode, changed_by=None, source="venue", when=None):
+    """Append one change. Append-only: this is an audit trail about money."""
+    from backend.utils import utcnow_naive
+    mode = SELF_PAY if (mode or "").strip().lower() == SELF_PAY else FULL_SERVICE
+    db.execute(text("""
+        INSERT INTO venue_billing_mode_history
+            (venue_id, mode, changed_at, changed_by, source)
+        VALUES (:vid, :mode, :when, :by, :src)"""),
+        {"vid": venue_id, "mode": mode, "when": when or utcnow_naive(),
+         "by": changed_by, "src": source})
+    return mode
+
+
+def mode_at(db, venue_id, when):
+    """The arrangement in force for this venue at `when` (naive UTC).
+
+    A venue with no history has never changed anything, so it is on the
+    default. That is why the schema backfills a row for every venue
+    already on self-pay: without it, every past moment would read
+    "full_service" and a card would be charged that was never meant to be.
+    """
+    row = db.execute(text("""
+        SELECT mode FROM venue_billing_mode_history
+         WHERE venue_id = :vid AND changed_at <= :when
+         ORDER BY changed_at DESC, id DESC LIMIT 1"""),
+        {"vid": venue_id, "when": when}).mappings().first()
+    if not row:
+        return FULL_SERVICE
+    return SELF_PAY if (row["mode"] or "").strip().lower() == SELF_PAY else FULL_SERVICE
+
+
+def is_free_trial(db, venue_id):
+    """A free trial is not a billing mode, it is the absence of billing.
+
+    It shares `payments_suspended` with self-pay and is told apart by
+    `billing_mode` being NULL. It is never in the history table, and it is
+    not something a venue can switch itself into or out of.
+    """
+    row = db.execute(text(
+        "SELECT payments_suspended, billing_mode FROM venue_payment_overrides "
+        "WHERE venue_id = :vid"), {"vid": venue_id}).mappings().first()
+    if not row or not row["payments_suspended"]:
+        return False
+    return (row["billing_mode"] or "").strip().lower() != SELF_PAY
+
+
+def gig_end_utc(db, gig_id):
+    """When this gig finishes, as naive UTC. None if it cannot be worked out.
+
+    The LATEST end across booked slots, because a two-act night is over
+    when the second act is. A gig that ends at or before it starts runs
+    past midnight -- 10pm to 1am is the next day, and treating it as the
+    same day would end the gig twenty-one hours early and let a venue's
+    change land on the wrong side of it.
+    """
+    from backend.utils import get_venue_timezone, venue_local_to_utc_naive
+    gig = db.execute(text(
+        "SELECT id, venue_id, date, start_time, end_time FROM gigs WHERE id = :g"),
+        {"g": gig_id}).mappings().first()
+    if not gig or not gig["date"]:
+        return None
+
+    starts, ends = [], []
+    for r in db.execute(text(
+            "SELECT start_time, end_time FROM gig_slots WHERE gig_id = :g"),
+            {"g": gig_id}).mappings().all():
+        if r["end_time"]:
+            starts.append(r["start_time"] or gig["start_time"])
+            ends.append(r["end_time"])
+    if not ends and gig["end_time"]:
+        starts, ends = [gig["start_time"]], [gig["end_time"]]
+    if not ends:
+        return None
+
+    def _hm(v):
+        try:
+            parts = str(v).strip().split(":")
+            return int(parts[0]), int(parts[1]) if len(parts) > 1 else 0
+        except (ValueError, IndexError):
+            return None
+
+    try:
+        y, m, d = [int(x) for x in str(gig["date"])[:10].split("-")]
+    except (ValueError, TypeError):
+        return None
+    tz = get_venue_timezone(db, gig["venue_id"])
+
+    latest = None
+    for st, en in zip(starts, ends):
+        hm_end, hm_start = _hm(en), _hm(st)
+        if not hm_end:
+            continue
+        day = datetime(y, m, d)
+        # Past midnight: an end at or before the start belongs to the next day.
+        if hm_start and (hm_end[0], hm_end[1]) <= (hm_start[0], hm_start[1]):
+            day = day + timedelta(days=1)
+        utc = venue_local_to_utc_naive(day.year, day.month, day.day,
+                                       hm_end[0], hm_end[1], tz)
+        if latest is None or utc > latest:
+            latest = utc
+    return latest
+
+
+def mode_for_gig(db, gig_id, venue_id=None):
+    """The arrangement that governs this gig: the one in force when it ended.
+
+    Before the gig has ended there is no settled answer, so the venue's
+    CURRENT mode is returned -- which is what the day-of reminder should
+    say, because it is what will happen if nothing changes.
+    """
+    from backend.utils import utcnow_naive
+    if venue_id is None:
+        row = db.execute(text("SELECT venue_id FROM gigs WHERE id = :g"),
+                         {"g": gig_id}).mappings().first()
+        if not row:
+            return FULL_SERVICE
+        venue_id = row["venue_id"]
+    if is_free_trial(db, venue_id):
+        return FREE_TRIAL
+    end = gig_end_utc(db, gig_id)
+    now = utcnow_naive()
+    return mode_at(db, venue_id, end if (end and end <= now) else now)
+
+
+# ── telling people ────────────────────────────────────────────────────────
+
+SETTINGS_PATH = "/app/venue-create-gigs.html?venue_id={vid}#payments"
+
+
+def settings_url(venue_id):
+    return "https://gigsfill.com" + SETTINGS_PATH.format(vid=venue_id)
+
+
+def _fmt_time(v):
+    from backend.services.notification_service import format_time_12hr
+    try:
+        return format_time_12hr(v) or str(v or "")
+    except Exception:
+        return str(v or "")
+
+
+def _fmt_date(v):
+    from datetime import date as _d
+    try:
+        y, m, d = [int(x) for x in str(v)[:10].split("-")]
+        return _d(y, m, d).strftime("%A, %B %-d")
+    except Exception:
+        return str(v or "")
+
+
+def _booked_at(db, venue_id, upcoming_only=True, gig_id=None):
+    """Booked (gig, artist) pairs at this venue — both gig shapes.
+
+    Single-slot gigs carry the artist on `gigs.artist_id`; multi-slot gigs
+    carry one per `gig_slots` row. Reading only one of them is the standard
+    way to miss half the bookings in this codebase.
+    """
+    where = ["g.venue_id = :vid", "gs.status = 'booked'", "gs.artist_id IS NOT NULL"]
+    params = {"vid": venue_id}
+    if upcoming_only:
+        where.append("g.date >= DATE('now', 'localtime')")
+    if gig_id is not None:
+        where.append("g.id = :gid")
+        params["gid"] = gig_id
+    return db.execute(text(f"""
+        SELECT g.id AS gig_id, g.date, g.venue_id,
+               COALESCE(gs.start_time, g.start_time) AS start_time,
+               COALESCE(gs.end_time, g.end_time) AS end_time,
+               COALESCE(gs.pay, g.pay) AS pay,
+               gs.artist_id, a.name AS artist_name, v.venue_name
+          FROM gigs g
+          JOIN gig_slots gs ON gs.gig_id = g.id
+          JOIN artists a ON a.id = gs.artist_id AND a.deleted_at IS NULL
+          JOIN venues v ON v.id = g.venue_id
+         WHERE {' AND '.join(where)}
+         ORDER BY g.date, gs.slot_number
+    """), params).mappings().all()
+
+
+def notify_artists_of_change(db, venue_id, new_mode):
+    """Tell artists with upcoming bookings that the hand changed.
+
+    They agreed to a gig having been told how they would be paid; that has
+    just changed under them. The amount has not -- the venue still owes
+    exactly the same money -- but "collect it on the night" and "it arrives
+    tomorrow" are different instructions, and only one of them is now true.
+
+    Deliberately upcoming gigs only. A gig already played was settled by
+    the arrangement in force when it ended (`mode_at`), and telling someone
+    their pay arrangement changed for a gig last March would be alarming
+    and wrong.
+    """
+    from backend.email_service import EmailService
+    from backend.utils import get_all_entity_users
+    rows = _booked_at(db, venue_id, upcoming_only=True)
+    if not rows:
+        return 0
+    svc = EmailService(db)
+    sent = 0
+    for r in rows:
+        variables = {
+            "venue_name": r["venue_name"] or "the venue",
+            "artist_name": r["artist_name"] or "",
+            "date_label": _fmt_date(r["date"]),
+            "time_label": f'{_fmt_time(r["start_time"])} – {_fmt_time(r["end_time"])}',
+            "pay_label": f'${float(r["pay"] or 0):,.2f}',
+            "gig_url": f'https://gigsfill.com/app/artist-book-gigs.html?gig_id={r["gig_id"]}',
+            "self_pay": "1" if new_mode == SELF_PAY else "",
+            "full_service": "1" if new_mode != SELF_PAY else "",
+        }
+        for u in get_all_entity_users(db, "artist", r["artist_id"]):
+            try:
+                svc.send_notification_email(
+                    user_email=u["email"], user_id=u["user_id"],
+                    notification_type="artist_payment_arrangement_changed",
+                    variables=variables)
+                sent += 1
+            except Exception as err:
+                logger.warning("artist %s not told of billing change: %s",
+                               r["artist_id"], err)
+    logger.info("venue %s billing change -> %s: told %s artist recipient(s)",
+                venue_id, new_mode, sent)
+    return sent
+
+
+# ── the morning of ────────────────────────────────────────────────────────
+
+REMINDER_HOUR = 9          # venue-local; "the morning of", not 00:01
+
+
+def _money(cents):
+    return f"${(cents or 0) / 100:,.2f}"
+
+
+def day_of_reminder_vars(db, row, mode):
+    """Everything the morning-of mail says about one booked gig."""
+    from backend.services import platform_fees as pf
+    pay_cents = int(round(float(row["pay"] or 0) * 100))
+    settings = {}
+    for r in db.execute(text(
+            "SELECT setting_key, setting_value FROM platform_settings")).fetchall():
+        settings[r[0]] = r[1]
+    fee = pf.gross_fee_cents(pay_cents, settings)
+    return {
+        "venue_name": row["venue_name"] or "your venue",
+        "artist_name": row["artist_name"] or "your artist",
+        "date_label": _fmt_date(row["date"]),
+        "time_label": f'{_fmt_time(row["start_time"])} – {_fmt_time(row["end_time"])}',
+        "ends_label": _fmt_time(row["end_time"]),
+        "pay_label": _money(pay_cents),
+        # What the card is actually charged, named in full: the artist's pay
+        # AND our fee. "10% of the gig fee" understated it by an order of
+        # magnitude on the Payments tab until 2026-11-12, and a reminder is
+        # a worse place to repeat that mistake.
+        "charge_label": (f"{_money(pay_cents + fee)} the day after the gig "
+                         f"({_money(pay_cents)} artist pay + {_money(fee)} fee)"),
+        "fee_label": pf.self_pay_summary(settings),
+        "settings_url": settings_url(row["venue_id"]),
+        "self_pay": "1" if mode == SELF_PAY else "",
+        "full_service": "1" if mode == FULL_SERVICE else "",
+    }
+
+
+def send_day_of_payment_reminders(db, now_utc=None):
+    """Mail each venue, on the morning of a gig, who is paying the artist.
+
+    The point is to stop a venue paying twice. On full service the card is
+    charged after the show, so cash handed over on the night is money given
+    away; on self-pay nothing is collected, so an artist who is not paid on
+    the night is simply not paid. Either mistake is one the venue only
+    finds out about later, from the artist.
+
+    So the mail says which one tonight is, and carries a link to change it.
+    It is sent once per gig (UNIQUE on gig_id), after `REMINDER_HOUR` in
+    the venue's own morning, and only for gigs that still have an artist
+    booked on them.
+
+    A free-trial venue gets nothing: they pay directly too, but that is an
+    onboarding arrangement they were walked through, not a switch they can
+    throw by accident.
+    """
+    from backend.email_service import EmailService
+    from backend.utils import (get_all_entity_users, get_venue_timezone,
+                               utcnow_naive)
+    from datetime import timezone as _tz
+    now_utc = now_utc or utcnow_naive()
+    svc = EmailService(db)
+    sent = 0
+
+    # Gigs dated today or yesterday in UTC terms; the venue's own clock
+    # decides which of those is "this morning". Two days of candidates
+    # rather than one, because a venue in Hawaii is still on yesterday's
+    # date when UTC has moved on.
+    rows = db.execute(text("""
+        SELECT g.id AS gig_id, g.date, g.venue_id,
+               COALESCE(gs.start_time, g.start_time) AS start_time,
+               COALESCE(gs.end_time, g.end_time) AS end_time,
+               COALESCE(gs.pay, g.pay) AS pay,
+               gs.artist_id, a.name AS artist_name, v.venue_name
+          FROM gigs g
+          JOIN gig_slots gs ON gs.gig_id = g.id
+          JOIN artists a ON a.id = gs.artist_id AND a.deleted_at IS NULL
+          JOIN venues v ON v.id = g.venue_id AND v.deleted_at IS NULL
+         WHERE gs.status = 'booked' AND gs.artist_id IS NOT NULL
+           AND g.date BETWEEN DATE(:now, '-1 day') AND DATE(:now, '+1 day')
+           AND NOT EXISTS (SELECT 1 FROM venue_payment_reminder_log l
+                            WHERE l.gig_id = g.id)
+         ORDER BY g.date
+    """), {"now": now_utc}).mappings().all()
+
+    for row in rows:
+        try:
+            tz = get_venue_timezone(db, row["venue_id"])
+            local = now_utc.replace(tzinfo=_tz.utc).astimezone(tz)
+            if str(local.date()) != str(row["date"])[:10]:
+                continue                      # not this venue's today
+            if local.hour < REMINDER_HOUR:
+                continue                      # not yet morning there
+            if is_free_trial(db, row["venue_id"]):
+                continue
+            mode = mode_at(db, row["venue_id"], now_utc)
+            variables = day_of_reminder_vars(db, row, mode)
+            for u in get_all_entity_users(db, "venue", row["venue_id"]):
+                svc.send_notification_email(
+                    user_email=u["email"], user_id=u["user_id"],
+                    notification_type="venue_payment_arrangement_reminder",
+                    variables=variables)
+                sent += 1
+            # Logged whatever the mail did, so a bad address cannot turn
+            # into one message every ten minutes for the rest of the day.
+            db.execute(text("""
+                INSERT INTO venue_payment_reminder_log (gig_id, venue_id, mode, sent_at)
+                VALUES (:g, :v, :m, :now)"""),
+                {"g": row["gig_id"], "v": row["venue_id"], "m": mode, "now": now_utc})
+            db.commit()
+        except Exception as err:
+            logger.warning("day-of payment reminder failed for gig %s: %s",
+                           row["gig_id"], err)
+            try:
+                db.rollback()
+            except Exception:
+                pass
+    if sent:
+        logger.info("day-of payment reminders: %s message(s)", sent)
+    return sent
+
+
+# ── reconciliation ────────────────────────────────────────────────────────
+
+def reconcile_ended_self_pay_gigs(db, now_utc=None):
+    """Gigs booked under self-pay that ENDED under full service.
+
+    The other direction is handled where the money is: the payout
+    scheduler asks `governing_mode` before charging, and converts a
+    scheduled charge into a booking-fee accrual if the gig ended on
+    self-pay. This direction has no such moment -- a `self_pay_fee` row is
+    never selected by the payout loop -- so without this sweep a venue that
+    switched back to full service during the day would find GigsFill had
+    quietly not paid their artist.
+
+    Rebuilds the booking through `_create_booking_transaction` rather than
+    hand-writing a venue_charge: that function owns the fee split, the
+    parent/child shape and the per-slot recompute, and a second copy of
+    that arithmetic is how the two drift.
+
+    A fee already attached to an invoice is left alone. It has been billed;
+    un-billing it is a refund, which is a decision for a person.
+    """
+    from backend.routes.gigs import _create_booking_transaction
+    from backend.utils import utcnow_naive
+    now_utc = now_utc or utcnow_naive()
+    rows = db.execute(text("""
+        SELECT DISTINCT t.gig_id, g.venue_id
+          FROM transactions t JOIN gigs g ON g.id = t.gig_id
+         WHERE t.transaction_type = 'self_pay_fee'
+           AND t.status = 'fee_accrued'
+           AND t.self_pay_invoice_id IS NULL
+           AND g.date BETWEEN DATE(:now, '-7 day') AND DATE(:now, '+1 day')
+    """), {"now": now_utc}).mappings().all()
+
+    fixed = 0
+    for r in rows:
+        try:
+            end = gig_end_utc(db, r["gig_id"])
+            if not end or end > now_utc:
+                continue                       # not over yet; nothing settled
+            if is_free_trial(db, r["venue_id"]):
+                continue
+            if mode_at(db, r["venue_id"], end) != FULL_SERVICE:
+                continue                       # ended on self-pay; correct as is
+
+            booked = _booked_at(db, r["venue_id"], upcoming_only=False,
+                                gig_id=r["gig_id"])
+            if not booked:
+                continue
+            db.execute(text(
+                "DELETE FROM transactions WHERE gig_id = :g "
+                "AND transaction_type = 'self_pay_fee' "
+                "AND self_pay_invoice_id IS NULL"), {"g": r["gig_id"]})
+            for b in booked:
+                _create_booking_transaction(
+                    db, r["gig_id"], r["venue_id"], b["artist_id"],
+                    float(b["pay"] or 0), b["date"], slot_id=None,
+                    assume_full_service=True)
+            db.commit()
+            fixed += 1
+            logger.info("gig %s ended under full service after being booked "
+                        "self-pay — rebuilt as a venue charge", r["gig_id"])
+        except Exception as err:
+            logger.warning("could not reconcile gig %s: %s", r["gig_id"], err)
+            try:
+                db.rollback()
+            except Exception:
+                pass
+    return fixed

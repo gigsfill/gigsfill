@@ -2420,6 +2420,70 @@ def setup_database():
     conn2 = _setup_conn()
     c2 = conn2.cursor()
     
+    # VENUE BILLING MODE HISTORY — what arrangement a venue was on, when.
+    #
+    # 2026-11-12. `venue_payment_overrides.billing_mode` answers "what is it
+    # now"; this answers "what was it at 9:59pm last Friday", which is the
+    # question that decides whether a gig gets charged to the venue's card
+    # or billed as a self-pay booking fee.
+    #
+    # The rule the owner set: **the arrangement in force when the gig ENDS
+    # governs that gig.** A venue watching the show can change its mind up
+    # to the last minute and the site honours it; changing it afterwards
+    # does not reach back. Deriving that from `billing_mode_set_at` alone
+    # works only until a venue changes twice, so the changes are kept.
+    #
+    # Append-only. Nothing updates or deletes a row here: it is the audit
+    # trail for an arrangement about money, and `mode_at()` reads it.
+    c2.execute("""
+        CREATE TABLE IF NOT EXISTS venue_billing_mode_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            venue_id INTEGER NOT NULL,
+            -- 'full_service' or 'self_pay'. A free trial is NOT a mode here;
+            -- it lives in venue_payment_overrides.payments_suspended with a
+            -- NULL billing_mode and is handled on its own branch.
+            mode TEXT NOT NULL,
+            changed_at DATETIME NOT NULL,
+            changed_by INTEGER,
+            -- 'venue' | 'admin' | 'backfill', so a disputed charge can be
+            -- traced to who moved the switch.
+            source TEXT,
+            FOREIGN KEY (venue_id) REFERENCES venues(id)
+        )
+    """)
+    c2.execute("""CREATE INDEX IF NOT EXISTS idx_vbmh_venue_time
+                  ON venue_billing_mode_history (venue_id, changed_at)""")
+    # Backfill: a venue already on self-pay has no history, and mode_at()
+    # would read "full_service" for every past moment and charge a card that
+    # was never meant to be charged. One row each, stamped at the time the
+    # mode was set (or now, for the rows that predate that column).
+    try:
+        c2.execute("""
+            INSERT INTO venue_billing_mode_history (venue_id, mode, changed_at, source)
+            SELECT vpo.venue_id, 'self_pay',
+                   COALESCE(vpo.billing_mode_set_at, CURRENT_TIMESTAMP), 'backfill'
+              FROM venue_payment_overrides vpo
+             WHERE LOWER(COALESCE(vpo.billing_mode, '')) = 'self_pay'
+               AND NOT EXISTS (SELECT 1 FROM venue_billing_mode_history h
+                                WHERE h.venue_id = vpo.venue_id)
+        """)
+    except Exception as _bf:
+        print(f"[schema] billing-mode backfill skipped: {_bf}")
+
+    # VENUE PAYMENT REMINDER LOG — the morning-of "who pays tonight" mail.
+    # UNIQUE on gig_id is the whole dedup: the scheduler loop runs every ten
+    # minutes and would otherwise send this six times an hour.
+    c2.execute("""
+        CREATE TABLE IF NOT EXISTS venue_payment_reminder_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            gig_id INTEGER NOT NULL UNIQUE,
+            venue_id INTEGER,
+            mode TEXT,
+            sent_at DATETIME NOT NULL,
+            FOREIGN KEY (gig_id) REFERENCES gigs(id) ON DELETE CASCADE
+        )
+    """)
+
     # SELF-PAY INVOICES — one month of a self-pay venue's accrued platform
     # fees, billed in a single charge. See services/self_pay_billing.py.
     c2.execute("""

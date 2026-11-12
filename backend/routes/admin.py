@@ -1769,6 +1769,23 @@ async def toggle_venue_payment_override(request: Request, admin=Depends(check_ad
                  "bmode": billing_mode}
             )
     
+    # Same history the venue's own switch writes. Admin still sets this for
+    # venues on the phone, and a charge disputed later has to be traceable
+    # to whoever moved the switch, not just to the fact that it moved.
+    try:
+        from backend.services import billing_mode as _bm
+        _prev = _bm.mode_at(db, venue_id, utcnow_naive())
+        _now_mode = _bm.SELF_PAY if billing_mode == "self_pay" else _bm.FULL_SERVICE
+        # A free trial is not a mode: it is the absence of billing, and it
+        # never enters the history. Only record when a real arrangement
+        # changes hands.
+        _is_trial = bool(suspend) and billing_mode != "self_pay"
+        if not _is_trial and _prev != _now_mode:
+            _bm.record_change(db, venue_id, _now_mode, changed_by=admin.id,
+                              source="admin")
+    except Exception as _hist_err:
+        logger.warning(f"billing-mode history not recorded for venue {venue_id}: {_hist_err}")
+
     db.commit()
 
     # When ending free trial: restore any 'suspended' transactions to 'scheduled'/'test'

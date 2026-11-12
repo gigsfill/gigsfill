@@ -18,6 +18,7 @@ import sqlite3
 from backend.services import statement_descriptor
 from backend.services import ach
 from backend.db import get_db_connection as _raw_db_conn, _IS_POSTGRES
+from sqlalchemy import text as _sa_text
 import os
 from backend.services.email_dispatch import format_email_date
 from backend.services.notification_service import format_time_12hr
@@ -88,34 +89,18 @@ def get_payout_time():
     return 17, 0
 
 
-def suspends_charge(override_row):
-    """Should this venue's already-scheduled charge be suspended instead?
+def is_free_trial_row(override_row):
+    """Is this venue on a free trial (as opposed to self-pay)?
 
     `venue_payment_overrides.payments_suspended` means "do not move money
-    for this venue's gigs", and TWO different arrangements set it:
+    for this venue's gigs", and TWO arrangements set it:
 
         payments_suspended=1, billing_mode NULL        -> free trial
         payments_suspended=1, billing_mode 'self_pay'  -> self-pay
 
-    Only the free trial suspends a charge, and the difference is an
-    invariant rather than a preference. A booking made while a venue is
-    self-pay never produces a row the payout loop can see: `book_gig`
-    writes it as transaction_type='self_pay_fee', status='fee_accrued',
-    and the loop selects only ('venue_charge','single') in
-    ('scheduled','charge_retry'). So a venue_charge reaching the loop for
-    a self-pay venue was necessarily booked while that venue was still
-    full service -- an artist accepted a gig GigsFill promised to pay for,
-    and the venue changed arrangement afterwards.
-
-    Suspending it strands that artist: no charge, no transfer, and a note
-    reading "Free trial venue - direct payment" that nobody reads. The
-    arrangement a booking was made under is the arrangement it is honoured
-    under; the new one starts with the next booking.
-
-    Latent since self-pay shipped (2026-11-09), when only an admin could
-    set the mode. Found on 2026-11-12 making it a venue-facing setting,
-    which turns it from a support action into something a venue can do to
-    itself by accident.
+    Only the free trial is decided by this row. Self-pay is decided per
+    gig, by the arrangement in force when that gig ENDED -- see
+    `governing_mode` and services/billing_mode.py.
     """
     if not override_row or not override_row["payments_suspended"]:
         return False
@@ -124,6 +109,82 @@ def suspends_charge(override_row):
     except (KeyError, IndexError, TypeError):
         mode = None
     return (mode or "").strip().lower() != "self_pay"
+
+
+def governing_mode(gig_id, venue_id):
+    """'full_service' or 'self_pay' for this gig, as of when it ended.
+
+    The owner's rule (2026-11-12): a venue may change who pays right up to
+    the moment the gig finishes, and the site honours it; a change made
+    afterwards does not reach back. This runs the day after the gig, so
+    "the venue's mode now" is the wrong question -- it has to be the mode
+    at the gig's end, which is what `mode_at` answers from the history.
+
+    One short-lived session rather than a raw-SQL copy of the lookup: the
+    rule is written once, in services/billing_mode.py.
+    """
+    # Opening the session is inside the try as well. It is the step most
+    # likely to fail in a worker that has been up for days, and a failure
+    # there used to propagate straight out of this function -- past the
+    # fallback that exists precisely so it cannot.
+    db = None
+    try:
+        from backend.db import SessionLocal
+        from backend.services import billing_mode as bm
+        db = SessionLocal()
+        end = bm.gig_end_utc(db, gig_id)
+        return bm.mode_at(db, venue_id, end or utcnow_naive())
+    except Exception as err:
+        # Never guess self-pay on an error: that would silently skip a
+        # charge an artist is waiting on, and the venue would not know they
+        # now owed it. Full service is the default and the recoverable
+        # direction -- a charge made in error can be refunded; a gig that
+        # nobody paid for is found out by the artist.
+        logger.error(f"governing_mode failed for gig {gig_id}: {err}")
+        return "full_service"
+    finally:
+        if db is not None:
+            try:
+                db.close()
+            except Exception:
+                pass
+
+
+def convert_to_self_pay(conn, txn_id, gig_id, venue_id, amount_cents):
+    """This gig ended under self-pay. Bill the booking fee, move no money.
+
+    The venue pays the artist directly, so the scheduled charge becomes the
+    accrual a self-pay booking would have created at booking time: one
+    `self_pay_fee` row holding the FEE ALONE, swept onto a monthly invoice
+    by services/self_pay_billing.py. The artist_payout children go to
+    'suspended' -- the status this codebase already uses for "no money
+    moves for this" -- so nothing can transfer against a charge that never
+    happened.
+    """
+    from backend.db import SessionLocal
+    from backend.services import platform_fees as pf
+    db = SessionLocal()
+    try:
+        settings = {r[0]: r[1] for r in db.execute(
+            _sa_text("SELECT setting_key, setting_value FROM platform_settings")).fetchall()}
+    finally:
+        db.close()
+    fee = pf.self_pay_fee_cents(amount_cents, settings)
+    note = (f"Venue self-pay at gig end — venue pays artist directly; "
+            f"platform fee ${fee / 100:.2f} accrued")
+    conn.execute(
+        "UPDATE transactions SET status = 'fee_accrued', transaction_type = 'self_pay_fee', "
+        "venue_charge_cents = ?, commission_cents = ?, payment_method_type = 'self_pay', "
+        "notes = COALESCE(notes || ' | ', '') || ? WHERE id = ?",
+        (fee, fee, note, txn_id))
+    conn.execute(
+        "UPDATE transactions SET status = 'suspended', "
+        "notes = COALESCE(notes || ' | ', '') || ? "
+        "WHERE parent_transaction_id = ? AND transaction_type = 'artist_payout'",
+        ("Venue self-pay at gig end — paid directly by the venue", txn_id))
+    conn.commit()
+    logger.info(f"Txn {txn_id}: gig {gig_id} ended under self-pay — "
+                f"no charge, ${fee / 100:.2f} booking fee accrued")
 
 
 
@@ -263,7 +324,7 @@ def process_payouts_now():
                 "SELECT payments_suspended, billing_mode FROM venue_payment_overrides WHERE venue_id = ?",
                 (venue_id,)
             ).fetchone()
-            if suspends_charge(free_trial_check):
+            if is_free_trial_row(free_trial_check):
                 logger.info(f"Txn {txn_id}: Venue {venue_id} on free trial — marking suspended, skipping charge")
                 conn.execute(
                     "UPDATE transactions SET status = 'suspended', notes = COALESCE(notes || ' | ', '') || 'Free trial venue — direct payment' WHERE id = ?",
@@ -271,10 +332,13 @@ def process_payouts_now():
                 )
                 conn.commit()
                 continue
-            if free_trial_check and free_trial_check["payments_suspended"]:
-                logger.info(
-                    f"Txn {txn_id}: Venue {venue_id} is self-pay now, but this "
-                    f"booking predates the switch — charging as booked")
+            # Who was paying when this gig ENDED? Not who is paying now:
+            # this runs the day after, and a venue that switched after the
+            # show must not change what happened at it.
+            if governing_mode(txn["gig_id"], venue_id) == "self_pay":
+                convert_to_self_pay(conn, txn_id, txn["gig_id"], venue_id,
+                                    txn["amount_cents"])
+                continue
 
             # Auto-settle unfiled door deals at $0 receipts. If the venue
             # never POSTed to /api/gigs/{id}/slots/{sid}/settle, the slot

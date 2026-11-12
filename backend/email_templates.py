@@ -3851,6 +3851,68 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 </html>'''
     },
 
+    "venue_payment_arrangement_reminder": {
+        'subject': 'Tonight: {{artist_name}} at {{venue_name}}',
+        'body': '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 20px; font-weight: 700; color: #1a1a2e;">{{artist_name}} plays tonight</h1>
+<div style="margin: 0 0 20px 0; padding: 14px 16px; background: #f9fafb; border-left: 3px solid #8b5cf6; border-radius: 4px; font-size: 14px; line-height: 1.7; color: #374151;"><b>{{artist_name}}</b><br>{{venue_name}} &middot; {{date_label}}<br>{{time_label}} &middot; {{pay_label}}</div>
+{{#self_pay}}<div style="margin: 0 0 20px 0; padding: 14px 16px; background: #fffbeb; border-left: 3px solid #f59e0b; border-radius: 4px; font-size: 15px; line-height: 1.6; color: #92400e;"><b>You are paying {{artist_name}} yourself.</b> GigsFill is not collecting this money and will not pay them &mdash; settle up with them directly after the show. We bill only our booking fee ({{fee_label}}), once a month.</div>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #374151;">Expecting us to handle it instead? You can switch before the gig ends &mdash; see below.</p>
+{{/self_pay}}{{#full_service}}<div style="margin: 0 0 20px 0; padding: 14px 16px; background: #f9fafb; border-left: 3px solid #8b5cf6; border-radius: 4px; font-size: 14px; line-height: 1.7; color: #374151;"><b>GigsFill is paying {{artist_name}} for you.</b> We charge your card after the show and pay them the next day, so there is nothing to hand over on the night. <b>Please do not pay them again yourself.</b></div>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #374151;">Your card will be charged {{charge_label}}.</p>
+{{/full_service}}<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #374151;">Whichever it is, you can change it right up until the gig ends at <b>{{ends_label}}</b>. After that, tonight is settled and the change applies to your next booking.</p>
+<a href="{{settings_url}}" target="_blank" style="display:inline-block;background:#8b5cf6;color:#ffffff;padding:13px 26px;border-radius:6px;text-decoration:none;font-size:15px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">Change who pays</a>
+<p style="margin: 16px 0 0 0; font-size: 13px; line-height: 1.6; color: #6b7280;">This is sent on the morning of each booked gig so the arrangement is never a surprise. <a href="{{unsubscribe_url}}" style="color:#6b7280;">Turn these off</a>.</p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>'''
+    },
+
+    "artist_payment_arrangement_changed": {
+        'subject': 'How you get paid for {{venue_name}} on {{date_label}} has changed',
+        'body': '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 20px; font-weight: 700; color: #1a1a2e;">How you get paid for this gig has changed</h1>
+<div style="margin: 0 0 20px 0; padding: 14px 16px; background: #f9fafb; border-left: 3px solid #8b5cf6; border-radius: 4px; font-size: 14px; line-height: 1.7; color: #374151;"><b>{{venue_name}}</b><br>{{date_label}} &middot; {{time_label}}<br>{{pay_label}}</div>
+{{#self_pay}}<div style="margin: 0 0 20px 0; padding: 14px 16px; background: #fffbeb; border-left: 3px solid #f59e0b; border-radius: 4px; font-size: 15px; line-height: 1.6; color: #92400e;"><b>{{venue_name}} will now pay you directly.</b> GigsFill is not collecting this money, so ask the venue for it on the night &mdash; cash, check or however they settle up. Your pay has not changed.</div>
+{{/self_pay}}{{#full_service}}<div style="margin: 0 0 20px 0; padding: 14px 16px; background: #f9fafb; border-left: 3px solid #8b5cf6; border-radius: 4px; font-size: 14px; line-height: 1.7; color: #374151;"><b>GigsFill will now pay you for this gig.</b> You do not need to collect from the venue &mdash; your payout lands the day after you play, as normal. Your pay has not changed.</div>
+{{/full_service}}<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #374151;">The venue changed this on their account. Your booking, your contract and the amount are all exactly as they were &mdash; only which hand the money comes from.</p>
+<a href="{{gig_url}}" target="_blank" style="display:inline-block;background:#8b5cf6;color:#ffffff;padding:13px 26px;border-radius:6px;text-decoration:none;font-size:15px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">View the gig</a>
+<p style="margin: 16px 0 0 0; font-size: 13px; line-height: 1.6; color: #6b7280;">Questions? Reply to this email and a person will read it. <a href="{{unsubscribe_url}}" style="color:#6b7280;">Email settings</a>.</p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>'''
+    },
+
 }
 
 def run_migration():
