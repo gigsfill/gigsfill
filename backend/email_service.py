@@ -180,7 +180,49 @@ def transport_needs_password() -> bool:
         return True
 
 
-def _smtp_send(server_host, port, username, password, msg):
+def _log_email(msg, status, transport, error=None, template_key=None, user_id=None):
+    """Record one outbound message. Never raises.
+
+    2026-11-13. Platform mail had no record outside journald, which
+    rotates — so "what went out, when, and to whom" could not be answered
+    a week later. This writes it where every send already passes.
+
+    Its own short-lived session: `_smtp_send` is a module function with no
+    request context, and borrowing a caller's session would tie the log
+    row's fate to that caller's transaction (a booking that rolls back
+    would erase the record of the mail it had already sent).
+
+    Every failure here is swallowed. A message that was delivered but not
+    recorded is a gap in an audit trail; a message not sent because the
+    audit trail was unavailable is a broken product.
+    """
+    try:
+        from backend.db import SessionLocal
+        from backend.utils import utcnow_naive
+        from sqlalchemy import text as _t
+        db = SessionLocal()
+        try:
+            db.execute(_t("""
+                INSERT INTO email_log
+                    (sent_at, to_email, from_email, subject, template_key,
+                     user_id, status, error, transport)
+                VALUES (:at, :to, :frm, :subj, :tpl, :uid, :st, :err, :tr)"""),
+                {"at": utcnow_naive(),
+                 "to": (msg.get("To") if msg else None) or "",
+                 "frm": (msg.get("From") if msg else None) or "",
+                 "subj": (msg.get("Subject") if msg else None) or "",
+                 "tpl": template_key, "uid": user_id, "st": status,
+                 "err": (str(error)[:500] if error else None),
+                 "tr": transport})
+            db.commit()
+        finally:
+            db.close()
+    except Exception as err:            # noqa: BLE001 — see docstring
+        logger.warning("email_log write failed: %s", err)
+
+
+def _smtp_send(server_host, port, username, password, msg,
+               template_key=None, user_id=None):
     """Single chokepoint for outbound mail.
 
     Despite the name this is transport-agnostic. In production it goes out
@@ -200,10 +242,27 @@ def _smtp_send(server_host, port, username, password, msg):
     try:
         from backend.services import zoho_mail
         if zoho_mail.is_configured():
-            return zoho_mail.send_message(msg)
+            try:
+                out = zoho_mail.send_message(msg)
+            except Exception as err:
+                _log_email(msg, "failed", "zoho", err, template_key, user_id)
+                raise
+            _log_email(msg, "sent", "zoho", None, template_key, user_id)
+            return out
     except ImportError:
         pass
 
+    try:
+        _smtp_deliver(server_host, port, username, password, msg)
+    except Exception as err:
+        _log_email(msg, "failed", "smtp", err, template_key, user_id)
+        raise
+    _log_email(msg, "sent", "smtp", None, template_key, user_id)
+
+
+def _smtp_deliver(server_host, port, username, password, msg):
+    """The SMTP paths, unchanged — split out so the logging above reads as
+    one decision rather than being repeated in three branches."""
     if port == 465:
         with smtplib.SMTP_SSL(server_host, port, timeout=15) as s:
             s.login(username, password)
@@ -656,9 +715,16 @@ class EmailService:
             
             # Send email — reuse connection if provided
             if _smtp_server is not None:
+                # A pooled connection bypasses the transport function, so the
+                # log row has to be written here or batched sends would be
+                # the one thing missing from the record.
                 _smtp_server.send_message(msg)
+                _log_email(msg, "sent", "smtp-pooled", None,
+                           notification_type, user_id)
             else:
-                _smtp_send(self.smtp_server, self.smtp_port, self.smtp_username, self.smtp_password, msg)
+                _smtp_send(self.smtp_server, self.smtp_port, self.smtp_username,
+                           self.smtp_password, msg,
+                           template_key=notification_type, user_id=user_id)
             
             logger.info(f"SUCCESS - sent to {user_email}")
             

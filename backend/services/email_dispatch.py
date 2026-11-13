@@ -817,6 +817,11 @@ def send_cancellation_emails(db, gig_details: dict, cancellation_reason: str = "
             if _smtp is not None:
                 try:
                     _smtp.send_message(msg)
+                    # Pooled sends bypass _smtp_send; log here so a
+                    # cancellation does not go missing from the record.
+                    from backend.email_service import _log_email
+                    _log_email(msg, "sent", "smtp-pooled", None,
+                               notification_type, None)
                     logger.info(f"[CANCEL EMAIL] _cancel_send SUCCESS (pooled) to {to_email}")
                     return True
                 except Exception as _pe:

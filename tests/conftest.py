@@ -422,6 +422,12 @@ def db():
         "venue_id INTEGER, notification_key TEXT, enabled INTEGER DEFAULT 1, "
         "time_value INTEGER, time_unit TEXT, waive_frequency INTEGER, "
         "blast_all_enabled INTEGER DEFAULT 0, blast_all_radius INTEGER DEFAULT 20)",
+        # Mirrors backend/db.py. Every outbound message, written at the one
+        # transport function all send sites pass through.
+        "CREATE TABLE email_log (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "sent_at DATETIME NOT NULL, to_email TEXT, from_email TEXT, subject TEXT, "
+        "template_key TEXT, user_id INTEGER, status TEXT NOT NULL DEFAULT 'sent', "
+        "error TEXT, transport TEXT)",
         # File is canonical, DB is runtime: _populate_email_templates syncs
         # backend/email_templates.py into this on startup.
         "CREATE TABLE email_templates (id INTEGER PRIMARY KEY AUTOINCREMENT, "

@@ -2327,6 +2327,7 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
         <button class="ps-subtab active" onclick="switchDbLogsTab('analytics')">📊 Analytics</button>
         <button class="ps-subtab"        onclick="switchDbLogsTab('database')">🗄️ Database</button>
         <button class="ps-subtab"        onclick="switchDbLogsTab('logs')">🪵 Logs</button>
+        <button class="ps-subtab"        onclick="switchDbLogsTab('emaillog')">✉️ Email Log</button>
       </div>
 
       <!-- Analytics subtab (was the standalone top-level Analytics tab
@@ -2536,6 +2537,42 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
       </div>
 
       <!-- Logs subtab content -->
+      <!-- Email Log (2026-11-13). Every message the platform has sent,
+           from `email_log` — written at the one transport function all
+           send sites pass through, so a feature cannot mail somebody
+           without appearing here. -->
+      <div class="ps-subtab-content" id="dblogs-emaillog">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+          <div>
+            <span style="font-size:1rem;font-weight:700;color:var(--text);">✉️ Email Log</span>
+            <span id="emailLogFailed" style="font-size:0.72rem;margin-left:10px;color:var(--text-gray);"></span>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <input id="emailLogSearch" type="search" placeholder="Recipient or subject…"
+                   style="padding:6px 10px;background:var(--card);border:1px solid var(--border);
+                          border-radius:6px;color:var(--text);font-size:0.8rem;min-width:200px;">
+            <select id="emailLogTemplate" style="padding:6px 10px;background:var(--card);
+                    border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:0.8rem;">
+              <option value="">All templates</option>
+            </select>
+            <select id="emailLogStatus" style="padding:6px 10px;background:var(--card);
+                    border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:0.8rem;">
+              <option value="">Sent &amp; failed</option>
+              <option value="sent">Sent</option>
+              <option value="failed">Failed only</option>
+            </select>
+            <select id="emailLogDays" style="padding:6px 10px;background:var(--card);
+                    border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:0.8rem;">
+              <option value="7">Last 7 days</option>
+              <option value="30" selected>Last 30 days</option>
+              <option value="90">Last 90 days</option>
+              <option value="0">Everything</option>
+            </select>
+          </div>
+        </div>
+        <div id="emailLogBody"></div>
+      </div>
+
       <div class="ps-subtab-content" id="dblogs-logs">
       <div class="content-card">
         <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px;">
@@ -2835,6 +2872,7 @@ function switchDbLogsTab(tab) {
   if (tab === 'analytics' && typeof loadAnalytics === 'function') loadAnalytics();
   if (tab === 'logs'      && typeof fetchLogs === 'function')     fetchLogs(true);
   if (tab === 'database'  && typeof initDbTab === 'function')     initDbTab();
+  if (tab === 'emaillog'  && typeof initEmailLog === 'function')  initEmailLog();
   // Stop logs auto-refresh when leaving the Logs subtab
   if (tab !== 'logs' && typeof stopLogsAutoRefresh === 'function') stopLogsAutoRefresh();
 }
@@ -2879,6 +2917,7 @@ function switchTemplatesSubTab(tab) {
 <script src="/app/static/js/admin-coverage.js?v=4"></script>
 <!-- The shared table popup must load before anything that opens one. -->
 <script src="/app/static/js/admin-table-popup.js?v=1"></script>
+<script src="/app/static/js/admin-email-log.js?v=1" defer></script>
 <script src="/app/static/js/admin-app-activity.js?v=5"></script>
 <script src="/app/static/js/admin-top-lists.js?v=1"></script>
 <script src="/app/static/js/admin-directory.js?v=21"></script>

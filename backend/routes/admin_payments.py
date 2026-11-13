@@ -166,6 +166,11 @@ def _send_admin_email(db, recipients, template_name, variables):
                 msg.attach(MIMEText(body, 'html'))
                 if _pool is not None:
                     _pool.send_message(msg)
+                    # A pooled send bypasses _smtp_send, so the record has
+                    # to be written here or this path is invisible in the
+                    # admin email log.
+                    from backend.email_service import _log_email
+                    _log_email(msg, "sent", "smtp-pooled", None, "admin_action", None)
                 else:
                     _smtp_send(email_service.smtp_server, email_service.smtp_port,
                                email_service.smtp_username, email_service.smtp_password, msg)

@@ -8,6 +8,24 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-13d (Every email the platform sends is now on the record, and admin can read it):**
+
+  The owner asked whether admin can see all mail sent through the system. **No — and there was no record to build one from.** `gig_email_log` is the scheduler's blast dedup, `venue_email_history` covers only the Email Center, `notification_sent_log` was empty, and everything else — booking confirmations, payment notices, verification, reminders, holds, the new day-of reminder — existed solely as journald lines, which rotate away. "What went out, when, and to whom" could not be answered a week later.
+
+  **Written where every send already passes.** `email_service._smtp_send` is, by its own docstring, the single chokepoint for outbound mail, and all 32 send sites go through it — so `_log_email` there means a new feature cannot send mail without appearing in the log. The three SMTP branches moved into `_smtp_deliver` so the logging reads as one decision instead of being repeated three times. `send_notification_email` passes the template key and user id; hand-built messages (the gig reminder, password resets) still get a row with those columns NULL.
+
+  **Logging never raises.** Its own short-lived session, and every failure swallowed: a message delivered but not recorded is a gap in an audit trail, while a message not sent because the audit trail was unavailable is a broken product. The session is deliberately not borrowed from the caller — a booking that rolled back would otherwise erase the record of mail it had already sent.
+
+  **The test found two real bypasses.** `admin_payments.py` and `email_dispatch.py` each build their own message and `send_message()` it on a **pooled** SMTP connection, bypassing the transport function entirely. Only live when `smtp_pooling_supported()` is true — which it is not in production, since mail leaves over the Zoho HTTPS API — but a genuine hole in any SMTP environment. Both log now, and a test walks the whole backend for `.send_message(` / `.sendmail(` outside the transport and fails if any lacks a log call nearby.
+
+  **Admin → Stats/DB/Logs → ✉️ Email Log**: newest first, searchable by recipient or subject, filterable by template and by sent/failed, windowed to 7/30/90 days or everything, 50 a page. A failed row shows its error on hover, and the header carries a count of failures in the last 7 days — the number worth noticing. The template dropdown offers only what has actually been sent, not all 69 templates, most of which have never fired. Pruned at **365 days** alongside `admin_audit_log`: this is the record of what the platform told people, which is the same class of question.
+
+  *Verification:* 15 tests, 6 deliberate breakages, 6 caught. One **survived at first and exposed a flaw in the test itself** — deleting the pooled log call left an `import _log_email` line inside the window the test scanned, which satisfied the check. It looks for the call now, not the name.
+
+  **Still not done, named rather than implied:** `venue_pays_direct` (`routes/gigs.py:1789`) is *still* computed and consumed by nothing. Gig details carry `pays` instead, so the decision point is covered, but the artist's browse list shows nothing before a gig is opened. **1469 passing.**
+
+  Files: `backend/db.py`, `backend/email_service.py`, `backend/routes/admin.py`, `backend/routes/admin_payments.py`, `backend/services/email_dispatch.py`, `backend/scheduler.py`, `app/admin.html`, `app/static/js/admin-email-log.js` (new), `tests/conftest.py`, `tests/test_admin_email_log.py` (new).
+
 - **2026-11-13c (The contract was promising payment on the night, and the Email Center could still reach real artists):**
 
   Finishing the two surfaces left over from 12b, and one of them was a defect rather than a gap.

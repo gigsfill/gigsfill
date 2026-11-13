@@ -2420,6 +2420,42 @@ def setup_database():
     conn2 = _setup_conn()
     c2 = conn2.cursor()
     
+    # EMAIL LOG — every message that leaves, recorded where it leaves from.
+    #
+    # 2026-11-13. There was no record of platform mail at all. `gig_email_log`
+    # is the scheduler's blast dedup, `venue_email_history` covers only the
+    # Email Center, and everything else -- booking confirmations, payment
+    # notices, verification, reminders, holds -- existed solely as journald
+    # lines that rotate away. The owner: "it would be good for me to easily
+    # see what emails went out, when and to whom."
+    #
+    # Written by `email_service._smtp_send`, which is the one function every
+    # one of the 32 send sites passes through, so a new feature cannot send
+    # mail without appearing here. Logging never raises: a failure to record
+    # a message must not stop it being sent.
+    c2.execute("""
+        CREATE TABLE IF NOT EXISTS email_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sent_at DATETIME NOT NULL,
+            to_email TEXT,
+            from_email TEXT,
+            subject TEXT,
+            -- Known when the send came through send_notification_email;
+            -- NULL for hand-built messages (the gig reminder, password
+            -- resets) that call the transport directly.
+            template_key TEXT,
+            user_id INTEGER,
+            -- 'sent' or 'failed'. A failure is the row worth having.
+            status TEXT NOT NULL DEFAULT 'sent',
+            error TEXT,
+            -- 'zoho' (the HTTPS API, which is production) or 'smtp'.
+            transport TEXT
+        )
+    """)
+    c2.execute("CREATE INDEX IF NOT EXISTS idx_email_log_sent ON email_log (sent_at DESC)")
+    c2.execute("CREATE INDEX IF NOT EXISTS idx_email_log_to ON email_log (to_email)")
+    c2.execute("CREATE INDEX IF NOT EXISTS idx_email_log_tpl ON email_log (template_key)")
+
     # VENUE BILLING MODE HISTORY — what arrangement a venue was on, when.
     #
     # 2026-11-12. `venue_payment_overrides.billing_mode` answers "what is it

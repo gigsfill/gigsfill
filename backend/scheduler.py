@@ -2314,6 +2314,10 @@ def _run_audit_table_prune():
                 ("stripe_webhook_events", "received_at", 90),
                 ("pending_approval_tokens", "created_at", 30),
                 ("gig_email_log", "sent_at", 180),
+                # Every outbound message (2026-11-13). A year, matching
+                # admin_audit_log: this is the record of what the platform
+                # told people, which is the same class of question.
+                ("email_log", "sent_at", 365),
                 ("admin_audit_log", "created_at", 365),
             ]
             for tbl, col, days in _prunes:

@@ -4901,3 +4901,67 @@ def admin_delete_thread(thread_id: int, admin=Depends(check_admin), db=Depends(g
     except Exception:
         pass
     return {"ok": True, "threads": _user_threads(db, t["user_id"])}
+
+
+# ── email log ─────────────────────────────────────────────────────────────
+#
+# 2026-11-13. "do we have a place where admin can see all emails sent
+# through system? ... it would be good for me to easily see what emails
+# went out, when and to whom." There was no such place and no record to
+# build one from: platform mail existed only as journald lines, which
+# rotate. `email_service._log_email` now writes every message at the one
+# transport function all 32 send sites pass through; this reads it.
+
+@router.get("/api/admin/email-log")
+def admin_email_log(request: Request, admin=Depends(check_admin), db=Depends(get_db),
+                    page: int = 1, per_page: int = 50, q: str = "",
+                    template: str = "", status: str = "", days: int = 30):
+    """Recent outbound mail, newest first.
+
+    `q` matches the recipient or the subject — the two things someone
+    actually has in hand when asking "did that go out?". `days` bounds the
+    scan so the common case stays one indexed range, rather than a full
+    table once this has a year of rows in it.
+    """
+    where = ["1=1"]
+    params = {}
+    if days and int(days) > 0:
+        where.append("sent_at >= DATETIME('now', :cut)")
+        params["cut"] = f"-{int(days)} day"
+    if q.strip():
+        where.append("(LOWER(to_email) LIKE :q OR LOWER(subject) LIKE :q)")
+        params["q"] = f"%{q.strip().lower()}%"
+    if template.strip():
+        where.append("template_key = :tpl")
+        params["tpl"] = template.strip()
+    if status.strip():
+        where.append("status = :st")
+        params["st"] = status.strip()
+    clause = " AND ".join(where)
+
+    per_page = max(1, min(int(per_page or 50), 200))
+    page = max(1, int(page or 1))
+    total = db.execute(text(f"SELECT COUNT(*) FROM email_log WHERE {clause}"),
+                       params).scalar() or 0
+    rows = db.execute(text(f"""
+        SELECT id, sent_at, to_email, from_email, subject, template_key,
+               user_id, status, error, transport
+          FROM email_log WHERE {clause}
+         ORDER BY sent_at DESC, id DESC
+         LIMIT :lim OFFSET :off"""),
+        {**params, "lim": per_page, "off": (page - 1) * per_page}).mappings().all()
+
+    return {
+        "page": page, "per_page": per_page, "total": total,
+        "pages": max(1, (total + per_page - 1) // per_page),
+        "rows": [dict(r) for r in rows],
+        # For the filter dropdown: what has actually been sent, not all 69
+        # templates, most of which have never fired.
+        "templates": [r[0] for r in db.execute(text(
+            "SELECT DISTINCT template_key FROM email_log "
+            " WHERE template_key IS NOT NULL AND template_key <> '' "
+            " ORDER BY template_key")).fetchall()],
+        "failed_recent": db.execute(text(
+            "SELECT COUNT(*) FROM email_log WHERE status = 'failed' "
+            "  AND sent_at >= DATETIME('now', '-7 day')")).scalar() or 0,
+    }
