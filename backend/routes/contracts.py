@@ -439,9 +439,16 @@ Phone: {artist_owner_phone or '{{artist_phone}}'}</p>""")
 <p>Performer shall coordinate arrival and load-in/out times with the Venue in advance of the performance date.</p>""")
     
     # Section 5: Compensation & Payment
+    # 2026-11-13: this used to say "Payment shall be made on the date of
+    # performance" for every engagement, which is false on full service --
+    # the card is charged after the gig and the artist is paid the next
+    # day. The majority case, and the sentence an artist would point at in
+    # a dispute about when they should have been paid.
+    from backend.services import billing_mode as _bm
+    _pay_clause = _bm.contract_clause_for_gig(db, gig_id, venue_id)
     payment_section = f"""<h3>5. COMPENSATION &amp; PAYMENT</h3>
 <p>Venue agrees to pay Performer <strong>{pay_str}</strong> for the performance described in Section 2.</p>
-<p>Payment shall be made on the date of performance unless otherwise agreed upon in writing by both parties.</p>"""
+<p>{_pay_clause}</p>"""
     
     if venue.get("bar_tab_details"):
         payment_section += f"\n<p><strong>Bar Tab:</strong> {venue['bar_tab_details']}</p>"
@@ -2390,9 +2397,12 @@ Compensation: {{gig_pay}}
 """)
     
     # Section 5: Compensation & Payment
+    from backend.services import billing_mode as _bm
     payment_lines = [
         "Venue agrees to pay Performer {{gig_pay}} for the performance described in Section 2.",
-        "Payment shall be made on the date of performance unless otherwise agreed upon in writing by both parties."
+        # A preview has no gig, so the venue's CURRENT arrangement is the
+        # best available answer; the real contract is built per gig.
+        _bm.contract_clause_for_venue(db, venue_id),
     ]
     if venue.get("bar_tab_details"):
         payment_lines.append(f"Bar Tab: {venue['bar_tab_details']}")

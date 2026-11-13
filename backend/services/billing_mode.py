@@ -554,3 +554,60 @@ def disclosure_vars(db, gig_id, venue_id=None, venue_name=None, prefix="pays"):
         f"{prefix}_is_full_service": "1" if d["mode"] == FULL_SERVICE else "",
         f"{prefix}_is_free_trial": "1" if d["mode"] == FREE_TRIAL else "",
     }
+
+
+# ── the contract ──────────────────────────────────────────────────────────
+
+def contract_payment_clause(mode):
+    """Section 5's payment sentence, in the contract's own third person.
+
+    2026-11-13. The contract said, for every engagement:
+
+        "Payment shall be made on the date of performance unless
+         otherwise agreed upon in writing by both parties."
+
+    which is **false on full service** -- the venue's card is charged
+    after the gig and the artist is paid the following day, not on the
+    night. That is the majority case, and it is the one sentence an
+    artist would point at if they were ever in dispute about when they
+    should have been paid. So the clause follows the arrangement.
+
+    Third person, not the second-person wording used on screen: a signed
+    document says what the parties agree, not what "you" do.
+    """
+    if mode == SELF_PAY:
+        return ("Payment shall be made by Venue directly to Performer on the "
+                "date of performance unless otherwise agreed upon in writing "
+                "by both parties. GigsFill does not collect or process "
+                "payment for this engagement.")
+    if mode == FREE_TRIAL:
+        return ("Payment shall be made by Venue directly to Performer on the "
+                "date of performance unless otherwise agreed upon in writing "
+                "by both parties. GigsFill is not processing payment for this "
+                "engagement.")
+    return ("Payment shall be processed through GigsFill: Venue's payment "
+            "method on file will be charged following the performance, and "
+            "Performer shall be paid the day after the performance.")
+
+
+def contract_clause_for_gig(db, gig_id, venue_id=None):
+    """The clause for a real engagement. Falls back to full service, which
+    is both the default and the safe direction to be wrong in: it promises
+    the artist a payout GigsFill would in fact make."""
+    try:
+        return contract_payment_clause(mode_for_gig(db, gig_id, venue_id))
+    except Exception as err:
+        logger.warning("contract clause fell back for gig %s: %s", gig_id, err)
+        return contract_payment_clause(FULL_SERVICE)
+
+
+def contract_clause_for_venue(db, venue_id):
+    """The clause for a PREVIEW, which has no gig yet: the venue's current
+    arrangement is the best available answer."""
+    from backend.utils import utcnow_naive
+    try:
+        if is_free_trial(db, venue_id):
+            return contract_payment_clause(FREE_TRIAL)
+        return contract_payment_clause(mode_at(db, venue_id, utcnow_naive()))
+    except Exception:
+        return contract_payment_clause(FULL_SERVICE)

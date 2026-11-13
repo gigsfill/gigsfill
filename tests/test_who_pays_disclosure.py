@@ -176,3 +176,63 @@ def test_free_trial_now_means_free_trial_in_the_mail_helper():
     fn = fn[:fn.index("\ndef ")]
     assert "billing_mode" in fn
     assert "!= \"self_pay\"" in fn
+
+
+# ── the contract ──────────────────────────────────────────────────────────
+#
+# 2026-11-13. Section 5 said, for every engagement:
+#
+#     "Payment shall be made on the date of performance unless otherwise
+#      agreed upon in writing by both parties."
+#
+# which is FALSE on full service -- the venue's card is charged after the
+# gig and the artist is paid the following day. That is the majority case,
+# and it is the one sentence an artist would point at in a dispute about
+# when they should have been paid.
+
+
+def test_full_service_contract_does_not_promise_payment_on_the_night():
+    clause = bm.contract_payment_clause(bm.FULL_SERVICE)
+    assert "day after the performance" in clause
+    assert "on the date of performance" not in clause
+
+
+def test_self_pay_contract_says_the_venue_pays_on_the_night():
+    clause = bm.contract_payment_clause(bm.SELF_PAY)
+    assert "directly to Performer on the date of performance" in clause
+    assert "does not collect or process payment" in clause
+
+
+def test_the_contract_speaks_in_the_third_person():
+    """A signed document says what the parties agree, not what "you" do."""
+    for mode in (bm.FULL_SERVICE, bm.SELF_PAY, bm.FREE_TRIAL):
+        clause = bm.contract_payment_clause(mode)
+        assert " you " not in " " + clause.lower() + " ", mode
+        assert "Performer" in clause and "Venue" in clause or "GigsFill" in clause
+
+
+def test_the_clause_falls_back_to_full_service_not_to_silence(db):
+    """Wrong in the safe direction: it promises the artist a payout
+    GigsFill would in fact make."""
+    assert bm.contract_clause_for_gig(db, 99999) == \
+        bm.contract_payment_clause(bm.FULL_SERVICE)
+
+
+def test_a_real_gig_gets_its_own_arrangement(db, gig):
+    self_pay(db)
+    assert "directly to Performer" in bm.contract_clause_for_gig(db, gig, 20)
+
+
+def test_a_preview_uses_the_venues_current_arrangement(db, seed_entities):
+    assert "through GigsFill" in bm.contract_clause_for_venue(db, 20)
+    self_pay(db)
+    assert "directly to Performer" in bm.contract_clause_for_venue(db, 20)
+
+
+def test_the_old_blanket_sentence_is_gone_from_both_contract_builders():
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1]
+           / "backend/routes/contracts.py").read_text()
+    assert "Payment shall be made on the date of performance unless" not in src
+    assert "contract_clause_for_gig" in src
+    assert "contract_clause_for_venue" in src

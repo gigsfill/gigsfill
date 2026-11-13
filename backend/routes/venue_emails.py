@@ -3,6 +3,7 @@ Venue Email Routes
 Handles venue-to-artist email communications
 """
 import html as _html
+import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import text
 from datetime import datetime
@@ -12,6 +13,8 @@ from backend.db import get_db
 from backend.routes.auth import get_current_user
 from backend.email_service import EmailService
 from backend.rate_limiter import limiter
+
+logger = logging.getLogger("gigsfill.venue_emails")
 
 router = APIRouter()
 
@@ -177,12 +180,37 @@ async def send_venue_email(
         "body": body.replace("\n", "<br>"),
     }
 
+    # A demo venue's mail goes to the platform admin, never to the artists
+    # it names. The Email Center scopes recipients to artists the venue has
+    # a relationship with, which is a real guard against mass-mailing
+    # strangers -- but a DEMO venue's "relationships" are seeded, and the
+    # artists on the other end are real people. Same rule as the reminder;
+    # see services/demo_mail.py.
+    #
+    # `False` means "demo venue with no admin address": fail closed.
+    from backend.services import demo_mail
+    _redirect = demo_mail.redirect_for_venue(db, venue_id)
+    if _redirect is False:
+        raise HTTPException(
+            503, "This is a demo venue and there is no admin address to "
+                 "redirect its mail to, so nothing was sent.")
+    if _redirect:
+        logger.info("venue %s is a demo — Email Center delivering to %s "
+                    "instead of the %s artist(s) named",
+                    venue_id, _redirect, len(artist_emails))
+
     for artist in artist_emails:
         per_recipient_vars = dict(base_vars)
         per_recipient_vars["artist_name"] = artist.get("name") or "Artist"
+        _to = _redirect or artist['email']
+        _vars = per_recipient_vars
+        if _redirect:
+            _vars = dict(per_recipient_vars,
+                         subject=demo_mail.label(artist.get("name"),
+                                                 artist.get("email")) + subject)
         try:
             result = email_service.send_notification_email(
-                artist['email'], artist['id'], "venue_message_to_artists", per_recipient_vars
+                _to, artist['id'], "venue_message_to_artists", _vars
             )
             if result:
                 sent_count += 1

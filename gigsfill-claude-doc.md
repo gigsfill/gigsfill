@@ -8,6 +8,22 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-13c (The contract was promising payment on the night, and the Email Center could still reach real artists):**
+
+  Finishing the two surfaces left over from 12b, and one of them was a defect rather than a gap.
+
+  **Section 5 of every contract said:** *"Payment shall be made on the date of performance unless otherwise agreed upon in writing by both parties."* That is **false on full service** — the venue's card is charged after the gig and the artist is paid the following day. It is the majority case, and it is precisely the sentence an artist would point at in a dispute about when they should have been paid. The clause now follows the arrangement, in the contract's own third person (a signed document says what the parties agree, not what "you" do): *"Payment shall be processed through GigsFill: Venue's payment method on file will be charged following the performance, and Performer shall be paid the day after the performance."* Self-pay and free trial say the venue pays directly on the night and that GigsFill is not collecting it.
+
+  Two builders had the sentence — the HTML contract (a real gig, so `contract_clause_for_gig` uses that gig's arrangement) and the plain-text **preview** (no gig yet, so `contract_clause_for_venue` uses the venue's current one). The fallback is **full service**, deliberately: wrong in the direction that promises the artist a payout GigsFill would in fact make.
+
+  **The Email Center could still mail real artists from a demo venue.** It scopes recipients to artists the venue has a relationship with — preferred, or ever booked there — which is a real guard against mass-mailing strangers, and it is why this was not as bad as the reminder. But a demo venue's relationships are seeded and the artists on the other end are real people. Same redirect as the reminder, same fail-closed behaviour, same `[DEMO → name <addr>]` subject.
+
+  **A bug introduced and caught in the same pass:** the redirect logs, and `venue_emails.py` had **no module-level `logger`** — the only logging in the file was a function-local `import logging as _drop_log`. The log line would have raised `NameError` on the first demo send, i.e. exactly when the guard mattered. A test asserts the module has the logger it uses.
+
+  *Verification:* 13 new tests, 4 deliberate breakages, 4 caught — including "contract promises payment on the night again" and "Email Center sends anyway with no admin". **1454 passing.**
+
+  Files: `backend/services/billing_mode.py`, `backend/routes/contracts.py`, `backend/routes/venue_emails.py`, `tests/test_who_pays_disclosure.py`, `tests/test_demo_venue_never_mails_real_artists.py`.
+
 - **2026-11-13b (Who pays the artist, said once and shown everywhere it matters):**
 
   The owner asked whether gig details say who is paying. **They mostly did not, and where they did they said the wrong thing.**

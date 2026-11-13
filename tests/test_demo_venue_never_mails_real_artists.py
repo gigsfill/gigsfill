@@ -176,3 +176,40 @@ def test_the_scheduler_blasts_still_carry_their_own_guard():
     from pathlib import Path
     sched = (Path(__file__).resolve().parents[1] / "backend/scheduler.py").read_text()
     assert sched.count("COALESCE(v.is_test, 0) = 0") >= 2
+
+
+# ── the Email Center ──────────────────────────────────────────────────────
+#
+# The second place a venue mails artists on purpose. It already scopes
+# recipients to artists the venue has a relationship with (preferred, or
+# ever booked here), which is a real guard against mass-mailing strangers
+# -- but a DEMO venue's relationships are seeded and the artists on the
+# other end are real people. Same redirect, same reasons.
+
+
+def test_the_email_center_redirects_for_a_demo_venue():
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1]
+           / "backend/routes/venue_emails.py").read_text()
+    fn = src[src.index("async def send_venue_email"):]
+    assert "demo_mail.redirect_for_venue(db, venue_id)" in fn
+    assert "_to = _redirect or artist['email']" in fn
+
+
+def test_the_email_center_fails_closed_without_an_admin():
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1]
+           / "backend/routes/venue_emails.py").read_text()
+    assert "if _redirect is False:" in src
+    assert "nothing was sent" in src
+
+
+def test_the_email_center_module_has_the_logger_it_uses():
+    """The redirect logs. A module-level `logger` did not exist here, so
+    the log line would have raised NameError on the first demo send --
+    i.e. exactly when the guard mattered."""
+    import backend.routes.venue_emails as m
+    assert hasattr(m, "logger")
+    from pathlib import Path
+    src = Path(m.__file__).read_text()
+    assert src.count("logger.") >= 1
