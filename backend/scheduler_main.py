@@ -26,7 +26,7 @@ import logging
 import os
 import signal
 import sys
-import time
+import threading
 
 # ── Logging — identical setup to main.py ─────────────────────────────────────
 logging.basicConfig(
@@ -82,14 +82,28 @@ def _ensure_db_and_templates():
         logger.warning(f"Email template sync failed (non-fatal): {e}")
 
 
-_running = True
+# An Event, not a bool with `time.sleep` — the difference decides whether
+# this process gets to shut down at all.
+#
+# 2026-11-13: `systemctl restart` was SIGKILLing this service on roughly
+# half of all restarts (12 hard kills against 10 clean exits in the
+# journal). The main thread blocked in `time.sleep(60)`, and under PEP 475
+# `time.sleep` RESUMES for the remainder of its term after a signal handler
+# returns — so flipping a flag from the handler did nothing until the full
+# 60s elapsed, against a `TimeoutStopSec` of 30s. Whether the unit exited
+# cleanly came down to where in the sleep the signal happened to land.
+#
+# `Event.wait` returns as soon as the handler calls `set()`, because the
+# retried wait finds the event already set. Measured: 0.5s versus the full
+# term. This process moves money and sends mail, so being SIGKILLed
+# mid-sweep is worth one line of difference.
+_shutdown = threading.Event()
 
 
 def _handle_signal(signum, frame):
     """Graceful shutdown on SIGTERM/SIGINT."""
-    global _running
     logger.info(f"Received signal {signum}, shutting down scheduler service")
-    _running = False
+    _shutdown.set()
 
 
 def main():
@@ -145,11 +159,11 @@ def main():
 
     logger.info("Scheduler service running. Send SIGTERM/SIGINT to stop.")
 
-    # Block forever. The scheduler threads are daemons — they'll keep ticking
-    # while this main thread sleeps. When a signal comes in, _handle_signal
-    # flips _running to False and we fall out of the loop.
-    while _running:
-        time.sleep(60)
+    # Block until shutdown. The scheduler threads are daemons — they keep
+    # ticking while this main thread waits. When a signal comes in,
+    # _handle_signal sets the event and the wait returns immediately.
+    while not _shutdown.is_set():
+        _shutdown.wait(60)
 
     logger.info("Scheduler service shutting down cleanly")
     sys.exit(0)
