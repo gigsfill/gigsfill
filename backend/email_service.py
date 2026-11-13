@@ -239,6 +239,31 @@ def _smtp_send(server_host, port, username, password, msg,
     Everything that sends mail should call this rather than touching
     smtplib directly, so transport stays one decision in one place.
     """
+    # Mail addressed to a demo account goes to the admin instead. Those
+    # addresses are on a domain with no DNS record, so sending produces a
+    # 550 NXDOMAIN bounce and nothing else -- see services/demo_mail.py.
+    try:
+        from backend.services import demo_mail as _dm
+        _to_demo = _dm.redirect_for_address(msg.get("To") if msg else None)
+        if _to_demo is False:
+            _log_email(msg, "failed", "blocked",
+                       "demo address and no admin to redirect to",
+                       template_key, user_id)
+            logger.warning("not sending to demo address %s — no admin address",
+                           msg.get("To") if msg else None)
+            return
+        if _to_demo:
+            _orig = msg.get("To")
+            del msg["To"]
+            msg["To"] = _to_demo
+            _subj = msg.get("Subject") or ""
+            del msg["Subject"]
+            msg["Subject"] = _dm.label(None, _orig) + _subj
+            logger.info("demo address %s — delivering to %s instead",
+                        _orig, _to_demo)
+    except Exception as _dm_err:
+        logger.warning("demo-address redirect skipped: %s", _dm_err)
+
     try:
         from backend.services import zoho_mail
         if zoho_mail.is_configured():

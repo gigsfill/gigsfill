@@ -8,6 +8,28 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-13e (Two bounces, caused by the day-of reminder shipped the day before):**
+
+  The owner forwarded a delivery failure for both demo venues:
+
+  ```
+  550 - 5.4.4 DNS error:NXDOMAIN. Domain not found : demo.gigsfill.com
+  ```
+
+  **Mine.** `send_day_of_payment_reminders` mails the **venue** on the morning of each booked gig. It skipped free trials but not demo venues, and `Wolfe Canyon Taphouse` / `Enegren Brewing` are on `@demo.gigsfill.com` — a domain with **no DNS record at all** (`getent hosts` returns nothing). Both addresses even carry `email_verified = 1`, so nothing downstream doubted them. The scheduler log pins it exactly: `17:01:27 gigsfill.billing_mode: day-of payment reminders: 2 message(s)`.
+
+  **The earlier redirect did not cover this.** `demo_mail.redirect_for_venue` answers "where does mail a demo venue sends to ARTISTS go". Mail sent **to** the demo account itself went nowhere near it.
+
+  **Two fixes, because they answer different questions.** The reminder now **skips demo venues** — a demo venue pays nobody, so there is nothing to remind it about, and merely redirecting it to the admin would be a daily "don't forget to pay" for a gig that is not real. And the **transport refuses to send to a demo address at all**, redirecting it to the admin with the intended recipient in the subject, which covers every other path rather than the one that happened to surface. `demo_email_domains` is a platform setting (default `demo.gigsfill.com`) so another placeholder domain needs no deploy. With no admin address it sends **nothing** and writes a `status='failed', transport='blocked'` row — a message that can only bounce is not worth attempting.
+
+  **A header bug caught by its own test:** `msg["To"] = x` **appends** a second header rather than replacing one, so the message would have carried both the demo address and the admin's. `del msg["To"]` first, and a test asserts `get_all("To")` has exactly one entry.
+
+  **This is the first thing the email log was used for.** It was empty — the sends predate it by about twenty minutes — so the cause came out of journald, which is exactly the gap the log exists to close. From now on a bounce like this is one filtered query instead of a log trawl.
+
+  *Verification:* 11 tests, 5 deliberate breakages, 5 caught. **1480 passing.**
+
+  Files: `backend/email_service.py`, `backend/services/demo_mail.py`, `backend/services/billing_mode.py`, `tests/test_demo_address_bounces.py` (new).
+
 - **2026-11-13d (Every email the platform sends is now on the record, and admin can read it):**
 
   The owner asked whether admin can see all mail sent through the system. **No — and there was no record to build one from.** `gig_email_log` is the scheduler's blast dedup, `venue_email_history` covers only the Email Center, `notification_sent_log` was empty, and everything else — booking confirmations, payment notices, verification, reminders, holds, the new day-of reminder — existed solely as journald lines, which rotate away. "What went out, when, and to whom" could not be answered a week later.

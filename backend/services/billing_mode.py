@@ -358,6 +358,16 @@ def send_day_of_payment_reminders(db, now_utc=None):
                 continue                      # not yet morning there
             if is_free_trial(db, row["venue_id"]):
                 continue
+            # A demo venue pays nobody, so there is nothing to remind it
+            # about, and its address does not exist -- two of these went
+            # out at 09:01 on 2026-11-13 and both bounced NXDOMAIN. The
+            # transport would now redirect them to the admin, which is
+            # worse than silence: a daily "don't forget to pay" for a gig
+            # that is not real.
+            if db.execute(text(
+                    "SELECT COALESCE(is_test, 0) FROM venues WHERE id = :v"),
+                    {"v": row["venue_id"]}).scalar():
+                continue
             mode = mode_at(db, row["venue_id"], now_utc)
             variables = day_of_reminder_vars(db, row, mode)
             for u in get_all_entity_users(db, "venue", row["venue_id"]):

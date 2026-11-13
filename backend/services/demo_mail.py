@@ -79,3 +79,94 @@ def label(name, email):
     who = (name or "").strip() or "artist"
     addr = (email or "").strip()
     return f"[DEMO → {who}{' <' + addr + '>' if addr else ''}] "
+
+
+# ── mail addressed TO a demo account ──────────────────────────────────────
+#
+# 2026-11-13. The redirect above covers mail a demo venue sends to
+# artists. It does not cover mail sent TO the demo account itself, and the
+# day-of payment reminder is exactly that: it mails the venue. Both demo
+# venues are on `@demo.gigsfill.com`, a domain with no DNS record at all,
+# so two reminders went out at 09:01 and both came back
+#
+#     550 - 5.4.4 DNS error:NXDOMAIN. Domain not found : demo.gigsfill.com
+#
+# Bounces are not free -- a stream of NXDOMAIN rejections from one sender
+# is what a reputation score is built out of -- and the address will never
+# work, so retrying is pointless.
+#
+# The rule stays the one the owner set: a demo account's mail goes to the
+# admin. Applied at the transport, so it covers every path rather than the
+# one that happened to surface it.
+
+DEFAULT_DEMO_DOMAINS = "demo.gigsfill.com"
+_CACHE_TTL = 60.0
+_cache = {"at": 0.0, "domains": None, "admin": None}
+
+
+def demo_domains(db):
+    """Domains whose mail can never be delivered, as a set.
+
+    A platform setting rather than a constant, so another placeholder
+    domain can be added without a deploy; `demo.gigsfill.com` is the
+    default because it is the one in use and it has no DNS record.
+    """
+    raw = None
+    try:
+        raw = db.execute(text(
+            "SELECT setting_value FROM platform_settings "
+            " WHERE setting_key = 'demo_email_domains'")).scalar()
+    except Exception:
+        pass
+    raw = (raw or DEFAULT_DEMO_DOMAINS)
+    return {d.strip().lower().lstrip("@") for d in raw.split(",") if d.strip()}
+
+
+def _refresh(db):
+    import time
+    now = time.monotonic()
+    if _cache["domains"] is None or now - _cache["at"] > _CACHE_TTL:
+        _cache["domains"] = demo_domains(db)
+        _cache["admin"] = admin_address(db)
+        _cache["at"] = now
+    return _cache["domains"], _cache["admin"]
+
+
+def is_demo_address(email, domains):
+    addr = (email or "").strip().lower()
+    if "@" not in addr:
+        return False
+    # Take the domain out of "Name <a@b>" as well as a bare address.
+    dom = addr.rsplit("@", 1)[1].strip(" >")
+    return dom in domains
+
+
+def redirect_for_address(email):
+    """Where mail for this recipient should actually go, or None.
+
+    Cached for a minute: this is consulted once per outbound message, and
+    the answer changes about once a year.
+    """
+    try:
+        from backend.db import SessionLocal
+        db = SessionLocal()
+        try:
+            domains, admin = _refresh(db)
+        finally:
+            db.close()
+        if not is_demo_address(email, domains):
+            return None
+        if not admin:
+            logger.error("mail addressed to demo account %s and no admin "
+                         "address to send it to", email)
+            return False
+        return admin
+    except Exception as err:
+        # Never block a send on this check.
+        logger.warning("demo-address check failed for %s: %s", email, err)
+        return None
+
+
+def reset_cache():
+    _cache["domains"] = None
+    _cache["at"] = 0.0
