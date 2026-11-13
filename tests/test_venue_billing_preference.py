@@ -500,19 +500,38 @@ def test_a_venue_with_no_bookings_emails_nobody(db, seed_entities, mail):
             if m["template"] == "artist_payment_arrangement_changed"] == []
 
 
+HOUR = 20          # 3pm in New York, after the 9am send hour
+
+
+def _at(hour_utc, day_offset=0):
+    """A fixed instant, and the venue's local date at that instant.
+
+    These tests used to take the gig's date from the real `utcnow()` and
+    then hand the function a DIFFERENT, forced instant. The two agree
+    for most of the day and disagree either side of UTC midnight, so the
+    suite went green all afternoon and red at 00:30 (2026-11-13). One
+    instant, both numbers derived from it.
+    """
+    from datetime import datetime, timedelta, timezone
+    from zoneinfo import ZoneInfo
+    now = (datetime.now(timezone.utc) + timedelta(days=day_offset)).replace(
+        hour=hour_utc, minute=0, second=0, microsecond=0, tzinfo=None)
+    local_date = now.replace(tzinfo=timezone.utc).astimezone(
+        ZoneInfo("America/New_York")).date().isoformat()
+    return now, local_date
+
+
 def test_the_day_of_reminder_says_which_arrangement_tonight_is(db, seed_booked_gig, mail):
-    from datetime import datetime, timedelta
     from backend.services import billing_mode as bm
     db.execute(text("UPDATE venues SET timezone = 'America/New_York' WHERE id = 20"))
-    today = (datetime.utcnow() - timedelta(hours=5)).date().isoformat()
+    when, today = _at(HOUR)
     db.execute(text("UPDATE gigs SET date = :d WHERE id = 100"), {"d": today})
     db.execute(text(
         "INSERT INTO gig_slots (gig_id, slot_number, start_time, end_time, pay, "
         "status, artist_id) VALUES (100, 1, '20:00', '23:00', 300, 'booked', 10)"))
     db.commit()
     # 3pm New York, comfortably after the 9am send hour.
-    bm.send_day_of_payment_reminders(db, now_utc=datetime.utcnow().replace(
-        hour=20, minute=0, second=0, microsecond=0))
+    bm.send_day_of_payment_reminders(db, now_utc=when)
     notes = [m for m in mail
              if m["template"] == "venue_payment_arrangement_reminder"]
     assert notes, "no reminder sent"
@@ -525,16 +544,14 @@ def test_the_day_of_reminder_says_which_arrangement_tonight_is(db, seed_booked_g
 
 
 def test_the_day_of_reminder_is_sent_once_per_gig(db, seed_booked_gig, mail):
-    from datetime import datetime, timedelta
     from backend.services import billing_mode as bm
     db.execute(text("UPDATE venues SET timezone = 'America/New_York' WHERE id = 20"))
-    today = (datetime.utcnow() - timedelta(hours=5)).date().isoformat()
+    when, today = _at(HOUR)
     db.execute(text("UPDATE gigs SET date = :d WHERE id = 100"), {"d": today})
     db.execute(text(
         "INSERT INTO gig_slots (gig_id, slot_number, start_time, end_time, pay, "
         "status, artist_id) VALUES (100, 1, '20:00', '23:00', 300, 'booked', 10)"))
     db.commit()
-    when = datetime.utcnow().replace(hour=20, minute=0, second=0, microsecond=0)
     for _ in range(4):                       # the loop runs every ten minutes
         bm.send_day_of_payment_reminders(db, now_utc=when)
     assert len([m for m in mail
@@ -542,18 +559,17 @@ def test_the_day_of_reminder_is_sent_once_per_gig(db, seed_booked_gig, mail):
 
 
 def test_nothing_is_sent_before_the_morning(db, seed_booked_gig, mail):
-    from datetime import datetime, timedelta
     from backend.services import billing_mode as bm
     db.execute(text("UPDATE venues SET timezone = 'America/New_York' WHERE id = 20"))
-    today = (datetime.utcnow() - timedelta(hours=5)).date().isoformat()
+    when, today = _at(HOUR)
     db.execute(text("UPDATE gigs SET date = :d WHERE id = 100"), {"d": today})
     db.execute(text(
         "INSERT INTO gig_slots (gig_id, slot_number, start_time, end_time, pay, "
         "status, artist_id) VALUES (100, 1, '20:00', '23:00', 300, 'booked', 10)"))
     db.commit()
     # 06:00 UTC is 1am in New York.
-    bm.send_day_of_payment_reminders(db, now_utc=datetime.utcnow().replace(
-        hour=6, minute=0, second=0, microsecond=0))
+    early, _d = _at(6)
+    bm.send_day_of_payment_reminders(db, now_utc=early)
     assert [m for m in mail
             if m["template"] == "venue_payment_arrangement_reminder"] == []
 
@@ -561,19 +577,17 @@ def test_nothing_is_sent_before_the_morning(db, seed_booked_gig, mail):
 def test_a_free_trial_venue_gets_no_day_of_reminder(db, seed_booked_gig, mail):
     """They pay directly too, but that is an arrangement they were walked
     through, not a switch they can throw by accident."""
-    from datetime import datetime, timedelta
     from backend.services import billing_mode as bm
     db.execute(text("UPDATE venues SET timezone = 'America/New_York' WHERE id = 20"))
+    when, today = _at(HOUR)
     db.execute(text("INSERT INTO venue_payment_overrides (venue_id, payments_suspended) "
                     "VALUES (20, 1)"))
-    today = (datetime.utcnow() - timedelta(hours=5)).date().isoformat()
     db.execute(text("UPDATE gigs SET date = :d WHERE id = 100"), {"d": today})
     db.execute(text(
         "INSERT INTO gig_slots (gig_id, slot_number, start_time, end_time, pay, "
         "status, artist_id) VALUES (100, 1, '20:00', '23:00', 300, 'booked', 10)"))
     db.commit()
-    bm.send_day_of_payment_reminders(db, now_utc=datetime.utcnow().replace(
-        hour=20, minute=0, second=0, microsecond=0))
+    bm.send_day_of_payment_reminders(db, now_utc=when)
     assert [m for m in mail
             if m["template"] == "venue_payment_arrangement_reminder"] == []
 

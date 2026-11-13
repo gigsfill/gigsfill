@@ -186,10 +186,82 @@ def reminder_preview(venue_id: int, gig_id: int, light: bool = False,
     }
 
 
+PAGE_SIZE = 20
+
+
+@router.get("/api/venues/{venue_id}/gigs/{gig_id}/reminder-recipients")
+def reminder_recipients(venue_id: int, gig_id: int, audience: str = "both",
+                        page: int = 1, per_page: int = PAGE_SIZE,
+                        user=Depends(get_current_user), db=Depends(get_db)):
+    """Exactly who would be emailed, by name, a page at a time.
+
+    2026-11-12, the owner: *"it would be great to click on '2 artists' and
+    bring up another popup that lists them all... and, a step further
+    would be a way for the user to uncheck an artist... so venue user sees
+    everything that is going out to artists."*
+
+    Acts, not inboxes. A four-piece whose bookings are handled by three
+    people is one artist and three addresses; the venue is deciding about
+    the act, so that is the unit shown and the unit unticked. The extra
+    addresses are reported as a count on the row, because a venue reading
+    "2 artists" and seeing five messages leave deserves to know why.
+
+    The list is honest even for a demo venue -- it names the real artists
+    in range. What a demo venue cannot do is deliver to them; that is
+    redirected to the admin at the send (services/demo_mail.py), which
+    this endpoint reports as `delivery_redirected_to` so the dialog can
+    say so rather than implying mail is on its way to these people.
+    """
+    check_venue_access(db, venue_id, user.id)
+    gig = _gig_or_404(db, venue_id, gig_id)
+    want = (audience or "both").strip().lower()
+    rec = GR.build_recipients(db, gig,
+                              want_preferred=want in ("both", "preferred"),
+                              want_radius=want in ("both", "radius"))
+
+    acts = {}
+    for bucket in ("preferred", "radius"):
+        for r in rec[bucket]:
+            aid = int(r["artist_id"])
+            row = acts.setdefault(aid, {
+                "artist_id": aid, "name": r.get("name") or "",
+                "audience": bucket, "artist_type": r.get("artist_type") or "",
+                "emails": [], "recipient_count": 0,
+            })
+            row["recipient_count"] += 1
+            if r.get("email") and len(row["emails"]) < 3:
+                row["emails"].append(r["email"])
+
+    ordered = sorted(acts.values(),
+                     key=lambda a: (a["audience"] != "preferred",
+                                    a["name"].lower()))
+    per_page = max(1, min(int(per_page or PAGE_SIZE), 100))
+    page = max(1, int(page or 1))
+    start = (page - 1) * per_page
+    from backend.services import demo_mail
+    redirect = demo_mail.redirect_for_venue(db, venue_id)
+    return {
+        "gig_id": gig_id,
+        "audience": want,
+        "page": page,
+        "per_page": per_page,
+        "total_acts": len(ordered),
+        "total_recipients": sum(a["recipient_count"] for a in ordered),
+        "pages": max(1, (len(ordered) + per_page - 1) // per_page),
+        "artists": ordered[start:start + per_page],
+        # None = delivered to the artists named. A string = this is a demo
+        # venue and everything goes there instead. False = demo venue with
+        # no admin address, so nothing would be sent at all.
+        "delivery_redirected_to": redirect,
+    }
+
+
 class RemindBody(BaseModel):
     preferred: bool = True
     radius: bool = False
     note: str = ""
+    # Acts the venue unticked in the recipient list.
+    exclude_artist_ids: list[int] = []
 
 
 @router.post("/api/venues/{venue_id}/gigs/{gig_id}/remind")
@@ -279,8 +351,16 @@ async def send_reminder(venue_id: int, gig_id: int, body: RemindBody,
     rec = GR.build_recipients(db, gig,
                               want_preferred=body.preferred,
                               want_radius=body.radius,
-                              waive_frequency=bool(blast_token))
+                              waive_frequency=bool(blast_token),
+                              exclude_artist_ids=body.exclude_artist_ids)
     recipients = rec["preferred"] + rec["radius"]
+    # Unticking everybody is not "send to everybody". Without this the
+    # exclusion list would empty the recipients, the send would reach
+    # nobody, and `undo_last_send` would quietly roll the cooldown back as
+    # though the transport had failed.
+    if not recipients:
+        raise HTTPException(400, "Nobody is left to remind — you've unticked "
+                                 "everyone on the list.")
     acts = len({r["artist_id"] for r in recipients})
     audience = ("both" if (body.preferred and body.radius)
                 else ("preferred" if body.preferred else "radius"))

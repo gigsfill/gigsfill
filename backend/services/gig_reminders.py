@@ -481,7 +481,16 @@ def build_recipients(db, gig: dict, want_preferred: bool, want_radius: bool,
     # than at the send, so the counts the dialog shows and the people who
     # actually get mail are the same set -- a preview that disagrees with
     # the send is worse than no preview (2026-11-12).
-    dropped = {int(x) for x in (exclude_artist_ids or []) if str(x).strip()}
+    # Tolerant of what a JSON body actually arrives as: ints, numeric
+    # strings, and the odd null. `if str(x).strip()` was not enough --
+    # str(None) is "None", which is truthy, so a null in the list reached
+    # int() and took the whole send down with a TypeError.
+    dropped = set()
+    for x in (exclude_artist_ids or []):
+        try:
+            dropped.add(int(str(x).strip()))
+        except (TypeError, ValueError):
+            continue
 
     def _collect(rows, bucket):
         for r in rows:

@@ -468,9 +468,20 @@ def freqdb(rdb):
 
 
 def _gig(days_out, **kw):
-    from datetime import date, timedelta
+    """A gig `days_out` days from the VENUE's today, not the server's.
+
+    `days_until` measures from the venue's own date (falling back to the
+    platform timezone, America/Los_Angeles). Building the date from
+    `date.today()` instead meant that between UTC midnight and 08:00 the
+    server had already rolled over while the venue had not, so "1 day out"
+    measured as 2 and the 36-hour window stopped covering it. Green all
+    afternoon, red at 00:40 (found 2026-11-13).
+    """
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    today = datetime.now(ZoneInfo("America/Los_Angeles")).date()
     return dict({"id": 1, "venue_id": 2,
-                 "date": (date.today() + timedelta(days=days_out)).isoformat()}, **kw)
+                 "date": (today + timedelta(days=days_out)).isoformat()}, **kw)
 
 
 def test_near_gig_takes_the_window_that_waives(freqdb):

@@ -8,6 +8,24 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-13a (The venue sees exactly who is being emailed, and can untick them):**
+
+  The owner, after finding a demo venue had aimed a reminder at real artists: *"the venue can see all the artists on the list... click on '2 artists' and bring up another popup that lists them all, display 20 then have page nav on it... and, a step further would be a way for the user to uncheck an artist... so venue user sees everything that is going out to artists."*
+
+  **The counts in the reminder dialog are now buttons.** `GET /api/venues/{id}/gigs/{gig}/reminder-recipients?audience=&page=` lists **acts, not inboxes** — a four-piece whose bookings are handled by three people is one row and a *"3 emails"* note, because the venue is deciding about the act and unticks the act. 20 a page, preferred listed before strangers. Unticking is remembered across pages and audiences and goes to the send as `exclude_artist_ids`.
+
+  **Unticking everyone is refused**, not obeyed. Without that the empty recipient list would reach nobody, and `undo_last_send` would roll the cooldown back as though the transport had failed — the venue would see "sent" and nothing would happen.
+
+  **The list is honest for a demo venue and says where the mail really goes**: it names the real artists who match (that is the point of reviewing it) and carries an amber banner — *"Demo venue. These are the real artists who match, but nothing is sent to them — every message goes to admin@… instead."* A demo venue with no admin address gets a red one saying nothing would be sent at all.
+
+  **A count inside a `<label>` is a trap**: clicking it toggles the checkbox it sits in. The handler calls `preventDefault()` and `stopPropagation()`, and a browser assertion checks the audience checkbox did not move when the count was clicked.
+
+  *Verification:* driven in Chromium against a seeded instance with 25 preferred acts — 20 rows on page 1 and 5 on page 2, two unticked, paged forward and back, **still unticked**; the parent checkbox unmoved; no page errors. 12 new tests. One found a real bug: `str(None)` is `"None"`, which is truthy, so a null in `exclude_artist_ids` reached `int()` and would have taken the whole send down with a `TypeError`.
+
+  **Two flaky tests fixed, both exposed by the clock passing UTC midnight** rather than by any change. Mine derived a gig's date from the real `utcnow()` and then handed the function a *different*, forced instant — fine all afternoon, broken at 00:30. And `test_gig_reminders._gig()` built dates from `date.today()` while `days_until` measures from the **venue's** today, so between UTC midnight and 08:00 "1 day out" measured as 2 and the 36-hour window stopped covering it; it fails on the unmodified tree too. Both now derive every number from one instant in the right timezone.
+
+  Files: `backend/routes/gig_reminders.py`, `backend/services/gig_reminders.py`, `app/static/js/gig-reminder.js` (`?v=19`), `tests/test_reminder_recipient_list.py` (new), `tests/test_gig_reminders.py`, `tests/test_venue_billing_preference.py`, `tests/conftest.py`. **1430 passing.**
+
 - **2026-11-12e (A reminder that sent nothing, and the reason that was lucky):**
 
   **"Remind Artists Now" returned 200 and delivered nothing.** Gig 629, reported by the owner. The log: `[REMIND] SMTP not configured — nothing sent` / `sent=0/6`.

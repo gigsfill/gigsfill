@@ -126,6 +126,13 @@ def db():
             -- How often the same act may play here. The reminder refuses to
             -- email an artist the booking page would then turn away.
             artist_frequency_days INTEGER,
+            -- Mirrors backend/db.py. The reminder puts the address in the
+            -- email and the lat/lon drive the radius search.
+            address_line_1 VARCHAR,
+            address_line_2 VARCHAR,
+            postal_code VARCHAR,
+            latitude REAL,
+            longitude REAL,
             -- A tombstoned venue keeps its row so historical joins render
             -- "[Deleted] X"; check_venue_access refuses every write to one.
             deleted_at DATETIME,
@@ -146,6 +153,14 @@ def db():
             is_multi_slot BOOLEAN DEFAULT 0,
             artist_type VARCHAR,
             band_formats VARCHAR,
+            -- Mirrors backend/db.py. The reminder reads all of these:
+            -- `styles` to match an act to the open slot, and the blast
+            -- columns to decide whether the gig is already open to
+            -- everyone (a stamped token also waives the frequency limit).
+            styles VARCHAR,
+            frequency_exempt INTEGER DEFAULT 0,
+            radius_blast_token VARCHAR,
+            blast_radius INTEGER,
             is_recurring BOOLEAN DEFAULT 0,
             recurring_group_id VARCHAR,
             FOREIGN KEY (venue_id) REFERENCES venues(id),

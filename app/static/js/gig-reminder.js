@@ -118,7 +118,11 @@
                style="accent-color:#06b6d4;margin-top:2px;">
         <span style="flex:1;">
           <span style="display:block;color:#e2e8f0;font-size:0.9rem;font-weight:600;">
-            ${label} <span style="color:#06b6d4;font-weight:500;">· ${count} artist${count === 1 ? '' : 's'}</span>
+            ${label} <button type="button" class="_rem-who" data-aud="${id === 'remPreferred' ? 'preferred' : 'radius'}"
+                     title="See exactly who would be emailed"
+                     style="background:none;border:none;padding:0;font:inherit;font-weight:500;
+                            color:#06b6d4;cursor:pointer;text-decoration:underline;
+                            text-underline-offset:2px;">· ${count} artist${count === 1 ? '' : 's'}</button>
           </span>
           <span style="display:block;color:var(--text-gray,#94a3b8);font-size:0.76rem;margin-top:3px;">
             ${cool.allowed ? sub : (cool.last_source === 'cancellation'
@@ -127,6 +131,130 @@
           </span>
         </span>
       </label>`;
+
+    /* Who is actually getting this.
+     *
+     * 2026-11-12, after a demo venue aimed a reminder at real artists:
+     * "the venue can see all the artists on the list... and, a step
+     * further would be a way for the user to uncheck an artist".
+     *
+     * Acts, not inboxes — a four-piece handled by three people is one row
+     * and a "3 emails" note, because the venue is deciding about the act.
+     * Unticking is remembered in `_excluded` across pages and audiences,
+     * and goes to the send as `exclude_artist_ids`. */
+    const _excluded = new Set();
+
+    async function showRecipients(aud, page) {
+      let data;
+      try {
+        data = await window.apiGetSafe(
+          `/api/venues/${vid}/gigs/${_gig.id}/reminder-recipients` +
+          `?audience=${encodeURIComponent(aud)}&page=${page || 1}`);
+      } catch (e) {
+        alert(e.message || 'Could not load the recipient list.');
+        return;
+      }
+      const old = document.getElementById('gigRemindWho');
+      if (old) old.remove();
+
+      const redirect = data.delivery_redirected_to;
+      const banner = redirect === false
+        ? `<div style="margin-bottom:12px;padding:10px 12px;border-radius:8px;
+                background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.35);
+                color:#fca5a5;font-size:0.76rem;line-height:1.5;">
+             This is a demo venue and there is no admin address to send to, so
+             <b>nothing would be emailed at all</b>.
+           </div>`
+        : (redirect
+          ? `<div style="margin-bottom:12px;padding:10px 12px;border-radius:8px;
+                  background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.3);
+                  color:#fbbf24;font-size:0.76rem;line-height:1.5;">
+               <b>Demo venue.</b> These are the real artists who match, but
+               nothing is sent to them — every message goes to
+               <b>${esc(redirect)}</b> instead.
+             </div>`
+          : '');
+
+      const rows = (data.artists || []).map(a => {
+        const on = !_excluded.has(a.artist_id);
+        const extra = a.recipient_count > 1
+          ? `<span style="color:#64748b;"> · ${a.recipient_count} emails</span>` : '';
+        return `<label style="display:flex;gap:10px;align-items:flex-start;padding:9px 10px;
+                     border-bottom:1px solid rgba(255,255,255,0.06);cursor:pointer;">
+            <input type="checkbox" class="_rem-pick" data-id="${a.artist_id}"
+                   ${on ? 'checked' : ''} style="accent-color:#06b6d4;margin-top:3px;">
+            <span style="flex:1;min-width:0;">
+              <span style="display:block;color:#e2e8f0;font-size:0.85rem;">
+                ${esc(a.name)}${extra}</span>
+              <span style="display:block;color:#94a3b8;font-size:0.72rem;
+                           overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                ${esc((a.emails || []).join(', '))}
+                ${a.audience === 'preferred' ? ' · preferred' : ''}</span>
+            </span>
+          </label>`;
+      }).join('') || `<div style="padding:16px;color:#94a3b8;font-size:0.82rem;">
+                        Nobody matches this gig right now.</div>`;
+
+      const pager = data.pages > 1
+        ? `<div style="display:flex;align-items:center;justify-content:space-between;
+                 gap:8px;margin-top:12px;font-size:0.78rem;color:#94a3b8;">
+             <button type="button" id="_remPrev" ${data.page <= 1 ? 'disabled' : ''}
+               style="padding:5px 12px;border-radius:6px;border:1px solid #2d3548;
+                      background:none;color:${data.page <= 1 ? '#475569' : '#e2e8f0'};
+                      cursor:${data.page <= 1 ? 'default' : 'pointer'};">Back</button>
+             <span>Page ${data.page} of ${data.pages}</span>
+             <button type="button" id="_remNext" ${data.page >= data.pages ? 'disabled' : ''}
+               style="padding:5px 12px;border-radius:6px;border:1px solid #2d3548;
+                      background:none;color:${data.page >= data.pages ? '#475569' : '#e2e8f0'};
+                      cursor:${data.page >= data.pages ? 'default' : 'pointer'};">Next</button>
+           </div>`
+        : '';
+
+      const w = document.createElement('div');
+      w.id = 'gigRemindWho';
+      w.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:20010;' +
+                        'display:flex;align-items:center;justify-content:center;padding:20px;';
+      w.innerHTML = `
+        <div style="background:var(--card,#1a1f2e);border:1px solid var(--border,#2d3548);
+                    border-radius:12px;max-width:460px;width:100%;max-height:85vh;
+                    display:flex;flex-direction:column;padding:20px;">
+          <div style="font-size:1rem;font-weight:600;color:#e2e8f0;margin-bottom:4px;">
+            Who gets this reminder</div>
+          <div style="font-size:0.76rem;color:#94a3b8;margin-bottom:12px;">
+            ${data.total_acts} artist${data.total_acts === 1 ? '' : 's'} ·
+            ${data.total_recipients} email${data.total_recipients === 1 ? '' : 's'} ·
+            untick anyone you'd rather not contact
+          </div>
+          ${banner}
+          <div style="flex:1;overflow-y:auto;border:1px solid rgba(255,255,255,0.08);
+                      border-radius:8px;">${rows}</div>
+          ${pager}
+          <div style="display:flex;justify-content:flex-end;margin-top:14px;">
+            <button type="button" id="_remWhoDone"
+              style="padding:8px 18px;border-radius:6px;border:none;background:#06b6d4;
+                     color:#06283a;font-weight:600;font-size:0.84rem;cursor:pointer;">Done</button>
+          </div>
+        </div>`;
+      document.body.appendChild(w);
+
+      // Remember every tick before leaving the page, or paging away and
+      // back would silently restore people the venue had just removed.
+      const remember = () => {
+        w.querySelectorAll('._rem-pick').forEach(el => {
+          const id = parseInt(el.dataset.id, 10);
+          if (el.checked) _excluded.delete(id); else _excluded.add(id);
+        });
+      };
+      w.addEventListener('change', e => {
+        if (e.target.classList.contains('_rem-pick')) remember();
+      });
+      const go = (n) => { remember(); showRecipients(aud, n); };
+      const prev = w.querySelector('#_remPrev'), next = w.querySelector('#_remNext');
+      if (prev && data.page > 1) prev.onclick = () => go(data.page - 1);
+      if (next && data.page < data.pages) next.onclick = () => go(data.page + 1);
+      w.querySelector('#_remWhoDone').onclick = () => { remember(); w.remove(); };
+      w.addEventListener('click', e => { if (e.target === w) { remember(); w.remove(); } });
+    }
 
     const note = (tone, text) => {
       const c = tone === 'amber'
@@ -226,6 +354,17 @@
     ov.querySelector('#remCancel').onclick = closeDialog;
     if (cp.allowed) ov.querySelector('#remPreferred').checked = true;
 
+    // The counts are the way in to the recipient list. Clicking one must
+    // not also toggle the checkbox it sits inside, which is what a button
+    // inside a <label> does by default.
+    ov.querySelectorAll('._rem-who').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        showRecipients(btn.dataset.aud, 1);
+      });
+    });
+
     ov.querySelector('#remSend').onclick = async () => {
       const pref = ov.querySelector('#remPreferred').checked;
       const rad = ov.querySelector('#remRadius').checked;
@@ -239,7 +378,9 @@
       try {
         const res = await window.apiPostSafe(
           `/api/venues/${vid}/gigs/${_gig.id}/remind`,
-          { preferred: pref, radius: rad, note: ov.querySelector('#remNote').value });
+          { preferred: pref, radius: rad,
+            note: ov.querySelector('#remNote').value,
+            exclude_artist_ids: Array.from(_excluded) });
         closeDialog();
         _preview = null;
         // Confirm next to the button that was clicked, not in a toast.
