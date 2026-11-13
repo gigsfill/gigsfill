@@ -211,3 +211,98 @@ def test_recent_failures_are_counted_for_the_header(logdb):
     seed(logdb)
     es._log_email(msg(), "failed", "zoho", "nope")
     assert ar.admin_email_log(None, admin=FakeAdmin(), db=logdb)["failed_recent"] == 1
+
+
+# ── labels ────────────────────────────────────────────────────────────────
+#
+# 2026-11-13. Messages that are hand-assembled rather than rendered from a
+# template row reached the log with `template_key = NULL`, so the admin
+# filter showed them all as "—" and a showcase blast could not be told
+# from an open-gig digest. Blast deliverability is the part of the
+# showcase feature most worth watching, and "which of these went out, to
+# whom, and did any fail" is the question the log exists to answer.
+
+
+def test_the_scheduler_sender_can_label_its_messages():
+    import inspect
+    from backend.scheduler import send_email
+    assert "template_key" in inspect.signature(send_email).parameters
+
+
+def _labelled_sends(rel):
+    """Every mail-sending call in a module, and whether it names a label.
+
+    Parsed, not grepped. The first version of this asserted the label
+    string appeared *somewhere* in the file — and `showcase_venue_pitch`
+    occurs four times in venue_pitch.py, so deleting it from the send call
+    left three and the test still passed. A mutant caught that
+    (2026-11-13).
+    """
+    import ast
+    from pathlib import Path
+    tree = ast.parse((Path(__file__).resolve().parents[1] / rel).read_text())
+    senders = {"_send", "send_email", "_smtp_send"}
+    out = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        fn = node.func
+        name = getattr(fn, "id", None) or getattr(fn, "attr", None)
+        if name not in senders:
+            continue
+        kw = {k.arg: k.value for k in node.keywords if k.arg}
+        val = kw.get("template_key")
+        named = val is not None and not (
+            isinstance(val, ast.Constant) and val.value is None)
+        out.append((name, node.lineno, named))
+    return out
+
+
+@pytest.mark.parametrize("rel", [
+    "backend/services/artist_blast.py",
+    "backend/services/venue_pitch.py",
+    "backend/services/open_gig_digest.py",
+    "backend/services/gig_reminders.py",
+])
+def test_every_hand_built_send_names_a_label(rel):
+    """These build their own message instead of rendering a template row,
+    so the label is the only thing identifying them in the admin log."""
+    calls = _labelled_sends(rel)
+    assert calls, f"no send call found in {rel} — has it moved?"
+    unlabelled = [(n, ln) for n, ln, ok in calls if not ok]
+    assert unlabelled == [], f"{rel} sends without a label at {unlabelled}"
+
+
+def test_the_scheduler_passes_the_label_on_to_the_transport():
+    """send_email accepting the argument is not the same as forwarding it."""
+    calls = _labelled_sends("backend/scheduler.py")
+    smtp = [c for c in calls if c[0] == "_smtp_send"]
+    assert smtp, "scheduler no longer calls the transport"
+    assert all(ok for _, _, ok in smtp), "the label is dropped before the transport"
+
+
+def test_the_confirmation_mail_is_labelled_separately_from_the_pitch():
+    """Two messages, two audiences: the pitch goes to a venue, the
+    confirmation to the people who replied."""
+    import ast
+    from pathlib import Path
+    tree = ast.parse((Path(__file__).resolve().parents[1]
+                      / "backend/services/venue_pitch.py").read_text())
+    labels = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            for k in node.keywords:
+                if k.arg == "template_key" and isinstance(k.value, ast.Constant) \
+                        and isinstance(k.value.value, str):
+                    labels.add(k.value.value)
+    assert labels == {"showcase_venue_pitch", "showcase_venue_confirmed"}, labels
+
+
+def test_a_label_reaches_the_log_row(logdb, monkeypatch):
+    from backend.services import zoho_mail
+    monkeypatch.setattr(zoho_mail, "is_configured", lambda: True)
+    monkeypatch.setattr(zoho_mail, "send_message", lambda m: True)
+    es._smtp_send("h", 465, "u", "p", msg(),
+                  template_key="artist_showcase_blast", user_id=12)
+    r = rows(logdb)[0]
+    assert r["template_key"] == "artist_showcase_blast" and r["user_id"] == 12

@@ -311,7 +311,8 @@ def render_template(template_str, variables):
 
 
 def send_email(smtp_config, to_email, subject, body_html,
-               unsub_user_id=None, unsub_type=None, reply_to=None):
+               unsub_user_id=None, unsub_type=None, reply_to=None,
+               template_key=None):
     """Send a single email.
 
     `unsub_user_id` + `unsub_type` add the RFC 8058 one-click unsubscribe
@@ -356,8 +357,13 @@ def send_email(smtp_config, to_email, subject, body_html,
         # droplet; _smtp_send keeps the real SMTP paths (465 SSL / 587
         # STARTTLS / plain) for environments that can reach a mail server.
         from backend.email_service import _smtp_send
+        # `template_key` is what the admin Email Log filters on. Messages
+        # built here are hand-assembled rather than rendered from a
+        # template row, so without a label they all land in the log as
+        # "—" and a showcase blast cannot be told from a digest.
         _smtp_send(smtp_config['server'], smtp_config['port'],
-                   smtp_config['username'], smtp_config['password'], msg)
+                   smtp_config['username'], smtp_config['password'], msg,
+                   template_key=template_key, user_id=unsub_user_id)
         return True
     except Exception as e:
         logger.error(f"Email send failed to {to_email}: {e}")

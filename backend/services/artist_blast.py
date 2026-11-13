@@ -315,7 +315,13 @@ def send_blast(db, artist_id, showcase_id, message, subject=None,
                      WHERE a.id = :a"""), {"a": artist_id}).scalar()
 
         def sender(to_email, subj, html):          # noqa: F811
-            return _send(cfg, to_email, subj, html, reply_to=reply_to)
+            # Labelled so these are findable in the admin Email Log. Blast
+            # deliverability is the part of this feature most worth
+            # watching, and "which of these went out, to whom, and did any
+            # fail" is the question — unlabelled they are indistinguishable
+            # from every other hand-built message.
+            return _send(cfg, to_email, subj, html, reply_to=reply_to,
+                         template_key="artist_showcase_blast")
 
     # The link with the band's name on it, falling back to /s/.
     from backend.routes.showcases import share_url as _share

@@ -789,7 +789,9 @@ def send_reminder_emails(db, gig: dict, recipients: dict, note: str) -> int:
                                             NOTIFICATION_TYPE, smtp["from_email"], base)
                 msg.attach(MIMEText(body, "html"))
                 _smtp_send(smtp["server"], smtp["port"], smtp["user"],
-                           smtp["password"], msg)
+                           smtp["password"], msg,
+                           template_key=NOTIFICATION_TYPE,
+                           user_id=a["user_id"])
                 sent += 1
             except Exception as e:
                 logger.error(f"[REMIND] send failed to {a.get('email')}: {e}")

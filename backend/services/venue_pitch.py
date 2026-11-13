@@ -341,7 +341,10 @@ def send_pitch(db, artist_id, showcase_id, venue_email, message,
                      WHERE a.id = :a"""), {"a": artist_id}).scalar()
 
         def sender(to_email, subj, body_html):          # noqa: F811
-            return _send(cfg, to_email, subj, body_html, reply_to=reply_to)
+            # The pitch an artist sends a VENUE — the output this whole
+            # feature exists to produce. Labelled for the admin Email Log.
+            return _send(cfg, to_email, subj, body_html, reply_to=reply_to,
+                         template_key="showcase_venue_pitch")
 
     ok, reason = False, None
     try:
@@ -516,7 +519,10 @@ def announce_venue(db, artist_id, showcase_id, venue_name, message=None,
                      WHERE a.id = :a"""), {"a": artist_id}).scalar()
 
         def sender(to_email, subj, body_html):          # noqa: F811
-            return _send(cfg, to_email, subj, body_html, reply_to=reply_to)
+            # "It's confirmed, here is the room" — sent to the people who
+            # replied, once a venue says yes.
+            return _send(cfg, to_email, subj, body_html, reply_to=reply_to,
+                         template_key="showcase_venue_confirmed")
 
     from backend.routes.showcases import share_url as _share
     _share_url = _share(db, artist_id, showcase["slug"], base_url)

@@ -103,8 +103,11 @@ def test_the_send_addresses_the_admin_not_the_artist(db, stage, monkeypatch):
     """The whole point, at the one place a message gets an address."""
     captured = []
     import backend.email_service as es
+    # **kw, because the transport now also takes template_key/user_id for
+    # the admin email log. A stub with a fixed signature raises TypeError,
+    # which the caller swallows as a send failure.
     monkeypatch.setattr(es, "_smtp_send",
-                        lambda h, p, u, pw, msg: captured.append(msg))
+                        lambda h, p, u, pw, msg, **kw: captured.append(msg))
     monkeypatch.setattr(gr, "_smtp", lambda db_: {
         "server": "x", "port": 465, "user": "u", "password": "p",
         "from": "GigsFill <booking@gigsfill.com>",
@@ -133,8 +136,11 @@ def test_the_send_addresses_the_admin_not_the_artist(db, stage, monkeypatch):
 def test_a_demo_venue_with_no_admin_sends_nothing_at_all(db, stage, monkeypatch):
     captured = []
     import backend.email_service as es
+    # **kw, because the transport now also takes template_key/user_id for
+    # the admin email log. A stub with a fixed signature raises TypeError,
+    # which the caller swallows as a send failure.
     monkeypatch.setattr(es, "_smtp_send",
-                        lambda h, p, u, pw, msg: captured.append(msg))
+                        lambda h, p, u, pw, msg, **kw: captured.append(msg))
     monkeypatch.setattr(gr, "_smtp", lambda db_: {
         "server": "x", "port": 465, "user": "u", "password": "p",
         "from": "f", "from_email": "f@x.com"})
@@ -152,8 +158,11 @@ def test_a_real_venue_still_reaches_its_artist(db, stage, monkeypatch):
     """The redirect must not become a blanket mute once real venues exist."""
     captured = []
     import backend.email_service as es
+    # **kw, because the transport now also takes template_key/user_id for
+    # the admin email log. A stub with a fixed signature raises TypeError,
+    # which the caller swallows as a send failure.
     monkeypatch.setattr(es, "_smtp_send",
-                        lambda h, p, u, pw, msg: captured.append(msg))
+                        lambda h, p, u, pw, msg, **kw: captured.append(msg))
     monkeypatch.setattr(gr, "_smtp", lambda db_: {
         "server": "x", "port": 465, "user": "u", "password": "p",
         "from": "f", "from_email": "f@x.com"})

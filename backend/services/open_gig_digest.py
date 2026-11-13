@@ -1858,7 +1858,8 @@ def send_daily_artist_digest(cursor, smtp_config) -> int:
         if not result["ok"]:
             continue
         try:
-            ok = send_email(smtp_config, result["email"], result["subject"], result["body"])
+            ok = send_email(smtp_config, result["email"], result["subject"],
+                            result["body"], template_key="open_gig_digest")
         except Exception as e:
             logger.error(
                 f"[DIGEST] EXCEPTION sending to user={user_id} email={result['email']} "

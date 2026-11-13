@@ -8,6 +8,24 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-13f (Showcases: audited, and the one thing actually missing was a label):**
+
+  Asked to finish and clean up anything remaining on Showcases. **The feature itself is done** — all 17 endpoints are reachable from a surface, 312 showcase/blast/contact tests pass, and the two orphan rows that prompted `showcase_cleanup.py` are gone from live data.
+
+  **One apparent orphan is not one.** `artist_external_gigs` #9 is a TBD-venue gig with no showcase behind it, which is the exact shape of the half-delete this feature had. It is the owner's real **Dec 18** gig, entered with the room unknown (*"Dec 18 is a good gig, just don't know exact name of place we're playing"*, 2026-11-12). Checked before touching it; left alone. Noted here because the next person to run that orphan query will find it too.
+
+  **What was missing was visibility, not function.** The admin Email Log shipped hours earlier records `template_key` only for mail rendered from a template row. Showcase mail is **hand-assembled** — the blast, the venue pitch, the confirmation — so all of it arrived in the log as **"—"**, indistinguishable from the open-gig digest and the gig reminder. Blast deliverability is the part of this feature most worth watching (see the memory on it), and "which of these went out, to whom, and did any fail" is precisely what the log exists to answer.
+
+  `scheduler.send_email` takes a `template_key` and forwards it to the transport along with `unsub_user_id`. Labels: `artist_showcase_blast`, `showcase_venue_pitch`, `showcase_venue_confirmed` (the pitch goes to a venue, the confirmation to the people who replied — two audiences, two labels), `open_gig_digest`, and the gig reminder's own `NOTIFICATION_TYPE`.
+
+  **Three of the four tests I wrote for this were worthless, and a mutant proved it.** They asserted the label string appeared *somewhere* in the file — and `showcase_venue_pitch` occurs **four times** in `venue_pitch.py`, so deleting it from the send call left three and the test still passed. They parse the module with `ast` now, walk every `_send` / `send_email` / `_smtp_send` call, and assert each names a non-None `template_key`. All four mutants caught after the rewrite.
+
+  **Also fixed:** three test stubs for `_smtp_send` had fixed five-argument signatures, so the new keyword arguments made them raise `TypeError` — which the caller swallows as a send failure, turning two passing tests red for a reason that had nothing to do with the code under test. They take `**kw` now.
+
+  *Verification:* 8 new tests, 4 deliberate breakages, 4 caught. **1488 passing.**
+
+  Files: `backend/scheduler.py`, `backend/services/artist_blast.py`, `backend/services/venue_pitch.py`, `backend/services/open_gig_digest.py`, `backend/services/gig_reminders.py`, `tests/test_admin_email_log.py`, `tests/test_demo_venue_never_mails_real_artists.py`.
+
 - **2026-11-13e (Two bounces, caused by the day-of reminder shipped the day before):**
 
   The owner forwarded a delivery failure for both demo venues:
