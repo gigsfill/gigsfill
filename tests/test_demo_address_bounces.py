@@ -182,3 +182,104 @@ def test_a_real_venue_still_gets_its_day_of_reminder(db, seed_booked_gig, monkey
                     "pay, status, artist_id) VALUES (100,1,'20:00','23:00',300,'booked',10)"))
     db.commit()
     assert bm.send_day_of_payment_reminders(db, now_utc=when) > 0
+
+
+# ── the pooled senders ────────────────────────────────────────────────────
+#
+# 2026-11-13, second pass. The redirect above lived inside `_smtp_send`,
+# and three paths never call it: email_dispatch's cancellation batch,
+# EmailService's batched notifications, and admin_payments' action mail all
+# reuse one SMTP session for a whole batch and sent straight down it.
+#
+# In production that was harmless for one reason only -- pooling is
+# switched off whenever the Zoho API is configured, so the pooled branch is
+# dead on this droplet. Demo isolation on those three paths therefore rested
+# on a transport being unavailable rather than on a guard, which is exactly
+# how a demo venue's reminder came to be addressed to six real artists.
+# `pooled_send` puts the redirect and the log row on every send path.
+
+class FakePool:
+    """Stands in for an open smtplib connection."""
+    def __init__(self, raises=None):
+        self.sent, self.raises = [], raises
+
+    def send_message(self, m):
+        if self.raises:
+            raise self.raises
+        self.sent.append(m)
+        return {}
+
+
+def test_a_pooled_send_redirects_a_demo_address(wired):
+    pool = FakePool()
+    assert es.pooled_send(pool, msg("wolfecanyon@demo.gigsfill.com")) is True
+    assert len(pool.sent) == 1
+    assert pool.sent[0]["To"] == "admin@gigsfill.com"
+    assert "wolfecanyon@demo.gigsfill.com" in pool.sent[0]["Subject"]
+
+
+def test_a_pooled_send_replaces_the_header_rather_than_adding_one(wired):
+    pool = FakePool()
+    es.pooled_send(pool, msg("enegren@demo.gigsfill.com"))
+    assert pool.sent[0].get_all("To") == ["admin@gigsfill.com"]
+    assert len(pool.sent[0].get_all("Subject")) == 1
+
+
+def test_a_pooled_send_leaves_a_real_recipient_alone(wired):
+    pool = FakePool()
+    es.pooled_send(pool, msg("artist@gmail.com"))
+    assert pool.sent[0]["To"] == "artist@gmail.com"
+    assert not pool.sent[0]["Subject"].startswith("[DEMO")
+
+
+def test_a_pooled_send_refuses_when_there_is_no_admin(db, monkeypatch):
+    """Fails closed, like the transport: returns False so the caller does
+    not then retry the same message down a per-call connection."""
+    import backend.db as bdb
+    monkeypatch.setattr(bdb, "SessionLocal", lambda: db)
+    monkeypatch.setattr(db, "close", lambda: None)
+    pool = FakePool()
+    assert es.pooled_send(pool, msg("wolfecanyon@demo.gigsfill.com")) is False
+    assert pool.sent == [], "a message that can only bounce was sent anyway"
+    row = db.execute(text("SELECT status, transport FROM email_log")).mappings().first()
+    assert row["status"] == "failed" and row["transport"] == "blocked"
+
+
+def test_a_pooled_send_is_recorded_in_the_email_log(wired):
+    es.pooled_send(FakePool(), msg("artist@gmail.com"), "gig_cancelled", 7)
+    row = wired.execute(text(
+        "SELECT to_email, template_key, user_id, status, transport "
+        "FROM email_log")).mappings().first()
+    assert row["to_email"] == "artist@gmail.com"
+    assert row["template_key"] == "gig_cancelled"
+    assert row["user_id"] == 7
+    assert row["status"] == "sent" and row["transport"] == "smtp-pooled"
+
+
+def test_a_failed_pooled_send_is_recorded_and_re_raised(wired):
+    """The callers catch the exception and fall back to a per-call send, so
+    it has to propagate — but the attempt must not vanish from the log."""
+    with pytest.raises(RuntimeError):
+        es.pooled_send(FakePool(raises=RuntimeError("pool died")),
+                       msg("artist@gmail.com"), "gig_cancelled")
+    row = wired.execute(text(
+        "SELECT status, transport, error FROM email_log")).mappings().first()
+    assert row["status"] == "failed" and row["transport"] == "smtp-pooled"
+    assert "pool died" in row["error"]
+
+
+def test_no_pooled_path_sends_down_a_connection_directly(db):
+    """Structural, so a fourth pooled sender cannot quietly skip the guard.
+
+    Each of these three used to call `.send_message` on its own pooled
+    connection. If one reappears, mail to a demo address leaves the
+    platform the moment SMTP is reachable.
+    """
+    import pathlib
+    for rel, var in (("backend/services/email_dispatch.py", "_smtp"),
+                     ("backend/routes/admin_payments.py", "_pool"),
+                     ("backend/email_service.py", "_smtp_server")):
+        src = pathlib.Path(rel).read_text()
+        assert f"{var}.send_message(" not in src, (
+            f"{rel} sends down {var} directly — it must go through "
+            "email_service.pooled_send so the demo redirect applies")

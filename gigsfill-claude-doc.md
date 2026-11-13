@@ -2,11 +2,29 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** November 12, 2026.
+**Last updated:** November 13, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-11-13g (Verification pass: the demo redirect was missing from three send paths, and a deploy had left files root-owned):**
+
+  Asked to clean up, then to re-verify. Two of the three things flagged turned out **not** to need the fix proposed for them, and the pass found two real defects neither of them was about.
+
+  **The demo-address redirect did not cover the pooled senders.** It lived inside `_smtp_send`, and three paths never call it — `email_dispatch`'s cancellation batch, `EmailService`'s batched notifications, and `admin_payments`' action mail each reuse one SMTP session for a whole batch and sent straight down it. In production this was harmless for exactly one reason: `smtp_pooling_supported()` returns `not zoho_mail.is_configured()`, so with the Zoho API configured the pooled branch is **dead code on this droplet** (verified at runtime with `.env` loaded, as the units run — a bare shell reports the opposite because it never loads it, which nearly produced a false alarm in both directions). Demo isolation on those three paths therefore rested on a transport being **unavailable** rather than on a guard — the same shape as the 2026-11-13 near-miss where a demo venue's reminder was addressed to six real artists and only the broken transport stopped it.
+
+  The redirect is now `email_service._apply_demo_redirect(msg, …) -> bool` (False = do not send), and `email_service.pooled_send(pool, msg, …)` wraps redirect + send + `_log_email` for all three call sites. That also removes the triplicated logging each of them had grown, so a fourth pooled path cannot forget either half.
+
+  **A deploy had left files root-owned, and one of them was a live bug.** `sudo cp` without the `chown` this doc prescribes had left `self_pay_billing.py`, `member_availability.py` and `gig_spec.py` root-owned (all three heavily imported), plus the hero video inside a `www-data` upload directory. Worse: **7 of the 8 per-artist directories under `uploads/ext_flyers/` were root-owned and not writable by www-data**, so `_flyer_dir()`'s write would have raised `PermissionError` for artists 2,3,4,5,8,9,12, and `_prune_ext_flyers` would have failed its `unlink` while still nulling `flyer_path` — orphaning the file on disk. The directories were empty, so nothing was lost; the next upload by one of those artists would have failed. Fixed, and verified by an actual write+unlink as `www-data` in each.
+
+  **Two flagged items were left alone, deliberately.** Clearing `email_verified` on the two demo accounts would have been wrong: `EmailVerificationMiddleware` (`main.py:612`) returns **403** on every non-GET `/api/` request from a non-admin whose flag is falsy, and both demo users are `is_admin='false'` — it would have left the demo accounts able to read but unable to post, book or cancel, to correct an inaccuracy the transport redirect already neutralizes. And no bounce could have suppressed those addresses: the poller only flips `artist_invitations` rows with `status='pending'` matching the address, and venue-owner addresses are not invitation rows. The IMAP poll connects fine and reports `0 unseen` because those bounces had already been read.
+
+  **Still open:** `venue_pays_direct` is computed in `/api/gigs/public` — the one gig surface that displays **no money at all** (the public modal in `public-gigs.js` is hand-built and lists no pay), while the artist's booking calendar loads `/gigs`. So it cannot do the job its comment describes from where it sits. The disclosure itself is not missing: `data.pays` in `gig-modal.js` renders it on both sides at the point of booking. Either drop the subquery and retarget its two tests onto `mode_for_gig`, or move it to `/gigs` and badge the calendar card — an owner decision, left pending.
+
+  *Verification:* 7 new tests, 4 deliberate breakages, 4 caught. Two pre-existing source-scanning tests in `test_admin_email_log.py` legitimately broke on the refactor and were updated to the new shape (one of them also had its scan scoped to `backend/`, since sweeping the whole checkout made a test that asserts `.send_message(` is *absent* read as a send site). **1495 passing.**
+
+  Files: `backend/email_service.py`, `backend/services/email_dispatch.py`, `backend/routes/admin_payments.py`, `tests/test_demo_address_bounces.py`, `tests/test_admin_email_log.py`.
 
 - **2026-11-13f (Showcases: audited, and the one thing actually missing was a label):**
 
@@ -6132,6 +6150,8 @@ The `CONTRACT_NOTIFICATION_TYPES` constant lists the notification types tied to 
   - `user_has_email_enabled(user_id, notification_type)` — checks `email_preferences`. Default ON for transactional emails. Default OFF only for the long-lead-time blasts in the module-level `BLAST_OFF_DEFAULTS` constant (`venue_open_gig_4w`, `venue_open_gig_2w`). Urgent blasts (`_1w`, `_36h`, cancellation blasts) default ON.
   - `send_notification_email(user_email, user_id, notification_type, variables)` — orchestrates all of the above + actual SMTP send via `_smtp_send`
 - `_smtp_send` is the **single transport chokepoint for all outbound mail**. Despite the name it is transport-agnostic: it prefers the Zoho Mail HTTPS API when configured and falls back to real SMTP (465 SSL / 587 STARTTLS / plain w/ try-STARTTLS) otherwise. Anything that sends mail must call it rather than touching `smtplib` directly.
+- **The one exception is a pooled send, and it has its own chokepoint.** Three batch senders reuse a single SMTP session across a whole batch, so they cannot call `_smtp_send` (which opens its own connection per message): `email_dispatch._cancel_send`, `EmailService.send_notification_email` when handed an `_smtp_server`, and `admin_payments._send_admin_email`. All three must go through **`email_service.pooled_send(pool, msg, template_key=None, user_id=None)`**, which applies the demo-address redirect, sends, and writes the `email_log` row. It returns `False` when the message must not be sent (a demo address with no admin to redirect to) — callers must treat that as final and **not** fall back to a per-call send; it re-raises a pool failure after logging it, which is what the callers' fallback is for. Never call `.send_message()` on a pooled connection directly: it reaches neither the redirect nor the log, and a test asserts no module does.
+- Both guards live in `_apply_demo_redirect(msg, …) -> bool`, shared by `_smtp_send` and `pooled_send`, so a demo address cannot leave the platform down any send path. Note that pooling is **off whenever the Zoho API is configured** (`smtp_pooling_supported()` returns `not zoho_mail.is_configured()`), so in production these three branches are dead — do not let that fact become the guard, which is what it silently was until 2026-11-13.
 - On SMTP failure, throttled admin alert via `_alert_admin_smtp_failure` (1 per 15 min).
 
 ### Transport — why it is not SMTP (2026-09-22)

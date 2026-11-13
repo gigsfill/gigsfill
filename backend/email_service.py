@@ -221,6 +221,73 @@ def _log_email(msg, status, transport, error=None, template_key=None, user_id=No
         logger.warning("email_log write failed: %s", err)
 
 
+def _apply_demo_redirect(msg, template_key=None, user_id=None):
+    """Point mail addressed to a demo account at the admin instead.
+
+    Those addresses sit on a domain with no DNS record, so sending produces
+    a 550 NXDOMAIN bounce and nothing else -- see services/demo_mail.py.
+
+    Returns False when the message must NOT be sent (a demo address with no
+    admin to redirect to); True when the caller may go ahead, with `msg`
+    rewritten in place if a redirect applied.
+
+    2026-11-13: lifted out of `_smtp_send` so the pooled senders can call it
+    too. They bypass `_smtp_send` entirely, which left demo isolation on
+    those paths resting on the fact that pooling is disabled whenever the
+    Zoho API is configured -- i.e. on a transport being unavailable rather
+    than on a guard. That is the shape of the near-miss on 2026-11-13, where
+    a demo venue's reminder reached six real artists and only a broken
+    transport stopped it. The guard belongs on every send path.
+    """
+    try:
+        from backend.services import demo_mail as _dm
+        _to_demo = _dm.redirect_for_address(msg.get("To") if msg else None)
+        if _to_demo is False:
+            _log_email(msg, "failed", "blocked",
+                       "demo address and no admin to redirect to",
+                       template_key, user_id)
+            logger.warning("not sending to demo address %s — no admin address",
+                           msg.get("To") if msg else None)
+            return False
+        if _to_demo:
+            _orig = msg.get("To")
+            del msg["To"]
+            msg["To"] = _to_demo
+            _subj = msg.get("Subject") or ""
+            del msg["Subject"]
+            msg["Subject"] = _dm.label(None, _orig) + _subj
+            logger.info("demo address %s — delivering to %s instead",
+                        _orig, _to_demo)
+    except Exception as _dm_err:
+        logger.warning("demo-address redirect skipped: %s", _dm_err)
+    return True
+
+
+def pooled_send(pool, msg, template_key=None, user_id=None):
+    """Send `msg` over an already-open SMTP connection.
+
+    The pooled senders (email_dispatch's cancellation batch, EmailService's
+    batched notifications, admin_payments' action mail) reuse one SMTP
+    session for a whole batch, so they cannot go through `_smtp_send`. That
+    left each of them re-implementing the two things `_smtp_send` does
+    around the actual delivery -- the demo redirect and the email_log row --
+    and the redirect was missing from all three. One helper so a fourth
+    pooled path cannot forget either.
+
+    Raises whatever the pool raises, after logging the failure; callers
+    already fall back to a per-call `_smtp_send`.
+    """
+    if not _apply_demo_redirect(msg, template_key, user_id):
+        return False
+    try:
+        pool.send_message(msg)
+    except Exception as err:
+        _log_email(msg, "failed", "smtp-pooled", err, template_key, user_id)
+        raise
+    _log_email(msg, "sent", "smtp-pooled", None, template_key, user_id)
+    return True
+
+
 def _smtp_send(server_host, port, username, password, msg,
                template_key=None, user_id=None):
     """Single chokepoint for outbound mail.
@@ -239,30 +306,8 @@ def _smtp_send(server_host, port, username, password, msg,
     Everything that sends mail should call this rather than touching
     smtplib directly, so transport stays one decision in one place.
     """
-    # Mail addressed to a demo account goes to the admin instead. Those
-    # addresses are on a domain with no DNS record, so sending produces a
-    # 550 NXDOMAIN bounce and nothing else -- see services/demo_mail.py.
-    try:
-        from backend.services import demo_mail as _dm
-        _to_demo = _dm.redirect_for_address(msg.get("To") if msg else None)
-        if _to_demo is False:
-            _log_email(msg, "failed", "blocked",
-                       "demo address and no admin to redirect to",
-                       template_key, user_id)
-            logger.warning("not sending to demo address %s — no admin address",
-                           msg.get("To") if msg else None)
-            return
-        if _to_demo:
-            _orig = msg.get("To")
-            del msg["To"]
-            msg["To"] = _to_demo
-            _subj = msg.get("Subject") or ""
-            del msg["Subject"]
-            msg["Subject"] = _dm.label(None, _orig) + _subj
-            logger.info("demo address %s — delivering to %s instead",
-                        _orig, _to_demo)
-    except Exception as _dm_err:
-        logger.warning("demo-address redirect skipped: %s", _dm_err)
+    if not _apply_demo_redirect(msg, template_key, user_id):
+        return
 
     try:
         from backend.services import zoho_mail
@@ -740,12 +785,13 @@ class EmailService:
             
             # Send email — reuse connection if provided
             if _smtp_server is not None:
-                # A pooled connection bypasses the transport function, so the
-                # log row has to be written here or batched sends would be
-                # the one thing missing from the record.
-                _smtp_server.send_message(msg)
-                _log_email(msg, "sent", "smtp-pooled", None,
-                           notification_type, user_id)
+                # A pooled connection bypasses the transport function, so
+                # the demo redirect and the log row both have to come from
+                # pooled_send. False means the message was deliberately not
+                # sent (demo address, no admin to redirect to).
+                if not pooled_send(_smtp_server, msg,
+                                   notification_type, user_id):
+                    return False
             else:
                 _smtp_send(self.smtp_server, self.smtp_port, self.smtp_username,
                            self.smtp_password, msg,

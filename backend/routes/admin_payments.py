@@ -165,12 +165,12 @@ def _send_admin_email(db, recipients, template_name, variables):
                 msg['X-Mailer'] = 'GigsFill'
                 msg.attach(MIMEText(body, 'html'))
                 if _pool is not None:
-                    _pool.send_message(msg)
-                    # A pooled send bypasses _smtp_send, so the record has
-                    # to be written here or this path is invisible in the
-                    # admin email log.
-                    from backend.email_service import _log_email
-                    _log_email(msg, "sent", "smtp-pooled", None, "admin_action", None)
+                    # A pooled send bypasses _smtp_send, so the demo
+                    # redirect and the email_log row both come from
+                    # pooled_send instead.
+                    from backend.email_service import pooled_send
+                    if not pooled_send(_pool, msg, "admin_action", None):
+                        continue
                 else:
                     _smtp_send(email_service.smtp_server, email_service.smtp_port,
                                email_service.smtp_username, email_service.smtp_password, msg)

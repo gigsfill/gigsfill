@@ -120,20 +120,33 @@ def test_the_transport_logs_a_failed_send_and_still_raises(logdb, monkeypatch):
 
 def test_the_pooled_path_is_logged_too():
     """A pooled SMTP connection bypasses the transport function, so batched
-    sends would otherwise be the one thing missing from the record."""
+    sends would otherwise be the one thing missing from the record.
+
+    2026-11-13: the logging moved into `pooled_send`, which also applies the
+    demo-address redirect the pooled paths were missing. Either spelling
+    satisfies the requirement — what must not happen is the bare
+    `.send_message()` this test was written to catch.
+    """
     from pathlib import Path
     src = (Path(es.__file__)).read_text()
     fn = src[src.index("# Send email — reuse connection if provided"):]
     fn = fn[:fn.index("logger.info(f\"SUCCESS")]
-    assert "_log_email(msg" in fn
+    assert "_log_email(msg" in fn or "pooled_send(" in fn
+    assert "_smtp_server.send_message(" not in fn, (
+        "a pooled send that skips pooled_send reaches neither the log "
+        "nor the demo-address redirect")
 
 
 def test_every_send_site_goes_through_the_logged_transport():
     """If this drops, some feature is sending mail off the record."""
     import pathlib
     root = pathlib.Path(es.__file__).resolve().parents[1]
+    # Application code only. Scanning the whole checkout also swept up the
+    # test suite, where a test that asserts ".send_message(" does not appear
+    # in a module reads as a send site itself (2026-11-13).
+    scan_root = root / "backend"
     direct = []
-    for f in root.rglob("*.py"):
+    for f in scan_root.rglob("*.py"):
         if ".bak" in f.name or f.name in ("email_service.py", "zoho_mail.py"):
             continue
         for i, line in enumerate(f.read_text().splitlines(), 1):
