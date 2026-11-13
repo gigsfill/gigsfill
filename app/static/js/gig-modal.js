@@ -168,6 +168,29 @@ async function renderGigModal(data, callbacks = {}) {
                <div style="color:var(--text-primary);">${_esc(data.notes)}</div>`;
     }
   }
+
+  /* Who pays the artist — the last row of the header, on BOTH sides.
+   *
+   * 2026-11-13, the owner: "on artist and venue pages, do the gig details
+   * specify who is paying the artist?... add a line 'Who Pays Gig Fee?',
+   * then a line of text saying either of the two options". The label says
+   * "the artist" rather than "gig fee", at their choice: in this codebase
+   * "gig fee" has meant both the platform fee and the artist's pay, and
+   * that ambiguity is what printed "a GigsFill service fee of 100%" on
+   * every venue's Payments tab for months.
+   *
+   * The sentence comes from the server (services/billing_mode.disclosure)
+   * so this surface, the emails and the contract cannot word it three
+   * ways — and so the tense is right: the arrangement in force when the
+   * gig ENDS governs it, meaning an upcoming gig says what will happen
+   * and a finished one says what did. */
+  if (data.pays && (data.pays.artist || data.pays.venue)) {
+    const _p = data.pays;
+    const _say = _isVenueView ? _p.venue : _p.artist;
+    const _warn = _p.mode !== 'full_service';
+    html += `<div style="font-weight:600;color:var(--text-primary);">${_esc(_p.label)}:</div>
+             <div style="color:${_warn ? '#fbbf24' : 'var(--text-primary)'};">${_esc(_say)}</div>`;
+  }
   html += `</div>`;
 
   /* ── Gig-level banners ────────────────────────────────────────────────── */
@@ -188,6 +211,10 @@ async function renderGigModal(data, callbacks = {}) {
   // free-trial venue still sees the trial context. Skipped on past /
   // in-progress gigs since it's history at that point (post-facto is
   // covered by the "🎟 Free Trial" pill in the Payments dashboards).
+  // `is_free_trial` means a FREE TRIAL now. It used to be set for self-pay
+  // venues as well — both set `payments_suspended` — so a self-pay gig
+  // carried a banner reading "🎟 Free Trial Venue". Self-pay is covered by
+  // the "Who pays the artist" row above instead.
   if (data.is_free_trial && !isPast && !isInProgress) {
     const _ftMsg = (vType === 'artist')
       ? `<strong>${_esc(data.venue_name)}</strong> is on GigsFill Free Trial. If you book this gig, <strong>${_esc(data.venue_name)}</strong> will pay you directly &mdash; GigsFill won't process the payment or send anything to your Stripe account.`

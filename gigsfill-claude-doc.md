@@ -8,6 +8,27 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-13b (Who pays the artist, said once and shown everywhere it matters):**
+
+  The owner asked whether gig details say who is paying. **They mostly did not, and where they did they said the wrong thing.**
+
+  * `venue_pays_direct` was computed in exactly one query (`routes/gigs.py`) and **rendered by nothing**. The 2026-11-09 entry calls artist disclosure "the part that matters most"; the flag was added and never consumed.
+  * A **self-pay** gig was labelled **"🎟 Free Trial Venue"** in the gig modal and in four emails. `_venue_on_free_trial` and the modal's `_is_free_trial` both tested `payments_suspended` without checking `billing_mode`, and self-pay sets that same flag. Right instruction, wrong label — and on the venue side materially wrong, since *"your card will not be charged for this booking"* omitted the booking fee that was accruing.
+
+  **The label is "Who pays the artist", not "Who Pays Gig Fee?"** — the owner's call after I flagged that "gig fee" has meant both the platform fee and the artist's pay in this codebase, which is the ambiguity that printed *"a GigsFill service fee of 100%"* on every venue's Payments tab. It also matches the Payments-tab setting, so the two read as one thing.
+
+  **Scope: everywhere the money or an expectation appears**, not everywhere the title renders — the owner's words were "everywhere Gig Title appears", narrowed by agreement. Calendar bubbles, list rows and flyer artwork are skipped: a line there is clutter, and on public artwork it is wrong.
+
+  `services/billing_mode.disclosure()` is the single source: it returns the mode, a sentence for each side, and `settled`. The **tense follows the rule** — the arrangement in force when the gig ENDS governs it, so an upcoming gig says what *will* happen and a finished one what *did*. Saying "will be paid" about a gig last March and "was paid" about one tonight are different kinds of wrong, and both cost the line its credibility. `disclosure_vars()` flattens it for templates, setting exactly one of three mode flags because the renderer has sections but no inverted section.
+
+  Wired into: the gig modal payload (`pays`) and its header row on **both** sides, and the four booking/cancel emails. The free-trial banner now fires only for an actual free trial.
+
+  *Verification:* driven in Chromium against a seeded instance — `is_free_trial` stays **False** for a self-pay gig (the mislabel), both sentences correct per side, and the rendered header reads *"Who pays the artist: You do — pay the artist directly on the night. GigsFill is not collecting this money."* 14 tests, 5 deliberate breakages, 5 caught — including "modal shows the artist sentence to the venue" and "label drifts back to 'gig fee'". **1444 passing.**
+
+  Also, from the same message: the reminder dialog's heading is title-cased (**Remind Artists About This Gig**) and its Cancel button is no longer a black slab. It used a bare `btn`; the site's Cancel is `btn ghost`, but `.btn.ghost` only gains its border under `.modal-actions`, which this hand-built overlay does not have — so it is `btn ghost-outline`, the class whose own comment says it exists to give that treatment outside a modal. Measured: transparent background, 1px border, 6px radius.
+
+  Files: `backend/services/billing_mode.py`, `backend/routes/gig_modal.py`, `backend/services/email_dispatch.py`, `backend/email_templates.py`, `app/static/js/gig-modal.js` (`?v=37`), `app/static/js/gig-reminder.js` (`?v=20`), `tests/test_who_pays_disclosure.py` (new).
+
 - **2026-11-13a (The venue sees exactly who is being emailed, and can untick them):**
 
   The owner, after finding a demo venue had aimed a reminder at real artists: *"the venue can see all the artists on the list... click on '2 artists' and bring up another popup that lists them all, display 20 then have page nav on it... and, a step further would be a way for the user to uncheck an artist... so venue user sees everything that is going out to artists."*

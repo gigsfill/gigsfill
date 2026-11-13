@@ -894,13 +894,18 @@ def get_gig_modal_data(
     # isn't processing payment. Reads the same venue_payment_overrides
     # source as _create_booking_transaction / payout_scheduler / the
     # email dispatch helper — single source of truth.
+    # 2026-11-13: `payments_suspended` alone is set by BOTH a free trial
+    # and self-pay, so this flag labelled every self-pay gig "Free Trial
+    # Venue" — right instruction, wrong label, and for the venue
+    # materially wrong, since "your card will not be charged" omitted the
+    # booking fee that was accruing. The free-trial flag now means free
+    # trial, and `pays` answers the real question for all three cases.
     _is_free_trial = False
+    _pays = None
     try:
-        _ft = db.execute(
-            text("SELECT payments_suspended FROM venue_payment_overrides WHERE venue_id = :vid"),
-            {"vid": gig["venue_id"]}
-        ).mappings().first()
-        _is_free_trial = bool(_ft and _ft.get("payments_suspended"))
+        from backend.services import billing_mode as _bm
+        _is_free_trial = _bm.is_free_trial(db, gig["venue_id"])
+        _pays = _bm.disclosure(db, gig["id"], gig["venue_id"], gig.get("venue_name"))
     except Exception:
         pass
 
@@ -954,6 +959,11 @@ def get_gig_modal_data(
         "venue_id":      gig["venue_id"],
         "venue_name":    gig["venue_name"],
         "is_free_trial": _is_free_trial,
+        # Who pays the artist, in one place for every surface that shows
+        # it. Shaped by services/billing_mode.disclosure: the arrangement
+        # in force when the gig ENDS governs it, so an upcoming gig says
+        # what will happen and a finished one says what did.
+        "pays": _pays,
         "is_same_day":                  _is_same_day,
         "same_day_requires_approval":   _same_day_requires_approval,
         "will_require_venue_approval":  _will_require_venue_approval,

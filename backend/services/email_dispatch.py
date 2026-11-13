@@ -12,6 +12,27 @@ from backend.services.notification_service import format_time_12hr
 logger = logging.getLogger("gigsfill.services.email_dispatch")
 
 
+def _pays_vars(db, gig_id, venue_id, venue_name=None) -> dict:
+    """Who pays the artist, as template variables.
+
+    2026-11-13. Four templates carried a `{{#is_free_trial}}` block and
+    `_venue_on_free_trial` tested `payments_suspended` alone — which is
+    set by self-pay as well — so a SELF-PAY booking told the artist
+    "Free Trial venue" and told the venue "your card will not be charged
+    for this booking", omitting the booking fee that was accruing. Right
+    instruction, wrong label, and on the venue side materially wrong.
+
+    One helper, the same one the gig modal and the contract use, so the
+    sentence cannot be worded three ways.
+    """
+    try:
+        from backend.services import billing_mode as bm
+        return bm.disclosure_vars(db, gig_id, venue_id, venue_name)
+    except Exception as err:
+        logger.warning("could not build pays vars for gig %s: %s", gig_id, err)
+        return {}
+
+
 def _venue_on_free_trial(db, venue_id) -> bool:
     """Check if a venue is currently on Free Trial (payments suspended).
     Used to inject `is_free_trial` into email template variables so the
@@ -24,10 +45,16 @@ def _venue_on_free_trial(db, venue_id) -> bool:
         return False
     try:
         row = db.execute(
-            text("SELECT payments_suspended FROM venue_payment_overrides WHERE venue_id = :vid"),
+            text("SELECT payments_suspended, billing_mode FROM venue_payment_overrides "
+                 "WHERE venue_id = :vid"),
             {"vid": venue_id}
         ).mappings().first()
-        return bool(row and row.get("payments_suspended"))
+        if not (row and row.get("payments_suspended")):
+            return False
+        # A free trial and self-pay share this column; `billing_mode` is
+        # the only thing telling them apart. Without this test every
+        # self-pay booking was labelled "Free Trial venue".
+        return (row.get("billing_mode") or "").strip().lower() != "self_pay"
     except Exception:
         return False
 
@@ -431,6 +458,9 @@ def send_booking_emails(db, gig_id_or_details, slot_id: int = None, skip_artist:
                 'far_notice_artist': '',
                 'far_notice_venue': '',
                 'is_free_trial': _is_free_trial,
+                # Who pays the artist, worded once in billing_mode.
+                **_pays_vars(db, gig_id, gig["venue_id"],
+                             venue_vars.get('venue_name')),
                 **venue_vars,
             }
 
@@ -707,6 +737,9 @@ def send_cancellation_emails(db, gig_details: dict, cancellation_reason: str = "
             'gig_id': str(gig_id or ''),
             'date': format_email_date(gig_details.get('date', '')),
             'is_free_trial': _cx_is_free_trial,
+            **_pays_vars(db, gig_details.get('id') or gig_details.get('gig_id'),
+                         gig_details.get('venue_id'),
+                         gig_details.get('venue_name')),
             # FIX (May 2026): include time fields so cancellation emails can show
             # the slot/gig time. format_time_12hr returns '' for empty input.
             'start_time': format_time_12hr(gig_details.get('start_time', '')),

@@ -274,7 +274,7 @@
                   border-radius:12px;max-width:470px;width:100%;max-height:90vh;
                   overflow-y:auto;padding:22px;">
         <div style="font-size:1.05rem;font-weight:600;color:#e2e8f0;margin-bottom:4px;">
-          Remind artists about this gig
+          Remind Artists About This Gig
         </div>
         <div style="font-size:0.78rem;color:var(--text-gray,#94a3b8);margin-bottom:16px;">
           ${esc(p.date_label || p.date)} · ${p.open_slots} open slot${p.open_slots === 1 ? '' : 's'}
@@ -345,7 +345,7 @@
                                   font-size:0.8rem;line-height:1.5;"></div>
 
         <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px;">
-          <button type="button" id="remCancel" class="btn">Cancel</button>
+          <button type="button" id="remCancel" class="btn ghost-outline">Cancel</button>
           <button type="button" id="remSend" class="btn primary">Send Reminder</button>
         </div>
       </div>`;
