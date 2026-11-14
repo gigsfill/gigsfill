@@ -165,14 +165,22 @@ def test_the_feed_is_case_insensitive_about_the_stored_value(venue_rows):
     assert _mode(db, 21) == "self_pay", "a padded value must still match"
 
 
-def test_both_feeds_use_the_shared_definition(venue_rows):
-    """The rule lived in raw SQL inside one endpoint. Two feeds now show it,
-    and a second copy is how they drift apart."""
+def test_the_rule_is_not_hand_copied_into_a_feed(venue_rows):
+    """The rule lived in raw SQL inside an endpoint. It comes from
+    `billing_mode.mode_sql` now — a second copy is how two surfaces come to
+    disagree about the same venue, which is exactly what the missing TRIM
+    did between the card and the modal.
+
+    Exactly one feed selects it: `/gigs`, which requires a session and is
+    the only gig list that shows a pay figure.
+    """
     import pathlib
     src = pathlib.Path("backend/routes/gigs.py").read_text()
-    assert src.count("_billing_mode.mode_sql(") == 2, (
-        "both /gigs and /api/gigs/public must take the arrangement from "
-        "billing_mode.mode_sql")
+    assert src.count("_billing_mode.mode_sql(") == 1, (
+        "/gigs takes the arrangement from billing_mode.mode_sql, and no "
+        "other endpoint should select it")
+    assert "LOWER(COALESCE(vpo.billing_mode" not in src, (
+        "the rule is hand-written in SQL again")
     # The alias, not the word: the comment above the column explains what
     # this replaced, and may name it.
     assert "as venue_pays_direct" not in src.lower(), (

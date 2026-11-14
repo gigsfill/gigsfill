@@ -42,11 +42,25 @@ def test_the_artists_calendar_endpoint_selects_the_arrangement():
         "/gigs must carry the arrangement — it is where the pay is shown")
 
 
-def test_the_public_feed_still_selects_it_too():
+def test_the_public_feed_does_not_publish_the_arrangement():
+    """It must NOT be on /api/gigs/public.
+
+    That endpoint takes `get_optional_user`, so it answers anonymous
+    callers. A gig's own pay is published there deliberately — it is an
+    attribute of the offer. A venue's billing mode is not: it describes the
+    venue's commercial relationship with GigsFill, and selecting it told
+    anyone who could curl the URL which venues do not pay through the
+    platform. No public surface ever displayed it.
+
+    The disclosure belongs where an artist decides: `/gigs`, which requires
+    a session, plus the full sentence in the modal.
+    """
     src = GIGS.read_text()
     feed = src[src.index('@router.get("/api/gigs/public")'):]
     feed = feed[:feed.index("FROM gigs g")]
-    assert "_billing_mode.mode_sql(" in feed
+    assert "_billing_mode.mode_sql(" not in feed, (
+        "the public feed must not publish a venue's billing arrangement")
+    assert "as venue_pays_direct" not in feed.lower()
 
 
 def test_the_column_is_aliased_the_way_the_card_reads_it():

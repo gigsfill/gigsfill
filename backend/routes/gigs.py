@@ -1787,21 +1787,23 @@ def list_public_gigs(request: Request, db=Depends(get_db),
                     ) as artist_image,
                     COALESCE(a.id, sa.id) as booked_artist_id,
                     (SELECT COUNT(*) FROM gig_slots gs WHERE gs.gig_id = g.id AND gs.status IN ('booked','pending_contract','awaiting_venue_contract','pending_venue_approval')) as booked_slots_count,
-                    (SELECT COUNT(*) FROM gig_slots gs WHERE gs.gig_id = g.id) as total_slots_count,
-                    -- 2026-11-09: a self-pay venue pays its artists directly,
-                    -- so GigsFill is NOT holding or guaranteeing that money.
-                    -- Artists must know BEFORE they book: the pitch is
-                    -- "contract and payment handled", and on these gigs only
-                    -- the first half is true.
+                    (SELECT COUNT(*) FROM gig_slots gs WHERE gs.gig_id = g.id) as total_slots_count
+                    -- NOTE: who pays the artist is deliberately NOT selected
+                    -- here, though it was from 2026-11-09 to 2026-11-14 as
+                    -- `venue_pays_direct`, rendered by nothing.
                     --
-                    -- 2026-11-14: was `venue_pays_direct`, a self-pay-only
-                    -- flag on this endpoint alone -- which shows no money at
-                    -- all, so nothing ever rendered it, while the artist's
-                    -- own calendar (/gigs, where the pay figure IS shown)
-                    -- had no flag to render. Now the shared `mode_sql` on
-                    -- both, naming the arrangement rather than a boolean, so
-                    -- a free trial is not silently reported as full service.
-                    """ + _billing_mode.mode_sql("g.venue_id") + """
+                    -- This endpoint takes `get_optional_user`, so it answers
+                    -- anonymous callers. A gig's own pay IS published here on
+                    -- purpose (see the `_enrich_pay_summary` note below) --
+                    -- that is an attribute of the offer. A venue's billing
+                    -- mode is not: it describes the venue's commercial
+                    -- relationship with GigsFill, and publishing it told
+                    -- anyone who could curl this URL which venues do not pay
+                    -- through the platform. No public surface displayed it.
+                    --
+                    -- The disclosure belongs where an artist decides: `/gigs`
+                    -- (session required) feeds the booking calendar, and the
+                    -- gig modal gets the full sentence from `disclosure`.
                 FROM gigs g
                 JOIN venues v ON g.venue_id = v.id
                 LEFT JOIN artists a ON g.artist_id = a.id AND a.deleted_at IS NULL

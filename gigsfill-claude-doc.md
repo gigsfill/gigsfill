@@ -16,7 +16,7 @@ The list below tracks meaningful changes after the initial sync from the codebas
   * The artist's booking calendar loads **`/gigs`**, a different endpoint, which had no such column. That is the one artist-facing list that *does* print a dollar amount.
   * It was true for **self-pay only**, so a **free trial** — where GigsFill is equally not paying the artist — reported as full service. That is the case an artist is most likely to be surprised by.
 
-  **One definition, both feeds.** `billing_mode.mode_sql(venue_col)` returns a column expression yielding `full_service` / `self_pay` / `free_trial`, never NULL, as a single correlated subquery — `mode_for_gig` is the authority but runs several queries per gig, which is an N+1 across a calendar. Both endpoints now select it as `pays_mode`; the old boolean and its hand-written SQL are gone.
+  **One definition, and only the endpoint that needs it.** `billing_mode.mode_sql(venue_col)` returns a column expression yielding `full_service` / `self_pay` / `free_trial`, never NULL, as a single correlated subquery — `mode_for_gig` is the authority but runs several queries per gig, which is an N+1 across a calendar. **`/gigs` selects it as `pays_mode`; `/api/gigs/public` deliberately does not.** That endpoint takes `get_optional_user`, so it answers anonymous callers, and a venue's billing mode is not an attribute of a gig — it describes the venue's commercial relationship with GigsFill, and publishing it told anyone who could curl the URL which venues do not pay through the platform. (A gig's own `pay` *is* published there on purpose; per-slot financials are redacted. Worth knowing: no public surface renders `pay` either, which is pre-existing and left alone.) The old boolean and its hand-written SQL are gone.
 
   Writing it exposed a **SQL/Python parity bug** in the rule itself: `is_free_trial` compares `.strip().lower()`, and the SQL only lowered. A row holding `'  self_pay  '` read as self-pay in the modal and as a free trial on the card. `TRIM` added, and a test now asserts both sides agree on every spelling.
 
@@ -24,7 +24,7 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   The venue side is unchanged on purpose: a venue already learns this in three places (the Payments tab setting, the day-of reminder mail, and the modal). The artist had none.
 
-  *Verification:* 16 new tests, 5 deliberate breakages, 5 caught. The composed 120-column query was run against the **real production schema** read-only (33 rows, all `full_service`, which is correct — no venue is on either arrangement today), and the shipped `_paysPill` was executed out of the served file across seven cases: full service silent, self-pay and free trial labelled, today labelled, past silent, missing field and missing date both silent. **1513 passing.**
+  *Verification:* 16 new tests, 6 deliberate breakages, 6 caught. The composed 120-column query was run against the **real production schema** read-only (33 rows, all `full_service`, which is correct — no venue is on either arrangement today), and the shipped `_paysPill` was executed out of the served file across seven cases: full service silent, self-pay and free trial labelled, today labelled, past silent, missing field and missing date both silent. **1513 passing.**
 
   Files: `backend/services/billing_mode.py`, `backend/routes/gigs.py`, `app/static/js/artist.book-gigs.js`, `app/artist-book-gigs.html` (`?v=184`), `tests/test_who_pays_on_the_card.py`, `tests/test_self_pay_venues.py`.
 
