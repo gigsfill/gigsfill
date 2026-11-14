@@ -22,6 +22,10 @@ from backend.services.email_dispatch import (
     send_approval_request_emails, send_approval_decision_emails,
     format_pay_summary_with_sign, slot_has_door_terms,
 )
+# Who pays the artist. Imported as a module so the feed queries can embed
+# `mode_sql` — one definition of the rule, shared with the modal, the
+# emails and the contract rather than a second copy in raw SQL.
+from backend.services import billing_mode as _billing_mode
 from backend.rate_limiter import limiter
 
 
@@ -1539,7 +1543,15 @@ def list_gigs(request: Request, user=Depends(get_current_user), db=Depends(get_d
                          JOIN gig_contracts gc2 ON gc2.artist_id = a2.id
                          WHERE gc2.gig_id = g.id
                          ORDER BY gc2.id DESC LIMIT 1)
-                    ) as artist_name
+                    ) as artist_name,
+                    -- Who pays the artist. This is the one artist-facing list
+                    -- that prints a pay figure, and until 2026-11-14 it did
+                    -- so with no hint that on some venues GigsFill is not the
+                    -- one paying it. The card labels anything that is not
+                    -- full service; the modal gives the full sentence from
+                    -- `disclosure`, which is also the authority on gigs that
+                    -- have already ended (see mode_sql's docstring).
+                    """ + _billing_mode.mode_sql("g.venue_id") + """
                 FROM gigs g
                 JOIN venues v ON g.venue_id = v.id
                 LEFT JOIN artists a ON g.artist_id = a.id
@@ -1780,13 +1792,16 @@ def list_public_gigs(request: Request, db=Depends(get_db),
                     -- so GigsFill is NOT holding or guaranteeing that money.
                     -- Artists must know BEFORE they book: the pitch is
                     -- "contract and payment handled", and on these gigs only
-                    -- the first half is true. Surfaced on the feed so the
-                    -- booking UI can label the gig rather than have the
-                    -- artist find out afterwards.
-                    CASE WHEN (SELECT LOWER(COALESCE(vpo.billing_mode, ''))
-                                 FROM venue_payment_overrides vpo
-                                WHERE vpo.venue_id = g.venue_id) = 'self_pay'
-                         THEN 1 ELSE 0 END as venue_pays_direct
+                    -- the first half is true.
+                    --
+                    -- 2026-11-14: was `venue_pays_direct`, a self-pay-only
+                    -- flag on this endpoint alone -- which shows no money at
+                    -- all, so nothing ever rendered it, while the artist's
+                    -- own calendar (/gigs, where the pay figure IS shown)
+                    -- had no flag to render. Now the shared `mode_sql` on
+                    -- both, naming the arrangement rather than a boolean, so
+                    -- a free trial is not silently reported as full service.
+                    """ + _billing_mode.mode_sql("g.venue_id") + """
                 FROM gigs g
                 JOIN venues v ON g.venue_id = v.id
                 LEFT JOIN artists a ON g.artist_id = a.id AND a.deleted_at IS NULL

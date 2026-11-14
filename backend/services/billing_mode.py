@@ -141,6 +141,45 @@ def gig_end_utc(db, gig_id):
     return latest
 
 
+def mode_sql(venue_col="g.venue_id", alias="pays_mode"):
+    """SQL for a venue's CURRENT arrangement, for list endpoints.
+
+    `mode_for_gig` is the authority, but it runs several queries per gig --
+    fine for one modal, an N+1 across a calendar. This is the same rule as
+    `is_free_trial` plus the current mode, as one correlated subquery, so a
+    feed can label every row in the one query it already runs.
+
+    Two things it deliberately does NOT do:
+
+      * It does not read `venue_billing_mode_history`, so it is the CURRENT
+        arrangement, not the one that governed a gig which has already
+        ended. For an upcoming gig those are the same thing (the venue may
+        change it right up to the end, so current *is* what will happen).
+        For a finished gig they can differ, which is why callers must only
+        label gigs that have not ended and leave the settled answer to
+        `disclosure`.
+      * It does not collapse free trial into self-pay. Both mean the venue
+        pays the artist directly and GigsFill is not processing the money,
+        but they are different arrangements with different wording, and the
+        caller decides whether it cares about the difference.
+
+    Returns a column expression aliased as `alias`, yielding one of
+    FULL_SERVICE / SELF_PAY / FREE_TRIAL -- never NULL.
+    """
+    return (
+        "COALESCE((SELECT CASE"
+        f"   WHEN COALESCE(vpo.payments_suspended, 0) != 1 THEN '{FULL_SERVICE}'"
+        # TRIM as well as LOWER, because `is_free_trial` compares
+        # `.strip().lower()` -- without it a hand-edited row holding
+        # '  self_pay  ' reads as self-pay in Python and as a free trial
+        # here, and the two surfaces would disagree about the same venue.
+        f"   WHEN LOWER(TRIM(COALESCE(vpo.billing_mode, ''))) = '{SELF_PAY}' THEN '{SELF_PAY}'"
+        f"   ELSE '{FREE_TRIAL}' END"
+        "   FROM venue_payment_overrides vpo"
+        f"  WHERE vpo.venue_id = {venue_col}), '{FULL_SERVICE}') AS {alias}"
+    )
+
+
 def mode_for_gig(db, gig_id, venue_id=None):
     """The arrangement that governs this gig: the one in force when it ended.
 

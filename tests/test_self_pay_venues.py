@@ -111,38 +111,70 @@ def test_billing_mode_defaults_to_full_service_when_absent(venue_rows):
 
 # ── the artist-facing disclosure ──────────────────────────────────────────
 
-def test_the_feed_flag_marks_only_self_pay_venues(venue_rows):
-    """`venue_pays_direct` on /api/gigs/public is how an artist learns they
-    will be paid by the venue, not by GigsFill — before they book, not after.
+def _mode(db, venue_id):
+    """Run the feed's own column expression for one venue."""
+    from backend.services import billing_mode as bm
+    sql = bm.mode_sql("g.venue_id").replace(" AS pays_mode", "")
+    return db.execute(
+        text(f"SELECT {sql} FROM (SELECT :vid AS venue_id) g"),
+        {"vid": venue_id}).scalar()
 
-    A free-trial venue also pays directly, but a free trial is a short
-    arrangement on a venue that is being onboarded, whereas self-pay is the
-    standing deal. The flag follows `billing_mode` alone so the two cannot be
-    conflated. This asserts the same CASE the feed query uses.
+
+def test_the_feed_names_the_arrangement_rather_than_flagging_one(venue_rows):
+    """How an artist learns who will pay them — before they book, not after.
+
+    This was `venue_pays_direct`, a boolean that was true for self-pay only.
+    It reported a FREE TRIAL as full service, which is the one case where
+    the artist is most likely to be surprised: on a trial GigsFill is not
+    processing the money either. Naming the arrangement keeps all three
+    distinguishable, and leaves the caller to decide whether it cares which
+    kind of direct payment it is.
     """
     db = venue_rows
     db.execute(text("INSERT INTO venue_payment_overrides (venue_id, payments_suspended, billing_mode) "
                     "VALUES (10, 1, 'self_pay')"))
     db.execute(text("INSERT INTO venue_payment_overrides (venue_id, payments_suspended) "
                     "VALUES (11, 1)"))          # free trial
+    db.execute(text("INSERT INTO venue_payment_overrides (venue_id, payments_suspended, billing_mode) "
+                    "VALUES (13, 0, 'full_service')"))
     db.commit()
 
-    def flag(venue_id):
-        return db.execute(text("""
-            SELECT CASE WHEN (SELECT LOWER(COALESCE(vpo.billing_mode, ''))
-                                FROM venue_payment_overrides vpo
-                               WHERE vpo.venue_id = :vid) = 'self_pay'
-                        THEN 1 ELSE 0 END"""), {"vid": venue_id}).scalar()
-
-    assert flag(10) == 1, "a self-pay venue must be disclosed"
-    assert flag(11) == 0, "a free trial is not the standing self-pay deal"
-    assert flag(12) == 0, "a venue with no override is fully processed"
+    assert _mode(db, 10) == "self_pay", "a self-pay venue must be disclosed"
+    assert _mode(db, 11) == "free_trial", "a free trial pays directly too"
+    assert _mode(db, 12) == "full_service", "no override row means fully processed"
+    assert _mode(db, 13) == "full_service", "payments not suspended = full service"
 
 
-def test_the_flag_is_case_insensitive_about_the_stored_value():
-    """`LOWER(COALESCE(...))` guards against a hand-edited row reading
-    'Self_Pay' and silently dropping the disclosure."""
-    import re
-    src = open("backend/routes/gigs.py").read()
-    m = re.search(r"LOWER\(COALESCE\(vpo\.billing_mode[^)]*\)\)", src)
-    assert m, "the feed must lower-case billing_mode before comparing"
+def test_the_arrangement_is_never_null(venue_rows):
+    """A NULL would be falsy in JS and render as full service — the one
+    wrong answer that shows no warning at all."""
+    assert _mode(venue_rows, 99999) is not None
+
+
+def test_the_feed_is_case_insensitive_about_the_stored_value(venue_rows):
+    """Guards a hand-edited row reading 'Self_Pay' from silently dropping
+    the disclosure. Asserted by running the expression, not by grepping for
+    a LOWER() that could be anywhere in the file."""
+    db = venue_rows
+    db.execute(text("INSERT INTO venue_payment_overrides (venue_id, payments_suspended, billing_mode) "
+                    "VALUES (20, 1, 'Self_Pay')"))
+    db.execute(text("INSERT INTO venue_payment_overrides (venue_id, payments_suspended, billing_mode) "
+                    "VALUES (21, 1, '  SELF_PAY  ')"))
+    db.commit()
+    assert _mode(db, 20) == "self_pay"
+    assert _mode(db, 21) == "self_pay", "a padded value must still match"
+
+
+def test_both_feeds_use_the_shared_definition(venue_rows):
+    """The rule lived in raw SQL inside one endpoint. Two feeds now show it,
+    and a second copy is how they drift apart."""
+    import pathlib
+    src = pathlib.Path("backend/routes/gigs.py").read_text()
+    assert src.count("_billing_mode.mode_sql(") == 2, (
+        "both /gigs and /api/gigs/public must take the arrangement from "
+        "billing_mode.mode_sql")
+    # The alias, not the word: the comment above the column explains what
+    # this replaced, and may name it.
+    assert "as venue_pays_direct" not in src.lower(), (
+        "the old self-pay-only boolean is gone; it reported a free trial as "
+        "full service and nothing rendered it")

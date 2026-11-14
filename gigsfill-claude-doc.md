@@ -2,11 +2,31 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** November 13, 2026.
+**Last updated:** November 14, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-11-14a (Who pays the artist, on the list the artist actually reads):**
+
+  The last loose end from the who-pays work: `venue_pays_direct` was computed and rendered by nothing. It could not have worked where it sat, for three separate reasons.
+
+  * It was on **`/api/gigs/public`**, which feeds the public city page and the venue profile — and neither shows a **pay figure at all**, so there was no money for it to qualify.
+  * The artist's booking calendar loads **`/gigs`**, a different endpoint, which had no such column. That is the one artist-facing list that *does* print a dollar amount.
+  * It was true for **self-pay only**, so a **free trial** — where GigsFill is equally not paying the artist — reported as full service. That is the case an artist is most likely to be surprised by.
+
+  **One definition, both feeds.** `billing_mode.mode_sql(venue_col)` returns a column expression yielding `full_service` / `self_pay` / `free_trial`, never NULL, as a single correlated subquery — `mode_for_gig` is the authority but runs several queries per gig, which is an N+1 across a calendar. Both endpoints now select it as `pays_mode`; the old boolean and its hand-written SQL are gone.
+
+  Writing it exposed a **SQL/Python parity bug** in the rule itself: `is_free_trial` compares `.strip().lower()`, and the SQL only lowered. A row holding `'  self_pay  '` read as self-pay in the modal and as a free trial on the card. `TRIM` added, and a test now asserts both sides agree on every spelling.
+
+  **What the card shows, and what it deliberately does not.** A pill beside the pay — *"Venue pays you direct"* — on anything that is not full service, in the same amber the modal uses for the same fact. It is suppressed on gigs that have **already ended**: `pays_mode` is the venue's CURRENT arrangement, which is exactly what governs an *upcoming* gig (the venue may change it until the gig ends), but for a finished gig the arrangement in force when it ended is what counts, and only `disclosure` reads `venue_billing_mode_history`. So a past card says nothing rather than risk asserting the wrong thing about money. `_todayIso` is built from local date parts, not `toISOString()`, which is UTC and would drop the pill from tonight's gigs for anyone west of UTC through their whole evening.
+
+  The venue side is unchanged on purpose: a venue already learns this in three places (the Payments tab setting, the day-of reminder mail, and the modal). The artist had none.
+
+  *Verification:* 16 new tests, 5 deliberate breakages, 5 caught. The composed 120-column query was run against the **real production schema** read-only (33 rows, all `full_service`, which is correct — no venue is on either arrangement today), and the shipped `_paysPill` was executed out of the served file across seven cases: full service silent, self-pay and free trial labelled, today labelled, past silent, missing field and missing date both silent. **1513 passing.**
+
+  Files: `backend/services/billing_mode.py`, `backend/routes/gigs.py`, `app/static/js/artist.book-gigs.js`, `app/artist-book-gigs.html` (`?v=184`), `tests/test_who_pays_on_the_card.py`, `tests/test_self_pay_venues.py`.
 
 - **2026-11-13g (Verification pass: the demo redirect was missing from three send paths, and a deploy had left files root-owned):**
 

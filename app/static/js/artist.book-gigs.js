@@ -1231,7 +1231,15 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
     
     title.textContent = dateStr;
-    
+
+    // Today as YYYY-MM-DD, for the "who pays" pill below: it is shown only
+    // on gigs that have not ended, where the venue's current arrangement is
+    // still the one that will govern. Built from local parts, not
+    // toISOString(), which would shift the date by a day for anyone west of
+    // UTC for most of their evening.
+    const _t = new Date();
+    const _todayIso = `${_t.getFullYear()}-${String(_t.getMonth()+1).padStart(2,'0')}-${String(_t.getDate()).padStart(2,'0')}`;
+
     let content = `
       <div class="day-modal-content" style="
         display: flex;
@@ -1437,6 +1445,35 @@ document.addEventListener("DOMContentLoaded", async () => {
         return s.pay != null ? `$${parseFloat(s.pay || 0).toFixed(2)}` : '';
       };
 
+      /* Who pays the artist — the pill, next to the pay figure.
+       *
+       * 2026-11-14. This list prints a dollar amount, and the whole pitch
+       * is that GigsFill handles the contract AND the payment. On a
+       * self-pay venue, and on a free trial, only the first half is true:
+       * the venue pays the artist on the night and no payout is ever sent.
+       * The modal has carried that sentence since 2026-11-13, but an
+       * artist scanning a day of gigs decides which one to open from this
+       * card, so the figure must not sit here unqualified.
+       *
+       * Shown only while the gig has NOT ended. `pays_mode` is the venue's
+       * CURRENT arrangement, which is what governs an upcoming gig —
+       * precisely because the venue may change it right up to the end. For
+       * a gig already past, the arrangement in force when it ended is the
+       * one that counts, and only the modal (`disclosure`, via
+       * `mode_for_gig`) reads that history. So a past card says nothing
+       * rather than risk asserting the wrong thing about money.
+       *
+       * Amber matches the modal's treatment of the same fact. Both modes
+       * get one wording here; the modal names which it is.
+       */
+      const _paysPill = (() => {
+        const mode = g.pays_mode || 'full_service';
+        if (mode === 'full_service') return '';
+        if (!g.date || g.date < _todayIso) return '';
+        return `<span title="GigsFill is not processing payment for this gig — the venue pays you directly. Open the gig for details."
+          style="background:rgba(245,158,11,0.18);color:#fcd34d;border:1px solid rgba(245,158,11,0.4);padding:1px 7px;border-radius:999px;font-size:0.66rem;font-weight:600;white-space:nowrap;">Venue pays you direct</span>`;
+      })();
+
       let _inner;
       if (_isMultiSlot) {
         const _sortedSlots = [..._slotsList].sort(
@@ -1476,6 +1513,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             <span style="color:rgba(255,255,255,0.85);">${_gigTimeLabel}</span>
             <span>${artistDisplay || '<span style="opacity:0.75;">Open</span>'}</span>
             <span style="font-weight:700;">${payDisplay}</span>
+            ${_paysPill}
           </div>`;
       }
 
@@ -1502,6 +1540,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             <span style="font-size:1.05rem;">${_typeIcon}</span>
             <span style="color:var(--text, #e4e7eb);">${esc(g.venue_name)}</span>
             ${_venueLocation ? `<span style="color:var(--text-muted, #94a3b8);font-weight:500;font-size:0.82rem;">${_venueLocation}</span>` : ''}
+            ${_isMultiSlot ? _paysPill : ''}
             ${_isMultiSlot ? `<span style="font-size:0.78rem;color:var(--text-muted, #94a3b8);margin-left:auto;">${_gigTimeLabel}</span>` : ''}
           </div>
           <div style="font-size:0.76rem;color:var(--text-muted, #94a3b8);margin-top:4px;font-weight:500;">${_typeLine}</div>
