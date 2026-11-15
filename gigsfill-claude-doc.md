@@ -8,6 +8,21 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-15e (The artist's Book button swallowed the click: a payout gate blocking silently):**
+
+  Reported as *"artist looks at the gig, clicking book button just goes to calendar"* — the lineup picker never appeared. It was not the picker. `/api/gigs/630/lineup-choices` returns `ask: true` with all four rungs for that artist, and the journal shows **no** `lineup-choices`, **no** `booking-precheck` and **no** `book` request from the clicks at all. The only path that returns before the first fetch is `checkArtistPaymentMethod()`, and the `/api/onboarding/artist/1` hits at 17:45:44 and 17:45:52 — seconds after each click — are what its false branch fires.
+
+  **Two defects, and the artist in question was fully set up.** Artist 1 has a Connect account with `stripe_connect_onboarding_complete = 1` in `entity_payment_settings` and a W-9 certified 2026-08-06.
+
+  1. **The race.** `loadArtistPaymentSettings` early-returns on `window._artistAccessDenied`. The artist page sets that flag TRUE *synchronously*, on purpose, so other scripts hold off, and clears it only when the access-check fetch returns — reliably later than the flat `setTimeout(..., 300)` that fired the loader. So the loader usually returned immediately and neither `_artistConnectReady` nor `_artistW9Ready` was ever set. **Exactly the bug fixed in `onboarding-checklist.js` on 2026-10-21, in a second place nobody checked.** Same fix: poll until the flag resolves (`undefined` = no gate on this page, `false` = confirmed, `true` = pending or denied, give up after 10s).
+  2. **The silent block.** With those flags empty the gate refused, hid `#modalOverlay`, and called `showOnboardingChecklist()` — which returns at `onboarding-checklist.js:440` without rendering anything when the server says `all_complete`. And the server *does* say that for artist 1: the checklist and this gate read different facts. Gig modal gone, nothing shown, no booking. The gate now says what it is waiting on ("connect your payout account" / "file your W-9", singular or plural) with a button to the Payments tab, on a 900ms delay so a checklist that **is** coming still wins and this stays quiet.
+
+  Also removed a shadowed duplicate `checkArtistPaymentMethod` in `artist-book-gigs-init.js` — payout-only, bare `alert()`, dead because `artist-stripe-payment.js` is `defer`red and therefore assigns last. Both files load on `artist-book-gigs.html` and nowhere else, so reordering two script tags would have silently swapped which gate the Book button used.
+
+  **Two new DOM suites** (18 checks): `tests/js/artist_payout_gate_dom.js` (a ready artist passes untouched; a blocked one always gets a reason; no second dialog when the checklist does render; one missing step reads as one; unloaded flags still block but still explain) and `tests/js/artist_readiness_race_dom.js`, which loads the **real page markup** with its `<script>` tags stripped and injects the file under test. Reverting the timer makes it fail. Both harnesses were wrong before they were right — jsdom has no `fetch`, so the file's top-level call threw and aborted the script before the listener under test was ever registered, and a manual `DOMContentLoaded` dispatch on a still-parsing document ran the handler twice. A green harness that never ran the code is the failure mode worth naming.
+
+  Doc sections updated: this changelog, frontend pages (artist booking). 1584 passing, 3 skipped (the DOM suites need `npm install jsdom`).
+
 - **2026-11-15d (The lineup fees are the pay pill's own green box; the pay box shows what the gig pays):**
 
   **Each fee carries `.slot-pay-pill` itself**, not a copy of its colours — the venue: *"wrap the prices the same as the default pay, green box etc"*. `.slot-rung-pill` only narrows it, so the green, the border, the radius and the focus-within treatment cannot drift from the pay box above. (The `$` and the input need their own rules, because `.slot-pay-pill input.slot-pay-amount` is keyed to that one class name.)

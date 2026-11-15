@@ -1111,3 +1111,50 @@ def test_a_one_lineup_gig_keeps_a_one_rung_ladder(db):
     # A solo-only act still cannot take it -- one rung does not widen access.
     solo = {"id": 2, "band_formats": "Solo"}
     assert gp.choices_for_artist(gig, solo) == []
+
+
+# ── the Book button's payout gate, which swallowed the whole feature ──────
+#
+# The owner: "artist looks at the gig, clicking book button just goes to
+# calendar." The lineup picker was never reached. Two defects behind it:
+#
+#   1. `loadArtistPaymentSettings` fires on DOMContentLoaded and early-
+#      returns on `window._artistAccessDenied`, which the artist page sets
+#      TRUE synchronously and clears only when the access-check fetch
+#      returns. On a flat 300ms timer it usually returned immediately, so
+#      `_artistConnectReady` / `_artistW9Ready` were never set.
+#   2. `checkArtistPaymentMethod` then blocked, hid the gig modal, and
+#      called the onboarding checklist -- which renders NOTHING when the
+#      server says setup is complete. Gig modal gone, no explanation, no
+#      booking: the calendar.
+#
+# Artist 1 in production has a Connect account with onboarding_complete=1
+# and a certified W-9, so the gate was refusing a fully set-up artist.
+
+def _run_node_dom(script_rel):
+    import pathlib
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        import pytest
+        pytest.skip("node not available")
+    script = pathlib.Path(script_rel)
+    assert script.exists(), script_rel
+    res = subprocess.run(["node", str(script)], capture_output=True,
+                         text=True, timeout=120)
+    if "Cannot find module 'jsdom'" in (res.stderr or ""):
+        import pytest
+        pytest.skip("jsdom not installed (npm install jsdom)")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "PASS" in res.stdout
+    return res.stdout
+
+
+def test_the_payout_gate_never_blocks_silently():
+    """A block the artist cannot see is worse than no gate at all."""
+    _run_node_dom("tests/js/artist_payout_gate_dom.js")
+
+
+def test_readiness_loads_only_once_access_is_confirmed():
+    """The race that emptied the flags the gate reads."""
+    _run_node_dom("tests/js/artist_readiness_race_dom.js")

@@ -142,6 +142,43 @@ function checkArtistPaymentMethod() {
   if (typeof window.showOnboardingChecklist === 'function') {
     window.showOnboardingChecklist();
   }
+  // 2026-11-15: NEVER a silent dead end.
+  //
+  // The checklist renders nothing at all when the server says setup is
+  // complete (onboarding-checklist.js:440, `if (!data || data.all_complete)
+  // return`). This gate reads two window flags instead, set by fetches on
+  // page load. When they disagree — which a half-loaded page produces
+  // reliably — the artist clicked Book, the gig modal vanished, no checklist
+  // appeared, and they were left looking at the calendar with no idea why.
+  // Reported exactly that way: "clicking book button just goes to calendar".
+  //
+  // So if nothing came up, say what this gate is waiting on. The delay is
+  // longer than the checklist's own 600ms render delay so a checklist that
+  // IS coming wins and this stays quiet.
+  var _why = [];
+  if (!payoutReady) _why.push('connect your payout account');
+  if (!w9Ready) _why.push('file your W-9');
+  setTimeout(function () {
+    if (document.getElementById('onboardingOverlay')) return;   // checklist is up
+    if (typeof window.showStyledModal !== 'function') return;
+    var msg = _why.length
+      ? 'Before you can book a gig you need to ' + _why.join(' and ') + '. ' +
+        (_why.length > 1 ? 'Both live' : 'It lives') + ' in the Payments tab.'
+      : "We couldn't confirm your payout setup just now. Open the Payments " +
+        'tab to check it, then try booking again.';
+    window.showStyledModal(
+      'Finish your payout setup',
+      '<p style="margin:0;line-height:1.6;">' + msg + '</p>',
+      [
+        { text: 'Not now', style: 'ghost' },
+        { text: 'Open Payments', style: 'primary', onClick: function () {
+            if (typeof window.goToPaymentSettings === 'function') {
+              window.goToPaymentSettings();
+            }
+          } }
+      ]
+    );
+  }, 900);
   return false;
 }
 window.checkArtistPaymentMethod = checkArtistPaymentMethod;

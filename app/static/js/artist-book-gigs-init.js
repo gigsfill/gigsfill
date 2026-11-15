@@ -105,15 +105,14 @@ function goToPaymentSettings() {
   window.scrollTo(0, 0);
 }
 
-function checkArtistPaymentMethod() {
-  const complete = document.getElementById('artistConnectComplete');
-  if (!complete || complete.style.display === 'none') {
-    alert('Please connect your payout account in the Payments tab before booking gigs.');
-    return false;
-  }
-  return true;
-}
-window.checkArtistPaymentMethod = checkArtistPaymentMethod;
+// 2026-11-15: the older `checkArtistPaymentMethod` lived here and was dead
+// code with teeth. artist-stripe-payment.js defines the real one (payout
+// account AND W-9, and it surfaces the onboarding checklist), and because
+// that file is `defer`red it executes AFTER this one, so its assignment won
+// and this version never ran. It also only checked the payout half and used
+// a bare alert(). Removed rather than left shadowing: both files load on
+// artist-book-gigs.html and nowhere else, so reordering the two script tags
+// would have silently swapped which gate the Book button used.
 
 // === Block 4 of 5 ===
 (function () {
@@ -705,9 +704,33 @@ document.getElementById('toggleSearchGigs').addEventListener('click', function(e
 // ARTIST PAYMENT SETTINGS (Stripe Connect)
 // ==========================================
 
-// Load payment settings when page loads
+// Load payment settings when page loads.
+//
+// 2026-11-15: was `setTimeout(loadArtistPaymentSettings, 300)`, and
+// `loadArtistPaymentSettings` early-returns on `window._artistAccessDenied`.
+// On an artist page that flag is set to TRUE synchronously, on purpose, and
+// only flips to false when the access-check fetch returns — reliably later
+// than 300ms. So the loader usually returned straight away, neither
+// `_artistConnectReady` nor `_artistW9Ready` was ever set, and
+// `checkArtistPaymentMethod()` then refused to book for an artist whose
+// payout account and W-9 were both complete. The Book button hid the gig
+// modal and nothing came up: "clicking book button just goes to calendar".
+//
+// Same race, same shape and the same fix as onboarding-checklist.js:474 —
+// wait for the flag to RESOLVE instead of guessing how long it takes.
+// `undefined` means no access gate on this page, `false` means confirmed,
+// `true` means still pending or genuinely denied, which is why it gives up
+// after 10s rather than polling forever.
 document.addEventListener('DOMContentLoaded', function() {
-  setTimeout(loadArtistPaymentSettings, 300);
+  var waited = 0;
+  (function poll() {
+    if (window._artistAccessDenied === true) {
+      waited += 150;
+      if (waited > 10000) return;      // denied, or the check never resolved
+      return setTimeout(poll, 150);
+    }
+    loadArtistPaymentSettings();
+  })();
 });
 
 // ==========================================
