@@ -270,6 +270,120 @@ def ladder_for_new_gig(db, venue_id, artist_type, fallback_pay_dollars=None):
     return out
 
 
+class LineupError(ValueError):
+    """A booking named a lineup it may not have, or named none when the gig
+    needed one. Carries the message the route returns verbatim."""
+
+    def __init__(self, detail):
+        super().__init__(detail)
+        self.detail = detail
+
+
+def resolve_for_booking(db, gig_row, artist_id, slot_row=None, requested=None):
+    """(lineup, cents) to lock in for this booking, or (None, None) if flat.
+
+    Both booking endpoints call this -- `/gigs/{id}/book` and
+    `/gigs/{id}/slots/{sid}/book`, the latter twice counting the same-day
+    approval path. A second copy of this validation is how one path comes to
+    accept a lineup the other refuses, which on this feature means paying a
+    solo act a full band's fee.
+
+    Raises LineupError for the three refusals; returns (None, None) on a gig
+    with no ladder so every pre-existing booking is unaffected.
+    """
+    gig_row = dict(gig_row or {})
+    if not has_ladder(gig_row):
+        return None, None
+
+    artist_row = db.execute(
+        text("SELECT band_formats FROM artists WHERE id = :aid"),
+        {"aid": int(artist_id)}
+    ).mappings().first()
+    choices = choices_for_artist(gig_row, dict(artist_row or {}),
+                                 slot_row=slot_row)
+    if not choices:
+        raise LineupError(
+            "LINEUP_NOT_ACCEPTED: this gig isn't accepting any of the lineups "
+            "on your profile. Update your lineups or pick another gig."
+        )
+
+    if requested:
+        canon = canonical_lineup(requested)
+        if canon not in choices:
+            raise LineupError(
+                f"LINEUP_NOT_ALLOWED: choose one of {', '.join(choices)}.")
+        lineup = canon
+    elif len(choices) == 1:
+        # The common case. A full-band-only or solo-only act has exactly one
+        # valid answer, so booking stays one click and the UI never asks.
+        lineup = choices[0]
+    else:
+        raise LineupError(
+            f"LINEUP_REQUIRED: this gig pays by lineup — choose one of "
+            f"{', '.join(choices)}.")
+
+    return lineup, base_pay_cents(gig_row, lineup, slot_row=slot_row)
+
+
+def clean_payload(data):
+    """{column: cents} from an API payload, or {} when it says nothing.
+
+    Accepts `pay_ladder` as {lineup: dollars}. A lineup present with a blank
+    or null value is dropped, which is how the form says "not accepting this
+    lineup" -- distinct from 0, which would be a real $0 offer.
+    """
+    src = data.get("pay_ladder") if isinstance(data, dict) else None
+    if not isinstance(src, dict):
+        return {}
+    out = {}
+    for lineup, col in zip(LINEUPS, LADDER_COLUMNS):
+        if lineup not in src:
+            # tolerate the column name as a key too, so a client can echo
+            # back exactly what it was given
+            if col not in src:
+                continue
+            raw = src.get(col)
+        else:
+            raw = src.get(lineup)
+        if raw is None or str(raw).strip() == "":
+            continue
+        s = str(raw).strip().replace("$", "").replace(",", "")
+        try:
+            out[col] = int(round(float(s) * 100))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def save_ladder(db, gig_id, venue_id, data, artist_type=None):
+    """Write a new gig's ladder. Caller commits.
+
+    Written separately from the INSERT for the same reason
+    `gig_spec.save_overrides` is: gig creation already has several statement
+    shapes, and four more columns on each is how one path quietly misses
+    them. Both insert sites call this.
+
+    Precedence: an explicit `pay_ladder` in the payload, else a snapshot of
+    the venue's rate card, else nothing at all -- which leaves a flat gig
+    priced by `pay`, exactly as before this existed.
+    """
+    ladder = clean_payload(data if isinstance(data, dict) else {})
+    if not ladder:
+        at = artist_type
+        if at is None and isinstance(data, dict):
+            at = data.get("artist_type")
+        ladder = ladder_for_new_gig(db, venue_id, at)
+    if not ladder:
+        return {}
+
+    sets = ", ".join(f"{col} = :{col}" for col in ladder)
+    params = dict(ladder)
+    params["gid"] = int(gig_id)
+    db.execute(text(f"UPDATE gigs SET {sets} WHERE id = :gid"), params)
+    logger.info("[GIG PAY] gig %s ladder %s", gig_id, ladder)
+    return ladder
+
+
 def set_rate_card(db, venue_id, cells):
     """Replace a venue's rate card.
 

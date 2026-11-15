@@ -315,6 +315,12 @@ from backend.routes import gig_templates
 app.include_router(gig_templates.router)
 from backend.routes import door_settle
 app.include_router(door_settle.router)
+# Per-lineup gig pay (2026-11-15): the venue rate card, the booking-time
+# lineup choice, and the venue's post-show correction. Same shape as
+# door_settle above, for the same reason — both file a figure that has to
+# reach the payout before it fires.
+from backend.routes import lineup_fees
+app.include_router(lineup_fees.router)
 app.include_router(availability.router)
 app.include_router(waitlist.router)
 app.include_router(gig_modal_router)

@@ -257,3 +257,210 @@ def test_the_gig_does_not_read_the_card_after_creation(db):
             f"{fn.__name__} reads the venue rate card — a posted gig must "
             f"resolve from its own snapshot")
         assert "venue_default_fees" not in src, fn.__name__
+
+
+# ── snapshotting at gig creation ──────────────────────────────────────────
+
+def _seed_venue(db, venue_id):
+    """gigs.venue_id carries an FK, and venues.user_id carries one too."""
+    db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
+                    "email, password_hash, is_admin) VALUES "
+                    "(700, 'V', 'Owner', 'rate@example.com', 'x', 'false')"))
+    db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name) "
+                    "VALUES (:v, 700, 'Rate Card Room')"), {"v": venue_id})
+    db.commit()
+
+
+def test_an_explicit_ladder_in_the_payload_wins(db):
+    _seed_venue(db, 90)
+    gp.set_rate_card(db, 90, [("Live Band", "Solo", 10000)])
+    db.commit()
+    db.execute(text("INSERT INTO gigs (id, venue_id, date, pay, artist_type) "
+                    "VALUES (900, 90, '2099-01-01', 200, 'Live Band')"))
+    db.commit()
+    gp.save_ladder(db, 900, 90, {"artist_type": "Live Band",
+                                 "pay_ladder": {"Solo": 200, "Full Band": 400}})
+    db.commit()
+    row = db.execute(text("SELECT pay_solo, pay_duo, pay_full_band FROM gigs "
+                          "WHERE id = 900")).mappings().first()
+    assert row["pay_solo"] == 20000, "the payload must beat the rate card"
+    assert row["pay_full_band"] == 40000
+    assert row["pay_duo"] is None, "a lineup not in the payload stays unpriced"
+
+
+def test_no_payload_falls_back_to_the_rate_card(db):
+    _seed_venue(db, 91)
+    gp.set_rate_card(db, 91, [("Live Band", "Trio", 30000)])
+    db.commit()
+    db.execute(text("INSERT INTO gigs (id, venue_id, date, pay, artist_type) "
+                    "VALUES (910, 91, '2099-01-01', 200, 'Live Band')"))
+    db.commit()
+    gp.save_ladder(db, 910, 91, {"artist_type": "Live Band"})
+    db.commit()
+    assert db.execute(text("SELECT pay_trio FROM gigs WHERE id = 910")).scalar() == 30000
+
+
+def test_a_venue_with_no_card_and_no_payload_leaves_a_flat_gig(db):
+    """The additive guarantee at the creation path."""
+    _seed_venue(db, 92)
+    db.execute(text("INSERT INTO gigs (id, venue_id, date, pay, artist_type) "
+                    "VALUES (920, 92, '2099-01-01', 200, 'Live Band')"))
+    db.commit()
+    assert gp.save_ladder(db, 920, 92, {"artist_type": "Live Band"}) == {}
+    db.commit()
+    row = db.execute(text("SELECT pay, pay_solo, pay_duo, pay_trio, pay_full_band "
+                          "FROM gigs WHERE id = 920")).mappings().first()
+    assert row["pay"] == 200
+    assert all(row[c] is None for c in
+               ("pay_solo", "pay_duo", "pay_trio", "pay_full_band"))
+
+
+def test_a_blank_cell_is_not_zero():
+    """"Not offering this lineup" and "$0" are different answers, and the
+    platform fee floor already treats $0 as a real one."""
+    assert gp.clean_payload({"pay_ladder": {"Solo": "", "Duo": None,
+                                            "Trio": 0, "Full Band": 400}}) == {
+        "pay_trio": 0, "pay_full_band": 40000}
+
+
+def test_dollar_signs_and_commas_survive_the_form():
+    assert gp.clean_payload({"pay_ladder": {"Full Band": "$1,250.50"}}) == {
+        "pay_full_band": 125050}
+
+
+# ── what the feeds actually emit ──────────────────────────────────────────
+
+def _enrich(row, viewer=None):
+    from backend.routes.gigs import _enrich_pay_summary
+    out = dict(row)
+    _enrich_pay_summary(out, viewer_formats=viewer)
+    return out
+
+
+def test_the_artist_sees_their_own_rung_as_the_pay():
+    """Not a range, and not the solo figure — the number that applies."""
+    row = _enrich({"pay": 200, "pay_solo": 20000, "pay_full_band": 40000},
+                  viewer="Full Band")
+    assert row["pay_lineup"] == "Full Band"
+    assert row["pay"] == 400.0
+    assert row["pay_summary"] == "$400.00"
+
+
+def test_a_solo_act_sees_the_solo_rung_on_the_same_gig():
+    row = _enrich({"pay": 200, "pay_solo": 20000, "pay_full_band": 40000},
+                  viewer="Solo")
+    assert row["pay_lineup"] == "Solo"
+    assert row["pay_summary"] == "$200.00"
+
+
+def test_the_anonymous_feed_gets_a_range_not_a_single_figure():
+    """`/api/gigs/public` has no viewer. A lone "$200" there is exactly the
+    number that makes a full band move on."""
+    row = _enrich({"pay": 200, "pay_solo": 20000, "pay_full_band": 40000})
+    assert row["pay_summary"] == "$200–$400"
+    assert row["pay_low_cents"] == 20000 and row["pay_high_cents"] == 40000
+    assert "pay_lineup" not in row, "no viewer means no rung is picked for them"
+
+
+def test_a_flat_gigs_summary_is_untouched_by_any_of_this():
+    """The additive guarantee at the display path."""
+    plain = _enrich({"pay": 300, "deal_type": "flat"})
+    viewed = _enrich({"pay": 300, "deal_type": "flat"}, viewer="Full Band")
+    assert plain["pay_summary"] == viewed["pay_summary"]
+    assert "pay_lineup" not in plain and "pay_lineup" not in viewed
+    assert plain["pay"] == 300
+
+
+def test_the_accepted_lineups_ride_along_for_the_modal():
+    row = _enrich({"pay": 200, "pay_trio": 30000, "pay_full_band": 40000})
+    assert row["pay_lineups"] == ["Trio", "Full Band"]
+
+
+# ── the booking guard and the correction, structurally ────────────────────
+
+def test_the_lineup_lands_inside_the_atomic_claim():
+    """A follow-up UPDATE could stamp a lineup onto a slot the artist lost
+    the race for. It has to land if and only if the claim wins."""
+    import pathlib
+    src = pathlib.Path("backend/routes/gigs.py").read_text()
+    claim = src[src.index("_claim = db.execute("):][:700]
+    assert "booked_lineup" in claim, (
+        "booked_lineup must be written by the claiming UPDATE itself")
+
+
+def test_booking_resolves_the_rung_before_the_preferred_override():
+    """The override is a MAX. Applied to the flat figure instead of the
+    rung, a $250 override would silently undercut a $400 full-band fee."""
+    import pathlib
+    src = pathlib.Path("backend/routes/gigs.py").read_text()
+    for route, override_marker in (
+            ('@router.post("/api/gigs/{gig_id}/slots/{slot_id}/book")',
+             "slot_pay_override = db.execute("),
+            ('@router.post("/api/gigs/{gig_id}/book")',
+             "pay_override = db.execute(")):
+        body = src[src.index(route):]
+        assert body.index("_gp.resolve_for_booking(") < body.index(override_marker), (
+            f"{route}: the ladder must resolve before the preferred override")
+
+
+def test_both_booking_paths_share_one_lineup_validator():
+    """Two copies of this validation is how one path comes to accept a
+    lineup the other refuses — which on this feature means paying a solo
+    act a full band's fee. The gig-level path has TWO slot claims (the
+    normal one and the same-day approval branch); both must record it."""
+    import pathlib
+    src = pathlib.Path("backend/routes/gigs.py").read_text()
+    assert src.count("resolve_for_booking(") == 3, (
+        "the two booking endpoints plus approve-booking's open-slot "
+        "backstop, which is the one other claim that assigns an artist to "
+        "an OPEN slot and so never ran the booking-time resolution")
+    assert "choices_for_artist" not in src, (
+        "the intersection rule belongs in gig_pay, not copied into a route")
+    # every slot claim that assigns an artist must carry the lineup
+    for marker in ("_claim = db.execute(", "_sd_claim = db.execute(",
+                   "if _backstop_open_slot:"):
+        idx = 0
+        while True:
+            try:
+                idx = src.index(marker, idx) + 1
+            except ValueError:
+                break
+            block = src[idx - 1:][:700]
+            if "artist_id = :aid" not in block or "gig_slots" not in block:
+                continue
+            if "status = 'open'" not in block and "pending_venue_approval" not in block:
+                continue
+            assert "booked_lineup" in block, (
+                f"a slot claim near offset {idx} assigns an artist without "
+                f"recording the booked lineup")
+
+
+def test_the_correction_gates_on_money_state_not_a_deadline():
+    """Mirrors door_settle: a deadline in hours goes wrong the moment the
+    charge runs early or late."""
+    import pathlib
+    src = pathlib.Path("backend/routes/lineup_fees.py").read_text()
+    fn = src[src.index("def relineup_slot"):]
+    assert "transaction_type = 'venue_charge'" in fn
+    assert "'scheduled'" in fn
+
+
+def test_the_correction_does_not_hand_write_the_fee_columns():
+    """door_settle.py:127 documents this exact bug: writing
+    artist_payout_cents / venue_charge_cents directly left the artist on the
+    full gross with no platform fee taken."""
+    import pathlib
+    src = pathlib.Path("backend/routes/lineup_fees.py").read_text()
+    fn = src[src.index("def relineup_slot"):]
+    assert "_recompute_gig_fees" in fn
+    assert "artist_payout_cents =" not in fn
+    assert "venue_charge_cents =" not in fn
+
+
+def test_the_contract_states_the_booked_lineup_not_the_declared_formats():
+    """The field existed and held the artist's whole multi-select, which
+    says what the act CAN do rather than what it agreed to bring."""
+    import pathlib
+    src = pathlib.Path("backend/routes/contracts.py").read_text()
+    assert "artist_band_fmts = _ce(_booked_lineup)" in src, (
+        "the contract's lineup clause must come from the booking")

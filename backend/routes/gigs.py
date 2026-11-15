@@ -29,18 +29,48 @@ from backend.services import billing_mode as _billing_mode
 from backend.rate_limiter import limiter
 
 
-def _enrich_pay_summary(rows):
+def _enrich_pay_summary(rows, viewer_formats=None):
     """Mutate each dict in `rows` (or a single dict) so it carries a
     `pay_summary` key — door-aware "$X guarantee + Y% of door" or flat
     "$X.XX". Idempotent: existing pay_summary is left alone. Accepts a
     list, a single dict, or None (returns input unchanged in odd cases).
     Use to enrich slot / gig dicts before returning from a route.
+
+    2026-11-15: also resolves the per-lineup pay ladder, because this is the
+    one place both the artist calendar and the public feed pass their rows
+    through. A gig with no ladder is untouched, which is every gig from
+    before the ladder existed.
+
+    `viewer_formats` is the asking artist's `band_formats`. Given one, the
+    row carries the best rung that artist qualifies for — they choose what to
+    bring, so showing the lowest would recreate the bounce the ladder exists
+    to stop. Given None (the anonymous public feed has no artist to resolve
+    against) the row carries the range instead: publishing a lone "$200"
+    there is exactly the number that makes a full band move on.
     """
     if rows is None:
         return rows
     items = rows if isinstance(rows, list) else [rows]
+    from backend.services import gig_pay as _gp
     for r in items:
         if not isinstance(r, dict):
+            continue
+        if _gp.has_ladder(r):
+            low, high = _gp.published_range_cents(r)
+            r['pay_low_cents'], r['pay_high_cents'] = low, high
+            r['pay_lineups'] = _gp.accepted_lineups(r)
+            if viewer_formats is not None:
+                lineup, cents = _gp.best_for(r, {"band_formats": viewer_formats})
+                r['pay_lineup'] = lineup
+                r['pay_lineup_cents'] = cents
+                if lineup:
+                    r['pay'] = cents / 100.0
+                    r['pay_summary'] = f"${cents / 100.0:,.2f}"
+            elif low != high:
+                r['pay_summary'] = f"${low / 100.0:,.0f}–${high / 100.0:,.0f}"
+            else:
+                r['pay_summary'] = f"${low / 100.0:,.2f}"
+            r['is_door_deal'] = slot_has_door_terms(r)
             continue
         if r.get('pay_summary'):
             continue
@@ -1269,6 +1299,14 @@ def create_gig(venue_id: int, data: dict, user=Depends(get_current_user), db=Dep
         from backend.services.gig_spec import save_overrides as _save_spec
         _save_spec(db, gig_id, data)
 
+        # Per-lineup pay ladder (2026-11-15). Written separately for the same
+        # reason the spec overrides are. Takes an explicit `pay_ladder` from
+        # the payload, else snapshots the venue's rate card, else writes
+        # nothing and the gig stays flat.
+        from backend.services.gig_pay import save_ladder as _save_ladder
+        _save_ladder(db, gig_id, venue_id, data,
+                     artist_type=data.get("artist_type"))
+
         # Always create slots (every gig uses slots)
         if slots:
             for i, slot in enumerate(slots):
@@ -1462,6 +1500,16 @@ def list_gigs(request: Request, user=Depends(get_current_user), db=Depends(get_d
                     g.status,
                     g.title,
                     g.pay,
+                    -- The per-lineup ladder (2026-11-15). `_enrich_pay_summary`
+                    -- decides what to do with it: given the asking artist's
+                    -- formats it shows the rung THEY qualify for; with no
+                    -- viewer (the anonymous feed) it publishes the range,
+                    -- because a lone "$200" there is the figure that makes a
+                    -- full band move on.
+                    g.pay_solo,
+                    g.pay_duo,
+                    g.pay_trio,
+                    g.pay_full_band,
                     g.notes,
                     g.artist_type,
                     g.band_formats, g.styles,
@@ -1578,6 +1626,28 @@ def list_gigs(request: Request, user=Depends(get_current_user), db=Depends(get_d
              "uid": getattr(user, "id", None)}
         ).mappings().all()
 
+        # The asking artist's lineups, resolved ONCE rather than per row, so
+        # a laddered gig can show them the rung they qualify for (2026-11-15).
+        # None for a venue-side viewer, which makes `_enrich_pay_summary`
+        # publish the range instead of picking someone's rung for them.
+        _viewer_formats = None
+        try:
+            _va = db.execute(
+                text("""SELECT a.band_formats FROM artists a
+                         WHERE a.deleted_at IS NULL
+                           AND (a.user_id = :uid OR EXISTS (
+                                 SELECT 1 FROM entity_users eu
+                                  WHERE eu.entity_type = 'artist'
+                                    AND eu.entity_id = a.id
+                                    AND eu.user_id = :uid))
+                         LIMIT 1"""),
+                {"uid": getattr(user, "id", None)}
+            ).mappings().first()
+            if _va:
+                _viewer_formats = _va["band_formats"] or ""
+        except Exception as _vfe:
+            logger.warning(f"[GIG PAY] viewer lineup lookup failed: {_vfe}")
+
         # Enrich all gigs with their slots
         result = []
         for row in rows:
@@ -1585,7 +1655,7 @@ def list_gigs(request: Request, user=Depends(get_current_user), db=Depends(get_d
             slots = db.execute(
                 text("""
                     SELECT gs.id as slot_id, gs.slot_number, gs.start_time, gs.end_time,
-                           gs.pay, gs.status, gs.artist_id,
+                           gs.pay, gs.status, gs.artist_id, gs.booked_lineup,
                            gs.artist_type, gs.band_formats, gs.styles,
                            gs.deal_type, gs.door_pct, gs.guarantee_cents, COALESCE(gs.apply_override,0) as apply_override, gs.requires_equipment,
                            a.name as artist_name,
@@ -1602,8 +1672,9 @@ def list_gigs(request: Request, user=Depends(get_current_user), db=Depends(get_d
                 """),
                 {"gid": gig["id"]}
             ).mappings().all()
-            gig["slots"] = _enrich_pay_summary([dict(s) for s in slots])
-            _enrich_pay_summary(gig)
+            gig["slots"] = _enrich_pay_summary([dict(s) for s in slots],
+                                               viewer_formats=_viewer_formats)
+            _enrich_pay_summary(gig, viewer_formats=_viewer_formats)
             result.append(gig)
         return result
 
@@ -1729,6 +1800,16 @@ def list_public_gigs(request: Request, db=Depends(get_db),
                     g.status,
                     g.title,
                     g.pay,
+                    -- The per-lineup ladder (2026-11-15). `_enrich_pay_summary`
+                    -- decides what to do with it: given the asking artist's
+                    -- formats it shows the rung THEY qualify for; with no
+                    -- viewer (the anonymous feed) it publishes the range,
+                    -- because a lone "$200" there is the figure that makes a
+                    -- full band move on.
+                    g.pay_solo,
+                    g.pay_duo,
+                    g.pay_trio,
+                    g.pay_full_band,
                     g.notes,
                     g.artist_type,
                     g.band_formats, g.styles,
@@ -2745,6 +2826,7 @@ def book_gig(
     gig = db.execute(
         text("""
             SELECT id, venue_id, status, hold_status, date, start_time, artist_id, artist_type, band_formats,
+                   pay, pay_solo, pay_duo, pay_trio, pay_full_band,
                    COALESCE(frequency_exempt, 0) as frequency_exempt
             FROM gigs
             WHERE id = :gid
@@ -3040,6 +3122,20 @@ def book_gig(
         _real_pref_status_row and _real_pref_status_row[0] == "approved"
     )
     _ensure_approval_columns(db)
+
+    # Per-lineup pay (2026-11-15). Resolved HERE, above the approval branch,
+    # because that branch claims a slot of its own and returns early — a
+    # lineup resolved after it would never reach an approval-gated booking,
+    # and the contract for it would name no lineup. Same helper the
+    # slot-level path uses; (None, None) on a flat gig.
+    from backend.services import gig_pay as _gp
+    try:
+        _booked_lineup, _rung = _gp.resolve_for_booking(
+            db, gig, artist_id,
+            requested=request.query_params.get("lineup"))
+    except _gp.LineupError as _le:
+        raise HTTPException(400, _le.detail)
+
     # 2026-09-16: gate broadened from "same-day only" to "any non-preferred
     # booking" when the venue has the approval toggle on. Preferred artists
     # still auto-book. Toggle off → auto-book for everyone. See
@@ -3078,9 +3174,14 @@ def book_gig(
             _sd_claim = db.execute(
                 text("""UPDATE gig_slots
                         SET artist_id = :aid, status = 'pending_venue_approval',
-                            approval_requested_at = :now
+                            approval_requested_at = :now,
+                            booked_lineup = COALESCE(:lineup, booked_lineup),
+                            pay = COALESCE(:rung, pay)
                         WHERE id = :sid AND status = 'open'"""),
-                {"aid": artist_id, "now": _utcnow_naive().isoformat(), "sid": _open_slot_for_approval["id"]}
+                {"aid": artist_id, "now": _utcnow_naive().isoformat(),
+                 "sid": _open_slot_for_approval["id"],
+                 "lineup": _booked_lineup,
+                 "rung": (_rung / 100.0) if _booked_lineup else None}
             )
             if (_sd_claim.rowcount or 0) == 0:
                 db.commit()
@@ -3131,6 +3232,17 @@ def book_gig(
     if not open_slot:
         raise HTTPException(403, "No open slots available for this gig")
 
+    # Write the resolved rung into the slot BEFORE the preferred-artist
+    # override below, so that override still MAXes against the right base —
+    # applied to the flat figure instead, a $250 override would silently
+    # undercut a $400 full-band fee. `_booked_lineup` was resolved above the
+    # approval branch; see there for why.
+    if _booked_lineup:
+        db.execute(
+            text("UPDATE gig_slots SET pay = :pay WHERE id = :sid"),
+            {"pay": _rung / 100.0, "sid": open_slot["id"]}
+        )
+
     # Apply pay override on the slot. Rule (Jun 2026):
     #   - Flat: bump slot.pay to override if higher (always).
     #   - Door: bump guarantee_cents AND mirror into pay ONLY when
@@ -3175,11 +3287,16 @@ def book_gig(
     # would already have a confirmation email + transaction row pointing at
     # a slot that was reassigned to someone else. The conditional UPDATE +
     # rowcount check ensures only one booking can win the race.
+    # booked_lineup rides inside the claim (2026-11-15) — it is what the fee
+    # was derived from and what the contract states, so it must land if and
+    # only if the claim wins. A follow-up UPDATE could stamp a lineup onto a
+    # slot this artist lost the race for.
     _claim = db.execute(
         text("""UPDATE gig_slots
-                SET artist_id = :aid, status = 'booked'
+                SET artist_id = :aid, status = 'booked',
+                    booked_lineup = COALESCE(:lineup, booked_lineup)
                 WHERE id = :sid AND status = 'open'"""),
-        {"aid": artist_id, "sid": open_slot["id"]}
+        {"aid": artist_id, "sid": open_slot["id"], "lineup": _booked_lineup}
     )
     if (_claim.rowcount or 0) == 0:
         # Slot was taken in flight (race lost) or status changed.
@@ -5465,9 +5582,14 @@ def book_slot(
     elif slot["status"] != "open":
         raise HTTPException(403, "Slot is not open")
 
-    # Load parent gig for venue info
+    # Load parent gig for venue info. The pay ladder and band_formats come
+    # along because the booking resolves which rung applies (2026-11-15) —
+    # without them `has_ladder` reads False and every gig books flat.
     gig = db.execute(
-        text("SELECT id, venue_id, date, status, hold_status FROM gigs WHERE id = :gid"),
+        text("""SELECT id, venue_id, date, status, hold_status, pay,
+                       band_formats, artist_type,
+                       pay_solo, pay_duo, pay_trio, pay_full_band
+                  FROM gigs WHERE id = :gid"""),
         {"gid": gig_id}
     ).mappings().first()
     if not gig:
@@ -5706,6 +5828,32 @@ def book_slot(
     except Exception:
         pass
 
+    # Per-lineup pay (2026-11-15). Resolve the booked lineup and write its
+    # rung into slot.pay BEFORE the preferred-artist override below, so the
+    # override still MAXes on top of the right base rather than on top of
+    # the flat figure. On a flat gig this is a no-op and `_booked_lineup`
+    # stays None, which is every gig from before the ladder existed.
+    #
+    # The artist names the lineup; the menu they were offered is the
+    # intersection of what the gig prices and what the artist declares, so
+    # a solo-only act cannot claim the full-band fee. A flexible act still
+    # can, which is what the contract term and the venue's post-show
+    # /relineup correction are for.
+    from backend.services import gig_pay as _gp
+    try:
+        _booked_lineup, _rung = _gp.resolve_for_booking(
+            db, gig, artist_id, slot_row=dict(slot),
+            requested=request.query_params.get("lineup"))
+    except _gp.LineupError as _le:
+        raise HTTPException(400, _le.detail)
+    if _booked_lineup:
+        db.execute(
+            text("UPDATE gig_slots SET pay = :pay WHERE id = :sid"),
+            {"pay": _rung / 100.0, "sid": slot_id}
+        )
+        slot = dict(slot)
+        slot["pay"] = _rung / 100.0
+
     # Apply pay override. Rule (Jun 2026):
     #   - Flat: bump slot.pay to override if higher (always).
     #   - Door: bump guarantee + mirror into pay ONLY when
@@ -5820,14 +5968,19 @@ def book_slot(
     # same few ms could both pass the prior SELECT-status check and both
     # write — last write wins, first artist already had a confirmation email
     # and transaction row pointing at a slot reassigned to someone else.
+    # 2026-11-15: booked_lineup rides along inside the atomic claim rather
+    # than a follow-up UPDATE. It is what the contract states and what the
+    # pay was derived from, so it must land if and only if the claim wins —
+    # a separate write could stamp a lineup onto a slot the artist lost.
     _claim = db.execute(
         text("""UPDATE gig_slots
-                SET artist_id = :aid, status = 'booked'
+                SET artist_id = :aid, status = 'booked',
+                    booked_lineup = COALESCE(:lineup, booked_lineup)
                 WHERE id = :sid AND (
                     status = 'open'
                     OR (status = 'pending_venue_approval' AND artist_id = :aid)
                 )"""),
-        {"aid": artist_id, "sid": slot_id}
+        {"aid": artist_id, "sid": slot_id, "lineup": _booked_lineup}
     )
     if (_claim.rowcount or 0) == 0:
         raise HTTPException(409, "SLOT_TAKEN: This slot was just booked by someone else. Please refresh and try a different slot.")
@@ -6268,10 +6421,36 @@ def approve_booking(gig_id: int, request: Request, db=Depends(get_db), user=Depe
             {"gid": gig_id}
         ).mappings().first()
         if _backstop_open_slot:
+            # 2026-11-15: this backstop promotes an OPEN slot straight to
+            # booked, so it is the one artist-assigning claim that never ran
+            # the booking-time lineup resolution. Resolve what we can: with
+            # one valid lineup it records it, and on a genuine ambiguity
+            # there is nobody to ask at venue-approval time, so leave it
+            # NULL and say so loudly rather than guess a fee. Flat gigs —
+            # which is what reaches this legacy repair path in practice —
+            # return (None, None) and behave exactly as before.
+            from backend.services import gig_pay as _gp_bs
+            _bs_lineup, _bs_rung = None, None
+            try:
+                _bs_lineup, _bs_rung = _gp_bs.resolve_for_booking(
+                    db, gig, artist_id)
+            except _gp_bs.LineupError as _bs_err:
+                logger.warning(
+                    f"[APPROVE] gig {gig_id} backstop slot promotion could not "
+                    f"resolve a lineup for artist {artist_id} ({_bs_err.detail}) "
+                    f"— slot booked with the gig's base pay and no lineup term "
+                    f"on its contract. Venue can correct via /relineup."
+                )
             db.execute(
-                text("UPDATE gig_slots SET artist_id = :aid, status = 'booked', approval_requested_at = NULL "
-                     "WHERE id = :sid AND status = 'open'"),
-                {"aid": artist_id, "sid": _backstop_open_slot["id"]}
+                text("""UPDATE gig_slots
+                        SET artist_id = :aid, status = 'booked',
+                            approval_requested_at = NULL,
+                            booked_lineup = COALESCE(:lineup, booked_lineup),
+                            pay = COALESCE(:rung, pay)
+                        WHERE id = :sid AND status = 'open'"""),
+                {"aid": artist_id, "sid": _backstop_open_slot["id"],
+                 "lineup": _bs_lineup,
+                 "rung": (_bs_rung / 100.0) if _bs_lineup else None}
             )
         db.commit()
         _create_booking_transaction(

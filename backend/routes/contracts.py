@@ -316,18 +316,30 @@ def generate_auto_contract(db, gig_id: int, venue_id: int, artist_id: int, slot_
     # slot_id handy, and post-booking the slot DOES have artist_id).
     if slot_id:
         _slot_times = db.execute(
-            text("SELECT start_time, end_time FROM gig_slots WHERE id = :sid"),
+            text("""SELECT start_time, end_time, booked_lineup
+                      FROM gig_slots WHERE id = :sid"""),
             {"sid": slot_id}
         ).mappings().first()
     else:
         _slot_times = db.execute(
-            text("""SELECT start_time, end_time
+            text("""SELECT start_time, end_time, booked_lineup
                     FROM gig_slots
                     WHERE gig_id = :gid AND artist_id = :aid
                       AND status IN ('booked','pending_contract','awaiting_venue_contract')
                     ORDER BY slot_number ASC LIMIT 1"""),
             {"gid": gig.get("id"), "aid": artist_id}
         ).mappings().first()
+    # 2026-11-15: the LINEUP CLAUSE. This line used to print the artist's
+    # whole declared multi-select — "Solo,Duo,Trio,Full Band" — which is
+    # useless as a contract term: it states what the act *can* do, not what
+    # it agreed to bring. On a gig that prices per lineup the booked rung is
+    # what the fee was derived from, so naming it here makes arriving
+    # short-handed a breach of the agreement rather than only a UI problem.
+    # Falls back to the declared formats on a flat gig and on any booking
+    # made before the column existed, so no existing contract changes.
+    _booked_lineup = (_slot_times or {}).get("booked_lineup")
+    if _booked_lineup:
+        artist_band_fmts = _ce(_booked_lineup)
     if _slot_times and _slot_times.get("start_time"):
         eff_start = _slot_times.get("start_time")
         eff_end   = _slot_times.get("end_time") or gig.get("end_time", "")
