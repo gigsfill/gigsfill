@@ -8,6 +8,26 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-15k (Every gig email names the act type and lineup; and the blasts were never sending):**
+
+  The venue: *"when gig is booked, the venue receives email, include the lineup in this email, currently it doesnt… under the Pay line add the artist type and lineup if live band"*, then *"just make sure all emails contain artist type and lineup for gig"*.
+
+  **Of 37 templates that mention a gig, four named the lineup.** All 37 do now. `venue_gig_booked` reads Artist · Date · Time · **Pay · Type · Lineup**, in that order, because that is where it was asked for. The rows went in across **three different row shapes** (multi-line, compact one-line, and label cells with whitespace), each insert copying the style of the row it follows; two prose-only templates (`hold_decline_venue`, `artist_venue_payment_issue`) carry a `Live Band · Full Band` line instead of a table row. `venue_gig_reminder` and the other `{{slots_html}}` templates were deliberately left alone: their slot table already names type and lineup **per slot**, and a gig-level row would contradict it on a multi-slot gig.
+
+  **A template row renders nothing unless its sender supplies the variable**, which is the half that silently rots, so `gig_pay.email_lineup_vars(db, gig_id, artist_id=…, slot_id=…)` is the one place that answers it: with an artist or slot it returns what that booking locked in (`display_lineup`, so a confirmation says "Full Band", not the four lineups advertised); with neither, the gig's accepted list, which is right for a blast. It blanks the Lineup for every act type but Live Band — a DJ has no lineup, and repeating the act type on both rows reads like a bug. Wired into eight senders: booking/cancel/edited/approval, the scheduler, the hold emails (×3), the waitlist emails (×4), the five payout emails, the two settlement summaries and the payment-issue email. Verified by rendering the real synced templates with real data.
+
+  **It had to take two different DB handles.** Most senders hold a SQLAlchemy session; `payout_scheduler` holds a raw DBAPI connection and has **no `db` in scope at all**, so the first version raised `NameError` inside the payout emails — worse than useless, since the email itself would fail. The project's own `test_no_undefined_names` caught it, which is exactly why that test exists. `_reader(db)` now accepts either, with `?` placeholders that the `_PgCompatConn` shim rewrites for Postgres.
+
+  **The blasts had never sent.** `[BLAST] smtp_user=SET, smtp_pass=MISSING … SMTP not configured — amber is set, emails skipped` — the cancelled-gig blast at `gigs.py:7604` and the venue's batch blast at `gigs.py:8389` refused to send when `platform_email_password` is blank, **which is the correct production state**: both send through `email_service._smtp_send`, which uses the Zoho Mail HTTPS API with OAuth from `.env` and never reads that password. These were **copies five through twelve** of the trap documented at `email_service.py:429` (three were fixed on 2026-10-14, a fourth the same day, and these eight were missed) — in `main.py`, `payout_scheduler.py`, `auth.py` (×2, including password-reset mail), `admin.py`, `stripe_connect.py` and `gigs.py` (×2). All eight now use the transport-aware check, and a test walks `backend/` and fails on any future `if not …_pass` guard without it. Verified **in the service environment** (the only place `.env` is loaded): `zoho configured: True`, `transport needs pw: False`, so the guard no longer skips.
+
+  **The rate card needed no applying** — the owner had already clicked Apply. Checked per venue: 0 open, future, unbooked Live Band gigs are missing a ladder anywhere. The gigs without one are 28 past gigs and 12 with an artist already on them, both excluded on purpose.
+
+  **Noted, not a bug:** cancelling that demo gig mailed three real addresses, because they are `entity_users` on the owner's own band (Fridays Past) and the demo-mail guard keys on the *recipient* being a fake-domain demo address, not on the venue being `is_test`. Those three are real band members with real inboxes, so delivery was correct.
+
+  1610 passing, 4 skipped. Four mutants raised on this round, one escaped first (the DJ blanking was asserted only at the template level, which cannot see a set variable) and was killed with a behavioural test.
+
+  Doc sections updated: this changelog, email system, data model.
+
 - **2026-11-15j (Full pass: every surface that quotes pay or names a lineup):**
 
   Asked for a deep pass over the whole feature — website, emails, public calendars. The surfaces were enumerated from the code, not from memory: a script walked every SQL statement in `backend/` that reads a gig's pay or lineup and flagged the ones carrying neither `booked_lineup` nor a ladder. Eighty-odd statements, triaged to the ones a person actually reads.

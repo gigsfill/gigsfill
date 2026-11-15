@@ -15,6 +15,16 @@ from backend.utils import utcnow_naive
 import os
 import logging
 from backend.services.email_dispatch import format_email_date
+def _needs_pw():
+    """Does the live transport need an SMTP password? See
+    email_service.transport_needs_password -- False whenever the
+    Zoho Mail HTTPS API is configured, which is production."""
+    try:
+        from backend.email_service import transport_needs_password
+        return transport_needs_password()
+    except Exception:
+        return True
+
 logger = logging.getLogger("gigsfill.stripe")
 
 
@@ -72,6 +82,8 @@ STRIPE_WEBHOOK_EVENTS = [
 
 from backend.services import statement_descriptor
 from backend.services import ach
+
+from backend.services import gig_pay as _gp
 
 router = APIRouter()
 
@@ -2906,6 +2918,9 @@ def _notify_artists_payment_issue(db, venue_id, venue_name):
                     user_id=au["user_id"],
                     notification_type='artist_venue_payment_issue',
                     variables={
+                        # Act type + lineup, like every other gig email.
+                        **_gp.email_lineup_vars(db, row["gig_id"],
+                                                artist_id=row["artist_id"]),
                         'venue_name': venue_name,
                         'date': format_email_date(row["date"]),
                         'artist_name': au.get("first_name", "Artist"),
@@ -2970,7 +2985,14 @@ def _wh_send_email(settings, to_email, subject, html_body):
         email_pass  = settings.get("platform_email_password", "")
         smtp_server = settings.get("platform_smtp_server", "")
         smtp_port   = int(settings.get("platform_smtp_port", "587") or 587)
-        if not from_email or not email_pass:
+        # 2026-11-15: transport-aware, like email_service.py:440 and
+        # scheduler.py:332. This path sends through
+        # email_service._smtp_send, which uses the Zoho Mail HTTPS API
+        # (OAuth from .env) and never reads this password -- so
+        # requiring it here meant a blank `platform_email_password`,
+        # which is the correct production state, skipped the send and
+        # logged one INFO line. See the 2026-10-13/14 outage.
+        if not from_email or (_needs_pw() and not email_pass):
             return
         styled = (
             "<!DOCTYPE html><html><body style=\"margin:0;padding:0;background:#f8f9fa;"

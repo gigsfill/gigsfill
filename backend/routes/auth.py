@@ -11,6 +11,16 @@ from datetime import datetime, timedelta
 from backend.utils import utcnow_naive
 from backend.rate_limiter import limiter, rate_login_limit, rate_signup_limit, rate_password_reset_limit
 
+def _needs_pw():
+    """Does the live transport need an SMTP password? See
+    email_service.transport_needs_password -- False whenever the
+    Zoho Mail HTTPS API is configured, which is production."""
+    try:
+        from backend.email_service import transport_needs_password
+        return transport_needs_password()
+    except Exception:
+        return True
+
 logger = logging.getLogger("gigsfill.auth")
 
 router = APIRouter()
@@ -1352,7 +1362,14 @@ def _send_reset_email_direct(db, to_email: str, first_name: str, reset_url: str)
     smtp_port = int(settings.get('platform_smtp_port', '587'))
     from_name = settings.get('platform_email_from_name', 'GigsFill')
 
-    if not smtp_email or not smtp_password:
+    # 2026-11-15: transport-aware, like email_service.py:440 and
+    # scheduler.py:332. This path sends through
+    # email_service._smtp_send, which uses the Zoho Mail HTTPS API
+    # (OAuth from .env) and never reads this password -- so
+    # requiring it here meant a blank `platform_email_password`,
+    # which is the correct production state, skipped the send and
+    # logged one INFO line. See the 2026-10-13/14 outage.
+    if not smtp_email or (_needs_pw() and not smtp_password):
         raise Exception("SMTP not configured")
 
     from email.utils import formataddr as _formataddr
@@ -1600,7 +1617,14 @@ def _send_verification_email(db, user_id: int, email: str, first_name: str, base
         smtp_port = int(settings.get("platform_smtp_port", "587"))
         from_name = settings.get("platform_from_name", "GigsFill")
 
-        if not smtp_email or not smtp_password:
+        # 2026-11-15: transport-aware, like email_service.py:440 and
+        # scheduler.py:332. This path sends through
+        # email_service._smtp_send, which uses the Zoho Mail HTTPS API
+        # (OAuth from .env) and never reads this password -- so
+        # requiring it here meant a blank `platform_email_password`,
+        # which is the correct production state, skipped the send and
+        # logged one INFO line. See the 2026-10-13/14 outage.
+        if not smtp_email or (_needs_pw() and not smtp_password):
             logger.warning("_send_verification_email: SMTP not configured, cannot send verify email")
             return
 

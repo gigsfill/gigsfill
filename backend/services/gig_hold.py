@@ -1259,6 +1259,10 @@ def _send_hold_offer_email(db, gig_id: int, artist_id: int, token: str, is_remin
     except Exception:
         _date_display = str(gig["date"])
     vars_dict = {
+        # The act type and lineup on every gig email (2026-11-15).
+        # One helper, so a hold offer about an open gig names the
+        # lineups on offer and an accept/decline names what was booked.
+        **_gp.email_lineup_vars(db, gig_id, artist_id=artist_id),
         "artist_name": artist["name"] or "there",
         "venue_name": gig["venue_name"] or "the venue",
         "date": _date_display,
@@ -1372,6 +1376,10 @@ def _notify_venue_accept(db, gig_id: int, artist_id: int, slot, remaining_open: 
         _p = (slot["pay"] if slot else 0) or 0
         pay_display = f"${int(_p)}" if _p == int(_p) else f"${_p:.2f}"
     vars_dict = {
+        # The act type and lineup on every gig email (2026-11-15).
+        # One helper, so a hold offer about an open gig names the
+        # lineups on offer and an accept/decline names what was booked.
+        **_gp.email_lineup_vars(db, gig_id, artist_id=artist_id),
         "artist_name": artist["name"] if artist else "An artist",
         "date": str(gig["date"]),
         "venue_id": gig["venue_id"],
@@ -1419,6 +1427,10 @@ def _notify_venue_decline(db, gig_id: int, artist_id: int, reason: str):
     else:
         next_step_note = "That was the last artist on your list. We'll let you know when the offer cycle finishes."
     vars_dict = {
+        # The act type and lineup on every gig email (2026-11-15).
+        # One helper, so a hold offer about an open gig names the
+        # lineups on offer and an accept/decline names what was booked.
+        **_gp.email_lineup_vars(db, gig_id, artist_id=artist_id),
         "artist_name": artist["name"] if artist else "An artist",
         "date": str(gig["date"]),
         "venue_id": gig["venue_id"],

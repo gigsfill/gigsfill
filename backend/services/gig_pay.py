@@ -440,6 +440,86 @@ def range_text(gig_row, slot_row=None):
     return f"${lo / 100:,.2f} – ${hi / 100:,.2f}"
 
 
+def _reader(db):
+    """One row-reader for both DB handles this codebase passes around.
+
+    Most senders hold a SQLAlchemy session; the payout scheduler holds a raw
+    DBAPI connection from `db.get_db_connection` (`conn = _raw_db_conn()`)
+    and has no `db` in scope at all. A helper that assumed a session would
+    have raised NameError inside the payout emails -- worse than useless,
+    since the email itself would fail. `?` placeholders work on both: the
+    `_PgCompatConn` shim rewrites them for Postgres.
+    """
+    def read(sql, params, columns):
+        if hasattr(db, "execute") and not hasattr(db, "cursor"):
+            from sqlalchemy import text as _text
+            named = sql
+            for i in range(len(params)):
+                named = named.replace("?", f":p{i}", 1)
+            row = db.execute(_text(named),
+                             {f"p{i}": v for i, v in enumerate(params)}
+                             ).mappings().first()
+            return dict(row) if row else None
+        cur = db.cursor()
+        cur.execute(sql, params)
+        row = cur.fetchone()
+        if row is None:
+            return None
+        return {c: row[i] for i, c in enumerate(columns)}
+    return read
+
+
+def email_lineup_vars(db, gig_id, artist_id=None, slot_id=None):
+    """`{"artist_type": ..., "band_formats": ...}` for any gig email.
+
+    2026-11-15, the venue: "just make sure all emails contain artist type
+    and lineup for gig". Thirty-seven templates mention a gig; four named
+    the lineup. The rows are gated on these two variables, so a template
+    renders them only where its sender supplies them -- which is what this
+    is for, in one place instead of eight slightly different copies.
+
+    With an artist (or a slot), the answer is what THAT booking locked in:
+    `display_lineup` prefers `booked_lineup`, so a confirmation names "Full
+    Band" and not the four lineups the gig advertised. With neither, it is
+    the gig's accepted list, which is right for a blast about an open gig.
+
+    Never raises and never returns partial junk: an email must not fail
+    because a lineup could not be looked up.
+    """
+    try:
+        _q = _reader(db)
+        gig = _q("SELECT artist_type, band_formats FROM gigs WHERE id = ?",
+                 (int(gig_id),), ("artist_type", "band_formats"))
+        if not gig:
+            return {}
+        slot = None
+        _cols = ("artist_type", "band_formats", "booked_lineup")
+        if slot_id:
+            slot = _q("""SELECT artist_type, band_formats, booked_lineup
+                           FROM gig_slots WHERE id = ?""",
+                      (int(slot_id),), _cols)
+        elif artist_id:
+            slot = _q("""SELECT artist_type, band_formats, booked_lineup
+                           FROM gig_slots
+                          WHERE gig_id = ? AND artist_id = ?
+                          ORDER BY slot_number ASC LIMIT 1""",
+                      (int(gig_id), int(artist_id)), _cols)
+        slot_d = slot
+        gig_d = gig
+        out = {
+            "artist_type": ((slot_d or {}).get("artist_type")
+                            or gig_d.get("artist_type") or ""),
+            "band_formats": display_lineup(slot_d, gig_d),
+        }
+        # The Lineup row belongs to Live Band. A DJ has no lineup, and
+        # repeating the act type on both rows reads like a bug.
+        if _norm(out["artist_type"]) != _norm(MULTI_LINEUP_TYPE):
+            out["band_formats"] = ""
+        return out
+    except Exception:
+        return {}
+
+
 def quote_without_leading_sign(quote):
     """A `quote_for_artist` figure for a template that prepends its own "$".
 

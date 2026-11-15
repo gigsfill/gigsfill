@@ -908,6 +908,7 @@ def _send_sequential_offer(db, gig_id: int, gig, hours_until: float = 999):
 
         email_service = EmailService(db)
         variables = {
+            **_gp.email_lineup_vars(db, gig_id, artist_id=entry["artist_id"]),
             "artist_name": entry["artist_name"] or "Artist",
             "venue_name": gig.get("venue_name") or "the venue",
             "date": format_email_date(gig.get("date", "")),
@@ -1092,6 +1093,10 @@ def _send_waitlist_exhausted_email(db, gig_id: int, gig, hours_until: float,
                 from email.utils import formataddr as _wefa
 
                 _we_vars = {
+                    # Act type + lineup, like every other gig email.
+                    # No artist here: the hold ran out, so this names
+                    # the lineups the gig is still open to.
+                    **_gp.email_lineup_vars(db, gig_id),
                     "venue_name":    venue_name,
                     "venue_id":      str(venue_id),
                     "gig_id":        str(gig_id),
@@ -1292,6 +1297,8 @@ def _blast_waitlist_and_nearby(db, gig_id: int, gig, hours_until: float):
                 user_id=waitlist_entry["user_id"],
                 notification_type="waitlist_offer",
                 variables={
+                    **_gp.email_lineup_vars(db, gig_id,
+                                            artist_id=waitlist_entry["artist_id"]),
                     "artist_name": waitlist_entry["artist_name"] or "Artist",
                     "venue_name": gig.get("venue_name") or "the venue",
                     "date": format_email_date(gig.get("date", "")),
@@ -1334,6 +1341,8 @@ def _blast_waitlist_and_nearby(db, gig_id: int, gig, hours_until: float):
                     user_id=entry["user_id"],
                     notification_type="waitlist_gig_available",
                     variables={
+                        **_gp.email_lineup_vars(db, gig_id,
+                                                artist_id=entry["artist_id"]),
                         "artist_name": entry["artist_name"] or "Artist",
                         "venue_name": gig.get("venue_name") or "the venue",
                         "date": format_email_date(gig.get("date", "")),

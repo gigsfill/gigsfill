@@ -7,6 +7,16 @@ import logging
 # (the email-template exporter writes it into the file it emits), so three
 # except-handlers here had no real binding and raised NameError instead of
 # logging and returning gracefully. 2026-10-26.
+def _needs_pw():
+    """Does the live transport need an SMTP password? See
+    email_service.transport_needs_password -- False whenever the
+    Zoho Mail HTTPS API is configured, which is production."""
+    try:
+        from backend.email_service import transport_needs_password
+        return transport_needs_password()
+    except Exception:
+        return True
+
 logger = logging.getLogger("gigsfill.admin")
 
 from sqlalchemy import text
@@ -3590,7 +3600,14 @@ def test_smtp(data: dict, request: Request, admin=Depends(check_admin), db=Depen
     smtp_port     = int(settings.get("platform_smtp_port", "587"))
     from_name     = settings.get("platform_email_from_name", "GigsFill")
 
-    if not smtp_email or not smtp_password:
+    # 2026-11-15: transport-aware, like email_service.py:440 and
+    # scheduler.py:332. This path sends through
+    # email_service._smtp_send, which uses the Zoho Mail HTTPS API
+    # (OAuth from .env) and never reads this password -- so
+    # requiring it here meant a blank `platform_email_password`,
+    # which is the correct production state, skipped the send and
+    # logged one INFO line. See the 2026-10-13/14 outage.
+    if not smtp_email or (_needs_pw() and not smtp_password):
         return {"ok": False, "error": "SMTP not configured — platform_email or platform_email_password missing from platform_settings"}
 
     try:

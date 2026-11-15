@@ -1732,3 +1732,130 @@ def test_the_venue_profile_quotes_the_card_not_the_fallback():
     assert "lineup_pay_text" in gated, "the range must be artist-only"
     js = pathlib.Path("app/static/js/venue-gig-details-modal.js").read_text()
     assert "lineup_pay_text" in js and "Pay by lineup" in js
+
+
+# ── every gig email names the act type and the lineup ─────────────────────
+#
+# The venue: "when gig is booked, the venue receives email, include the
+# lineup in this email, currently it doesnt... under the Pay line add the
+# artist type and lineup if live band" and then "just make sure all emails
+# contain artist type and lineup for gig". Of 37 templates that mention a
+# gig, four named the lineup.
+
+def _gig_email_templates():
+    from backend.email_templates import TEMPLATES
+    return {k: t for k, t in TEMPLATES.items()
+            if any(v in t["body"] for v in ("{{pay}}", "{{date}}",
+                                            "{{slots_html}}"))}
+
+
+def test_every_gig_email_names_the_type_and_lineup():
+    missing = []
+    for key, t in _gig_email_templates().items():
+        body = t["body"]
+        if "{{slots_html}}" in body:
+            # its slot table carries Type and Lineup per slot; a gig-level
+            # row would repeat it and on a multi-slot gig contradict it.
+            continue
+        if "{{artist_type}}" not in body or "{{band_formats}}" not in body:
+            missing.append(key)
+    assert not missing, f"gig emails with no type/lineup: {missing}"
+
+
+def test_the_venue_booking_email_puts_them_under_pay():
+    """The owner's words: "under the Pay line add the artist type and
+    lineup". Order matters -- that is where they asked for it."""
+    import re
+    body = _gig_email_templates()["venue_gig_booked"]["body"]
+    labels = re.findall(r">(Artist|Date|Time|Pay|Type|Lineup)</td>", body)
+    assert labels.index("Pay") < labels.index("Type") < labels.index("Lineup"), \
+        labels
+
+
+def test_no_gig_email_template_is_malformed():
+    """These were patched by script across three different row shapes."""
+    from backend.email_templates import TEMPLATES
+    for key, t in TEMPLATES.items():
+        b = t["body"]
+        assert b.count("<tr") == b.count("</tr>"), f"{key}: unbalanced <tr>"
+        for var in ("artist_type", "band_formats"):
+            assert b.count("{{#" + var + "}}") == b.count("{{/" + var + "}}"), \
+                f"{key}: unbalanced {{{{#{var}}}}} section"
+
+
+def test_the_lineup_row_is_gated_so_a_dj_gig_shows_none():
+    """A DJ has no lineup, and repeating the act type on both rows reads
+    like a bug. The row is a section, so an empty variable renders nothing.
+    `email_lineup_vars` blanks it for every act type but Live Band."""
+    from backend.email_templates import TEMPLATES
+    for key, t in _gig_email_templates().items():
+        body = t["body"]
+        if "{{band_formats}}" not in body:
+            continue
+        assert "{{#band_formats}}" in body, (
+            f"{key}: the Lineup row must be gated on the variable, or a DJ "
+            f"gig renders an empty row")
+
+
+def test_email_lineup_vars_works_with_either_db_handle(db):
+    """Most senders hold a SQLAlchemy session; the payout scheduler holds a
+    raw DBAPI connection and has no `db` in scope at all. A session-only
+    helper raised NameError inside the payout emails -- the project's
+    undefined-name test caught it, which is why that test exists."""
+    gig, slot = _laddered_gig(db, gid=1310, vid=132, uid=1310, aid=1310)
+    db.execute(text("UPDATE gig_slots SET artist_id = 1310, "
+                    "booked_lineup = 'Full Band' WHERE id = 1310"))
+    db.commit()
+    out = gp.email_lineup_vars(db, 1310, artist_id=1310)
+    assert out == {"artist_type": "Live Band", "band_formats": "Full Band"}, out
+    # No artist: the lineups still on offer.
+    out = gp.email_lineup_vars(db, 1310)
+    assert out["band_formats"] == "Solo, Duo, Trio, Full Band", out
+    # A missing gig must not raise -- an email cannot fail over a lookup.
+    assert gp.email_lineup_vars(db, 99999999) == {}
+
+    # A DJ has no lineup. Without this the Lineup row would carry whatever
+    # `band_formats` held on a gig that has no lineups at all, and the
+    # template gating cannot know that -- the variable would be set.
+    db.execute(text(
+        "INSERT INTO gigs (id, venue_id, date, pay, artist_type, "
+        "band_formats, status, is_multi_slot) VALUES "
+        "(1311, 132, '2099-09-09', 250, 'DJ', 'Solo,Duo', 'open', 1)"))
+    db.commit()
+    dj = gp.email_lineup_vars(db, 1311)
+    assert dj["artist_type"] == "DJ", dj
+    assert dj["band_formats"] == "", dj
+
+
+def test_the_payout_senders_pass_a_connection_not_a_session():
+    """Five payout emails live in functions whose only handle is `conn`."""
+    import pathlib
+    src = pathlib.Path("backend/payout_scheduler.py").read_text()
+    assert "email_lineup_vars(db," not in src, (
+        "payout_scheduler has no `db` in scope -- this raises NameError")
+    assert src.count("email_lineup_vars(conn,") == 5
+
+
+def test_no_mail_path_still_demands_a_blank_password():
+    """The blank-password trap, copies five through twelve. Every one of
+    these sends through email_service._smtp_send, which uses the Zoho Mail
+    HTTPS API and never reads `platform_email_password` -- which is empty in
+    production by design. The cancelled-gig blast and the venue's batch
+    blast had therefore never fired: "[BLAST] smtp_pass=MISSING ... emails
+    skipped". See the 2026-10-13/14 outage."""
+    import pathlib
+    import re
+    offenders = []
+    for f in sorted(pathlib.Path("backend").rglob("*.py")):
+        for i, line in enumerate(f.read_text().split("\n"), 1):
+            if line.strip().startswith("#"):
+                continue
+            if not re.search(r"\bif not .*\b(smtp_pass|smtp_password|email_pass)\b",
+                             line):
+                continue
+            if "_needs_pw()" in line or "transport_needs_password" in line:
+                continue
+            offenders.append(f"{f}:{i}: {line.strip()}")
+    assert not offenders, (
+        "these refuse to send when the SMTP password is blank, which is the "
+        "correct production state:\n  " + "\n  ".join(offenders))

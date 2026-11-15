@@ -51,6 +51,18 @@ def _compute_slot_times_sqlite(conn, gig_id: int, artist_id=None) -> str:
     except Exception:
         pass
     return ""
+def _needs_pw():
+    """Does the live transport need an SMTP password? See
+    email_service.transport_needs_password -- False whenever the
+    Zoho Mail HTTPS API is configured, which is production."""
+    try:
+        from backend.email_service import transport_needs_password
+        return transport_needs_password()
+    except Exception:
+        return True
+
+from backend.services import gig_pay as _gp
+
 logger = logging.getLogger("gigsfill.payout_scheduler")
 
 DB_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "backend.db")
@@ -1573,7 +1585,14 @@ def _send_html_email(settings, to_email, subject, html_body):
     email_pass = settings.get("platform_email_password", "")
     smtp_server = settings.get("platform_smtp_server", "")
     smtp_port = int(settings.get("platform_smtp_port", "587"))
-    if not from_email or not email_pass:
+    # 2026-11-15: transport-aware, like email_service.py:440 and
+    # scheduler.py:332. This path sends through
+    # email_service._smtp_send, which uses the Zoho Mail HTTPS API
+    # (OAuth from .env) and never reads this password -- so
+    # requiring it here meant a blank `platform_email_password`,
+    # which is the correct production state, skipped the send and
+    # logged one INFO line. See the 2026-10-13/14 outage.
+    if not from_email or (_needs_pw() and not email_pass):
         return
 
     styled = f"""<!DOCTYPE html><html><body style="margin:0;padding:0;background:#f8f9fa;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
@@ -1854,6 +1873,9 @@ def _send_payout_email(conn, txn):
         # substitution. venue_name / artist_name come from DB and used to
         # land raw into the HTML body via `replace("{{venue_name}}", str(v))`.
         variables = {
+            # Act type + lineup, like every other gig email (2026-11-15).
+            # priced per lineup it is also WHY this figure is this figure.
+            **_gp.email_lineup_vars(conn, txn["gig_id"], artist_id=txn["artist_id"]),
             'artist_name': _esc(gig_info['artist_name'] or 'Artist'),
             'venue_name': _esc(gig_info['venue_name']),
             'date': format_email_date(gig_info['date']),
@@ -1922,6 +1944,9 @@ def _send_venue_ach_processing_email(conn, txn, venue_id):
         if not info:
             return
         variables = {
+            # Act type + lineup, like every other gig email (2026-11-15).
+            # priced per lineup it is also WHY this figure is this figure.
+            **_gp.email_lineup_vars(conn, txn["gig_id"], artist_id=txn["artist_id"]),
             "venue_name": _esc(info["venue_name"] or ""),
             "artist_name": _esc(info["artist_name"] or "Artist"),
             "date": info["date"] or "",
@@ -1971,6 +1996,9 @@ def _notify_artists_payout_pending(conn, parent_txn_id):
             if not child["artist_id"]:
                 continue
             variables = {
+                # Act type + lineup, like every other gig email (2026-11-15).
+                # priced per lineup it is also WHY this figure is this figure.
+                **_gp.email_lineup_vars(conn, child["gig_id"], artist_id=child["artist_id"]),
                 "artist_name": _esc(child["artist_name"] or "there"),
                 "venue_name": _esc(child["venue_name"] or ""),
                 "date": child["date"] or "",
@@ -2111,6 +2139,9 @@ def _send_venue_charged_email(conn, txn, venue_id):
         # before they're substituted into the email body — venue can set
         # their display name to anything including HTML chars.
         variables = {
+            # Act type + lineup, like every other gig email (2026-11-15).
+            # priced per lineup it is also WHY this figure is this figure.
+            **_gp.email_lineup_vars(conn, txn["gig_id"], artist_id=txn["artist_id"]),
             "venue_name": _esc(gig_info["venue_name"] or ""),
             "artist_name": _esc(artist_name),
             "date": gig_info["date"] or "",
@@ -2319,6 +2350,9 @@ def _send_transfer_failed_emails(conn, txn, venue_id):
         # the gig_summary (built from DB) so a venue/artist name containing
         # HTML doesn't break the email layout.
         variables = {
+            # Act type + lineup, like every other gig email (2026-11-15).
+            # priced per lineup it is also WHY this figure is this figure.
+            **_gp.email_lineup_vars(conn, txn["gig_id"], artist_id=txn["artist_id"]),
             'artist_name': _esc(gig_info['artist_name'] or 'Artist'),
             'venue_name': _esc(gig_info['venue_name']),
             'date': format_email_date(gig_info['date']),

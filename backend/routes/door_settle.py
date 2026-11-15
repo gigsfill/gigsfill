@@ -37,6 +37,8 @@ from backend.db import get_db
 from backend.routes.auth import get_current_user
 from backend.utils import check_venue_access
 
+from backend.services import gig_pay as _gp
+
 logger = logging.getLogger("gigsfill.door_settle")
 router = APIRouter()
 
@@ -340,6 +342,11 @@ def settle_door_deal(gig_id: int, slot_id: int, data: dict,
         _date_display = format_email_date(slot["date"])
 
         _common_vars = {
+            # Act type + lineup, like every other gig email
+            # (2026-11-15). On a door deal it also records which
+            # lineup turned up for the night being settled.
+            **_gp.email_lineup_vars(db, slot["gig_id"],
+                                    slot_id=slot["id"]),
             "venue_name": _venue_name,
             "artist_name": _artist_name,
             "date": _date_display,
