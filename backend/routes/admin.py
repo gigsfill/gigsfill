@@ -2624,7 +2624,14 @@ async def reply_to_ticket(ticket_id: int, request: Request, admin=Depends(check_
             from_email = settings.get('support_email', smtp_email)
             support_from_name = settings.get('support_email_from_name', '')
             
-            if smtp_email and smtp_password:
+            # 2026-11-15: transport-aware. This path sends through
+            # email_service._smtp_send (or EmailService), which uses the Zoho
+            # Mail HTTPS API and never reads this password -- so requiring one
+            # here meant a blank `platform_email_password`, the correct
+            # production state, skipped the send silently. Copies 13-19 of the
+            # trap at email_service.py:429, in its POSITIVE form, which the
+            # sweep for `if not ...pass` did not match.
+            if smtp_email and (smtp_password or not _needs_pw()):
                 # Generate access token for user reply link
                 import hmac, hashlib
                 from backend.routes.auth import _SECRET_KEY

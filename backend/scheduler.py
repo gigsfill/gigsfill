@@ -2759,7 +2759,7 @@ def _bounce_check_settings(cursor):
         legacy_pass = (s.get('bounce_check_imap_password') or '').strip()
         if legacy_user:
             username = legacy_user
-        if legacy_pass:
+        if legacy_pass:  # IMAP needs a real password: reading a mailbox is not sending.
             password = legacy_pass
     return {
         "enabled": enabled,
@@ -2973,7 +2973,7 @@ def process_bounce_inbox(conn=None):
         if not settings["enabled"]:
             summary["reason"] = "disabled"
             return summary
-        if not settings["server"] or not settings["username"] or not settings["password"]:
+        if not settings["server"] or not settings["username"] or not settings["password"]:  # IMAP needs a real password: reading a mailbox is not sending.
             summary["reason"] = "missing IMAP server/username/password — configure in Admin → Email Settings"
             _save_bounce_check_result(cursor, summary["reason"])
             conn.commit()

@@ -1138,7 +1138,13 @@ def user_reply_to_ticket(ticket_id: int, request: Request, data: dict, token: st
             smtp_port = int(settings.get('platform_smtp_port', '587'))
             admin_email = settings.get('support_email', smtp_email)
             
-            if smtp_email and smtp_password and admin_email:
+            # 2026-11-15: transport-aware. Copy TWENTY of the trap at
+            # email_service.py:429, and the one my own triage sweep missed
+            # because of the trailing `and admin_email` -- the test below is
+            # what found it. This sends through _smtp_send (Zoho HTTPS API),
+            # so a blank password meant a user's reply to a support ticket
+            # never reached anyone.
+            if smtp_email and admin_email and (smtp_password or not _needs_pw()):
                 # Get previous replies for thread
                 prev = cursor.execute(
                     "SELECT sender_type, sender_name, body, created_at FROM support_ticket_replies WHERE ticket_id = ? ORDER BY created_at ASC",
@@ -1259,7 +1265,14 @@ def _UNUSED_legacy_recommend_gigsfill(data: dict):
             smtp_server = settings.get('platform_smtp_server', 'smtp.gmail.com')
             smtp_port = int(settings.get('platform_smtp_port', '587'))
             
-            if smtp_email and smtp_password:
+            # 2026-11-15: transport-aware. This path sends through
+            # email_service._smtp_send (or EmailService), which uses the Zoho
+            # Mail HTTPS API and never reads this password -- so requiring one
+            # here meant a blank `platform_email_password`, the correct
+            # production state, skipped the send silently. Copies 13-19 of the
+            # trap at email_service.py:429, in its POSITIVE form, which the
+            # sweep for `if not ...pass` did not match.
+            if smtp_email and (smtp_password or not _needs_pw()):
                 msg = MIMEMultipart('alternative')
                 msg['From'] = smtp_email
                 msg['To'] = recipient_email
@@ -1487,7 +1500,14 @@ def resend_invitation(venue_id: int, invitation_id: int,
         smtp_server = settings.get('platform_smtp_server', 'smtp.gmail.com')
         smtp_port = int(settings.get('platform_smtp_port', '587'))
         
-        if smtp_email and smtp_password:
+        # 2026-11-15: transport-aware. This path sends through
+        # email_service._smtp_send (or EmailService), which uses the Zoho
+        # Mail HTTPS API and never reads this password -- so requiring one
+        # here meant a blank `platform_email_password`, the correct
+        # production state, skipped the send silently. Copies 13-19 of the
+        # trap at email_service.py:429, in its POSITIVE form, which the
+        # sweep for `if not ...pass` did not match.
+        if smtp_email and (smtp_password or not _needs_pw()):
             msg = MIMEMultipart('alternative')
             msg['From'] = smtp_email
             msg['To'] = email
@@ -1708,7 +1728,14 @@ def request_access(request: Request, data: dict):
             smtp_server = settings.get('platform_smtp_server', 'smtp.gmail.com')
             smtp_port = int(settings.get('platform_smtp_port', '587'))
             
-            if smtp_email and smtp_password:
+            # 2026-11-15: transport-aware. This path sends through
+            # email_service._smtp_send (or EmailService), which uses the Zoho
+            # Mail HTTPS API and never reads this password -- so requiring one
+            # here meant a blank `platform_email_password`, the correct
+            # production state, skipped the send silently. Copies 13-19 of the
+            # trap at email_service.py:429, in its POSITIVE form, which the
+            # sweep for `if not ...pass` did not match.
+            if smtp_email and (smtp_password or not _needs_pw()):
                 msg = MIMEMultipart('alternative')
                 msg['From'] = smtp_email
                 msg['To'] = owner_email

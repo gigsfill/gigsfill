@@ -8,6 +8,28 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-15l (The blank-password trap, in its other shape — eight more mail paths):**
+
+  The owner, reasonably: *"explain email password, i thought we resolved this. do i need to enter this on the site somewhere?"* **No — there is nothing to enter**, and the stored value being empty is correct. Mail goes out over the **Zoho Mail HTTPS API** with OAuth from `.env` (`ZOHO_CLIENT_ID` / `ZOHO_CLIENT_SECRET` / `ZOHO_REFRESH_TOKEN`, all present). `platform_email_password` is an SMTP-era leftover; `email_service._smtp_send` never reads it. Evidence: every row in `email_log` is `transport=zoho, status=sent`, and there is no input for the field anywhere in the UI — `platform_settings` is a protected table in the admin DB tool.
+
+  **It was resolved; this was a different shape of the same bug.** The 2026-10-14 pass and the 15k pass both swept for `if not <password>`. These eight are the **positive** form, which that sweep cannot match:
+
+  ```
+  if smtp_email and smtp_password:          # 6 copies
+  self.enabled = bool(... and self.smtp_password)   # sms_service
+  if smtp_email and smtp_password and admin_email:  # found by the test, not by me
+  ```
+
+  What they were silently killing: **invitation emails** (`main.resend_invitation`, `me.invite_artists_multi_venue`, `me.resend_invitation`), **access requests** (`main.request_access`), **support-ticket replies in both directions** (`admin.reply_to_ticket` and `main.user_reply_to_ticket`), and **all SMS** (the email-to-SMS gateway, which also routes through `_smtp_send`). Every one of them returns without a trace beyond a single INFO line.
+
+  **The twentieth copy was found by the test, not by me.** My own triage sweep listed nine candidates and missed `main.py:1141` because of its trailing `and admin_email` — so a user replying to their own support ticket reached nobody. That is the fourth time this bug has been "fixed" by searching for the shape last seen, which is why the test now matches **four** shapes (`if not pw`, `or not pw`, `if x and pw`, `bool(x and pw)`) and why the escape hatch is explicit: a gate may keep demanding a password only if it says on the same line why, which **only IMAP does** — reading a mailbox is genuinely not sending mail, and Zoho's scope here is send-only. `scheduler.py:2762` and `:2976` are marked accordingly.
+
+  All eight copies use one helper, verified identical by **AST** across all eight modules (a text hash said "8 implementations" — the docstrings differ between batches, which is exactly the kind of false signal worth not reporting as a finding). Verified in the service environment, the only place `.env` is loaded: `transport_needs_password() = False`.
+
+  Also already correct and left alone: `gig_reminders.py:620` reads the password into a variable and gates on the username only, with a comment recording the 2026-11-12 incident where "Remind Artists Now" reported success and sent nothing — the same trap, found by the owner the same way.
+
+  1610 passing, 4 skipped.
+
 - **2026-11-15k (Every gig email names the act type and lineup; and the blasts were never sending):**
 
   The venue: *"when gig is booked, the venue receives email, include the lineup in this email, currently it doesnt… under the Pay line add the artist type and lineup if live band"*, then *"just make sure all emails contain artist type and lineup for gig"*.

@@ -7,6 +7,17 @@ from backend.services.email_dispatch import format_email_date
 from backend.utils import utcnow_naive  # required at module scope; delete_account references it inline
 from backend.rate_limiter import limiter
 
+def _needs_pw():
+    """Does the live transport need an SMTP password? See
+    email_service.transport_needs_password -- False whenever the Zoho
+    Mail HTTPS API is configured, which is production."""
+    try:
+        from backend.email_service import transport_needs_password
+        return transport_needs_password()
+    except Exception:
+        return True
+
+
 router = APIRouter()
 
 @router.get("/api/me")
@@ -1085,7 +1096,14 @@ def invite_artists_multi_venue(data: dict, user=Depends(get_current_user), db=De
             signup_url, decline_url, login_url, is_existing,
         )
         bounce_reason = None
-        if smtp_email and smtp_password:
+        # 2026-11-15: transport-aware. This path sends through
+        # email_service._smtp_send (or EmailService), which uses the Zoho
+        # Mail HTTPS API and never reads this password -- so requiring one
+        # here meant a blank `platform_email_password`, the correct
+        # production state, skipped the send silently. Copies 13-19 of the
+        # trap at email_service.py:429, in its POSITIVE form, which the
+        # sweep for `if not ...pass` did not match.
+        if smtp_email and (smtp_password or not _needs_pw()):
             try:
                 msg = _MM('alternative')
                 msg['Subject'] = subject
@@ -1698,7 +1716,14 @@ def resend_invitation(token: str, user=Depends(get_current_user), db=Depends(get
     )
 
     bounce_reason = None
-    if smtp_email and smtp_password:
+    # 2026-11-15: transport-aware. This path sends through
+    # email_service._smtp_send (or EmailService), which uses the Zoho
+    # Mail HTTPS API and never reads this password -- so requiring one
+    # here meant a blank `platform_email_password`, the correct
+    # production state, skipped the send silently. Copies 13-19 of the
+    # trap at email_service.py:429, in its POSITIVE form, which the
+    # sweep for `if not ...pass` did not match.
+    if smtp_email and (smtp_password or not _needs_pw()):
         try:
             msg = _MM('alternative')
             msg['Subject'] = subject

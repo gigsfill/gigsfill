@@ -1837,25 +1837,51 @@ def test_the_payout_senders_pass_a_connection_not_a_session():
 
 
 def test_no_mail_path_still_demands_a_blank_password():
-    """The blank-password trap, copies five through twelve. Every one of
-    these sends through email_service._smtp_send, which uses the Zoho Mail
-    HTTPS API and never reads `platform_email_password` -- which is empty in
-    production by design. The cancelled-gig blast and the venue's batch
-    blast had therefore never fired: "[BLAST] smtp_pass=MISSING ... emails
-    skipped". See the 2026-10-13/14 outage."""
+    """The blank-password trap, every shape of it.
+
+    `platform_email_password` is EMPTY in production by design: mail goes
+    out over the Zoho Mail HTTPS API with OAuth from `.env`, and
+    `email_service._smtp_send` never reads that setting. Code that refuses
+    to send without one therefore sends nothing, and says so in a single
+    INFO line. See the 2026-10-13/14 outage.
+
+    This has been "fixed" three times because each sweep searched only for
+    the shape it had just seen:
+
+      * 2026-10-14 -- four copies of `if not password`.
+      * 2026-11-15 morning -- eight more of the same shape: both gig
+        blasts, password reset x2, payouts, admin, Stripe, a startup check.
+      * 2026-11-15 evening -- seven in the POSITIVE form,
+        `if smtp_email and smtp_password:`, which a negative-shape sweep
+        cannot match: invitations x3, support-ticket replies, artist
+        invites, and SMS. Nineteen copies of one check.
+
+    So this matches BOTH shapes. Anything gating on a password must use the
+    transport check, or say on the same line why a real password is
+    genuinely needed -- which only IMAP does, because reading a mailbox is
+    not sending mail.
+    """
     import pathlib
     import re
+    PW = r"(?:smtp_pass\w*|email_pass\w*|settings\[.password.\]|self\.smtp_password)"
+    SHAPES = (
+        re.compile(r"\bif\s+not\s+[\w\.\[\]'\"]*" + PW),
+        re.compile(r"\bor\s+not\s+" + PW),
+        re.compile(r"\bif\s+[\w\.\[\]'\"]*\s*and\s+" + PW),
+        re.compile(r"\bbool\([^)]*\band\s+" + PW),
+    )
     offenders = []
     for f in sorted(pathlib.Path("backend").rglob("*.py")):
         for i, line in enumerate(f.read_text().split("\n"), 1):
             if line.strip().startswith("#"):
                 continue
-            if not re.search(r"\bif not .*\b(smtp_pass|smtp_password|email_pass)\b",
-                             line):
+            if not any(rx.search(line) for rx in SHAPES):
                 continue
-            if "_needs_pw()" in line or "transport_needs_password" in line:
+            if ("_needs_pw()" in line or "transport_needs_password" in line
+                    or "IMAP needs a real password" in line):
                 continue
-            offenders.append(f"{f}:{i}: {line.strip()}")
+            offenders.append(f"{f}:{i}: {line.strip()[:100]}")
     assert not offenders, (
         "these refuse to send when the SMTP password is blank, which is the "
-        "correct production state:\n  " + "\n  ".join(offenders))
+        "correct production state. Use the transport check, or say on the "
+        "line why a real password is needed:\n  " + "\n  ".join(offenders))

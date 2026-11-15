@@ -7,6 +7,17 @@ import logging
 import re
 from email.mime.text import MIMEText
 from typing import Optional, Dict
+def _needs_pw():
+    """Does the live transport need an SMTP password? See
+    email_service.transport_needs_password -- False whenever the Zoho
+    Mail HTTPS API is configured, which is production."""
+    try:
+        from backend.email_service import transport_needs_password
+        return transport_needs_password()
+    except Exception:
+        return True
+
+
 logger = logging.getLogger("gigsfill.sms_service")
 
 
@@ -90,7 +101,15 @@ class SmsService:
             self.smtp_username = settings.get('platform_email') or settings.get('platform_email_smtp_username') or settings.get('smtp_username') or ''
             self.smtp_password = settings.get('platform_email_password') or settings.get('platform_email_smtp_password') or settings.get('smtp_password') or ''
             self.from_email = settings.get('platform_email') or settings.get('platform_email_from') or settings.get('smtp_from_email') or 'noreply@gigsfill.com'
-            self.enabled = bool(self.smtp_server and self.smtp_username and self.smtp_password)
+            # 2026-11-15: transport-aware. This path sends through
+            # email_service._smtp_send (or EmailService), which uses the Zoho
+            # Mail HTTPS API and never reads this password -- so requiring one
+            # here meant a blank `platform_email_password`, the correct
+            # production state, skipped the send silently. Copies 13-19 of the
+            # trap at email_service.py:429, in its POSITIVE form, which the
+            # sweep for `if not ...pass` did not match.
+            self.enabled = bool(self.smtp_server and self.smtp_username
+                            and (self.smtp_password or not _needs_pw()))
         except Exception:
             pass
 
