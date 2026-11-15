@@ -147,6 +147,14 @@ def db():
             date DATE NOT NULL,
             start_time VARCHAR, end_time VARCHAR,
             pay REAL DEFAULT 0,
+            -- 2026-11-15: the per-lineup pay ladder, in CENTS. NULL means
+            -- this gig isn't accepting that lineup; all four NULL means a
+            -- flat gig priced by `pay`, which is every gig from before the
+            -- ladder existed.
+            pay_solo INTEGER,
+            pay_duo INTEGER,
+            pay_trio INTEGER,
+            pay_full_band INTEGER,
             status VARCHAR DEFAULT 'open',
             title VARCHAR,
             notes TEXT,
@@ -179,6 +187,10 @@ def db():
             artist_type VARCHAR,
             band_formats VARCHAR,
             styles VARCHAR,
+            -- 2026-11-15: the lineup the artist locked in at booking. Picks
+            -- the rung of the gig's ladder that applies, and is the term the
+            -- contract states.
+            booked_lineup VARCHAR,
             -- Mirrors backend/db.py. The reminder's eligibility check reads
             -- it when matching an act to an open slot.
             requires_equipment INTEGER DEFAULT 0,
@@ -460,6 +472,21 @@ def db():
             venue_id INTEGER,
             mode TEXT,
             sent_at DATETIME NOT NULL
+        )
+    """))
+    session.execute(text("""
+        -- 2026-11-15: the venue's standing rate card, one row per
+        -- (artist_type, lineup). Only 'Live Band' splits into
+        -- Solo/Duo/Trio/Full Band; the other five artist types carry one
+        -- fee each with lineup NULL. Read only to prefill a new gig's own
+        -- ladder -- see backend/services/gig_pay.py.
+        CREATE TABLE venue_default_fees (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            venue_id INTEGER NOT NULL,
+            artist_type VARCHAR NOT NULL,
+            lineup VARCHAR,
+            pay_cents INTEGER NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
     """))
     session.execute(text("""

@@ -193,6 +193,13 @@ class Gig(Base):
 
     title = Column(String)
     pay = Column(Integer, default=0)
+    # Per-lineup pay ladder, in CENTS (2026-11-15). NULL = this gig is not
+    # accepting that lineup; all four NULL = a flat gig priced by `pay`.
+    # Resolved only through backend/services/gig_pay.py.
+    pay_solo = Column(Integer)
+    pay_duo = Column(Integer)
+    pay_trio = Column(Integer)
+    pay_full_band = Column(Integer)
     notes = Column(Text)
     styles = Column(String)
 
@@ -237,6 +244,10 @@ class GigSlot(Base):
     artist_type = Column(String)
     band_formats = Column(String)
     styles = Column(String)
+    # 2026-11-15: the lineup the artist locked in, one of gig_pay.LINEUPS.
+    # Picks the rung of the gig's pay ladder that applies, and is the figure
+    # the contract states. NULL on a flat gig and on pre-existing bookings.
+    booked_lineup = Column(String)
     # Jul 1 2026: nullable — NULL means the venue didn't specify. Only
     # matched-against when set. See db.py notes on MC-type flow.
     requires_equipment = Column(Boolean, nullable=True, default=None)
@@ -244,6 +255,24 @@ class GigSlot(Base):
 
     gig = relationship("Gig")
     artist = relationship("Artist")
+
+
+class VenueDefaultFee(Base):
+    """A venue's standing rate card: one row per (artist_type, lineup).
+
+    2026-11-15. Nine cells — only 'Live Band' splits into Solo/Duo/Trio/
+    Full Band; the other five artist types carry one fee each with
+    `lineup` NULL. Read only when creating a gig, to prefill that gig's
+    own ladder; see backend/services/gig_pay.py.
+    """
+    __tablename__ = "venue_default_fees"
+
+    id = Column(Integer, primary_key=True)
+    venue_id = Column(Integer, ForeignKey("venues.id"), nullable=False)
+    artist_type = Column(String, nullable=False)
+    lineup = Column(String)
+    pay_cents = Column(Integer, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
 
 
 class PreferredArtist(Base):

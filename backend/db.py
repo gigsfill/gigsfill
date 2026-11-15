@@ -791,6 +791,24 @@ def setup_database():
     _add_columns(cursor, "gigs", [
         "title VARCHAR",
         "pay INTEGER",
+        # 2026-11-15: the per-lineup pay ladder, in CENTS. A Live Band gig
+        # open to several lineups prices each one, so a full band sees $400
+        # where a solo act sees $200 instead of both seeing one figure that
+        # only suits the small end. See backend/services/gig_pay.py.
+        #
+        # The gig carries its OWN copy, snapshotted from the venue's rate
+        # card at creation, rather than resolving against the venue live: a
+        # posted gig is an offer, and a venue editing its rate card must not
+        # silently re-price gigs artists are already looking at.
+        #
+        # NULL = this gig is not accepting that lineup -- but only on a gig
+        # that has a ladder at all. All four NULL means a flat gig, whose
+        # accepted lineups come from `band_formats` and whose price is `pay`,
+        # exactly as before this existed. That is what keeps it additive.
+        "pay_solo INTEGER",
+        "pay_duo INTEGER",
+        "pay_trio INTEGER",
+        "pay_full_band INTEGER",
         "is_recurring BOOLEAN DEFAULT FALSE",
         "recurring_group_id VARCHAR",
         "recurrence_pattern TEXT",
@@ -1011,6 +1029,13 @@ def setup_database():
         # for an artist with a $15 override. Flat slots ALWAYS honor
         # overrides regardless of this column.
         "apply_override INTEGER DEFAULT 0",
+        # 2026-11-15: the lineup the artist locked in at booking, one of
+        # gig_pay.LINEUPS. It picks which rung of the gig's pay ladder
+        # applies, and it is the figure the contract then states -- so
+        # arriving as a duo on a full-band booking is a contract breach
+        # rather than only a UI problem. NULL on a flat gig, and on every
+        # booking made before this column existed.
+        "booked_lineup VARCHAR",
     ])
 
     # Jul 2026 refactor: every gig must have at least one gig_slots row.
@@ -2370,6 +2395,34 @@ def setup_database():
         )
     """)
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_digest_snapshot_user ON artist_email_digest_snapshot(user_id, sent_at DESC)")
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS venue_default_fees (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            venue_id INTEGER NOT NULL,
+            artist_type VARCHAR NOT NULL,
+            lineup VARCHAR,
+            pay_cents INTEGER NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (venue_id) REFERENCES venues(id)
+        )
+    """)
+    # 2026-11-15: a venue's standing rate card -- one cell per
+    # (artist_type, lineup). Nine cells, not 24: only 'Live Band' splits
+    # into Solo/Duo/Trio/Full Band, and the other five artist types carry
+    # one fee each with lineup NULL.
+    #
+    # Read ONLY when creating a gig, to prefill that gig's own ladder.
+    # Nothing reads it at display or booking time -- see
+    # backend/services/gig_pay.py for why the gig keeps its own copy.
+    #
+    # No UNIQUE constraint: `set_rate_card` replaces a venue's rows
+    # wholesale, so a partial unique index would only add an engine
+    # difference to maintain across SQLite and Postgres for a guarantee the
+    # write path already provides.
+    cursor.execute("""
+        CREATE INDEX IF NOT EXISTS idx_venue_default_fees_venue
+            ON venue_default_fees(venue_id)
+    """)
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS venue_payment_overrides (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

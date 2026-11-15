@@ -1,0 +1,301 @@
+"""What a gig pays, per lineup.
+
+2026-11-15. A venue posts 7-10pm at $200 open to Solo/Duo/Trio/Full Band. A
+full band will not play for $200, sees the number, and moves on -- even where
+the venue would gladly have paid $400 for a full band. One published figure
+was doing two incompatible jobs: it was both the **offer** and the **filter**.
+
+It was the common case, not an edge. At the time this shipped, 62 of 67 gigs
+carried `band_formats = 'Solo,Duo,Trio,Full Band'` -- the default -- at a
+single price, while 10 of 27 artists only play as a full band. A third of the
+roster was being shown gigs it structurally could not take.
+
+Three pieces:
+
+  * `venue_default_fees` -- the venue's standing rate card, one cell per
+    (artist_type, lineup). It is a **source of defaults for new gigs only**.
+    Nothing reads it at display or booking time.
+  * `gigs.pay_solo` / `pay_duo` / `pay_trio` / `pay_full_band` -- the gig's
+    OWN ladder, in cents, snapshotted from the rate card when the gig is
+    created.
+  * `gig_slots.booked_lineup` -- what the artist locked in, and the figure
+    the contract then states.
+
+**Why the gig carries its own copy** rather than resolving against the venue
+live, which is what `gig_spec` would suggest: a posted gig is an offer. If the
+ladder fell back to the venue's current rate card, a venue editing that card
+would silently re-price every open gig it had already published -- including
+gigs artists are looking at right now. `gig_spec` reasons its way to the same
+answer from the other direction (see its `select_sql` docstring on why it is
+all-or-nothing rather than per-field COALESCE).
+
+**NULL means "not accepting that lineup"** -- but only on a gig that has a
+ladder at all. A gig with all four NULL is a flat gig from before this
+existed, or one a venue chose not to tier: its accepted lineups come from
+`band_formats` and its price is the flat `pay`, exactly as before. That is
+what makes this additive -- every existing gig resolves to the same number it
+resolved to yesterday, which is the first thing the tests pin.
+
+Everything that prices a lineup must come through here. The hazard this
+module exists to prevent is a second copy of the fallback chain: pay already
+has more than one shape (flat, and the door deals in `door_settle.py`), and
+`_get_effective_pay_for_slot` already layers the approved-preferred-artist
+override on top as a MAX. A second resolver is how two surfaces come to
+disagree about what the same gig pays.
+"""
+import logging
+
+from sqlalchemy import text
+
+logger = logging.getLogger("gigsfill.gig_pay")
+
+# The lineup vocabulary, in ascending order of size. Order matters: it is the
+# order the rate card renders in, and `best_for` relies on it to pick the
+# highest-paying lineup an artist qualifies for.
+LINEUPS = ("Solo", "Duo", "Trio", "Full Band")
+
+# Only Live Band splits into lineups. The other five artist types are a
+# single fee each, which is why the rate card is nine cells and not 24.
+MULTI_LINEUP_TYPE = "Live Band"
+
+ARTIST_TYPES = ("Live Band", "DJ", "Comedian", "Trivia Host",
+                "Open Mic MC", "Karaoke MC")
+
+# gigs.<col>, in LINEUPS order.
+LADDER_COLUMNS = ("pay_solo", "pay_duo", "pay_trio", "pay_full_band")
+
+_COL_BY_LINEUP = dict(zip(LINEUPS, LADDER_COLUMNS))
+
+
+def _norm(value):
+    """Canonical form of a stored lineup string.
+
+    `TRIM` as well as `LOWER`, on both the SQL and the Python side. The
+    self-pay check shipped with `.strip().lower()` in Python and a bare
+    `LOWER()` in SQL, so a hand-edited `'  SELF_PAY  '` read as self-pay on
+    one surface and free trial on the other. Same trap, same fix.
+    """
+    return str(value or "").strip().lower()
+
+
+_LINEUP_BY_NORM = {_norm(l): l for l in LINEUPS}
+
+
+def canonical_lineup(value):
+    """Map any stored spelling onto one of LINEUPS, or None."""
+    return _LINEUP_BY_NORM.get(_norm(value))
+
+
+def column_for(lineup):
+    """The `gigs` column holding this lineup's price, or None."""
+    canon = canonical_lineup(lineup)
+    return _COL_BY_LINEUP.get(canon) if canon else None
+
+
+def parse_formats(raw):
+    """`band_formats` is a comma-separated multi-select. Return canon names.
+
+    Unknown entries are dropped rather than raising: the column is free text
+    in the schema and a typo should narrow what an artist is offered, never
+    500 a booking.
+    """
+    out = []
+    for part in str(raw or "").split(","):
+        canon = canonical_lineup(part)
+        if canon and canon not in out:
+            out.append(canon)
+    return out
+
+
+# ── the gig's ladder ──────────────────────────────────────────────────────
+
+def ladder_from_row(gig_row):
+    """{lineup: cents} for the lineups this gig prices. Empty when flat.
+
+    Empty dict is meaningful and distinct from "every lineup is free": it
+    means this gig has no ladder, so `band_formats` and the flat `pay` govern.
+    """
+    gig_row = gig_row or {}
+    out = {}
+    for lineup, col in zip(LINEUPS, LADDER_COLUMNS):
+        cents = gig_row.get(col)
+        if cents is None:
+            continue
+        try:
+            out[lineup] = int(cents)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def has_ladder(gig_row):
+    return bool(ladder_from_row(gig_row))
+
+
+def accepted_lineups(gig_row, slot_row=None):
+    """Which lineups may book this gig (or this slot of it).
+
+    A gig with a ladder accepts exactly the lineups it priced -- an unpriced
+    lineup is a lineup the venue is not accepting, so the field does double
+    duty. A flat gig falls back to `band_formats`, whose per-slot value wins
+    when a slot carries one, because a multi-slot gig can want a duo at 7
+    and a full band at 9.
+    """
+    ladder = ladder_from_row(gig_row)
+    if ladder:
+        return [l for l in LINEUPS if l in ladder]
+    raw = (slot_row or {}).get("band_formats") or (gig_row or {}).get("band_formats")
+    return parse_formats(raw)
+
+
+def choices_for_artist(gig_row, artist_row, slot_row=None):
+    """The lineups this artist may actually pick, in ascending size order.
+
+    The intersection of what the gig accepts and what the artist declares.
+    This is the first line of defence against a solo act claiming Full Band
+    to collect the full-band fee: a solo-only artist cannot select it at all.
+    It leaves only genuinely flexible acts able to over-claim, which is what
+    the contract term is for.
+
+    An artist who declares nothing is treated as able to play anything the
+    gig accepts, rather than nothing. `band_formats` has never been required
+    and was decorative until now; reading a blank as "no lineups" would make
+    every such artist unable to book, which is a worse failure than trusting
+    a profile that was never asked to be complete.
+    """
+    accepted = accepted_lineups(gig_row, slot_row=slot_row)
+    declared = parse_formats((artist_row or {}).get("band_formats"))
+    if not declared:
+        return list(accepted)
+    return [l for l in accepted if l in declared]
+
+
+def base_pay_cents(gig_row, lineup, slot_row=None):
+    """What `lineup` is worth on this gig, in cents, before any override.
+
+    Falls back to the flat figure so a gig with no ladder -- every gig that
+    existed before this module -- resolves to exactly the number it always
+    did. Slot pay wins over gig pay for the same reason it does everywhere
+    else: on a multi-slot gig the slot is the thing that was booked.
+    """
+    ladder = ladder_from_row(gig_row)
+    canon = canonical_lineup(lineup)
+    if ladder and canon in ladder:
+        return int(ladder[canon])
+
+    flat = (slot_row or {}).get("pay")
+    if flat is None:
+        flat = (gig_row or {}).get("pay")
+    try:
+        return int(round(float(flat or 0) * 100))
+    except (TypeError, ValueError):
+        return 0
+
+
+def best_for(gig_row, artist_row, slot_row=None):
+    """The (lineup, cents) an artist should be shown, or (None, cents).
+
+    The highest-paying lineup they qualify for, because the artist chooses
+    what to bring -- showing the lowest would recreate the bounce this exists
+    to stop. Returns the flat figure with a None lineup when the gig has no
+    ladder, so a caller can render "$200" with no lineup label exactly as
+    before.
+    """
+    choices = choices_for_artist(gig_row, artist_row, slot_row=slot_row)
+    if not has_ladder(gig_row):
+        return None, base_pay_cents(gig_row, None, slot_row=slot_row)
+    if not choices:
+        return None, base_pay_cents(gig_row, None, slot_row=slot_row)
+    best = max(choices, key=lambda l: base_pay_cents(gig_row, l, slot_row=slot_row))
+    return best, base_pay_cents(gig_row, best, slot_row=slot_row)
+
+
+def published_range_cents(gig_row, slot_row=None):
+    """(low, high) for a caller with no viewer to resolve against.
+
+    The anonymous public feed has no artist, and publishing a lone "$200"
+    there recreates the bounce. Equal low and high mean a single figure.
+    """
+    ladder = ladder_from_row(gig_row)
+    if not ladder:
+        flat = base_pay_cents(gig_row, None, slot_row=slot_row)
+        return flat, flat
+    vals = list(ladder.values())
+    return min(vals), max(vals)
+
+
+# ── the venue's rate card ─────────────────────────────────────────────────
+
+def rate_card(db, venue_id):
+    """{artist_type: {lineup_or_None: cents}} for a venue.
+
+    Only read when creating a gig, to prefill the ladder. Never at display
+    or booking time -- see the module docstring on why a posted gig carries
+    its own copy.
+    """
+    out = {}
+    try:
+        rows = db.execute(
+            text("""SELECT artist_type, lineup, pay_cents
+                      FROM venue_default_fees WHERE venue_id = :vid"""),
+            {"vid": int(venue_id)}
+        ).mappings().all()
+    except Exception as err:
+        logger.warning("rate_card unavailable for venue %s: %s", venue_id, err)
+        return out
+    for r in rows:
+        at = r["artist_type"]
+        out.setdefault(at, {})[canonical_lineup(r["lineup"])] = int(r["pay_cents"] or 0)
+    return out
+
+
+def ladder_for_new_gig(db, venue_id, artist_type, fallback_pay_dollars=None):
+    """{column: cents} to write onto a new Live Band gig, or {} for none.
+
+    Returns {} for the five single-fee artist types and for a venue with no
+    rate card, so an untiered venue keeps posting flat gigs exactly as it
+    does today.
+    """
+    if _norm(artist_type) != _norm(MULTI_LINEUP_TYPE):
+        return {}
+    card = rate_card(db, venue_id).get(MULTI_LINEUP_TYPE) or {}
+    if not card:
+        return {}
+    out = {}
+    for lineup, col in zip(LINEUPS, LADDER_COLUMNS):
+        cents = card.get(lineup)
+        if cents is None:
+            continue
+        out[col] = int(cents)
+    return out
+
+
+def set_rate_card(db, venue_id, cells):
+    """Replace a venue's rate card.
+
+    `cells` is an iterable of (artist_type, lineup_or_None, cents). A cell
+    left out is removed, so clearing a lineup's price in the form really
+    does stop that lineup being offered on future gigs rather than leaving a
+    stale figure behind. Caller commits.
+    """
+    vid = int(venue_id)
+    db.execute(text("DELETE FROM venue_default_fees WHERE venue_id = :vid"),
+               {"vid": vid})
+    for artist_type, lineup, cents in cells:
+        if cents is None:
+            continue
+        at = str(artist_type or "").strip()
+        if not at:
+            continue
+        canon = canonical_lineup(lineup)
+        if _norm(at) == _norm(MULTI_LINEUP_TYPE):
+            if not canon:
+                continue                    # Live Band must name a lineup
+        else:
+            canon = None                    # single-fee types carry no lineup
+        db.execute(
+            text("""INSERT INTO venue_default_fees
+                        (venue_id, artist_type, lineup, pay_cents)
+                    VALUES (:vid, :at, :lu, :c)"""),
+            {"vid": vid, "at": at, "lu": canon, "c": int(cents)}
+        )
