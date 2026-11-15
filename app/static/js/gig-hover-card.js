@@ -341,7 +341,16 @@
       g.booked_lineup ||
       (g.slots && g.slots.length === 1 && g.slots[0].booked_lineup) || ''
     ).trim();
+    // 2026-11-15: the feeds now resolve this server side, so the card, the
+    // profile calendars and the city calendar all show one answer --
+    // `display_lineups` is the booked lineup on a booked gig, narrowed to
+    // the booked artist's own formats on a legacy booking that has none,
+    // and the accepted list while a slot is still open. The two fallbacks
+    // below stay for payloads that predate it.
+    const _served = Array.isArray(g.display_lineups) && g.display_lineups.length
+      ? g.display_lineups : null;
     const lineupChips = _bookedLineup ? [_bookedLineup]
+                      : _served ? _served
                       : isBooked ? intersect(reqLineup, artistLineup)
                       : reqLineup;
     const styleChips  = isBooked ? intersect(reqStyles, artistStyles) : reqStyles;

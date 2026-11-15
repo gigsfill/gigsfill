@@ -8,6 +8,20 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-15m (The three public calendars name the booked lineup):**
+
+  The owner: *"check artist public calendar, venue public calendar, and city public calendar, make sure booked gigs show the correct lineup, now it doesnt"*. All three were printing the gig's full accepted list on gigs booked months ago — `artist-profile-v2.js` (×2), `venue-profile-v2.js` (×2) and the hover card the city calendar uses. Those pages don't load `gig-lineup-text.js` and render a gig row with **no slot data in hand**, so the fix is not a client-side one: `gig_pay.gig_display_lineups` resolves it **server side** and the feeds ship `display_lineups` / `display_lineup_text`. One answer for all four renderers, and the twin of `gfGigLineups`.
+
+  Wired into every feed a public calendar reads: `/api/artists/{id}/gigs/public` (passing `mine_artist_id`, so an artist's own calendar says what **they** are bringing, not what the other acts on a shared night brought), `/api/gigs/public` (the venue profile and the city calendar both read it) and `list_venue_gigs`.
+
+  **The legacy fallback is what made it work on real data.** Every booking made before 2026-11-15 has `booked_lineup = NULL` — there was nowhere to record it — so a booked slot with no stored lineup is narrowed to the gig's accepted lineups ∩ **what that artist declares they can bring**. It is explicitly an approximation, documented as one, and the same narrowing the hover card has used since 2026-09. Fifty Proof declares Full Band only: **5 of 5 of its gigs now name one lineup instead of four.** An act that declares all four cannot be narrowed — nothing in the data says which lineup turned up, and inventing one would be worse than listing them.
+
+  **It only worked after a second fix**: the fallback narrows by `artist_band_formats`, and neither public slot query selected it, so it had nothing to narrow with and fell through to the accepted list — the bug, with the fix in place and invisible. Measured against a copy of production (venues' `is_test` lifted so the public feeds return rows), before → after: Fifty Proof 0 → 5 gigs naming one lineup; the public feed's 17 fully-booked rows resolve 2 by stored lineup and leave 15 that are all booked by all-four acts.
+
+  Four mutants; **one escaped** — the renderer test counted *mentions* of `display_lineup_text`, which the fallback expression also mentions, so swapping the condition for `false` left the count intact. The assertions now name the exact expression and require the served value to be consulted **first** (the hover card's is asserted to come before its own profile-intersection guess). That is the third time today a count-the-mentions assertion let a mutant through.
+
+  1613 passing, 4 skipped.
+
 - **2026-11-15l (The blank-password trap, in its other shape — eight more mail paths):**
 
   The owner, reasonably: *"explain email password, i thought we resolved this. do i need to enter this on the site somewhere?"* **No — there is nothing to enter**, and the stored value being empty is correct. Mail goes out over the **Zoho Mail HTTPS API** with OAuth from `.env` (`ZOHO_CLIENT_ID` / `ZOHO_CLIENT_SECRET` / `ZOHO_REFRESH_TOKEN`, all present). `platform_email_password` is an SMTP-era leftover; `email_service._smtp_send` never reads it. Evidence: every row in `email_log` is `transport=zoho, status=sent`, and there is no input for the field anywhere in the UI — `platform_settings` is a protected table in the admin DB tool.

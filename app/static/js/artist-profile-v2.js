@@ -470,8 +470,16 @@
       // Which lineup is booked for this date — a venue comparing dates
       // cares whether it's a solo set or the full band, and the gig row
       // already carries it.
-      var fmt = (g.band_formats || g.artist_band_formats || "")
-        .split(",").map(function (x) { return x.trim(); }).filter(Boolean).join(" / ");
+      // 2026-11-15: the server resolves which lineups to name --
+      // `display_lineup_text` is the booked one on a booked gig and
+      // the accepted list while a slot is open. This printed the
+      // gig's whole accepted list on gigs booked months ago. See
+      // gig_pay.gig_display_lineups.
+      var fmt = (g.display_lineup_text
+        ? g.display_lineup_text.split(",").map(function (x) { return x.trim(); })
+            .filter(Boolean).join(" / ")
+        : (g.band_formats || g.artist_band_formats || "")
+            .split(",").map(function (x) { return x.trim(); }).filter(Boolean).join(" / "));
       // Format lives in the pill on the right, so keep it out of the meta
       // line — it was printing twice on the same row.
       var meta = time;
@@ -731,7 +739,13 @@
       var who = (g._slots || []).filter(function (sl) {
         return sl.status === "booked" && sl.artist_name;
       }).map(function (sl) { return esc(sl.artist_name); });
-      var fmt = (g.band_formats || "").split(",").map(function (x) { return x.trim(); })
+      // 2026-11-15: the server resolves which lineups to name --
+      // `display_lineup_text` is the booked one on a booked gig and
+      // the accepted list while a slot is open. This printed the
+      // gig's whole accepted list on gigs booked months ago. See
+      // gig_pay.gig_display_lineups.
+      var fmt = (g.display_lineup_text || g.band_formats || "")
+                .split(",").map(function (x) { return x.trim(); })
                 .filter(Boolean).join(" / ");
 
       return '<div class="v2-day-gig">' +

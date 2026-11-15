@@ -381,7 +381,13 @@
       // An open slot is the actionable one for an artist reading this, so
       // say which it is rather than listing every date identically.
       var open = (g.status === "open") || (g.booked_slots_count < g.total_slots_count);
-      var fmt = (g.band_formats || "").split(",").map(function (x) { return x.trim(); })
+      // 2026-11-15: the server resolves which lineups to name --
+      // `display_lineup_text` is the booked one on a booked gig and
+      // the accepted list while a slot is open. This printed the
+      // gig's whole accepted list on gigs booked months ago. See
+      // gig_pay.gig_display_lineups.
+      var fmt = (g.display_lineup_text || g.band_formats || "")
+                .split(",").map(function (x) { return x.trim(); })
                  .filter(Boolean).join(" / ");
 
       // 2026-10-05: a booked date names who is playing, with their picture,
@@ -704,7 +710,13 @@
         return '<a href="/app/artist-profile.html?artist_id=' + Number(sl.artist_id) +
                '" target="_blank" rel="noopener">' + esc(sl.artist_name) + "</a>";
       });
-      var fmt = (g.band_formats || "").split(",").map(function (x) { return x.trim(); })
+      // 2026-11-15: the server resolves which lineups to name --
+      // `display_lineup_text` is the booked one on a booked gig and
+      // the accepted list while a slot is open. This printed the
+      // gig's whole accepted list on gigs booked months ago. See
+      // gig_pay.gig_display_lineups.
+      var fmt = (g.display_lineup_text || g.band_formats || "")
+                .split(",").map(function (x) { return x.trim(); })
                  .filter(Boolean).join(" / ");
       return '<div class="v2-day-gig">' +
         '<div class="v2-day-time">' + esc(t || "Time TBC") + "</div>" +

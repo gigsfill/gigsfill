@@ -1716,6 +1716,8 @@ def list_artist_gigs_public(artist_id: int, request: Request, db=Depends(get_db)
     """Get all booked gigs for an artist (public view) - including slot bookings.
     Rate-limited (Jul 1 2026 audit fix): 60/min per IP prevents anonymous
     scraping of every artist's gig history."""
+    from backend.services import gig_pay as _gp
+
     try:
         # Jul 2026 refactor: collapsed the "regular gigs" + "slot bookings"
         # two-query merge into a single slot-only read. Post-backfill every
@@ -1782,7 +1784,13 @@ def list_artist_gigs_public(artist_id: int, request: Request, db=Depends(get_db)
                            gs.artist_type, gs.band_formats, gs.styles,
                            gs.booked_lineup,
                            gs.deal_type, gs.requires_equipment,
-                           a.name as artist_name
+                           a.name as artist_name,
+                           -- What the booked artist declares they can bring.
+                           -- Without it `gig_display_lineups` has nothing to
+                           -- narrow a legacy booking (booked_lineup NULL)
+                           -- with, and falls through to the gig's whole
+                           -- accepted list -- which is the bug being fixed.
+                           a.band_formats as artist_band_formats
                     FROM gig_slots gs
                     LEFT JOIN artists a ON gs.artist_id = a.id
                     WHERE gs.gig_id IN ({placeholders})
@@ -1795,6 +1803,17 @@ def list_artist_gigs_public(artist_id: int, request: Request, db=Depends(get_db)
                 by_gig.setdefault(s["gig_id"], []).append(dict(s))
             for r in result:
                 r["slots"] = by_gig.get(r["id"], [])
+
+        # 2026-11-15: the lineups to NAME on this gig, resolved server side.
+        # The public artist calendar renders a gig row with no slot data in
+        # hand, so it printed the gig's whole accepted list on gigs booked
+        # months ago. `mine_artist_id` is this profile's artist, so their
+        # own calendar says what THEY are bringing.
+        for r in result:
+            _lu = _gp.gig_display_lineups(r, r.get("slots"),
+                                          mine_artist_id=artist_id)
+            r["display_lineups"] = _lu
+            r["display_lineup_text"] = ", ".join(_lu)
 
         return result
     except Exception as e:
@@ -1814,6 +1833,8 @@ def list_public_gigs(request: Request, db=Depends(get_db),
     — a scraper could pull the entire historical catalog in one request.
     Also rate-limited to 30 req/min per IP since the endpoint is anonymous.
     """
+    from backend.services import gig_pay as _gp
+
     try:
         rows = db.execute(
             text("""
@@ -1993,7 +2014,13 @@ def list_public_gigs(request: Request, db=Depends(get_db),
                            gs.artist_type, gs.band_formats, gs.styles,
                            gs.booked_lineup,
                            gs.deal_type, gs.requires_equipment,
-                           a.name as artist_name
+                           a.name as artist_name,
+                           -- What the booked artist declares they can bring.
+                           -- Without it `gig_display_lineups` has nothing to
+                           -- narrow a legacy booking (booked_lineup NULL)
+                           -- with, and falls through to the gig's whole
+                           -- accepted list -- which is the bug being fixed.
+                           a.band_formats as artist_band_formats
                     FROM gig_slots gs
                     LEFT JOIN artists a ON gs.artist_id = a.id
                     WHERE gs.gig_id IN ({placeholders})
@@ -2007,6 +2034,15 @@ def list_public_gigs(request: Request, db=Depends(get_db),
             for r in rows:
                 r["slots"] = by_gig.get(r["id"], [])
 
+        # 2026-11-15: the lineups to NAME, resolved server side. Both the
+        # venue's public calendar and the city calendar render these rows,
+        # and a booked gig still listing all four lineups contradicts the
+        # booking it is describing.
+        for r in rows:
+            _lu = _gp.gig_display_lineups(r, r.get("slots"))
+            r["display_lineups"] = _lu
+            r["display_lineup_text"] = ", ".join(_lu)
+
         return rows
 
     except Exception as e:
@@ -2018,6 +2054,8 @@ def list_public_gigs(request: Request, db=Depends(get_db),
 def list_venue_gigs(venue_id: int, user=Depends(get_current_user), db=Depends(get_db)):
     from backend.utils import check_venue_access
     check_venue_access(db, venue_id, user.id)
+    from backend.services import gig_pay as _gp
+
     try:
         rows = db.execute(
             text("""
@@ -2144,6 +2182,13 @@ def list_venue_gigs(venue_id: int, user=Depends(get_current_user), db=Depends(ge
             gig = dict(row)
             gig["slots"] = _enrich_pay_summary(slots_by_gig.get(gig["id"], []),
                                                gig_row=gig)
+            # The lineups to NAME, resolved server side: the venue's public
+            # calendar and the city calendar both render these rows, and a
+            # booked gig that still lists all four lineups contradicts the
+            # booking. See gig_pay.gig_display_lineups.
+            _lu = _gp.gig_display_lineups(gig, gig.get("slots"))
+            gig["display_lineups"] = _lu
+            gig["display_lineup_text"] = ", ".join(_lu)
             _enrich_pay_summary(gig)
             result.append(gig)
 

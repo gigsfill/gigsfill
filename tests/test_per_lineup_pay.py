@@ -1885,3 +1885,96 @@ def test_no_mail_path_still_demands_a_blank_password():
         "these refuse to send when the SMTP password is blank, which is the "
         "correct production state. Use the transport check, or say on the "
         "line why a real password is needed:\n  " + "\n  ".join(offenders))
+
+
+# ── the three public calendars ────────────────────────────────────────────
+#
+# The owner: "check artist public calendar, venue public calendar, and city
+# public calendar, make sure booked gigs show the correct lineup, now it
+# doesnt". All three render a gig row with no slot data to hand, so all
+# three printed the gig's full accepted list on gigs booked months ago.
+# The answer is resolved once, server side, and shipped as
+# `display_lineups` / `display_lineup_text`.
+
+def test_the_gig_level_lineup_rule():
+    gig = {"band_formats": "Solo,Duo,Trio,Full Band"}
+    f = gp.gig_display_lineups
+
+    # A stored lineup is the answer, whatever the artist declares.
+    assert f(gig, [{"artist_id": 7, "booked_lineup": "Full Band",
+                    "artist_band_formats": "Solo,Full Band"}]) == ["Full Band"]
+
+    # Legacy booking (every one made before 2026-11-15): narrowed to what
+    # that artist can bring. An approximation, and a far better one than
+    # naming four lineups on a gig one act played.
+    assert f(gig, [{"artist_id": 7, "booked_lineup": None,
+                    "artist_band_formats": "Full Band"}]) == ["Full Band"]
+    assert f(gig, [{"artist_id": 7, "booked_lineup": None,
+                    "artist_band_formats": "Solo"}]) == ["Solo"]
+    # A band that declares everything cannot be narrowed -- nothing in the
+    # data says which lineup turned up, and inventing one would be worse.
+    assert len(f(gig, [{"artist_id": 7, "booked_lineup": None,
+                        "artist_band_formats": "Solo,Duo,Trio,Full Band"}])) == 4
+
+    # An open slot really is still on offer at every lineup.
+    assert len(f(gig, [{"artist_id": 7, "booked_lineup": "Trio"},
+                       {"artist_id": None}])) == 4
+
+    # An artist's own calendar says what THEY are bringing, not what the
+    # other acts on a shared night are.
+    assert f(gig, [{"artist_id": 7, "booked_lineup": "Duo"},
+                   {"artist_id": 8, "booked_lineup": "Full Band"}],
+             mine_artist_id=7) == ["Duo"]
+
+    # No slots at all, or no profile to narrow with: the accepted list.
+    assert len(f(gig, [])) == 4
+    assert len(f(gig, [{"artist_id": 7, "booked_lineup": None,
+                        "artist_band_formats": None}])) == 4
+
+
+def test_all_three_public_feeds_resolve_the_lineup_server_side():
+    """Each of the three calendars reads one of these, and each used to get
+    only `band_formats`."""
+    import pathlib
+    import re
+    src = pathlib.Path("backend/routes/gigs.py").read_text()
+    code = "\n".join(l for l in src.split("\n") if not l.strip().startswith("#"))
+    # artist public profile, the public feed (venue + city), and the venue's
+    # own calendar all set it.
+    assert code.count('r["display_lineup_text"] = ", ".join(_lu)') \
+        + code.count('gig["display_lineup_text"] = ", ".join(_lu)') >= 3, (
+        "every feed a public calendar reads must resolve the lineup")
+    # The artist's own profile passes its artist, so the row says what THEY
+    # are bringing.
+    assert "mine_artist_id=artist_id" in code
+
+
+def test_the_calendar_renderers_use_the_served_answer():
+    """Four render spots across two profile pages, plus the hover card.
+
+    Counting mentions of `display_lineup_text` is not enough: the fallback
+    expression mentions it too, so swapping the condition for `false` left
+    the count intact and a mutant walked through. These assert the served
+    value is what is CONSULTED FIRST.
+    """
+    import pathlib
+
+    def code(f):
+        return "\n".join(l for l in pathlib.Path(f).read_text().split("\n")
+                          if not l.strip().startswith("//"))
+
+    art = code("app/static/js/artist-profile-v2.js")
+    # the date list: a ternary whose condition IS the served value
+    assert "var fmt = (g.display_lineup_text\n        ? g.display_lineup_text.split" in art
+    # the day modal: the served value first in the || chain
+    assert 'var fmt = (g.display_lineup_text || g.band_formats || "")' in art
+
+    ven = code("app/static/js/venue-profile-v2.js")
+    assert ven.count('var fmt = (g.display_lineup_text || g.band_formats || "")') == 2
+
+    hov = code("app/static/js/gig-hover-card.js")
+    assert "_served ? _served" in hov, (
+        "the hover card must prefer the served answer over its own guess")
+    assert hov.index("_served ? _served") < hov.index("isBooked ? intersect"), (
+        "the served answer must be consulted before the profile-intersection "
+        "approximation")

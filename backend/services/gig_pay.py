@@ -469,6 +469,71 @@ def _reader(db):
     return read
 
 
+def gig_display_lineups(gig_row, slots=None, mine_artist_id=None):
+    """The lineups to NAME for a whole gig, which can hold several slots.
+
+    2026-11-15. The public calendars -- artist, venue and city -- render a
+    gig row and had no slot data to hand, so they printed the gig's full
+    accepted list on gigs that were booked months ago. This is the server's
+    single answer to that, and the twin of `gfGigLineups` in
+    app/static/js/gig-lineup-text.js.
+
+    The rule is not simply "show the booked one":
+      * `mine_artist_id` -> that artist's own slot, which is what their own
+        profile calendar should say,
+      * no open slots left -> the distinct lineups that were booked,
+      * any slot still open -> the gig's accepted list, because that slot
+        really is still on offer at every lineup.
+    """
+    rows = list(slots or [])
+    def _csv(v):
+        return [x.strip() for x in str(v or "").split(",") if x.strip()]
+
+    accepted = _csv((gig_row or {}).get("band_formats"))
+
+    def _for(slot):
+        """One booked slot's lineup, with a fallback for legacy bookings.
+
+        Every booking made before 2026-11-15 has `booked_lineup = NULL` --
+        there was nothing to record it in -- so the honest best answer is
+        the gig's accepted lineups narrowed to what that artist declares
+        they can bring. It is an APPROXIMATION: a band declaring all four
+        still shows all four, because nothing in the data says which one
+        turned up. It is the same narrowing the hover card has used since
+        2026-09, and it beats listing four lineups on a gig one act played.
+        """
+        b = str(slot.get("booked_lineup") or "").strip()
+        if b:
+            return [b]
+        own = _csv(slot.get("artist_band_formats"))
+        if not own:
+            return []
+        pool = _csv(slot.get("band_formats")) or accepted
+        if not pool:
+            return own
+        lc = {x.lower() for x in own}
+        return [x for x in pool if x.lower() in lc] or own
+
+    if mine_artist_id:
+        for s in rows:
+            if s.get("artist_id") and int(s["artist_id"]) == int(mine_artist_id):
+                got = _for(s)
+                if got:
+                    return got
+
+    booked, any_open = [], False
+    for s in rows:
+        if s.get("artist_id"):
+            for b in _for(s):
+                if b not in booked:
+                    booked.append(b)
+        else:
+            any_open = True
+    if booked and not any_open:
+        return booked
+    return accepted
+
+
 def email_lineup_vars(db, gig_id, artist_id=None, slot_id=None):
     """`{"artist_type": ..., "band_formats": ...}` for any gig email.
 
