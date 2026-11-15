@@ -464,3 +464,70 @@ def test_the_contract_states_the_booked_lineup_not_the_declared_formats():
     src = pathlib.Path("backend/routes/contracts.py").read_text()
     assert "artist_band_fmts = _ce(_booked_lineup)" in src, (
         "the contract's lineup clause must come from the booking")
+
+
+# ── the venue's post-show correction, behaviourally ───────────────────────
+
+def _booked_laddered_gig(db):
+    """A tiered gig with a flexible act booked as a full band at $400."""
+    db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, email, "
+                    "password_hash, is_admin) VALUES "
+                    "(710, 'V', 'Owner', 'relineup@example.com', 'x', 'false')"))
+    db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name) "
+                    "VALUES (95, 710, 'Correction Room')"))
+    db.execute(text("INSERT OR IGNORE INTO artists (id, user_id, name, band_formats) "
+                    "VALUES (95, 710, 'Flexible Act', 'Solo,Duo,Trio,Full Band')"))
+    db.execute(text("""INSERT INTO gigs (id, venue_id, date, pay, artist_type,
+                            band_formats, status, is_multi_slot,
+                            pay_solo, pay_duo, pay_trio, pay_full_band)
+                       VALUES (950, 95, '2099-02-02', 200, 'Live Band',
+                            'Solo,Duo,Trio,Full Band', 'booked', 1,
+                            20000, 20000, 30000, 40000)"""))
+    db.execute(text("""INSERT INTO gig_slots (id, gig_id, slot_number, start_time,
+                            end_time, pay, status, artist_id, booked_lineup)
+                       VALUES (9500, 950, 1, '19:00', '22:00', 400, 'booked',
+                            95, 'Full Band')"""))
+    db.commit()
+    return 950, 9500
+
+
+def test_the_venue_can_correct_the_lineup_that_turned_up(db):
+    """A full band was booked and a duo arrived. Where the venue uses no
+    contract this is the only control, and the manager on the night is the
+    one who sees it."""
+    from types import SimpleNamespace
+    from backend.routes import lineup_fees as lf
+    gig_id, slot_id = _booked_laddered_gig(db)
+    user = SimpleNamespace(id=710, is_admin="false", email="relineup@example.com")
+
+    out = lf.relineup_slot(gig_id, slot_id, {"lineup": "duo"}, user=user, db=db)
+    assert out["previous_lineup"] == "Full Band"
+    assert out["lineup"] == "Duo", "a lowercase request must canonicalise"
+    assert out["pay_cents"] == 20000
+
+    row = db.execute(text("SELECT booked_lineup, pay FROM gig_slots WHERE id = :s"),
+                     {"s": slot_id}).mappings().first()
+    assert row["booked_lineup"] == "Duo"
+    assert float(row["pay"]) == 200.0, "the slot pay must follow the lineup down"
+
+
+def test_a_lineup_outside_the_vocabulary_is_refused(db):
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from backend.routes import lineup_fees as lf
+    gig_id, slot_id = _booked_laddered_gig(db)
+    user = SimpleNamespace(id=710, is_admin="false", email="relineup@example.com")
+    with pytest.raises(HTTPException) as err:
+        lf.relineup_slot(gig_id, slot_id, {"lineup": "Quintet"}, user=user, db=db)
+    assert err.value.status_code == 400
+
+
+def test_a_stranger_cannot_rewrite_someone_elses_booking(db):
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from backend.routes import lineup_fees as lf
+    gig_id, slot_id = _booked_laddered_gig(db)
+    stranger = SimpleNamespace(id=999, is_admin="false", email="nope@example.com")
+    with pytest.raises(HTTPException) as err:
+        lf.relineup_slot(gig_id, slot_id, {"lineup": "Duo"}, user=stranger, db=db)
+    assert err.value.status_code == 403

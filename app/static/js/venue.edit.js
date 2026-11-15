@@ -1372,3 +1372,113 @@ async function init() {
 }
 
 document.addEventListener("DOMContentLoaded", init);
+
+
+/* ── Per-lineup rate card (2026-11-15) ──────────────────────────────────
+   A venue's standing fees, one cell per (act type, lineup). The problem
+   it solves: one published figure was serving as both the offer and the
+   filter, so a full band saw $200 on a gig open to every lineup and moved
+   on, and the venue never learned it would have paid $400.
+
+   This writes ONLY the rate card. It never touches a posted gig — new
+   gigs snapshot these numbers at creation precisely so that raising a
+   fee here can't silently re-price gigs artists are already looking at.
+
+   Blank means "not booking that lineup", which is a real answer and
+   deliberately different from 0. */
+(function () {
+  "use strict";
+
+  function fmt(cents) {
+    if (cents === null || cents === undefined || cents === "") return "";
+    return (Number(cents) / 100).toFixed(2).replace(/\.00$/, "");
+  }
+
+  function cell(key, label, value) {
+    const safeKey = String(key).replace(/"/g, "&quot;");
+    const safeLabel = String(label).replace(/</g, "&lt;");
+    return (
+      '<label style="display:flex;flex-direction:column;gap:3px;font-size:0.8rem;">' +
+        '<span style="opacity:0.85;">' + safeLabel + '</span>' +
+        '<span style="display:flex;align-items:center;gap:4px;">' +
+          '<span style="opacity:0.6;">$</span>' +
+          '<input type="text" inputmode="decimal" data-rate-key="' + safeKey + '"' +
+          ' value="' + String(value).replace(/"/g, "&quot;") + '"' +
+          ' placeholder="—" style="width:100%;min-width:0;" />' +
+        '</span>' +
+      '</label>'
+    );
+  }
+
+  async function initRateCard() {
+    const block = document.getElementById("rateCardBlock");
+    if (!block) return;
+    const venueId = (window.getVenueId ? window.getVenueId() : null) ||
+      new URLSearchParams(location.search).get("venue_id") ||
+      new URLSearchParams(location.search).get("id");
+    if (!venueId) { block.style.display = "none"; return; }
+
+    const toggle = document.getElementById("rateCardToggle");
+    const fields = document.getElementById("rateCardFields");
+    const lineupWrap = document.getElementById("rateCardLineups");
+    const singleWrap = document.getElementById("rateCardSingles");
+    const status = document.getElementById("rateCardStatus");
+    const saveBtn = document.getElementById("rateCardSave");
+
+    let card;
+    try {
+      card = await window.apiGetSafe(`/api/venues/${venueId}/rate-card`);
+    } catch (err) {
+      // Surface the backend's real message rather than hiding the section
+      // with no explanation — a venue that can't price by lineup should be
+      // told why.
+      status.textContent = (err && err.message) || "Couldn't load your rate card.";
+      fields.classList.remove("hidden");
+      return;
+    }
+
+    lineupWrap.innerHTML = (card.lineups || [])
+      .map((l) => cell("live:" + l, l, fmt(card.live_band && card.live_band[l])))
+      .join("");
+    singleWrap.innerHTML = Object.keys(card.single || {})
+      .map((at) => cell("single:" + at, at, fmt(card.single[at])))
+      .join("");
+
+    // Open the section when the venue already prices by lineup, so saved
+    // numbers are never hidden behind a collapsed checkbox.
+    toggle.checked = !!card.configured;
+    fields.classList.toggle("hidden", !toggle.checked);
+    toggle.addEventListener("change", () => {
+      fields.classList.toggle("hidden", !toggle.checked);
+    });
+
+    saveBtn.addEventListener("click", async () => {
+      const payload = { live_band: {}, single: {} };
+      block.querySelectorAll("[data-rate-key]").forEach((inp) => {
+        const [kind, name] = inp.getAttribute("data-rate-key").split(":");
+        const v = inp.value.trim();
+        if (kind === "live") payload.live_band[name] = v === "" ? null : v;
+        else payload.single[name] = v === "" ? null : v;
+      });
+      status.textContent = "Saving…";
+      saveBtn.disabled = true;
+      try {
+        const out = await window.apiPutSafe(
+          `/api/venues/${venueId}/rate-card`, payload);
+        status.textContent = out && out.cells
+          ? `Saved — ${out.cells} fee${out.cells === 1 ? "" : "s"} set.`
+          : "Saved — no fees set, so new gigs use your default pay.";
+      } catch (err) {
+        status.textContent = (err && err.message) || "Couldn't save that.";
+      } finally {
+        saveBtn.disabled = false;
+      }
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initRateCard);
+  } else {
+    initRateCard();
+  }
+})();

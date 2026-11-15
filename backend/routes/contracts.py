@@ -174,8 +174,15 @@ def format_time_12hr(time_str):
 AUTO_CONTRACT_DISCLAIMER = """DISCLAIMER: This contract template is provided by GigsFill for convenience only and does not constitute legal advice. GigsFill is not a law firm, is not a party to this agreement, makes no representations or warranties regarding the enforceability, completeness, or legal sufficiency of this document, and assumes no liability whatsoever for its use. Both parties are solely responsible for understanding and agreeing to the terms herein. Both parties are strongly encouraged to consult with a licensed attorney before executing any contract. By signing this document, both parties acknowledge they have read and understood this disclaimer and agree to use this template at their own risk."""
 
 
-def _get_effective_pay_str(db, gig, venue_id, artist_id, slot_id=None):
+def _get_effective_pay_str(db, gig, venue_id, artist_id, slot_id=None, lineup=None):
     """Get the effective pay for a gig considering pay overrides from preferred_artists.
+
+    `lineup` (2026-11-15): on a gig that prices per lineup, the rung the
+    artist is booking replaces the gig's flat figure as the base. It has to
+    be threaded in rather than read off the slot, because the contract is
+    SIGNED BEFORE the booking writes `gig_slots.booked_lineup` — without it
+    a full band would sign an agreement stating the solo fee and then be
+    booked at the full-band one.
 
     Door-split aware (Jun 2026): when the gig (or the booked slot) has
     deal_type='door', the contract pay line shows
@@ -217,6 +224,10 @@ def _get_effective_pay_str(db, gig, venue_id, artist_id, slot_id=None):
         return f"${gua_dollars:,.2f} guarantee + {door_pct}% of door receipts"
 
     pay = float(gig.get("pay", 0) or 0)
+    if lineup:
+        from backend.services import gig_pay as _gp
+        if _gp.has_ladder(dict(gig)):
+            pay = _gp.base_pay_cents(dict(gig), lineup) / 100.0
     pay_override = db.execute(
         text("SELECT pay_dollars_override, pay_cents_override FROM preferred_artists WHERE venue_id = :vid AND artist_id = :aid AND status = 'approved'"),
         {"vid": venue_id, "aid": artist_id}
@@ -228,7 +239,8 @@ def _get_effective_pay_str(db, gig, venue_id, artist_id, slot_id=None):
     return f"${pay:,.2f}" if pay else "$0"
 
 
-def generate_auto_contract(db, gig_id: int, venue_id: int, artist_id: int, slot_id: int = None) -> str:
+def generate_auto_contract(db, gig_id: int, venue_id: int, artist_id: int, slot_id: int = None,
+                           lineup: str = None) -> str:
     """Generate a contract from venue profile data, gig details, and boilerplate.
 
     slot_id: pass when known so multi-slot Performance Time renders the
@@ -337,7 +349,7 @@ def generate_auto_contract(db, gig_id: int, venue_id: int, artist_id: int, slot_
     # short-handed a breach of the agreement rather than only a UI problem.
     # Falls back to the declared formats on a flat gig and on any booking
     # made before the column existed, so no existing contract changes.
-    _booked_lineup = (_slot_times or {}).get("booked_lineup")
+    _booked_lineup = lineup or (_slot_times or {}).get("booked_lineup")
     if _booked_lineup:
         artist_band_fmts = _ce(_booked_lineup)
     if _slot_times and _slot_times.get("start_time"):
@@ -350,7 +362,8 @@ def generate_auto_contract(db, gig_id: int, venue_id: int, artist_id: int, slot_
     end_time   = _ce(format_time_12hr(eff_end))
     # Door-aware pay line. `_get_effective_pay_str` returns content built
     # from numeric fields only — safe to interpolate without escaping.
-    pay_str = _get_effective_pay_str(db, gig, venue_id, artist_id, slot_id=slot_id)
+    pay_str = _get_effective_pay_str(db, gig, venue_id, artist_id, slot_id=slot_id,
+                                     lineup=lineup)
     gig_title = _ce(gig.get("title", "Live Performance"))
     
     # Build performance time string
@@ -2514,9 +2527,16 @@ Date: ____________________________
 # ============================================
 
 
-def _apply_slot_booking(db, gig_id: int, slot_id, artist_id: int, hold_expires, text_fn):
+def _apply_slot_booking(db, gig_id: int, slot_id, artist_id: int, hold_expires, text_fn,
+                        lineup=None):
     """
     Unified slot/gig status update for ALL contract types.
+
+    `lineup` (2026-11-15): the rung the artist is booking on a gig that
+    prices per lineup. It rides inside the atomic claim below because it is
+    what the fee was derived from and what the signed contract states — a
+    follow-up UPDATE could stamp a lineup onto a slot this artist lost the
+    race for.
     Rule: slot → pending_contract, gig.status stays open (other slots bookable),
     contract_hold set on parent gig, blast token cleared.
 
@@ -2529,9 +2549,10 @@ def _apply_slot_booking(db, gig_id: int, slot_id, artist_id: int, hold_expires, 
     if slot_id:
         result = db.execute(
             text_fn("""UPDATE gig_slots
-                       SET artist_id = :aid, status = 'pending_contract'
+                       SET artist_id = :aid, status = 'pending_contract',
+                           booked_lineup = COALESCE(:lineup, booked_lineup)
                        WHERE id = :sid AND status = 'open'"""),
-            {"aid": artist_id, "sid": int(slot_id)}
+            {"aid": artist_id, "sid": int(slot_id), "lineup": lineup}
         )
         if (result.rowcount or 0) == 0:
             raise HTTPException(409, "SLOT_TAKEN: This slot was just booked by someone else. Please refresh and try a different slot.")
@@ -2646,7 +2667,14 @@ def book_with_contract(gig_id: int, data: dict, request: Request, user=Depends(g
         raise HTTPException(400, "artist_id required")
     artist_id = int(artist_id)
     hold_token = data.get("hold_token") or request.query_params.get("hold_token")
-    
+
+    # Per-lineup pay (2026-11-15). This is the path a venue that REQUIRES a
+    # contract actually uses, so the rung has to be settled here too, not
+    # only on the direct-book paths — otherwise the artist signs an
+    # agreement naming one fee and gets booked at another.
+    from backend.services import gig_pay as _gp
+    _lineup_in = data.get("lineup") or request.query_params.get("lineup")
+
     # Verify artist access
     artist = db.execute(
         text("""
@@ -2661,11 +2689,45 @@ def book_with_contract(gig_id: int, data: dict, request: Request, user=Depends(g
     
     # Load gig
     gig = db.execute(
-        text("SELECT id, venue_id, status, hold_status, date, title, start_time, end_time, pay FROM gigs WHERE id = :gid"),
+        text("""SELECT id, venue_id, status, hold_status, date, title,
+                       start_time, end_time, pay, band_formats, artist_type,
+                       pay_solo, pay_duo, pay_trio, pay_full_band
+                  FROM gigs WHERE id = :gid"""),
         {"gid": gig_id}
     ).mappings().first()
     if not gig:
         raise HTTPException(404, "Gig not found")
+
+    # Resolve the lineup now that the gig row is loaded. Same validator the
+    # direct-book paths use, so this path cannot accept a lineup they would
+    # refuse. (None, None) on a flat gig, which is every gig that predates
+    # the ladder.
+    _slot_row_for_lineup = None
+    if data.get("slot_id") or request.query_params.get("slot_id"):
+        _sid_lu = data.get("slot_id") or request.query_params.get("slot_id")
+        try:
+            _slot_row_for_lineup = db.execute(
+                text("SELECT id, pay, band_formats FROM gig_slots WHERE id = :sid"),
+                {"sid": int(_sid_lu)}
+            ).mappings().first()
+        except (TypeError, ValueError):
+            _slot_row_for_lineup = None
+    try:
+        _booked_lineup, _booked_rung = _gp.resolve_for_booking(
+            db, gig, artist_id,
+            slot_row=dict(_slot_row_for_lineup) if _slot_row_for_lineup else None,
+            requested=_lineup_in)
+    except _gp.LineupError as _le:
+        raise HTTPException(400, _le.detail)
+    if _booked_lineup and _slot_row_for_lineup:
+        # Written before `_apply_slot_pay_override` runs below, so that
+        # override still MAXes against the right rung rather than the flat
+        # figure — against the flat one a $250 override would silently
+        # undercut a $400 full-band fee.
+        db.execute(
+            text("UPDATE gig_slots SET pay = :pay WHERE id = :sid"),
+            {"pay": _booked_rung / 100.0, "sid": int(_slot_row_for_lineup["id"])}
+        )
 
     # 2026-08-08 audit fix (finding #4): match book_slot's hold_status
     # guard (routes/gigs.py:5003). Previously book_with_contract had no
@@ -2834,7 +2896,8 @@ def book_with_contract(gig_id: int, data: dict, request: Request, user=Depends(g
             # Pass slot_id so generate_auto_contract picks the right slot's
             # Performance Time / door terms for multi-slot gigs. slot_id
             # comes from the request body (set above on line ~2362).
-            rendered_body = generate_auto_contract(db, gig_id, venue_id, artist_id, slot_id=slot_id)
+            rendered_body = generate_auto_contract(db, gig_id, venue_id, artist_id, slot_id=slot_id,
+                                                   lineup=_booked_lineup)
         else:
             rendered_body = template.get("contract_body", "")
             # Fill placeholders
@@ -2882,7 +2945,8 @@ def book_with_contract(gig_id: int, data: dict, request: Request, user=Depends(g
         hold_expires = now + timedelta(hours=48)
         
         # Book the gig (or slot) — unified logic for all contract types
-        _apply_slot_booking(db, gig_id, slot_id, artist_id, hold_expires, text)
+        _apply_slot_booking(db, gig_id, slot_id, artist_id, hold_expires, text,
+                            lineup=_booked_lineup)
         if slot_id:
             _apply_slot_pay_override(db, int(slot_id), gig["venue_id"], artist_id)
         
@@ -2968,7 +3032,8 @@ def book_with_contract(gig_id: int, data: dict, request: Request, user=Depends(g
         hold_expires = now + timedelta(hours=48)
         
         # Book the gig (or slot) — unified logic
-        _apply_slot_booking(db, gig_id, slot_id, artist_id, hold_expires, text)
+        _apply_slot_booking(db, gig_id, slot_id, artist_id, hold_expires, text,
+                            lineup=_booked_lineup)
         if slot_id:
             _apply_slot_pay_override(db, int(slot_id), gig["venue_id"], artist_id)
         elif not slot_id:
@@ -3014,7 +3079,8 @@ def book_with_contract(gig_id: int, data: dict, request: Request, user=Depends(g
         hold_expires = now + timedelta(hours=24)
         
         # Book the gig (or slot) — unified logic for all contract types
-        _apply_slot_booking(db, gig_id, slot_id, artist_id, hold_expires, text)
+        _apply_slot_booking(db, gig_id, slot_id, artist_id, hold_expires, text,
+                            lineup=_booked_lineup)
         if slot_id:
             _apply_slot_pay_override(db, int(slot_id), gig["venue_id"], artist_id)
         
@@ -3196,6 +3262,12 @@ def get_contract_preview(gig_id: int, request: Request, user=Depends(get_current
         slot_id = int(_slot_id_q) if _slot_id_q else None
     except ValueError:
         slot_id = None
+    # 2026-11-15: the lineup being booked, on a gig that prices per lineup.
+    # The contract is signed BEFORE the booking writes
+    # `gig_slots.booked_lineup`, so without this a full band would sign an
+    # agreement stating the solo fee and then be booked at the full-band one.
+    from backend.services import gig_pay as _gp_pv
+    _lineup_q = _gp_pv.canonical_lineup(request.query_params.get("lineup"))
 
     gig = db.execute(text("SELECT * FROM gigs WHERE id = :gid"), {"gid": gig_id}).mappings().first()
     if not gig:
@@ -3234,7 +3306,8 @@ def get_contract_preview(gig_id: int, request: Request, user=Depends(get_current
     rendered_body = ""
     
     if contract_type == "auto_generated":
-        rendered_body = generate_auto_contract(db, gig_id, venue_id, artist_id, slot_id=slot_id)
+        rendered_body = generate_auto_contract(db, gig_id, venue_id, artist_id, slot_id=slot_id,
+                                               lineup=_lineup_q)
     elif contract_type == "custom_builder":
         rendered_body = template.get("contract_body", "")
         # Fill placeholders
@@ -3264,7 +3337,8 @@ def get_contract_preview(gig_id: int, request: Request, user=Depends(get_current
                 "gig_date": gig["date"] or "",
                 "gig_start_time": format_time_12hr(_eff_start) if _eff_start else "",
                 "gig_end_time": format_time_12hr(_eff_end) if _eff_end else "",
-                "gig_pay": _get_effective_pay_str(db, gig, venue_id, artist_id, slot_id=slot_id),
+                "gig_pay": _get_effective_pay_str(db, gig, venue_id, artist_id, slot_id=slot_id,
+                                                  lineup=_lineup_q),
                 "gig_title": gig["title"] or "",
             }
             for key, val in replacements.items():

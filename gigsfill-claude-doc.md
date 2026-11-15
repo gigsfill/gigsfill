@@ -2,11 +2,41 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** November 14, 2026.
+**Last updated:** November 15, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-11-15a (A gig pays per lineup, so a full band stops bouncing off a solo price):**
+
+  A venue posts 7–10pm at **$200**, open to Solo/Duo/Trio/Full Band. A full band will not play for $200, sees the number, and moves on — and the venue never learns it would gladly have paid **$400** for a full band. One published figure was doing two incompatible jobs: it was the **offer** and the **filter**.
+
+  The common case, not an edge. At ship time **62 of 67 gigs** carried `band_formats = 'Solo,Duo,Trio,Full Band'` — the default — at a single price, while **10 of 27 artists only play as a full band**. A third of the roster was being shown gigs it structurally could not take. `band_formats` was **decorative**: stored, displayed, written into contracts, and read by nothing in gig search or blast recipient selection. `preferred_artists.pay_dollars_override` already solved this for artists a venue had **approved**, and did nothing for discovery — which is the whole problem.
+
+  **Three pieces** (`backend/services/gig_pay.py` is the only thing that prices a lineup):
+
+  * `venue_default_fees` — the venue's standing rate card, one cell per (artist_type, lineup). **Nine cells, not 24**: only `Live Band` splits into lineups; the other five artist types carry one fee each with `lineup` NULL. Read **only** when creating a gig.
+  * `gigs.pay_solo` / `pay_duo` / `pay_trio` / `pay_full_band`, in **cents** — the gig's **own** ladder, snapshotted from the rate card at creation.
+  * `gig_slots.booked_lineup` — what the artist locked in.
+
+  **Why the gig keeps its own copy** rather than resolving against the venue live, which is what `gig_spec` would suggest: a posted gig is an **offer**. Falling back to the venue's current card would let a venue editing that card silently re-price every open gig it had already published, including gigs artists are looking at right now. `gig_spec.select_sql` reasons to the same answer from the other direction.
+
+  **NULL means "not accepting that lineup"** — but only on a gig that has a ladder. All four NULL is a flat gig: lineups from `band_formats`, price from `pay`, exactly as before. Verified against a copy of production — all 67 existing gigs migrate to a NULL ladder and resolve to the figure they always did, which is the first thing the tests pin.
+
+  **One validator, three paths.** The intersection of what the gig prices and what the artist declares is the first defence against a solo act collecting a full band's fee — a solo-only act cannot select Full Band. A test asserting the lineup rides inside the **atomic claim** found a third path nobody had listed: `approve-booking` has a backstop that promotes an **open** slot straight to booked for legacy gig-level bookings, so it never ran the booking-time resolution. It resolves there too; where the lineup is genuinely ambiguous there is nobody to ask at venue-approval time, so it logs loudly and leaves the base pay rather than guessing a fee. The rung resolves **before** the preferred-artist override everywhere, because that override is a `MAX` and against the flat figure a $250 override would silently undercut a $400 full-band fee.
+
+  **Booking stays one click** for anyone with a single valid lineup — every full-band-only and solo-only act, 14 of 27 at ship time. Only a genuinely flexible act on a tiered gig is asked.
+
+  **The contract clause was already there and held the wrong value.** `contracts.py` filled `artist_band_fmts` from the artist's **declared** multi-select, so a contract read "Solo,Duo,Trio,Full Band" — what the act *can* do, not what it agreed to bring, and useless as a term. It now names the booked lineup, which makes arriving short-handed a breach rather than only a UI problem. The lineup is threaded through `contract-preview` and `book-with-contract` as well, because **the contract is signed before the booking writes `booked_lineup`** — without it a full band would sign an agreement stating the solo fee and be booked at the full-band one.
+
+  **Display resolves at one chokepoint.** `_enrich_pay_summary` is the only thing both feeds pass rows through. Given the asking artist's formats it shows the rung **they** qualify for; with no viewer — the anonymous public feed — it publishes the **range**, because a lone "$200" there is precisely the figure that makes a full band move on.
+
+  **The post-show correction reuses `door_settle.py`'s shape** rather than inventing a window: `POST /api/gigs/{gig_id}/slots/{slot_id}/relineup`, venue only, gated on **money state, not time state** — the parent `venue_charge` must still be `scheduled`, which stays correct whether the charge runs early or late. It touches only `transactions.amount_cents` plus an audit note and then calls `_recompute_gig_fees`; writing `artist_payout_cents` / `venue_charge_cents` directly is the bug documented at `door_settle.py:127`. The window is real: `payment_processing_hour = 17` America/Los_Angeles, so a gig ending at 22:00 is charged at 5pm the next day — about **19 hours** for the manager who saw a duo arrive. Where no contract exists, that correction is the only control; Enegren Brewing (venue 20) has no `venue_contracts` row at all, so the case is already in the data.
+
+  **Still Phase 2:** per-recipient blast figures (if a blast still quotes the gig base, the feature is void on the main acquisition channel), and a warning to the venue at post time — *"6 of the 8 bands within 20 miles only play as a full band; at $200 most will pass"* — which is the feedback loop that was actually missing. Full spec in `spec-per-lineup-pay.md`.
+
+  Doc sections updated: data model (gigs, gig_slots, new `venue_default_fees`), routes (`lineup_fees.py`, booking, contracts), booking flow, frontend pages. 48 new tests, 1558 passing.
 
 - **2026-11-14a (Who pays the artist, on the list the artist actually reads):**
 
@@ -5083,6 +5113,22 @@ entity_invitations ← pending email invites to join an artist/venue team
 
 `GET /api/entity-users/{artist|venue}/{id}` returns a **bare array** (see `tests/test_entity_users_contract.py`) of one row per team member, plus the owner back-filled by hand when they have no `entity_users` row, plus pending/declined invitations with `user_id: None`. Every one of those three row shapes carries `last_login` as of 2026-11-11 — the owner back-fill and the invitation rows are built as dict literals, so they are where a new field goes missing. `users.last_login` is stamped by `routes/auth.py` on every successful login and is **naive UTC**: `entity-users.js` appends the `Z` before parsing, or a 9am login in California reads as 1am. Rendered relative ("5h ago", "3d ago"), greyed past a week, "Never" for a user who has not logged in since tracking started, and an em-dash for an invited address with no account.
 
+### Venue rate card
+
+```
+venue_default_fees                   ← the venue's standing fees (2026-11-15)
+  id, venue_id, artist_type, lineup (NULL for the five single-fee types),
+  pay_cents, created_at
+```
+
+Nine cells, not 24: only `Live Band` splits into Solo/Duo/Trio/Full Band; `DJ`,
+`Comedian`, `Trivia Host`, `Open Mic MC` and `Karaoke MC` carry one fee each
+with `lineup` NULL. Replaced wholesale by `gig_pay.set_rate_card`, so clearing
+a cell really stops that lineup being offered on future gigs rather than
+leaving a stale figure behind. **Read only when creating a gig** — nothing
+reads it at display or booking time, which is what stops a venue raising its
+card from re-pricing gigs it has already posted.
+
 ### Gigs and slots
 
 A gig is a date+venue. Every gig is multi-slot under the hood — slots store the actual times, pay, artist type, and booked artist. Single-slot gigs just have one row in `gig_slots`.
@@ -5091,6 +5137,12 @@ A gig is a date+venue. Every gig is multi-slot under the hood — slots store th
 gigs
   id, venue_id, artist_id (NULL for slot-based until all slots booked),
   date (YYYY-MM-DD string), start_time (HH:MM string), end_time, title, pay (int),
+  pay_solo, pay_duo, pay_trio, pay_full_band   ← per-lineup ladder, in CENTS.
+      NULL = not accepting that lineup. All four NULL = a flat gig priced by
+      `pay`, which is every gig from before 2026-11-15. Snapshotted from the
+      venue's rate card at creation and never re-read from it, so editing the
+      card cannot re-price a gig already published. Resolve ONLY through
+      backend/services/gig_pay.py.
   notes, styles, status ('open'|'booked'|'cancelled'|'pending_venue_approval'),
   artist_type, band_formats,
   is_recurring, recurring_group_id (UUID shared by series),
@@ -5107,7 +5159,12 @@ gig_slots                            ← the actual bookable units
   id, gig_id (FK CASCADE), slot_number, start_time, end_time, pay,
   artist_id (NULL until booked),
   status ('open'|'booked'|'pending_contract'|'pending_venue_approval'|'cancelled'),
-  artist_type, band_formats, styles
+  artist_type, band_formats, styles,
+  booked_lineup                      ← the lineup the artist locked in, one of
+      gig_pay.LINEUPS. Picks the rung of the gig's ladder that applies and is
+      the term the contract states, so arriving short-handed is a breach of
+      the agreement. NULL on a flat gig and on bookings made before it existed.
+      Written INSIDE each atomic slot claim, never by a follow-up UPDATE.
 ```
 
 ### Preferred artists (the access-control mechanism)
@@ -6053,6 +6110,16 @@ The Users tab on artist/venue pages.
 ### `routes/gig_modal.py` (1 endpoint)
 - `GET /api/gigs/{gig_id}/modal-data?role=&entity_id=` — single endpoint that consolidates everything the gig modal needs (gig info, venue info, artist info, slots, contract status, message thread, waitlist, etc.). Replaces ~5 separate fetches.
 
+### `routes/lineup_fees.py` (4 endpoints)
+
+Per-lineup gig pay (2026-11-15). See `backend/services/gig_pay.py` — the only
+thing in the codebase that prices a lineup.
+
+- `GET /api/venues/{venue_id}/rate-card` — the nine cells, prefilled from the venue's existing `default_pay_dollars` on first use so the form never opens empty
+- `PUT /api/venues/{venue_id}/rate-card` — replace them. A blank cell is **removed**, which is how a venue says "not booking that lineup" — deliberately different from `0`, a real $0 offer the platform fee floor already treats as one. Never touches an existing gig.
+- `GET /api/gigs/{gig_id}/lineup-choices?artist_id=&slot_id=` — what THIS artist may pick, with the fee each locks in. `ask: false` when there is one valid answer, which is how booking stays one click for every full-band-only and solo-only act.
+- `POST /api/gigs/{gig_id}/slots/{slot_id}/relineup` — venue only. A full band was booked and a duo arrived. Deliberately the same shape as `door_settle.py`: both file a post-show figure that must reach the payout before it fires, and both gate on **money state, not time state** (parent `venue_charge` still `scheduled`). Touches only `transactions.amount_cents` plus an audit note, then `_recompute_gig_fees` — writing the fee columns by hand is the bug documented at `door_settle.py:127`.
+
 
 ---
 
@@ -6225,6 +6292,7 @@ This is the main flow worth understanding. Walking through "artist books an open
 1. **Artist sees the gig** on `/app/artist-book-gigs.html?artist_id=N`. Calendar fetches `/api/gigs/public` (for the search calendar) or filtered queries.
 2. **Artist clicks the gig** → `gig-modal.js` loads `/api/gigs/{gig_id}/modal-data` and renders the unified modal with a "Book" button if eligible.
 3. **Artist clicks Book** → POST `/api/gigs/{gig_id}/book?artist_id=N` (or `/api/gigs/{gig_id}/slots/{slot_id}/book?artist_id=N` for multi-slot).
+   - **Lineup gate (2026-11-15)**, before anything else, on a gig that prices per lineup: `GET /api/gigs/{gig_id}/lineup-choices` returns the intersection of what the gig prices and what the artist declares. One valid answer → resolved server-side, no prompt, booking stays one click (every full-band-only and solo-only act). More than one → the artist picks, and `&lineup=` rides on the book call. The chosen rung becomes `gig_slots.pay`, and it is settled **before the contract is rendered** or a full band signs an agreement stating the solo fee. `gig_pay.resolve_for_booking` is the single validator for all of this; a solo-only act cannot select Full Band, so it cannot collect the full-band fee.
 4. **Backend pre-booking pipeline** (`book_gig` in `routes/gigs.py`):
    - Auth: `get_current_user` + verify the user owns/has access to this artist
    - `_run_prebooking_checks` (or inline equivalent for `book_gig`): ban, blast token / preferred status, W9, frequency, waitlist lock — all in order, first failure = HTTP 403 with code (e.g. `WAITLIST_LOCKED`, `W9_REQUIRED`)
@@ -6232,8 +6300,9 @@ This is the main flow worth understanding. Walking through "artist books an open
 5. **Contract gate**: if `venue_contracts.require_for_booking = 1` for any active contract, the booking endpoint returns a "contract required" response. The frontend then redirects to `/app/contract-sign.html` for the artist to sign first. After signing, slot status = `pending_contract` with a 24h hold until venue countersigns.
 6. **Booking commit** (when no contract gate or after both signatures):
    - Update `gig_slots` (or `gigs` for single-slot) → status `booked`, `artist_id = N`
+   - `booked_lineup` is written **inside that same atomic claim**, never by a follow-up UPDATE — it is what the fee was derived from and what the contract states, so it must land if and only if the claim wins the race. Four claims assign an artist to a slot (`book_gig` ×2 counting the same-day approval branch, `book_slot`, `_apply_slot_booking` for the contract flow) plus `approve-booking`'s open-slot backstop; all of them carry it.
    - If multi-slot and all slots now booked → also set `gigs.status = 'booked'`
-   - Apply pay override at slot level (don't write to `gigs.pay` — that would corrupt other slots' listed pay)
+   - Apply pay override at slot level (don't write to `gigs.pay` — that would corrupt other slots' listed pay). The lineup rung is resolved **before** this, because the override is a `MAX`: against the flat figure instead of the rung, a $250 override would silently undercut a $400 full-band fee.
 7. **Post-booking side effects**:
    - `_create_booking_transaction(db, gig_id, venue_id, artist_id, pay, gig_date, slot_id)` — creates/updates transaction rows scheduled for the day after the gig at the configured hour. Skipped entirely for free-trial venues. Multi-slot gigs accumulate into a single venue_charge parent + per-artist children.
    - `notify_gig_booked(...)` — in-app notifications to all artist + venue entity users

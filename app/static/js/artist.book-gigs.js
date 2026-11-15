@@ -1793,6 +1793,17 @@ document.addEventListener("DOMContentLoaded", async () => {
         const _pc = await runBookingPrecheck(data.id, artistId, slotId);
         if (!_pc) return;
 
+        // Lineup choice (2026-11-15). On a gig that prices per lineup, the
+        // rung decides the fee, so it has to be settled BEFORE the contract
+        // is rendered — otherwise a full band signs an agreement stating the
+        // solo fee. Resolved server-side: the menu is the intersection of
+        // what the gig prices and what this artist declares, so a
+        // full-band-only or solo-only act has exactly one answer and is
+        // never asked (`ask: false`). Most bookings stay one click.
+        const _lineup = await askLineupIfNeeded(data.id, slotId, artistId);
+        if (_lineup === false) return;              // artist backed out
+        const _lineupQS = _lineup ? '&lineup=' + encodeURIComponent(_lineup) : '';
+
         // Contract check
         let contractInfo = null;
         try {
@@ -1806,10 +1817,10 @@ document.addEventListener("DOMContentLoaded", async () => {
         if (contractInfo && contractInfo.required) {
           btn.disabled = true; btn.textContent = 'Loading...';
           try {
-            const prevRes = await fetch(`/api/gigs/${data.id}/contract-preview?artist_id=${artistId}${slotId ? '&slot_id=' + slotId : ''}`, { credentials: 'include' });
+            const prevRes = await fetch(`/api/gigs/${data.id}/contract-preview?artist_id=${artistId}${slotId ? '&slot_id=' + slotId : ''}${_lineupQS}`, { credentials: 'include' });
             if (!prevRes.ok) throw new Error('Failed to load contract');
             const preview = await prevRes.json();
-            window._pendingSlotBooking = { gigId: data.id, slotId, slotNum, artistId };
+            window._pendingSlotBooking = { gigId: data.id, slotId, slotNum, artistId, lineup: _lineup || null };
             if (preview.contract_type === 'custom_builder' || preview.contract_type === 'auto_generated') {
               overlay.classList.add("hidden"); showContractSigningModal(gig, preview, artistId); return;
             } else if (preview.contract_type === 'pdf_upload' && preview.per_gig_pdf) {
@@ -1827,7 +1838,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         // Standard slot book
         btn.disabled = true; btn.textContent = 'Booking...';
         try {
-          const res = await apiPost(`/api/gigs/${data.id}/slots/${slotId}/book?artist_id=${artistId}${window._blastToken ? "&blast_token=" + window._blastToken : ""}`, {});
+          const res = await apiPost(`/api/gigs/${data.id}/slots/${slotId}/book?artist_id=${artistId}${_lineupQS}${window._blastToken ? "&blast_token=" + window._blastToken : ""}`, {});
           overlay.classList.add("hidden");
           await loadGigs(); await loadMyGigs();
           if (window.activityCenter) await window.activityCenter.loadNotifications();
@@ -3094,6 +3105,9 @@ function showContractSigningModal(gig, preview, artistId) {
             const bookingPayload = { artist_id: artistId, signature_name: sigName };
             if (window._pendingSlotBooking) {
               bookingPayload.slot_id = window._pendingSlotBooking.slotId;
+              // The rung the artist picked before signing — the signed
+              // contract names this fee, so the booking must use it.
+              if (window._pendingSlotBooking.lineup) bookingPayload.lineup = window._pendingSlotBooking.lineup;
               // Hold integration (Jun 2026): thread the hold token
               // through so book-with-contract can clean up the hold
               // waitlist row + advance rotation after the booking lands.
@@ -3296,6 +3310,9 @@ function showPdfContractModal(gig, preview, artistId) {
             const pdfPayload = { artist_id: artistId };
             if (window._pendingSlotBooking) {
               pdfPayload.slot_id = window._pendingSlotBooking.slotId;
+              // The rung the artist picked before signing — the signed
+              // contract names this fee, so the booking must use it.
+              if (window._pendingSlotBooking.lineup) pdfPayload.lineup = window._pendingSlotBooking.lineup;
               if (window._pendingSlotBooking.holdToken) pdfPayload.hold_token = window._pendingSlotBooking.holdToken;
             }
             const res = await fetch(`/api/gigs/${gig.id}/book-with-contract${window._blastToken ? "?blast_token=" + window._blastToken : ""}`, {
@@ -3365,6 +3382,9 @@ function showPerGigPdfModal(gig, artistId) {
             const pgPayload = { artist_id: artistId };
             if (window._pendingSlotBooking) {
               pgPayload.slot_id = window._pendingSlotBooking.slotId;
+              // The rung the artist picked before signing — the signed
+              // contract names this fee, so the booking must use it.
+              if (window._pendingSlotBooking.lineup) pgPayload.lineup = window._pendingSlotBooking.lineup;
               if (window._pendingSlotBooking.holdToken) pgPayload.hold_token = window._pendingSlotBooking.holdToken;
             }
             const res = await fetch(`/api/gigs/${gig.id}/book-with-contract${window._blastToken ? "?blast_token=" + window._blastToken : ""}`, {
@@ -3550,3 +3570,78 @@ window.showContractSigningModal = showContractSigningModal;
 window.showPdfContractModal     = showPdfContractModal;
 window.showPerGigPdfModal       = showPerGigPdfModal;
 
+
+
+/* ── Lineup choice at booking (2026-11-15) ──────────────────────────────
+   On a gig that prices per lineup, the rung the artist brings decides the
+   fee — $200 as a solo, $400 as a full band. The menu is resolved
+   server-side as the intersection of what the gig prices and what this
+   artist declares, so a solo-only act is never offered the full-band fee.
+
+   Most bookings are untouched: a flat gig returns has_ladder false, and an
+   artist with exactly one valid lineup gets ask:false and is auto-resolved
+   server-side, so booking stays one click. Only a genuinely flexible act
+   on a tiered gig sees this.
+
+   Returns the chosen lineup string, null when nothing needs asking, or
+   false when the artist backed out. */
+async function askLineupIfNeeded(gigId, slotId, artistId) {
+  let info;
+  try {
+    const qs = new URLSearchParams({ artist_id: artistId });
+    if (slotId) qs.set('slot_id', slotId);
+    info = await window.apiGetSafe(`/api/gigs/${gigId}/lineup-choices?${qs}`);
+  } catch (_) {
+    // Never block a booking on this lookup. The server resolves the lineup
+    // itself and refuses with LINEUP_REQUIRED if it genuinely needs one, so
+    // the worst case is the artist sees that message instead of this modal.
+    return null;
+  }
+  if (!info || !info.ask || !Array.isArray(info.choices) || info.choices.length < 2) {
+    return null;
+  }
+
+  const money = (c) => '$' + (Number(c || 0) / 100).toFixed(2).replace(/\.00$/, '');
+  const rows = info.choices.map((c) => {
+    const rec = c.lineup === info.recommended;
+    return (
+      '<label style="display:flex;align-items:center;justify-content:space-between;gap:14px;' +
+      'padding:11px 13px;border:1px solid ' + (rec ? 'rgba(245,158,11,0.5)' : 'rgba(255,255,255,0.14)') +
+      ';border-radius:9px;margin-bottom:7px;cursor:pointer;' +
+      (rec ? 'background:rgba(245,158,11,0.10);' : '') + '">' +
+        '<span style="display:flex;align-items:center;gap:9px;">' +
+          '<input type="radio" name="gfLineupPick" value="' +
+            String(c.lineup).replace(/"/g, '&quot;') + '"' + (rec ? ' checked' : '') + ' />' +
+          '<span style="font-weight:600;">' + String(c.lineup).replace(/</g, '&lt;') + '</span>' +
+        '</span>' +
+        '<span style="font-variant-numeric:tabular-nums;font-weight:700;">' + money(c.pay_cents) + '</span>' +
+      '</label>'
+    );
+  }).join('');
+
+  return new Promise((resolve) => {
+    // Resolve exactly once. `onClose` fires on EVERY close path — the X, Esc
+    // and a backdrop click included — so without it an artist who dismisses
+    // the dialog instead of pressing a button leaves this promise pending
+    // and the Book button stuck mid-flow forever.
+    let done = false;
+    const settle = (v) => { if (!done) { done = true; resolve(v); } };
+    showStyledModal(
+      'Which lineup are you bringing?',
+      '<p style="margin:0 0 12px;opacity:0.85;">This venue pays by lineup. Pick what you\'re ' +
+      'bringing — it sets your fee and goes on the agreement, so bring what you choose.</p>' +
+      '<div id="gfLineupPicker">' + rows + '</div>',
+      [
+        { text: 'Cancel', style: 'ghost', onClick: () => settle(false) },
+        {
+          text: 'Continue', style: 'primary', onClick: () => {
+            const sel = document.querySelector('input[name="gfLineupPick"]:checked');
+            settle(sel ? sel.value : (info.recommended || false));
+          }
+        }
+      ],
+      { onClose: () => settle(false) }
+    );
+  });
+}
+window.askLineupIfNeeded = askLineupIfNeeded;

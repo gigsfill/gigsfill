@@ -484,7 +484,7 @@
   <script src="/app/static/js/time-format.js"></script>
   <script src="/app/static/js/city-autocomplete.js?v=3"></script>
   <script src="/app/static/js/gf-modals.js?v=14"></script>
-  <script defer src="/app/static/js/venue.edit.js?v=22"></script>
+  <script defer src="/app/static/js/venue.edit.js?v=23"></script>
   
 <style>
     .hero-btn {
@@ -838,6 +838,40 @@
         <input id="default_pay_dollars" type="text" inputmode="numeric" placeholder="0" class="pay-dollars" />
         <span>.</span>
         <input id="default_pay_cents" type="text" inputmode="numeric" pattern="[0-9]{2}" maxlength="2" placeholder="00" class="pay-cents" />
+      </div>
+
+      <!-- Per-lineup rate card (2026-11-15).
+           A single figure was doing two jobs: it was the offer AND the
+           filter. A full band won't play for $200, sees it, and moves on —
+           even where the venue would gladly pay $400 for a full band.
+           Only Live Band splits into lineups; the other five artist types
+           are one fee each, which is why this is nine inputs and not 24.
+           Blank means "not booking that lineup", which is a different
+           answer from $0. New gigs snapshot these; already-posted gigs are
+           never re-priced. -->
+      <div id="rateCardBlock" style="margin-top:18px;border-top:1px solid var(--border,rgba(255,255,255,0.12));padding-top:14px;">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+          <input type="checkbox" id="rateCardToggle" />
+          <span class="toggle-label">Set pay by lineup &amp; act type</span>
+        </label>
+        <p class="description" style="margin:6px 0 0;">
+          A full band and a solo act cost you different amounts — say so, and
+          each act sees the fee that applies to them. Applies to new gigs;
+          anything already posted keeps the fee it was published with.
+        </p>
+
+        <div id="rateCardFields" class="hidden" style="margin-top:12px;">
+          <div style="font-size:0.78rem;text-transform:uppercase;letter-spacing:0.06em;opacity:0.7;margin-bottom:6px;">Live Band</div>
+          <div id="rateCardLineups" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;"></div>
+
+          <div style="font-size:0.78rem;text-transform:uppercase;letter-spacing:0.06em;opacity:0.7;margin:16px 0 6px;">Other act types</div>
+          <div id="rateCardSingles" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;"></div>
+
+          <div style="display:flex;align-items:center;gap:10px;margin-top:14px;">
+            <button type="button" id="rateCardSave" class="btn-primary" style="padding:7px 16px;">Save rate card</button>
+            <span id="rateCardStatus" style="font-size:0.8rem;opacity:0.75;"></span>
+          </div>
+        </div>
       </div>
     </div>
 
