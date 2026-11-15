@@ -131,8 +131,10 @@ function _payLadderHtml(data, isVenue) {
       'Greyed lineups are not on your profile. You pick yours when you book.' +
       '</div>';
   }
-  return '<div style="font-weight:600;color:var(--text-primary);">' +
-         (isVenue ? 'Pay by lineup:' : 'Pay:') + '</div>' +
+  // Labelled "Lineup:", not "Pay by lineup:" -- the venue's objection was
+  // that this read as "an entire new section". It is not one: it is the row
+  // the modal already had, now carrying each lineup's fee under its name.
+  return '<div style="font-weight:600;color:var(--text-primary);">Lineup:</div>' +
          '<div><div style="display:flex;flex-wrap:wrap;gap:6px 20px;">' +
          cols.join('') + '</div>' + note + '</div>';
 }

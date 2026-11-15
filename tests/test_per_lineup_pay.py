@@ -731,7 +731,7 @@ const CASES = {
       grids: (h.match(/flex-wrap:wrap;gap:6px 20px;/g) || []).length,
       money: (h.match(/>\$[\d.,]+(?: . \$[\d.,]+)?</g) || [])
                .map(s => s.slice(1, -1)),
-      labels: (h.match(/Pay by lineup:|>Pay:</g) || []),
+      labels: (h.match(/>Lineup:</g) || []),
       columns: (h.match(/flex-direction:column;gap:1px/g) || []).length,
       // Every rung column's own style string, so a later `display:` cannot
       // quietly un-stack the pair (a real escaped mutant: appending
@@ -774,7 +774,9 @@ def test_the_ladder_shows_on_every_open_of_a_laddered_gig():
             f"{key}: expected exactly one ladder -- 0 means that viewer "
             f"never sees it, 2 means it is rendered twice")
         assert cases[key]["columns"] == 4, f"{key}: one column per lineup"
-        assert cases[key]["labels"], f"{key}: the ladder needs its row label"
+        assert len(cases[key]["labels"]) == 1, (
+            f"{key}: the priced rungs ARE the Lineup row -- exactly one "
+            f"label, not a second section beside the bare list")
 
 
 def test_a_flat_gig_renders_no_ladder_at_all():
@@ -1033,3 +1035,44 @@ def test_nothing_filters_gigs_on_a_tombstone_column():
     assert "deleted_at" not in gigs_cols, (
         "the gigs fixture must not carry a column production lacks — that is "
         "what turned a broken query green")
+
+
+# ── the gig editor's fee-under-each-pill, against a real DOM ──────────────
+
+def test_the_fee_sits_under_its_own_lineup_pill():
+    """Runs tests/js/gig_pay_ladder_dom.js under jsdom.
+
+    The venue asked for the fee "under the actual solo button, then under
+    duo button etc, not an entire new section". Delivering that means
+    wrapping each lineup pill in a column in markup rendered by a 252KB
+    file -- and the hidden checkbox inside each <label> is what toggles the
+    lineup, so a bad wrap silently breaks picking lineups at all. Only a
+    DOM can answer that; skipped where jsdom is not installed.
+    """
+    import pathlib
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        import pytest
+        pytest.skip("node not available")
+    script = pathlib.Path("tests/js/gig_pay_ladder_dom.js")
+    assert script.exists()
+    res = subprocess.run(["node", str(script)], capture_output=True,
+                         text=True, timeout=120)
+    if "Cannot find module 'jsdom'" in (res.stderr or ""):
+        import pytest
+        pytest.skip("jsdom not installed (npm install jsdom)")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "PASS" in res.stdout
+
+
+def test_the_pill_column_css_is_still_there():
+    """The DOM test can prove the fee node is the pill's next sibling; only
+    this rule makes "next sibling" mean "underneath"."""
+    import pathlib
+    css = pathlib.Path("app/venue-create-gigs.html").read_text()
+    block = css[css.index("#slotList .slot-lineup-col"):]
+    block = block[:block.index("}")]
+    assert "flex-direction: column" in block, (
+        "without this the fee renders BESIDE its pill, not under it")
+    assert "input.slot-pay-rung" in css, "the fee input needs its own styling"

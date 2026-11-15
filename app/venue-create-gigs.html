@@ -1434,6 +1434,55 @@
     flex-wrap: wrap;
     gap: 5px;
   }
+  /* Per-lineup fee, under its own pill (2026-11-15). The venue: "under the
+     actual solo button, then under duo button etc, not an entire new
+     section." So each lineup pill is wrapped in a two-row column -- pill,
+     then the fee that lineup locks in -- and `align-items:flex-start` on
+     the row keeps the un-priced pills (styles row, unticked lineups) top
+     aligned with the priced ones instead of centering on the taller column.
+     The fee is a dashed-underline field rather than a bordered box: a
+     second pill under every pill was the "entire new section" look again,
+     one row down. */
+  #slotList .slot-lineup-row { align-items: flex-start; }
+  #slotList .slot-lineup-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    min-width: 0;
+  }
+  #slotList .slot-rung-box {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0;
+    line-height: 1;
+  }
+  #slotList .slot-rung-symbol {
+    color: #22c55e;
+    font-weight: 700;
+    font-size: 0.72rem;
+    line-height: 1;
+  }
+  #slotList input.slot-pay-rung {
+    background: transparent !important;
+    border: 0 !important;
+    border-bottom: 1px dashed rgba(34, 197, 94, 0.40) !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    color: #22c55e !important;
+    font-weight: 700 !important;
+    font-size: 0.72rem !important;
+    width: 5ch;
+    padding: 0 !important;
+    margin: 0 !important;
+    text-align: center;
+    line-height: 1.35;
+    -moz-appearance: textfield;
+  }
+  #slotList input.slot-pay-rung:focus {
+    outline: none !important;
+    border-bottom-color: rgba(34, 197, 94, 0.95) !important;
+  }
   /* Jul 1 2026: MC-type equipment gate sits at the SAME LEVEL as the
      type select (sibling flex item in .slot-meta-row). Force inline
      alignment against the dropdown so checkbox + label text stay on
@@ -4141,7 +4190,7 @@
 <script src="/app/static/js/messages.js?v=9"></script>
 <script src="/app/static/js/review-modal.js?v=3"></script>
 <script src="/app/static/js/artist-reviews.js?v=2"></script>
-<script src="/app/static/js/gig-modal.js?v=40"></script>
+<script src="/app/static/js/gig-modal.js?v=41"></script>
 <script src="/app/static/js/venue-gig-details-modal.js?v=4"></script>
 <script src="/app/static/js/gf-modals.js?v=14"></script>
 <script src="/app/static/js/hold-mgmt.js?v=13"></script>
@@ -4150,7 +4199,7 @@
      from the venue's rate card when the act type or lineup changes, and
      grows one input per lineup when a Live Band slot accepts more than one.
      No-ops entirely for a venue with no rate card. -->
-<script src="/app/static/js/gig-pay-ladder.js?v=1"></script>
+<script src="/app/static/js/gig-pay-ladder.js?v=3"></script>
 <script src="/app/static/js/venue.create-gigs.js?v=274"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/venue.contracts.js?v=4" defer></script>

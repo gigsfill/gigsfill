@@ -14,9 +14,11 @@
  *      and the pay pill fills from the venue's rate card. Never overwrites a
  *      figure the venue typed — see `_payTouched`. A venue with no rate card
  *      is completely unaffected.
- *   2. THE LADDER. A Live Band slot with two or more lineups ticked grows one
- *      small input per lineup. Those are the rungs, and they go up as
- *      `pay_ladder` on the gig.
+ *   2. THE LADDER. A Live Band slot with two or more lineups ticked grows a
+ *      small fee input DIRECTLY UNDER each ticked lineup's own pill -- the
+ *      venue's words: "under the actual solo button, then under duo button
+ *      etc, not an entire new section". Those are the rungs, and they go up
+ *      as `pay_ladder` on the gig.
  *
  * Why the ladder is gig-level while the inputs live in a slot row: a trio
  * costs what a trio costs on that night. `gigs.pay_solo/duo/trio/full_band`
@@ -99,66 +101,71 @@
     amt.value = _money(cents);
   }
 
-  /* ── 2. the ladder inputs ────────────────────────────────────────────── */
+  /* ── 2. the fee under each lineup pill ───────────────────────────────── */
 
-  function _ladderHost(row) {
-    var host = row.querySelector(".slot-pay-ladder-row");
-    if (host) return host;
-    host = document.createElement("div");
-    host.className = "slot-pay-ladder-row";
-    host.style.cssText =
-      "display:none;flex-wrap:wrap;align-items:center;gap:6px 10px;" +
-      "margin-top:6px;padding-top:6px;";
-    var anchor = row.querySelector(".slot-lineup-row");
-    if (anchor && anchor.parentNode) {
-      anchor.parentNode.insertBefore(host, anchor.nextSibling);
-    } else {
-      row.appendChild(host);
-    }
-    return host;
+  /* The venue: "under the actual solo button, then under duo button etc,
+     not an entire new section". So the fee for a lineup lives directly
+     under that lineup's own pill, and there is no separate labelled strip
+     to read against the pills by eye.
+
+     Each lineup pill gets wrapped once in a two-row column: the pill, then
+     its fee. Wrapping leaves the pill itself untouched -- same <label>,
+     same hidden checkbox, same native label->input toggling -- so slot
+     validation, the save path and the selected-state CSS
+     (`.slot-pill:has(input:checked)`) all keep working on the same nodes. */
+  function _lineupCols(row) {
+    var out = [];
+    var cbs = row.querySelectorAll(".slot-lineup-row .slot-lineup-cb");
+    Array.prototype.forEach.call(cbs, function (cb) {
+      var pill = cb.closest ? cb.closest(".slot-pill") : null;
+      if (!pill) return;
+      var col = pill.parentNode;
+      if (!col || !col.classList || !col.classList.contains("slot-lineup-col")) {
+        col = document.createElement("div");
+        col.className = "slot-lineup-col";
+        pill.parentNode.insertBefore(col, pill);
+        col.appendChild(pill);
+      }
+      out.push({ cb: cb, col: col, lineup: cb.value });
+    });
+    return out;
   }
 
   function syncLadder(row) {
-    var host = _ladderHost(row);
     var type = _typeOf(row);
     var lineups = _checkedLineups(row);
+    var cols = _lineupCols(row);
 
-    // One lineup needs no ladder — the pay pill says it. Zero is an
-    // unfinished slot the existing validation already complains about.
-    if (type !== MULTI_TYPE || lineups.length < 2) {
-      host.style.display = "none";
-      host.innerHTML = "";
-      return;
-    }
-
-    var existing = {};
-    Array.prototype.forEach.call(host.querySelectorAll("[data-rung]"), function (i) {
-      existing[i.getAttribute("data-rung")] = i.value;
-    });
+    // One lineup needs no ladder -- the slot's pay pill says it, and a lone
+    // fee under a lone pill duplicating the pill above it reads as a bug.
+    // Zero is an unfinished slot the existing validation already catches.
+    var show = (type === MULTI_TYPE && lineups.length >= 2);
 
     var payPill = row.querySelector(".slot-pay-amount");
     var fallback = payPill ? payPill.value.replace(/,/g, "") : "";
 
-    host.innerHTML =
-      '<span style="font-size:0.68rem;color:var(--text-muted);letter-spacing:0.06em;' +
-      'text-transform:uppercase;white-space:nowrap;">Pay per lineup</span>' +
-      lineups.map(function (l) {
-        var v = existing[l];
-        if (v === undefined || v === "") {
-          var c = rateFor(MULTI_TYPE, l);
-          v = (c === null || c === undefined) ? fallback : _money(c);
-        }
-        return '<span style="display:inline-flex;align-items:center;gap:3px;">' +
-          '<span style="font-size:0.7rem;color:var(--text-muted);white-space:nowrap;">' +
-          _esc(l) + '</span>' +
-          '<span class="slot-pay-pill" style="min-width:0;">' +
-            '<span class="slot-pay-symbol">$</span>' +
-            '<input type="text" class="slot-pay-rung" data-rung="' + _esc(l) + '"' +
-            ' inputmode="decimal" maxlength="12" placeholder="0.00"' +
-            ' style="width:62px;" value="' + _esc(v) + '">' +
-          '</span></span>';
-      }).join("");
-    host.style.display = "flex";
+    cols.forEach(function (c) {
+      var box = c.col.querySelector(".slot-rung-box");
+      // Only a lineup the gig actually accepts gets a price. Pricing a
+      // lineup the venue has not ticked is the confusion it objected to:
+      // `band_formats` decides what is offered, the ladder only prices it.
+      if (!show || !c.cb.checked) {
+        if (box) box.parentNode.removeChild(box);
+        return;
+      }
+      if (box) return;              // never overwrite a figure already there
+      var cents = rateFor(MULTI_TYPE, c.lineup);
+      var v = (cents === null || cents === undefined) ? fallback : _money(cents);
+      box = document.createElement("span");
+      box.className = "slot-rung-box";
+      box.innerHTML =
+        '<span class="slot-rung-symbol">$</span>' +
+        '<input type="text" class="slot-pay-rung" data-rung="' + _esc(c.lineup) +
+        '" inputmode="decimal" maxlength="12" placeholder="0"' +
+        ' title="What this gig pays a ' + _esc(c.lineup) +
+        '" value="' + _esc(v) + '">';
+      c.col.appendChild(box);
+    });
   }
 
   function syncRow(row) {
@@ -182,16 +189,18 @@
      ladder because a trio costs what a trio costs; which lineups each slot
      accepts is still that slot's own band_formats. */
   function payload() {
-    var host = document.querySelector("#slotList .slot-pay-ladder-row");
-    if (!host || host.style.display === "none") return {};
-    var inputs = host.querySelectorAll("[data-rung]");
-    if (!inputs.length) return {};
-    var ladder = {};
-    Array.prototype.forEach.call(inputs, function (i) {
-      var v = (i.value || "").replace(/,/g, "").trim();
-      if (v !== "") ladder[i.getAttribute("data-rung")] = v;
-    });
-    return Object.keys(ladder).length ? { pay_ladder: ladder } : {};
+    var rows = document.querySelectorAll("#slotList .slot-row");
+    for (var i = 0; i < rows.length; i++) {
+      var inputs = rows[i].querySelectorAll(".slot-pay-rung[data-rung]");
+      if (!inputs.length) continue;
+      var ladder = {};
+      Array.prototype.forEach.call(inputs, function (inp) {
+        var v = (inp.value || "").replace(/,/g, "").trim();
+        if (v !== "") ladder[inp.getAttribute("data-rung")] = v;
+      });
+      if (Object.keys(ladder).length) return { pay_ladder: ladder };
+    }
+    return {};
   }
 
   /* Fill the rungs from a gig being edited, so opening an existing tiered
@@ -248,6 +257,19 @@
         e.target.dataset._payTouched = "1";
       }
     });
+
+    // Slot rows arrive after this runs -- when the editor opens an existing
+    // gig, when the venue adds a slot, when a recurring series or a saved
+    // template populates the list. `childList` on #slotList ITSELF (no
+    // subtree) sees a row appear without seeing the pill columns this
+    // module then builds inside it, so it cannot observe its own writes.
+    if (typeof MutationObserver === "function") {
+      var pending = null;
+      new MutationObserver(function () {
+        clearTimeout(pending);
+        pending = setTimeout(syncAll, 0);
+      }).observe(list, { childList: true });
+    }
     syncAll();
   }
 

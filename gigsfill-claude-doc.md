@@ -8,6 +8,20 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-15c (Each lineup's fee lives under its own pill; and why a venue saw none of it):**
+
+  **"Not seeing the changes"** was data, not caching. Wolfe Canyon Taphouse saved its rate card at 13:34; the save-time backfill shipped at ~16:55. The backfill only runs on a save, so all 16 of that venue's gigs still had a NULL ladder and every modal correctly showed nothing. Venue 1, saved after, had 17. **A card saved before 15b needs one re-save** — any cell, blur, done; the autosave posts all nine cells and reports the count. Exactly two venues were affected, both demos, so no migration machinery was built for it; a direct DB write was attempted and correctly refused by the sandbox, and the app's own endpoint is the better path anyway.
+
+  **The fee now sits under its own lineup pill**, which is what the venue asked for twice: *"under the actual solo button, then under duo button etc, not an entire new section"*. The gig editor's separate **PAY PER LINEUP** strip is gone. Each lineup pill is wrapped once in a two-row column — pill, then its fee as a dashed-underline green field — so there is nothing to read against the pills by eye. Wrapping leaves the pill itself untouched (same `<label>`, same hidden checkbox), which is what keeps native label→input toggling, slot validation and `.slot-pill:has(input:checked)` all working on the same nodes. A fee appears **only** under a ticked lineup: `band_formats` decides what is offered, the ladder only prices it. One lineup ticked shows no fees at all — the slot's pay pill is the figure.
+
+  In the read-only modal the row is now labelled **"Lineup:"** rather than "Pay by lineup:" / "Pay:". It is not a new section and should not read as one: it is the row the modal already had, with each lineup's fee under its name.
+
+  **A `MutationObserver` on `#slotList`** (childList, **no** subtree, so it cannot observe the pill columns this module writes) re-syncs when slot rows arrive after mount: the editor opening an existing gig, "Add Slot", a recurring series or a saved template populating the list.
+
+  **Tested against a real DOM.** `tests/js/gig_pay_ladder_dom.js` runs the shipped module under **jsdom** — 22 checks covering the wrapping, idempotence on re-sync, a typed figure surviving, unticking removing only its own fee, the styles pills being untouched, the DJ path, a venue with no card, `load()` showing the gig's own snapshot rather than the card's, and the late-arriving row. The harness itself had to be fixed twice before it was trustworthy: under jsdom neither `new window.Function(src)` nor `window.eval(src)` runs in the window's own scope — the first cannot see `MutationObserver`, the second cannot see `window` — so either would have skipped code and reported a pass for a feature that never ran. It loads the module through a real `<script>` tag. `tests/test_per_lineup_pay.py` runs it when jsdom resolves and **skips** when it does not (this repo has no JS tooling, so `npm install jsdom` is a local step); a companion test asserts the `flex-direction: column` rule that makes "next sibling" mean "underneath", since the DOM test alone cannot see CSS.
+
+  Doc sections updated: this changelog, frontend pages (gig editor, gig modal). 1583 passing, 1 skipped.
+
 - **2026-11-15b (The rate card reaches gigs already on the board; the modal stops naming one price):**
 
   Three follow-ups to 15a, all found by the venue clicking through the live UI.

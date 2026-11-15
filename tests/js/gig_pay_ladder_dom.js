@@ -1,0 +1,169 @@
+/* The per-lineup fee inputs in the venue's gig editor, against a real DOM.
+ *
+ * This exists because the change is DOM surgery on markup rendered by a
+ * 252KB file: each lineup pill gets wrapped in a column so its fee can sit
+ * underneath it. Get the wrapping wrong and the venue cannot pick lineups
+ * at all -- the hidden checkbox inside each <label> is what toggles them,
+ * and `.slot-pill:has(input:checked)` is what colours them. String
+ * assertions over the source cannot see any of that.
+ *
+ * The slot-row markup below mirrors venue.create-gigs.js:1282 class for
+ * class. Run it with:   node tests/js/gig_pay_ladder_dom.js
+ * (needs jsdom: `npm install jsdom`, or NODE_PATH pointing at a copy.)
+ * tests/test_per_lineup_pay.py runs it when jsdom resolves and skips when
+ * it does not.
+ */
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+const SRC = require('path').resolve(__dirname, '../../app/static/js/gig-pay-ladder.js');
+const LINEUPS = ['Solo', 'Duo', 'Trio', 'Full Band'];
+
+// The slot row markup, class for class as venue.create-gigs.js renders it.
+function rowHtml(type, checked, pay) {
+  return `<div class="slot-row">
+    <span class="slot-pay-pill"><span class="slot-pay-symbol">$</span>
+      <input type="text" class="slot-pay-amount" value="${pay}"></span>
+    <div class="slot-meta-row">
+      <select class="slot-artist-type">
+        ${['', 'Live Band', 'DJ', 'Trivia Host'].map(t =>
+          `<option value="${t}" ${t === type ? 'selected' : ''}>${t || 'Type…'}</option>`).join('')}
+      </select>
+      <div class="slot-pills-wrap">
+        <div class="slot-lineup-row" style="display:${type === 'Live Band' ? 'flex' : 'none'};">
+          ${LINEUPS.map(f => `<label class="slot-pill"><input type="checkbox" class="slot-lineup-cb" value="${f}" ${checked.includes(f) ? 'checked' : ''} hidden><span>${f}</span></label>`).join('')}
+        </div>
+        <div class="slot-styles-row"><label class="slot-pill"><input type="checkbox" class="slot-style-cb" value="Rock" hidden><span>Rock</span></label></div>
+      </div>
+    </div></div>`;
+}
+
+async function boot(type, checked, pay, card) {
+  const dom = new JSDOM(`<div id="slotList">${rowHtml(type, checked, pay)}</div>`,
+                        { url: 'http://x/app/venue-create-gigs.html?venue_id=1',
+                          runScripts: 'dangerously' });
+  const win = dom.window;
+  win.apiGetSafe = async () => card;
+  // A real <script> tag, which is how the page loads it. Neither
+  // `new win.Function(src)` nor `win.eval(src)` runs in the window's own
+  // scope under jsdom -- the first cannot see `MutationObserver` and the
+  // second cannot see `window` -- so either would have quietly skipped code
+  // and reported a pass for a feature that never ran.
+  const tag = win.document.createElement('script');
+  tag.textContent = fs.readFileSync(SRC, 'utf8');
+  win.document.body.appendChild(tag);
+  await win.gfGigPay.mount({ venueId: 1 });
+  return win;
+}
+const CARD = {
+  configured: true, default_pay_cents: 15000,
+  live_band: { Solo: 20000, Duo: 20000, Trio: 30000, 'Full Band': 40000 },
+  single: { DJ: 25000, 'Trivia Host': 15000 },
+};
+const rungs = w => Array.from(w.document.querySelectorAll('.slot-pay-rung'))
+  .map(i => i.getAttribute('data-rung') + '=' + i.value);
+let failed = 0;
+const ok = (name, cond, extra) => {
+  if (!cond) failed++;
+  console.log((cond ? 'PASS  ' : 'FAIL  ') + name +
+              (extra === undefined ? '' : '  ' + extra));
+};
+process.on('exit', () => {
+  if (failed) { console.log(failed + ' FAILED'); process.exitCode = 1; }
+});
+
+(async () => {
+  // 1. Live Band, all four ticked
+  let w = await boot('Live Band', LINEUPS, '200', CARD);
+  const d = w.document;
+  ok('a fee under each ticked lineup', rungs(w).length === 4, rungs(w).join(' '));
+  ok('fees come from the rate card',
+     rungs(w).join(' ') === 'Solo=200 Duo=200 Trio=300 Full Band=400', rungs(w).join(' '));
+  // the structural question: is the fee really UNDER its own pill?
+  const cols = d.querySelectorAll('.slot-lineup-col');
+  ok('one column per lineup pill', cols.length === 4);
+  let placed = 0, labelled = 0, toggles = 0;
+  cols.forEach(c => {
+    const pill = c.querySelector('.slot-pill');
+    const box  = c.querySelector('.slot-rung-box');
+    if (pill && box && Array.from(c.children).indexOf(pill) <
+                       Array.from(c.children).indexOf(box)) placed++;
+    const cb = pill && pill.querySelector('input.slot-lineup-cb');
+    if (cb) toggles++;
+    if (cb && box && box.querySelector('[data-rung]').getAttribute('data-rung') === cb.value) labelled++;
+  });
+  ok('pill first, fee second in each column', placed === 4);
+  ok('each fee is its OWN pill\'s lineup', labelled === 4);
+  ok('checkbox still inside its label (toggle intact)', toggles === 4);
+  ok('styles pills untouched',
+     d.querySelectorAll('.slot-styles-row .slot-lineup-col').length === 0 &&
+     d.querySelectorAll('.slot-styles-row .slot-pill').length === 1);
+  ok('no separate ladder strip', d.querySelectorAll('.slot-pay-ladder-row').length === 0);
+  ok('payload carries the rungs',
+     JSON.stringify(w.gfGigPay.payload()) ===
+     '{"pay_ladder":{"Solo":"200","Duo":"200","Trio":"300","Full Band":"400"}}',
+     JSON.stringify(w.gfGigPay.payload()));
+
+  // 2. idempotent: syncing again must not double-wrap or reset a typed figure
+  d.querySelector('[data-rung="Trio"]').value = '325';
+  w.gfGigPay.sync(); w.gfGigPay.sync();
+  ok('re-sync does not re-wrap', d.querySelectorAll('.slot-lineup-col').length === 4);
+  ok('re-sync keeps a typed figure',
+     d.querySelector('[data-rung="Trio"]').value === '325');
+
+  // 3. untick a lineup -> its fee goes, the others stay
+  const duo = Array.from(d.querySelectorAll('.slot-lineup-cb')).find(c => c.value === 'Duo');
+  duo.checked = false;
+  duo.dispatchEvent(new w.Event('change', { bubbles: true }));
+  ok('unticking removes only that fee',
+     rungs(w).join(' ') === 'Solo=200 Trio=325 Full Band=400', rungs(w).join(' '));
+
+  // 4. down to one lineup -> no fees at all, the slot pay pill says it
+  let w2 = await boot('Live Band', ['Full Band'], '200', CARD);
+  ok('one lineup shows no fees', rungs(w2).length === 0);
+  ok('one lineup prefills the pay pill from the card',
+     w2.document.querySelector('.slot-pay-amount').value === '400',
+     w2.document.querySelector('.slot-pay-amount').value);
+  ok('payload stays silent with no rungs',
+     JSON.stringify(w2.gfGigPay.payload()) === '{}');
+
+  // 5. DJ -> no lineup fees, pay pill from the single-fee card cell
+  let w3 = await boot('DJ', [], '200', CARD);
+  ok('DJ gets no lineup fees', rungs(w3).length === 0);
+  ok('DJ prefills from the card', w3.document.querySelector('.slot-pay-amount').value === '250',
+     w3.document.querySelector('.slot-pay-amount').value);
+
+  // 6. a venue with no rate card is untouched
+  let w4 = await boot('Live Band', LINEUPS, '200', { configured: false });
+  ok('no card: no fees, no columns',
+     rungs(w4).length === 0 && w4.document.querySelectorAll('.slot-lineup-col').length === 0);
+  ok('no card: pay pill left alone',
+     w4.document.querySelector('.slot-pay-amount').value === '200');
+
+  // 7b. a slot row that arrives AFTER mount (editor opening an existing
+  //     gig, "Add Slot", a recurring series populating the list) must get
+  //     its fees without the venue touching anything.
+  let w6 = await boot('Live Band', LINEUPS, '200', CARD);
+  const list6 = w6.document.getElementById('slotList');
+  const extra = w6.document.createElement('div');
+  extra.innerHTML = rowHtml('Live Band', ['Solo', 'Full Band'], '200');
+  list6.appendChild(extra.firstChild);
+  await new Promise(r => setTimeout(r, 10));
+  ok('a row added after mount gets its fees',
+     w6.document.querySelectorAll('.slot-row')[1]
+       .querySelectorAll('.slot-pay-rung').length === 2,
+     rungs(w6).join(' '));
+
+  // 7c. that observer must not react to its own writes.
+  let w7 = await boot('Live Band', LINEUPS, '200', CARD);
+  await new Promise(r => setTimeout(r, 20));
+  ok('no runaway re-wrapping from the observer',
+     w7.document.querySelectorAll('.slot-lineup-col').length === 4,
+     w7.document.querySelectorAll('.slot-lineup-col').length);
+
+  // 7. editing an existing gig: rungs show the GIG's ladder, not the card's
+  let w5 = await boot('Live Band', LINEUPS, '200', CARD);
+  w5.gfGigPay.load({ pay_solo: 25000, pay_duo: 25000, pay_trio: 35000, pay_full_band: 50000 });
+  await new Promise(r => setTimeout(r, 5));
+  ok('load() shows the gig\'s own figures',
+     rungs(w5).join(' ') === 'Solo=250 Duo=250 Trio=350 Full Band=500', rungs(w5).join(' '));
+})();
