@@ -531,3 +531,65 @@ def test_a_stranger_cannot_rewrite_someone_elses_booking(db):
     with pytest.raises(HTTPException) as err:
         lf.relineup_slot(gig_id, slot_id, {"lineup": "Duo"}, user=stranger, db=db)
     assert err.value.status_code == 403
+
+
+def test_the_correction_is_refused_once_the_money_has_moved(db):
+    """The gate that protects the books, asserted behaviourally.
+
+    A structural test that the right strings appear in the function does not
+    prove the branch fires — a mutation replacing the condition with `False`
+    passed the structural test. Past 'scheduled' the venue charge is in
+    flight and rebalancing would desync the ledger, exactly as door_settle
+    refuses for the same reason.
+    """
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from backend.routes import lineup_fees as lf
+    gig_id, slot_id = _booked_laddered_gig(db)
+    user = SimpleNamespace(id=710, is_admin="false", email="relineup@example.com")
+
+    db.execute(text("""INSERT INTO transactions
+            (id, gig_id, from_user_id, to_user_id, artist_id, amount_cents,
+             venue_charge_cents, artist_payout_cents, commission_cents,
+             transaction_type, status)
+        VALUES (9600, :gid, 710, 710, 95, 40000, 40000, 38000, 2000,
+                'venue_charge', 'charged')"""), {"gid": gig_id})
+    db.commit()
+
+    with pytest.raises(HTTPException) as err:
+        lf.relineup_slot(gig_id, slot_id, {"lineup": "Duo"}, user=user, db=db)
+    assert err.value.status_code == 400
+    assert "scheduled" in err.value.detail
+
+    row = db.execute(text("SELECT booked_lineup, pay FROM gig_slots WHERE id = :s"),
+                     {"s": slot_id}).mappings().first()
+    assert row["booked_lineup"] == "Full Band", "nothing may change after the refusal"
+    assert float(row["pay"]) == 400.0
+
+
+def test_the_correction_is_allowed_while_the_charge_is_still_scheduled(db):
+    """The other half — the ~19-hour window the manager actually uses."""
+    from types import SimpleNamespace
+    from backend.routes import lineup_fees as lf
+    gig_id, slot_id = _booked_laddered_gig(db)
+    user = SimpleNamespace(id=710, is_admin="false", email="relineup@example.com")
+    db.execute(text("""INSERT INTO transactions
+            (id, gig_id, from_user_id, to_user_id, artist_id, amount_cents,
+             venue_charge_cents, artist_payout_cents, commission_cents,
+             transaction_type, status)
+        VALUES (9601, :gid, 710, 710, 95, 40000, 40000, 38000, 2000,
+                'venue_charge', 'scheduled')"""), {"gid": gig_id})
+    db.commit()
+
+    out = lf.relineup_slot(gig_id, slot_id, {"lineup": "Duo"}, user=user, db=db)
+    assert out["pay_cents"] == 20000
+    amt = db.execute(text("""SELECT amount_cents FROM transactions
+                             WHERE gig_id = :g AND artist_id = 95
+                               AND transaction_type = 'artist_payout'"""),
+                     {"g": gig_id}).scalar()
+    # No artist_payout child exists in this fixture; the point is the call
+    # succeeded and the slot followed the lineup down.
+    assert amt is None or amt == 20000
+    row = db.execute(text("SELECT booked_lineup, pay FROM gig_slots WHERE id = :s"),
+                     {"s": slot_id}).mappings().first()
+    assert row["booked_lineup"] == "Duo" and float(row["pay"]) == 200.0
