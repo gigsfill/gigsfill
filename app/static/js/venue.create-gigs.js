@@ -3379,6 +3379,10 @@ async function renderCalendar() {
     // its own setup opened on a path that never loaded it would show the box
     // unticked and wipe its overrides on save.
     if (window.gfGigSpec) window.gfGigSpec.load(gig || {});
+    // Show what the gig actually pays per lineup, not the rate card's
+    // current idea of it — the gig carries its own snapshot for exactly
+    // that reason.
+    if (window.gfGigPay) window.gfGigPay.load(gig || {});
     // Purge any leftover CANCELLED watermark from a previous modal
     // open — the cancelled-gig branch re-adds it below.
     document.querySelectorAll('#modalOverlay .gf-modal-cancelled-watermark')
@@ -5611,6 +5615,10 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
         // left on the venue default — sending only the filled ones would
         // make clearing an override impossible.
         ...(window.gfGigSpec ? window.gfGigSpec.payload() : {}),
+        // The per-lineup rungs, when this gig has any. {} when it does
+        // not, which leaves a flat gig flat rather than writing a ladder
+        // nobody asked for.
+        ...(window.gfGigPay ? window.gfGigPay.payload() : {}),
         artist_type: artistType,
         band_formats: bandFormats,
         styles: gigStyles,
@@ -5758,6 +5766,10 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
         // left on the venue default — sending only the filled ones would
         // make clearing an override impossible.
         ...(window.gfGigSpec ? window.gfGigSpec.payload() : {}),
+        // The per-lineup rungs, when this gig has any. {} when it does
+        // not, which leaves a flat gig flat rather than writing a ladder
+        // nobody asked for.
+        ...(window.gfGigPay ? window.gfGigPay.payload() : {}),
       artist_type: artistType,
       band_formats: bandFormats,
         styles: gigStyles,
@@ -5912,6 +5924,10 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
         // left on the venue default — sending only the filled ones would
         // make clearing an override impossible.
         ...(window.gfGigSpec ? window.gfGigSpec.payload() : {}),
+        // The per-lineup rungs, when this gig has any. {} when it does
+        // not, which leaves a flat gig flat rather than writing a ladder
+        // nobody asked for.
+        ...(window.gfGigPay ? window.gfGigPay.payload() : {}),
           slots: slots
         })
       });
@@ -5928,6 +5944,10 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
         // left on the venue default — sending only the filled ones would
         // make clearing an override impossible.
         ...(window.gfGigSpec ? window.gfGigSpec.payload() : {}),
+        // The per-lineup rungs, when this gig has any. {} when it does
+        // not, which leaves a flat gig flat rather than writing a ladder
+        // nobody asked for.
+        ...(window.gfGigPay ? window.gfGigPay.payload() : {}),
           artist_type: artistType,
           band_formats: bandFormats,
           styles: gigStyles,
@@ -6100,6 +6120,10 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
         // left on the venue default — sending only the filled ones would
         // make clearing an override impossible.
         ...(window.gfGigSpec ? window.gfGigSpec.payload() : {}),
+        // The per-lineup rungs, when this gig has any. {} when it does
+        // not, which leaves a flat gig flat rather than writing a ladder
+        // nobody asked for.
+        ...(window.gfGigPay ? window.gfGigPay.payload() : {}),
         artist_type: artistType,
         band_formats: bandFormats,
         styles: gigStyles,

@@ -2003,6 +2003,11 @@ def list_venue_gigs(venue_id: int, user=Depends(get_current_user), db=Depends(ge
                     g.artist_id,
                     g.title,
                     g.pay,
+                     -- The ladder (2026-11-15), so the venue's gig editor can
+                     -- show what each lineup actually pays when an existing
+                     -- tiered gig is opened. The gig carries its own snapshot,
+                     -- so this is the only truthful source for that form.
+                     g.pay_solo, g.pay_duo, g.pay_trio, g.pay_full_band,
                     g.notes,
                     g.artist_type,
                     g.band_formats, g.styles,
@@ -4297,6 +4302,14 @@ def update_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=Depen
     from backend.services.gig_spec import save_overrides as _save_spec
     _save_spec(db, gig_id, data)
 
+    # The per-lineup pay ladder, same treatment (2026-11-15). A venue
+    # editing an open gig must be able to change what each lineup pays, and
+    # to clear the ladder back to a flat figure — otherwise the only way to
+    # re-price a gig is to delete and repost it.
+    from backend.services.gig_pay import save_ladder as _save_ladder
+    _save_ladder(db, gig_id, gig["venue_id"], data,
+                 artist_type=data.get("artist_type"))
+
     db.commit()
     return {"ok": True}
 
@@ -4716,6 +4729,15 @@ def update_recurring_series(venue_id: int, recurring_group_id: str, data: dict, 
     # fact, including on a signed contract.
     from backend.services.gig_spec import save_overrides as _save_spec
     _save_spec(db, [g['id'] for g in existing_gigs], data)
+
+    # The ladder applies to every future occurrence too — that is what
+    # "full bands get $400 at this residency" means. Past gigs are already
+    # excluded by the date filter above; re-pricing a gig that has happened
+    # would change what it said after the fact, contract included.
+    from backend.services.gig_pay import save_ladder as _save_ladder
+    for _g in existing_gigs:
+        _save_ladder(db, _g['id'], _g.get('venue_id') or venue_id, data,
+                     artist_type=data.get("artist_type"))
     
     # 2. Calculate target dates ONLY if recurring schedule settings were provided
     # If days_of_week is empty/null, skip add/delete — just update field values

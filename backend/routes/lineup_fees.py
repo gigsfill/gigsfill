@@ -160,9 +160,14 @@ def lineup_choices(gig_id: int, request: Request,
     choices = gp.choices_for_artist(gig_d, dict(artist), slot_row=slot_d)
     best, best_cents = gp.best_for(gig_d, dict(artist), slot_row=slot_d)
 
+    _has_ladder = gp.has_ladder(gig_d)
     return {
-        "has_ladder": gp.has_ladder(gig_d),
-        "ask": len(choices) > 1,
+        "has_ladder": _has_ladder,
+        # Only ask when the answer changes the money. A flat gig open to all
+        # four lineups gives four choices at one price, and prompting there
+        # would put a dialog in front of every ordinary booking to collect an
+        # answer nothing uses. `has_ladder` is the whole reason to ask.
+        "ask": _has_ladder and len(choices) > 1,
         "choices": [
             {"lineup": l,
              "pay_cents": gp.base_pay_cents(gig_d, l, slot_row=slot_d)}

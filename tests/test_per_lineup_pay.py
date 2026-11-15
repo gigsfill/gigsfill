@@ -682,3 +682,74 @@ def test_the_priced_ladder_replaces_the_bare_lineup_list_for_artists():
     js = pathlib.Path("app/static/js/gig-modal.js").read_text()
     assert "const _ladderHtml = _payLadderHtml(data, false);" in js
     assert "html += _payLadderHtml(data, true);" in js, "venue header too"
+
+
+# ── the picker only appears when the answer changes the money ─────────────
+
+def _laddered_and_flat(db):
+    db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, email, "
+                    "password_hash, is_admin) VALUES "
+                    "(720, 'V', 'O', 'ask@example.com', 'x', 'false')"))
+    db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name) "
+                    "VALUES (96, 720, 'Ask Room')"))
+    db.execute(text("INSERT OR IGNORE INTO artists (id, user_id, name, band_formats) "
+                    "VALUES (96, 720, 'Flexible', 'Solo,Duo,Trio,Full Band')"))
+    db.execute(text("""INSERT INTO gigs (id, venue_id, date, pay, artist_type,
+                            band_formats, status, is_multi_slot,
+                            pay_solo, pay_trio, pay_full_band)
+                       VALUES (960, 96, '2099-03-03', 200, 'Live Band',
+                            'Solo,Duo,Trio,Full Band', 'open', 1,
+                            20000, 30000, 40000)"""))
+    db.execute(text("""INSERT INTO gigs (id, venue_id, date, pay, artist_type,
+                            band_formats, status, is_multi_slot)
+                       VALUES (961, 96, '2099-03-04', 200, 'Live Band',
+                            'Solo,Duo,Trio,Full Band', 'open', 1)"""))
+    db.commit()
+    return 960, 961
+
+
+def _choices(db, gig_id, artist_id=96, user_id=720):
+    from types import SimpleNamespace
+    from backend.routes import lineup_fees as lf
+    req = SimpleNamespace(query_params={"artist_id": str(artist_id)})
+    fn = getattr(lf.lineup_choices, "__wrapped__", lf.lineup_choices)
+    return fn(gig_id, req,
+              user=SimpleNamespace(id=user_id, is_admin="false", email="ask@example.com"),
+              db=db)
+
+
+def test_a_flat_gig_never_prompts_for_a_lineup(db):
+    """The bug this pins: `ask` was `len(choices) > 1`, so an ordinary gig
+    open to all four lineups returned ask=True and the UI would have put a
+    dialog in front of EVERY booking — offering four identical prices to
+    collect an answer nothing uses.
+    """
+    laddered, flat = _laddered_and_flat(db)
+    out = _choices(db, flat)
+    assert out["has_ladder"] is False
+    assert out["ask"] is False, (
+        "a flat gig must not prompt — there is no money riding on the answer")
+
+
+def test_a_tiered_gig_prompts_a_flexible_act(db):
+    laddered, flat = _laddered_and_flat(db)
+    out = _choices(db, laddered)
+    assert out["has_ladder"] is True
+    assert out["ask"] is True
+    assert [c["lineup"] for c in out["choices"]] == ["Solo", "Duo", "Trio", "Full Band"]
+    # Duo was left unpriced, so it falls back to the gig's flat figure.
+    by = {c["lineup"]: c["pay_cents"] for c in out["choices"]}
+    assert by["Duo"] == 20000 and by["Full Band"] == 40000
+    assert out["recommended"] == "Full Band"
+
+
+def test_a_tiered_gig_does_not_prompt_an_act_with_one_valid_lineup(db):
+    """Booking stays one click for every full-band-only and solo-only act."""
+    laddered, flat = _laddered_and_flat(db)
+    db.execute(text("INSERT OR IGNORE INTO artists (id, user_id, name, band_formats) "
+                    "VALUES (97, 720, 'Band Only', 'Full Band')"))
+    db.commit()
+    out = _choices(db, laddered, artist_id=97)
+    assert out["ask"] is False
+    assert out["recommended"] == "Full Band"
+    assert out["recommended_pay_cents"] == 40000
