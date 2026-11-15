@@ -113,6 +113,30 @@ function _payLadderHtml(data, isVenue) {
      single pay figure shows exactly as before. */
   var ladder = data && data.pay_ladder;
   if (!Array.isArray(ladder) || !ladder.length) return '';
+
+  /* 2026-11-15: once the lineup is settled, show only that. The venue:
+     "after booked, everywhere this gig is mentioned should not show all 4
+     lineups, it should only show what the artist booked."
+
+     `gfGigLineups` holds the rule: an artist sees their OWN slot's booked
+     lineup; anyone looking at a gig with no open slots left sees what was
+     booked; and while a slot is still open the full ladder is still a true
+     description of what is on offer, so it stays. Falling back to the whole
+     ladder when the helper is missing keeps this additive. */
+  if (window.gfGigLineups) {
+    var _settled = window.gfGigLineups(data, {
+      mine: (data.viewer_type === 'artist') ? (data.viewer_id || true) : null
+    });
+    var _keep = (_settled || []).map(function (l) {
+      return String(l).trim().toLowerCase();
+    });
+    if (_keep.length) {
+      var _filtered = ladder.filter(function (r) {
+        return _keep.indexOf(String(r.lineup).trim().toLowerCase()) !== -1;
+      });
+      if (_filtered.length) ladder = _filtered;
+    }
+  }
   var mine = Array.isArray(data.pay_choices) ? data.pay_choices : null;
   var cols = ladder.map(function (r) {
     var canTake = isVenue || !mine || mine.indexOf(r.lineup) !== -1;
@@ -963,7 +987,12 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
   if (_slotType) {
     typeInfoText = `${icon} ${_esc(_slotType)}`;
     if (_slotType === 'Live Band') {
-      const fmts = slot.band_formats || data.band_formats || '';
+      // 2026-11-15: a BOOKED slot names the lineup it booked, not the list
+      // the gig advertised. window.gfLineupText (api-globals.js) is the one
+      // rule, shared with the cards, the hover card and the emails.
+      const fmts = (window.gfLineupText
+        ? window.gfLineupText(slot, data)
+        : (slot.band_formats || data.band_formats || ''));
       const stls = slot.styles || data.styles || '';
       if (fmts) typeInfoText += ` · ${_esc(fmts)}`;
       if (stls) typeInfoText += ` · ${_esc(stls)}`;

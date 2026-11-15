@@ -331,7 +331,19 @@
       return req.filter(x => lc.has(x.toLowerCase()));
     };
     const isBooked = !!(g.artist_id || (g.slots && g.slots[0] && g.slots[0].artist_id));
-    const lineupChips = isBooked ? intersect(reqLineup, artistLineup) : reqLineup;
+    // 2026-11-15: `booked_lineup` is the EXACT answer where the old
+    // intersection was only a good guess — a band that declares all four
+    // lineups and booked as a full band still matched all four chips. The
+    // venue: "after booked ... it should only show what the artist booked."
+    // The venue calendar merges slot data into `g` for per-slot bubbles, so
+    // this reads the right slot's value on both shapes.
+    const _bookedLineup = String(
+      g.booked_lineup ||
+      (g.slots && g.slots.length === 1 && g.slots[0].booked_lineup) || ''
+    ).trim();
+    const lineupChips = _bookedLineup ? [_bookedLineup]
+                      : isBooked ? intersect(reqLineup, artistLineup)
+                      : reqLineup;
     const styleChips  = isBooked ? intersect(reqStyles, artistStyles) : reqStyles;
 
     // Optional gig title — venues sometimes set one ("Acoustic Tuesdays",

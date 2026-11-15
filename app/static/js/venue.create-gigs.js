@@ -3218,8 +3218,15 @@ async function renderCalendar() {
       }
 
       let artistTypeDisplay = g.artist_type || 'Any';
-      if (g.artist_type === 'Live Band' && g.band_formats)
-        artistTypeDisplay += ' \u2022 ' + g.band_formats.split(',').map(f => f.trim()).join(', ');
+      if (g.artist_type === 'Live Band' && g.band_formats) {
+        // 2026-11-15: a fully booked gig names what was booked, not the list
+        // it advertised. gfGigLineups (api-globals.js) holds the rule, shared
+        // with the modal, the artist's cards, the hover card and the emails.
+        const _lineups = window.gfGigLineups
+          ? window.gfGigLineups(g)
+          : g.band_formats.split(',').map(f => f.trim());
+        artistTypeDisplay += ' \u2022 ' + _lineups.filter(Boolean).join(', ');
+      }
 
       return `<div onclick="window._venueOpenGigFromDay(${g.id})" style="display:grid;grid-template-columns:130px minmax(130px,1fr) minmax(120px,1fr) minmax(120px,1fr) minmax(150px,1.5fr);column-gap:12px;align-items:center;padding:6px 10px;margin:0;border:1px solid ${gigBorder};border-radius:6px;background:${gigBg};color:${gigTextColor};font-weight:700;white-space:nowrap;cursor:pointer;line-height:1.3;">
         <div>${icon} ${esc(time)}</div>

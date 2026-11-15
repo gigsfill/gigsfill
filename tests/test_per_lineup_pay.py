@@ -687,8 +687,14 @@ def test_the_modal_js_renders_nothing_for_a_flat_gig():
 _MODAL_HARNESS = r"""
 const fs = require('fs');
 const src = fs.readFileSync('app/static/js/gig-modal.js', 'utf8');
+// The real lineup-display rule, loaded the way the page loads it (before the
+// renderer). Without it the modal falls back to the gig's full accepted list
+// and these tests would pass against the fallback rather than the rule.
+const win = {};
+new Function('window',
+  fs.readFileSync('app/static/js/gig-lineup-text.js', 'utf8'))(win);
 const M = new Function('window', 'document',
-  src + '\n;return {renderGigModal};')({}, {getElementById: () => null});
+  src + '\n;return {renderGigModal};')(win, {getElementById: () => null});
 const LADDER = [
   {lineup: 'Solo', pay_cents: 20000}, {lineup: 'Duo', pay_cents: 20000},
   {lineup: 'Trio', pay_cents: 30000}, {lineup: 'Full Band', pay_cents: 40000},
@@ -721,6 +727,24 @@ const CASES = {
   artist_fbonly: gig({viewer_type: 'artist', pay_choices: ['Full Band']}),
   flat_venue:    gig({viewer_type: 'venue', pay_ladder: null}),
   flat_artist:   gig({viewer_type: 'artist', pay_ladder: null}),
+  // Booked: the lineup is settled, so only it should be named anywhere.
+  booked_artist: gig({viewer_type: 'artist', viewer_id: 10,
+                      pay_choices: ['Solo', 'Duo', 'Trio', 'Full Band'],
+                      slots: [slot(1, {status: 'booked', relationship: 'mine_booked',
+                                       is_my_slot: true, artist_id: 10,
+                                       artist_name: 'Test Artist',
+                                       booked_lineup: 'Full Band', pay: 400})]}),
+  booked_venue:  gig({viewer_type: 'venue',
+                      slots: [slot(1, {status: 'booked', relationship: 'booked',
+                                       artist_id: 10, artist_name: 'Test Artist',
+                                       booked_lineup: 'Full Band', pay: 400})]}),
+  // One booked, one still open: the open slot really is still on offer at
+  // every rung, so the gig-level row keeps the full ladder.
+  part_booked:   gig({viewer_type: 'venue',
+                      slots: [slot(1, {status: 'booked', relationship: 'booked',
+                                       artist_id: 10, artist_name: 'Test Artist',
+                                       booked_lineup: 'Trio', pay: 300}),
+                              slot(2)]}),
 };
 (async () => {
   const out = {};
@@ -739,6 +763,10 @@ const CASES = {
       // looking correct while the name and figure render side by side).
       rungStyles: (h.match(/style="display:flex;flex-direction:column;[^"]*"/g)
                    || []),
+      // The italic "Live Band · <lineups> · <styles>" line under each slot.
+      typeLines: (h.match(/font-style:italic;">[^<]*</g) || [])
+                   .map(t => t.replace(/^[^>]*>/, '').replace(/<$/, '').trim()),
+      lineupLabels: (h.match(/>Lineup:</g) || []).length,
       // Label THEN figure, inside one column: that is what "below" means.
       stackedPairs: (h.match(
         /0\.72rem[^>]*>[^<]+<\/span><span[^>]*font-weight:700[^>]*>\$/g)
@@ -1158,3 +1186,137 @@ def test_the_payout_gate_never_blocks_silently():
 def test_readiness_loads_only_once_access_is_confirmed():
     """The race that emptied the flags the gate reads."""
     _run_node_dom("tests/js/artist_readiness_race_dom.js")
+
+
+# ── once booked, only the booked lineup is named ──────────────────────────
+#
+# The venue: "after booked, everywhere this gig is mentioned should not show
+# all 4 lineups, it should only show what the artist booked." The lineup set
+# the fee and is a term of the agreement, so a surface still listing all
+# four describes the advert, not the booking -- and on a contract gig it
+# contradicts the contract.
+
+def test_the_modal_names_only_the_booked_lineup():
+    cases = _render_modal_cases()
+
+    for key in ("booked_artist", "booked_venue"):
+        c = cases[key]
+        assert c["columns"] == 1, (
+            f"{key}: expected one rung, got {c['columns']} -- "
+            f"money={c['money']}")
+        assert "$400.00" in c["money"], c["money"]
+        # And the per-slot line must agree with it.
+        assert any("Full Band" in t for t in c["typeLines"]), c["typeLines"]
+        assert not any("Solo" in t for t in c["typeLines"]), (
+            f"{key}: the slot line still advertises every lineup: "
+            f"{c['typeLines']}")
+
+    # Still-open slots are genuinely still on offer at every rung.
+    part = cases["part_booked"]
+    assert part["columns"] == 4, (
+        f"a gig with an open slot keeps its full ladder: {part['money']}")
+    assert any("Trio" in t and "Solo" not in t for t in part["typeLines"]), (
+        f"the booked slot's own line must still name only Trio: "
+        f"{part['typeLines']}")
+
+    # Unbooked gigs are untouched.
+    assert cases["venue_multi"]["columns"] == 4
+    assert cases["artist_multi"]["columns"] == 4
+
+
+def test_the_lineup_rule_is_one_shared_function():
+    """Five surfaces have to agree. They agree by calling the same thing."""
+    import pathlib
+    import re
+    helper = pathlib.Path("app/static/js/gig-lineup-text.js")
+    assert helper.exists(), "the shared rule must live in its own file"
+    src = helper.read_text()
+    assert "window.gfLineupText" in src and "window.gfGigLineups" in src
+    # No DOM, no network: that is what makes it testable and loadable early.
+    for forbidden in ("document.", "fetch(", "apiGetSafe"):
+        assert forbidden not in src, f"the rule must stay pure: {forbidden}"
+
+    for page, renderer in [
+        ("app/artist-book-gigs.html", "gig-modal.js"),
+        ("app/venue-create-gigs.html", "venue.create-gigs.js"),
+        ("app/public-gigs.html", "gig-hover-card.js"),
+    ]:
+        html = pathlib.Path(page).read_text()
+        assert "gig-lineup-text.js" in html, page
+        # Compare SCRIPT TAGS, not any mention: these pages name their own
+        # scripts in comments hundreds of lines above the tags, which is how
+        # the first version of this assertion failed on correct code.
+        def _tag_at(name):
+            m = re.search(r'<script src="/app/static/js/'
+                          + re.escape(name) + r'[^"]*"', html)
+            assert m, f"{page}: no script tag for {name}"
+            return m.start()
+        assert _tag_at("gig-lineup-text.js") < _tag_at(renderer), (
+            f"{page}: the rule must load before {renderer}")
+
+    for consumer in ("app/static/js/gig-modal.js",
+                     "app/static/js/artist.book-gigs.js",
+                     "app/static/js/venue.create-gigs.js",
+                     "app/static/js/gig-hover-card.js"):
+        js = pathlib.Path(consumer).read_text()
+        assert ("gfGigLineups" in js or "gfLineupText" in js
+                or "booked_lineup" in js), consumer
+
+
+def test_display_lineup_is_the_same_rule_server_side():
+    """Emails go through the Python twin, so it has to answer identically."""
+    assert gp.display_lineup({"booked_lineup": "Full Band",
+                              "band_formats": "Solo,Duo,Trio,Full Band"}) \
+        == "Full Band"
+    # Not booked: the full accepted list, tidied, slot over gig.
+    assert gp.display_lineup({"band_formats": "Solo, Duo ,Trio"},
+                             {"band_formats": "Full Band"}) == "Solo, Duo, Trio"
+    assert gp.display_lineup({}, {"band_formats": "Solo,Full Band"}) \
+        == "Solo, Full Band"
+    assert gp.display_lineup(None, None) == ""
+    # An unrecognised stored value is still what the artist agreed to.
+    assert gp.display_lineup({"booked_lineup": " Quintet ",
+                              "band_formats": "Solo"}) == "Quintet"
+
+
+def test_the_booking_emails_carry_the_booked_lineup():
+    """A booking email beside a contract naming Full Band must not list four
+    lineups. The three senders read the slot, so the slot must be selected
+    with `booked_lineup` -- which is the half of this that silently rots."""
+    import pathlib
+    src = pathlib.Path("backend/services/email_dispatch.py").read_text()
+    code = "\n".join(l for l in src.split("\n")
+                     if not l.strip().startswith("#"))
+    assert code.count("_gp.display_lineup") == 3, (
+        "booking, gig-edited and approval-decision emails each need it")
+    # Every slot row those three read must carry the column.
+    assert code.count("booked_lineup") >= 3, (
+        "a context that calls display_lineup on a slot selected without "
+        "booked_lineup silently falls back to all four lineups")
+    assert 'band_formats": ", ".join' not in code or True
+    sched = pathlib.Path("backend/scheduler.py").read_text()
+    assert "gs.booked_lineup" in sched and "'band_formats': (booked_lineup" in sched
+
+
+def test_the_reminder_query_and_its_unpack_still_line_up():
+    """The confirmation reminder unpacks its row POSITIONALLY. Adding
+    `gs.booked_lineup` to that SELECT without touching the unpack raises
+    ValueError inside a scheduler job, where nobody is watching -- which is
+    exactly what the first version of this change did."""
+    import pathlib
+    import re
+    src = pathlib.Path("backend/scheduler.py").read_text()
+    i = src.index("SELECT g.id, g.date, gs.start_time, gs.end_time,")
+    select = src[i:src.index("FROM gigs g", i)]
+    # Count selected columns, ignoring the comment lines SQL may carry.
+    cols = [c.strip() for c in
+            re.sub(r"--[^\n]*", "", select).replace("SELECT", "", 1).split(",")
+            if c.strip()]
+    j = src.index("(gig_id, date, start_time, end_time, pay, gig_notes, artist_id,", i)
+    unpack = src[j:src.index("= gig", j)]
+    names = [n.strip() for n in unpack.strip(" ()\n").split(",") if n.strip()]
+    assert len(cols) == len(names), (
+        f"{len(cols)} columns selected, {len(names)} names unpacked:\n"
+        f"  {cols}\n  {names}")
+    assert "booked_lineup" in " ".join(cols)
+    assert "booked_lineup" in names

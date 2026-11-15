@@ -378,6 +378,32 @@ def resolve_for_booking(db, gig_row, artist_id, slot_row=None, requested=None):
     return lineup, base_pay_cents(gig_row, lineup, slot_row=slot_row)
 
 
+def display_lineup(slot_row=None, gig_row=None):
+    """What to NAME as the lineup on a surface about a gig.
+
+    2026-11-15, the venue: "after booked, everywhere this gig is mentioned
+    should not show all 4 lineups, it should only show what the artist
+    booked."
+
+    Once a slot is booked the lineup is settled -- it set the fee and it is a
+    term of the agreement -- so an email or a card still reading "Solo, Duo,
+    Trio, Full Band" describes the advert, not the booking, and on a contract
+    gig it contradicts the contract. Before booking the full list is right
+    and is returned unchanged.
+
+    The stored value is used as-is rather than run through
+    `canonical_lineup`, which returns None for anything unrecognised: a
+    lineup nobody expected is still what the artist agreed to, and dropping
+    it silently back to all four would be the bug this exists to fix.
+    """
+    booked = str((slot_row or {}).get("booked_lineup") or "").strip()
+    if booked:
+        return booked
+    raw = ((slot_row or {}).get("band_formats")
+           or (gig_row or {}).get("band_formats") or "")
+    return ", ".join(x.strip() for x in str(raw).split(",") if x.strip())
+
+
 def clean_payload(data):
     """{column: cents} from an API payload, or {} when it says nothing.
 

@@ -8,6 +8,26 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-15f (Once booked, only the booked lineup is named — everywhere):**
+
+  The venue: *"after booked, everywhere this gig is mentioned should not show all 4 lineups, it should only show what the artist booked."* Right, and on a contract gig the old behaviour actively contradicted the signed document: the agreement names Full Band while the calendar, the modal and the confirmation email all still read "Solo, Duo, Trio, Full Band". The lineup set the fee and is a term — once it is settled it is the only true answer. Before booking the full list stays, because that genuinely is what is on offer.
+
+  **One rule, two twins.** `app/static/js/gig-lineup-text.js` (`gfLineupText` for a slot, `gfGigLineups` for a gig) and `gig_pay.display_lineup` server side. Five surfaces have to agree or they drift, so the rule lives in one file per language and every surface calls it: the gig modal (header row **and** each slot's type line), the artist's calendar cards and list rows, the venue calendar's day list, the hover card, and the emails. The JS file touches no DOM and no network on purpose — that is what lets it load before the renderers and be tested without jsdom.
+
+  **The gig-level rule, which is not simply "show the booked one":** an artist sees their **own** slot's booked lineup; anyone viewing a gig with **no open slots left** sees what was booked; and while any slot is still open the full ladder stays, because that slot really is still on offer at every rung. So a 2-slot night with one booked as Trio shows the whole ladder at gig level and `Live Band · Trio` on the booked row. Pinned by `part_booked` in the modal suite.
+
+  **The hover card was close but guessing.** It narrowed booked slots to the intersection of the gig's accepted lineups and the booked artist's **profile** formats — so a band declaring all four that booked as a full band still got four chips. `booked_lineup` is the exact answer and now wins outright.
+
+  **Emails:** `send_booking_emails`, `send_gig_edited_emails` and `send_approval_decision_emails` each call `display_lineup`, and each of their slot SELECTs gained `booked_lineup` — a context calling the helper on a slot selected without that column silently falls back to all four, which is the half of this that rots quietly, so a test counts both. The day-before **confirmation reminder** has had a Lineup row gated on `{{band_formats}}` all along with the variable never supplied, so the row never rendered; it now carries the booked lineup, which on a per-lineup gig is the one line saying what to turn up with. That row is unpacked **positionally**, and adding the column without touching the unpack raises `ValueError` inside a scheduler job where nobody is watching — it did, in the first version of this change, so a test now asserts the SELECT's column count equals the unpack's.
+
+  Also: the booking picker's second sentence is now *"Pick the lineup you will bring — this is what you are agreeing to."*
+
+  **What this does not do:** bookings made before today carry `booked_lineup = NULL`, so those gigs still show the gig's accepted list — there is nothing else to show, and for a gig that accepted all four the value cannot be inferred. Only new bookings name a lineup.
+
+  Verified end to end on a copy of production: a real laddered gig, booked as a Full Band, rendered through the real `gig_modal` route and the real modal JS — **one** lineup column, `$400.00`, slot line `🎸 Live Band · Full Band · Country,Pop,Rock`, and the string "Solo" absent from the rendered HTML. Four mutants raised (modal filter off, slot line reverted, helper ignoring booked slots, booking email reverted), all killed. 1588 passing, 3 skipped.
+
+  Doc sections updated: this changelog, data model (feeds carrying `booked_lineup`), email system, frontend pages.
+
 - **2026-11-15e (The artist's Book button swallowed the click: a payout gate blocking silently):**
 
   Reported as *"artist looks at the gig, clicking book button just goes to calendar"* — the lineup picker never appeared. It was not the picker. `/api/gigs/630/lineup-choices` returns `ask: true` with all four rungs for that artist, and the journal shows **no** `lineup-choices`, **no** `booking-precheck` and **no** `book` request from the clicks at all. The only path that returns before the first fetch is `checkArtistPaymentMethod()`, and the `/api/onboarding/artist/1` hits at 17:45:44 and 17:45:52 — seconds after each click — are what its false branch fires.

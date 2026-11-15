@@ -481,7 +481,7 @@ def process_gig_confirmation(cursor, smtp_config):
         # restricts to slots that actually got booked.
         cursor.execute("""
             SELECT g.id, g.date, gs.start_time, gs.end_time,
-                   gs.pay as pay, g.notes, gs.artist_id,
+                   gs.pay as pay, g.notes, gs.artist_id, gs.booked_lineup,
                    v.venue_name as venue_name
             FROM gigs g
             JOIN venues v ON v.id = g.venue_id
@@ -508,7 +508,8 @@ def process_gig_confirmation(cursor, smtp_config):
         gigs = cursor.fetchall()
 
         for gig in gigs:
-            gig_id, date, start_time, end_time, pay, gig_notes, artist_id, venue_name = gig
+            (gig_id, date, start_time, end_time, pay, gig_notes, artist_id,
+             booked_lineup, venue_name) = gig
 
             # Every user on the artist, not just the owner (2026-10-09). Any
             # member may be the one actually playing, and each has their own
@@ -552,6 +553,11 @@ def process_gig_confirmation(cursor, smtp_config):
                 'start_time': format_time_12hr(start_time),
                 'end_time': format_time_12hr(end_time),
                 'pay': _pay_str,
+                # The lineup they booked. The template has had a Lineup row
+                # gated on this variable all along and the variable was never
+                # supplied, so the row never rendered. On a gig priced per
+                # lineup this is the one line that says what to turn up with.
+                'band_formats': (booked_lineup or '').strip(),
                 **venue_vars,
             }
 

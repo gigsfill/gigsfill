@@ -2095,7 +2095,7 @@ def list_venue_gigs(venue_id: int, user=Depends(get_current_user), db=Depends(ge
             slot_rows = db.execute(
                 text("""
                     SELECT gs.gig_id, gs.id as slot_id, gs.slot_number, gs.start_time, gs.end_time, gs.pay, gs.status, gs.artist_id,
-                           gs.artist_type, gs.band_formats, gs.styles,
+                           gs.artist_type, gs.band_formats, gs.styles, gs.booked_lineup,
                            gs.deal_type, gs.door_pct, gs.guarantee_cents, COALESCE(gs.apply_override,0) as apply_override, gs.requires_equipment,
                            gs.door_receipts_cents, gs.settled_pay_cents, gs.settled_at,
                            a.name as artist_name,
@@ -5435,7 +5435,7 @@ def my_gigs(
         slot_rows = db.execute(
             text("""
                 SELECT gs.gig_id, gs.id as slot_id, gs.slot_number, gs.start_time, gs.end_time,
-                       gs.pay, gs.status, gs.artist_id,
+                       gs.pay, gs.status, gs.artist_id, gs.booked_lineup,
                        gs.artist_type, gs.band_formats, gs.styles,
                        gs.deal_type, gs.door_pct, gs.guarantee_cents, COALESCE(gs.apply_override,0) as apply_override, gs.requires_equipment,
                        a.name as artist_name

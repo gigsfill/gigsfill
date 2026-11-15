@@ -7,6 +7,8 @@ Replaces the copy-pasted try/except blocks scattered across gigs.py.
 
 import logging
 from sqlalchemy import text
+
+from backend.services import gig_pay as _gp
 from backend.services.notification_service import format_time_12hr
 
 logger = logging.getLogger("gigsfill.services.email_dispatch")
@@ -369,7 +371,7 @@ def send_booking_emails(db, gig_id_or_details, slot_id: int = None, skip_artist:
         _slot_params = {"gid": gig_id, "sid": slot_id} if slot_id else {"gid": gig_id}
         booked_slots = db.execute(text(f"""
             SELECT gs.id, gs.artist_id, gs.start_time, gs.end_time, gs.pay,
-                   gs.artist_type, gs.band_formats, gs.styles,
+                   gs.artist_type, gs.band_formats, gs.styles, gs.booked_lineup,
                    gs.deal_type, gs.door_pct, gs.guarantee_cents,
                    a.name as artist_name
             FROM gig_slots gs
@@ -453,7 +455,10 @@ def send_booking_emails(db, gig_id_or_details, slot_id: int = None, skip_artist:
                                 else f"{_get_effective_pay_for_slot(db, gig['venue_id'], aid, float(slot['pay'] or gig.get('pay') or 0)):,.2f}",
                 'title':        gig.get("title") or "",
                 'artist_type':  slot.get("artist_type") or gig.get("artist_type") or "",
-                'band_formats': ", ".join(x.strip() for x in (slot.get("band_formats") or gig.get("band_formats") or "").split(",") if x.strip()),
+                # The BOOKED lineup once there is one -- this email is
+                # about a booking, and the agreement it accompanies names a
+                # single lineup. See gig_pay.display_lineup.
+                'band_formats': _gp.display_lineup(slot, gig),
                 'styles':       ", ".join(x.strip() for x in (slot.get("styles") or gig.get("styles") or "").split(",") if x.strip()),
                 'far_notice_artist': '',
                 'far_notice_venue': '',
@@ -1131,6 +1136,7 @@ def send_gig_edited_emails(db, gig_id: int):
             slot_vars = {}
             slot = db.execute(text("""
                 SELECT start_time, end_time, pay, artist_type, band_formats, styles,
+                       booked_lineup,
                        deal_type, door_pct, guarantee_cents
                 FROM gig_slots
                 WHERE gig_id = :gid AND artist_id = :aid
@@ -1153,7 +1159,10 @@ def send_gig_edited_emails(db, gig_id: int):
                     "end_time":     format_time_12hr(slot["end_time"]),
                     "pay":          _pay_str,
                     "artist_type":  slot.get("artist_type") or base_vars["artist_type"],
-                    "band_formats": ", ".join(x.strip() for x in (slot.get("band_formats") or base_vars["band_formats"]).split(",") if x.strip()),
+                    # A booked artist reading "your gig changed" needs the
+                    # lineup THEY booked, not everything the gig once accepted.
+                    "band_formats": (_gp.display_lineup(slot)
+                                     or base_vars["band_formats"]),
                     "styles":       ", ".join(x.strip() for x in (slot.get("styles") or base_vars["styles"]).split(",") if x.strip()),
                 }
 
@@ -1406,7 +1415,8 @@ def send_approval_decision_emails(db, gig_details: dict, artist_id: int,
         venue_id = gig_details.get('venue_id')
         gig_id = gig_details.get('id') or gig_details.get('gig_id')
         _slot_row = db.execute(text("""
-            SELECT pay, deal_type, door_pct, guarantee_cents, start_time, end_time
+            SELECT pay, deal_type, door_pct, guarantee_cents, start_time, end_time,
+                   booked_lineup
             FROM gig_slots
             WHERE gig_id = :gid AND artist_id = :aid
               AND status IN ('booked', 'pending_contract', 'awaiting_venue_contract', 'pending_venue_approval')
@@ -1448,7 +1458,9 @@ def send_approval_decision_emails(db, gig_details: dict, artist_id: int,
                     _gig_extras = {
                         'title':        _g.get('title') or '',
                         'artist_type':  _g.get('artist_type') or '',
-                        'band_formats': ", ".join(x.strip() for x in (_g.get('band_formats') or '').split(',') if x.strip()),
+                        # "Booking approved" is about one artist's booking,
+                        # so it names the lineup that booking locked in.
+                        'band_formats': _gp.display_lineup(_slot_row, _g),
                         'styles':       ", ".join(x.strip() for x in (_g.get('styles') or '').split(',') if x.strip()),
                     }
                     if venue_id:

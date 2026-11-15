@@ -1290,7 +1290,13 @@ document.addEventListener("DOMContentLoaded", async () => {
       // Format lineup with spaces
       let bandFormatsDisplay = '';
       if (g.artist_type === 'Live Band' && g.band_formats) {
-        const formatsWithSpaces = g.band_formats.split(',').map(f => f.trim()).join(', ');
+        // 2026-11-15: a gig this artist has booked names the lineup they
+        // booked, not everything the gig accepted. gfGigLineups
+        // (api-globals.js) carries that rule for every surface.
+        const _lineups = window.gfGigLineups
+          ? window.gfGigLineups(g, { mine: true })
+          : g.band_formats.split(',').map(f => f.trim());
+        const formatsWithSpaces = _lineups.filter(Boolean).join(', ');
         bandFormatsDisplay = `<span style="margin-left: 8px; color: var(--text-muted);">• ${formatsWithSpaces}</span>`;
       }
       if (g.artist_type === 'Live Band' && g.styles) {
@@ -1422,7 +1428,10 @@ document.addEventListener("DOMContentLoaded", async () => {
       // Type/lineup/styles as one dim line. Chips would be too heavy here.
       let _typeLine = esc(g.artist_type || 'Any');
       if (g.artist_type === 'Live Band' && g.band_formats) {
-        _typeLine += ' &middot; ' + esc(g.band_formats.split(',').map(f => f.trim()).filter(Boolean).join(', '));
+        const _lineups = window.gfGigLineups
+          ? window.gfGigLineups(g, { mine: true })
+          : g.band_formats.split(',').map(f => f.trim());
+        _typeLine += ' &middot; ' + esc(_lineups.filter(Boolean).join(', '));
       }
       if (g.artist_type === 'Live Band' && g.styles) {
         _typeLine += ' &middot; ' + esc(g.styles.split(',').map(s => s.trim()).filter(Boolean).join(', '));
@@ -3628,8 +3637,8 @@ async function askLineupIfNeeded(gigId, slotId, artistId) {
     const settle = (v) => { if (!done) { done = true; resolve(v); } };
     showStyledModal(
       'Which lineup are you bringing?',
-      '<p style="margin:0 0 12px;opacity:0.85;">This venue pays by lineup. Pick what you\'re ' +
-      'bringing — it sets your fee and goes on the agreement, so bring what you choose.</p>' +
+      '<p style="margin:0 0 12px;opacity:0.85;">This venue pays by lineup. ' +
+      'Pick the lineup you will bring — this is what you are agreeing to.</p>' +
       '<div id="gfLineupPicker">' + rows + '</div>',
       [
         { text: 'Cancel', style: 'ghost', onClick: () => settle(false) },
