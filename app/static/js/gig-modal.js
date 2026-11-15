@@ -940,16 +940,12 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
         ? _ladderPayStr(slot, data, isVenue) : '';
       if (_ladderStr) payStr = _ladderStr;
       payHtml = `<span style="color:#22c55e;font-weight:700;font-size:0.8rem;background:rgba(34,197,94,0.12);padding:1px 8px;border-radius:4px;border:1px solid rgba(34,197,94,0.25);white-space:nowrap;">${payStr}</span>`;
-      // 2026-11-15: which rung this slot is on. The figure alone doesn't say
-      // whether $400 is a full band at the full-band rate or a duo somebody
-      // needs to correct, and the venue manager who watched the duo arrive
-      // is the only person who can tell.
-      if (slot.booked_lineup) {
-        // A quiet suffix, not a second pill: the row is nowrap and another
-        // bordered chip beside the green one crowds it on a narrow screen.
-        payHtml += ` <span title="Booked as a ${_esc(slot.booked_lineup)}. The agreement names this lineup."
-          style="color:var(--text-muted);font-size:0.75rem;white-space:nowrap;">${_esc(slot.booked_lineup)}</span>`;
-      }
+      // 2026-11-15: no booked-lineup suffix here. It carried the tooltip
+      // "The agreement names this lineup", which is simply false where the
+      // venue uses no contracts -- most of them -- and the venue said so.
+      // Dropping it loses nothing: the slot's own type line one row below
+      // reads "Live Band · Full Band" since the same date, so the suffix
+      // only repeated it in order to make a claim that was not true.
       // 2026-09-29: this venue covers the artist's share of the platform
       // fee, so the pay shown is what the artist actually receives. Only
       // shown to artists — it's meaningless to the venue, who already

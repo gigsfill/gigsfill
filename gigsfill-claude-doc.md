@@ -8,6 +8,16 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-15g (Nothing claims an agreement that may not exist):**
+
+  The booked slot's pay pill carried a suffix whose tooltip read *"The agreement names this lineup."* The venue: *"if venue doesnt use contracts, there is no agreement."* Correct, and that is the common case, not the edge — Enegren Brewing (venue 20) has no `venue_contracts` row at all.
+
+  Removed rather than reworded. Since 15f the slot's own type line one row below reads `Live Band · Full Band`, so the suffix only repeated it in order to make a claim that was not true; "Venue is expecting a full band" would have been accurate but would still have been the third place that one modal names the same lineup. A test now renders every viewer/gig shape and asserts **no** rendered HTML matches /agreement/i, and that the booked lineup is still named in the slot line — so dropping the suffix cannot quietly drop the last mention of it either. Putting the suffix back fails that test.
+
+  The booking picker's *"this is what you are agreeing to"* stays: it is the venue's own wording, and booking is an agreement with the venue whether or not a PDF is involved.
+
+  1590 passing, 3 skipped.
+
 - **2026-11-15f (Once booked, only the booked lineup is named — everywhere):**
 
   The venue: *"after booked, everywhere this gig is mentioned should not show all 4 lineups, it should only show what the artist booked."* Right, and on a contract gig the old behaviour actively contradicted the signed document: the agreement names Full Band while the calendar, the modal and the confirmation email all still read "Solo, Duo, Trio, Full Band". The lineup set the fee and is a term — once it is settled it is the only true answer. Before booking the full list stays, because that genuinely is what is on offer.

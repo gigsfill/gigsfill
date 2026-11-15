@@ -767,6 +767,12 @@ const CASES = {
       typeLines: (h.match(/font-style:italic;">[^<]*</g) || [])
                    .map(t => t.replace(/^[^>]*>/, '').replace(/<$/, '').trim()),
       lineupLabels: (h.match(/>Lineup:</g) || []).length,
+      // Nothing rendered may claim a document exists: most venues use no
+      // contracts, and "The agreement names this lineup" was false for them.
+      claimsAgreement: /agreement/i.test(h),
+      // How many times the booked lineup is named, so dropping the suffix
+      // cannot quietly drop the last mention of it either.
+      namesFullBand: (h.match(/Full Band/g) || []).length,
       // Label THEN figure, inside one column: that is what "below" means.
       stackedPairs: (h.match(
         /0\.72rem[^>]*>[^<]+<\/span><span[^>]*font-weight:700[^>]*>\$/g)
@@ -1222,6 +1228,22 @@ def test_the_modal_names_only_the_booked_lineup():
     # Unbooked gigs are untouched.
     assert cases["venue_multi"]["columns"] == 4
     assert cases["artist_multi"]["columns"] == 4
+
+
+def test_nothing_in_the_modal_claims_an_agreement_exists():
+    """The venue: "this text on a booked gig, if venue doesnt use contracts,
+    there is no agreement." Most venues use none -- Enegren Brewing has no
+    `venue_contracts` row at all -- so a booked slot must not assert that a
+    document names anything."""
+    cases = _render_modal_cases()
+    for key, c in cases.items():
+        assert not c["claimsAgreement"], (
+            f"{key}: the modal claims an agreement exists")
+    # And the lineup is still named where it matters, in the slot's own line.
+    for key in ("booked_artist", "booked_venue"):
+        assert cases[key]["namesFullBand"] >= 1, key
+        assert any("Full Band" in t for t in cases[key]["typeLines"]), (
+            f"{key}: dropping the suffix must not drop the lineup itself")
 
 
 def test_the_lineup_rule_is_one_shared_function():
