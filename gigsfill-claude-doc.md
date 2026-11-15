@@ -8,6 +8,20 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-15n (Pre-meeting pass: a settled gig advertising a range, and a lineup that outlived its booking):**
+
+  A focused pass over today's diff — ~20 python files, 16 JS files, 37 templates — looking for what it could have broken silently rather than for new ground. Clean: every changed file compiles, every JS file parses, all 69 templates render with balanced tags and no orphan `{{#section}}` markers, every script URL on all six demo pages resolves, every authenticated endpoint answers 401 rather than 500, and **both scheduler queries I had changed return exactly the arity their positional unpack expects** (9 and 20, executed, not eyeballed) — the silent `ValueError` risk.
+
+  Then a full walk of the demo path on a copy of production — rate card → venue modal → artist is asked → book as Full Band → modal → emails → all three calendars — which **found two real bugs on the last step.**
+
+  **1. A fully booked gig still advertised its pay range.** `_enrich_pay_summary`'s no-viewer branch resolves the gig's ladder and cannot know the price is settled, so a gig booked at $400 published `$200.00 – $400.00` on the public calendars, right beside "Full Band". `gig_pay.settled_pay_text` is the companion to `gig_display_lineups` — the same bug one column over — and returns None while any slot is still open, because the range is then true. Wired into all three feeds.
+
+  **2. A cancelled slot kept its lineup.** The owner booked gig 630 as a Full Band at 18:01 and cancelled at 18:22; the slot went back to `open` with `booked_lineup = 'Full Band'` still on it. **Two such rows were already live** (gig 630 "Full Band", gig 727 "Trio"), and an open slot claiming one lineup advertises that lineup on a slot open to all four — the same wrong display from the other direction. **Eight** statements free a slot and **not one** cleared the lineup; all eight do now (three in `gigs.py` cancel paths, two in approval-denial, one in `contracts.py`, one in `entity_delete`, and one with no spaces around `=` that three greps had missed). A test fails on any future release statement that forgets, keyed on `artist_id = NULL` and excluding the atomic claim.
+
+  Belt and braces, because the two live rows exist either way: `display_lineup` and its JS twin now **distrust a lineup on a slot nobody holds**. The first cut distrusted too much — it treated a partial row with no `artist_id`/`status` key as open, which made every email fall back to the accepted list, and the existing tests caught it immediately. It now distrusts only when the row *says* the slot is unheld (`status` open/cancelled, or an `artist_id` key that is present and empty), and `email_lineup_vars` selects those two columns so it can tell. In-flight states (`pending_contract`, `awaiting_venue_contract`, `pending_venue_approval`) keep their lineup: the artist has committed.
+
+  Verified against the live rows: both now render "Solo, Duo, Trio, Full Band" on the calendars and in email, instead of claiming a lineup nobody booked. Three mutants, all killed. 1616 passing, 4 skipped.
+
 - **2026-11-15m (The three public calendars name the booked lineup):**
 
   The owner: *"check artist public calendar, venue public calendar, and city public calendar, make sure booked gigs show the correct lineup, now it doesnt"*. All three were printing the gig's full accepted list on gigs booked months ago — `artist-profile-v2.js` (×2), `venue-profile-v2.js` (×2) and the hover card the city calendar uses. Those pages don't load `gig-lineup-text.js` and render a gig row with **no slot data in hand**, so the fix is not a client-side one: `gig_pay.gig_display_lineups` resolves it **server side** and the feeds ship `display_lineups` / `display_lineup_text`. One answer for all four renderers, and the twin of `gfGigLineups`.

@@ -469,6 +469,40 @@ def _reader(db):
     return read
 
 
+def settled_pay_text(gig_row, slots=None):
+    """What a FULLY BOOKED gig settled at, or None while anything is open.
+
+    2026-11-15. The companion to `gig_display_lineups`, and the same bug one
+    column over: a gig with every slot booked was still publishing
+    "$200.00 – $400.00" on the public calendars, because the no-viewer
+    branch of `_enrich_pay_summary` resolves the gig's ladder and has no
+    idea the price is settled. The lineup is "Full Band" and the pay is
+    $400 -- advertising a range next to it contradicts it.
+
+    Returns None when any slot is still open (the range is then true), when
+    there are no slots, or when no booked slot carries a figure.
+    """
+    rows = list(slots or [])
+    if not rows:
+        return None
+    booked = []
+    for s in rows:
+        if not s.get("artist_id"):
+            return None                     # still on offer at every rung
+        try:
+            v = float(s.get("pay") or 0)
+        except (TypeError, ValueError):
+            v = 0.0
+        if v > 0:
+            booked.append(v)
+    if not booked:
+        return None
+    lo, hi = min(booked), max(booked)
+    if lo == hi:
+        return f"${lo:,.2f}"
+    return f"${lo:,.2f} – ${hi:,.2f}"
+
+
 def gig_display_lineups(gig_row, slots=None, mine_artist_id=None):
     """The lineups to NAME for a whole gig, which can hold several slots.
 
@@ -558,13 +592,18 @@ def email_lineup_vars(db, gig_id, artist_id=None, slot_id=None):
         if not gig:
             return {}
         slot = None
-        _cols = ("artist_type", "band_formats", "booked_lineup")
+        # artist_id + status so `display_lineup` can tell a held slot from
+        # one that was released and kept a stale lineup.
+        _cols = ("artist_type", "band_formats", "booked_lineup",
+                 "artist_id", "status")
         if slot_id:
-            slot = _q("""SELECT artist_type, band_formats, booked_lineup
+            slot = _q("""SELECT artist_type, band_formats, booked_lineup,
+                                artist_id, status
                            FROM gig_slots WHERE id = ?""",
                       (int(slot_id),), _cols)
         elif artist_id:
-            slot = _q("""SELECT artist_type, band_formats, booked_lineup
+            slot = _q("""SELECT artist_type, band_formats, booked_lineup,
+                                artist_id, status
                            FROM gig_slots
                           WHERE gig_id = ? AND artist_id = ?
                           ORDER BY slot_number ASC LIMIT 1""",
@@ -617,8 +656,20 @@ def display_lineup(slot_row=None, gig_row=None):
     lineup nobody expected is still what the artist agreed to, and dropping
     it silently back to all four would be the bug this exists to fix.
     """
-    booked = str((slot_row or {}).get("booked_lineup") or "").strip()
-    if booked:
+    _slot = slot_row or {}
+    booked = str(_slot.get("booked_lineup") or "").strip()
+    # A lineup belongs to a BOOKING. 2026-11-15: cancelling a slot left
+    # `booked_lineup` behind, so two open slots in production still claimed
+    # one ("Full Band" on gig 630, "Trio" on 727) and would have advertised
+    # a single lineup on a gig open to all four. The cancel paths clear it
+    # now; this makes the display right even where they already have not.
+    # Distrust it only when the row SAYS the slot is unheld. Many callers
+    # pass a partial row with neither key, and treating that as "open" made
+    # every email fall back to the accepted list -- caught by the existing
+    # tests the moment the stricter version went in.
+    _says_open = (str(_slot.get("status") or "").lower() in ("open", "cancelled")
+                  or ("artist_id" in _slot and not _slot.get("artist_id")))
+    if booked and not _says_open:
         return booked
     raw = ((slot_row or {}).get("band_formats")
            or (gig_row or {}).get("band_formats") or "")

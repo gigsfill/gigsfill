@@ -460,7 +460,11 @@ def delete_artist(db, artist_id: int, user_id: int) -> None:
           AND date >= DATE('now', 'localtime')
     """), {"aid": artist_id})
     db.execute(text("""
-        UPDATE gig_slots SET status = 'open', artist_id = NULL
+        UPDATE gig_slots SET status = 'open', artist_id = NULL,
+            -- 2026-11-15: the lineup is released with the slot. A freed slot
+            -- that keeps `booked_lineup` advertises one lineup on a slot
+            -- open to every lineup.
+            booked_lineup = NULL
         WHERE artist_id = :aid
           AND status IN ('booked','awaiting_venue_contract','pending_contract','pending_venue_approval')
           AND gig_id IN (SELECT id FROM gigs WHERE date >= DATE('now', 'localtime'))

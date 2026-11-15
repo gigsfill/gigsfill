@@ -1814,6 +1814,13 @@ def list_artist_gigs_public(artist_id: int, request: Request, db=Depends(get_db)
                                           mine_artist_id=artist_id)
             r["display_lineups"] = _lu
             r["display_lineup_text"] = ", ".join(_lu)
+            # A settled gig publishes what it settled at. The no-viewer
+            # branch of _enrich_pay_summary resolves the ladder and cannot
+            # know the price is fixed, so a fully booked gig was still
+            # advertising "$200.00 - $400.00" beside "Full Band".
+            _st = _gp.settled_pay_text(r, r.get("slots"))
+            if _st:
+                r["pay_summary"] = _st
 
         return result
     except Exception as e:
@@ -2042,6 +2049,9 @@ def list_public_gigs(request: Request, db=Depends(get_db),
             _lu = _gp.gig_display_lineups(r, r.get("slots"))
             r["display_lineups"] = _lu
             r["display_lineup_text"] = ", ".join(_lu)
+            _st = _gp.settled_pay_text(r, r.get("slots"))
+            if _st:
+                r["pay_summary"] = _st
 
         return rows
 
@@ -2189,6 +2199,9 @@ def list_venue_gigs(venue_id: int, user=Depends(get_current_user), db=Depends(ge
             _lu = _gp.gig_display_lineups(gig, gig.get("slots"))
             gig["display_lineups"] = _lu
             gig["display_lineup_text"] = ", ".join(_lu)
+            _st = _gp.settled_pay_text(gig, gig.get("slots"))
+            if _st:
+                gig["pay_summary"] = _st
             _enrich_pay_summary(gig)
             result.append(gig)
 
@@ -3646,6 +3659,11 @@ async def cancel_gig(gig_id: int, request: Request, db=Depends(get_db), user=Dep
             db.execute(
                 text("""UPDATE gig_slots
                         SET status = 'open', artist_id = NULL,
+                            -- 2026-11-15: release the lineup with the slot. A
+                            -- cancelled slot that keeps `booked_lineup`
+                            -- advertises one lineup on a slot that is open to
+                            -- every lineup; two such rows were already live.
+                            booked_lineup = NULL,
                             pay = (SELECT g.pay FROM gigs g WHERE g.id = gig_id)
                         WHERE gig_id = :gid AND artist_id = :aid"""),
                 {"gid": gig_id, "aid": aid}
@@ -3756,6 +3774,7 @@ async def cancel_gig(gig_id: int, request: Request, db=Depends(get_db), user=Dep
                 db.execute(
                     text("""UPDATE gig_slots
                             SET status = :st, artist_id = NULL,
+                                booked_lineup = NULL,   -- released with the slot
                                 pay = (SELECT g.pay FROM gigs g WHERE g.id = :gid)
                             WHERE gig_id = :gid AND artist_id = :aid"""),
                     {"gid": gig_id, "aid": effective_result["artist_id"], "st": _target_status}
@@ -3765,6 +3784,7 @@ async def cancel_gig(gig_id: int, request: Request, db=Depends(get_db), user=Dep
                 db.execute(
                     text("""UPDATE gig_slots
                             SET status = :st, artist_id = NULL,
+                                booked_lineup = NULL,   -- released with the slot
                                 pay = (SELECT g.pay FROM gigs g WHERE g.id = :gid)
                             WHERE gig_id = :gid"""),
                     {"gid": gig_id, "st": _target_status}
@@ -6732,7 +6752,8 @@ def deny_booking(gig_id: int, request: Request, db=Depends(get_db), user=Depends
         # link or refresh doesn't fire two "denied" emails + double waitlist
         # ping. Conditional UPDATE returns rowcount=0 on the second attempt.
         _claim = db.execute(
-            text("UPDATE gig_slots SET artist_id = NULL, status = 'open', approval_requested_at = NULL "
+            text("UPDATE gig_slots SET artist_id = NULL, booked_lineup = NULL, "
+                 "status = 'open', approval_requested_at = NULL "
                  "WHERE id = :sid AND status = 'pending_venue_approval'"),
             {"sid": slot["id"]}
         )
@@ -6917,6 +6938,7 @@ def cancel_slot(
     db.execute(
         text("""UPDATE gig_slots
                 SET artist_id = NULL, status = 'open', approval_requested_at = NULL,
+                    booked_lineup = NULL,   -- released with the slot
                     pay = (SELECT g.pay FROM gigs g WHERE g.id = :gid)
                 WHERE id = :sid"""),
         {"sid": slot_id, "gid": gig_id}
@@ -7199,6 +7221,7 @@ async def delete_gig_with_slots(gig_id: int, request: Request, db=Depends(get_db
             _target_status = 'cancelled' if keep_cancelled else 'open'
             try:
                 db.execute(text("""UPDATE gig_slots SET status=:st, artist_id=NULL,
+                    booked_lineup = NULL,   -- released with the slot
                     pay=(SELECT g.pay FROM gigs g WHERE g.id=:gid) WHERE gig_id=:gid"""),
                     {"gid": gig_id, "st": _target_status})
                 db.execute(text("""UPDATE gigs SET status=:st, artist_id=NULL,

@@ -1803,7 +1803,11 @@ def test_email_lineup_vars_works_with_either_db_handle(db):
     helper raised NameError inside the payout emails -- the project's
     undefined-name test caught it, which is why that test exists."""
     gig, slot = _laddered_gig(db, gid=1310, vid=132, uid=1310, aid=1310)
+    # status too: a slot with an artist but still "open" is exactly the
+    # stale shape `display_lineup` now distrusts, so the fixture has to
+    # describe a real booking.
     db.execute(text("UPDATE gig_slots SET artist_id = 1310, "
+                    "status = 'booked', "
                     "booked_lineup = 'Full Band' WHERE id = 1310"))
     db.commit()
     out = gp.email_lineup_vars(db, 1310, artist_id=1310)
@@ -1978,3 +1982,64 @@ def test_the_calendar_renderers_use_the_served_answer():
     assert hov.index("_served ? _served") < hov.index("isBooked ? intersect"), (
         "the served answer must be consulted before the profile-intersection "
         "approximation")
+
+
+# ── a lineup belongs to a booking, and is released with it ────────────────
+#
+# Found in the pre-meeting pass: the owner booked gig 630 as a Full Band at
+# 18:01 and cancelled at 18:22, and the slot kept `booked_lineup = 'Full
+# Band'` while going back to open. Two such rows were live (gig 630 and gig
+# 727). An open slot claiming one lineup advertises that lineup on a slot
+# open to every lineup -- the same wrong display, from the other direction.
+
+def test_an_open_slot_never_names_a_lineup():
+    """The display defence: right even where the data is already stale."""
+    booked = {"artist_id": 7, "status": "booked", "booked_lineup": "Full Band",
+              "band_formats": "Solo,Duo,Trio,Full Band"}
+    assert gp.display_lineup(booked) == "Full Band"
+
+    stale = {"artist_id": None, "status": "open", "booked_lineup": "Full Band",
+             "band_formats": "Solo,Duo,Trio,Full Band"}
+    assert gp.display_lineup(stale) == "Solo, Duo, Trio, Full Band", (
+        "an open slot must advertise what it accepts, not a lineup left "
+        "behind by a cancelled booking")
+
+    # In-flight states still hold their lineup: the artist has committed.
+    for st in ("pending_contract", "awaiting_venue_contract",
+               "pending_venue_approval"):
+        assert gp.display_lineup(
+            {"artist_id": 7, "status": st, "booked_lineup": "Trio",
+             "band_formats": "Solo"}) == "Trio", st
+
+
+def test_every_slot_release_clears_the_lineup():
+    """Seven statements free a slot. One that forgets leaves a lineup on an
+    open slot, which is how the two live rows happened."""
+    import pathlib
+    import re
+    misses = []
+    for f in sorted(pathlib.Path("backend").rglob("*.py")):
+        lines = f.read_text().split("\n")
+        for i, line in enumerate(lines):
+            if "UPDATE gig_slots" not in line:
+                continue
+            window = "\n".join(lines[i:i + 12])
+            # a RELEASE sets artist_id to NULL; the atomic claim sets it to a
+            # bind parameter and is not one of these.
+            if not re.search(r"artist_id\s*=\s*NULL", window):
+                continue
+            if re.search(r"artist_id\s*=\s*:aid", window):
+                continue
+            if "booked_lineup = NULL" not in window:
+                misses.append(f"{f}:{i+1}")
+    assert not misses, (
+        "these free a slot without releasing its lineup:\n  "
+        + "\n  ".join(misses))
+
+
+def test_the_js_twin_is_defensive_too():
+    import pathlib
+    js = pathlib.Path("app/static/js/gig-lineup-text.js").read_text()
+    code = "\n".join(l for l in js.split("\n") if not l.strip().startswith("//"))
+    assert "if (booked && held) return booked;" in code, (
+        "gfLineupText must ignore a lineup on a slot nobody holds")

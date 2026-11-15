@@ -22,7 +22,13 @@
  */
 window.gfLineupText = function (slot, gig) {
   var booked = String((slot && slot.booked_lineup) || '').trim();
-  if (booked) return booked;
+  // A lineup belongs to a BOOKING. An open slot that still carries one is
+  // stale (cancelling used to leave it behind), and naming it would
+  // advertise a single lineup on a slot open to every lineup.
+  var held = slot && (slot.artist_id
+    || ['open', 'cancelled', ''].indexOf(
+         String(slot.status || '').toLowerCase()) === -1);
+  if (booked && held) return booked;
   var raw = (slot && slot.band_formats) || (gig && gig.band_formats) || '';
   return String(raw).split(',').map(function (x) { return x.trim(); })
     .filter(Boolean).join(', ');

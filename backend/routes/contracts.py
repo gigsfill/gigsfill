@@ -3560,6 +3560,8 @@ def _cleanup_expired_holds_impl(db):
                 text("""
                     UPDATE gig_slots SET
                         artist_id = NULL,
+                        -- 2026-11-15: the lineup is released with the slot.
+                        booked_lineup = NULL,
                         status = 'open',
                         approval_requested_at = NULL,
                         pay = (SELECT g.pay FROM gigs g WHERE g.id = :gid)
