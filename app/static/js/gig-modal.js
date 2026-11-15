@@ -51,48 +51,90 @@ async function fetchModalData(gigId, viewerType, viewerId) {
 }
 
 /* ── Main renderer ────────────────────────────────────────────────────────── */
+function _money2(cents) {
+  /* Two decimals, always. `formatPaySummary` renders every other pay figure
+     in this modal as "$200.00", and a ladder reading "$200" beside a pill
+     reading "$200.00" looks like two different kinds of number. */
+  return '$' + (Number(cents || 0) / 100).toFixed(2);
+}
+
+/* The rungs that apply to ONE slot, for ONE viewer.
+   A slot's own `band_formats` narrows the gig's ladder (a 3-slot night can
+   run a solo opener and a full-band headliner off one ladder), and an
+   artist's `pay_choices` narrows it again to what they can actually play.
+   Case-insensitive on both sides: `band_formats` is free-ish text and the
+   ladder's keys are canonical. */
+function _ladderRungsFor(slot, data, isVenue) {
+  var ladder = (data && data.pay_ladder) || [];
+  if (!Array.isArray(ladder) || !ladder.length) return [];
+  var norm = function (v) { return String(v || '').trim().toLowerCase(); };
+  var fmts = String((slot && slot.band_formats) || data.band_formats || '')
+    .split(',').map(norm).filter(Boolean);
+  var mine = (!isVenue && Array.isArray(data.pay_choices))
+    ? data.pay_choices.map(norm) : null;
+  return ladder.filter(function (r) {
+    if (fmts.length && fmts.indexOf(norm(r.lineup)) === -1) return false;
+    if (mine && mine.indexOf(norm(r.lineup)) === -1) return false;
+    return true;
+  });
+}
+
+/* What an UNBOOKED slot pays, which on a laddered gig is a range.
+   The venue's single published figure stops being a fact the moment a gig
+   prices by lineup: a gig open to all four lineups does not have a pay
+   until an artist picks one at booking. Printing one number anyway is
+   exactly the "$200 reads as a solo rate" problem this feature exists to
+   fix. Returns '' when there is no ladder, so a flat gig is untouched. */
+function _ladderPayStr(slot, data, isVenue) {
+  var rungs = _ladderRungsFor(slot, data, isVenue);
+  if (!rungs.length) return '';
+  var cents = rungs.map(function (r) { return Number(r.pay_cents || 0); });
+  var lo = Math.min.apply(null, cents);
+  var hi = Math.max.apply(null, cents);
+  return lo === hi ? _money2(lo) : _money2(lo) + ' – ' + _money2(hi);
+}
+
 function _payLadderHtml(data, isVenue) {
   /* Per-lineup pay (2026-11-15). A gig open to Solo/Duo/Trio/Full Band at a
      single figure was the thing that made full bands walk: $200 reads as a
      solo rate whoever is looking at it.
 
-     Styled as a plain value row like every other row in this grid --
-     var(--text-primary) at the grid's own size, no pills, no borders, no
-     hand-picked greens. The first cut used bordered chips at 0.8rem, which
-     wrapped onto several ragged lines inside the 1fr column and read as a
-     different component bolted on. One line, middle dots, same font as
-     Date and Time above it.
+     Each price sits DIRECTLY UNDER its own lineup, in the same green and
+     the same two-decimal format as every other pay figure in this modal.
+     Two earlier cuts failed the same way: a name and a figure side by side
+     ("Solo $200 · Duo $200 · ...") is one long line, it has to wrap in a
+     1fr column, and once it wraps you can no longer tell which figure
+     belongs to which lineup. Stacked, every column is self-labelling and
+     the row wraps BY column instead of mid-pair.
 
-     An artist's own lineups stay in --text-primary and the rest drop to
-     --text-muted, which is the same emphasis the modal already uses
-     everywhere else. `pay_ladder` is absent on a flat gig, so this renders
-     nothing and the single pay figure shows exactly as before. */
+     An artist's own lineups keep the money green and the rest drop to
+     --text-muted, the same emphasis the modal uses everywhere else.
+     `pay_ladder` is absent on a flat gig, so this renders nothing and the
+     single pay figure shows exactly as before. */
   var ladder = data && data.pay_ladder;
   if (!Array.isArray(ladder) || !ladder.length) return '';
   var mine = Array.isArray(data.pay_choices) ? data.pay_choices : null;
-  var money = function (c) {
-    return '$' + (Number(c || 0) / 100).toFixed(2).replace(/\.00$/, '');
-  };
-  var parts = ladder.map(function (r) {
+  var cols = ladder.map(function (r) {
     var canTake = isVenue || !mine || mine.indexOf(r.lineup) !== -1;
-    var color = canTake ? 'var(--text-primary)' : 'var(--text-muted)';
-    var weight = canTake ? '600' : '400';
     var title = canTake ? '' : ' title="Not on your profile"';
-    return '<span' + title + ' style="white-space:nowrap;color:' + color + ';">' +
-      _esc(r.lineup) + ' <span style="font-weight:' + weight + ';">' +
-      money(r.pay_cents) + '</span></span>';
+    return '<div' + title + ' style="display:flex;flex-direction:column;' +
+      'gap:1px;min-width:62px;">' +
+      '<span style="color:var(--text-muted);font-size:0.72rem;' +
+      'letter-spacing:0.03em;white-space:nowrap;">' + _esc(r.lineup) +
+      '</span><span style="white-space:nowrap;font-weight:700;color:' +
+      (canTake ? '#22c55e' : 'var(--text-muted)') + ';">' +
+      _money2(r.pay_cents) + '</span></div>';
   });
-  var sep = '<span style="color:var(--text-muted);padding:0 2px;">&middot;</span>';
   var note = '';
   if (!isVenue && mine && mine.length && mine.length < ladder.length) {
-    note = '<div style="color:var(--text-muted);font-size:0.85em;margin-top:2px;">' +
+    note = '<div style="color:var(--text-muted);font-size:0.78rem;margin-top:4px;">' +
       'Greyed lineups are not on your profile. You pick yours when you book.' +
       '</div>';
   }
   return '<div style="font-weight:600;color:var(--text-primary);">' +
          (isVenue ? 'Pay by lineup:' : 'Pay:') + '</div>' +
-         '<div style="color:var(--text-primary);">' +
-         parts.join(sep) + note + '</div>';
+         '<div><div style="display:flex;flex-wrap:wrap;gap:6px 20px;">' +
+         cols.join('') + '</div>' + note + '</div>';
 }
 
 async function renderGigModal(data, callbacks = {}) {
@@ -161,6 +203,7 @@ async function renderGigModal(data, callbacks = {}) {
   // need the where/what context.
   const _isMultiSlotHdr = Array.isArray(data.slots) && data.slots.length > 1;
   const _isVenueView    = vType === 'venue';
+  const _hasLadder      = Array.isArray(data.pay_ladder) && data.pay_ladder.length > 0;
 
   if (_isVenueView) {
     if (displayStart) {
@@ -202,23 +245,27 @@ async function renderGigModal(data, callbacks = {}) {
     if (data.artist_type && !_isMultiSlotHdr) {
       html += `<div style="font-weight:600;color:var(--text-primary);">Artist Type:</div>
                <div style="color:var(--text-primary);">${_esc(data.artist_type)}</div>`;
-      if (data.artist_type === 'Live Band' && data.band_formats) {
+      if (_hasLadder) {
         // Where the gig prices per lineup, the priced ladder REPLACES the
         // bare list: naming the lineups without their fees is what sent a
         // full band away from a $200 headline in the first place.
-        const _ladderHtml = _payLadderHtml(data, false);
-        if (_ladderHtml) {
-          html += _ladderHtml;
-        } else {
-          html += `<div style="font-weight:600;color:var(--text-primary);">Lineup:</div>
-                   <div style="color:var(--text-primary);">${_esc(data.band_formats.split(',').map(s=>s.trim()).join(', '))}</div>`;
-        }
+        html += _payLadderHtml(data, false);
+      } else if (data.artist_type === 'Live Band' && data.band_formats) {
+        html += `<div style="font-weight:600;color:var(--text-primary);">Lineup:</div>
+                 <div style="color:var(--text-primary);">${_esc(data.band_formats.split(',').map(s=>s.trim()).join(', '))}</div>`;
       }
       if (data.artist_type === 'Live Band' && data.styles) {
         html += `<div style="font-weight:600;color:var(--text-primary);">Styles:</div>
                  <div style="color:var(--text-primary);">${_esc(data.styles.split(',').map(s=>s.trim()).join(', '))}</div>`;
       }
     }
+    // The ladder shows on EVERY open of a laddered gig, both gig shapes.
+    // A multi-slot gig skips the gig-level Artist Type / Lineup / Styles
+    // rows above because its slots can differ -- but the ladder is a
+    // property of the gig, and it is the figure the artist is deciding on.
+    // Leaving it out there meant the side of the market this feature exists
+    // for never saw it on a real gig: every gig in production is multi-slot.
+    if (_isMultiSlotHdr && _hasLadder) html += _payLadderHtml(data, false);
     if (data.notes) {
       html += `<div style="font-weight:600;color:var(--text-primary);">Notes:</div>
                <div style="color:var(--text-primary);">${_esc(data.notes)}</div>`;
@@ -854,7 +901,18 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
       // or "$50.00 guarantee + 20% of door" for door split, using either
       // the backend-supplied pay_summary or the deal_type/door_pct/
       // guarantee_cents fields. Falls back to "$X.XX" gracefully.
-      const payStr = (window.formatPaySummary ? window.formatPaySummary(slot) : `$${parseFloat(slot.pay || 0).toFixed(2)}`);
+      let payStr = (window.formatPaySummary ? window.formatPaySummary(slot) : `$${parseFloat(slot.pay || 0).toFixed(2)}`);
+      // 2026-11-15: on a gig that prices by lineup, the single published
+      // figure is not a fact yet -- nobody knows what this slot pays until
+      // an artist picks a lineup at booking, and the stored `pay` is only
+      // the fallback for any rung the venue left blank. So an UNBOOKED slot
+      // shows the range it can settle at. For an artist it is narrowed to
+      // the rungs they can actually play, which for a full-band-only or
+      // solo-only act is a single figure -- their figure.
+      const _ladderStr = (!isBooked && !isPending && !slot.booked_lineup
+                          && slot.deal_type !== 'door')
+        ? _ladderPayStr(slot, data, isVenue) : '';
+      if (_ladderStr) payStr = _ladderStr;
       payHtml = `<span style="color:#22c55e;font-weight:700;font-size:0.8rem;background:rgba(34,197,94,0.12);padding:1px 8px;border-radius:4px;border:1px solid rgba(34,197,94,0.25);white-space:nowrap;">${payStr}</span>`;
       // 2026-11-15: which rung this slot is on. The figure alone doesn't say
       // whether $400 is a full band at the full-band rate or a duo somebody

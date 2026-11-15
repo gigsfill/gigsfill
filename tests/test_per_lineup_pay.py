@@ -675,13 +675,157 @@ def test_the_modal_js_renders_nothing_for_a_flat_gig():
         "an artist's own lineups must drive which rungs are highlighted")
 
 
-def test_the_priced_ladder_replaces_the_bare_lineup_list_for_artists():
-    """Naming the lineups without their fees is what sent a full band away
-    from a $200 headline in the first place."""
-    import pathlib
-    js = pathlib.Path("app/static/js/gig-modal.js").read_text()
-    assert "const _ladderHtml = _payLadderHtml(data, false);" in js
-    assert "html += _payLadderHtml(data, true);" in js, "venue header too"
+# ── the modal, rendered for real ──────────────────────────────────────────
+#
+# These run the SHIPPED gig-modal.js under node and assert on the HTML it
+# produces. The test they replace asserted that a particular line of source
+# was present, which is the weakest possible check: it passed happily while
+# an artist looking at a multi-slot gig -- i.e. every gig in production --
+# saw no ladder at all, because the gig-level header rows that carried it
+# are deliberately skipped on a multi-slot gig.
+
+_MODAL_HARNESS = r"""
+const fs = require('fs');
+const src = fs.readFileSync('app/static/js/gig-modal.js', 'utf8');
+const M = new Function('window', 'document',
+  src + '\n;return {renderGigModal};')({}, {getElementById: () => null});
+const LADDER = [
+  {lineup: 'Solo', pay_cents: 20000}, {lineup: 'Duo', pay_cents: 20000},
+  {lineup: 'Trio', pay_cents: 30000}, {lineup: 'Full Band', pay_cents: 40000},
+];
+function slot(n, extra) {
+  return Object.assign({
+    id: 100 + n, slot_number: n, status: 'open', relationship: 'open_bookable',
+    start_time: '19:00', end_time: '22:00',
+    start_time_fmt: '7:00 PM', end_time_fmt: '10:00 PM',
+    artist_type: 'Live Band', band_formats: 'Solo,Duo,Trio,Full Band', pay: 200,
+  }, extra || {});
+}
+function gig(extra) {
+  return Object.assign({
+    id: 1, date: '2099-12-05', start_time: '19:00', end_time: '22:00',
+    start_time_fmt: '7:00 PM', end_time_fmt: '10:00 PM', title: 'Friday',
+    status: 'open', artist_type: 'Live Band',
+    band_formats: 'Solo,Duo,Trio,Full Band', pay: 200, venue_id: 1,
+    venue_name: 'Room', city: 'Town', state: 'CA', viewer_id: 10,
+    pay_ladder: LADDER, slots: [slot(1), slot(2)],
+  }, extra || {});
+}
+const CASES = {
+  venue_multi:   gig({viewer_type: 'venue'}),
+  venue_single:  gig({viewer_type: 'venue', slots: [slot(1)]}),
+  artist_multi:  gig({viewer_type: 'artist', pay_choices:
+                      ['Solo', 'Duo', 'Trio', 'Full Band']}),
+  artist_single: gig({viewer_type: 'artist', slots: [slot(1)],
+                      pay_choices: ['Solo', 'Duo', 'Trio', 'Full Band']}),
+  artist_fbonly: gig({viewer_type: 'artist', pay_choices: ['Full Band']}),
+  flat_venue:    gig({viewer_type: 'venue', pay_ladder: null}),
+  flat_artist:   gig({viewer_type: 'artist', pay_ladder: null}),
+};
+(async () => {
+  const out = {};
+  for (const [k, d] of Object.entries(CASES)) {
+    if (!d.pay_ladder) delete d.pay_ladder;
+    const h = (await M.renderGigModal(d, {})).html;
+    out[k] = {
+      grids: (h.match(/flex-wrap:wrap;gap:6px 20px;/g) || []).length,
+      money: (h.match(/>\$[\d.,]+(?: . \$[\d.,]+)?</g) || [])
+               .map(s => s.slice(1, -1)),
+      labels: (h.match(/Pay by lineup:|>Pay:</g) || []),
+      columns: (h.match(/flex-direction:column;gap:1px/g) || []).length,
+      // Every rung column's own style string, so a later `display:` cannot
+      // quietly un-stack the pair (a real escaped mutant: appending
+      // `display:inline` leaves `flex-direction:column` sitting there
+      // looking correct while the name and figure render side by side).
+      rungStyles: (h.match(/style="display:flex;flex-direction:column;[^"]*"/g)
+                   || []),
+      // Label THEN figure, inside one column: that is what "below" means.
+      stackedPairs: (h.match(
+        /0\.72rem[^>]*>[^<]+<\/span><span[^>]*font-weight:700[^>]*>\$/g)
+        || []).length,
+    };
+  }
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+def _render_modal_cases():
+    """Render the real modal under node. Skips where node is unavailable."""
+    import json
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        import pytest
+        pytest.skip("node not available")
+    res = subprocess.run(["node", "-e", _MODAL_HARNESS],
+                         capture_output=True, text=True, timeout=60)
+    assert res.returncode == 0, res.stderr
+    return json.loads(res.stdout)
+
+
+def test_the_ladder_shows_on_every_open_of_a_laddered_gig():
+    """"They should always show when opening modal" -- the owner, after
+    finding that an artist on a multi-slot gig saw no ladder."""
+    cases = _render_modal_cases()
+    for key in ("venue_multi", "venue_single", "artist_multi",
+                "artist_single", "artist_fbonly"):
+        assert cases[key]["grids"] == 1, (
+            f"{key}: expected exactly one ladder -- 0 means that viewer "
+            f"never sees it, 2 means it is rendered twice")
+        assert cases[key]["columns"] == 4, f"{key}: one column per lineup"
+        assert cases[key]["labels"], f"{key}: the ladder needs its row label"
+
+
+def test_a_flat_gig_renders_no_ladder_at_all():
+    """The additive guarantee, at the surface the owner actually looks at."""
+    cases = _render_modal_cases()
+    for key in ("flat_venue", "flat_artist"):
+        assert cases[key]["grids"] == 0
+        assert cases[key]["columns"] == 0
+        assert not cases[key]["labels"]
+        assert "$200.00" in cases[key]["money"], (
+            "a flat gig must still show its single pay figure")
+
+
+def test_each_price_sits_under_its_own_lineup():
+    """Not "Solo $200 - Duo $200" on one wrapping line: the owner could not
+    tell which figure went with which lineup once it wrapped."""
+    cases = _render_modal_cases()
+    v = cases["venue_multi"]
+    # One stacked column per rung, and every rung's figure present.
+    assert v["columns"] == 4
+    for amount in ("$200.00", "$300.00", "$400.00"):
+        assert amount in v["money"], amount
+    # Two decimals, like every other pay figure in this modal.
+    assert not [m for m in v["money"] if m.startswith("$") and "." not in m], (
+        f"bare-dollar figures beside two-decimal ones: {v['money']}")
+    # The figure is BELOW its lineup: one stacked pair per rung, label first.
+    assert v["stackedPairs"] == 4, (
+        f"expected 4 label-then-figure pairs, got {v['stackedPairs']}")
+    assert len(v["rungStyles"]) == 4
+    for style in v["rungStyles"]:
+        assert style.count("display:") == 1, (
+            f"a second `display:` overrides the column stacking: {style}")
+
+
+def test_an_unbooked_slot_on_a_laddered_gig_shows_a_range_not_one_figure():
+    """The owner: "we dont know what the final pay is until an artist books
+    it". A single published figure is not a fact on a laddered gig -- it is
+    only the fallback for an unpriced rung."""
+    cases = _render_modal_cases()
+    # Venue, open to all four: the slot can settle anywhere in the ladder.
+    assert any("200.00" in m and "400.00" in m
+               for m in cases["venue_multi"]["money"]), (
+        f"expected a range on the open slot: {cases['venue_multi']['money']}")
+    # A full-band-only artist has ONE rung, so they see their own figure and
+    # no range -- showing them $200.00-$400.00 would be the original bug.
+    fb = cases["artist_fbonly"]["money"]
+    assert not [m for m in fb if "200.00" in m and "400.00" in m], (
+        f"a full-band-only artist must not be shown a range: {fb}")
+    assert "$400.00" in fb
+    # A flat gig's slot pill is untouched.
+    assert not [m for m in cases["flat_venue"]["money"] if "-" in m or "." == m]
 
 
 # ── the picker only appears when the answer changes the money ─────────────
