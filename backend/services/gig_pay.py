@@ -463,7 +463,7 @@ def save_ladder(db, gig_id, venue_id, data, artist_type=None):
     return ladder
 
 
-def apply_card_to_open_gigs(db, venue_id):
+def apply_card_to_open_gigs(db, venue_id, dry_run=False):
     """Push the venue's rate card onto its gigs that can still safely move.
 
     2026-11-15. The snapshot rule -- a gig carries its own ladder so editing
@@ -485,10 +485,19 @@ def apply_card_to_open_gigs(db, venue_id):
 
     Everything else keeps the figure it was published with. Returns how many
     gigs moved, so the form can say so rather than change 15 gigs silently.
+
+    `dry_run=True` counts without writing, and the count is what the form
+    uses to offer "apply to N open gigs". Both answers come from this one
+    function on purpose: a separate counting query would be free to disagree
+    with what the button then does. Wolfe Canyon is why the offer exists --
+    its rate card was saved three hours before this function existed, so its
+    nine fees were stored and not one of its sixteen gigs showed them, with
+    nothing on screen to say why.
     """
     ladder = ladder_for_new_gig(db, venue_id, MULTI_LINEUP_TYPE)
+    _cols = ", ".join(LADDER_COLUMNS)
     rows = db.execute(
-        text("""SELECT g.id FROM gigs g
+        text(f"""SELECT g.id, {_cols} FROM gigs g
                  WHERE g.venue_id = :vid
                    AND g.status = 'open'
                    -- NB: `gigs` carries NO `deleted_at`. Venues and artists
@@ -504,9 +513,15 @@ def apply_card_to_open_gigs(db, venue_id):
                           WHERE s.gig_id = g.id AND s.artist_id IS NOT NULL)"""),
         {"vid": int(venue_id), "lb": _norm(MULTI_LINEUP_TYPE)}
     ).fetchall()
-    gig_ids = [r[0] for r in rows]
+    # Only the gigs whose ladder is not already what the card says. Without
+    # this, saving an unchanged card reported "applied to 15 open gigs" and
+    # the offer below would never clear.
+    _want = tuple((ladder or {}).get(c) for c in LADDER_COLUMNS)
+    gig_ids = [r[0] for r in rows if tuple(r[1:]) != _want]
     if not gig_ids:
         return 0
+    if dry_run:
+        return len(gig_ids)
 
     if not ladder:
         # The card was cleared. Put those gigs back to flat rather than

@@ -1457,6 +1457,29 @@ document.addEventListener("DOMContentLoaded", init);
     toggle.checked = !!card.configured;
     block.classList.toggle("hidden", !toggle.checked);
 
+    // Offer to apply the card to gigs that are not using it yet.
+    //
+    // Saving the card applies it, so this is normally zero and the row
+    // never appears. It is not zero for a card saved BEFORE gigs picked it
+    // up automatically: Wolfe Canyon Taphouse had all nine fees stored and
+    // not one of its sixteen gigs showing them, which read as the feature
+    // being broken at that venue while it worked at another. A save that
+    // failed leaves the same state. The count is the server's, from the
+    // same function the button runs, so the number and the action cannot
+    // disagree.
+    const applyRow = document.getElementById("rateCardApplyRow");
+    const applyText = document.getElementById("rateCardApplyText");
+    const applyBtn = document.getElementById("rateCardApplyBtn");
+    function showApplyOffer(n) {
+      if (!applyRow) return;
+      if (!n) { applyRow.classList.add("hidden"); return; }
+      applyText.textContent = n === 1
+        ? "1 open gig isn't using these fees yet."
+        : n + " open gigs aren't using these fees yet.";
+      applyRow.classList.remove("hidden");
+    }
+    showApplyOffer(card.unapplied_gigs);
+
     // Autosave, matching bindAutosave above: debounced input + blur, Enter
     // blurs. `set_rate_card` replaces a venue's rows wholesale, so every
     // save sends all nine cells — reading them off the DOM each time keeps
@@ -1487,6 +1510,9 @@ document.addEventListener("DOMContentLoaded", init);
         status.textContent = n
           ? `Saved — applied to ${n} open gig${n === 1 ? "" : "s"}`
           : "Saved";
+        // The save just applied the card, so whatever was outstanding is
+        // not outstanding any more.
+        showApplyOffer(0);
         clearTimeout(flashTimer);
         flashTimer = setTimeout(() => { status.textContent = ""; }, n ? 4000 : 1600);
       } catch (err) {
@@ -1495,6 +1521,20 @@ document.addEventListener("DOMContentLoaded", init);
         status.textContent = (err && err.message) || "Couldn't save that.";
         console.error("rate card save failed", err);
       }
+    }
+
+    if (applyBtn) {
+      applyBtn.addEventListener("click", async () => {
+        // Deliberately the same PUT the autosave uses: one code path that
+        // writes the card and applies it, so this button cannot become a
+        // second, subtly different way to do the same thing.
+        applyBtn.disabled = true;
+        try {
+          await saveCard();
+        } finally {
+          applyBtn.disabled = false;
+        }
+      });
     }
 
     block.querySelectorAll("[data-rate-key]").forEach((inp) => {

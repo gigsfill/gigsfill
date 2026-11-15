@@ -8,6 +8,23 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-15i (A stored rate card no gig was using, and nothing on screen said so):**
+
+  The owner: *"venue demo is working good. wolfe canyon taphouse is behaving differently. i set the gig pay."* Both venues had **all nine fees stored**. The difference was invisible and entirely historical: Venue Demo's card was saved at 16:53, after apply-on-save shipped, so 17 of its gigs carry a ladder; Wolfe Canyon's was saved at **13:34, three hours before that existed**, so 0 of its 16 do. The journal confirms it — venue 19 has only ever had `GET /rate-card` since, never a `PUT`. The data is otherwise identical: same `artist_type`, same `band_formats`, same single-slot shape.
+
+  The fees alone are not the feature. A card that reaches none of the venue's gigs produces a venue page that looks configured and gigs that behave as though nothing was set, and the only way to discover the fix was to know that **re-saving** applies it.
+
+  So the rate-card GET now reports **`unapplied_gigs`**, and the form offers *"5 open gigs aren't using these fees yet — Apply now"* when it is non-zero. Normally it is zero and nothing appears; it is non-zero for a card that predates apply-on-save, or after a save that failed. Two deliberate choices:
+
+  * **The count and the action are the same function.** `apply_card_to_open_gigs(db, venue_id, dry_run=True)` counts; the button runs the same call for real, via the same PUT the autosave uses. A separate counting query would have been free to disagree with what the button then did.
+  * **The count is difference-based.** It counts gigs whose ladder is not already what the card says, so re-saving an unchanged card no longer claims to have "applied to 15 open gigs" and the offer actually clears.
+
+  A new DOM suite (`tests/js/rate_card_apply_offer_dom.js`, 9 checks) drives the **real venue-edit markup**: the offer appears with the right count and plural, one click PUTs all nine cells through the normal save path, the offer clears, the status line says what happened, and with nothing outstanding neither the offer nor any PUT happens on load. Its first run died on an unhandled rejection from an unrelated loader on that page — one stubbed response made `loadVenueMedia` throw and the process aborted before a single rate-card assertion ran, so the harness now records stray rejections and carries on.
+
+  Confirmed in the same journal: the booking picker works. `POST /api/gigs/630/slots/1014/book?artist_id=1&lineup=Full%20Band` → 200 at 18:01.
+
+  1594 passing, 4 skipped.
+
 - **2026-11-15h (Comma lists read like lists; and the venue's own slot rows join the rule):**
 
   *"when listing genres, add a space after the commas."* The multi-select stores them as it joined them — `Country,Pop,Rock` — and most surfaces already split-and-rejoin. Two did not, and one of them sat directly under a lineup list that **was** spaced. `gfCsvText` in `gig-lineup-text.js` is now the one place that renders any stored comma list for reading.

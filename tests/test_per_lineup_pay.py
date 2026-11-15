@@ -1381,3 +1381,70 @@ def test_the_venue_slot_rows_use_the_shared_rules_too():
         "a booked slot row must name the booked lineup")
     assert "gfCsvText(slot.styles" in block, (
         "the genre list must actually go through the spacing helper")
+
+
+# ── a stored card that no gig is using ────────────────────────────────────
+#
+# The owner: "venue demo is working good. wolfe canyon taphouse is behaving
+# differently. i set the gig pay." Both venues had all nine fees stored;
+# Venue Demo's card was saved after the apply-on-save shipped and Wolfe
+# Canyon's three hours before it, so 17 of one venue's gigs carried a ladder
+# and 0 of the other's did. Nothing on screen said why.
+
+def test_the_card_offers_to_apply_itself_to_gigs_that_are_behind(db):
+    db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
+                    "email, password_hash, is_admin) VALUES "
+                    "(741, 'V', 'O', 'behind@example.com', 'x', 'false')"))
+    db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name, "
+                    "default_pay_dollars) VALUES (99, 741, 'Behind Room', 200)"))
+    db.execute(text("INSERT OR IGNORE INTO artists (id, user_id, name, "
+                    "band_formats) VALUES (99, 741, 'Behind Band', 'Full Band')"))
+    gp.set_rate_card(db, 99, [("Live Band", "Solo", 20000),
+                              ("Live Band", "Full Band", 40000)])
+    # Two gigs the card can still reach, one booked gig it must not.
+    for gid, status, artist in ((990, "open", None), (991, "open", None),
+                                (992, "open", 99)):
+        db.execute(text("""INSERT INTO gigs (id, venue_id, date, pay,
+                                artist_type, band_formats, status, is_multi_slot)
+                           VALUES (:g, 99, '2099-06-06', 200, 'Live Band',
+                                'Solo,Duo,Trio,Full Band', :s, 1)"""),
+                   {"g": gid, "s": status})
+        db.execute(text("""INSERT INTO gig_slots (gig_id, slot_number, status,
+                                artist_id, pay)
+                           VALUES (:g, 1, 'open', :a, 200)"""),
+                   {"g": gid, "a": artist})
+    db.commit()
+
+    # Before applying: the two reachable gigs are counted, the booked one is
+    # not, and counting must not write anything.
+    assert gp.apply_card_to_open_gigs(db, 99, dry_run=True) == 2
+    assert db.execute(text("SELECT COUNT(*) FROM gigs WHERE venue_id = 99 "
+                           "AND pay_solo IS NOT NULL")).scalar() == 0, (
+        "a dry run must not change anything")
+
+    assert gp.apply_card_to_open_gigs(db, 99) == 2
+    db.commit()
+    # And then there is nothing left to offer -- the count is difference
+    # based, so an unchanged card no longer claims to have moved 15 gigs.
+    assert gp.apply_card_to_open_gigs(db, 99, dry_run=True) == 0
+    assert gp.apply_card_to_open_gigs(db, 99) == 0
+    assert db.execute(text("SELECT pay_solo FROM gigs WHERE id = 992")).scalar() \
+        is None, "a gig with an artist on it keeps its published figure"
+
+
+def test_the_rate_card_endpoint_reports_what_is_behind():
+    """The number the form shows and the action the button takes come from
+    the same function, in dry run -- a separate counting query would be free
+    to disagree with what the button then does."""
+    import pathlib
+    src = pathlib.Path("backend/routes/lineup_fees.py").read_text()
+    code = "\n".join(l for l in src.split("\n")
+                     if not l.strip().startswith("#"))
+    assert "apply_card_to_open_gigs(db, venue_id,\n" in code or \
+           "apply_card_to_open_gigs(db, venue_id, dry_run=True)" in code.replace(
+               "\n                                                     ", " ")
+    assert "unapplied_gigs" in code
+
+
+def test_the_apply_offer_is_wired_to_the_same_save():
+    _run_node_dom("tests/js/rate_card_apply_offer_dom.js")

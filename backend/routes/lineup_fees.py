@@ -66,6 +66,14 @@ def get_rate_card(venue_id: int, user=Depends(get_current_user), db=Depends(get_
                    for at in gp.ARTIST_TYPES if at != gp.MULTI_LINEUP_TYPE},
         "default_pay_cents": gp.default_pay_cents(db, venue_id),
         "configured": bool(card),
+        # How many open gigs are not yet using these fees. A card saved
+        # before the apply-on-save existed stored its nine fees and reached
+        # none of the venue's gigs, with nothing on screen to say so --
+        # Wolfe Canyon sat like that for hours looking "broken" beside a
+        # venue that worked. Counted by the same function that does the
+        # applying, in dry-run, so the number and the button cannot drift.
+        "unapplied_gigs": gp.apply_card_to_open_gigs(db, venue_id,
+                                                     dry_run=True),
     }
 
 

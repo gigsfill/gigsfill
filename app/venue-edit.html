@@ -521,7 +521,7 @@
   <script src="/app/static/js/time-format.js"></script>
   <script src="/app/static/js/city-autocomplete.js?v=3"></script>
   <script src="/app/static/js/gf-modals.js?v=14"></script>
-  <script defer src="/app/static/js/venue.edit.js?v=25"></script>
+  <script defer src="/app/static/js/venue.edit.js?v=26"></script>
   
 <style>
     .hero-btn {
@@ -920,6 +920,16 @@
         <!-- No save button: every other field on this page autosaves on
              blur, so these do too. The status line is only used to surface a
              failure — a silent failure here is a wrong fee on a real gig. -->
+        <!-- Shown only when open gigs are not using these fees yet: a card
+             saved before gigs pick it up automatically (or a save that
+             failed) left the fees stored and invisible on every gig, with
+             nothing on screen to say why. The count comes from the server,
+             from the same function the button runs. -->
+        <div id="rateCardApplyRow" class="inline-row hidden" style="margin-top:8px;">
+          <span id="rateCardApplyText" class="description"></span>
+          <button type="button" id="rateCardApplyBtn" class="btn ghost"
+                  style="padding:4px 12px;font-size:0.8rem;">Apply now</button>
+        </div>
         <div class="inline-row" style="margin-top:8px;min-height:1em;">
           <span id="rateCardStatus" class="description"></span>
         </div>
