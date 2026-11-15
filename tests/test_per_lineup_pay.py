@@ -383,7 +383,12 @@ def test_the_anonymous_feed_gets_a_range_not_a_single_figure():
     """`/api/gigs/public` has no viewer. A lone "$200" there is exactly the
     number that makes a full band move on."""
     row = _enrich({"pay": 200, "pay_solo": 20000, "pay_full_band": 40000})
-    assert row["pay_summary"] == "$200–$400"
+    # One formatting of a range across the product (2026-11-15): the feeds
+    # used to render "$200–$400" while the modal and the emails rendered
+    # "$200.00 – $400.00", so the same gig looked different depending on
+    # which surface you stood on. gig_pay.range_text is the single source.
+    assert row["pay_summary"] == "$200.00 – $400.00"
+    assert row["pay_summary"] == gp.range_text(row)
     assert row["pay_low_cents"] == 20000 and row["pay_high_cents"] == 40000
     assert "pay_lineup" not in row, "no viewer means no rung is picked for them"
 
@@ -1448,3 +1453,282 @@ def test_the_rate_card_endpoint_reports_what_is_behind():
 
 def test_the_apply_offer_is_wired_to_the_same_save():
     _run_node_dom("tests/js/rate_card_apply_offer_dom.js")
+
+
+# ── the full-pass audit: every surface that quotes pay or a lineup ────────
+#
+# 2026-11-15. Asked for "another full pass on this feature ... website,
+# emails, public facing calendars". These pin what that pass found, because
+# each one was wrong at the time it was written.
+
+def _laddered_gig(db, gid=1300, vid=130, uid=1300, aid=1300,
+                  formats="Solo,Duo,Trio,Full Band"):
+    db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
+                    "email, password_hash, is_admin) VALUES "
+                    "(:u, 'V', 'O', :e, 'x', 'false')"),
+               {"u": uid, "e": f"audit{uid}@example.com"})
+    db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name, "
+                    "default_pay_dollars) VALUES (:v, :u, 'Audit Room', 150)"),
+               {"v": vid, "u": uid})
+    db.execute(text("INSERT OR IGNORE INTO artists (id, user_id, name, "
+                    "artist_type, band_formats) VALUES "
+                    "(:a, :u, 'Audit Band', 'Live Band', :f)"),
+               {"a": aid, "u": uid, "f": formats})
+    db.execute(text("""INSERT OR IGNORE INTO gigs
+            (id, venue_id, date, pay, artist_type, band_formats, status,
+             is_multi_slot, pay_solo, pay_duo, pay_trio, pay_full_band)
+        VALUES (:g, :v, '2099-09-09', 200, 'Live Band',
+             'Solo,Duo,Trio,Full Band', 'open', 1, 20000, 20000, 30000, 40000)"""),
+               {"g": gid, "v": vid})
+    db.execute(text("""INSERT OR IGNORE INTO gig_slots
+            (id, gig_id, slot_number, status, pay, artist_type, band_formats)
+        VALUES (:s, :g, 1, 'open', 200, 'Live Band',
+                'Solo,Duo,Trio,Full Band')"""), {"s": gid, "g": gid})
+    db.commit()
+    gig = dict(db.execute(text("""SELECT id, pay, artist_type, band_formats,
+            pay_solo, pay_duo, pay_trio, pay_full_band FROM gigs
+            WHERE id = :g"""), {"g": gid}).mappings().first())
+    slot = dict(db.execute(text("SELECT id, pay, band_formats FROM gig_slots "
+                                "WHERE id = :s"), {"s": gid}).mappings().first())
+    return gig, slot
+
+
+def test_an_email_quotes_the_recipient_their_own_figure(db):
+    """Phase 2, and the one that mattered most: a blast is how an artist
+    hears about a gig, and it quoted the flat $200 to a full-band-only act
+    on a gig that pays a full band $400."""
+    gig, slot = _laddered_gig(db)
+
+    pay, lineups = gp.quote_for_artist(gig, {"band_formats": "Full Band"},
+                                       slot_row=slot)
+    assert pay == "$400.00" and lineups == ["Full Band"], (pay, lineups)
+
+    pay, lineups = gp.quote_for_artist(gig, {"band_formats": "Solo"},
+                                       slot_row=slot)
+    assert pay == "$200.00" and lineups == ["Solo"]
+
+    # A flexible act gets the span, and only the lineups it can bring.
+    pay, lineups = gp.quote_for_artist(gig, {"band_formats": "Duo,Trio"},
+                                       slot_row=slot)
+    assert pay == "$200.00 – $300.00" and lineups == ["Duo", "Trio"]
+
+    # The preferred-artist override is a MAX, applied per rung: against the
+    # flat figure a $250 override would have undercut the $400 rung.
+    pay, _ = gp.quote_for_artist(gig, {"band_formats": "Full Band"},
+                                 slot_row=slot, override_dollars=250)
+    assert pay == "$400.00"
+    pay, _ = gp.quote_for_artist(gig, {"band_formats": "Full Band"},
+                                 slot_row=slot, override_dollars=450)
+    assert pay == "$450.00"
+
+    # Every gig that predates the ladder is untouched -- that is what makes
+    # this safe to wire into five senders.
+    assert gp.quote_for_artist({"pay": 200, "band_formats": "Solo,Duo"},
+                               {"band_formats": "Solo"}) == (None, None)
+
+
+def test_templates_that_prepend_a_dollar_sign_still_render_a_range():
+    """Several email templates render `${{pay}}`. A range has two signs and
+    only the first belongs to the template."""
+    assert gp.quote_without_leading_sign("$400.00") == "400.00"
+    assert gp.quote_without_leading_sign("$200.00 – $400.00") \
+        == "200.00 – $400.00"
+    assert "$" + gp.quote_without_leading_sign("$200.00 – $400.00") \
+        == "$200.00 – $400.00"
+    assert gp.quote_without_leading_sign(None) is None
+
+
+def test_the_scheduler_blast_quotes_each_recipient():
+    """Behavioural, against a real sqlite3 cursor: this is the builder the
+    scheduled open-gig blast and the digest queue both render through."""
+    import sqlite3
+    import tempfile
+    import os
+    import re
+    from backend.scheduler import _build_slots_html_for_scheduler as B
+    fd, path = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    try:
+        con = sqlite3.connect(path)
+        con.execute("""CREATE TABLE gig_slots (
+            gig_id INTEGER, slot_number INTEGER, start_time TEXT,
+            end_time TEXT, pay REAL, artist_type TEXT, band_formats TEXT,
+            styles TEXT, deal_type TEXT, door_pct INTEGER,
+            guarantee_cents INTEGER, status TEXT)""")
+        con.execute("""INSERT INTO gig_slots VALUES
+            (7, 1, '19:00', '22:00', 200, 'Live Band',
+             'Solo,Duo,Trio,Full Band', 'Rock', 'flat', 0, 0, 'open')""")
+        con.commit()
+        cur = con.cursor()
+        gig = {"id": 7, "pay": 200, "artist_type": "Live Band",
+               "band_formats": "Solo,Duo,Trio,Full Band",
+               "pay_solo": 20000, "pay_duo": 20000, "pay_trio": 30000,
+               "pay_full_band": 40000}
+
+        def pay_and_lineup(**kw):
+            h = B(cur, 7, 200, "Live Band", "Solo,Duo,Trio,Full Band",
+                  "Rock", **kw)
+            return dict(re.findall(r'>(Pay|Lineup)</td><td[^>]*>([^<]*)<', h))
+
+        # The bug: no gig passed means the old flat quote.
+        assert pay_and_lineup()["Pay"] == "$200"
+
+        got = pay_and_lineup(gig_row=gig,
+                             artist_row={"band_formats": "Full Band"})
+        assert got["Pay"] == "$400.00", got
+        assert got["Lineup"] == "Full Band", got
+
+        got = pay_and_lineup(gig_row=gig, artist_row={"band_formats": "Solo"})
+        assert got["Pay"] == "$200.00" and got["Lineup"] == "Solo", got
+
+        got = pay_and_lineup(gig_row=gig,
+                             artist_row={"band_formats": "Duo,Trio"})
+        assert got["Pay"] == "$200.00 – $300.00", got
+        assert got["Lineup"] == "Duo, Trio", got
+
+        # Override is a MAX, per rung.
+        got = pay_and_lineup(gig_row=gig, artist_override_pay=450,
+                             artist_row={"band_formats": "Full Band"})
+        assert got["Pay"] == "$450.00", got
+
+        # A gig with no ladder is untouched.
+        flat = {"id": 7, "pay": 200, "artist_type": "Live Band",
+                "band_formats": "Solo,Duo,Trio,Full Band"}
+        got = pay_and_lineup(gig_row=flat,
+                             artist_row={"band_formats": "Full Band"})
+        assert got["Pay"] == "$200", got
+        con.close()
+    finally:
+        os.unlink(path)
+
+
+def test_every_per_recipient_sender_uses_what_it_asked_for():
+    """Five senders mail one artist about one gig. Asserting only that each
+    file MENTIONS quote_for_artist let four mutants through -- dropping the
+    recipient, and discarding the answer, both leave the mention intact. So
+    each assertion below names the exact expression that carries the result
+    to the reader."""
+    import pathlib
+
+    def code(f):
+        return "\n".join(l for l in pathlib.Path(f).read_text().split("\n")
+                          if not l.strip().startswith("#"))
+
+    # The blast's slot table: the recipient must reach the builder, and the
+    # quote must reach the cell.
+    g = code("backend/routes/gigs.py")
+    assert "artist_override_pay=override, artist_row=_ar" in g, (
+        "the blast must pass the RECIPIENT to its slot builder")
+    assert "_pay_cell = _q_pay if _q_pay else" in g
+    assert "value=_pay_cell)" in g, (
+        "the quote must reach the Pay cell, not just be computed")
+
+    # The scheduler's variables dict and its slot builder.
+    sch = code("backend/scheduler.py")
+    assert "gig_row=_gig_row, artist_row={\"band_formats\": artist_fmts}" in sch
+    assert "_gp.quote_without_leading_sign(_q_pay)" in sch
+    assert "pay_display = _q_pay" in sch
+
+    # The digest carries the quote on the slot and the renderer reads it.
+    dig = code("backend/services/open_gig_digest.py")
+    assert "_pay_display = _q_pay" in dig
+    assert '"pay_display": _pay_display' in dig
+    assert 's.get("pay_display") or _fmt_pay(eff)' in dig
+
+    # The hold offer returns it.
+    hold = code("backend/services/gig_hold.py")
+    assert "return _q_pay or eff_fmt" in hold
+
+    # The waitlist: artist-addressed offer quotes the artist; the tables
+    # built with no artist in scope show the range.
+    wl = code("backend/routes/waitlist.py")
+    assert "return _gp.quote_without_leading_sign(_q)" in wl
+    assert "if _rng:" in wl and "pay_display = _rng" in wl
+    assert "_gp.range_text(gig, slot_row=s) or" in wl
+
+    # The venue payload publishes its range.
+    ven = code("backend/routes/venues.py")
+    assert 'out["lineup_pay_text"] = (' in ven
+
+
+def test_a_surface_with_no_artist_shows_the_range(db):
+    """The anonymous feed, the public page's data, a venue-facing email: no
+    viewer to resolve against, so a lone "$200" is the figure that makes a
+    full band move on."""
+    gig, slot = _laddered_gig(db, gid=1301, vid=131, uid=1301, aid=1301)
+    assert gp.range_text(gig) == "$200.00 – $400.00"
+    assert gp.range_text(gig, slot_row=slot) == "$200.00 – $400.00"
+    # Flat gig: the caller keeps its own figure.
+    assert gp.range_text({"pay": 300, "band_formats": "Solo"}) is None
+    # One rung priced: a range of one is a figure, not "$400 – $400".
+    assert gp.range_text({"pay": 200, "band_formats": "Full Band",
+                          "pay_full_band": 40000}) == "$400.00"
+
+
+def test_one_range_format_across_the_whole_product():
+    """The feeds rendered "$200–$400" while the modal and the emails
+    rendered "$200.00 – $400.00"."""
+    import pathlib
+    src = pathlib.Path("backend/routes/gigs.py").read_text()
+    code = "\n".join(l for l in src.split("\n")
+                     if not l.strip().lstrip("#").startswith("#"))
+    assert ':,.0f}–$' not in code, (
+        "a second range format is back in the feeds")
+    assert "_gp.range_text(r)" in code
+
+
+def test_slots_are_priced_against_their_gigs_ladder():
+    """The ladder lives on the gig, so `has_ladder` was False for every slot
+    row and slot-level enrichment did nothing: the artist's calendar card
+    read the flat $200 while the modal one click later read their $400."""
+    from backend.routes.gigs import _enrich_pay_summary
+    gig = {"id": 1, "pay": 200, "band_formats": "Solo,Duo,Trio,Full Band",
+           "artist_type": "Live Band", "pay_solo": 20000, "pay_duo": 20000,
+           "pay_trio": 30000, "pay_full_band": 40000}
+    slots = [{"id": 9, "pay": 200, "band_formats": "Solo,Duo,Trio,Full Band"}]
+
+    # No gig passed: the old behaviour, which is the bug.
+    plain = _enrich_pay_summary([dict(s) for s in slots],
+                                viewer_formats="Full Band")
+    assert plain[0].get("pay_lineup") is None
+
+    out = _enrich_pay_summary([dict(s) for s in slots],
+                              viewer_formats="Full Band", gig_row=gig)
+    assert out[0]["pay_summary"] == "$400.00", out[0]
+    assert out[0]["pay"] == 400.0
+    # And with no viewer, the range.
+    out = _enrich_pay_summary([dict(s) for s in slots], gig_row=gig)
+    assert out[0]["pay_summary"] == "$200.00 – $400.00", out[0]
+
+
+def test_every_display_feed_carries_the_booked_lineup():
+    """Six display queries named band_formats without booked_lineup, so a
+    booked gig advertised all four lineups on the public artist profile, the
+    public feed, the gig detail and both slot lists."""
+    import pathlib
+    import re
+    src = pathlib.Path("backend/routes/gigs.py").read_text()
+    for m in re.finditer(r'text\(\s*(?:f)?"""(.*?)"""', src, re.S):
+        sql = m.group(1)
+        if "gig_slots" not in sql or "band_formats" not in sql:
+            continue
+        if not re.search(r"\bgs\.band_formats\b", sql):
+            continue
+        line = src[:m.start()].count("\n") + 1
+        assert "booked_lineup" in sql, (
+            f"backend/routes/gigs.py:{line} lists a slot's accepted lineups "
+            f"with no way to know what was booked")
+
+
+def test_the_venue_profile_quotes_the_card_not_the_fallback():
+    """An artist comparing venues saw "Default Pay $150" for a venue whose
+    gigs pay $200-$400: that figure is only the fallback for an unpriced
+    rung. It is also gated with the other pay fields, not published."""
+    import pathlib
+    src = pathlib.Path("backend/routes/venues.py").read_text()
+    assert "lineup_pay_text" in src
+    start = src.index("for _gated in (")
+    gated = src[start:src.index("):", start)]
+    assert "lineup_pay_text" in gated, "the range must be artist-only"
+    js = pathlib.Path("app/static/js/venue-gig-details-modal.js").read_text()
+    assert "lineup_pay_text" in js and "Pay by lineup" in js

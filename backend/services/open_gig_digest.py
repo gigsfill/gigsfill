@@ -308,6 +308,9 @@ def _showcase_tally_for_digest(cursor, showcase_id: int) -> dict:
     return out
 
 
+from backend.services import gig_pay as _gp
+
+
 def _fetch_artist_external_gigs_for_digest(cursor, artist_id: int,
                                              window_days: int = 28) -> list[dict]:
     """Return external (non-GigsFill) gigs the artist logged themselves,
@@ -467,7 +470,9 @@ def _fetch_artist_open_gigs_live(cursor, artist_id: int, window_days: int = 28,
                g.venue_id, v.venue_name, v.city, v.state,
                v.latitude as v_lat, v.longitude as v_lon,
                (SELECT COUNT(*) FROM gig_slots gs
-                  WHERE gs.gig_id = g.id AND gs.status = 'open') as open_slot_count
+                  WHERE gs.gig_id = g.id AND gs.status = 'open') as open_slot_count,
+               -- Appended at the END: the rows below are read positionally.
+               g.pay_solo, g.pay_duo, g.pay_trio, g.pay_full_band
         FROM gigs g
         -- A test venue never solicits real artists (see the note in
         -- scheduler.process_open_gig_notifications) -- but the platform
@@ -658,8 +663,20 @@ def _fetch_artist_open_gigs_live(cursor, artist_id: int, window_days: int = 28,
          g_type, g_formats, g_styles, is_multi,
          gig_freq_exempt_col,
          v_id, v_name, v_city, v_state, v_lat, v_lon,
-         open_count) = r
+         open_count,
+         g_pay_solo, g_pay_duo, g_pay_trio, g_pay_full_band) = r
         v_id = int(v_id)
+        # The shape gig_pay works in, so each slot can be shown at the rung
+        # THIS artist would be paid instead of the gig's flat figure. The
+        # digest is built one recipient at a time, which is what makes that
+        # possible here.
+        _gig_row = {
+            "id": gid, "pay": gpay, "artist_type": g_type,
+            "band_formats": g_formats,
+            "pay_solo": g_pay_solo, "pay_duo": g_pay_duo,
+            "pay_trio": g_pay_trio, "pay_full_band": g_pay_full_band,
+        }
+        _artist_row = {"band_formats": art[3]}
         if v_id in banned_venue_ids:
             continue
         if str(gdate)[:10] in blackout_dates:
@@ -814,6 +831,20 @@ def _fetch_artist_open_gigs_live(cursor, artist_id: int, window_days: int = 28,
                 if override_pay is not None and override_pay > slot_pay:
                     slot_pay = override_pay
                 eff_pay = slot_pay
+            # Per-lineup pricing. `effective_pay` stays the numeric
+            # flat/override figure -- other code sorts and aggregates on it
+            # -- and `pay_display` carries what to SHOW, which on a laddered
+            # gig is this artist's own rung or their range. Door slots keep
+            # their own rendering: a guarantee plus a door share is not a
+            # lineup ladder.
+            _pay_display = None
+            if not is_door:
+                _q_pay, _ = _gp.quote_for_artist(
+                    _gig_row, _artist_row,
+                    slot_row={"pay": s.get("pay"),
+                              "band_formats": s.get("band_formats")},
+                    override_dollars=override_pay)
+                _pay_display = _q_pay
             out_slots.append({
                 "slot_number": s.get("slot_number"),
                 "start_time": s.get("start_time"),
@@ -823,6 +854,7 @@ def _fetch_artist_open_gigs_live(cursor, artist_id: int, window_days: int = 28,
                 "deal_type": s.get("deal_type") or "flat",
                 "door_pct": int(s.get("door_pct") or 0),
                 "effective_pay": eff_pay,
+                "pay_display": _pay_display,
             })
 
         # Defense in depth: if after the per-slot type filter above, this
@@ -942,9 +974,13 @@ def _render_digest_email_live(*, salutation: str, rows: list[dict],
         """Per-slot pay string honoring door deals + override-bumped
         amounts (`effective_pay` already carries the override-aware
         dollars). Returns "$15.00" for flat or "$15.00 + 50% door"
-        for door deals."""
+        for door deals.
+
+        `pay_display`, when present, is this recipient's own per-lineup
+        quote -- one rung or their range -- which a single float cannot
+        carry. Set only for flat slots on a gig that prices by lineup."""
         eff = float(s.get("effective_pay") or 0)
-        amt = _fmt_pay(eff)
+        amt = s.get("pay_display") or _fmt_pay(eff)
         if (s.get("deal_type") or "").lower() == "door":
             pct = int(s.get("door_pct") or 0)
             return f"{amt} + {pct}% door"

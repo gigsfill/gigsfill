@@ -593,7 +593,13 @@ def process_gig_confirmation(cursor, smtp_config):
                 """, (gig_id, venue_id, f"gig_confirmation_a{artist_id}", target_date_str))
 
 
-def _build_slots_html_for_scheduler(cursor, gig_id, gig_pay, gig_artist_type, gig_band_formats, gig_styles, artist_override_pay=None):
+from backend.services import gig_pay as _gp
+
+
+def _build_slots_html_for_scheduler(cursor, gig_id, gig_pay, gig_artist_type,
+                                    gig_band_formats, gig_styles,
+                                    artist_override_pay=None, gig_row=None,
+                                    artist_row=None):
     """Build slots_html table rows for scheduler emails.
 
     May 2026 part 10d: matches the indentation hierarchy used by the
@@ -664,6 +670,18 @@ def _build_slots_html_for_scheduler(cursor, gig_id, gig_pay, gig_artist_type, gi
             pay_display = f"${pay_val}"
         atype  = s[3] or gig_artist_type or ''
         lineup = ', '.join(x.strip() for x in (s[4] or gig_band_formats or '').split(',') if x.strip())
+        # Per-lineup pricing: quote this recipient their own rung for this
+        # slot and name only the lineups they can bring. Untouched where the
+        # caller passes no gig_row, or where the gig has no ladder.
+        if gig_row is not None:
+            _q_pay, _q_lineups = _gp.quote_for_artist(
+                gig_row, artist_row or {},
+                slot_row={"pay": s[2], "band_formats": s[4]},
+                override_dollars=artist_override_pay)
+            if _q_pay:
+                pay_display = _q_pay
+            if _q_lineups:
+                lineup = ', '.join(_q_lineups)
         st     = ', '.join(x.strip() for x in (s[5] or gig_styles or '').split(',') if x.strip())
         html += _row("Time", time_str, indent=field_indent)
         html += _row("Pay",  pay_display, color="#059669", weight="600", indent=field_indent)
@@ -757,7 +775,11 @@ def process_open_gig_notifications(cursor, smtp_config, notification_key):
             SELECT g.id, g.date, g.start_time, g.end_time, g.pay, g.notes, g.artist_type,
                    g.title, g.band_formats, g.styles,
                    v.venue_name, v.city, v.state, v.latitude, v.longitude,
-                   g.last_cancelled_artist_id
+                   g.last_cancelled_artist_id,
+                   -- Appended at the END deliberately: the row below is
+                   -- unpacked positionally, so anything inserted mid-list
+                   -- silently shifts every name after it.
+                   g.pay_solo, g.pay_duo, g.pay_trio, g.pay_full_band
             FROM gigs g
             -- A test venue never solicits real artists. `is_test` hid these venues from
             -- public gig search (routes/gigs.py:1503,1574) but nothing in the email
@@ -797,7 +819,19 @@ def process_open_gig_notifications(cursor, smtp_config, notification_key):
         gigs = cursor.fetchall()
 
         for gig in gigs:
-            gig_id, date, start_time, end_time, pay, gig_notes, artist_type, gig_title, band_formats, styles, venue_name, city, state, vlat, vlon, _last_cancelled = gig
+            (gig_id, date, start_time, end_time, pay, gig_notes, artist_type,
+             gig_title, band_formats, styles, venue_name, city, state, vlat,
+             vlon, _last_cancelled,
+             _pay_solo, _pay_duo, _pay_trio, _pay_full_band) = gig
+            # The shape gig_pay works in, so the blast can quote each
+            # recipient the rung THEY would be paid instead of the flat
+            # figure. See gig_pay.quote_for_artist.
+            _gig_row = {
+                "id": gig_id, "pay": pay, "artist_type": artist_type,
+                "band_formats": band_formats,
+                "pay_solo": _pay_solo, "pay_duo": _pay_duo,
+                "pay_trio": _pay_trio, "pay_full_band": _pay_full_band,
+            }
 
             # For hours-based blasts, fire if gig is within the target window.
             # Window: from now+(hours-2) to now+(hours+2) — 4h total to handle
@@ -1013,12 +1047,12 @@ def process_open_gig_notifications(cursor, smtp_config, notification_key):
                     _ss = _pfx_csv_set(styles)
                     if _ss and not (_ss & _pfx_csv_set(_a_styles)):
                         continue
-                preferred.append((_a_id, _a_name, _a_email, _u_id))
+                preferred.append((_a_id, _a_name, _a_email, _u_id, _a_fmts))
             # Add ALL preferred artists to notified_user_ids immediately so radius blast
             # never sends them a duplicate email, even if their email pref is disabled
             notified_user_ids = {p[3] for p in preferred}
 
-            for a_id, artist_name, artist_email, user_id in preferred:
+            for a_id, artist_name, artist_email, user_id, artist_fmts in preferred:
                 # 2026-10-09: every user on the artist, not just the owner.
                 # Any of them may be the one who books, and each has their own
                 # email_preferences row — so the decision is made per user and
@@ -1063,6 +1097,12 @@ def process_open_gig_notifications(cursor, smtp_config, notification_key):
                     pub_amt = float(pay or 0)
                     effective_pay = max(override_amt, pub_amt)
                 pay_display = f"{float(effective_pay):.2f}" if effective_pay else "0"
+                # Per-lineup pricing: the figure and the lineups this
+                # recipient would actually get. (None, None) on a gig with
+                # no ladder, where everything below stands as it was.
+                _q_pay, _q_lineups = _gp.quote_for_artist(
+                    _gig_row, {"band_formats": artist_fmts},
+                    override_dollars=override_amt)
                 variables = {
                     'artist_name': artist_name, 'venue_name': venue_name,
                     'artist_id': str(a_id), 'venue_id': str(venue_id),
@@ -1070,11 +1110,20 @@ def process_open_gig_notifications(cursor, smtp_config, notification_key):
                     'date': format_email_date(date),
                     'start_time': format_time_12hr(start_time),
                     'end_time': format_time_12hr(end_time),
-                    'pay': pay_display, 'artist_type': artist_type or '',
+                    # `pay` carries no leading "$" -- the template adds one
+                    # -- so the quote loses exactly its first character. A
+                    # range keeps its second sign and renders correctly.
+                    'pay': (_gp.quote_without_leading_sign(_q_pay)
+                            if _q_pay else pay_display),
+                    'artist_type': artist_type or '',
                     'title': gig_title or '', 'city': city or '', 'state': state or '',
-                    'band_formats': ', '.join(x.strip() for x in (band_formats or '').split(',') if x.strip()),
+                    'band_formats': (', '.join(_q_lineups) if _q_lineups else
+                                     ', '.join(x.strip() for x in (band_formats or '').split(',') if x.strip())),
                     'styles': ', '.join(x.strip() for x in (styles or '').split(',') if x.strip()),
-                    'slots_html': _build_slots_html_for_scheduler(cursor, gig_id, effective_pay, artist_type, band_formats, styles, artist_override_pay=override_amt),
+                    'slots_html': _build_slots_html_for_scheduler(
+                        cursor, gig_id, effective_pay, artist_type, band_formats,
+                        styles, artist_override_pay=override_amt,
+                        gig_row=_gig_row, artist_row={"band_formats": artist_fmts}),
                     **venue_vars,
                 }
                 if _digest_mode:

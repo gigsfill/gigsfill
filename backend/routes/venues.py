@@ -9,6 +9,8 @@ from backend.rate_limiter import limiter
 
 logger = logging.getLogger("gigsfill.venues")
 
+from backend.services import gig_pay as _gp
+
 router = APIRouter()
 
 # CREATE
@@ -341,6 +343,26 @@ def get_venue_public(venue_id: int, request: Request,
         out["is_free_trial"] = bool(_ft and _ft.get("payments_suspended"))
     except Exception:
         out["is_free_trial"] = False
+    # 2026-11-15: a venue that prices by lineup has a Default Pay figure
+    # that is only the fallback for an unpriced rung -- Venue Demo's is
+    # $150 while its gigs pay $200-$400 -- so the artist-facing "Default
+    # Pay" row was quoting a number no gig uses, in the one place an artist
+    # compares venues. Publish the card's range alongside it; the UI shows
+    # this instead when present. No new exposure: `default_pay_dollars`
+    # already rides on this payload, and every rung is on every gig the
+    # venue posts.
+    try:
+        _lb = (_gp.rate_card(db, venue_id) or {}).get(_gp.MULTI_LINEUP_TYPE) or {}
+        _cells = [c for c in _lb.values() if c is not None]
+        if _cells:
+            _lo, _hi = min(_cells), max(_cells)
+            out["lineup_pay_low_cents"] = int(_lo)
+            out["lineup_pay_high_cents"] = int(_hi)
+            out["lineup_pay_text"] = (
+                f"${_lo / 100:,.2f}" if _lo == _hi
+                else f"${_lo / 100:,.2f} – ${_hi / 100:,.2f}")
+    except Exception:
+        pass
     # 2026-08-08 audit fix (finding #11): the endpoint was returning the
     # gated fields to every caller and only the UI hid them, defeating
     # the whole "artist-only Gig Details" gate — an anonymous scraper
@@ -363,6 +385,7 @@ def get_venue_public(venue_id: int, request: Request,
             "arrival_no_earlier_than_hour",
             "arrival_no_earlier_than_period",
             "default_pay_dollars", "default_pay_cents",
+            "lineup_pay_low_cents", "lineup_pay_high_cents", "lineup_pay_text",
             "bar_tab_details", "food_tab_details",
             "artist_frequency_days",
         ):

@@ -378,6 +378,82 @@ def resolve_for_booking(db, gig_row, artist_id, slot_row=None, requested=None):
     return lineup, base_pay_cents(gig_row, lineup, slot_row=slot_row)
 
 
+def quote_for_artist(gig_row, artist_row, slot_row=None,
+                     override_dollars=None):
+    """What to QUOTE one artist about one gig: `(pay_text, lineups)`.
+
+    2026-11-15, Phase 2. A blast is the main way an artist hears about a
+    gig, and it quoted the flat `pay` -- so a full-band-only act got an
+    email saying **$200** for a gig that pays a full band **$400**, under a
+    Lineup row listing all four. That is the exact bounce this whole feature
+    exists to stop, on the one channel where it costs a booking.
+
+    `pay_text` carries its own "$" (and both of them on a range), because a
+    caller that prepends one cannot render "$200.00 - $400.00". `lineups` is
+    what to NAME: only the ones this artist can actually play, so the email
+    does not list three they cannot.
+
+    Returns `(None, None)` on a gig with no ladder, which is every gig that
+    predates this. Callers must treat that as "keep doing what you did" --
+    that is what makes wiring this into five senders safe.
+
+    The preferred-artist override still wins where it is higher, applied per
+    rung, because it is a `MAX` and against the flat figure a $250 override
+    would silently undercut a $400 full-band rung.
+    """
+    if not has_ladder(gig_row or {}):
+        return None, None
+    choices = choices_for_artist(gig_row, artist_row or {}, slot_row=slot_row)
+    if not choices:
+        # No overlap, or no profile to compare: quote the whole range rather
+        # than nothing. An artist who cannot play any of it is better served
+        # by a true range than by a figure that is wrong for every lineup.
+        choices = accepted_lineups(gig_row, slot_row=slot_row)
+    if not choices:
+        return None, None
+    try:
+        ov = int(round(float(override_dollars or 0) * 100))
+    except (TypeError, ValueError):
+        ov = 0
+    cents = [max(base_pay_cents(gig_row, l, slot_row=slot_row), ov)
+             for l in choices]
+    lo, hi = min(cents), max(cents)
+
+    def _d(c):
+        return f"${c / 100:,.2f}"
+
+    return (_d(lo) if lo == hi else f"{_d(lo)} – {_d(hi)}"), list(choices)
+
+
+def range_text(gig_row, slot_row=None):
+    """"$200.00 – $400.00" for a surface with NO artist to resolve against.
+
+    The venue-facing emails (a waitlist that ran out, say) and anything else
+    addressed to no particular artist. Returns None on a gig with no ladder,
+    so the caller keeps its own single figure.
+    """
+    if not has_ladder(gig_row or {}):
+        return None
+    lo, hi = published_range_cents(gig_row, slot_row=slot_row)
+    if lo == hi:
+        return f"${lo / 100:,.2f}"
+    return f"${lo / 100:,.2f} – ${hi / 100:,.2f}"
+
+
+def quote_without_leading_sign(quote):
+    """A `quote_for_artist` figure for a template that prepends its own "$".
+
+    Several email templates render `${{pay}}`, so the variable must not
+    carry the first dollar sign -- but a RANGE has two, and only the first
+    one belongs to the template. Stripping exactly the leading character
+    leaves "200.00 – $400.00", which renders correctly as
+    "$200.00 – $400.00". Returns None unchanged so callers can fall back.
+    """
+    if not quote:
+        return quote
+    return quote[1:] if quote.startswith("$") else quote
+
+
 def display_lineup(slot_row=None, gig_row=None):
     """What to NAME as the lineup on a surface about a gig.
 

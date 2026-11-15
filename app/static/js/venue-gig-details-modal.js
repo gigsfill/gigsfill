@@ -94,8 +94,18 @@
     // Standalone venue-profile Gig Details tab keeps the row since
     // there's no gig context there.
     if (!opts.hideDefaultPay) {
+      // 2026-11-15: a venue that prices by lineup has a Default Pay figure
+      // that is only the fallback for an unpriced rung — Venue Demo's is
+      // $150 while its gigs pay $200–$400 — so quoting it here put a number
+      // no gig uses in the one place an artist compares venues. The card's
+      // range wins when the venue has one.
       const payTxt = fmtPay();
-      if (payTxt) rows.push(line('Default Pay', `${payTxt} <span style="color:var(--text-muted);font-size:0.78rem;">(per gig — actual pay varies)</span>`));
+      if (has(v.lineup_pay_text)) {
+        rows.push(line('Pay by lineup',
+          `${_esc(v.lineup_pay_text)} <span style="color:var(--text-muted);font-size:0.78rem;">(per gig — the lineup you bring sets the fee)</span>`));
+      } else if (payTxt) {
+        rows.push(line('Default Pay', `${payTxt} <span style="color:var(--text-muted);font-size:0.78rem;">(per gig — actual pay varies)</span>`));
+      }
     }
     if (Number(v.artist_frequency_days) > 0) {
       rows.push(line('Artist Frequency', `1 performance every ${Number(v.artist_frequency_days)} days`));

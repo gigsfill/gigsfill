@@ -27,6 +27,8 @@ import re
 import secrets
 from typing import Optional
 
+from backend.services import gig_pay as _gp
+
 logger = logging.getLogger("gigsfill.gig_hold")
 
 
@@ -1092,6 +1094,8 @@ def _send_hold_offer_email(db, gig_id: int, artist_id: int, token: str, is_remin
     gig = db.execute(
         text("""SELECT g.id, g.date, g.title, g.venue_id, g.pay, g.notes,
                        g.is_multi_slot, g.start_time, g.end_time,
+                       g.artist_type, g.band_formats,
+                       g.pay_solo, g.pay_duo, g.pay_trio, g.pay_full_band,
                        v.venue_name
                 FROM gigs g JOIN venues v ON v.id = g.venue_id
                 WHERE g.id = :gid"""),
@@ -1100,7 +1104,7 @@ def _send_hold_offer_email(db, gig_id: int, artist_id: int, token: str, is_remin
     if not gig:
         return
     artist = db.execute(
-        text("""SELECT a.name, u.email FROM artists a
+        text("""SELECT a.name, a.band_formats, u.email FROM artists a
                 LEFT JOIN users u ON u.id = a.user_id WHERE a.id = :aid"""),
         {"aid": artist_id}
     ).mappings().first()
@@ -1163,7 +1167,16 @@ def _send_hold_offer_email(db, gig_id: int, artist_id: int, token: str, is_remin
         if (slot.get("deal_type") or "flat").lower() == "door":
             pct = int(slot.get("door_pct") or 0)
             return f"{eff_fmt} + {pct}% door"
-        return eff_fmt
+        # Per-lineup pricing: this is an offer addressed to ONE artist, so
+        # quote the rung they would be paid rather than the gig's flat
+        # figure. The override is recovered the same way the blast does it
+        # -- `eff` is max(slot.pay, override) -- and passed per rung, so a
+        # $250 override cannot undercut a $400 full-band rung.
+        _base = float(slot.get("pay") or 0)
+        _q_pay, _ = _gp.quote_for_artist(
+            dict(gig), dict(artist or {}), slot_row=dict(slot),
+            override_dollars=(eff if eff > _base else None))
+        return _q_pay or eff_fmt
 
     # Build the slots table rows for the offer card
     if len(open_slots) > 1:

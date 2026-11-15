@@ -1348,7 +1348,15 @@ document.addEventListener("DOMContentLoaded", async () => {
             // range so the artist sees "from $40 to $50 guarantee + 20% of door"
             // wouldn't fit — we keep range view but tag door rows in the modal.
             const pays = slots.map(s => parseFloat(s.pay) || 0).filter(p => p > 0);
-            if (pays.length) {
+            // 2026-11-15: on a gig that prices by lineup, the slots' own
+            // `pay` is the flat fallback, not what this artist would get —
+            // so this row read "$200" while the modal one click later read
+            // "$400". `pay_summary` is resolved server-side against the
+            // asking artist's own lineups (_enrich_pay_summary), so it is
+            // the figure to trust. `pay_lineups` marks a laddered gig.
+            if (Array.isArray(g.pay_lineups) && g.pay_lineups.length && g.pay_summary) {
+              payDisplay = g.pay_summary;
+            } else if (pays.length) {
               const min = Math.min(...pays), max = Math.max(...pays);
               payDisplay = (min === max) ? `$${min.toFixed(2)}` : `$${min.toFixed(2)} – $${max.toFixed(2)}`;
               // If any slot is a door deal, add a 🎯 hint so the artist

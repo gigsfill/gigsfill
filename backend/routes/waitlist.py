@@ -22,6 +22,8 @@ from backend.rate_limiter import limiter
 
 logger = logging.getLogger("gigsfill.waitlist")
 
+from backend.services import gig_pay as _gp
+
 router = APIRouter(tags=["waitlist"])
 
 
@@ -755,6 +757,14 @@ def _build_open_slots_html(db, gig_id: int, gig: dict) -> str:
             # right string and includes the leading "$".
             from backend.services.email_dispatch import format_pay_summary_with_sign as _fpay
             pay_display = _fpay(s, fallback_pay=gp)
+            # Per-lineup pricing: this table is built with no particular
+            # artist in scope, so it shows the RANGE the gig can settle at.
+            # A lone "$200" here is the figure that makes a full band move
+            # on, which is the whole reason the ladder exists.
+            if (s.get("deal_type") or "flat").lower() != "door":
+                _rng = _gp.range_text(gig, slot_row=s)
+                if _rng:
+                    pay_display = _rng
             html += ROW.format(label="Pay", color="#059669", weight="600", value=pay_display)
             at = s.get("artist_type") or gig.get("artist_type") or ""
             if at: html += ROW.format(label="Type", color="#111827", weight="500", value=at)
@@ -1061,7 +1071,8 @@ def _send_waitlist_exhausted_email(db, gig_id: int, gig, hours_until: float,
                 t1 = format_time_12hr(s.get("end_time") or "")
                 _slots_html += ROW.format(label="Time", color="#111827", weight="500", value=f"{t0} \u2013 {t1}" if t1 else t0)
                 _pay = float(s.get("pay") or _gig_pay)
-                _slots_html += ROW.format(label="Pay", color="#059669", weight="600", value=f"${_pay:,.2f}")
+                _pay_txt = _gp.range_text(gig, slot_row=s) or f"${_pay:,.2f}"
+                _slots_html += ROW.format(label="Pay", color="#059669", weight="600", value=_pay_txt)
         except Exception as _she:
             _slots_html = ""
             logger.warning(f"slots_html build failed in exhausted email: {_she}")
@@ -1216,6 +1227,26 @@ def _blast_waitlist_and_nearby(db, gig_id: int, gig, hours_until: float):
                 ).mappings().first()
                 if _slot and (_slot.get("deal_type") or "").lower() == "door":
                     return _fpa(dict(_slot), fallback_pay=gig_base_pay)
+                # Per-lineup pricing: a waitlist offer is addressed to ONE
+                # artist, so quote the rung they would be paid. Needs the
+                # gig's ladder and the artist's declared lineups; both are
+                # one small read on a path that already does several.
+                _g = db.execute(
+                    text("""SELECT id, pay, artist_type, band_formats,
+                                   pay_solo, pay_duo, pay_trio, pay_full_band
+                              FROM gigs WHERE id = :gid"""),
+                    {"gid": gig_id}).mappings().first()
+                _a = db.execute(
+                    text("SELECT id, band_formats FROM artists WHERE id = :aid"),
+                    {"aid": artist_id}).mappings().first()
+                if _g:
+                    _eff = _get_effective_pay(artist_id)
+                    _base = float(_g.get("pay") or 0)
+                    _q, _ = _gp.quote_for_artist(
+                        dict(_g), dict(_a or {}), slot_row=dict(_slot or {}),
+                        override_dollars=(_eff if _eff > _base else None))
+                    if _q:
+                        return _gp.quote_without_leading_sign(_q)
             except Exception:
                 pass
             return f"{_get_effective_pay(artist_id):,.2f}"

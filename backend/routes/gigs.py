@@ -29,7 +29,7 @@ from backend.services import billing_mode as _billing_mode
 from backend.rate_limiter import limiter
 
 
-def _enrich_pay_summary(rows, viewer_formats=None):
+def _enrich_pay_summary(rows, viewer_formats=None, gig_row=None):
     """Mutate each dict in `rows` (or a single dict) so it carries a
     `pay_summary` key — door-aware "$X guarantee + Y% of door" or flat
     "$X.XX". Idempotent: existing pay_summary is left alone. Accepts a
@@ -52,9 +52,20 @@ def _enrich_pay_summary(rows, viewer_formats=None):
         return rows
     items = rows if isinstance(rows, list) else [rows]
     from backend.services import gig_pay as _gp
+    # 2026-11-15: the ladder lives on the GIG, so `has_ladder` was False for
+    # every SLOT row and slot-level enrichment quietly did nothing on a
+    # laddered gig. The artist's calendar card, which reads slot pay, then
+    # showed the flat $200 while the modal one click later showed their $400.
+    # Pass the gig and each slot is priced against the same ladder.
+    _ladder_src = None
+    if gig_row and _gp.has_ladder(gig_row):
+        _ladder_src = {c: gig_row.get(c) for c in _gp.LADDER_COLUMNS}
     for r in items:
         if not isinstance(r, dict):
             continue
+        if _ladder_src and not _gp.has_ladder(r):
+            for _c, _v in _ladder_src.items():
+                r.setdefault(_c, _v)
         if _gp.has_ladder(r):
             low, high = _gp.published_range_cents(r)
             r['pay_low_cents'], r['pay_high_cents'] = low, high
@@ -66,10 +77,14 @@ def _enrich_pay_summary(rows, viewer_formats=None):
                 if lineup:
                     r['pay'] = cents / 100.0
                     r['pay_summary'] = f"${cents / 100.0:,.2f}"
-            elif low != high:
-                r['pay_summary'] = f"${low / 100.0:,.0f}–${high / 100.0:,.0f}"
             else:
-                r['pay_summary'] = f"${low / 100.0:,.2f}"
+                # One formatting of a range for the whole product:
+                # gig_pay.range_text. This branch used to render
+                # "$200–$400" -- no decimals, no spaces -- while the modal
+                # and the emails rendered "$200.00 – $400.00", so the same
+                # gig quoted two different-looking figures depending on
+                # which surface you were standing on.
+                r['pay_summary'] = _gp.range_text(r) or f"${low / 100.0:,.2f}"
             r['is_door_deal'] = slot_has_door_terms(r)
             continue
         if r.get('pay_summary'):
@@ -1673,7 +1688,8 @@ def list_gigs(request: Request, user=Depends(get_current_user), db=Depends(get_d
                 {"gid": gig["id"]}
             ).mappings().all()
             gig["slots"] = _enrich_pay_summary([dict(s) for s in slots],
-                                               viewer_formats=_viewer_formats)
+                                               viewer_formats=_viewer_formats,
+                                               gig_row=gig)
             _enrich_pay_summary(gig, viewer_formats=_viewer_formats)
             result.append(gig)
         return result
@@ -1754,6 +1770,7 @@ def list_artist_gigs_public(artist_id: int, request: Request, db=Depends(get_db)
                     SELECT gs.id, gs.gig_id, gs.slot_number, gs.start_time, gs.end_time,
                            gs.artist_id, gs.status,
                            gs.artist_type, gs.band_formats, gs.styles,
+                           gs.booked_lineup,
                            gs.deal_type, gs.requires_equipment,
                            a.name as artist_name
                     FROM gig_slots gs
@@ -1964,6 +1981,7 @@ def list_public_gigs(request: Request, db=Depends(get_db),
                     SELECT gs.id, gs.gig_id, gs.slot_number, gs.start_time, gs.end_time,
                            gs.artist_id, gs.status,
                            gs.artist_type, gs.band_formats, gs.styles,
+                           gs.booked_lineup,
                            gs.deal_type, gs.requires_equipment,
                            a.name as artist_name
                     FROM gig_slots gs
@@ -2114,7 +2132,8 @@ def list_venue_gigs(venue_id: int, user=Depends(get_current_user), db=Depends(ge
         result = []
         for row in rows:
             gig = dict(row)
-            gig["slots"] = _enrich_pay_summary(slots_by_gig.get(gig["id"], []))
+            gig["slots"] = _enrich_pay_summary(slots_by_gig.get(gig["id"], []),
+                                               gig_row=gig)
             _enrich_pay_summary(gig)
             result.append(gig)
 
@@ -2164,6 +2183,7 @@ def get_gig_detail(gig_id: int, user=Depends(get_current_user), db=Depends(get_d
         SELECT gs.id as slot_id, gs.slot_number, gs.start_time, gs.end_time, gs.pay,
                gs.artist_id, a.name as artist_name, gs.status,
                gs.artist_type, gs.band_formats, gs.styles,
+               gs.booked_lineup,
                gs.deal_type, gs.door_pct, gs.guarantee_cents, COALESCE(gs.apply_override,0) as apply_override,
                gs.requires_equipment
         FROM gig_slots gs LEFT JOIN artists a ON gs.artist_id = a.id
@@ -5479,6 +5499,7 @@ def get_gig_slots_public(gig_id: int, request: Request, db=Depends(get_db)):
                 SELECT gs.id, gs.gig_id, gs.slot_number, gs.start_time, gs.end_time,
                        gs.artist_id, gs.status,
                        gs.artist_type, gs.band_formats, gs.styles,
+                       gs.booked_lineup,
                        gs.deal_type, gs.requires_equipment,
                            a.name as artist_name,
                        -- 2026-10-05: enough to render a booked slot as a link
@@ -5522,6 +5543,7 @@ def get_gig_slots(gig_id: int, user=Depends(get_current_user), db=Depends(get_db
                 SELECT gs.id, gs.gig_id, gs.slot_number, gs.start_time, gs.end_time,
                        gs.pay, gs.artist_id, gs.status,
                        gs.artist_type, gs.band_formats, gs.styles,
+                       gs.booked_lineup,
                        gs.deal_type, gs.door_pct, gs.guarantee_cents, COALESCE(gs.apply_override,0) as apply_override, gs.requires_equipment,
                        gs.door_receipts_cents, gs.settled_pay_cents, gs.settled_at,
                        a.name as artist_name
@@ -7397,6 +7419,7 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
                               exclude_artist_id: int = None):
     """Immediately email all preferred artists matching gig type if gig is within 7 days and venue has cancelled_blast enabled.
     exclude_artist_id: artist who originally had the gig (canceller) — excluded from blast."""
+    from backend.services import gig_pay as _gp
     import smtplib
     import secrets
     from email.mime.text import MIMEText
@@ -7646,9 +7669,14 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
 
 
     # ── Build per-slot rows for multi-slot gigs ──────────────────────────────
-    def _build_slots_html(slots, gig_pay, gig_artist_type, gig_band_formats, gig_styles, artist_override_pay=None):
+    def _build_slots_html(slots, gig_pay, gig_artist_type, gig_band_formats, gig_styles, artist_override_pay=None, artist_row=None):
         """Return HTML rows for each slot (or single-gig fallback).
-        artist_override_pay: if set, use max(slot_pay, artist_override_pay) for display."""
+        artist_override_pay: if set, use max(slot_pay, artist_override_pay) for display.
+        artist_row: the RECIPIENT. On a gig that prices per lineup this
+        decides the figure quoted and the lineups named -- see
+        gig_pay.quote_for_artist. Without it a full-band-only act was
+        emailed "$200" for a gig that pays a full band $400, which is the
+        bounce this feature exists to stop, on the channel that matters."""
         ROW = '<tr><td style="padding:6px 0;font-size:14px;color:#6b7280;width:130px;">{label}</td><td style="padding:6px 0;font-size:14px;color:{color};font-weight:{weight};">{value}</td></tr>'
         SEP = '<tr><td colspan="2" style="padding:6px 0;border-top:1px solid #e5e7eb;"></td></tr>'
         HDR = '<tr><td colspan="2" style="padding:8px 0 4px 0;font-size:13px;font-weight:700;color:#374151;">Slot {num}</td></tr>'
@@ -7676,8 +7704,17 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
             atype    = s.get("artist_type") or gig_artist_type or ""
             lineup   = ", ".join(x.strip() for x in (s.get("band_formats") or gig_band_formats or "").split(",") if x.strip())
             styles   = ", ".join(x.strip() for x in (s.get("styles") or gig_styles or "").split(",") if x.strip())
+            # Per-lineup pricing: quote what THIS recipient would be paid and
+            # name only the lineups they can bring. Returns (None, None) on a
+            # gig with no ladder, so everything above stands unchanged there.
+            _q_pay, _q_lineups = _gp.quote_for_artist(
+                dict(gig), artist_row or {}, slot_row=s,
+                override_dollars=artist_override_pay)
+            _pay_cell = _q_pay if _q_pay else f"${pay_val}"
+            if _q_lineups:
+                lineup = ", ".join(_q_lineups)
             html += ROW.format(label="Time",  color="#111827", weight="500", value=time_str)
-            html += ROW.format(label="Pay",   color="#059669", weight="600", value=f"${pay_val}")
+            html += ROW.format(label="Pay",   color="#059669", weight="600", value=_pay_cell)
             html += ROW.format(label="Type",  color="#111827", weight="500", value=atype)
             if lineup:
                 html += ROW.format(label="Lineup", color="#111827", weight="500", value=lineup)
@@ -7704,20 +7741,30 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
         """Build slots_html for a specific artist, applying their pay override."""
         effective = _get_effective_pay_for_artist(db, gig_id, venue_id, artist_id_for_html, _gig_pay_base)
         override = effective if effective > _gig_pay_base else None
+        # The recipient's declared lineups, for the per-lineup quote. One
+        # small read per recipient, on a path that already does several.
+        _ar = db.execute(
+            text("SELECT id, band_formats FROM artists WHERE id = :aid"),
+            {"aid": artist_id_for_html}
+        ).mappings().first() if artist_id_for_html else None
+        _ar = dict(_ar) if _ar else {}
         if _slot_dicts:
             return _build_slots_html(
                 _slot_dicts,
                 gig.get("pay"), gig.get("artist_type"),
                 gig.get("band_formats"), gig.get("styles"),
-                artist_override_pay=override
+                artist_override_pay=override, artist_row=_ar
             )
         else:
+            _q_pay, _q_lineups = _gp.quote_for_artist(
+                dict(gig), _ar, override_dollars=override)
             pay_display = f"{effective:,.2f}"
             html  = f'<tr><td style="padding:6px 0;font-size:14px;color:#6b7280;width:130px;">Time</td><td style="padding:6px 0;font-size:14px;color:#111827;font-weight:500;">{format_time_12hr(gig.get("start_time"))}{_end_base}</td></tr>'
-            html += f'<tr><td style="padding:6px 0;font-size:14px;color:#6b7280;">Pay</td><td style="padding:6px 0;font-size:14px;color:#059669;font-weight:600;">${pay_display}</td></tr>'
+            html += f'<tr><td style="padding:6px 0;font-size:14px;color:#6b7280;">Pay</td><td style="padding:6px 0;font-size:14px;color:#059669;font-weight:600;">{_q_pay or ("$" + pay_display)}</td></tr>'
             html += f'<tr><td style="padding:6px 0;font-size:14px;color:#6b7280;">Type</td><td style="padding:6px 0;font-size:14px;color:#111827;font-weight:500;">{gig.get("artist_type") or ""}</td></tr>'
-            if _bf_base:
-                html += f'<tr><td style="padding:6px 0;font-size:14px;color:#6b7280;">Lineup</td><td style="padding:6px 0;font-size:14px;color:#111827;font-weight:500;">{_bf_base}</td></tr>'
+            _bf_show = ", ".join(_q_lineups) if _q_lineups else _bf_base
+            if _bf_show:
+                html += f'<tr><td style="padding:6px 0;font-size:14px;color:#6b7280;">Lineup</td><td style="padding:6px 0;font-size:14px;color:#111827;font-weight:500;">{_bf_show}</td></tr>'
             if _st_base:
                 html += f'<tr><td style="padding:6px 0;font-size:14px;color:#6b7280;">Styles</td><td style="padding:6px 0;font-size:14px;color:#111827;font-weight:500;">{_st_base}</td></tr>'
             return html

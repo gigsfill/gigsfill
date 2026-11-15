@@ -8,6 +8,30 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-15j (Full pass: every surface that quotes pay or names a lineup):**
+
+  Asked for a deep pass over the whole feature — website, emails, public calendars. The surfaces were enumerated from the code, not from memory: a script walked every SQL statement in `backend/` that reads a gig's pay or lineup and flagged the ones carrying neither `booked_lineup` nor a ladder. Eighty-odd statements, triaged to the ones a person actually reads.
+
+  **Already correct, confirmed by execution, no change:** `/api/gigs/public` published the range; `public-gigs.html` shows no pay at all ("Public-safe: no pay column"); the **iCal feed** deliberately carries no pay (`calendar_feed.py:196` — the token is the only credential and venues paste the URL publicly) and no lineup either; flyers print neither; the gig modal, the venue editor, contracts, and the booking / approval / edited / reminder emails were all verified end to end.
+
+  **Phase 2 shipped — emails quote the recipient.** `gig_pay.quote_for_artist` returns `(pay_text, lineups)` for one artist on one gig: their rung, or the span of the rungs they can play, with the preferred-artist override applied **per rung** (a `MAX` — against the flat figure a $250 override would have undercut a $400 full-band rung), and only the lineups they can actually bring. It returns `(None, None)` on a gig with no ladder, which is what made it safe to wire into five senders: the blast (`fire_cancelled_gig_blast`), the scheduled open-gig blast and digest queue (`scheduler.process_open_gig_notifications`), the daily digest (`open_gig_digest`), the hold offer (`gig_hold`) and the waitlist offer (`waitlist`). Before this, a full-band-only act was emailed **$200** for a gig that pays a full band **$400**, under a Lineup row listing all four — the exact bounce the feature exists to stop, on the channel where it costs a booking. Verified against a copy of production: Stage 5 Clinger (full band only) now gets $400.00/"Full Band", Braxton Davis (solo) $200.00/"Solo", a flexible act $200.00 – $400.00.
+
+  **`quote_without_leading_sign`**, because several templates render `${{pay}}` and a range has two signs — only the first belongs to the template. Stripping exactly one leading character renders `$200.00 – $400.00` correctly.
+
+  **Surfaces with no artist show the range**, via `gig_pay.range_text`: the waitlist's shared open-slots table and the venue-facing "waitlist exhausted" email both quoted a lone `$200`.
+
+  **The slot-level enrichment was a no-op for ladders** — the ladder lives on the **gig**, so `has_ladder(slot)` was always False and `_enrich_pay_summary` did nothing to slot rows. The artist's calendar card, which reads slot pay, showed the flat **$200** while the modal one click later showed their **$400**. `_enrich_pay_summary` now takes `gig_row` and prices each slot against its gig's ladder; both call sites pass it.
+
+  **One range format across the product.** The feeds rendered `$200–$400` (no decimals, no spaces) while the modal and the emails rendered `$200.00 – $400.00`. `range_text` is now the only formatter.
+
+  **Six display queries listed a slot's accepted lineups with no way to know what was booked**, so a booked gig still advertised all four on the public artist profile, the anonymous feed, the gig-detail endpoint and both slot lists. All carry `booked_lineup` now, verified by calling each of the five endpoints against a planted real booking. A test walks the file and fails on any future query with `gs.band_formats` and no `booked_lineup`.
+
+  **The venue profile quoted the wrong number entirely.** The artist-facing Gig Details row read "Default Pay $150" for Venue Demo — whose gigs pay $200–$400 — because that field is only the fallback for an unpriced rung, and it is the one place an artist compares venues. `/api/venues/{id}/public` now publishes `lineup_pay_text` from the card (gated with the other pay fields, so anonymous visitors get neither), and the modal shows **Pay by lineup** instead when present.
+
+  **Ten mutants raised; five escaped the first round and are worth recording.** The sender test asserted that each file *mentions* `quote_for_artist` — which stays true after dropping the recipient argument or discarding the result. Both mutations leave an email quoting the flat figure while the test passes. Rewritten: a behavioural test drives `_build_slots_html_for_scheduler` against a real `sqlite3` cursor, and every remaining source assertion names the exact expression that carries the result to the reader. All ten killed. 1603 passing, 4 skipped.
+
+  Doc sections updated: this changelog, email system, data model (feeds), frontend pages.
+
 - **2026-11-15i (A stored rate card no gig was using, and nothing on screen said so):**
 
   The owner: *"venue demo is working good. wolfe canyon taphouse is behaving differently. i set the gig pay."* Both venues had **all nine fees stored**. The difference was invisible and entirely historical: Venue Demo's card was saved at 16:53, after apply-on-save shipped, so 17 of its gigs carry a ladder; Wolfe Canyon's was saved at **13:34, three hours before that existed**, so 0 of its 16 do. The journal confirms it — venue 19 has only ever had `GET /rate-card` since, never a `PUT`. The data is otherwise identical: same `artist_type`, same `band_formats`, same single-slot shape.
