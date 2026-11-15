@@ -734,6 +734,12 @@ def send_cancellation_emails(db, gig_details: dict, cancellation_reason: str = "
         # was in flight.
         _cx_is_free_trial = '1' if _venue_on_free_trial(db, gig_details.get('venue_id')) else ''
         cancel_vars = {
+            # Act type + lineup, like every other gig email. 2026-11-15: the
+            # template rows went in without this, so every cancellation went out
+            # with both rows empty. A row renders only when its variable is
+            # supplied -- the half that rots quietly, and the half the owner saw.
+            **_gp.email_lineup_vars(db, gig_id,
+                                    artist_id=gig_details.get('artist_id')),
             'user_name': gig_details.get('artist_name', 'Artist'),
             'venue_name': gig_details.get('venue_name', ''),
             'artist_name': gig_details.get('artist_name', ''),
@@ -1253,7 +1259,17 @@ def send_approval_request_emails(db, gig_details: dict, artist_id: int, slot_inf
         if _slot_row and (_slot_row.get('deal_type') or '').lower() == 'door':
             pay_display = format_slot_pay_summary(_slot_row, fallback_pay=base_pay)
         else:
-            effective_pay = _get_effective_pay_for_slot(db, venue_id, artist_id, base_pay)
+            # The SLOT's pay first: on a gig priced per lineup the booking
+            # settled at a rung and `gigs.pay` is only the fallback, so this
+            # told an approved full band $200 for a $400 booking.
+            _slot_pay = None
+            try:
+                if _slot_row and _slot_row.get('pay'):
+                    _slot_pay = float(_slot_row['pay'])
+            except (TypeError, ValueError):
+                _slot_pay = None
+            effective_pay = _get_effective_pay_for_slot(
+                db, venue_id, artist_id, _slot_pay if _slot_pay else base_pay)
             pay_display = f"{effective_pay:,.2f}"
 
         # Jul 2026 bug fix: use the artist's slot times, not the gig umbrella,
@@ -1346,6 +1362,10 @@ def send_approval_request_emails(db, gig_details: dict, artist_id: int, slot_inf
         slot_vars = {"slot_info": slot_info} if slot_info else {}
 
         email_vars = {
+            # Act type + lineup, like every other gig email. A booking REQUEST
+            # is about one artist on one gig, so the venue deciding on it needs
+            # to see what is being offered to bring.
+            **_gp.email_lineup_vars(db, gig_id, artist_id=artist_id),
             'artist_name': gig_details.get('artist_name', ''),
             'venue_name':  gig_details.get('venue_name', ''),
             'artist_id':   str(artist_id),
@@ -1425,7 +1445,17 @@ def send_approval_decision_emails(db, gig_details: dict, artist_id: int,
         if _slot_row and (_slot_row.get('deal_type') or '').lower() == 'door':
             pay_display = format_slot_pay_summary(_slot_row, fallback_pay=base_pay)
         else:
-            effective_pay = _get_effective_pay_for_slot(db, venue_id, artist_id, base_pay)
+            # The SLOT's pay first: on a gig priced per lineup the booking
+            # settled at a rung and `gigs.pay` is only the fallback, so this
+            # told an approved full band $200 for a $400 booking.
+            _slot_pay = None
+            try:
+                if _slot_row and _slot_row.get('pay'):
+                    _slot_pay = float(_slot_row['pay'])
+            except (TypeError, ValueError):
+                _slot_pay = None
+            effective_pay = _get_effective_pay_for_slot(
+                db, venue_id, artist_id, _slot_pay if _slot_pay else base_pay)
             pay_display = f"{effective_pay:,.2f}"
         notification_type = 'artist_booking_approved' if approved else 'artist_booking_denied'
 
@@ -1448,7 +1478,11 @@ def send_approval_decision_emails(db, gig_details: dict, artist_id: int,
         # the artist side of send_booking_emails.
         _gig_extras = {}
         _venue_extras = {}
-        if approved and gig_id:
+        # A DENIAL is about the same gig and the same request, so it
+        # names the act type and lineup too -- the gate here was
+        # copied from the pay logic, where only an approval has a
+        # figure to quote. Caught by capturing the rendered mail.
+        if gig_id:
             try:
                 _g = db.execute(text("""
                     SELECT g.title, g.notes as gig_notes, g.artist_type, g.band_formats, g.styles

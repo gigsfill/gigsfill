@@ -8,6 +8,24 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-15o (Three senders had the rows and not the data — found by rendering the mail, not reading it):**
+
+  The owner: *"alot of the emails i received, cancelled gigs booked gigs, didnt have lineup and artist type listed. check them all again."* They were right, and my three previous passes had all declared this done.
+
+  **Why grepping kept missing it.** A template row renders only when its sender supplies the variable. Nothing about the template, the helper, or a grep for `band_formats` tells you whether a given sender does — and `email_dispatch.py` showed `artist_type×4 band_formats×4`, which I read as coverage. It was four of seven.
+
+  **So the check now renders the mail.** `tests/email/capture_gig_emails.py` replaces both transports (and `smtplib.SMTP` itself — the cancellation path opens its own session for the batch and was still dialling out, timing out harmlessly, which is not good enough for a test), drives the real senders against a **copy** of the database, and reads the rendered HTML. It found three gaps in one run:
+
+  * **`send_cancellation_emails`** — `cancel_vars` never carried either variable, so **every** cancellation went out with both rows empty. This is the one the owner saw.
+  * **`send_approval_request_emails`** — same, on both the artist's and the venue's copy.
+  * **the denial branch of `send_approval_decision_emails`** — gated on `if approved and gig_id`, a copy of the pay logic's gate, where only an approval has a figure to quote. A denial is about the same gig and the same request, so it names them too.
+
+  And a fourth, found in the same output: **the approval email quoted the gig's flat `pay`** — `$200` for a booking settled at the `$400` full-band rung — because it resolved from `gig_details['pay']` and never looked at the slot. Both approval senders now prefer the slot's own figure.
+
+  All 27 captured emails across the six senders now name the act type and the lineup, with the **booked** lineup where there is a booking and the accepted list where the gig is still open. The harness is wired into pytest (skipped where there is no database to copy), and reverting either of the two main fixes fails it — checked.
+
+  1617 passing, 4 skipped.
+
 - **2026-11-15n (Pre-meeting pass: a settled gig advertising a range, and a lineup that outlived its booking):**
 
   A focused pass over today's diff — ~20 python files, 16 JS files, 37 templates — looking for what it could have broken silently rather than for new ground. Clean: every changed file compiles, every JS file parses, all 69 templates render with balanced tags and no orphan `{{#section}}` markers, every script URL on all six demo pages resolves, every authenticated endpoint answers 401 rather than 500, and **both scheduler queries I had changed return exactly the arity their positional unpack expects** (9 and 20, executed, not eyeballed) — the silent `ValueError` risk.

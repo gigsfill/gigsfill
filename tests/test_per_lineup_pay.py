@@ -2043,3 +2043,50 @@ def test_the_js_twin_is_defensive_too():
     code = "\n".join(l for l in js.split("\n") if not l.strip().startswith("//"))
     assert "if (booked && held) return booked;" in code, (
         "gfLineupText must ignore a lineup on a slot nobody holds")
+
+
+def test_every_gig_email_sender_actually_supplies_the_variables():
+    """Drives the real senders and reads what they render.
+
+    The owner, after three rounds of this: "alot of the emails i received,
+    cancelled gigs booked gigs, didnt have lineup and artist type listed.
+    check them all again." Three senders were missing the variables while
+    the templates had the rows -- `send_cancellation_emails`,
+    `send_approval_request_emails`, and the denial branch of
+    `send_approval_decision_emails`, which gated the lineup on `approved`
+    because it had been copied from the pay logic.
+
+    Grepping could not find that: a row renders only when its sender
+    supplies the variable, and nothing about the template or the helper
+    says whether it does. So this runs the senders against a COPY of the
+    database and asserts on the rendered HTML. Skipped where there is no
+    database to copy.
+    """
+    import pathlib
+    import shutil
+    import sqlite3
+    import subprocess
+    import tempfile
+    live = pathlib.Path("backend.db")
+    if not live.exists():
+        import pytest
+        pytest.skip("no backend.db to copy")
+    tmp = tempfile.mkdtemp()
+    try:
+        # WAL checkpoint first, or the copy misses recent writes.
+        con = sqlite3.connect(str(live))
+        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        con.close()
+        copy = pathlib.Path(tmp) / "mail.db"
+        shutil.copy(str(live), str(copy))
+        res = subprocess.run(
+            ["python", "tests/email/capture_gig_emails.py", str(copy)],
+            capture_output=True, text=True, timeout=180)
+        if "no laddered open gig" in res.stdout:
+            import pytest
+            pytest.skip("no laddered open gig in this database")
+        assert res.returncode == 0, res.stdout[-3000:] + res.stderr[-800:]
+        assert "every captured gig email names" in res.stdout, res.stdout[-2000:]
+        assert res.stdout.count("  OK ") >= 20, res.stdout[-2000:]
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
