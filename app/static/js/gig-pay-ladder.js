@@ -10,15 +10,20 @@
  *
  * Two jobs, deliberately kept separate:
  *
- *   1. PREFILL. Pick an act type, or narrow a Live Band slot to one lineup,
- *      and the pay pill fills from the venue's rate card. Never overwrites a
- *      figure the venue typed — see `_payTouched`. A venue with no rate card
- *      is completely unaffected.
- *   2. THE LADDER. A Live Band slot with two or more lineups ticked grows a
- *      small fee input DIRECTLY UNDER each ticked lineup's own pill -- the
- *      venue's words: "under the actual solo button, then under duo button
- *      etc, not an entire new section". Those are the rungs, and they go up
- *      as `pay_ladder` on the gig.
+ *   1. PREFILL. Pick an act type and the pay box fills from the venue's rate
+ *      card; tick a lineup and that lineup's own fee box fills from it.
+ *      Never overwrites a figure the venue typed — `_payTouched` for the pay
+ *      box, and the "never overwrite a figure already there" guard in
+ *      `syncLadder` for the rungs. A venue with no rate card is completely
+ *      unaffected.
+ *   2. THE LADDER. Every ticked lineup on a Live Band slot grows a fee box
+ *      DIRECTLY UNDER its own pill -- the venue's words: "under the actual
+ *      solo button, then under duo button etc, not an entire new section",
+ *      and "if i click only one choice we should still show the price under
+ *      the button same as when 2 are selected, consistent". Those are the
+ *      rungs, and they go up as `pay_ladder` on the gig. The slot's own pay
+ *      box then shows what they come to -- one figure or a range -- rather
+ *      than a number nobody set.
  *
  * Why the ladder is gig-level while the inputs live in a slot row: a trio
  * costs what a trio costs on that night. `gigs.pay_solo/duo/trio/full_band`
@@ -88,15 +93,12 @@
     if (amt.dataset._payTouched === "1") return;
 
     var type = _typeOf(row);
-    var lineups = _checkedLineups(row);
-    var cents = null;
-    if (type === MULTI_TYPE) {
-      // Only when the slot is down to ONE lineup is there a single right
-      // answer for a single input. Two or more and the ladder below owns it.
-      if (lineups.length === 1) cents = rateFor(type, lineups[0]);
-    } else {
-      cents = rateFor(type, null);
-    }
+    // A Live Band slot is priced under its lineup buttons -- every ticked
+    // lineup, including a lone one -- and the pay box then shows what that
+    // comes to. Writing a figure in here as well would give one price two
+    // editable homes that could disagree.
+    if (type === MULTI_TYPE) return;
+    var cents = rateFor(type, null);
     if (cents === null || cents === undefined) return;
     amt.value = _money(cents);
   }
@@ -136,16 +138,25 @@
     var lineups = _checkedLineups(row);
     var cols = _lineupCols(row);
 
-    // One lineup needs no ladder -- the slot's pay pill says it, and a lone
-    // fee under a lone pill duplicating the pill above it reads as a bug.
-    // Zero is an unfinished slot the existing validation already catches.
-    var show = (type === MULTI_TYPE && lineups.length >= 2);
+    // ONE ticked lineup shows its price too. The venue: "if i click only one
+    // choice we should still show the price under the button same as when 2
+    // are selected, consistent." It also removes a duplicate the earlier
+    // rule created: with one lineup the price sat in the pay box, with two
+    // it moved under the buttons, so where to type depended on how many
+    // pills were lit.
+    //
+    // Zero lineups is an unfinished slot the existing validation catches,
+    // and Door Split drives what the artist gets, so the rungs are moot
+    // there -- the same reason the read-only modal skips a door slot.
+    var door = row.querySelector(".slot-door-checkbox");
+    var show = (type === MULTI_TYPE && lineups.length >= 1 &&
+                !(door && door.checked));
 
     var payPill = row.querySelector(".slot-pay-amount");
     var fallback = payPill ? payPill.value.replace(/,/g, "") : "";
 
     cols.forEach(function (c) {
-      var box = c.col.querySelector(".slot-rung-box");
+      var box = c.col.querySelector(".slot-rung-pill");
       // Only a lineup the gig actually accepts gets a price. Pricing a
       // lineup the venue has not ticked is the confusion it objected to:
       // `band_formats` decides what is offered, the ladder only prices it.
@@ -156,10 +167,14 @@
       if (box) return;              // never overwrite a figure already there
       var cents = rateFor(MULTI_TYPE, c.lineup);
       var v = (cents === null || cents === undefined) ? fallback : _money(cents);
+      // The same green box as the slot's own pay field, per the venue:
+      // "wrap the prices the same as the default pay, green box etc". It
+      // reuses `.slot-pay-pill` itself rather than copying its colours, so
+      // the two cannot drift apart; `.slot-rung-pill` only narrows it.
       box = document.createElement("span");
-      box.className = "slot-rung-box";
+      box.className = "slot-pay-pill slot-rung-pill";
       box.innerHTML =
-        '<span class="slot-rung-symbol">$</span>' +
+        '<span class="slot-pay-symbol">$</span>' +
         '<input type="text" class="slot-pay-rung" data-rung="' + _esc(c.lineup) +
         '" inputmode="decimal" maxlength="12" placeholder="0"' +
         ' title="What this gig pays a ' + _esc(c.lineup) +
@@ -168,10 +183,79 @@
     });
   }
 
+  /* ── 3. the slot's own pay field shows the range ─────────────────────── */
+
+  /* The venue: "the default pay should show range of gigs not just a random
+     number, confusing". Right -- on a gig open to four lineups at four
+     prices, one figure in the pay box is not the pay. Nobody knows what the
+     gig pays until an artist picks a lineup, so the box shows the span the
+     gig can settle in.
+
+     The `.slot-pay-amount` input stays in the DOM, hidden, carrying the
+     LOWEST rung. Four other places read it -- slot validation, the live
+     formatter, the type-change prefill and the save itself -- and the
+     lowest rung is also the honest value for it to hold: a lineup the venue
+     leaves unpriced falls back to this figure, and falling back to the
+     cheapest rung cannot over-promise. */
+  function _rungAmounts(row) {
+    var out = [];
+    Array.prototype.forEach.call(
+      row.querySelectorAll(".slot-pay-rung[data-rung]"), function (i) {
+        var n = parseFloat(String(i.value || "").replace(/,/g, ""));
+        if (!isNaN(n)) out.push(n);
+      });
+    return out;
+  }
+
+  function _dollars(n) {
+    return "$" + n.toFixed(2).replace(/\.00$/, "");
+  }
+
+  function syncRangePill(row) {
+    var pill = row.querySelector(".slot-pay-pill:not(.slot-rung-pill)");
+    if (!pill) return;
+    var amt = pill.querySelector(".slot-pay-amount");
+    var sym = pill.querySelector(".slot-pay-symbol");
+    var range = pill.querySelector(".slot-pay-range");
+    var vals = _rungAmounts(row);
+
+    if (!vals.length) {
+      // No rungs: restore the editable field exactly as it was.
+      if (range) range.parentNode.removeChild(range);
+      if (amt) amt.style.display = "";
+      if (sym) sym.style.display = "";
+      if (pill.getAttribute("data-flat-title") !== null) {
+        pill.title = pill.getAttribute("data-flat-title");
+      }
+      return;
+    }
+
+    var lo = Math.min.apply(null, vals);
+    var hi = Math.max.apply(null, vals);
+    var txt = (lo === hi) ? _dollars(lo) : _dollars(lo) + " – " + _dollars(hi);
+    if (!range) {
+      if (pill.getAttribute("data-flat-title") === null) {
+        pill.setAttribute("data-flat-title", pill.title || "");
+      }
+      range = document.createElement("span");
+      range.className = "slot-pay-range";
+      pill.appendChild(range);
+    }
+    range.textContent = txt;
+    if (sym) sym.style.display = "none";
+    if (amt) {
+      amt.style.display = "none";
+      amt.value = lo.toFixed(2).replace(/\.00$/, "");
+    }
+    pill.title = "This gig pays by lineup (" + txt + "). Set each fee under " +
+      "its lineup below; untick lineups to go back to one price.";
+  }
+
   function syncRow(row) {
     if (!row) return;
     syncPayPill(row);
     syncLadder(row);
+    syncRangePill(row);
   }
 
   function syncAll() {
@@ -219,6 +303,8 @@
           var c = map[inp.getAttribute("data-rung")];
           if (c !== null && c !== undefined) inp.value = _money(c);
         });
+      Array.prototype.forEach.call(
+        document.querySelectorAll("#slotList .slot-row"), syncRangePill);
     }, 0);
   }
 
@@ -253,8 +339,19 @@
       }
     });
     list.addEventListener("input", function (e) {
-      if (e.target.classList && e.target.classList.contains("slot-pay-amount")) {
+      if (!e.target.classList) return;
+      if (e.target.classList.contains("slot-pay-amount")) {
         e.target.dataset._payTouched = "1";
+      } else if (e.target.classList.contains("slot-pay-rung")) {
+        // Retype a rung and the range follows it immediately, or the box
+        // above would sit there contradicting the figures below it.
+        syncRangePill(e.target.closest(".slot-row"));
+      }
+    });
+    list.addEventListener("change", function (e) {
+      if (e.target.classList &&
+          e.target.classList.contains("slot-door-checkbox")) {
+        syncRow(e.target.closest(".slot-row"));
       }
     });
 

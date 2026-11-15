@@ -8,6 +8,22 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-15d (The lineup fees are the pay pill's own green box; the pay box shows what the gig pays):**
+
+  **Each fee carries `.slot-pay-pill` itself**, not a copy of its colours — the venue: *"wrap the prices the same as the default pay, green box etc"*. `.slot-rung-pill` only narrows it, so the green, the border, the radius and the focus-within treatment cannot drift from the pay box above. (The `$` and the input need their own rules, because `.slot-pay-pill input.slot-pay-amount` is keyed to that one class name.)
+
+  **The slot's pay box shows what the gig actually pays** — *"the default pay should show range of gigs not just a random number, confusing"*. Right: on a gig open to four lineups at four prices, one figure in that box is not the pay, and nobody knows the pay until an artist picks a lineup. It now reads `$200 – $400`, or a single figure when the rungs agree, and follows the rungs as they are retyped. **`.slot-pay-amount` stays in the DOM, hidden, holding the lowest rung** — four places read it (slot validation at `venue.create-gigs.js:438`, the live ATM formatter, the type-change prefill, and the save) and the lowest rung is also the honest value for it: an unpriced lineup falls back to this figure, and falling back to the cheapest rung cannot over-promise. Untick every lineup and the editable field comes straight back.
+
+  **One ticked lineup gets a price too** — *"if i click only one choice we should still show the price under the button same as when 2 are selected, consistent"*. The earlier rule (rungs only at 2+) also created a quiet trap: with one lineup the price lived in the pay box, with two it moved under the buttons, so **where to type depended on how many pills were lit**. Now a Live Band slot is priced under its lineup buttons, always, and the pay box is derived. One price, one home. `syncPayPill` no longer writes anything for Live Band, so the same figure cannot have two editable homes that disagree.
+
+  **Newly reachable: the one-rung ladder.** A full-band-only gig used to post flat; it now arrives with a single rung. It resolves to that rung, does not prompt (one choice is not a question), and does not widen access — a solo-only act still cannot take it. Pinned in `test_a_one_lineup_gig_keeps_a_one_rung_ladder`. One upside: the contract now names the lineup on these gigs too.
+
+  **Door Split steps the rungs aside**, the same reason the read-only modal skips a door slot: the guarantee plus door share is what the artist gets, so a lineup ladder beside it would be two answers to one question. Toggling door back off restores them.
+
+  The DOM suite is up to **34 checks**, including the range following a retyped rung, the hidden input still carrying a parseable figure for the save, unticking the last lineup restoring the editable box, and the door-split path. Three of them failed first and caught real harness gaps — the replica slot row had no Door Split toggle at all, and one assertion never called `payload()`. Note `tests/js/gig_pay_ladder_dom.js` **skips** under pytest here: installing jsdom into the repo was attempted and refused by the sandbox, so it needs `npm install jsdom` (or `NODE_PATH`) to run.
+
+  Doc sections updated: this changelog, frontend pages (gig editor). 1584 passing, 1 skipped.
+
 - **2026-11-15c (Each lineup's fee lives under its own pill; and why a venue saw none of it):**
 
   **"Not seeing the changes"** was data, not caching. Wolfe Canyon Taphouse saved its rate card at 13:34; the save-time backfill shipped at ~16:55. The backfill only runs on a save, so all 16 of that venue's gigs still had a NULL ladder and every modal correctly showed nothing. Venue 1, saved after, had 17. **A card saved before 15b needs one re-save** — any cell, blur, done; the autosave posts all nine cells and reports the count. Exactly two venues were affected, both demos, so no migration machinery was built for it; a direct DB write was attempted and correctly refused by the sandbox, and the app's own endpoint is the better path anyway.

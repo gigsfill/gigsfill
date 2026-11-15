@@ -28,6 +28,12 @@ function rowHtml(type, checked, pay) {
         ${['', 'Live Band', 'DJ', 'Trivia Host'].map(t =>
           `<option value="${t}" ${t === type ? 'selected' : ''}>${t || 'Type…'}</option>`).join('')}
       </select>
+      <span class="slot-door-pill">
+        <span class="slot-door-toggle-btn" role="button">
+          <input type="checkbox" class="slot-door-checkbox">
+          <span class="slot-door-toggle-text">Door Split</span>
+        </span>
+      </span>
       <div class="slot-pills-wrap">
         <div class="slot-lineup-row" style="display:${type === 'Live Band' ? 'flex' : 'none'};">
           ${LINEUPS.map(f => `<label class="slot-pill"><input type="checkbox" class="slot-lineup-cb" value="${f}" ${checked.includes(f) ? 'checked' : ''} hidden><span>${f}</span></label>`).join('')}
@@ -61,6 +67,17 @@ const CARD = {
 };
 const rungs = w => Array.from(w.document.querySelectorAll('.slot-pay-rung'))
   .map(i => i.getAttribute('data-rung') + '=' + i.value);
+// What the slot's own pay box shows, and what it carries for the save.
+const payBox = (w, n = 0) => {
+  const pill = w.document.querySelectorAll('.slot-pay-pill:not(.slot-rung-pill)')[n];
+  const range = pill.querySelector('.slot-pay-range');
+  const amt = pill.querySelector('.slot-pay-amount');
+  return {
+    shown: range ? range.textContent : amt.value,
+    editable: !range && amt.style.display !== 'none',
+    saves: amt.value,
+  };
+};
 let failed = 0;
 const ok = (name, cond, extra) => {
   if (!cond) failed++;
@@ -84,7 +101,7 @@ process.on('exit', () => {
   let placed = 0, labelled = 0, toggles = 0;
   cols.forEach(c => {
     const pill = c.querySelector('.slot-pill');
-    const box  = c.querySelector('.slot-rung-box');
+    const box  = c.querySelector('.slot-rung-pill');
     if (pill && box && Array.from(c.children).indexOf(pill) <
                        Array.from(c.children).indexOf(box)) placed++;
     const cb = pill && pill.querySelector('input.slot-lineup-cb');
@@ -98,6 +115,15 @@ process.on('exit', () => {
      d.querySelectorAll('.slot-styles-row .slot-lineup-col').length === 0 &&
      d.querySelectorAll('.slot-styles-row .slot-pill').length === 1);
   ok('no separate ladder strip', d.querySelectorAll('.slot-pay-ladder-row').length === 0);
+  ok('each fee is the pay pill\'s own green box',
+     d.querySelectorAll('.slot-rung-pill.slot-pay-pill').length === 4 &&
+     d.querySelectorAll('.slot-rung-pill .slot-pay-symbol').length === 4);
+  ok('the pay box shows the range, not one figure',
+     payBox(w).shown === '$200 – $400', JSON.stringify(payBox(w)));
+  ok('the pay box is not editable while the fees are',
+     payBox(w).editable === false);
+  ok('the save still gets a parseable number (the lowest rung)',
+     payBox(w).saves === '200', payBox(w).saves);
   ok('payload carries the rungs',
      JSON.stringify(w.gfGigPay.payload()) ===
      '{"pay_ladder":{"Solo":"200","Duo":"200","Trio":"300","Full Band":"400"}}',
@@ -110,34 +136,78 @@ process.on('exit', () => {
   ok('re-sync keeps a typed figure',
      d.querySelector('[data-rung="Trio"]').value === '325');
 
+  ok('retyping a rung moves the range',
+     (d.querySelector('[data-rung="Trio"]')
+       .dispatchEvent(new w.Event('input', { bubbles: true })),
+      payBox(w).shown === '$200 – $400'), payBox(w).shown);
+  d.querySelector('[data-rung="Solo"]').value = '150';
+  d.querySelector('[data-rung="Solo"]')
+   .dispatchEvent(new w.Event('input', { bubbles: true }));
+  ok('a cheaper rung lowers the range', payBox(w).shown === '$150 – $400',
+     payBox(w).shown);
+
   // 3. untick a lineup -> its fee goes, the others stay
   const duo = Array.from(d.querySelectorAll('.slot-lineup-cb')).find(c => c.value === 'Duo');
   duo.checked = false;
   duo.dispatchEvent(new w.Event('change', { bubbles: true }));
   ok('unticking removes only that fee',
-     rungs(w).join(' ') === 'Solo=200 Trio=325 Full Band=400', rungs(w).join(' '));
+     rungs(w).join(' ') === 'Solo=150 Trio=325 Full Band=400', rungs(w).join(' '));
 
-  // 4. down to one lineup -> no fees at all, the slot pay pill says it
+  // 4. ONE lineup ticked shows its price under the button too. The venue:
+  //    "if i click only one choice we should still show the price under the
+  //    button same as when 2 are selected, consistent."
   let w2 = await boot('Live Band', ['Full Band'], '200', CARD);
-  ok('one lineup shows no fees', rungs(w2).length === 0);
-  ok('one lineup prefills the pay pill from the card',
-     w2.document.querySelector('.slot-pay-amount').value === '400',
-     w2.document.querySelector('.slot-pay-amount').value);
-  ok('payload stays silent with no rungs',
-     JSON.stringify(w2.gfGigPay.payload()) === '{}');
+  ok('one lineup still shows its price under the button',
+     rungs(w2).join(' ') === 'Full Band=400', rungs(w2).join(' '));
+  ok('one lineup: the pay box shows that figure, not a range',
+     payBox(w2).shown === '$400', payBox(w2).shown);
+  ok('one lineup: one editable price, under the button',
+     payBox(w2).editable === false &&
+     w2.document.querySelectorAll('.slot-pay-rung').length === 1);
+  ok('one lineup still saves a ladder',
+     JSON.stringify(w2.gfGigPay.payload()) === '{"pay_ladder":{"Full Band":"400"}}',
+     JSON.stringify(w2.gfGigPay.payload()));
+
+  // 4b. no lineup ticked -> unfinished slot, editable pay box as before
+  let w2b = await boot('Live Band', [], '200', CARD);
+  ok('no lineup ticked: no fees, pay box editable',
+     rungs(w2b).length === 0 && payBox(w2b).editable === true &&
+     payBox(w2b).shown === '200', JSON.stringify(payBox(w2b)));
+  ok('no lineup ticked: payload silent',
+     JSON.stringify(w2b.gfGigPay.payload()) === '{}',
+     JSON.stringify(w2b.gfGigPay.payload()));
+
+  // 4c. unticking the last lineup gives the editable box back
+  const only = Array.from(w2.document.querySelectorAll('.slot-lineup-cb'))
+    .find(c => c.value === 'Full Band');
+  only.checked = false;
+  only.dispatchEvent(new w2.Event('change', { bubbles: true }));
+  ok('unticking the last lineup restores the editable pay box',
+     payBox(w2).editable === true && rungs(w2).length === 0,
+     JSON.stringify(payBox(w2)));
+
+  // 4d. Door Split owns the pay, so the rungs step aside
+  let w2d = await boot('Live Band', LINEUPS, '200', CARD);
+  const door = w2d.document.querySelector('.slot-door-checkbox');
+  door.checked = true;
+  door.dispatchEvent(new w2d.Event('change', { bubbles: true }));
+  ok('door split hides the rungs and restores the pay box',
+     rungs(w2d).length === 0 && payBox(w2d).editable === true,
+     JSON.stringify(payBox(w2d)));
 
   // 5. DJ -> no lineup fees, pay pill from the single-fee card cell
   let w3 = await boot('DJ', [], '200', CARD);
   ok('DJ gets no lineup fees', rungs(w3).length === 0);
-  ok('DJ prefills from the card', w3.document.querySelector('.slot-pay-amount').value === '250',
-     w3.document.querySelector('.slot-pay-amount').value);
+  ok('DJ prefills from the card and stays editable',
+     payBox(w3).shown === '250' && payBox(w3).editable === true,
+     JSON.stringify(payBox(w3)));
 
   // 6. a venue with no rate card is untouched
   let w4 = await boot('Live Band', LINEUPS, '200', { configured: false });
   ok('no card: no fees, no columns',
      rungs(w4).length === 0 && w4.document.querySelectorAll('.slot-lineup-col').length === 0);
-  ok('no card: pay pill left alone',
-     w4.document.querySelector('.slot-pay-amount').value === '200');
+  ok('no card: pay box left alone and editable',
+     payBox(w4).shown === '200' && payBox(w4).editable === true);
 
   // 7b. a slot row that arrives AFTER mount (editor opening an existing
   //     gig, "Add Slot", a recurring series populating the list) must get
@@ -166,4 +236,6 @@ process.on('exit', () => {
   await new Promise(r => setTimeout(r, 5));
   ok('load() shows the gig\'s own figures',
      rungs(w5).join(' ') === 'Solo=250 Duo=250 Trio=350 Full Band=500', rungs(w5).join(' '));
+  ok('load() moves the range to the gig\'s own figures',
+     payBox(w5).shown === '$250 – $500', payBox(w5).shown);
 })();

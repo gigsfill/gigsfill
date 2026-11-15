@@ -1076,3 +1076,38 @@ def test_the_pill_column_css_is_still_there():
     assert "flex-direction: column" in block, (
         "without this the fee renders BESIDE its pill, not under it")
     assert "input.slot-pay-rung" in css, "the fee input needs its own styling"
+
+
+def test_a_one_lineup_gig_keeps_a_one_rung_ladder(db):
+    """Newly reachable: the editor now prices a lone ticked lineup too, so a
+    full-band-only gig arrives with a single rung instead of a flat `pay`.
+    It must resolve to that rung, and must NOT prompt -- one choice is not a
+    question."""
+    db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
+                    "email, password_hash, is_admin) VALUES "
+                    "(733, 'V', 'O', 'onerung@example.com', 'x', 'false')"))
+    db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name) "
+                    "VALUES (97, 733, 'One Rung Room')"))
+    db.execute(text("""INSERT INTO gigs (id, venue_id, date, pay, artist_type,
+                            band_formats, status, is_multi_slot, pay_full_band)
+                       VALUES (970, 97, '2099-04-04', 200, 'Live Band',
+                            'Full Band', 'open', 1, 40000)"""))
+    db.commit()
+    gig = dict(db.execute(text("""SELECT id, pay, band_formats, artist_type,
+                                         pay_solo, pay_duo, pay_trio,
+                                         pay_full_band
+                                    FROM gigs WHERE id = 970"""))
+               .mappings().first())
+
+    assert gp.has_ladder(gig) is True
+    assert gp.accepted_lineups(gig) == ["Full Band"]
+    # The rung, not the $200 that is only a fallback for a blank one.
+    assert gp.base_pay_cents(gig, "Full Band") == 40000
+
+    band = {"id": 1, "band_formats": "Solo,Duo,Trio,Full Band"}
+    assert gp.choices_for_artist(gig, band) == ["Full Band"]
+    assert gp.best_for(gig, band) == ("Full Band", 40000)
+
+    # A solo-only act still cannot take it -- one rung does not widen access.
+    solo = {"id": 2, "band_formats": "Solo"}
+    assert gp.choices_for_artist(gig, solo) == []
