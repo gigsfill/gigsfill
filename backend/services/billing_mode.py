@@ -84,6 +84,30 @@ def is_free_trial(db, venue_id):
     return (row["billing_mode"] or "").strip().lower() != SELF_PAY
 
 
+def current_mode(db, venue_id):
+    """This venue's arrangement right now, with no gig in hand.
+
+    The three-way answer -- full service, self-pay, or free trial -- for
+    surfaces that describe the arrangement rather than settle a gig: the
+    setup checklist, the card panes, a contract preview. For anything
+    about money that has already happened, `mode_for_gig` is the
+    authority, because the arrangement in force when the gig ENDED is the
+    one that governs it.
+
+    Falls back to full service, the default and the safe direction to be
+    wrong in: it is the arrangement that promises the artist a payout
+    GigsFill would in fact make.
+    """
+    from backend.utils import utcnow_naive
+    try:
+        if is_free_trial(db, venue_id):
+            return FREE_TRIAL
+        return mode_at(db, venue_id, utcnow_naive())
+    except Exception as err:
+        logger.warning("current_mode fell back for venue %s: %s", venue_id, err)
+        return FULL_SERVICE
+
+
 def gig_end_utc(db, gig_id):
     """When this gig finishes, as naive UTC. None if it cannot be worked out.
 

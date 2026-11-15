@@ -125,6 +125,33 @@ AFFILIATE_TASKS = [
 ]
 
 
+def _venue_payments_description(db, venue_id, default):
+    """The Payments task, in the venue's own arrangement.
+
+    2026-11-15, converting the first demo venue into a real one. The task
+    read "Enter your Venue's credit card with Stripe. Artists will be paid
+    from this card." — which is the OPPOSITE of what happens on self-pay,
+    where the venue settles with the artist on the night and the card is
+    only billed for the monthly booking fee. This is the first screen a new
+    venue meets, and getting a venue's own money backwards on it is not a
+    wording quibble.
+
+    The card stays mandatory in every arrangement, so only the sentence
+    changes. Wording follows venue-billing-mode.js, which is where a venue
+    reads about the two arrangements.
+    """
+    from backend.services import billing_mode as bm
+    mode = bm.current_mode(db, venue_id)
+    if mode == bm.SELF_PAY:
+        return ("Enter your Venue's credit card with Stripe. You pay your "
+                "artists directly, so this card is only billed for your "
+                "monthly GigsFill booking fee.")
+    if mode == bm.FREE_TRIAL:
+        return ("Enter your Venue's credit card with Stripe. Nothing is "
+                "charged to it while your free trial runs.")
+    return default
+
+
 def _check_venue_mandatory(db, entity_id, task_key):
     """Check if a mandatory venue task is actually complete"""
     if task_key == "payments":
@@ -265,10 +292,14 @@ def get_onboarding_checklist(entity_type: str, entity_id: int,
         if not completed:
             all_complete = False
 
+        description = task["description"]
+        if entity_type == "venue" and task["key"] == "payments":
+            description = _venue_payments_description(db, entity_id, description)
+
         result.append({
             "key": task["key"],
             "title": task["title"],
-            "description": task["description"],
+            "description": description,
             "mandatory": task["mandatory"],
             "completed": completed,
         })

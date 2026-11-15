@@ -248,6 +248,33 @@
     wrap.querySelector(".gf-bm-ok").focus();
   }
 
+  /* How this venue's card actually behaves, in one sentence.
+   *
+   * 2026-11-15. The card pane, the save confirmation and the "add a card
+   * before creating gigs" gate all said "charged the day after each gig" --
+   * true on full service, and the opposite of the truth on self-pay, where
+   * the venue pays the artist on the night and the card carries only the
+   * monthly booking fee. Exported rather than re-derived in each place, and
+   * it reads the mode this panel has already fetched, so there is one
+   * request and one answer. Unknown mode falls back to the full-service
+   * sentence: that is the default arrangement, and it is the direction that
+   * does not promise a venue that GigsFill will stay out of its money. */
+  function cardChargeSentence() {
+    if (window._venueBillingMode === "self_pay")
+      return "You pay your artists directly, so this card is billed monthly " +
+             "for your GigsFill booking fees.";
+    if (window._venueBillingMode === "free_trial")
+      return "Nothing is charged to this card while your free trial runs.";
+    return "Your card is charged the day after each gig. The artist is paid " +
+           "right after.";
+  }
+  window.gfCardChargeSentence = cardChargeSentence;
+
+  function syncCardCopy() {
+    var el = document.getElementById("venueCardChargeNote");
+    if (el) el.textContent = cardChargeSentence();
+  }
+
   function venueId() {
     var m = /[?&]venue_id=(\d+)/.exec(window.location.search);
     if (m) return m[1];
@@ -296,6 +323,8 @@
             if (!r.ok) throw new Error("load failed");
             return r.json();
           });
+      window._venueBillingMode = (state && state.mode) || null;
+      syncCardCopy();
       render();
     } catch (err) {
       box.innerHTML = '<div class="gf-bill-locked">Could not load your billing ' +

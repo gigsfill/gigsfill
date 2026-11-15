@@ -337,7 +337,12 @@ async function venueSaveCard() {
       body: JSON.stringify({ payment_method_id: result.setupIntent.payment_method })
     });
     if (!saveRes.ok) throw new Error('Failed to save card on file');
-    showPaymentModal('Card Saved', 'Your card has been securely saved. It will be charged the day after each gig is performed.', 'success');
+    // The second sentence depends on who pays the artist — see
+    // gfCardChargeSentence in venue-billing-mode.js. Falls back to the
+    // full-service wording if that panel has not loaded.
+    showPaymentModal('Card Saved', 'Your card has been securely saved. ' +
+      (window.gfCardChargeSentence ? window.gfCardChargeSentence()
+        : 'It will be charged the day after each gig is performed.'), 'success');
     setTimeout(function() { loadVenueCard(); }, 500);
   } catch (e) {
     showPaymentModal('Card Setup Failed', e.message || 'Failed to save card. Please try again.', 'error');
@@ -534,8 +539,10 @@ function checkVenuePaymentMethod() {
   if (cardDisplay && cardDisplay.style.display !== 'none') {
     return true;
   }
-  showPaymentModal('Payment Method Required', 
-    'Please add a payment card in the <strong>Payments</strong> tab before creating gigs. Your card will be charged the day after each gig is performed.', 
+  showPaymentModal('Payment Method Required',
+    'Please add a payment card in the <strong>Payments</strong> tab before creating gigs. ' +
+    (window.gfCardChargeSentence ? window.gfCardChargeSentence()
+      : 'Your card will be charged the day after each gig is performed.'),
     'warning');
   return false;
 }

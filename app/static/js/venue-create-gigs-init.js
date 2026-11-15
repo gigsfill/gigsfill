@@ -83,18 +83,12 @@ function goToPaymentSettings() {
   window.scrollTo(0, 0);
 }
 
-function checkVenuePaymentMethod() {
-  // Check if venue has a saved Stripe card
-  const cardDisplay = document.getElementById('venueCurrentCard');
-  if (!cardDisplay || cardDisplay.style.display === 'none') {
-    alert('Please add a payment card in the Payments tab before booking gigs.');
-    return false;
-  }
-  return true;
-}
-
-// Make it globally available for the external JS
-window.checkVenuePaymentMethod = checkVenuePaymentMethod;
+// checkVenuePaymentMethod lived here too, an older copy that used alert()
+// and knew about neither demo venues nor who pays the artist. This file is
+// not deferred, so it ran FIRST and the deferred copy in
+// venue-stripe-payment.js overwrote it — the live gate was always that one,
+// and this one was a trap waiting for a change in script order. Removed
+// 2026-11-15; venue-stripe-payment.js is the single definition.
 
 // === Block 3 of 4 ===
 // ================================

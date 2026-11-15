@@ -8,6 +8,33 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-15p (The first demo venue became a real one — what had to be un-faked first):**
+
+  The owner: *"wolfe canyon is in! can you convert the fake site we have now into a real site? i can then add he email address so she can take control."*
+
+  **Flipping `is_test` is not the job; it is the last step.** `tools/make_demo_venue.py` exists to make a venue's own room look lived-in, so everything invented for that purpose becomes a claim about a real business the moment the flag drops. The survey of venue #19 found six such things, and the order matters: with `is_test = 0`, its open nights enter public gig search and the daily open-gig digest to real artists in range, so a real act could book a date the venue never offered.
+
+  * **16 gigs** — 11 held by placeholder acts ("Bon Jovi (Fake Artist)"), 5 open and in the future. Deleted on the owner's instruction (clean slate), through `delete_gig_completely` so nothing was orphaned.
+  * **`pro_certified = 1`** — not a badge. The checkbox behind it is a **representation and warranty** that the venue holds active ASCAP / BMI / SESAC / GMR licences, and it publishes "Status: PRO Certified" on the public profile (`venue-profile-v2.js:354`). Nobody can give that warranty on a venue's behalf. Cleared.
+  * **10 approved preferred acts** — 8 placeholders plus the platform owner's own two bands, seeded so the mockup could be exercised end to end. Approved means "books without asking": a standing permission the real owner never granted.
+  * **A 4★ venue review** written the same day with no text, which set `avg_rating` on the public page. Deleted; the rating is recomputed from what survives rather than zeroed, since a promoted venue may carry a genuine one.
+  * **The demo Stripe ids** (`pm_DEMO_WOLFECANYON_NOT_REAL` and the customer beside it) — deliberately fake, because the suspension guard only checks the column is non-empty.
+  * **The faked setup gates** — 3 `onboarding_visits` rows and a `venue_tax_settings` row. Removing them restores the real first run, which is what should greet a new owner.
+
+  Kept, deliberately: the profile (real address, description, website, Instagram, 4 uploaded photos), the timezone, the rate card and default pay, the billing mode and its history. Those are the venue's own facts — which is why the mockup was worth showing.
+
+  **`tools/promote_demo_venue.py`** (new) does all of it, dry-run by default, and then **audits itself** the way `make_demo_venue.py` audits privacy: eight assertions that nothing fabricated survived, plus a plain statement of what is now publicly true. Rehearsed end to end on a copy of production before it touched the real database.
+
+  **`make_demo_venue.py` now refuses a promoted venue.** It is idempotent in the wrong direction: a re-run would post invented nights onto a live calendar, book placeholder acts against a real business and re-insert the fake payment ids — and with `is_test` off, those nights go straight to real artists. Exit 3, nothing written.
+
+  **A venue was being told the opposite of the truth about its own money.** The setup checklist's Payments task — the first screen a new venue meets — read *"Artists will be paid from this card"* for every venue. Wolfe Canyon is **self-pay**: it pays the artist on the night, and the card carries only the monthly booking fee. The same wording was in three more places (the card pane, the save confirmation, the create-gig gate). All four now follow the arrangement, via `billing_mode.current_mode()` (new, the three-way venue-level answer, pinned by a test to agree with the `_billing_state` behind the Payments panel) and `gfCardChargeSentence()` in `venue-billing-mode.js`. The card stays mandatory in every mode — only the sentence changes.
+
+  **Found while reading that path:** `/payment-status` auto-suspends a real venue with no card and knows only about `is_test`, so a suspended venue is hidden from search and the digest. It is self-healing (saving a card reactivates), and the suspension modal defers to the checklist while that is incomplete — but it means **a new venue is invisible until it adds a card**, which is worth knowing rather than discovering. Also removed the older shadowed copy of `checkVenuePaymentMethod` in `venue-create-gigs-init.js`, which used `alert()` and knew about neither demo venues nor billing mode; that file is not deferred, so the deferred copy had always won and this one was a trap waiting for a change in script order.
+
+  **The hand-over itself needs no shared password for the first step:** the platform owner's account is already an `entity_users` member of venue #19, so the Users tab → + Invite User reaches her from their own login. Making her the *owner* is a second step that only the current owner can take (`/transfer-owner`), and it demotes the demo shell account to `admin` rather than removing it — so that account, whose password is in `tools/make_demo_venue.py`, stays on her team until it is removed.
+
+  1629 passing (12 new in `tests/test_venue_handover.py`, including the shipped card copy under node). Doc sections updated: this changelog.
+
 - **2026-11-15o (Three senders had the rows and not the data — found by rendering the mail, not reading it):**
 
   The owner: *"alot of the emails i received, cancelled gigs booked gigs, didnt have lineup and artist type listed. check them all again."* They were right, and my three previous passes had all declared this done.

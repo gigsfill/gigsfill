@@ -355,6 +355,28 @@ def main():
     spec = VENUES[args.venue]
     uid, new_u = _upsert_user(db, spec)
     vid, new_v = _upsert_venue(db, uid, spec["venue"])
+
+    # Never re-fake a venue that has been handed over. Once
+    # `tools/promote_demo_venue.py` has turned one of these into a real
+    # venue (`is_test = 0`), this script is idempotent in the wrong
+    # direction: it would post invented nights onto a live calendar, book
+    # placeholder acts against a real business, put them back on My
+    # Artists and re-insert the fake Stripe ids -- and with `is_test` off,
+    # the open nights would go straight into public gig search and into
+    # the open-gig digest to real artists. Refuse, loudly. 2026-11-15.
+    if not new_v:
+        is_demo = db.execute(text("SELECT COALESCE(is_test, 0) FROM venues "
+                                  "WHERE id = :v"), {"v": vid}).scalar()
+        if not is_demo:
+            print(f"  REFUSING: venue #{vid} ({spec['venue']['venue_name']}) is a "
+                  f"REAL venue now (is_test = 0).")
+            print("  This tool fabricates gigs, bookings and payment ids. Running "
+                  "it here would")
+            print("  publish invented nights to real artists. Nothing was changed.")
+            db.rollback()
+            db.close()
+            sys.exit(3)
+
     _clear_setup_gates(db, vid)
     until = None
     if args.until:
