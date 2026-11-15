@@ -135,15 +135,25 @@ def has_ladder(gig_row):
 def accepted_lineups(gig_row, slot_row=None):
     """Which lineups may book this gig (or this slot of it).
 
-    A gig with a ladder accepts exactly the lineups it priced -- an unpriced
-    lineup is a lineup the venue is not accepting, so the field does double
-    duty. A flat gig falls back to `band_formats`, whose per-slot value wins
-    when a slot carries one, because a multi-slot gig can want a duo at 7
-    and a full band at 9.
+    Always `band_formats` -- the multi-select the venue actually ticked when
+    it created the gig. The ladder only sets PRICES.
+
+    2026-11-15, revised same day: the first cut had an unpriced rung mean
+    "not accepting that lineup", so the fee field did double duty. The
+    venue's objection was that this is confusing, and it is right -- it
+    conflates "what I pay a full band" with "whether I'll book one", which
+    are set in two different places and read naturally in neither. Worse, on
+    the rate card the same rule would have meant a venue that left DJ blank
+    was somehow refusing DJs, when in truth it just never creates a DJ gig
+    and the fee is never consulted.
+
+    So: what a gig accepts lives on the gig, where the venue set it. An
+    unpriced rung on an accepted lineup falls back to the flat `pay`, which
+    is the same answer that lineup got before any of this existed.
+
+    The slot's own `band_formats` wins when it carries one, because a
+    multi-slot night can want a duo at 7 and a full band at 9.
     """
-    ladder = ladder_from_row(gig_row)
-    if ladder:
-        return [l for l in LINEUPS if l in ladder]
     raw = (slot_row or {}).get("band_formats") or (gig_row or {}).get("band_formats")
     return parse_formats(raw)
 
@@ -249,23 +259,66 @@ def rate_card(db, venue_id):
     return out
 
 
+def default_pay_cents(db, venue_id):
+    """The venue's single Default Pay, in cents, or None.
+
+    What a blank rung falls back to. Returned to the rate-card form so it can
+    show the fallback rather than silently prefilling every cell with it.
+    """
+    try:
+        raw = db.execute(
+            text("SELECT default_pay_dollars FROM venues WHERE id = :v"),
+            {"v": int(venue_id)}
+        ).scalar()
+    except Exception:
+        return None
+    if raw is None:
+        return None
+    try:
+        return int(round(float(raw) * 100))
+    except (TypeError, ValueError):
+        return None
+
+
 def ladder_for_new_gig(db, venue_id, artist_type, fallback_pay_dollars=None):
     """{column: cents} to write onto a new Live Band gig, or {} for none.
 
     Returns {} for the five single-fee artist types and for a venue with no
-    rate card, so an untiered venue keeps posting flat gigs exactly as it
-    does today.
+    rate card at all, so an untiered venue keeps posting flat gigs exactly
+    as it does today.
+
+    A venue that filled in only SOME rungs gets a complete ladder, with the
+    blanks taken from its Default Pay. That is the reading a venue expects
+    from "full bands cost me $400": full bands cost $400 and everyone else
+    costs the usual. The alternative -- pricing only the rungs that were
+    typed -- would have made a half-filled card quietly change which acts
+    could book, which is the confusion this revision removes.
     """
     if _norm(artist_type) != _norm(MULTI_LINEUP_TYPE):
         return {}
     card = rate_card(db, venue_id).get(MULTI_LINEUP_TYPE) or {}
     if not card:
         return {}
+
+    fallback = fallback_pay_dollars
+    if fallback is None:
+        try:
+            fallback = db.execute(
+                text("SELECT COALESCE(default_pay_dollars, 0) FROM venues WHERE id = :v"),
+                {"v": int(venue_id)}
+            ).scalar()
+        except Exception:
+            fallback = None
+    try:
+        fallback_cents = int(round(float(fallback or 0) * 100))
+    except (TypeError, ValueError):
+        fallback_cents = 0
+
     out = {}
     for lineup, col in zip(LINEUPS, LADDER_COLUMNS):
         cents = card.get(lineup)
         if cents is None:
-            continue
+            cents = fallback_cents
         out[col] = int(cents)
     return out
 

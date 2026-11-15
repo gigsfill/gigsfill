@@ -1375,17 +1375,19 @@ document.addEventListener("DOMContentLoaded", init);
 
 
 /* ── Per-lineup rate card (2026-11-15) ──────────────────────────────────
-   A venue's standing fees, one cell per (act type, lineup). The problem
-   it solves: one published figure was serving as both the offer and the
+   A venue's standing fees, one cell per (act type, lineup). The problem it
+   solves: one published figure was serving as both the offer and the
    filter, so a full band saw $200 on a gig open to every lineup and moved
    on, and the venue never learned it would have paid $400.
 
-   This writes ONLY the rate card. It never touches a posted gig — new
-   gigs snapshot these numbers at creation precisely so that raising a
-   fee here can't silently re-price gigs artists are already looking at.
+   These are DEFAULTS for new gigs and nothing more. A blank cell means "no
+   separate default — use Default Pay"; it does not hide a lineup or an act
+   type anywhere. What a gig accepts is set on the gig, and a venue that
+   never books DJs simply never uses the DJ fee.
 
-   Blank means "not booking that lineup", which is a real answer and
-   deliberately different from 0. */
+   This writes ONLY the rate card. New gigs snapshot these numbers at
+   creation precisely so that raising a fee here can't silently re-price
+   gigs artists are already looking at. */
 (function () {
   "use strict";
 
@@ -1394,36 +1396,43 @@ document.addEventListener("DOMContentLoaded", init);
     return (Number(cents) / 100).toFixed(2).replace(/\.00$/, "");
   }
 
+  function esc(v) {
+    return String(v === null || v === undefined ? "" : v)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  // Markup mirrors .pay-fields above it ($ then input) so a fee here reads
+  // the same as Default Pay; styling lives in the page's .rate-grid rules
+  // rather than inline, to stay with the page if its palette changes.
   function cell(key, label, value) {
-    const safeKey = String(key).replace(/"/g, "&quot;");
-    const safeLabel = String(label).replace(/</g, "&lt;");
     return (
-      '<label style="display:flex;flex-direction:column;gap:3px;font-size:0.8rem;">' +
-        '<span style="opacity:0.85;">' + safeLabel + '</span>' +
-        '<span style="display:flex;align-items:center;gap:4px;">' +
-          '<span style="opacity:0.6;">$</span>' +
-          '<input type="text" inputmode="decimal" data-rate-key="' + safeKey + '"' +
-          ' value="' + String(value).replace(/"/g, "&quot;") + '"' +
-          ' placeholder="—" style="width:100%;min-width:0;" />' +
+      '<label>' +
+        '<span>' + esc(label) + '</span>' +
+        '<span class="rate-input-row">' +
+          '<span>$</span>' +
+          '<input type="text" inputmode="decimal" data-rate-key="' + esc(key) + '"' +
+          ' value="' + esc(value) + '" placeholder="—" />' +
         '</span>' +
       '</label>'
     );
   }
 
   async function initRateCard() {
-    const block = document.getElementById("rateCardBlock");
-    if (!block) return;
-    const venueId = (window.getVenueId ? window.getVenueId() : null) ||
-      new URLSearchParams(location.search).get("venue_id") ||
-      new URLSearchParams(location.search).get("id");
-    if (!venueId) { block.style.display = "none"; return; }
-
     const toggle = document.getElementById("rateCardToggle");
-    const fields = document.getElementById("rateCardFields");
+    const block = document.getElementById("rateCardBlock");
+    if (!toggle || !block) return;
+    const venueId = (window.getVenueId ? window.getVenueId() : null) ||
+      new URLSearchParams(location.search).get("venue_id");
+    if (!venueId) return;
+
     const lineupWrap = document.getElementById("rateCardLineups");
     const singleWrap = document.getElementById("rateCardSingles");
     const status = document.getElementById("rateCardStatus");
-    const saveBtn = document.getElementById("rateCardSave");
+
+    toggle.addEventListener("change", () => {
+      block.classList.toggle("hidden", !toggle.checked);
+    });
 
     let card;
     try {
@@ -1433,7 +1442,6 @@ document.addEventListener("DOMContentLoaded", init);
       // with no explanation — a venue that can't price by lineup should be
       // told why.
       status.textContent = (err && err.message) || "Couldn't load your rate card.";
-      fields.classList.remove("hidden");
       return;
     }
 
@@ -1447,32 +1455,53 @@ document.addEventListener("DOMContentLoaded", init);
     // Open the section when the venue already prices by lineup, so saved
     // numbers are never hidden behind a collapsed checkbox.
     toggle.checked = !!card.configured;
-    fields.classList.toggle("hidden", !toggle.checked);
-    toggle.addEventListener("change", () => {
-      fields.classList.toggle("hidden", !toggle.checked);
-    });
+    block.classList.toggle("hidden", !toggle.checked);
 
-    saveBtn.addEventListener("click", async () => {
+    // Autosave, matching bindAutosave above: debounced input + blur, Enter
+    // blurs. `set_rate_card` replaces a venue's rows wholesale, so every
+    // save sends all nine cells — reading them off the DOM each time keeps
+    // that correct no matter which one the venue just touched.
+    //
+    // Unticking the checkbox only collapses the section; it does not clear
+    // the card. Wiping nine saved fees as a side effect of hiding them
+    // would be a destructive accident waiting to happen — a venue that
+    // wants to stop pricing by lineup empties the cells.
+    let saveTimer = null;
+    let flashTimer = null;
+
+    async function saveCard() {
       const payload = { live_band: {}, single: {} };
       block.querySelectorAll("[data-rate-key]").forEach((inp) => {
-        const [kind, name] = inp.getAttribute("data-rate-key").split(":");
+        const parts = inp.getAttribute("data-rate-key").split(":");
         const v = inp.value.trim();
-        if (kind === "live") payload.live_band[name] = v === "" ? null : v;
-        else payload.single[name] = v === "" ? null : v;
+        if (parts[0] === "live") payload.live_band[parts[1]] = v === "" ? null : v;
+        else payload.single[parts[1]] = v === "" ? null : v;
       });
-      status.textContent = "Saving…";
-      saveBtn.disabled = true;
       try {
-        const out = await window.apiPutSafe(
-          `/api/venues/${venueId}/rate-card`, payload);
-        status.textContent = out && out.cells
-          ? `Saved — ${out.cells} fee${out.cells === 1 ? "" : "s"} set.`
-          : "Saved — no fees set, so new gigs use your default pay.";
+        await window.apiPutSafe(`/api/venues/${venueId}/rate-card`, payload);
+        status.textContent = "Saved";
+        clearTimeout(flashTimer);
+        flashTimer = setTimeout(() => { status.textContent = ""; }, 1600);
       } catch (err) {
+        // Louder than the rest of the page deliberately: these are fees that
+        // land on real bookings, so a failure must not look like a save.
         status.textContent = (err && err.message) || "Couldn't save that.";
-      } finally {
-        saveBtn.disabled = false;
+        console.error("rate card save failed", err);
       }
+    }
+
+    block.querySelectorAll("[data-rate-key]").forEach((inp) => {
+      inp.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { e.preventDefault(); inp.blur(); }
+      });
+      inp.addEventListener("input", () => {
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(saveCard, 500);
+      });
+      inp.addEventListener("blur", () => {
+        clearTimeout(saveTimer);
+        saveCard();
+      });
     });
   }
 

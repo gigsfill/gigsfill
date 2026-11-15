@@ -34,6 +34,12 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   **The post-show correction reuses `door_settle.py`'s shape** rather than inventing a window: `POST /api/gigs/{gig_id}/slots/{slot_id}/relineup`, venue only, gated on **money state, not time state** — the parent `venue_charge` must still be `scheduled`, which stays correct whether the charge runs early or late. It touches only `transactions.amount_cents` plus an audit note and then calls `_recompute_gig_fees`; writing `artist_payout_cents` / `venue_charge_cents` directly is the bug documented at `door_settle.py:127`. The window is real: `payment_processing_hour = 17` America/Los_Angeles, so a gig ending at 22:00 is charged at 5pm the next day — about **19 hours** for the manager who saw a duo arrive. Where no contract exists, that correction is the only control; Enegren Brewing (venue 20) has no `venue_contracts` row at all, so the case is already in the data.
 
+  **Revised the same day, on the venue's objection.** The first cut had an unpriced rung mean *"not accepting that lineup"*, so the fee field did double duty. The venue's complaint was that this is confusing, and it is right: it conflates *"what I pay a full band"* with *"whether I'll book one"*, which are set in two different places and read naturally in neither. On the rate card the same rule was worse — a venue that left DJ blank would have been "refusing DJs", when in truth it never creates a DJ gig and the fee is never consulted. So **`band_formats` decides what a gig accepts, always; the ladder only sets prices.** An accepted-but-unpriced rung falls back to the flat `pay` — the same answer it got before any of this existed. A half-filled rate card now yields a *complete* ladder, blanks taken from the venue's Default Pay, because "full bands cost me $400" means full bands cost $400 and everyone else costs the usual.
+
+  **The rate card autosaves** like every other field on the venue edit page — debounced input plus blur, Enter blurs, no Save button. `set_rate_card` replaces a venue's rows wholesale, so every save sends all nine cells, read off the DOM each time. Unticking the disclosure checkbox only collapses the section; it does **not** clear the card, because wiping nine saved fees as a side effect of hiding them is a destructive accident waiting to happen. Blank cells come back blank rather than prefilled from Default Pay: blank *means* "use Default Pay", so seeding every cell with that figure would say nothing while looking like a decision, and the first blur would write nine identical fees nobody asked for.
+
+  **The gig modal carries the rungs.** A single "$300, any lineup" line in the modal was the same problem one screen further in. The venue header gets a **Pay by lineup** row with every rung — it is their gig and their decision. An artist gets the same rungs with the ones they can actually take highlighted and the rest dimmed, plus a line saying they will pick theirs when they book; four numbers with no indication of which is yours is the original confusion in a new costume. On the artist side the priced ladder **replaces** the bare "Lineup: Solo, Duo, Trio, Full Band" list, since naming lineups without their fees is exactly what sent a full band away from a $200 headline. Each booked slot's pay pill now also carries its `booked_lineup`, because $400 alone does not say whether that is a full band at the full-band rate or a duo somebody needs to correct.
+
   **Still Phase 2:** per-recipient blast figures (if a blast still quotes the gig base, the feature is void on the main acquisition channel), and a warning to the venue at post time — *"6 of the 8 bands within 20 miles only play as a full band; at $200 most will pass"* — which is the feedback loop that was actually missing. Full spec in `spec-per-lineup-pay.md`.
 
   Doc sections updated: data model (gigs, gig_slots, new `venue_default_fees`), routes (`lineup_fees.py`, booking, contracts), booking flow, frontend pages. 48 new tests, 1558 passing.
@@ -5123,9 +5129,11 @@ venue_default_fees                   ← the venue's standing fees (2026-11-15)
 
 Nine cells, not 24: only `Live Band` splits into Solo/Duo/Trio/Full Band; `DJ`,
 `Comedian`, `Trivia Host`, `Open Mic MC` and `Karaoke MC` carry one fee each
-with `lineup` NULL. Replaced wholesale by `gig_pay.set_rate_card`, so clearing
-a cell really stops that lineup being offered on future gigs rather than
-leaving a stale figure behind. **Read only when creating a gig** — nothing
+with `lineup` NULL. Replaced wholesale by `gig_pay.set_rate_card`, so a cell
+cleared in the form is really gone rather than left behind as a stale figure.
+A blank cell means **"no separate default — use the venue's Default Pay"**; it
+hides nothing and refuses nothing, and an act type a venue never books simply
+never consults its fee. **Read only when creating a gig** — nothing
 reads it at display or booking time, which is what stops a venue raising its
 card from re-pricing gigs it has already posted.
 
@@ -5138,8 +5146,10 @@ gigs
   id, venue_id, artist_id (NULL for slot-based until all slots booked),
   date (YYYY-MM-DD string), start_time (HH:MM string), end_time, title, pay (int),
   pay_solo, pay_duo, pay_trio, pay_full_band   ← per-lineup ladder, in CENTS.
-      NULL = not accepting that lineup. All four NULL = a flat gig priced by
-      `pay`, which is every gig from before 2026-11-15. Snapshotted from the
+      Sets PRICES only — what a gig accepts is `band_formats`, as it always
+      was. An accepted lineup with a NULL rung falls back to the flat `pay`.
+      All four NULL = a flat gig priced by `pay`, which is every gig from
+      before 2026-11-15. Snapshotted from the
       venue's rate card at creation and never re-read from it, so editing the
       card cannot re-price a gig already published. Resolve ONLY through
       backend/services/gig_pay.py.

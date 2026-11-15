@@ -51,37 +51,45 @@ def test_slot_pay_beats_gig_pay_on_a_flat_gig():
 # ── the ladder ────────────────────────────────────────────────────────────
 
 def test_each_lineup_gets_its_own_price():
-    gig = {"pay": 200, "pay_solo": 20000, "pay_duo": 20000,
+    gig = {"pay": 200, "band_formats": "Solo,Duo,Trio,Full Band",
+           "pay_solo": 20000, "pay_duo": 20000,
            "pay_trio": 30000, "pay_full_band": 40000}
     assert gp.base_pay_cents(gig, "Solo") == 20000
     assert gp.base_pay_cents(gig, "Trio") == 30000
     assert gp.base_pay_cents(gig, "Full Band") == 40000
 
 
-def test_an_unpriced_lineup_is_not_accepted():
-    """The field does double duty: no price means not offering that lineup.
+def test_an_unpriced_rung_falls_back_to_the_flat_pay():
+    """The ladder PRICES; it does not decide what the gig accepts.
 
-    This is only true of a gig that HAS a ladder — otherwise every legacy
-    gig would accept nothing.
+    The first cut had an unpriced rung mean "not accepting that lineup", so
+    one field did two jobs. That conflates "what I pay a full band" with
+    "whether I'll book one" — set in two different places, and obvious in
+    neither. An accepted-but-unpriced lineup gets the flat figure, which is
+    the same answer it got before any of this existed.
     """
-    gig = {"pay": 400, "pay_full_band": 40000, "pay_trio": 30000,
-           "band_formats": "Solo,Duo,Trio,Full Band"}
+    gig = {"pay": 250, "band_formats": "Solo,Duo,Trio,Full Band",
+           "pay_full_band": 40000, "pay_trio": 30000}
+    assert gp.accepted_lineups(gig) == ["Solo", "Duo", "Trio", "Full Band"]
+    assert gp.base_pay_cents(gig, "Solo") == 25000, "unpriced → the flat pay"
+    assert gp.base_pay_cents(gig, "Full Band") == 40000
+
+
+def test_band_formats_decides_what_a_gig_accepts_not_the_ladder():
+    """A venue narrows a gig on the gig, where it ticked the multi-select."""
+    gig = {"pay": 200, "band_formats": "Trio,Full Band",
+           "pay_solo": 20000, "pay_trio": 30000, "pay_full_band": 40000}
     assert gp.accepted_lineups(gig) == ["Trio", "Full Band"], (
-        "band_formats must not widen a gig that priced only two lineups")
-
-
-def test_the_ladder_overrides_a_stale_band_formats():
-    """A venue that tiers a gig has said something more specific than the
-    multi-select it left on the default."""
-    gig = {"pay": 200, "pay_solo": 20000, "band_formats": "Solo,Duo,Trio,Full Band"}
-    assert gp.accepted_lineups(gig) == ["Solo"]
+        "a priced Solo rung must not make Solo bookable when the gig "
+        "doesn't accept it")
 
 
 # ── the intersection: who may pick what ───────────────────────────────────
 
 def test_a_solo_only_artist_cannot_claim_the_full_band_fee():
     """First line of defence against collecting $400 and arriving alone."""
-    gig = {"pay": 200, "pay_solo": 20000, "pay_full_band": 40000}
+    gig = {"pay": 200, "band_formats": "Solo,Full Band",
+           "pay_solo": 20000, "pay_full_band": 40000}
     solo = {"band_formats": "Solo"}
     assert gp.choices_for_artist(gig, solo) == ["Solo"]
     assert "Full Band" not in gp.choices_for_artist(gig, solo)
@@ -93,14 +101,16 @@ def test_a_full_band_only_artist_has_exactly_one_choice():
     10 of 27 artists at ship time were Full Band only; this is the case the
     whole feature exists for.
     """
-    gig = {"pay": 200, "pay_solo": 20000, "pay_duo": 20000,
+    gig = {"pay": 200, "band_formats": "Solo,Duo,Trio,Full Band",
+           "pay_solo": 20000, "pay_duo": 20000,
            "pay_trio": 30000, "pay_full_band": 40000}
     band = {"band_formats": "Full Band"}
     assert gp.choices_for_artist(gig, band) == ["Full Band"]
 
 
 def test_a_flexible_artist_gets_the_whole_menu():
-    gig = {"pay": 200, "pay_solo": 20000, "pay_trio": 30000, "pay_full_band": 40000}
+    gig = {"pay": 200, "band_formats": "Solo,Trio,Full Band",
+           "pay_solo": 20000, "pay_trio": 30000, "pay_full_band": 40000}
     flex = {"band_formats": "Solo,Duo,Trio,Full Band"}
     assert gp.choices_for_artist(gig, flex) == ["Solo", "Trio", "Full Band"]
 
@@ -111,7 +121,8 @@ def test_an_artist_who_declared_nothing_is_not_locked_out():
     Reading a blank profile as "no lineups" would make those artists unable
     to book at all — a worse failure than trusting an incomplete profile.
     """
-    gig = {"pay": 200, "pay_solo": 20000, "pay_full_band": 40000}
+    gig = {"pay": 200, "band_formats": "Solo,Full Band",
+           "pay_solo": 20000, "pay_full_band": 40000}
     assert gp.choices_for_artist(gig, {"band_formats": None}) == ["Solo", "Full Band"]
     assert gp.choices_for_artist(gig, {}) == ["Solo", "Full Band"]
 
@@ -129,7 +140,8 @@ def test_a_slots_own_formats_narrow_the_choice_on_a_flat_gig():
 def test_the_card_shows_the_best_rung_the_artist_qualifies_for():
     """The artist chooses what to bring, so showing the lowest would
     recreate exactly the bounce this feature exists to stop."""
-    gig = {"pay": 200, "pay_solo": 20000, "pay_duo": 20000,
+    gig = {"pay": 200, "band_formats": "Solo,Duo,Trio,Full Band",
+           "pay_solo": 20000, "pay_duo": 20000,
            "pay_trio": 30000, "pay_full_band": 40000}
     lineup, cents = gp.best_for(gig, {"band_formats": "Solo,Full Band"})
     assert (lineup, cents) == ("Full Band", 40000)
@@ -222,11 +234,25 @@ def test_live_band_without_a_lineup_is_rejected(db):
 # ── snapshotting onto a new gig ───────────────────────────────────────────
 
 def test_a_new_live_band_gig_snapshots_the_card(db):
+    _seed_venue(db, 81)
     gp.set_rate_card(db, 81, [("Live Band", "Solo", 20000),
                               ("Live Band", "Full Band", 40000)])
     db.commit()
-    assert gp.ladder_for_new_gig(db, 81, "Live Band") == {
-        "pay_solo": 20000, "pay_full_band": 40000}
+    assert gp.ladder_for_new_gig(db, 81, "Live Band", fallback_pay_dollars=200) == {
+        "pay_solo": 20000, "pay_duo": 20000,
+        "pay_trio": 20000, "pay_full_band": 40000}
+
+
+def test_a_half_filled_card_completes_from_default_pay(db):
+    """"Full bands cost me $400" means full bands cost $400 and everyone
+    else costs the usual — not that only full bands may book."""
+    _seed_venue(db, 84)
+    db.execute(text("UPDATE venues SET default_pay_dollars = 175 WHERE id = 84"))
+    gp.set_rate_card(db, 84, [("Live Band", "Full Band", 40000)])
+    db.commit()
+    assert gp.ladder_for_new_gig(db, 84, "Live Band") == {
+        "pay_solo": 17500, "pay_duo": 17500,
+        "pay_trio": 17500, "pay_full_band": 40000}
 
 
 def test_the_other_artist_types_get_no_ladder(db):
@@ -339,16 +365,16 @@ def _enrich(row, viewer=None):
 
 def test_the_artist_sees_their_own_rung_as_the_pay():
     """Not a range, and not the solo figure — the number that applies."""
-    row = _enrich({"pay": 200, "pay_solo": 20000, "pay_full_band": 40000},
-                  viewer="Full Band")
+    row = _enrich({"pay": 200, "band_formats": "Solo,Full Band",
+                   "pay_solo": 20000, "pay_full_band": 40000}, viewer="Full Band")
     assert row["pay_lineup"] == "Full Band"
     assert row["pay"] == 400.0
     assert row["pay_summary"] == "$400.00"
 
 
 def test_a_solo_act_sees_the_solo_rung_on_the_same_gig():
-    row = _enrich({"pay": 200, "pay_solo": 20000, "pay_full_band": 40000},
-                  viewer="Solo")
+    row = _enrich({"pay": 200, "band_formats": "Solo,Full Band",
+                   "pay_solo": 20000, "pay_full_band": 40000}, viewer="Solo")
     assert row["pay_lineup"] == "Solo"
     assert row["pay_summary"] == "$200.00"
 
@@ -372,7 +398,8 @@ def test_a_flat_gigs_summary_is_untouched_by_any_of_this():
 
 
 def test_the_accepted_lineups_ride_along_for_the_modal():
-    row = _enrich({"pay": 200, "pay_trio": 30000, "pay_full_band": 40000})
+    row = _enrich({"pay": 200, "band_formats": "Trio,Full Band",
+                   "pay_trio": 30000, "pay_full_band": 40000})
     assert row["pay_lineups"] == ["Trio", "Full Band"]
 
 
@@ -593,3 +620,65 @@ def test_the_correction_is_allowed_while_the_charge_is_still_scheduled(db):
     row = db.execute(text("SELECT booked_lineup, pay FROM gig_slots WHERE id = :s"),
                      {"s": slot_id}).mappings().first()
     assert row["booked_lineup"] == "Duo" and float(row["pay"]) == 200.0
+
+
+# ── the gig modal ─────────────────────────────────────────────────────────
+
+def test_the_modal_selects_the_ladder_and_the_booked_lineup():
+    """The modal is where a venue looks at one gig, so it has to carry the
+    rungs — a single "$300, any lineup" line is the thing that made full
+    bands walk."""
+    import pathlib
+    src = pathlib.Path("backend/routes/gig_modal.py").read_text()
+    gig_q = src[src.index("SELECT g.id, g.date"):]
+    gig_q = gig_q[:gig_q.index("FROM gigs")]
+    for col in ("g.pay_solo", "g.pay_duo", "g.pay_trio", "g.pay_full_band"):
+        assert col in gig_q, f"the modal's gig query is missing {col}"
+    slot_q = src[src.index("SELECT gs.id, gs.slot_number"):]
+    slot_q = slot_q[:slot_q.index("FROM gig_slots")]
+    assert "gs.booked_lineup" in slot_q
+    assert '"booked_lineup":    slot.get("booked_lineup")' in src, (
+        "the slot payload must pass the booked lineup to the UI")
+
+
+def test_the_modal_gives_the_venue_every_rung_and_the_artist_their_own():
+    """Showing an artist four numbers, three of which they cannot take, is
+    the original confusion in a new costume. Showing the venue only one
+    hides the decision they are making."""
+    import pathlib
+    src = pathlib.Path("backend/routes/gig_modal.py").read_text()
+    block = src[src.index("_pay_ladder_fields = {}"):src.index("return {", src.index("_pay_ladder_fields = {}"))]
+    assert '"pay_ladder"' in block and '"pay_lineups"' in block, (
+        "every accepted lineup and its fee goes to both viewers")
+    assert 'viewer_type == "artist"' in block, (
+        "the artist's own rung is resolved only for an artist viewer")
+    assert '"pay_lineup"' in block and '"pay_choices"' in block
+
+
+def test_a_flat_gig_adds_nothing_to_the_modal():
+    """The additive guarantee at the modal: no ladder, no new keys, so the
+    single pay figure renders exactly as it did."""
+    import pathlib
+    src = pathlib.Path("backend/routes/gig_modal.py").read_text()
+    assert "if _gp.has_ladder(dict(gig)):" in src, (
+        "the ladder block must be gated on the gig actually having one")
+
+
+def test_the_modal_js_renders_nothing_for_a_flat_gig():
+    """Guards the one regression that would hit every existing gig."""
+    import pathlib
+    js = pathlib.Path("app/static/js/gig-modal.js").read_text()
+    fn = js[js.index("function _payLadderHtml"):]
+    fn = fn[:fn.index("\nasync function renderGigModal")]
+    assert "if (!Array.isArray(ladder) || !ladder.length) return '';" in fn
+    assert "data.pay_choices" in fn, (
+        "an artist's own lineups must drive which rungs are highlighted")
+
+
+def test_the_priced_ladder_replaces_the_bare_lineup_list_for_artists():
+    """Naming the lineups without their fees is what sent a full band away
+    from a $200 headline in the first place."""
+    import pathlib
+    js = pathlib.Path("app/static/js/gig-modal.js").read_text()
+    assert "const _ladderHtml = _payLadderHtml(data, false);" in js
+    assert "html += _payLadderHtml(data, true);" in js, "venue header too"

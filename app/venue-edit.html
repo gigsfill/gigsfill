@@ -204,6 +204,43 @@
       white-space: nowrap;
     }
     
+    /* Rate-card grid (2026-11-15). One cell per lineup / act type. Borrows
+       .pay-fields' shape for the $ + input pair so a fee here reads the same
+       as Default Pay above it, just at label size rather than 1.125rem —
+       nine of them at that size would dominate the page. */
+    .rate-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+      gap: 8px 10px;
+    }
+
+    .rate-grid label {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+      font-size: 0.8rem;
+      font-weight: 500;
+      color: var(--text-gray);
+    }
+
+    .rate-grid .rate-input-row {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .rate-grid .rate-input-row span {
+      color: var(--text-gray);
+      font-weight: 600;
+    }
+
+    .rate-grid input {
+      width: 100%;
+      min-width: 0;
+      text-align: right;
+    }
+
     /* Toggle section label - matches h2 styling */
     .toggle-label {
       font-size: 0.8rem;
@@ -484,7 +521,7 @@
   <script src="/app/static/js/time-format.js"></script>
   <script src="/app/static/js/city-autocomplete.js?v=3"></script>
   <script src="/app/static/js/gf-modals.js?v=14"></script>
-  <script defer src="/app/static/js/venue.edit.js?v=23"></script>
+  <script defer src="/app/static/js/venue.edit.js?v=24"></script>
   
 <style>
     .hero-btn {
@@ -840,37 +877,51 @@
         <input id="default_pay_cents" type="text" inputmode="numeric" pattern="[0-9]{2}" maxlength="2" placeholder="00" class="pay-cents" />
       </div>
 
-      <!-- Per-lineup rate card (2026-11-15).
-           A single figure was doing two jobs: it was the offer AND the
-           filter. A full band won't play for $200, sees it, and moves on —
-           even where the venue would gladly pay $400 for a full band.
-           Only Live Band splits into lineups; the other five artist types
-           are one fee each, which is why this is nine inputs and not 24.
-           Blank means "not booking that lineup", which is a different
-           answer from $0. New gigs snapshot these; already-posted gigs are
-           never re-priced. -->
-      <div id="rateCardBlock" style="margin-top:18px;border-top:1px solid var(--border,rgba(255,255,255,0.12));padding-top:14px;">
-        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
-          <input type="checkbox" id="rateCardToggle" />
-          <span class="toggle-label">Set pay by lineup &amp; act type</span>
+    </div>
+
+    <!-- SECTION 5b: PAY BY LINEUP
+         A single figure was doing two jobs: it was the offer AND the filter.
+         A full band won't play for $200, sees it on a gig open to every
+         lineup, and moves on — even where the venue would gladly pay $400.
+         Only Live Band splits into lineups; the other five act types are one
+         fee each, which is why this is nine inputs and not 24.
+
+         These are DEFAULTS for new gigs. A blank cell just means "no
+         separate default — use my Default Pay above". It does not hide
+         anything: which lineups a gig accepts is still set on the gig
+         itself, and an act type a venue never books simply never uses its
+         fee. Already-posted gigs keep the fee they were published with. -->
+    <div class="content-card">
+      <div class="section-header-row">
+        <h2>Pay by Lineup</h2>
+        <span class="description">(Optional — a full band and a solo act cost you different amounts)</span>
+      </div>
+
+      <div class="inline-row">
+        <label for="rateCardToggle" style="cursor:pointer;">
+          <input type="checkbox" id="rateCardToggle" style="vertical-align:middle;margin-right:6px;" />
+          Set different pay per lineup and act type
         </label>
-        <p class="description" style="margin:6px 0 0;">
-          A full band and a solo act cost you different amounts — say so, and
-          each act sees the fee that applies to them. Applies to new gigs;
-          anything already posted keeps the fee it was published with.
-        </p>
+      </div>
 
-        <div id="rateCardFields" class="hidden" style="margin-top:12px;">
-          <div style="font-size:0.78rem;text-transform:uppercase;letter-spacing:0.06em;opacity:0.7;margin-bottom:6px;">Live Band</div>
-          <div id="rateCardLineups" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;"></div>
+      <div id="rateCardBlock" class="hidden" style="margin-top:10px;">
+        <div class="section-header-row" style="margin-bottom:6px;">
+          <h2>Live Band</h2>
+          <span class="description">(blank = use your Default Pay)</span>
+        </div>
+        <div id="rateCardLineups" class="rate-grid"></div>
 
-          <div style="font-size:0.78rem;text-transform:uppercase;letter-spacing:0.06em;opacity:0.7;margin:16px 0 6px;">Other act types</div>
-          <div id="rateCardSingles" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;"></div>
+        <div class="section-header-row" style="margin:14px 0 6px;">
+          <h2>Other Act Types</h2>
+          <span class="description">(leave blank for any you don't book)</span>
+        </div>
+        <div id="rateCardSingles" class="rate-grid"></div>
 
-          <div style="display:flex;align-items:center;gap:10px;margin-top:14px;">
-            <button type="button" id="rateCardSave" class="btn-primary" style="padding:7px 16px;">Save rate card</button>
-            <span id="rateCardStatus" style="font-size:0.8rem;opacity:0.75;"></span>
-          </div>
+        <!-- No save button: every other field on this page autosaves on
+             blur, so these do too. The status line is only used to surface a
+             failure — a silent failure here is a wrong fee on a real gig. -->
+        <div class="inline-row" style="margin-top:8px;min-height:1em;">
+          <span id="rateCardStatus" class="description"></span>
         </div>
       </div>
     </div>

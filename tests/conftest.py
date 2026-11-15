@@ -116,6 +116,10 @@ def db():
             -- non-payment lives (NOT venue_payment_overrides, which is the
             -- free-trial/self-pay arrangement). Kept in sync by hand.
             absorbs_artist_fee INTEGER DEFAULT 0,
+            -- The venue's single default gig fee. The per-lineup rate card
+            -- (2026-11-15) falls back to it for any rung a venue left blank,
+            -- so a half-filled card still yields a complete ladder.
+            default_pay_dollars INTEGER,
             payment_status VARCHAR DEFAULT 'active',
             payment_suspended_at DATETIME,
             payment_suspension_reason TEXT,

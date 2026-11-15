@@ -157,6 +157,12 @@ def _slot_status_for_viewer(slot, viewer_type, viewer_id, contract_rows,
         "start_time_fmt":   _fmt_time(slot.get("start_time")),
         "end_time_fmt":     _fmt_time(slot.get("end_time")),
         "pay":              slot.get("pay"),
+        # The lineup this slot was booked as (2026-11-15). NULL on a flat
+        # gig and on bookings that predate the ladder. Shown beside the pay
+        # so a venue can see at a glance which rung each slot is on — and so
+        # a manager who watched a duo arrive on a full-band booking knows
+        # which slot to correct.
+        "booked_lineup":    slot.get("booked_lineup"),
         # Door-deal fields surfaced so the modal can render "$X guarantee
         # + Y% of door" — without these the artist sees only the flat
         # guarantee on the booking-decision screen and misses the upside.
@@ -222,6 +228,9 @@ def get_gig_modal_data(
     # ── Load gig ──────────────────────────────────────────────────────────
     gig = db.execute(text("""
         SELECT g.id, g.date, g.start_time, g.end_time, g.pay, g.title, g.notes,
+               -- Per-lineup pay ladder (2026-11-15), in cents. The venue sees
+               -- every rung; an artist sees the one that applies to them.
+               g.pay_solo, g.pay_duo, g.pay_trio, g.pay_full_band,
                g.status, g.artist_id, g.venue_id, g.artist_type, g.band_formats, g.styles,
                g.is_multi_slot, g.frequency_exempt,
                g.radius_blast_token, g.contract_hold_artist_id, g.contract_hold_expires_at,
@@ -276,6 +285,7 @@ def get_gig_modal_data(
     # / contract / dashboard. Enriched with pay_summary below.
     slot_rows = db.execute(text("""
         SELECT gs.id, gs.slot_number, gs.start_time, gs.end_time, gs.pay,
+               gs.booked_lineup,
                gs.status, gs.artist_id, gs.artist_type, gs.band_formats, gs.styles,
                gs.deal_type, gs.door_pct, gs.guarantee_cents,
                COALESCE(gs.apply_override, 0) as apply_override,
@@ -934,6 +944,33 @@ def get_gig_modal_data(
         pass
     _same_day_requires_approval = _will_require_venue_approval and _is_same_day
 
+    # ── Per-lineup pay, resolved for whoever is asking ────────────────────
+    from backend.services import gig_pay as _gp
+    _pay_ladder_fields = {}
+    if _gp.has_ladder(dict(gig)):
+        _ladder = _gp.ladder_from_row(dict(gig))
+        _accepted = _gp.accepted_lineups(dict(gig))
+        _pay_ladder_fields = {
+            # Every accepted lineup with its fee, in the order the rate card
+            # renders. An accepted lineup the venue left unpriced resolves to
+            # the flat `pay`, so the list is always complete.
+            "pay_ladder": [
+                {"lineup": l,
+                 "pay_cents": _gp.base_pay_cents(dict(gig), l)}
+                for l in _accepted
+            ],
+            "pay_lineups": _accepted,
+        }
+        if viewer_type == "artist" and viewer_id:
+            _va = db.execute(text(
+                "SELECT band_formats FROM artists WHERE id = :aid"),
+                {"aid": viewer_id}).mappings().first()
+            _best, _cents = _gp.best_for(dict(gig), dict(_va or {}))
+            _pay_ladder_fields["pay_lineup"] = _best
+            _pay_ladder_fields["pay_lineup_cents"] = _cents
+            _pay_ladder_fields["pay_choices"] = _gp.choices_for_artist(
+                dict(gig), dict(_va or {}))
+
     return {
         # Gig header
         "id":            gig["id"],
@@ -949,6 +986,18 @@ def get_gig_modal_data(
         "band_formats":  gig.get("band_formats"),
         "styles":        gig.get("styles"),
         "pay":           gig.get("pay"),
+        # What the gig pays, per lineup (2026-11-15). `pay_ladder` is only
+        # present on a gig that prices by lineup, so the UI keeps rendering
+        # the single `pay` figure for every gig that does not — which is
+        # every gig from before this existed.
+        #
+        # The venue gets the whole ladder because the venue is the one
+        # deciding, and "7-10pm, $300, any lineup" was the thing that made a
+        # full band move on. An artist gets `pay_lineup` / `pay_lineup_cents`
+        # — the single rung that applies to them — because showing them four
+        # numbers, three of which they cannot take, is just the old problem
+        # wearing a different hat.
+        **_pay_ladder_fields,
         "is_multi_slot": bool(gig.get("is_multi_slot")),
         "is_blast_open": gig_is_blast_open,
         "frequency_exempt": gig_freq_exempt,

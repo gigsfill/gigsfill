@@ -1,6 +1,19 @@
 # Per-lineup gig pay — build spec
 
-Status: **not built**. Written 2026-11-15.
+Status: **Phase 1 built and deployed 2026-11-15.** Two things changed during
+the build, both for the better:
+
+* **The gig keeps its own ladder** (`gigs.pay_*`) rather than the
+  `gig_lineup_fees` table proposed below, so a venue editing its rate card
+  cannot re-price gigs it has already published. No `gig_cleanup`
+  registration needed either — the columns die with the gig row.
+* **The ladder only prices.** The spec had an unpriced lineup mean "not
+  accepting that lineup"; the venue's own objection was that this is
+  confusing, and it is right. `band_formats` decides what a gig accepts, as
+  it always did, and an accepted-but-unpriced rung falls back to the flat
+  `pay`.
+
+The rest of this document is the original spec, kept for the reasoning.
 
 A venue posts 7–10pm, $200, open to Solo/Duo/Trio/Full Band. A full band
 won't play for $200, sees the number, and moves on — even when the venue

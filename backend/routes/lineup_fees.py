@@ -51,28 +51,22 @@ def get_rate_card(venue_id: int, user=Depends(get_current_user), db=Depends(get_
     check_venue_access(db, venue_id, user.id)
     card = gp.rate_card(db, venue_id)
 
-    # Fall back to the single default_pay figure the venue already has, so
-    # the form opens prefilled rather than empty on first use.
-    fallback = db.execute(
-        text("""SELECT COALESCE(default_pay_dollars, 0) AS d
-                  FROM venues WHERE id = :vid"""),
-        {"vid": venue_id}
-    ).scalar() or 0
-    fallback_cents = int(round(float(fallback) * 100)) or None
-
+    # Blank cells come back blank -- no prefilling from `default_pay_dollars`.
+    # Blank MEANS "use Default Pay" now, so seeding every cell with that same
+    # figure would say nothing while looking like a decision, and the first
+    # blur would write nine identical fees nobody asked for. The form's own
+    # hint carries the fallback rule instead.
     live = card.get(gp.MULTI_LINEUP_TYPE) or {}
-    out = {
+    return {
         "lineups": list(gp.LINEUPS),
         "artist_types": list(gp.ARTIST_TYPES),
         "multi_lineup_type": gp.MULTI_LINEUP_TYPE,
-        "live_band": {l: live.get(l, fallback_cents if not live else None)
-                      for l in gp.LINEUPS},
-        "single": {at: (card.get(at) or {}).get(None,
-                        fallback_cents if not card else None)
+        "live_band": {l: live.get(l) for l in gp.LINEUPS},
+        "single": {at: (card.get(at) or {}).get(None)
                    for at in gp.ARTIST_TYPES if at != gp.MULTI_LINEUP_TYPE},
+        "default_pay_cents": gp.default_pay_cents(db, venue_id),
         "configured": bool(card),
     }
-    return out
 
 
 @router.put("/api/venues/{venue_id}/rate-card")
