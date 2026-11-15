@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-15h (Comma lists read like lists; and the venue's own slot rows join the rule):**
+
+  *"when listing genres, add a space after the commas."* The multi-select stores them as it joined them — `Country,Pop,Rock` — and most surfaces already split-and-rejoin. Two did not, and one of them sat directly under a lineup list that **was** spaced. `gfCsvText` in `gig-lineup-text.js` is now the one place that renders any stored comma list for reading.
+
+  Fixing the second one turned up a bigger miss: `venue.create-gigs.js` renders its **own** slot rows (not through `gig-modal.js`) and printed both raw strings, so a booked slot there still read `Solo,Duo,Trio,Full Band · Country,Pop,Rock` — every lineup the gig ever accepted, days after it was booked. That row now calls `gfLineupText` and `gfCsvText` like every other surface. Worth noting as a pattern: this is the second surface found by looking for the *formatting* bug rather than the *content* bug.
+
+  **Both of the first mutants raised against this escaped**, and both for reasons worth recording:
+  * The modal fixtures carried no `styles` at all, so the line under test never rendered and the spacing assertion could not fail on any input. Production gigs store genres on every Live Band gig; the fixtures now do too.
+  * The venue-side check asserted `"window.gfCsvText" in block`, which stayed true after the call was replaced by the raw value — the **comment** above it names the helper. Assertions over source text now target the call form (`gfCsvText(slot.styles`), and comment lines are stripped first. That is the third time today a comment of mine satisfied one of my own assertions.
+
+  1592 passing, 3 skipped.
+
 - **2026-11-15g (Nothing claims an agreement that may not exist):**
 
   The booked slot's pay pill carried a suffix whose tooltip read *"The agreement names this lineup."* The venue: *"if venue doesnt use contracts, there is no agreement."* Correct, and that is the common case, not the edge — Enegren Brewing (venue 20) has no `venue_contracts` row at all.

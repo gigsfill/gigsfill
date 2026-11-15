@@ -705,6 +705,7 @@ function slot(n, extra) {
     start_time: '19:00', end_time: '22:00',
     start_time_fmt: '7:00 PM', end_time_fmt: '10:00 PM',
     artist_type: 'Live Band', band_formats: 'Solo,Duo,Trio,Full Band', pay: 200,
+    styles: 'Country,Pop,Rock',
   }, extra || {});
 }
 function gig(extra) {
@@ -712,7 +713,8 @@ function gig(extra) {
     id: 1, date: '2099-12-05', start_time: '19:00', end_time: '22:00',
     start_time_fmt: '7:00 PM', end_time_fmt: '10:00 PM', title: 'Friday',
     status: 'open', artist_type: 'Live Band',
-    band_formats: 'Solo,Duo,Trio,Full Band', pay: 200, venue_id: 1,
+    band_formats: 'Solo,Duo,Trio,Full Band', styles: 'Country,Pop,Rock',
+    pay: 200, venue_id: 1,
     venue_name: 'Room', city: 'Town', state: 'CA', viewer_id: 10,
     pay_ladder: LADDER, slots: [slot(1), slot(2)],
   }, extra || {});
@@ -770,6 +772,10 @@ const CASES = {
       // Nothing rendered may claim a document exists: most venues use no
       // contracts, and "The agreement names this lineup" was false for them.
       claimsAgreement: /agreement/i.test(h),
+      // "Country,Pop,Rock" -- a stored list printed raw. The venue: "when
+      // listing genres, add a space after the commas."
+      unspacedList: (h.replace(/<[^>]*>/g, '')
+                      .match(/[A-Za-z0-9)][,][A-Za-z0-9(]/g) || []),
       // How many times the booked lineup is named, so dropping the suffix
       // cannot quietly drop the last mention of it either.
       namesFullBand: (h.match(/Full Band/g) || []).length,
@@ -1342,3 +1348,36 @@ def test_the_reminder_query_and_its_unpack_still_line_up():
         f"  {cols}\n  {names}")
     assert "booked_lineup" in " ".join(cols)
     assert "booked_lineup" in names
+
+
+def test_comma_lists_are_spaced_for_reading():
+    """The venue: "when listing genres, add a space after the commas." The
+    multi-select stores them unspaced, and the slot's type line was printing
+    the raw string -- so it read "Country,Pop,Rock" under a lineup list that
+    was already spaced two lines above it."""
+    cases = _render_modal_cases()
+    for key, c in cases.items():
+        assert not c["unspacedList"], (
+            f"{key}: unspaced comma list(s) rendered: {c['unspacedList']}")
+
+
+def test_the_venue_slot_rows_use_the_shared_rules_too():
+    """venue.create-gigs.js renders its own slot rows and had BOTH problems:
+    the raw genre string, and every lineup the gig ever accepted on a slot
+    that was already booked."""
+    import pathlib
+    js = pathlib.Path("app/static/js/venue.create-gigs.js").read_text()
+    i = js.index("let typeInfo = slotType ?")
+    # Code only: the comment above these calls names both helpers, so an
+    # assertion over the raw text passes even after the calls are removed.
+    # That is exactly how this test let a mutant through the first time.
+    block = "\n".join(l for l in js[i:i + 1600].split("\n")
+                       if not l.strip().startswith("//"))
+    # Assert the CALLS, not the mentions. These lines guard each helper with
+    # `window.gfX ? window.gfX(v) : v`, so "the file mentions gfCsvText" is
+    # still true after the call itself is replaced by the raw value -- which
+    # is how a mutant doing exactly that survived this test once.
+    assert "gfLineupText(slot, gig)" in block, (
+        "a booked slot row must name the booked lineup")
+    assert "gfCsvText(slot.styles" in block, (
+        "the genre list must actually go through the spacing helper")

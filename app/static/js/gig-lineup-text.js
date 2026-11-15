@@ -28,6 +28,17 @@ window.gfLineupText = function (slot, gig) {
     .filter(Boolean).join(', ');
 };
 
+/* Any stored comma list, rendered for reading: "Country,Pop,Rock" ->
+ * "Country, Pop, Rock". The venue: "when listing genres, add a space after
+ * the commas." The values are stored as the multi-select joined them, with
+ * no spaces, and most surfaces already split-and-rejoin them -- this is for
+ * the ones that were printing the raw string.
+ */
+window.gfCsvText = function (raw) {
+  return String(raw || '').split(',').map(function (x) { return x.trim(); })
+    .filter(Boolean).join(', ');
+};
+
 /* The lineups to show for a GIG, which can hold several slots.
  * Booked slots contribute what they booked; while any slot is still open
  * the gig is still offering the full list, so that wins. `mine` narrows

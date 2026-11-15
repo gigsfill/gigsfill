@@ -4911,8 +4911,16 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
       const slotIcon = typeIcons[slotType] || '🎵';
       let typeInfo = slotType ? `${slotIcon} ${slotType}` : '';
       if (slotType === 'Live Band') {
-        const fmts = slot.band_formats || gig.band_formats || '';
-        const stls = slot.styles || gig.styles || '';
+        // 2026-11-15: both of these printed the raw stored string, so a
+        // booked slot read "Solo,Duo,Trio,Full Band · Country,Pop,Rock" --
+        // every lineup the gig once accepted, and no space after a comma.
+        // gfLineupText names what was booked; gfCsvText spaces the genres.
+        const fmts = (window.gfLineupText
+          ? window.gfLineupText(slot, gig)
+          : (slot.band_formats || gig.band_formats || ''));
+        const stls = (window.gfCsvText
+          ? window.gfCsvText(slot.styles || gig.styles)
+          : (slot.styles || gig.styles || ''));
         if (fmts) typeInfo += ` · ${fmts}`;
         if (stls) typeInfo += ` · ${stls}`;
       }

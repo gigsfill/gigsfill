@@ -989,7 +989,12 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
       const fmts = (window.gfLineupText
         ? window.gfLineupText(slot, data)
         : (slot.band_formats || data.band_formats || ''));
-      const stls = slot.styles || data.styles || '';
+      // Spaced after the commas: these are stored as the multi-select
+      // joined them ("Country,Pop,Rock") and this line was the one place
+      // printing the raw string.
+      const stls = (window.gfCsvText
+        ? window.gfCsvText(slot.styles || data.styles)
+        : (slot.styles || data.styles || ''));
       if (fmts) typeInfoText += ` · ${_esc(fmts)}`;
       if (stls) typeInfoText += ` · ${_esc(stls)}`;
     }
