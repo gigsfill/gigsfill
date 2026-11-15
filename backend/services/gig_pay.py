@@ -437,6 +437,67 @@ def save_ladder(db, gig_id, venue_id, data, artist_type=None):
     return ladder
 
 
+def apply_card_to_open_gigs(db, venue_id):
+    """Push the venue's rate card onto its gigs that can still safely move.
+
+    2026-11-15. The snapshot rule -- a gig carries its own ladder so editing
+    the card cannot re-price what is already published -- protected booked
+    gigs correctly and then left every EXISTING gig showing nothing at all,
+    which is not what a venue means when it sets a rate card. The venue's
+    own words: "existing gigs don't show this? don't see why not, use
+    settings in venue edit."
+
+    So the card is applied, but only where nothing is riding on the old
+    figure:
+
+      * `status = 'open'`,
+      * **no artist on any slot** -- not booked, not pending approval, not
+        mid-contract. An artist who has committed agreed to a number, and on
+        a contract gig that number is in a signed document,
+      * and the gig is in the future. Re-pricing a gig that has happened
+        would change what it said after the fact.
+
+    Everything else keeps the figure it was published with. Returns how many
+    gigs moved, so the form can say so rather than change 15 gigs silently.
+    """
+    ladder = ladder_for_new_gig(db, venue_id, MULTI_LINEUP_TYPE)
+    rows = db.execute(
+        text("""SELECT g.id FROM gigs g
+                 WHERE g.venue_id = :vid
+                   AND g.status = 'open'
+                   -- NB: `gigs` carries NO `deleted_at`. Venues and artists
+                   -- are tombstoned; gigs are hard-deleted by
+                   -- `gig_cleanup.delete_gig_completely`. A `g.deleted_at IS
+                   -- NULL` here raised "no such column" on every rate-card
+                   -- save, so NOTHING saved -- not the ladder and not the
+                   -- single-fee act types either.
+                   AND g.date >= date('now')
+                   AND LOWER(TRIM(COALESCE(g.artist_type, ''))) = :lb
+                   AND NOT EXISTS (
+                         SELECT 1 FROM gig_slots s
+                          WHERE s.gig_id = g.id AND s.artist_id IS NOT NULL)"""),
+        {"vid": int(venue_id), "lb": _norm(MULTI_LINEUP_TYPE)}
+    ).fetchall()
+    gig_ids = [r[0] for r in rows]
+    if not gig_ids:
+        return 0
+
+    if not ladder:
+        # The card was cleared. Put those gigs back to flat rather than
+        # leaving a stale ladder behind that no longer shows in the form.
+        sets = ", ".join(f"{c} = NULL" for c in LADDER_COLUMNS)
+    else:
+        sets = ", ".join(f"{c} = :{c}" for c in LADDER_COLUMNS)
+
+    for gid in gig_ids:
+        params = dict(ladder) if ladder else {}
+        params["gid"] = gid
+        db.execute(text(f"UPDATE gigs SET {sets} WHERE id = :gid"), params)
+    logger.info("[GIG PAY] venue %s rate card applied to %d open gigs",
+                venue_id, len(gig_ids))
+    return len(gig_ids)
+
+
 def set_rate_card(db, venue_id, cells):
     """Replace a venue's rate card.
 

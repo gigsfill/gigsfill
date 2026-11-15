@@ -54,43 +54,45 @@ async function fetchModalData(gigId, viewerType, viewerId) {
 function _payLadderHtml(data, isVenue) {
   /* Per-lineup pay (2026-11-15). A gig open to Solo/Duo/Trio/Full Band at a
      single figure was the thing that made full bands walk: $200 reads as a
-     solo rate whoever is looking at it. When a gig prices each lineup,
-     show the rungs instead of one number.
+     solo rate whoever is looking at it.
 
-     The venue sees every rung -- it is their gig and their decision. An
-     artist sees them too, but with the ones they can actually take
-     highlighted and the rest dimmed, because four numbers with no
-     indication of which is yours is the original confusion in a new
-     costume.
+     Styled as a plain value row like every other row in this grid --
+     var(--text-primary) at the grid's own size, no pills, no borders, no
+     hand-picked greens. The first cut used bordered chips at 0.8rem, which
+     wrapped onto several ragged lines inside the 1fr column and read as a
+     different component bolted on. One line, middle dots, same font as
+     Date and Time above it.
 
-     `pay_ladder` is absent on a flat gig, so this renders nothing at all
-     and the single pay figure keeps showing exactly as it did before. */
+     An artist's own lineups stay in --text-primary and the rest drop to
+     --text-muted, which is the same emphasis the modal already uses
+     everywhere else. `pay_ladder` is absent on a flat gig, so this renders
+     nothing and the single pay figure shows exactly as before. */
   var ladder = data && data.pay_ladder;
   if (!Array.isArray(ladder) || !ladder.length) return '';
   var mine = Array.isArray(data.pay_choices) ? data.pay_choices : null;
   var money = function (c) {
     return '$' + (Number(c || 0) / 100).toFixed(2).replace(/\.00$/, '');
   };
-  var chips = ladder.map(function (r) {
+  var parts = ladder.map(function (r) {
     var canTake = isVenue || !mine || mine.indexOf(r.lineup) !== -1;
-    var tone = canTake
-      ? 'color:#22c55e;background:rgba(34,197,94,0.12);border:1px solid rgba(34,197,94,0.25);'
-      : 'color:#94a3b8;background:rgba(148,163,184,0.08);border:1px solid rgba(148,163,184,0.18);';
-    var title = canTake ? '' : ' title="Your profile does not list this lineup"';
-    return '<span' + title + ' style="' + tone +
-      'display:inline-block;padding:1px 8px;border-radius:4px;font-size:0.8rem;' +
-      'font-weight:600;white-space:nowrap;margin:0 6px 4px 0;">' +
-      _esc(r.lineup) + ' ' + money(r.pay_cents) + '</span>';
-  }).join('');
+    var color = canTake ? 'var(--text-primary)' : 'var(--text-muted)';
+    var weight = canTake ? '600' : '400';
+    var title = canTake ? '' : ' title="Not on your profile"';
+    return '<span' + title + ' style="white-space:nowrap;color:' + color + ';">' +
+      _esc(r.lineup) + ' <span style="font-weight:' + weight + ';">' +
+      money(r.pay_cents) + '</span></span>';
+  });
+  var sep = '<span style="color:var(--text-muted);padding:0 2px;">&middot;</span>';
   var note = '';
   if (!isVenue && mine && mine.length && mine.length < ladder.length) {
-    note = '<div style="font-size:0.72rem;color:#94a3b8;margin-top:2px;">' +
-      'Dimmed lineups are not on your profile. You pick yours when you book.' +
+    note = '<div style="color:var(--text-muted);font-size:0.85em;margin-top:2px;">' +
+      'Greyed lineups are not on your profile. You pick yours when you book.' +
       '</div>';
   }
   return '<div style="font-weight:600;color:var(--text-primary);">' +
          (isVenue ? 'Pay by lineup:' : 'Pay:') + '</div>' +
-         '<div style="color:var(--text-primary);">' + chips + note + '</div>';
+         '<div style="color:var(--text-primary);">' +
+         parts.join(sep) + note + '</div>';
 }
 
 async function renderGigModal(data, callbacks = {}) {
@@ -859,8 +861,10 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
       // needs to correct, and the venue manager who watched the duo arrive
       // is the only person who can tell.
       if (slot.booked_lineup) {
+        // A quiet suffix, not a second pill: the row is nowrap and another
+        // bordered chip beside the green one crowds it on a narrow screen.
         payHtml += ` <span title="Booked as a ${_esc(slot.booked_lineup)}. The agreement names this lineup."
-          style="color:#a5b4fc;font-weight:600;font-size:0.72rem;background:rgba(129,140,248,0.12);padding:1px 7px;border-radius:4px;border:1px solid rgba(129,140,248,0.3);white-space:nowrap;">${_esc(slot.booked_lineup)}</span>`;
+          style="color:var(--text-muted);font-size:0.75rem;white-space:nowrap;">${_esc(slot.booked_lineup)}</span>`;
       }
       // 2026-09-29: this venue covers the artist's share of the platform
       // fee, so the pay shown is what the artist actually receives. Only

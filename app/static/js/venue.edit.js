@@ -1478,10 +1478,17 @@ document.addEventListener("DOMContentLoaded", init);
         else payload.single[parts[1]] = v === "" ? null : v;
       });
       try {
-        await window.apiPutSafe(`/api/venues/${venueId}/rate-card`, payload);
-        status.textContent = "Saved";
+        const out = await window.apiPutSafe(
+          `/api/venues/${venueId}/rate-card`, payload);
+        // Say how many gigs moved. The save also applies the card to gigs
+        // already on the board (open, future, nobody booked), and re-pricing
+        // fifteen gigs is not something to discover later.
+        const n = out && out.applied;
+        status.textContent = n
+          ? `Saved — applied to ${n} open gig${n === 1 ? "" : "s"}`
+          : "Saved";
         clearTimeout(flashTimer);
-        flashTimer = setTimeout(() => { status.textContent = ""; }, 1600);
+        flashTimer = setTimeout(() => { status.textContent = ""; }, n ? 4000 : 1600);
       } catch (err) {
         // Louder than the rest of the page deliberately: these are fees that
         // land on real bookings, so a failure must not look like a save.

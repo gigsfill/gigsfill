@@ -753,3 +753,139 @@ def test_a_tiered_gig_does_not_prompt_an_act_with_one_valid_lineup(db):
     assert out["ask"] is False
     assert out["recommended"] == "Full Band"
     assert out["recommended_pay_cents"] == 40000
+
+
+# ── applying the card to gigs already on the board ────────────────────────
+
+def _board(db):
+    """One venue, four gigs: open+unbooked, open+booked, past, and a DJ gig."""
+    db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, email, "
+                    "password_hash, is_admin) VALUES "
+                    "(730, 'V', 'O', 'board@example.com', 'x', 'false')"))
+    db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name, default_pay_dollars) "
+                    "VALUES (98, 730, 'Board Room', 200)"))
+    db.execute(text("INSERT OR IGNORE INTO artists (id, user_id, name, band_formats) "
+                    "VALUES (98, 730, 'Someone', 'Full Band')"))
+    mk = ("INSERT INTO gigs (id, venue_id, date, pay, artist_type, band_formats, "
+          "status, is_multi_slot) VALUES (:i, 98, :d, 200, :at, "
+          "'Solo,Duo,Trio,Full Band', :st, 1)")
+    db.execute(text(mk), {"i": 980, "d": "2099-04-01", "at": "Live Band", "st": "open"})
+    db.execute(text(mk), {"i": 981, "d": "2099-04-02", "at": "Live Band", "st": "open"})
+    db.execute(text(mk), {"i": 982, "d": "2020-04-03", "at": "Live Band", "st": "open"})
+    db.execute(text(mk), {"i": 983, "d": "2099-04-04", "at": "DJ", "st": "open"})
+    # 981 has an artist committed to it
+    db.execute(text("INSERT INTO gig_slots (id, gig_id, slot_number, start_time, "
+                    "end_time, pay, status, artist_id) VALUES "
+                    "(9810, 981, 1, '19:00', '22:00', 200, 'booked', 98)"))
+    db.commit()
+    return 980, 981, 982, 983
+
+
+def test_the_card_reaches_gigs_already_on_the_board(db):
+    """The venue's objection: "existing gigs don't show this? don't see why
+    not, use settings in venue edit." A rate card means it for the board
+    already up, not only for gigs posted next."""
+    open_unbooked, booked, past, dj = _board(db)
+    gp.set_rate_card(db, 98, [("Live Band", "Full Band", 40000)])
+    n = gp.apply_card_to_open_gigs(db, 98)
+    db.commit()
+    assert n == 1, "only the open, future, unbooked Live Band gig may move"
+    row = db.execute(text("SELECT pay_solo, pay_full_band FROM gigs WHERE id = :g"),
+                     {"g": open_unbooked}).mappings().first()
+    assert row["pay_full_band"] == 40000
+    assert row["pay_solo"] == 20000, "blank rungs complete from Default Pay"
+
+
+def test_a_gig_an_artist_has_committed_to_is_never_repriced(db):
+    """They agreed to a number, and on a contract gig it is in a signed
+    document. This is the case the snapshot rule exists for."""
+    open_unbooked, booked, past, dj = _board(db)
+    gp.set_rate_card(db, 98, [("Live Band", "Full Band", 40000)])
+    gp.apply_card_to_open_gigs(db, 98)
+    db.commit()
+    row = db.execute(text("SELECT pay_solo, pay_full_band FROM gigs WHERE id = :g"),
+                     {"g": booked}).mappings().first()
+    assert row["pay_full_band"] is None and row["pay_solo"] is None, (
+        "a gig with an artist on a slot keeps the figure it was published with")
+
+
+def test_a_past_gig_is_never_repriced(db):
+    """Changing what a finished gig said, after the fact."""
+    open_unbooked, booked, past, dj = _board(db)
+    gp.set_rate_card(db, 98, [("Live Band", "Full Band", 40000)])
+    gp.apply_card_to_open_gigs(db, 98)
+    db.commit()
+    assert db.execute(text("SELECT pay_full_band FROM gigs WHERE id = :g"),
+                      {"g": past}).scalar() is None
+
+
+def test_a_non_live_band_gig_gets_no_ladder(db):
+    """Only Live Band splits into lineups."""
+    open_unbooked, booked, past, dj = _board(db)
+    gp.set_rate_card(db, 98, [("Live Band", "Full Band", 40000), ("DJ", None, 25000)])
+    gp.apply_card_to_open_gigs(db, 98)
+    db.commit()
+    assert db.execute(text("SELECT pay_full_band FROM gigs WHERE id = :g"),
+                      {"g": dj}).scalar() is None
+
+
+def test_clearing_the_card_puts_open_gigs_back_to_flat(db):
+    """Otherwise a stale ladder survives on gigs while showing nowhere in
+    the form the venue just emptied."""
+    open_unbooked, booked, past, dj = _board(db)
+    gp.set_rate_card(db, 98, [("Live Band", "Full Band", 40000)])
+    gp.apply_card_to_open_gigs(db, 98)
+    db.commit()
+    assert db.execute(text("SELECT pay_full_band FROM gigs WHERE id = :g"),
+                      {"g": open_unbooked}).scalar() == 40000
+
+    gp.set_rate_card(db, 98, [])          # venue emptied every cell
+    gp.apply_card_to_open_gigs(db, 98)
+    db.commit()
+    row = db.execute(text("SELECT pay_solo, pay_duo, pay_trio, pay_full_band "
+                          "FROM gigs WHERE id = :g"),
+                     {"g": open_unbooked}).mappings().first()
+    assert all(v is None for v in row.values()), "the ladder must be cleared"
+
+
+def test_the_put_reports_how_many_gigs_it_moved(db):
+    """15 gigs re-pricing silently is not something to discover later."""
+    from types import SimpleNamespace
+    from backend.routes import lineup_fees as lf
+    open_unbooked, booked, past, dj = _board(db)
+    user = SimpleNamespace(id=730, is_admin="false", email="board@example.com")
+    fn = getattr(lf.put_rate_card, "__wrapped__", lf.put_rate_card)
+    out = fn(98, {"live_band": {"Full Band": "400"}, "single": {}}, user=user, db=db)
+    assert out["applied"] == 1
+    assert out["cells"] == 1
+
+
+def test_nothing_filters_gigs_on_a_tombstone_column():
+    """`gigs` has NO `deleted_at`. Venues and artists are tombstoned; gigs
+    are hard-deleted by `gig_cleanup.delete_gig_completely`.
+
+    This shipped broken: the rate-card backfill filtered on
+    `g.deleted_at IS NULL`, SQLite raised "no such column", and the whole
+    PUT 500'd — so saving a rate card silently saved NOTHING, the
+    single-fee act types included. It looked green only because the test
+    fixture had been widened to match the code instead of production, which
+    is the real lesson and why conftest now says so in a comment.
+    """
+    import pathlib
+    src = pathlib.Path("backend/services/gig_pay.py").read_text()
+    # Strip comment lines — SQL `--` and Python `#` — so the prose above the
+    # query may name the column it is warning about. Same reason the self-pay
+    # guard asserts on "as venue_pays_direct" rather than the bare word.
+    code = "\n".join(
+        ln for ln in src.splitlines()
+        if not ln.strip().startswith("--") and not ln.strip().startswith("#"))
+    assert "g.deleted_at" not in code, (
+        "gigs carry no tombstone — filtering on one raises at runtime")
+    conf = pathlib.Path("tests/conftest.py").read_text()
+    gigs_ddl = conf[conf.index("CREATE TABLE gigs ("):]
+    gigs_ddl = gigs_ddl[:gigs_ddl.index('"""')]
+    gigs_cols = "\n".join(ln for ln in gigs_ddl.splitlines()
+                           if not ln.strip().startswith("--"))
+    assert "deleted_at" not in gigs_cols, (
+        "the gigs fixture must not carry a column production lacks — that is "
+        "what turned a broken query green")

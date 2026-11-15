@@ -100,9 +100,15 @@ def put_rate_card(venue_id: int, data: dict,
             cells.append((at, None, c))
 
     gp.set_rate_card(db, venue_id, cells)
+    # Apply it to the gigs that can still safely move: open, future, and with
+    # no artist on any slot. A venue setting a rate card means it for the
+    # board it already has up, not only for gigs it posts next — see
+    # `apply_card_to_open_gigs` for exactly what is excluded and why.
+    applied = gp.apply_card_to_open_gigs(db, venue_id)
     db.commit()
-    logger.info("[RATE CARD] venue %s saved %d cells", venue_id, len(cells))
-    return {"ok": True, "cells": len(cells)}
+    logger.info("[RATE CARD] venue %s saved %d cells, applied to %d open gigs",
+                venue_id, len(cells), applied)
+    return {"ok": True, "cells": len(cells), "applied": applied}
 
 
 # ── what an artist may pick on a given gig ────────────────────────────────

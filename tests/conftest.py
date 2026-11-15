@@ -175,6 +175,11 @@ def db():
             blast_radius INTEGER,
             is_recurring BOOLEAN DEFAULT 0,
             recurring_group_id VARCHAR,
+            -- Deliberately NO deleted_at: production's `gigs` has none.
+            -- Gigs are hard-deleted by gig_cleanup.delete_gig_completely;
+            -- only venues and artists are tombstoned. A column added here
+            -- that production lacks turns a broken query green, which is
+            -- exactly how the 2026-11-15 rate-card save shipped broken.
             FOREIGN KEY (venue_id) REFERENCES venues(id),
             FOREIGN KEY (artist_id) REFERENCES artists(id)
         )
