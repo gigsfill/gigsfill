@@ -1550,14 +1550,20 @@ def test_the_scheduler_blast_quotes_each_recipient():
     os.close(fd)
     try:
         con = sqlite3.connect(path)
+        # The rung columns are part of the shape the blast reads
+        # (2026-11-16) — the builder swallows a SQL error and renders no
+        # slots at all, so a schema short of them looks like an empty gig.
         con.execute("""CREATE TABLE gig_slots (
             gig_id INTEGER, slot_number INTEGER, start_time TEXT,
             end_time TEXT, pay REAL, artist_type TEXT, band_formats TEXT,
             styles TEXT, deal_type TEXT, door_pct INTEGER,
-            guarantee_cents INTEGER, status TEXT)""")
+            guarantee_cents INTEGER, status TEXT,
+            pay_solo INTEGER, pay_duo INTEGER, pay_trio INTEGER,
+            pay_full_band INTEGER)""")
         con.execute("""INSERT INTO gig_slots VALUES
             (7, 1, '19:00', '22:00', 200, 'Live Band',
-             'Solo,Duo,Trio,Full Band', 'Rock', 'flat', 0, 0, 'open')""")
+             'Solo,Duo,Trio,Full Band', 'Rock', 'flat', 0, 0, 'open',
+             NULL, NULL, NULL, NULL)""")
         con.commit()
         cur = con.cursor()
         gig = {"id": 7, "pay": 200, "artist_type": "Live Band",

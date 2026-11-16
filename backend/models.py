@@ -248,6 +248,24 @@ class GigSlot(Base):
     # Picks the rung of the gig's pay ladder that applies, and is the figure
     # the contract states. NULL on a flat gig and on pre-existing bookings.
     booked_lineup = Column(String)
+    # 2026-11-16: this slot's own ladder, cents, same names as on Gig. NULL
+    # = this slot does not price itself and the gig's ladder applies. See
+    # gig_pay.ladder_for and the db.py notes on the two-band night.
+    pay_solo = Column(Integer)
+    pay_duo = Column(Integer)
+    pay_trio = Column(Integer)
+    pay_full_band = Column(Integer)
+    # Door deals (Jun 2026). These had been live in the schema for months
+    # without reaching this mirror; added 2026-11-16 while auditing
+    # multi-slot gigs. Raw SQL reads them everywhere, so nothing was broken
+    # by their absence -- but this class is meant to be the schema's mirror.
+    deal_type = Column(String, default="flat")
+    door_pct = Column(Integer, default=0)
+    guarantee_cents = Column(Integer, default=0)
+    door_receipts_cents = Column(Integer)
+    settled_pay_cents = Column(Integer)
+    settled_at = Column(DateTime)
+    apply_override = Column(Integer, default=0)
     # Jul 1 2026: nullable — NULL means the venue didn't specify. Only
     # matched-against when set. See db.py notes on MC-type flow.
     requires_equipment = Column(Boolean, nullable=True, default=None)

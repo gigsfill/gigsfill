@@ -65,7 +65,13 @@ function _money2(cents) {
    Case-insensitive on both sides: `band_formats` is free-ish text and the
    ladder's keys are canonical. */
 function _ladderRungsFor(slot, data, isVenue) {
-  var ladder = (data && data.pay_ladder) || [];
+  /* The SLOT's own rungs where it has them (2026-11-16): a two-band night
+     is one gig with two different fees, and until the slot could carry its
+     own ladder both bands read the opener's. A slot that does not price
+     itself has no `pay_ladder` and the gig's list still applies. */
+  var ladder = (slot && Array.isArray(slot.pay_ladder))
+    ? slot.pay_ladder
+    : ((data && data.pay_ladder) || []);
   if (!Array.isArray(ladder) || !ladder.length) return [];
   var norm = function (v) { return String(v || '').trim().toLowerCase(); };
   var fmts = String((slot && slot.band_formats) || data.band_formats || '')

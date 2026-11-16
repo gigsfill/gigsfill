@@ -232,6 +232,7 @@ def _fetch_artist_booked_gigs_live(cursor, artist_id: int, window_days: int = 28
         slot_rows = cursor.execute("""
             SELECT slot_number, start_time, end_time, pay, status,
                    artist_type, deal_type, door_pct, guarantee_cents,
+                   pay_solo, pay_duo, pay_trio, pay_full_band,
                    COALESCE(apply_override, 0) as apply_override
             FROM gig_slots
             WHERE gig_id = ? AND artist_id = ?
@@ -530,6 +531,11 @@ def _fetch_artist_open_gigs_live(cursor, artist_id: int, window_days: int = 28,
             SELECT gig_id, slot_number, start_time, end_time, pay, status,
                    artist_type, deal_type, door_pct, guarantee_cents,
                    COALESCE(apply_override, 0) as apply_override,
+                   -- This slot's own rungs (2026-11-16). The digest is the
+                   -- biggest offer-stage surface there is, so a headliner
+                   -- slot priced above its gig has to quote its own figure
+                   -- here too, not the opener's.
+                   pay_solo, pay_duo, pay_trio, pay_full_band,
                    band_formats, styles, requires_equipment
             FROM gig_slots
             WHERE gig_id IN ({placeholders})
@@ -842,7 +848,12 @@ def _fetch_artist_open_gigs_live(cursor, artist_id: int, window_days: int = 28,
                 _q_pay, _ = _gp.quote_for_artist(
                     _gig_row, _artist_row,
                     slot_row={"pay": s.get("pay"),
-                              "band_formats": s.get("band_formats")},
+                              "artist_type": s.get("artist_type"),
+                              "band_formats": s.get("band_formats"),
+                              "pay_solo": s.get("pay_solo"),
+                              "pay_duo": s.get("pay_duo"),
+                              "pay_trio": s.get("pay_trio"),
+                              "pay_full_band": s.get("pay_full_band")},
                     override_dollars=override_pay)
                 _pay_display = _q_pay
             out_slots.append({

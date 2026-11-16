@@ -265,24 +265,42 @@
 
   /* ── the payload ─────────────────────────────────────────────────────── */
 
+  /* ONE row's rungs as {lineup: dollars}, or null when it shows none.
+     `getSlotData` attaches this to each slot it collects, so a slot can
+     carry its own prices.
+
+     2026-11-16. Until now only the FIRST slot's rungs were read, on the
+     reasoning that a trio costs what a trio costs. A two-band night is the
+     ordinary multi-slot shape -- an opener at 7 and a headliner at 10 --
+     and the headliner's boxes were editable, prefilled and then silently
+     thrown away: the venue typed $400, the gig stored the opener's $150,
+     and the headliner was published, quoted, booked and paid at $150. */
+  function rowLadder(row) {
+    if (!row) return null;
+    var inputs = row.querySelectorAll(".slot-pay-rung[data-rung]");
+    if (!inputs.length) return null;
+    var ladder = {};
+    Array.prototype.forEach.call(inputs, function (inp) {
+      var v = (inp.value || "").replace(/,/g, "").trim();
+      if (v !== "") ladder[inp.getAttribute("data-rung")] = v;
+    });
+    return Object.keys(ladder).length ? ladder : null;
+  }
+
   /* { pay_ladder: {lineup: dollars} } or {} when no slot shows a ladder.
      {} matters: it means "say nothing", and the backend then leaves a flat
      gig flat rather than writing a ladder nobody asked for.
 
-     Read from the FIRST slot showing rungs. A multi-slot night shares one
-     ladder because a trio costs what a trio costs; which lineups each slot
-     accepts is still that slot's own band_formats. */
+     Still read from the first slot showing rungs, because this is the GIG's
+     ladder: the figure a slot falls back to, what a single-slot gig is
+     priced by, and what the venue's rate card pushes onto its open gigs.
+     A slot whose own rungs match it stores nothing (see
+     gig_pay.save_slot_ladder), which is what keeps that push working. */
   function payload() {
     var rows = document.querySelectorAll("#slotList .slot-row");
     for (var i = 0; i < rows.length; i++) {
-      var inputs = rows[i].querySelectorAll(".slot-pay-rung[data-rung]");
-      if (!inputs.length) continue;
-      var ladder = {};
-      Array.prototype.forEach.call(inputs, function (inp) {
-        var v = (inp.value || "").replace(/,/g, "").trim();
-        if (v !== "") ladder[inp.getAttribute("data-rung")] = v;
-      });
-      if (Object.keys(ladder).length) return { pay_ladder: ladder };
+      var ladder = rowLadder(rows[i]);
+      if (ladder) return { pay_ladder: ladder };
     }
     return {};
   }
@@ -290,22 +308,87 @@
   /* Fill the rungs from a gig being edited, so opening an existing tiered
      gig shows what it actually pays rather than the rate card's current
      idea of it — the gig carries its own snapshot for exactly that reason. */
-  function load(gig) {
-    if (!gig) return;
-    var map = {
-      "Solo": gig.pay_solo, "Duo": gig.pay_duo,
-      "Trio": gig.pay_trio, "Full Band": gig.pay_full_band
-    };
+  /* A slot's rungs as {lineup: dollars-string}, from either shape:
+     `pay_solo...pay_full_band` in CENTS (a gig or slot row from the API) or
+     `pay_ladder` in DOLLARS (what the form posts, and what a saved template
+     stores verbatim in slots_json). Returns null when it carries neither. */
+  function _rungsOf(src) {
+    if (!src) return null;
+    var cols = {"Solo": "pay_solo", "Duo": "pay_duo",
+                "Trio": "pay_trio", "Full Band": "pay_full_band"};
+    var out = null;
+    Object.keys(cols).forEach(function (lineup) {
+      var c = src[cols[lineup]];
+      if (c !== null && c !== undefined && c !== "") {
+        out = out || {};
+        out[lineup] = _money(c);
+      }
+    });
+    if (out) return out;
+    if (src.pay_ladder && typeof src.pay_ladder === "object") {
+      Object.keys(src.pay_ladder).forEach(function (lineup) {
+        var v = src.pay_ladder[lineup];
+        if (v !== null && v !== undefined && String(v).trim() !== "") {
+          out = out || {};
+          out[lineup] = String(v).replace(/[$,]/g, "").trim();
+        }
+      });
+    }
+    return out;
+  }
+
+  /* Write each slot's own rungs into its row, falling back to `fallback`
+     (the gig's) for a slot that prices nothing itself. Deferred by a tick
+     because the rung inputs are built by syncLadder, which the
+     MutationObserver below schedules the same way. */
+  function _fillRows(slots, fallback) {
+    slots = Array.isArray(slots) ? slots : [];
     setTimeout(function () {
       syncAll();
       Array.prototype.forEach.call(
-        document.querySelectorAll("#slotList [data-rung]"), function (inp) {
-          var c = map[inp.getAttribute("data-rung")];
-          if (c !== null && c !== undefined) inp.value = _money(c);
+        document.querySelectorAll("#slotList .slot-row"), function (row, i) {
+          var map = _rungsOf(slots[i]) || fallback;
+          if (!map) return;
+          Array.prototype.forEach.call(
+            row.querySelectorAll("[data-rung]"), function (inp) {
+              var v = map[inp.getAttribute("data-rung")];
+              if (v !== null && v !== undefined) inp.value = v;
+            });
+          syncRangePill(row);
         });
-      Array.prototype.forEach.call(
-        document.querySelectorAll("#slotList .slot-row"), syncRangePill);
     }, 0);
+  }
+
+  /* A saved template's slots, applied to the rows just built from it. The
+     template stores what the form posted, so its figures are already
+     dollars; no gig fallback, because applying a template to a blank
+     create form has no gig to fall back to and the rate card has already
+     prefilled every rung. */
+  function fillRows(slots) {
+    _fillRows(slots, null);
+  }
+
+  function load(gig, slots) {
+    if (!gig) return;
+    var mapOf = function (src) {
+      return {
+        "Solo": src.pay_solo, "Duo": src.pay_duo,
+        "Trio": src.pay_trio, "Full Band": src.pay_full_band
+      };
+    };
+    var gigMap = mapOf(gig);
+    // Per-slot rungs (2026-11-16). A slot that prices itself must reopen
+    // showing ITS figures; one that does not shows the gig's. Filling every
+    // row from the gig is what used to make the headliner's $400 vanish on
+    // the next edit -- it was never stored, so reopening quietly agreed
+    // with the gig and the venue had no way to see what had happened.
+    var fallback = {};
+    Object.keys(gigMap).forEach(function (l) {
+      if (gigMap[l] !== null && gigMap[l] !== undefined) {
+        fallback[l] = _money(gigMap[l]);
+      }
+    });
+    _fillRows(slots, Object.keys(fallback).length ? fallback : null);
   }
 
   async function mount(opts) {
@@ -374,6 +457,8 @@
     mount: mount,
     load: load,
     payload: payload,
+    rowLadder: rowLadder,
+    fillRows: fillRows,
     sync: syncAll,
     rateFor: rateFor,
     _state: function () { return { card: _card, defaultCents: _defaultCents }; }

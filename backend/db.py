@@ -1029,6 +1029,22 @@ def setup_database():
         # for an artist with a $15 override. Flat slots ALWAYS honor
         # overrides regardless of this column.
         "apply_override INTEGER DEFAULT 0",
+        # 2026-11-16: this slot's OWN pay ladder, in cents, same four
+        # columns as on `gigs`. A two-band night -- an opener at 7, a
+        # headliner at 10 -- is the ordinary shape of a multi-slot gig, and
+        # different money for the two acts is the whole reason to post them
+        # as separate slots. One ladder per gig made the headliner's rungs
+        # unstorable: the create modal showed a fee box on every band slot
+        # and kept only the FIRST slot's, so a $400 headliner was published,
+        # quoted, booked and paid at the opener's $150. NULL on every slot
+        # that does not price itself -- every slot from before this column,
+        # and every slot a venue leaves on the gig's ladder. gig_pay.ladder_for
+        # falls back to the gig there, so those resolve to exactly the figure
+        # they resolved to before.
+        "pay_solo INTEGER",
+        "pay_duo INTEGER",
+        "pay_trio INTEGER",
+        "pay_full_band INTEGER",
         # 2026-11-15: the lineup the artist locked in at booking, one of
         # gig_pay.LINEUPS. It picks which rung of the gig's pay ladder
         # applies, and it is the figure the contract then states -- so

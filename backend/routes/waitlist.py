@@ -735,7 +735,8 @@ def _build_open_slots_html(db, gig_id: int, gig: dict) -> str:
         from backend.services.notification_service import format_time_12hr as _fmt
         slots = db.execute(_st("""
             SELECT slot_number, start_time, end_time, pay, artist_type,
-                   deal_type, door_pct, guarantee_cents
+                   deal_type, door_pct, guarantee_cents, band_formats,
+                   pay_solo, pay_duo, pay_trio, pay_full_band
             FROM gig_slots WHERE gig_id=:gid AND status='open' ORDER BY slot_number
         """), {"gid": gig_id}).mappings().all()
         if not slots:
@@ -1054,7 +1055,8 @@ def _send_waitlist_exhausted_email(db, gig_id: int, gig, hours_until: float,
         try:
             from sqlalchemy import text as _wt
             _open_slots = db.execute(_wt("""
-                SELECT slot_number, start_time, end_time, pay, artist_type, band_formats, styles, status
+                SELECT slot_number, start_time, end_time, pay, artist_type, band_formats, styles, status,
+                       pay_solo, pay_duo, pay_trio, pay_full_band
                 FROM gig_slots WHERE gig_id=:gid ORDER BY slot_number
             """), {"gid": gig_id}).mappings().all()
             _slot_list = [dict(s) for s in _open_slots] if _open_slots else []
@@ -1224,7 +1226,9 @@ def _blast_waitlist_and_nearby(db, gig_id: int, gig, hours_until: float):
             try:
                 from backend.services.email_dispatch import format_slot_pay_summary as _fpa
                 _slot = db.execute(
-                    text("""SELECT pay, deal_type, door_pct, guarantee_cents
+                    text("""SELECT pay, deal_type, door_pct, guarantee_cents,
+                                   artist_type, band_formats,
+                                   pay_solo, pay_duo, pay_trio, pay_full_band
                             FROM gig_slots
                             WHERE gig_id = :gid AND status = 'open'
                             ORDER BY slot_number ASC LIMIT 1"""),

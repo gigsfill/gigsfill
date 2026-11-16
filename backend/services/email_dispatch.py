@@ -371,7 +371,7 @@ def send_booking_emails(db, gig_id_or_details, slot_id: int = None, skip_artist:
         _slot_params = {"gid": gig_id, "sid": slot_id} if slot_id else {"gid": gig_id}
         booked_slots = db.execute(text(f"""
             SELECT gs.id, gs.artist_id, gs.start_time, gs.end_time, gs.pay,
-                   gs.artist_type, gs.band_formats, gs.styles, gs.booked_lineup,
+                   gs.artist_type, gs.band_formats, gs.styles, gs.booked_lineup, gs.pay_solo, gs.pay_duo, gs.pay_trio, gs.pay_full_band,
                    gs.deal_type, gs.door_pct, gs.guarantee_cents,
                    a.name as artist_name
             FROM gig_slots gs

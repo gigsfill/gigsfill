@@ -128,6 +128,129 @@ def ladder_from_row(gig_row):
     return out
 
 
+# The four rung columns, as a SELECT fragment. Pasted into every query
+# whose row is later priced as a slot: a slot row selected WITHOUT them
+# cannot say whether it prices itself, and `ladder_for` then silently falls
+# back to the gig's ladder -- which is the bug this column set exists to
+# fix, reappearing as a missing column list. `_slot_ladder` names any such
+# query in the log rather than letting it pass.
+LADDER_SELECT = ", ".join(LADDER_COLUMNS)
+
+# Everything a slot row needs for pricing, as a SELECT fragment. Both
+# halves matter and both were missing somewhere:
+#   * the four rungs -- a row without them cannot say whether this slot
+#     prices itself, so it falls back to the gig's ladder, which is the
+#     exact bug the columns were added to fix,
+#   * `artist_type` -- without it `lineups_apply` falls back to the GIG's
+#     act type, so a DJ slot on a band's night is handed the band's
+#     lineups again. `lineup-choices` was selecting `id, pay, band_formats`
+#     and did precisely that, which is how yesterday's mixed-act-type fix
+#     was still reachable through the booking menu.
+SLOT_PRICING_SELECT = "artist_type, band_formats, pay, " + LADDER_SELECT
+
+_warned_slot_sites = set()
+
+
+def _audit_slot_row(slot_row):
+    """Log once per call site when a slot row was selected too thin.
+
+    Pricing must never 500 over a column list, so a thin row still gets an
+    answer -- the one it got before these columns existed. But that answer
+    is silently wrong about money for exactly the slots they were added
+    for, so the query gets named in the log rather than passing unnoticed.
+    """
+    missing = []
+    if not any(col in slot_row for col in LADDER_COLUMNS):
+        missing.extend(LADDER_COLUMNS)
+    if "artist_type" not in slot_row:
+        missing.append("artist_type")
+    if not missing:
+        return
+    try:
+        import traceback
+        # The nearest frame OUTSIDE this module -- the query's own caller.
+        # `extract_stack(limit=N)[0]` names whatever happened to be N frames
+        # up, which under pytest is the test runner.
+        site = "unknown"
+        for frame in reversed(traceback.extract_stack()[:-1]):
+            if not frame.filename.endswith("gig_pay.py"):
+                site = f"{frame.filename}:{frame.lineno}"
+                break
+    except Exception:
+        site = "unknown"
+    if site in _warned_slot_sites:
+        return
+    _warned_slot_sites.add(site)
+    logger.warning(
+        "[GIG PAY] slot row selected without %s at %s -- priced off the gig "
+        "instead of the slot. Add gig_pay.SLOT_PRICING_SELECT to that query.",
+        ", ".join(missing), site)
+
+
+def _slot_ladder(slot_row):
+    """{lineup: cents} this SLOT prices itself at, or {} for "ask the gig".
+
+    Distinguishes a slot with no ladder of its own (columns present and
+    NULL) from a row never SELECTed with them at all. Both fall back to the
+    gig; only the second is a bug, and `_audit_slot_row` is what names it.
+    """
+    if not slot_row or not any(col in slot_row for col in LADDER_COLUMNS):
+        return {}
+    return ladder_from_row(slot_row)
+
+
+def is_door_slot(slot_row=None, gig_row=None):
+    """Is the thing being booked a door deal rather than a fee?
+
+    A guarantee plus a share of the door is not a lineup ladder, and the
+    two cannot be layered: the figure that matters is settled after the
+    show by `door_settle.py` from receipts the venue files.
+    """
+    for row in (slot_row, gig_row):
+        if row and str((row or {}).get("deal_type") or "").strip().lower() == "door":
+            return True
+    return False
+
+
+def ladder_for(gig_row, slot_row=None):
+    """The ladder that prices this slot: its own where it has one.
+
+    2026-11-16, found while auditing multi-slot gigs against the venue's fee
+    options. A two-band night is the ordinary multi-slot shape -- an opener
+    at 7 and a headliner at 10 -- and paying them differently is the whole
+    reason the night is posted as two slots. The ladder was gig-level only,
+    collected from the first slot that showed rungs, so the headliner's $400
+    Full Band box was editable, prefilled and silently discarded: the gig
+    stored the opener's $150 and the headliner was published, quoted, booked
+    and paid at $150. Five of the six multi-slot gigs on record carry two
+    distinct slot pays, so this is the shape venues actually post.
+
+    All-or-nothing against the gig's, never a per-rung COALESCE, for the
+    same reason `gig_spec.select_sql` is: a slot that prices Full Band at
+    $400 and leaves Trio blank is saying "I pay a full band $400, and a trio
+    gets the flat fee" -- exactly what an unpriced rung means on a gig. Half
+    its own ladder and half the gig's would be a third set of numbers that
+    neither the venue nor the artist ever saw.
+    """
+    if slot_row:
+        _audit_slot_row(slot_row)
+    # A door slot is priced by its guarantee and its share, never by a rung
+    # (2026-11-16). This had to be central rather than per-caller: the
+    # digest and the hold offer each guarded it themselves, so the surfaces
+    # that did not -- the calendars, the booking menu, and
+    # `resolve_for_booking`, which WRITES the figure into slot.pay -- read
+    # the gig's ladder straight over the top of the deal. A venue with a
+    # rate card gets a ladder on every Live Band gig whether it asked for
+    # one or not (`save_ladder` snapshots the card when the payload is
+    # silent), so "$50 guarantee + 30% of door" advertised, and would have
+    # paid, a flat $150.
+    if is_door_slot(slot_row, gig_row):
+        return {}
+    if not lineups_apply(gig_row, slot_row):
+        return {}
+    return _slot_ladder(slot_row) or ladder_from_row(gig_row)
+
+
 def governing_artist_type(gig_row=None, slot_row=None):
     """The act type that decides this booking.
 
@@ -168,7 +291,7 @@ def lineups_apply(gig_row=None, slot_row=None):
 
 
 def has_ladder(gig_row, slot_row=None):
-    return bool(ladder_from_row(gig_row)) and lineups_apply(gig_row, slot_row)
+    return bool(ladder_for(gig_row, slot_row))
 
 
 def accepted_lineups(gig_row, slot_row=None):
@@ -231,7 +354,7 @@ def base_pay_cents(gig_row, lineup, slot_row=None):
     did. Slot pay wins over gig pay for the same reason it does everywhere
     else: on a multi-slot gig the slot is the thing that was booked.
     """
-    ladder = ladder_from_row(gig_row) if lineups_apply(gig_row, slot_row) else {}
+    ladder = ladder_for(gig_row, slot_row)
     canon = canonical_lineup(lineup)
     if ladder and canon in ladder:
         return int(ladder[canon])
@@ -269,7 +392,7 @@ def published_range_cents(gig_row, slot_row=None):
     The anonymous public feed has no artist, and publishing a lone "$200"
     there recreates the bounce. Equal low and high mean a single figure.
     """
-    ladder = ladder_from_row(gig_row) if lineups_apply(gig_row, slot_row) else {}
+    ladder = ladder_for(gig_row, slot_row)
     if not ladder:
         flat = base_pay_cents(gig_row, None, slot_row=slot_row)
         return flat, flat
@@ -786,6 +909,70 @@ def save_ladder(db, gig_id, venue_id, data, artist_type=None):
     params["gid"] = int(gig_id)
     db.execute(text(f"UPDATE gigs SET {sets} WHERE id = :gid"), params)
     logger.info("[GIG PAY] gig %s ladder %s", gig_id, ladder)
+    return ladder
+
+
+def save_slot_ladder(db, gig_id, slot_number, slot):
+    """Write ONE slot's own rungs, by (gig_id, slot_number). Caller commits.
+
+    Separate from the slot INSERT, and keyed by slot_number rather than a
+    returned id, because there are five `INSERT INTO gig_slots` sites across
+    gigs.py with five different column lists -- two of which had already
+    drifted and lost `apply_override`. Four more columns on each is how the
+    sixth quietly misses them, which is the same argument `save_ladder` and
+    `gig_spec.save_overrides` make for themselves.
+
+    **Only what DIFFERS from the gig's ladder is stored.** A slot whose
+    rungs match the gig keeps all four columns NULL and is priced by the gig
+    -- which is what makes `apply_card_to_open_gigs` keep working. Store a
+    copy on every band slot instead and a venue saving its rate card would
+    be told "applied to 15 open gigs" while every slot went on quoting the
+    old figures from behind. So a per-slot ladder exists only where the
+    venue actually typed something else, and that is also the only place
+    worth protecting from a later card push.
+
+    Writes NULLs when the two agree, rather than skipping: an edit that
+    moves a headliner's rungs back onto the gig's has to clear the override
+    it set last time, not leave it behind.
+    """
+    ladder = clean_payload(slot if isinstance(slot, dict) else {})
+    try:
+        row = db.execute(
+            text(f"SELECT {LADDER_SELECT} FROM gigs WHERE id = :gid"),
+            {"gid": int(gig_id)}
+        ).mappings().first()
+    except Exception as err:          # pragma: no cover - defensive
+        logger.warning("save_slot_ladder: gig %s ladder unreadable: %s",
+                       gig_id, err)
+        return {}
+
+    def _cents(v):
+        try:
+            return None if v is None else int(v)
+        except (TypeError, ValueError):
+            return None
+
+    # Both sides keyed by COLUMN. `clean_payload` is column-keyed and
+    # `ladder_from_row` is lineup-keyed, and comparing one against the other
+    # made every slot look different from its gig -- so every band slot
+    # stored a copy and the rate-card push went back to being shadowed.
+    want = {col: ladder.get(col) for col in LADDER_COLUMNS}
+    have = {col: _cents((row or {}).get(col)) for col in LADDER_COLUMNS}
+    if want == have or not ladder:
+        sets = ", ".join(f"{c} = NULL" for c in LADDER_COLUMNS)
+        db.execute(text(f"UPDATE gig_slots SET {sets} "
+                        f"WHERE gig_id = :gid AND slot_number = :sn"),
+                   {"gid": int(gig_id), "sn": int(slot_number)})
+        return {}
+
+    sets = ", ".join(f"{col} = :{col}" for col in LADDER_COLUMNS)
+    params = dict(want)
+    params["gid"] = int(gig_id)
+    params["sn"] = int(slot_number)
+    db.execute(text(f"UPDATE gig_slots SET {sets} "
+                    f"WHERE gig_id = :gid AND slot_number = :sn"), params)
+    logger.info("[GIG PAY] gig %s slot %s prices itself: %s",
+                gig_id, slot_number, ladder)
     return ladder
 
 

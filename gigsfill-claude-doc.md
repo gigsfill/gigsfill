@@ -2,11 +2,40 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** November 15, 2026.
+**Last updated:** November 16, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-11-16e (A two-band night: the headliner was published, booked and paid at the opener's fee):**
+
+  The owner: *"make sure the multi-slot is all solid and fixed completely. anything else?"*
+
+  It was not. Yesterday's fix covered the slot that names a **different act type**; it did not cover the slot that names a **different fee**, which is the ordinary multi-slot shape.
+
+  **The bug.** The pay ladder lived only on `gigs`, and `gig-pay-ladder.js:payload()` collected it from the first slot that showed rungs — while the create modal grew a fee box on *every* Live Band slot. So on an opener-at-7, headliner-at-10 night the venue typed $150 and $400, and the headliner's figure was prefilled, editable, validated and then **silently discarded**. The gig stored $150, and the headliner was published at $150, quoted $150 in the digest and the blast, offered $150 by `/lineup-choices`, paid $150 by `resolve_for_booking` (which writes its answer into `slot.pay`), and had $150 written into a signed contract. Nothing anywhere said otherwise, and on the next edit the box quietly agreed with the gig. **Five of the six multi-slot gigs on record carry two distinct slot pays**, and the one venue with a rate card configured gets a ladder on every gig it creates — so this is the shape venues post, not an edge.
+
+  **The fix: four nullable columns on `gig_slots`** (`pay_solo/duo/trio/full_band`, mirrored by hand in `models.py`) and `gig_pay.ladder_for(gig_row, slot_row)`, which prefers the slot's ladder and falls back to the gig's. `has_ladder`, `base_pay_cents` and `published_range_cents` all route through it, so there is one answer to "what prices this slot". All 56 existing slots migrate to NULL and resolve to exactly the figure they resolved to before.
+
+  Two properties hold it together, both pinned by tests:
+
+  * **A slot stores only what DIFFERS from the gig** (`save_slot_ladder`). Store a copy on every band slot and `apply_card_to_open_gigs` breaks: a venue saving a new rate card would be told *"applied to 15 open gigs"* while every slot went on quoting the old figures from behind. Writing NULLs when the two agree — rather than skipping — is what lets a venue put a headliner back on the house rate.
+  * **All-or-nothing, never a per-rung COALESCE.** A slot that prices Full Band and leaves Trio blank means "a trio gets the flat fee", the same thing an unpriced rung already means on a gig. Half the slot's ladder and half the gig's would be a third set of numbers nobody ever saw.
+
+  **A second hole, found while testing the first: a door slot was priced by a rung.** `save_ladder` snapshots the venue's rate card whenever the payload is silent, so at a venue with a card **every** Live Band gig carries a ladder — door nights included. "$50 guarantee + 30% of door" therefore advertised a flat "$120.00 – $150.00", and `resolve_for_booking` would have written the rung over the guarantee, to be charged, paid out and settled against. The digest and the hold offer each guarded this themselves; the calendars, the booking menu and the booking itself did not. `gig_pay.is_door_slot` now answers it centrally, for the slot **and** the gig row.
+
+  **`setdefault` was the regression I introduced.** `_enrich_pay_summary` copied the gig's ladder onto each slot with `setdefault`, which was right while a slot row never had those columns — once every slot row carried them as NULL, the key was always present, it filled nothing, and the calendars lost their ranges entirely. Caught by driving the helper, not by reading it.
+
+  **Carried through every surface that quotes a slot.** The offer-stage SELECTs now pass `gig_pay.SLOT_PRICING_SELECT` (the four rungs **plus** `artist_type`): `/lineup-choices` had been selecting `id, pay, band_formats`, so it had neither — which means yesterday's mixed-act-type fix was still reachable through the booking menu. Also the blast, the digest, the hold rotation, the waitlist offer, the contract's pay line, the gig modal (per-slot `pay_ladder`, empty array included, so a DJ or door slot can say "no rungs" rather than falling back to the gig's) and `_enrich_pay_summary`. `gig_pay._audit_slot_row` logs any query that still arrives without them, once per call site; the whole suite now raises it from **0** backend sites.
+
+  **Templates too.** `slots_json` stores whatever the form posts, so a saved two-band template used to come back with both bands on the rate card's figure — the same loss, one layer out. `_templateSlot` (hoisted out of the save listener so it can be driven) keeps `pay_ladder`, and `gfGigPay.fillRows` puts each ladder back into its own row on apply.
+
+  **Two drifted INSERTs fixed in passing:** `booked_edit_gig` and `update_recurring_series` had both lost `apply_override` from their `INSERT INTO gig_slots` column lists, so a door slot added by an edit forgot the venue's per-slot override opt-in. There are five such INSERTs with five different column lists, which is why the slot ladder is written by one helper rather than a sixth column list.
+
+  **The test fixture grew to match production**, which is the part worth knowing for next time: `tests/conftest.py` could not drive `create_gig` (missing five `recurring_*` columns) or the gig modal at all (21 `ovr_*`/hold columns on `gigs`, 17 room-spec columns on `venues`, the `gig_waitlist` offer set, `waitlist_offered.offer_expires_at`, `venue_contracts`, `gig_templates`, and `gig_slots.apply_override`). Both endpoints are now driven by real calls.
+
+  1712 passing (26 new in `tests/test_two_band_night.py`). **23 mutants planted: 22 caught, 1 shown equivalent.** Three escaped on the first pass and were closed by reaching further — the save path (`getSlotData`, sliced out of the DOMContentLoaded closure by brace matching and run with its helpers stubbed), the template round trip, and the empty-array signal to the modal. Doc sections updated: this changelog.
 
 - **2026-11-16d (Auditing the fee options: a mixed multi-slot night priced its DJ like a band):**
 
@@ -5536,7 +5565,31 @@ gig_slots                            ← the actual bookable units
       the term the contract states, so arriving short-handed is a breach of
       the agreement. NULL on a flat gig and on bookings made before it existed.
       Written INSIDE each atomic slot claim, never by a follow-up UPDATE.
+  pay_solo, pay_duo, pay_trio, pay_full_band   ← this slot's OWN ladder, cents
+      All four NULL means "priced by the gig's ladder", which is every slot
+      that does not set its own and every slot that existed before these
+      columns. A two-band night is the ordinary multi-slot shape — an opener
+      at 7 and a headliner at 10 — and the money is why the night is posted
+      as two slots, so one ladder per gig could not hold it.
+      `gig_pay.ladder_for(gig_row, slot_row)` is the ONLY thing that decides
+      which applies: the slot's where it has one, the gig's otherwise, and
+      {} for a DJ slot or a door slot. All-or-nothing, never a per-rung
+      COALESCE. `save_slot_ladder` stores only what DIFFERS from the gig, so
+      `apply_card_to_open_gigs` is not shadowed by copies.
+  deal_type ('flat'|'door'), door_pct, guarantee_cents,
+  door_receipts_cents, settled_pay_cents, settled_at,
+  apply_override (0/1)               ← per-slot opt-in for honouring a pay
+      override on a DOOR slot; flat slots always honour one. Two of the five
+      `INSERT INTO gig_slots` sites had drifted and lost this column.
+  requires_equipment (NULL = unspecified)
 ```
+
+**Any query whose row is later priced must select `gig_pay.SLOT_PRICING_SELECT`**
+(the four rungs plus `artist_type`). A slot row without the rungs cannot say
+whether it prices itself, and one without `artist_type` falls back to the
+gig's act type — so a thin SELECT silently reintroduces both of the
+2026-11-16 bugs. `gig_pay._audit_slot_row` logs any call site that arrives
+without them, once each, rather than letting it pass.
 
 ### Preferred artists (the access-control mechanism)
 
@@ -6486,9 +6539,21 @@ The Users tab on artist/venue pages.
 Per-lineup gig pay (2026-11-15). See `backend/services/gig_pay.py` — the only
 thing in the codebase that prices a lineup.
 
+**On a multi-slot night the SLOT is the thing being priced, not the gig.**
+`gig_pay.ladder_for(gig_row, slot_row)` is the single answer: the slot's own
+rungs where it has them, the gig's otherwise, and `{}` when lineups do not
+apply at all (`lineups_apply` — only `Live Band` splits) or when the deal is
+a door split (`is_door_slot` — a guarantee plus a share is not a ladder, and
+a venue with a rate card gets a ladder on every Live Band gig whether it
+asked for one or not). Everything else routes through it: `has_ladder`,
+`base_pay_cents`, `published_range_cents`, and so `best_for`,
+`quote_for_artist`, `range_text` and `resolve_for_booking`. Callers pass
+`slot_row` whenever one exists, and their query must carry
+`SLOT_PRICING_SELECT`.
+
 - `GET /api/venues/{venue_id}/rate-card` — the nine cells, prefilled from the venue's existing `default_pay_dollars` on first use so the form never opens empty
 - `PUT /api/venues/{venue_id}/rate-card` — replace them. A blank cell is **removed**, which is how a venue says "not booking that lineup" — deliberately different from `0`, a real $0 offer the platform fee floor already treats as one. Never touches an existing gig.
-- `GET /api/gigs/{gig_id}/lineup-choices?artist_id=&slot_id=` — what THIS artist may pick, with the fee each locks in. `ask: false` when there is one valid answer, which is how booking stays one click for every full-band-only and solo-only act.
+- `GET /api/gigs/{gig_id}/lineup-choices?artist_id=&slot_id=` — what THIS artist may pick, with the fee each locks in. `ask: false` when there is one valid answer, which is how booking stays one click for every full-band-only and solo-only act. Its slot SELECT carries `gig_pay.SLOT_PRICING_SELECT`: it had been `id, pay, band_formats`, with neither the slot's rungs nor its act type, so on a mixed or two-band night it answered for the gig.
 - `POST /api/gigs/{gig_id}/slots/{slot_id}/relineup` — venue only. A full band was booked and a duo arrived. Deliberately the same shape as `door_settle.py`: both file a post-show figure that must reach the payout before it fires, and both gate on **money state, not time state** (parent `venue_charge` still `scheduled`). Touches only `transactions.amount_cents` plus an audit note, then `_recompute_gig_fees` — writing the fee columns by hand is the bug documented at `door_settle.py:127`.
 
 

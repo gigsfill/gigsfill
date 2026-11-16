@@ -164,8 +164,12 @@ def lineup_choices(gig_id: int, request: Request,
     slot = None
     if slot_id:
         slot = db.execute(
-            text("""SELECT id, pay, band_formats FROM gig_slots
-                     WHERE id = :sid AND gig_id = :gid"""),
+            # gp.SLOT_PRICING_SELECT, not `id, pay, band_formats`: this
+            # row has to be able to say that it is a DJ slot and that it
+            # prices itself, or the booking menu quotes the gig's ladder
+            # back at it.
+            text(f"""SELECT id, {gp.SLOT_PRICING_SELECT} FROM gig_slots
+                      WHERE id = :sid AND gig_id = :gid"""),
             {"sid": int(slot_id), "gid": gig_id}
         ).mappings().first()
 
@@ -223,9 +227,9 @@ def relineup_slot(gig_id: int, slot_id: int, data: dict,
         raise HTTPException(400, f"lineup must be one of {', '.join(gp.LINEUPS)}")
 
     slot = db.execute(
-        text("""SELECT gs.id, gs.pay, gs.artist_id, gs.band_formats,
-                       gs.booked_lineup, gs.status
-                  FROM gig_slots gs WHERE gs.id = :sid AND gs.gig_id = :gid"""),
+        text(f"""SELECT gs.id, gs.artist_id, gs.booked_lineup, gs.status,
+                        {gp.SLOT_PRICING_SELECT}
+                   FROM gig_slots gs WHERE gs.id = :sid AND gs.gig_id = :gid"""),
         {"sid": slot_id, "gid": gig_id}
     ).mappings().first()
     if not slot:

@@ -63,9 +63,15 @@ def _enrich_pay_summary(rows, viewer_formats=None, gig_row=None):
     for r in items:
         if not isinstance(r, dict):
             continue
-        if _ladder_src and not _gp.has_ladder(r):
-            for _c, _v in _ladder_src.items():
-                r.setdefault(_c, _v)
+        # 2026-11-16: `setdefault` was right while a slot row never had
+        # these columns; now every slot row carries them, NULL included, so
+        # the key is always present and setdefault filled nothing -- the
+        # calendars lost their ranges entirely. A slot takes the gig's
+        # ladder only when it has no rung of its own, which is the same
+        # all-or-nothing rule as `gig_pay.ladder_for`.
+        _own = any(r.get(_c) is not None for _c in _gp.LADDER_COLUMNS)
+        if _ladder_src and not _own:
+            r.update(_ladder_src)
         if _gp.has_ladder(r):
             low, high = _gp.published_range_cents(r)
             r['pay_low_cents'], r['pay_high_cents'] = low, high
@@ -1360,6 +1366,12 @@ def create_gig(venue_id: int, data: dict, user=Depends(get_current_user), db=Dep
                     "requires_equipment": (1 if bool(slot.get("requires_equipment")) else 0) if slot.get("requires_equipment") is not None else None,
                     }
                 )
+                # This slot's own rungs, where the venue typed something
+                # other than the gig's. A two-band night pays its headliner
+                # more than its opener; one ladder per gig could not hold
+                # that. No-op for every slot that matches the gig.
+                from backend.services.gig_pay import save_slot_ladder as _sl
+                _sl(db, gig_id, i + 1, slot)
         
         db.commit()
         
@@ -1680,7 +1692,7 @@ def list_gigs(request: Request, user=Depends(get_current_user), db=Depends(get_d
             slots = db.execute(
                 text("""
                     SELECT gs.id as slot_id, gs.slot_number, gs.start_time, gs.end_time,
-                           gs.pay, gs.status, gs.artist_id, gs.booked_lineup,
+                           gs.pay, gs.status, gs.artist_id, gs.booked_lineup, gs.pay_solo, gs.pay_duo, gs.pay_trio, gs.pay_full_band,
                            gs.artist_type, gs.band_formats, gs.styles,
                            gs.deal_type, gs.door_pct, gs.guarantee_cents, COALESCE(gs.apply_override,0) as apply_override, gs.requires_equipment,
                            a.name as artist_name,
@@ -1782,7 +1794,7 @@ def list_artist_gigs_public(artist_id: int, request: Request, db=Depends(get_db)
                     SELECT gs.id, gs.gig_id, gs.slot_number, gs.start_time, gs.end_time,
                            gs.artist_id, gs.status,
                            gs.artist_type, gs.band_formats, gs.styles,
-                           gs.booked_lineup,
+                           gs.booked_lineup, gs.pay_solo, gs.pay_duo, gs.pay_trio, gs.pay_full_band,
                            gs.deal_type, gs.requires_equipment,
                            a.name as artist_name,
                            -- What the booked artist declares they can bring.
@@ -2019,7 +2031,7 @@ def list_public_gigs(request: Request, db=Depends(get_db),
                     SELECT gs.id, gs.gig_id, gs.slot_number, gs.start_time, gs.end_time,
                            gs.artist_id, gs.status,
                            gs.artist_type, gs.band_formats, gs.styles,
-                           gs.booked_lineup,
+                           gs.booked_lineup, gs.pay_solo, gs.pay_duo, gs.pay_trio, gs.pay_full_band,
                            gs.deal_type, gs.requires_equipment,
                            a.name as artist_name,
                            -- What the booked artist declares they can bring.
@@ -2171,7 +2183,7 @@ def list_venue_gigs(venue_id: int, user=Depends(get_current_user), db=Depends(ge
             slot_rows = db.execute(
                 text("""
                     SELECT gs.gig_id, gs.id as slot_id, gs.slot_number, gs.start_time, gs.end_time, gs.pay, gs.status, gs.artist_id,
-                           gs.artist_type, gs.band_formats, gs.styles, gs.booked_lineup,
+                           gs.artist_type, gs.band_formats, gs.styles, gs.booked_lineup, gs.pay_solo, gs.pay_duo, gs.pay_trio, gs.pay_full_band,
                            gs.deal_type, gs.door_pct, gs.guarantee_cents, COALESCE(gs.apply_override,0) as apply_override, gs.requires_equipment,
                            gs.door_receipts_cents, gs.settled_pay_cents, gs.settled_at,
                            a.name as artist_name,
@@ -2251,7 +2263,7 @@ def get_gig_detail(gig_id: int, user=Depends(get_current_user), db=Depends(get_d
         SELECT gs.id as slot_id, gs.slot_number, gs.start_time, gs.end_time, gs.pay,
                gs.artist_id, a.name as artist_name, gs.status,
                gs.artist_type, gs.band_formats, gs.styles,
-               gs.booked_lineup,
+               gs.booked_lineup, gs.pay_solo, gs.pay_duo, gs.pay_trio, gs.pay_full_band,
                gs.deal_type, gs.door_pct, gs.guarantee_cents, COALESCE(gs.apply_override,0) as apply_override,
                gs.requires_equipment
         FROM gig_slots gs LEFT JOIN artists a ON gs.artist_id = a.id
@@ -4354,6 +4366,8 @@ def update_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=Depen
                     "requires_equipment": (1 if bool(s.get("requires_equipment")) else 0) if s.get("requires_equipment") is not None else None,
                 }
             )
+            from backend.services.gig_pay import save_slot_ladder as _sl
+            _sl(db, gig_id, next_num, s)
             next_num += 1
         
         # Renumber all slots by start_time
@@ -4549,9 +4563,9 @@ def booked_edit_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=
             db.execute(
                 text("""
                     INSERT INTO gig_slots (gig_id, slot_number, start_time, end_time, pay, status,
-                                           artist_type, band_formats, styles, deal_type, door_pct, guarantee_cents, requires_equipment)
+                                           artist_type, band_formats, styles, deal_type, door_pct, guarantee_cents, apply_override, requires_equipment)
                     VALUES (:gig_id, :slot_number, :start_time, :end_time, :pay, 'open',
-                            :artist_type, :band_formats, :styles, COALESCE(:deal_type, 'flat'), COALESCE(:door_pct, 0), COALESCE(:guarantee_cents, 0), :requires_equipment)
+                            :artist_type, :band_formats, :styles, COALESCE(:deal_type, 'flat'), COALESCE(:door_pct, 0), COALESCE(:guarantee_cents, 0), COALESCE(:apply_override, 0), :requires_equipment)
                 """),
                 {
                     "gig_id":      gig_id,
@@ -4565,9 +4579,16 @@ def booked_edit_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=
                     "deal_type": s.get("deal_type"),
                     "door_pct": s.get("door_pct"),
                     "guarantee_cents": s.get("guarantee_cents"),
+                    # 2026-11-16: this site and the series one below had
+                    # drifted and lost `apply_override`, so a door slot
+                    # added by an edit forgot the venue's per-slot opt-in
+                    # and silently stopped honouring pay overrides.
+                    "apply_override": 1 if s.get("apply_override") else 0,
                     "requires_equipment": (1 if bool(s.get("requires_equipment")) else 0) if s.get("requires_equipment") is not None else None,
                 }
             )
+            from backend.services.gig_pay import save_slot_ladder as _sl
+            _sl(db, gig_id, slot_num, s)
 
     # Update parent gig start/end + pay from all slots so other endpoints
     # (gig list, modal, effective-pay, scheduler) read the correct values.
@@ -5021,6 +5042,12 @@ def update_recurring_series(venue_id: int, recurring_group_id: str, data: dict, 
                 "bf":    _fld("band_formats"),
                 "styles": _fld("styles"),
             })
+            # The new instance's gig ladder is copied from the series
+            # template above, so slot 1 matching it stores nothing -- but
+            # call through the one helper anyway, so a later change to what
+            # a slot stores reaches this path too.
+            from backend.services.gig_pay import save_slot_ladder as _sl
+            _sl(db, new_gig_id, 1, data)
         except Exception as _slot_e:
             logger.warning(f"[SERIES_EXTEND] slot-1 insert failed for gig {new_gig_id}: {_slot_e}")
 
@@ -5215,9 +5242,9 @@ def update_recurring_series(venue_id: int, recurring_group_id: str, data: dict, 
                 db.execute(
                     text("""
                         INSERT INTO gig_slots (gig_id, slot_number, start_time, end_time, pay, status,
-                                               artist_type, band_formats, styles, deal_type, door_pct, guarantee_cents, requires_equipment)
+                                               artist_type, band_formats, styles, deal_type, door_pct, guarantee_cents, apply_override, requires_equipment)
                         VALUES (:gig_id, :slot_number, :start_time, :end_time, :pay, 'open',
-                                :artist_type, :band_formats, :styles, COALESCE(:deal_type, 'flat'), COALESCE(:door_pct, 0), COALESCE(:guarantee_cents, 0), :requires_equipment)
+                                :artist_type, :band_formats, :styles, COALESCE(:deal_type, 'flat'), COALESCE(:door_pct, 0), COALESCE(:guarantee_cents, 0), COALESCE(:apply_override, 0), :requires_equipment)
                     """),
                     {
                         "gig_id": og_id, "slot_number": i,
@@ -5227,9 +5254,12 @@ def update_recurring_series(venue_id: int, recurring_group_id: str, data: dict, 
                     "deal_type": s.get("deal_type"),
                     "door_pct": s.get("door_pct"),
                     "guarantee_cents": s.get("guarantee_cents"),
+                    "apply_override": 1 if s.get("apply_override") else 0,
                     "requires_equipment": (1 if bool(s.get("requires_equipment")) else 0) if s.get("requires_equipment") is not None else None,
                     }
                 )
+                from backend.services.gig_pay import save_slot_ladder as _sl
+                _sl(db, og_id, i, s)
     
     db.commit()
     
@@ -5530,7 +5560,7 @@ def my_gigs(
         slot_rows = db.execute(
             text("""
                 SELECT gs.gig_id, gs.id as slot_id, gs.slot_number, gs.start_time, gs.end_time,
-                       gs.pay, gs.status, gs.artist_id, gs.booked_lineup,
+                       gs.pay, gs.status, gs.artist_id, gs.booked_lineup, gs.pay_solo, gs.pay_duo, gs.pay_trio, gs.pay_full_band,
                        gs.artist_type, gs.band_formats, gs.styles,
                        gs.deal_type, gs.door_pct, gs.guarantee_cents, COALESCE(gs.apply_override,0) as apply_override, gs.requires_equipment,
                        a.name as artist_name
@@ -5574,7 +5604,7 @@ def get_gig_slots_public(gig_id: int, request: Request, db=Depends(get_db)):
                 SELECT gs.id, gs.gig_id, gs.slot_number, gs.start_time, gs.end_time,
                        gs.artist_id, gs.status,
                        gs.artist_type, gs.band_formats, gs.styles,
-                       gs.booked_lineup,
+                       gs.booked_lineup, gs.pay_solo, gs.pay_duo, gs.pay_trio, gs.pay_full_band,
                        gs.deal_type, gs.requires_equipment,
                            a.name as artist_name,
                        -- 2026-10-05: enough to render a booked slot as a link
@@ -5618,7 +5648,7 @@ def get_gig_slots(gig_id: int, user=Depends(get_current_user), db=Depends(get_db
                 SELECT gs.id, gs.gig_id, gs.slot_number, gs.start_time, gs.end_time,
                        gs.pay, gs.artist_id, gs.status,
                        gs.artist_type, gs.band_formats, gs.styles,
-                       gs.booked_lineup,
+                       gs.booked_lineup, gs.pay_solo, gs.pay_duo, gs.pay_trio, gs.pay_full_band,
                        gs.deal_type, gs.door_pct, gs.guarantee_cents, COALESCE(gs.apply_override,0) as apply_override, gs.requires_equipment,
                        gs.door_receipts_cents, gs.settled_pay_cents, gs.settled_at,
                        a.name as artist_name
@@ -7808,7 +7838,8 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
         return html
 
     _slots = db.execute(text("""
-        SELECT start_time, end_time, pay, artist_type, band_formats, styles, status, slot_number
+        SELECT start_time, end_time, pay, artist_type, band_formats, styles, status, slot_number,
+               pay_solo, pay_duo, pay_trio, pay_full_band
         FROM gig_slots WHERE gig_id = :gid ORDER BY start_time
     """), {"gid": gig_id}).mappings().all()
 
@@ -8629,7 +8660,8 @@ def batch_blast(request: Request, venue_id: int, data: dict, background_tasks: B
             slots = db.execute(
                 text("""SELECT start_time, end_time, pay, artist_type,
                                band_formats, styles,
-                               deal_type, door_pct, guarantee_cents
+                               deal_type, door_pct, guarantee_cents,
+                               pay_solo, pay_duo, pay_trio, pay_full_band
                         FROM gig_slots
                         WHERE gig_id = :gid AND status = 'open'
                         ORDER BY slot_number ASC"""),

@@ -996,7 +996,8 @@ def _list_open_hold_slots(db, gig_id: int):
         text("""SELECT id, slot_number, start_time, end_time, pay,
                        deal_type, door_pct, guarantee_cents,
                        COALESCE(apply_override, 0) as apply_override,
-                       artist_type, band_formats, styles
+                       artist_type, band_formats, styles,
+                       pay_solo, pay_duo, pay_trio, pay_full_band
                 FROM gig_slots WHERE gig_id = :gid AND status = 'open'
                 ORDER BY slot_number ASC"""),
         {"gid": gig_id}
@@ -2020,6 +2021,7 @@ def _list_series_eligible_gigs(db, recurring_group_id: str, artist_id: int):
         text("""SELECT gs.id as slot_id, gs.gig_id, gs.slot_number, gs.artist_type,
                        gs.band_formats, gs.styles, gs.deal_type, gs.door_pct,
                        gs.guarantee_cents, gs.pay, gs.start_time, gs.end_time,
+                       gs.pay_solo, gs.pay_duo, gs.pay_trio, gs.pay_full_band,
                        COALESCE(gs.apply_override, 0) as apply_override,
                        g.date, g.venue_id
                 FROM gig_slots gs
@@ -2302,6 +2304,7 @@ def _book_one_series_pick(db, gig_id: int, slot_id: int, artist_id: int,
     slot = db.execute(
         text("""SELECT id, status, gig_id, artist_type, band_formats, styles,
                        pay, deal_type, door_pct, guarantee_cents,
+                       pay_solo, pay_duo, pay_trio, pay_full_band,
                        COALESCE(apply_override, 0) as apply_override,
                        start_time, end_time
                 FROM gig_slots WHERE id = :sid AND gig_id = :gid"""),

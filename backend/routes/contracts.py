@@ -198,15 +198,28 @@ def _get_effective_pay_str(db, gig, venue_id, artist_id, slot_id=None, lineup=No
     deal_type = None
     door_pct = 0
     guarantee_cents = 0
+    # Bound before the try: the lineup branch below reads it, and a failed
+    # lookup inside the try would otherwise leave the name undefined and
+    # turn a missing slot into a NameError on the contract's pay line.
+    slot_row = None
     try:
+        # The rungs and `artist_type` come along (2026-11-16) because the
+        # lineup branch below prices off a ladder, and on a multi-slot night
+        # the ladder that applies is THIS slot's -- a headliner priced above
+        # its gig would otherwise have the opener's fee written into a
+        # signed contract.
+        from backend.services import gig_pay as _gp_sel
         if slot_id:
             slot_row = db.execute(
-                text("SELECT deal_type, door_pct, guarantee_cents FROM gig_slots WHERE id = :sid"),
+                text(f"""SELECT deal_type, door_pct, guarantee_cents,
+                                {_gp_sel.SLOT_PRICING_SELECT}
+                           FROM gig_slots WHERE id = :sid"""),
                 {"sid": slot_id}
             ).mappings().first()
         else:
             slot_row = db.execute(
-                text("""SELECT deal_type, door_pct, guarantee_cents
+                text(f"""SELECT deal_type, door_pct, guarantee_cents,
+                                {_gp_sel.SLOT_PRICING_SELECT}
                         FROM gig_slots
                         WHERE gig_id = :gid AND artist_id = :aid
                           AND status IN ('booked','pending_contract','awaiting_venue_contract')
@@ -226,8 +239,9 @@ def _get_effective_pay_str(db, gig, venue_id, artist_id, slot_id=None, lineup=No
     pay = float(gig.get("pay", 0) or 0)
     if lineup:
         from backend.services import gig_pay as _gp
-        if _gp.has_ladder(dict(gig)):
-            pay = _gp.base_pay_cents(dict(gig), lineup) / 100.0
+        _slot_d = dict(slot_row) if slot_row else None
+        if _gp.has_ladder(dict(gig), _slot_d):
+            pay = _gp.base_pay_cents(dict(gig), lineup, slot_row=_slot_d) / 100.0
     pay_override = db.execute(
         text("SELECT pay_dollars_override, pay_cents_override FROM preferred_artists WHERE venue_id = :vid AND artist_id = :aid AND status = 'approved'"),
         {"vid": venue_id, "aid": artist_id}
@@ -2707,7 +2721,8 @@ def book_with_contract(gig_id: int, data: dict, request: Request, user=Depends(g
         _sid_lu = data.get("slot_id") or request.query_params.get("slot_id")
         try:
             _slot_row_for_lineup = db.execute(
-                text("SELECT id, pay, band_formats FROM gig_slots WHERE id = :sid"),
+                text(f"SELECT id, {_gp.SLOT_PRICING_SELECT} "
+                     f"FROM gig_slots WHERE id = :sid"),
                 {"sid": int(_sid_lu)}
             ).mappings().first()
         except (TypeError, ValueError):

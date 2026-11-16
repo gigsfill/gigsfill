@@ -137,6 +137,31 @@ def db():
             postal_code VARCHAR,
             latitude REAL,
             longitude REAL,
+            -- The venue's room spec, mirroring backend/db.py. Added
+            -- 2026-11-16 alongside the gig's `ovr_*` overrides: the gig
+            -- modal resolves every one of these through gig_spec, so
+            -- without them that endpoint could not be driven by a test at
+            -- all -- and its per-slot pay is the thing an artist reads
+            -- before deciding to book.
+            has_stage BOOLEAN DEFAULT FALSE,
+            stage_width_ft INTEGER,
+            stage_depth_ft INTEGER,
+            setup_location_description TEXT,
+            has_sound_equipment BOOLEAN DEFAULT FALSE,
+            sound_equipment_description TEXT,
+            has_sound_engineer BOOLEAN DEFAULT FALSE,
+            sound_engineer_details TEXT,
+            has_lighting BOOLEAN DEFAULT FALSE,
+            lighting_description TEXT,
+            load_in_out_details TEXT,
+            arrival_time_type VARCHAR,
+            arrival_no_earlier_than_hour INTEGER,
+            arrival_no_earlier_than_period VARCHAR,
+            bar_tab_details TEXT,
+            food_tab_details TEXT,
+            default_pay_cents INTEGER DEFAULT 0,
+            auto_flyers INTEGER DEFAULT 0,
+            default_flyer_template_id INTEGER,
             -- A tombstoned venue keeps its row so historical joins render
             -- "[Deleted] X"; check_venue_access refuses every write to one.
             deleted_at DATETIME,
@@ -175,6 +200,41 @@ def db():
             blast_radius INTEGER,
             is_recurring BOOLEAN DEFAULT 0,
             recurring_group_id VARCHAR,
+            -- The rest of the recurring set, mirroring backend/db.py. Added
+            -- 2026-11-16 so a test can drive `create_gig` itself -- its
+            -- INSERT names all six, so without them the real endpoint could
+            -- not be exercised at all and multi-slot creation had to be
+            -- faked by hand.
+            recurring_interval_weeks INTEGER,
+            recurring_days_of_week VARCHAR,
+            recurring_end_type VARCHAR,
+            recurring_end_after INTEGER,
+            recurring_end_by_date DATE,
+            -- Per-gig room spec overrides and the hold columns, mirroring
+            -- backend/db.py. Added 2026-11-16: the gig modal SELECTs all of
+            -- them, so until now nothing could drive that endpoint at all
+            -- and its per-slot pay could only be checked by reading it.
+            ovr_enabled INTEGER DEFAULT 0,
+            ovr_has_stage INTEGER,
+            ovr_stage_width_ft REAL,
+            ovr_stage_depth_ft REAL,
+            ovr_setup_location_description TEXT,
+            ovr_has_sound_equipment INTEGER,
+            ovr_sound_equipment_description TEXT,
+            ovr_has_sound_engineer INTEGER,
+            ovr_sound_engineer_details TEXT,
+            ovr_has_lighting INTEGER,
+            ovr_lighting_description TEXT,
+            ovr_load_in_out_details TEXT,
+            ovr_arrival_time_type TEXT,
+            ovr_arrival_no_earlier_than_hour TEXT,
+            ovr_arrival_no_earlier_than_period TEXT,
+            ovr_bar_tab_details TEXT,
+            ovr_food_tab_details TEXT,
+            contract_hold_artist_id INTEGER,
+            contract_hold_expires_at TEXT,
+            hold_status TEXT,
+            hold_offer_window_hours INTEGER DEFAULT 24,
             -- Deliberately NO deleted_at: production's `gigs` has none.
             -- Gigs are hard-deleted by gig_cleanup.delete_gig_completely;
             -- only venues and artists are tombstoned. A column added here
@@ -212,8 +272,55 @@ def db():
             door_receipts_cents INTEGER,
             settled_pay_cents INTEGER,
             settled_at DATETIME,
+            -- The venue's per-slot opt-in for honouring a pay override on a
+            -- door slot. Live in production since Jun 2026; it had never
+            -- reached this schema, so a test could not exercise it.
+            apply_override INTEGER DEFAULT 0,
+            -- 2026-11-16: this slot's OWN pay ladder, cents. NULL = priced
+            -- by the gig's ladder, which is every slot that does not set
+            -- its own. A two-band night needs these: one ladder per gig
+            -- could not hold an opener at $150 and a headliner at $400.
+            pay_solo INTEGER,
+            pay_duo INTEGER,
+            pay_trio INTEGER,
+            pay_full_band INTEGER,
             FOREIGN KEY (gig_id) REFERENCES gigs(id),
             FOREIGN KEY (artist_id) REFERENCES artists(id)
+        )
+    """))
+    session.execute(text("""
+        CREATE TABLE venue_contracts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            venue_id INTEGER NOT NULL,
+            contract_type TEXT NOT NULL,
+            name TEXT NOT NULL DEFAULT 'Standard Contract',
+            is_active INTEGER DEFAULT 1,
+            -- The gig modal asks whether a signature is required before
+            -- booking, so this table has to exist for it to answer at all.
+            -- Mirrors backend/db.py; added 2026-11-16.
+            require_for_booking INTEGER DEFAULT 0,
+            pdf_file_path TEXT,
+            contract_body TEXT,
+            custom_fields TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (venue_id) REFERENCES venues(id)
+        )
+    """))
+    session.execute(text("""
+        CREATE TABLE gig_templates (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            venue_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            -- Free-form JSON, exactly the slot list the create form posts.
+            -- Mirrors backend/db.py; added 2026-11-16 so a test can check
+            -- that a saved night keeps each slot's own pay ladder.
+            slots_json TEXT NOT NULL,
+            notes TEXT DEFAULT '',
+            created_by_user_id INTEGER,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (venue_id) REFERENCES venues(id)
         )
     """))
     session.execute(text("""
@@ -383,6 +490,17 @@ def db():
             -- An artist who turned a hold offer down is not asked again by
             -- the reminder; mirrors backend/db.py.
             offer_declined INTEGER DEFAULT 0,
+            -- The rest of the offer/hold set, mirroring backend/db.py.
+            -- Added 2026-11-16 with the gig-modal columns above: the modal
+            -- reads offer_sent/offer_expires_at to decide whether a slot is
+            -- under offer, so without these it could not be driven.
+            offer_sent INTEGER DEFAULT 0,
+            offer_sent_at DATETIME,
+            offer_expires_at DATETIME,
+            offer_token TEXT,
+            source TEXT DEFAULT 'cancellation',
+            position INTEGER DEFAULT 0,
+            reminder_sent_at DATETIME,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """))
@@ -393,6 +511,9 @@ def db():
             artist_id INTEGER NOT NULL,
             user_id INTEGER NOT NULL,
             offer_token TEXT UNIQUE NOT NULL,
+            -- Mirrors backend/db.py, where it is NOT NULL; nullable here so
+            -- a fixture can insert a row without inventing an expiry.
+            offer_expires_at DATETIME,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """))

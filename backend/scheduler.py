@@ -628,7 +628,11 @@ def _build_slots_html_for_scheduler(cursor, gig_id, gig_pay, gig_artist_type,
         # split slots instead of just the flat amount.
         slots = cursor.execute(
             "SELECT start_time, end_time, pay, artist_type, band_formats, styles, "
-            "deal_type, door_pct, guarantee_cents "
+            # The four rungs go LAST: this row is read by position (s[2],
+            # s[4], ...), so anything inserted mid-list silently shifts
+            # every field after it.
+            "deal_type, door_pct, guarantee_cents, "
+            "pay_solo, pay_duo, pay_trio, pay_full_band "
             "FROM gig_slots WHERE gig_id=? AND status='open' ORDER BY start_time",
             (gig_id,)
         ).fetchall()
@@ -676,7 +680,13 @@ def _build_slots_html_for_scheduler(cursor, gig_id, gig_pay, gig_artist_type,
         if gig_row is not None:
             _q_pay, _q_lineups = _gp.quote_for_artist(
                 gig_row, artist_row or {},
-                slot_row={"pay": s[2], "band_formats": s[4]},
+                slot_row={"pay": s[2], "artist_type": s[3],
+                          "band_formats": s[4],
+                          # This slot's own rungs, where it has any. Without
+                          # them a headliner slot priced above its gig is
+                          # blasted at the opener's figure.
+                          "pay_solo": s[9], "pay_duo": s[10],
+                          "pay_trio": s[11], "pay_full_band": s[12]},
                 override_dollars=artist_override_pay)
             if _q_pay:
                 pay_display = _q_pay

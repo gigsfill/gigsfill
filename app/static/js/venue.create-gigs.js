@@ -1729,16 +1729,46 @@ document.addEventListener("DOMContentLoaded", async () => {
       const isMC = artistType === 'Open Mic MC' || artistType === 'Karaoke MC';
       const equipCb = row.querySelector('.slot-requires-equipment-cb');
       const requiresEquipment = isMC ? (equipCb ? equipCb.checked : true) : null;
+      // This slot's own pay ladder, where it shows rungs at all. The
+      // backend stores it only where it DIFFERS from the gig's, so a night
+      // whose slots all sit on the same rates behaves exactly as before
+      // and the rate card can still be pushed onto it.
+      const rowLadder = (window.gfGigPay && window.gfGigPay.rowLadder)
+        ? window.gfGigPay.rowLadder(row) : null;
       slots.push({ slot_number: i + 1, start_time: start, end_time: end, pay: effectivePay,
                     deal_type: dealType, door_pct: doorOn ? doorPct : 0,
                     guarantee_cents: guaranteeCents,
                     apply_override: applyOverrideOn ? 1 : 0,
                     artist_type: artistType, band_formats: bandFormats, styles: styles,
-                    requires_equipment: requiresEquipment });
+                    requires_equipment: requiresEquipment,
+                    ...(rowLadder ? { pay_ladder: rowLadder } : {}) });
     });
     return slots;
   }
   
+  /* One collected slot, stripped to what a TEMPLATE should remember.
+     Per-gig junk goes (slot_number is recomputed on apply, and the gig's
+     own pay travels in the payload); the door terms stay, so a template
+     saved with a door split rehydrates with the same terms instead of
+     falling back to flat.
+
+     Named and hoisted out of the save listener on 2026-11-16 so it can be
+     driven directly: `pay_ladder` is the field most easily lost here, and
+     losing it is silent -- a saved two-band template comes back with both
+     bands on the rate card's figure, which is the gig bug all over again
+     one layer out. */
+  function _templateSlot(s) {
+    return {
+      start_time: s.start_time, end_time: s.end_time, pay: s.pay,
+      artist_type: s.artist_type, band_formats: s.band_formats,
+      styles: s.styles,
+      deal_type: s.deal_type || 'flat',
+      door_pct: s.door_pct || 0,
+      guarantee_cents: s.guarantee_cents || 0,
+      ...(s.pay_ladder ? { pay_ladder: s.pay_ladder } : {}),
+    };
+  }
+
   // Reads just the Live-Band fields from one slot row's DOM. Cheap helper
   // for the inline error logic so we don't have to call getSlotData()
   // (which walks the whole list) on every pill toggle.
@@ -1954,6 +1984,13 @@ document.addEventListener("DOMContentLoaded", async () => {
                  parseInt(s.door_pct, 10) || 0,
                  parseInt(s.guarantee_cents, 10) || 0);
     });
+    // addSlotRow cannot carry the rungs — the fee boxes do not exist until
+    // the ladder editor builds them under the lineup pills — so the stored
+    // figures are written in once the rows are up. Slots the template
+    // saved without rungs keep the rate card's prefill.
+    if (window.gfGigPay && window.gfGigPay.fillRows) {
+      window.gfGigPay.fillRows(tpl.slots);
+    }
     clearSlotError();
   }
 
@@ -2009,13 +2046,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       // Strip per-gig junk (slot_number is recomputed on apply, pay → in payload).
       // Persist door-deal terms so a template saved with door split rehydrates
       // with the same terms instead of falling back to flat.
-      const slotPayload = slots.map(s => ({
-        start_time: s.start_time, end_time: s.end_time, pay: s.pay,
-        artist_type: s.artist_type, band_formats: s.band_formats, styles: s.styles,
-        deal_type: s.deal_type || 'flat',
-        door_pct: s.door_pct || 0,
-        guarantee_cents: s.guarantee_cents || 0,
-      }));
+      const slotPayload = slots.map(_templateSlot);
       _gfShowSaveTemplateModal(slotPayload);
     });
   }
@@ -3389,7 +3420,7 @@ async function renderCalendar() {
     // Show what the gig actually pays per lineup, not the rate card's
     // current idea of it — the gig carries its own snapshot for exactly
     // that reason.
-    if (window.gfGigPay) window.gfGigPay.load(gig || {});
+    if (window.gfGigPay) window.gfGigPay.load(gig || {}, (gig || {}).slots);
     // Purge any leftover CANCELLED watermark from a previous modal
     // open — the cancelled-gig branch re-adds it below.
     document.querySelectorAll('#modalOverlay .gf-modal-cancelled-watermark')
@@ -4726,6 +4757,13 @@ async function renderCalendar() {
       const payC = Math.round((pay - Math.floor(pay)) * 100).toString().padStart(2, '0');
       addSlotRow(gig.start_time, gig.end_time, payD, payC, gig.artist_type || '', gig.band_formats || '', gig.styles || '');
     }
+
+    // Refill the rungs now that the rows exist. The modal-open path calls
+    // load() too, but on a setTimeout(0) -- these rows are built after it,
+    // and on the branch that fetches /slots, after an await. Each slot
+    // takes ITS own rungs where it has any, so a headliner priced above
+    // its gig reopens showing $400 and not the opener's figure.
+    if (window.gfGigPay) window.gfGigPay.load(gig || {}, slots);
 
     // Mark selectedGig as booked-edit mode ONLY if there are actually booked slots.
     // For open recurring gigs, keep _isBookedEdit false so the series modal fires

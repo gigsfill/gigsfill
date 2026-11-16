@@ -177,6 +177,10 @@ def _slot_status_for_viewer(slot, viewer_type, viewer_id, contract_rows,
         "artist_id":        s_artist,
         "artist_name":      slot.get("artist_name"),
         "artist_type":      slot.get("artist_type"),
+        # This slot's own accepted lineups (2026-11-16). The modal was
+        # narrowing every slot's rungs by the GIG's `band_formats`, so a
+        # mixed night showed the band's lineups on the DJ's slot.
+        "band_formats":     slot.get("band_formats"),
         "relationship":     relationship,
         "is_my_slot":       is_my_slot,
         "contract_id":      contract_id,
@@ -286,7 +290,7 @@ def get_gig_modal_data(
     # / contract / dashboard. Enriched with pay_summary below.
     slot_rows = db.execute(text("""
         SELECT gs.id, gs.slot_number, gs.start_time, gs.end_time, gs.pay,
-               gs.booked_lineup,
+               gs.booked_lineup, gs.pay_solo, gs.pay_duo, gs.pay_trio, gs.pay_full_band,
                gs.status, gs.artist_id, gs.artist_type, gs.band_formats, gs.styles,
                gs.deal_type, gs.door_pct, gs.guarantee_cents,
                COALESCE(gs.apply_override, 0) as apply_override,
@@ -749,6 +753,25 @@ def get_gig_modal_data(
             viewer_artist_row=artist_data,
         )
         slot_data.append(sd)
+
+    # ── Each slot's own rungs ─────────────────────────────────────────────
+    # 2026-11-16. The modal carried ONE `pay_ladder` for the gig and
+    # narrowed it per slot by `band_formats`, which is right for a night
+    # whose slots share a ladder and wrong for the night that made this
+    # necessary: an opener at $150 and a headliner at $400 both read $150.
+    # A slot that prices itself carries its own list; one that does not
+    # carries nothing and the gig-level list still applies.
+    # The list is attached to EVERY slot, empty one included: a DJ slot and
+    # a door slot both have no rungs at all, and an absent key would send
+    # the browser back to the gig's list -- which is how the band's range
+    # came to sit on the DJ's slot. An empty array is an answer.
+    from backend.services import gig_pay as _gp_slots
+    for _sd, _slot in zip(slot_data, slots):
+        _sd["pay_ladder"] = [
+            {"lineup": _lu, "pay_cents": _gp_slots.base_pay_cents(
+                dict(gig), _lu, slot_row=dict(_slot))}
+            for _lu in _gp_slots.accepted_lineups(dict(gig), dict(_slot))
+        ] if _gp_slots.ladder_for(dict(gig), dict(_slot)) else []
 
     # ── Gig-level status for header ───────────────────────────────────────
     # "gig_state" summarises the overall state for the viewer
