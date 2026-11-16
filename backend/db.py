@@ -1592,6 +1592,23 @@ def setup_database():
             FOREIGN KEY (invited_by_user_id) REFERENCES users(id)
         )
     """)
+
+    # 2026-11-16. Did they open the invitation link? The owner, setting up
+    # the first real venue: "can we add another column ... that shows if
+    # they've clicked on the email, so user can see who is poking around if
+    # they haven't officially logged in and created an account?"
+    #
+    # Recorded by GET /api/invitations/{token}, which the accept page calls
+    # from JavaScript. That matters: a link scanner or a mail client
+    # prefetching the URL fetches the static HTML and never runs the script,
+    # so it never reaches the endpoint. Mail-client "opens" are not tracked
+    # at all -- no pixel -- so this says exactly one thing, which is that a
+    # browser loaded the invitation page.
+    _add_columns(cursor, "entity_invitations", [
+        "first_opened_at DATETIME",
+        "last_opened_at DATETIME",
+        "open_count INTEGER DEFAULT 0",
+    ])
     
     # ==========================================
     # EMAIL_TEMPLATES

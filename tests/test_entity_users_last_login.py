@@ -208,7 +208,17 @@ def test_the_table_has_a_last_login_column(db):
     import re
     grids = set(re.findall(r"grid-template-columns: ([^;]+);", src))
     assert len(grids) == 1, f"header and row templates disagree: {grids}"
-    assert len(grids.pop().split()) == 6
+    # 2026-11-16: was `== 6`, which failed the day a seventh column (Email
+    # Clicked) was added for a rule it still obeyed. The count is derived
+    # now: what matters is that the tracks match the header cells, not what
+    # today's number happens to be.
+    tracks = len(grids.pop().split())
+    header = src[src.index("entity-users-header"):]
+    header = header[:header.index("`;")]
+    header_cells = header.count("<span")
+    assert tracks == header_cells, \
+        f"{tracks} grid tracks but {header_cells} header cells"
+    assert tracks >= 6, tracks
 
 
 def test_the_timestamp_is_read_as_utc(db):

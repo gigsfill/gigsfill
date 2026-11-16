@@ -106,6 +106,9 @@ def get_artist_users(
     invitations = db.execute(
         text("""
             SELECT ei.id, ei.invited_email, ei.status, ei.token, ei.created_at,
+                   -- 2026-11-16: did a browser open the invitation page?
+                   ei.first_opened_at, ei.last_opened_at,
+                   COALESCE(ei.open_count, 0) AS open_count,
                    u.first_name, u.last_name, u.phone, u.last_login
             FROM entity_invitations ei
             LEFT JOIN users u ON LOWER(u.email) = LOWER(ei.invited_email)
@@ -130,7 +133,14 @@ def get_artist_users(
                 "phone": inv['phone'],
                 "last_login": inv['last_login'],
                 "invitation_id": inv['id'],
-                "invitation_token": inv['token']
+                "invitation_token": inv['token'],
+                # What the Users tab's "Email Clicked" column reads. It
+                # says one thing only: a browser loaded the invitation
+                # page. Not that the mail was opened (no pixel), and not
+                # that they signed up.
+                "first_opened_at": inv['first_opened_at'],
+                "last_opened_at": inv['last_opened_at'],
+                "open_count": inv['open_count']
             })
     
     return users_list
@@ -219,6 +229,9 @@ def get_venue_users(
     invitations = db.execute(
         text("""
             SELECT ei.id, ei.invited_email, ei.status, ei.token, ei.created_at,
+                   -- 2026-11-16: did a browser open the invitation page?
+                   ei.first_opened_at, ei.last_opened_at,
+                   COALESCE(ei.open_count, 0) AS open_count,
                    u.first_name, u.last_name, u.phone, u.last_login
             FROM entity_invitations ei
             LEFT JOIN users u ON LOWER(u.email) = LOWER(ei.invited_email)
@@ -242,7 +255,14 @@ def get_venue_users(
                 "phone": inv['phone'],
                 "last_login": inv['last_login'],
                 "invitation_id": inv['id'],
-                "invitation_token": inv['token']
+                "invitation_token": inv['token'],
+                # What the Users tab's "Email Clicked" column reads. It
+                # says one thing only: a browser loaded the invitation
+                # page. Not that the mail was opened (no pixel), and not
+                # that they signed up.
+                "first_opened_at": inv['first_opened_at'],
+                "last_opened_at": inv['last_opened_at'],
+                "open_count": inv['open_count']
             })
     
     return users_list
@@ -1110,8 +1130,52 @@ def _transfer_owner_self(entity_type: str, entity_id: int, data: dict, user, db)
 # ============================================
 # HANDLE INVITATION RESPONSES
 # ============================================
+def _record_invitation_open(db, invitation_id, request):
+    """Note that a browser opened this invitation page.
+
+    2026-11-16, so the Users tab can show who is looking without having
+    signed up yet. The owner: "so user can see who is poking around if
+    they haven't officially logged in and created an account".
+
+    **Why this endpoint is the right place.** The accept URL points at a
+    static page, `invited_user_create_user.html`, which calls this from
+    JavaScript. A mail client prefetching the link, or a corporate link
+    scanner following it, fetches that HTML and never runs the script --
+    so it never arrives here. A bot-shaped user agent is dropped as well,
+    belt and braces.
+
+    Three columns rather than a flag: a single open is someone reading it,
+    and five opens over two days is the thing the owner actually wants to
+    see. Never raises -- a failure to count a view must not break the page
+    the invitation is trying to open.
+    """
+    try:
+        from backend.services import traffic_trails
+        ua = ""
+        try:
+            ua = request.headers.get("user-agent", "") if request else ""
+        except Exception:
+            ua = ""
+        if traffic_trails.is_bot(ua):
+            return
+        now = utcnow_naive()
+        db.execute(text("""
+            UPDATE entity_invitations
+               SET first_opened_at = COALESCE(first_opened_at, :now),
+                   last_opened_at = :now,
+                   open_count = COALESCE(open_count, 0) + 1
+             WHERE id = :iid"""), {"now": now, "iid": invitation_id})
+        db.commit()
+    except Exception as err:
+        logger.warning(f"could not record invitation open for {invitation_id}: {err}")
+        try:
+            db.rollback()
+        except Exception:
+            pass
+
+
 @router.get("/api/invitations/{token}")
-def get_invitation_details(token: str, db=Depends(get_db)):
+def get_invitation_details(token: str, request: Request = None, db=Depends(get_db)):
     """Get invitation details by token"""
     
     invitation = db.execute(
@@ -1127,7 +1191,9 @@ def get_invitation_details(token: str, db=Depends(get_db)):
     
     if not invitation:
         raise HTTPException(404, "Invitation not found")
-    
+
+    _record_invitation_open(db, invitation["id"], request)
+
     result = dict(invitation)
     
     # Check if invited email already has an account

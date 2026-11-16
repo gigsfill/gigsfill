@@ -391,6 +391,12 @@ class EntityInvitation(Base):
     status = Column(Text, default="pending")
     created_at = Column(DateTime, default=datetime.utcnow)
     responded_at = Column(DateTime)
+    # 2026-11-16: whether a browser ever opened the invitation page. Written
+    # by GET /api/invitations/{token}; see the note in db.py for why that
+    # endpoint and not the page itself. Mirrors db.py by hand.
+    first_opened_at = Column(DateTime)
+    last_opened_at = Column(DateTime)
+    open_count = Column(Integer, default=0)
 
     invited_by = relationship("User")
 

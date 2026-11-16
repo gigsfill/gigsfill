@@ -48,12 +48,13 @@ class EntityUsersManager {
     
     // Column headers
     const headerHtml = `
-      <div class="entity-users-header" style="display: grid; grid-template-columns: 120px 120px 1fr 140px 110px 80px; gap: 16px; padding: 8px 16px; background: rgba(139, 92, 246, 0.1); border: 1px solid rgba(139, 92, 246, 0.3); border-radius: 6px; margin-bottom: 8px;">
+      <div class="entity-users-header" style="display: grid; grid-template-columns: 120px 120px 1fr 140px 110px 120px 80px; gap: 16px; padding: 8px 16px; background: rgba(139, 92, 246, 0.1); border: 1px solid rgba(139, 92, 246, 0.3); border-radius: 6px; margin-bottom: 8px;">
         <span style="font-size: 0.75rem; font-weight: 600; color: var(--text-gray); text-transform: uppercase; letter-spacing: 0.05em;">First Name</span>
         <span style="font-size: 0.75rem; font-weight: 600; color: var(--text-gray); text-transform: uppercase; letter-spacing: 0.05em;">Last Name</span>
         <span style="font-size: 0.75rem; font-weight: 600; color: var(--text-gray); text-transform: uppercase; letter-spacing: 0.05em;">Email</span>
         <span style="font-size: 0.75rem; font-weight: 600; color: var(--text-gray); text-transform: uppercase; letter-spacing: 0.05em;">Phone</span>
         <span style="font-size: 0.75rem; font-weight: 600; color: var(--text-gray); text-transform: uppercase; letter-spacing: 0.05em;">Last Login</span>
+        <span style="font-size: 0.75rem; font-weight: 600; color: var(--text-gray); text-transform: uppercase; letter-spacing: 0.05em;" title="Whether a browser has opened this person's invitation page. Clicking the link in the invitation email is what sets it \u2014 it does not track opening the email itself.">Email Clicked</span>
         <span></span>
       </div>
     `;
@@ -97,6 +98,47 @@ class EntityUsersManager {
       return `<span style="color: ${colour}; font-size: 0.8rem;" title="${_e(dt.toLocaleString())}">${_e(label)}</span>`;
     };
     const _e = (s) => (typeof esc === 'function' ? esc(s) : String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'));
+    // Email Clicked (2026-11-16). The owner wanted to see "who is poking
+    // around if they haven't officially logged in and created an account",
+    // so this reads from entity_invitations.first_opened_at, written when a
+    // browser loads the invitation page.
+    //
+    // It is deliberately NOT a tick: "2\u00d7 \u00b7 5m ago" is the thing worth
+    // knowing, because a second visit a day later is someone deciding. The
+    // same relative-time rule as Last Login, for the same reason -- "3d ago"
+    // answers the question and a full timestamp makes you do arithmetic.
+    const _ago = (raw) => {
+      const dt = new Date(String(raw).includes('Z') || /[+-]\d\d:?\d\d$/.test(String(raw))
+        ? raw : String(raw).replace(' ', 'T') + 'Z');
+      if (isNaN(dt.getTime())) return null;
+      const mins = Math.floor((Date.now() - dt.getTime()) / 60000);
+      let label;
+      if (mins < 2) label = 'just now';
+      else if (mins < 60) label = mins + 'm ago';
+      else if (mins < 60 * 24) label = Math.floor(mins / 60) + 'h ago';
+      else if (mins < 60 * 24 * 30) label = Math.floor(mins / 1440) + 'd ago';
+      else label = dt.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+      return { label, mins, dt };
+    };
+    const emailClickedHtml = (u) => {
+      const muted = 'color: var(--text-muted); font-size: 0.8rem;';
+      // Only an invitation can be opened. A member joined some other way,
+      // or accepted so long ago that the row is no longer an invitation.
+      if (!u.invitation_id) return `<span style="${muted}">&mdash;</span>`;
+      if (!u.first_opened_at) {
+        return `<span style="${muted}" title="The invitation email has been sent. Nobody has opened the link in it yet.">Not yet</span>`;
+      }
+      const seen = _ago(u.last_opened_at || u.first_opened_at);
+      if (!seen) return `<span style="${muted}">&mdash;</span>`;
+      const count = parseInt(u.open_count, 10) || 1;
+      const times = count > 1 ? `${count}&times; &middot; ` : '';
+      const first = _ago(u.first_opened_at);
+      const tip = count > 1
+        ? `Opened ${count} times. First ${first ? first.dt.toLocaleString() : ''}, last ${seen.dt.toLocaleString()}.`
+        : `Opened once, ${seen.dt.toLocaleString()}.`;
+      // Green, because this is the good news in the row: they are looking.
+      return `<span style="color:#22c55e; font-size: 0.8rem; font-weight: 600;" title="${_e(tip)}">${times}${_e(seen.label)}</span>`;
+    };
     const rowsHtml = this.users.map(user => {
       const isPending = user.role === 'pending';
       const isDeclined = user.role === 'declined';
@@ -154,12 +196,13 @@ class EntityUsersManager {
 
       return `
         <div class="entity-item" ${clickHandler}>
-          <div style="display: grid; grid-template-columns: 120px 120px 1fr 140px 110px 80px; gap: 16px; align-items: center; padding: 12px 16px;">
+          <div style="display: grid; grid-template-columns: 120px 120px 1fr 140px 110px 120px 80px; gap: 16px; align-items: center; padding: 12px 16px;">
             <span style="color: ${isInvitation ? 'var(--text-gray)' : 'var(--text)'}; font-size: 0.875rem; font-style: ${isInvitation ? 'italic' : 'normal'};">${_e(user.first_name || '-')}</span>
             <span style="color: ${isInvitation ? 'var(--text-gray)' : 'var(--text)'}; font-size: 0.875rem; font-style: ${isInvitation ? 'italic' : 'normal'};">${_e(user.last_name || '-')}</span>
             <span style="color: var(--text-gray); font-size: 0.875rem; overflow: hidden; text-overflow: ellipsis;">${_e(user.email || '-')}</span>
             <span style="color: var(--text-gray); font-size: 0.875rem;">${_e(user.phone || '-')}</span>
             ${lastLoginHtml(user)}
+            ${emailClickedHtml(user)}
             ${statusHtml}
           </div>
         </div>

@@ -8,6 +8,24 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-16c ("Email Clicked" on the Users tab — who is poking around):**
+
+  The owner, with two invitations out for Wolfe Canyon: *"on the Users tab, we have Last Login, can we add another column to the right of this that shows if they've clicked on the email, so user can see who is poking around if they haven't officially logged in and created an account?"*
+
+  **What it can honestly say, and what it cannot.** Not that the email was opened — there is no tracking pixel, and adding one to transactional mail is not worth the deliverability cost. It records that **a browser loaded the invitation page**, written by `GET /api/invitations/{token}`.
+
+  **That endpoint is the whole trick.** The accept URL points at a static file, `invited_user_create_user.html`, which calls the endpoint from JavaScript. A mail client prefetching the link, or a corporate link scanner following it before delivery, fetches the HTML and **never runs the script** — so it never arrives, and never counts as a person. `traffic_trails.is_bot(user_agent)` is the second line, not the first. A blank user agent is deliberately NOT treated as a bot: a browser with a stripped UA is still a browser, and an invitation that reads "Not yet" forever is the failure mode that matters.
+
+  **Three columns, not a flag** (`entity_invitations.first_opened_at`, `last_opened_at`, `open_count`, added via `_add_columns` and mirrored by hand in `models.py`). One open is someone reading it; **four opens over three days is someone deciding**, which is the thing the owner actually wants to see. The cell shows the count and the MOST RECENT open — `4× · 12m ago` — with both ends on hover, and green, because activity is the good news in that row. A member with no invitation shows an em-dash, since there is nothing to report.
+
+  Verified end to end against a **copy** of production rather than the live row, specifically so that testing it would not stamp a false "clicked" on the owner's own pending invitation: Not yet → one open → `3× · …` → and a Barracuda-shaped scanner on the other invitation leaves it at Not yet.
+
+  **A seventh column means a seventh grid track.** The header and the row are two separate grids with the same template, so a column added to one shears every row after it — `tests/js/users_email_clicked_column.js` drives the shipped renderer and asserts tracks == cells == header cells, plus the four states. Its first version sliced a fixed 1,400 characters after each email address to find a row, which **bled into the next row** — a mutation that removed the member's em-dash still passed because the following row happened to contain one. Rows are now bounded by the next row's opening div.
+
+  **And the Last Login test had pinned the count at six**, so it failed the day a seventh column arrived for a rule it still obeyed. It derives the number now and compares tracks to header cells — the third string-assertion casualty in two days, same lesson each time.
+
+  1673 passing (13 + 1 new). Thirteen mutants planted across the recorder and the renderer, thirteen caught. Doc sections updated: this changelog.
+
 - **2026-11-16b (Every email button, one button):**
 
   The owner, on receiving their own venue-user invitation: *"I've always hated the buttons on our email templates. can we make these buttons look uniform and like the rest of the website?"*
