@@ -3052,10 +3052,6 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
 {{slots_html}}
-{{#band_formats}}<tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
-</tr>{{/band_formats}}
 {{#styles}}<tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Styles</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{styles}}</td>
@@ -3169,10 +3165,6 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
 {{slots_html}}
-{{#band_formats}}<tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
-</tr>{{/band_formats}}
 {{#styles}}<tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Styles</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{styles}}</td>

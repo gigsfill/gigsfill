@@ -8,6 +8,34 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-16k (The template editor would have destroyed the conditional rows in 23 templates):**
+
+  The owner: *"templates/Email Templates...don't have enough control over editing. removing rows, adding rows, changing row heights, etc... And, we still have the Export All button... are we permanently saving templates everytime I click Save Template button... i need a Cancel button when opening a template... Make sure no templates have two duplicate lines of LIneup {{band_formats}}."*
+
+  **The thing nobody asked about.** TinyMCE was initialised with `plugins: ['lists','link','code','emoticons']` — no `table` plugin, which is the whole of the first complaint, since every one of these templates *is* an HTML table. Adding it meant looking at what a round-trip through the editor actually does to a template, and the answer was: destroys it.
+
+  Every conditional block wraps a table ROW — `{{#band_formats}}<tr>…</tr>{{/band_formats}}`. `{{#band_formats}}` is a character token in HTML5's **"in table" insertion mode**, and the spec says to *foster-parent* character tokens: move them out of the table, before it. TinyMCE sets content with `innerHTML` and reads it back with `getContent()`, so opening such a template and pressing Save rewrote it as:
+
+  ```
+  {{#artist_type}}{{/artist_type}}
+  {{#band_formats}}{{/band_formats}}
+  <table>… <tr><td>Lineup</td>…</tr> …</table>
+  ```
+
+  — open and close collapsed together above the table, and the rows they guarded now rendering **unconditionally**. Driven through a spec-compliant parser against all 69 shipped templates: **36 collapse at least one conditional.** And because the PUT auto-exports, a single Save writes the damage to the database *and* to `backend/email_templates.py` in one action. Checked both before touching anything: **no template had been saved through the editor yet**, so there was nothing to repair — this is a guard, not a cleanup.
+
+  **The fix** is `app/static/js/email-template-shield.js`. A *comment* token in "in table" mode is inserted into the current node rather than foster-parented, so a tag the parser would move rides as one for the duration of the edit. Two shapes come back out: `{{#x}}<tr>…</tr>{{/x}}` becomes `<tr data-gf-if="x">`, a real attribute on a real row — visible in the code view, outlined in amber by `content_style`, and deleted *with* the row instead of leaving an orphaned `{{#x}}{{/x}}`; everything else in table context (`{{slots_html}}`, `{{fee_row}}`, `{{line_items}}`) rides as `<!--gf:{{…}}-->`. Tags **outside** a table are left alone — `{{artist_name}}` in a paragraph has to stay visible, which is what the editor is for. A conditional may guard several consecutive rows (`hold_series_offer_artist` wraps a spacer and a Notes row), so each row in the run is marked and a consecutive run is merged back into one block on the way out.
+
+  **A bug found by its own test.** The first version shielded every `{{…}}`, including inside attribute values — the CTA button's `href="…?artist_id={{artist_id}}&open_gig={{gig_id}}"`. A comment cannot live in an attribute, so it came out escaped as `&lt;!--gf:{{artist_id}}--&gt;` and was shielded *again* on the next open, nesting a layer deeper and growing the body 32 bytes per save. Caught by the idempotence check, not by the correctness one — the tags and conditionals were all intact. Now only text runs are shielded.
+
+  **Fail open on load, closed on save.** If the shield is missing or throws while loading, the raw template is shown; if it throws while saving, or the body comes back with an empty or unbalanced conditional, the save is refused with the names. A template shown wrong is a nuisance; a template saved wrong goes straight to disk.
+
+  **The three smaller asks.** `Cancel` (`cancelTemplateEdit`) closes the editor, removes the TinyMCE instance, clears `_currentKey` so a later Save cannot target the template they just left, restores the empty state, and asks before discarding unsaved work — previously the only way out was a page refresh. **Export All was answered, not removed:** the PUT has auto-exported to disk since May 2026, so Save *is* the whole operation and the banner's *"Always Export after editing"* had been wrong ever since. The banner now says so; the button stays, demoted and relabelled **"Re-export to disk"**, because auto-export fails silently when `email_templates.py` is root-owned and that has actually happened. **The duplicate Lineup rows** were real: `cancelled_gig_radius_blast` and `artist_gig_edited` each carried a second, byte-identical `{{#band_formats}}` block after `{{slots_html}}`, which the clean sibling `cancelled_gig_preferred_blast` does not have. Removed, and a test now scans every template for any repeated identical `<tr>`, which found no others.
+
+  **Two findings from the test work itself.** A mutant that replaced the save guard's condition with `false` survived the first round: the test only checked that the words `emptyConditionals` / `unbalancedConditionals` appeared above the payload, which a disabled guard satisfies. The guard is now a plain function of its input, `_guardConditionals(body)`, sliced out of the shipped file and driven for real; all four follow-up mutants die. And installing **jsdom** so these tests could run surfaced `tests/js/artist_payout_gate_dom.js`, which had been *skipping for want of jsdom* and still asserted that the Book gate "names BOTH missing steps" — stale since 2026-11-16h removed the W-9 from it that morning. Updated to the shipped behaviour, including the two unloaded-flag directions. The suite now runs **1818 tests with no skips**, where it ran 1797 with 4 skipped.
+
+  21 assertions in `tests/js/email_template_shield.js` driving all 69 real bodies, 17 tests in `tests/test_email_template_editor.py`, 13 of 13 mutants caught. Doc sections updated: this changelog.
+
 - **2026-11-16j (A demo request with messages could not be deleted at all):**
 
   The owner: *"admin/messages/demo requests. clikcing Delte a demo request section brings up modal, i delete, message section doesn't go away, still there...i deleted johnny bon jovi message section"*

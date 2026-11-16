@@ -71,8 +71,18 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
   await wait(1100);
   ok('a silent block is impossible now', w.shown.length === 1,
      JSON.stringify(w.shown.map(s => s.title)));
-  ok('it names BOTH missing steps',
-     /payout account/.test(w.shown[0].body) && /W-9/.test(w.shown[0].body),
+  // 2026-11-16: this used to assert the dialog named BOTH the payout account
+  // and the W-9. The W-9 left this gate that day -- it is per-venue now
+  // (venue_tax_settings.require_w9, warned about in runBookingPrecheck), and
+  // demanding it here blocked every artist at every venue. The payout
+  // account is the only thing this gate still speaks for. The test was
+  // skipping at the time for want of jsdom, which is why it went stale.
+  ok('it names the payout account',
+     /payout account/.test(w.shown[0].body), w.shown[0] && w.shown[0].body);
+  ok('it does not ask for a W-9 any more',
+     !/W-9/.test(w.shown[0].body), w.shown[0] && w.shown[0].body);
+  ok('the copy matches the one place it sends them',
+     /It lives in the Payments tab/.test(w.shown[0].body),
      w.shown[0] && w.shown[0].body);
   const openBtn = (w.shown[0].buttons || []).find(b => /Payments/.test(b.text));
   ok('it offers a way to fix it', !!openBtn);
@@ -86,26 +96,38 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
   ok('no second dialog when the checklist is up', w.shown.length === 0,
      JSON.stringify(w.shown.map(s => s.title)));
 
-  // 4. Only the W-9 missing -> say only that.
+  // 4. Payout done, no W-9 -> the gate has nothing to say. Before 2026-11-16
+  //    this was "only the W-9 missing, so name only that"; now a missing
+  //    W-9 is the venue's business and is raised at booking, per venue, by
+  //    runBookingPrecheck. This gate must let them straight through.
   w = boot({ connectReady: true, w9Ready: false, checklistRenders: false });
-  w.checkArtistPaymentMethod();
+  ok('a W-9-less artist with a payout account passes the gate',
+     w.checkArtistPaymentMethod() === true);
   await wait(1100);
-  ok('one missing step is named alone',
-     w.shown.length === 1 && /W-9/.test(w.shown[0].body) &&
-     !/payout account/.test(w.shown[0].body), w.shown[0] && w.shown[0].body);
-  ok('and reads as one thing, not two',
-     /It lives in the Payments tab/.test(w.shown[0].body),
-     w.shown[0] && w.shown[0].body);
+  ok('and is shown nothing by this gate', w.shown.length === 0,
+     JSON.stringify(w.shown.map(s => s.title)));
 
-  // 5. Flags never loaded (the race) -> blocked, but still explained, and
-  //    the DOM fallback for the payout half is still consulted.
+  // 5. Flags never loaded (the race this file was written for). The gate
+  //    falls back to the DOM, and the answer now turns entirely on what it
+  //    finds there, since the payout account is the only thing left to ask
+  //    about. Both directions, because getting either wrong is the original
+  //    bug: block with no explanation, or let a payout-less artist book.
   w = boot({ connectReady: undefined, w9Ready: undefined,
              checklistRenders: false });
   w.document.getElementById('artistConnectComplete').style.display = 'block';
-  ok('unloaded flags still block', w.checkArtistPaymentMethod() === false);
-  await wait(1100);
-  ok('unloaded flags are explained, not silent', w.shown.length === 1,
-     JSON.stringify(w.shown.map(s => s.title)));
   ok('the DOM fallback credits a connected payout account',
-     !/payout account/.test(w.shown[0].body), w.shown[0] && w.shown[0].body);
+     w.checkArtistPaymentMethod() === true);
+  await wait(1100);
+  ok('and says nothing, having nothing to say', w.shown.length === 0,
+     JSON.stringify(w.shown.map(s => s.title)));
+
+  w = boot({ connectReady: undefined, w9Ready: undefined,
+             checklistRenders: false });            // element stays hidden
+  ok('unloaded flags with no DOM evidence still block',
+     w.checkArtistPaymentMethod() === false);
+  await wait(1100);
+  ok('and that block is explained, not silent', w.shown.length === 1,
+     JSON.stringify(w.shown.map(s => s.title)));
+  ok('the explanation is about the payout account',
+     /payout account/.test(w.shown[0].body), w.shown[0] && w.shown[0].body);
 })();
