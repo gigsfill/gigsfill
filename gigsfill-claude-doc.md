@@ -8,6 +8,25 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-16j (A demo request with messages could not be deleted at all):**
+
+  The owner: *"admin/messages/demo requests. clikcing Delte a demo request section brings up modal, i delete, message section doesn't go away, still there...i deleted johnny bon jovi message section"*
+
+  The row would not go away because the delete never happened. `journalctl -u gigsfill`:
+
+  ```
+  DELETE /api/admin/demo-requests/38 HTTP/1.0" 500 Internal Server Error
+  sqlite3.IntegrityError: FOREIGN KEY constraint failed
+  ```
+
+  `demo_messages.demo_request_id` carries a real `REFERENCES demo_requests(id)` with no `ON DELETE` clause (`db.py:3331`), and every app connection runs `PRAGMA foreign_keys=ON` (`db.py:84/130/401`). So **any demo request that had ever been written to was undeletable** — while one with an empty thread deleted cleanly, which is what made it look arbitrary rather than like a rule. Of the two live rows, Johnny Bon Jovi (#38) has 2 messages and would not go; John Cartasdsew (#99009) has none and would have.
+
+  `admin_delete_demo_request` now clears the thread first and reports `messages_deleted`, which is also in the admin audit log. `admin_delete_support_ticket` was already written this way — it deletes `support_ticket_replies` before the parent — so this was the outlier, not the pattern. The thread goes with the request on purpose: nothing can read a `demo_messages` row whose request is gone, and leaving orphans only buries rows the next hard delete cannot step over either. The confirm modal now names the count going with it.
+
+  **The test needed the constraint to exist.** `create_real_table` builds from `PRAGMA table_info`, which has no `FOREIGN KEY` clause — a test written against that fixture passes against the *unfixed* endpoint. New `constraints=True` runs production's own `CREATE TABLE` verbatim, FKs included, and `tests/test_demo_request_delete.py` asserts the constraint is live and the raw DELETE really does raise before relying on any of it. 9 tests, 7/7 mutants caught (including "right statements, wrong order" and "the fixture silently ignores constraints=True"), 1797 passing.
+
+  **Surveyed while in there:** 95 declared FKs, 73 non-cascading. Most parents are soft-deleted (`deleted_at`), so they never reach this; the hard-delete admin endpoints are the exposure, and of those `support-tickets` and `users` already clear their children. Doc sections updated: this changelog.
+
 - **2026-11-16i (The signup checklist asks for a W-9 it can no longer promise to enforce):**
 
   The owner, straight after 11-16h: *"when a new artist signs up, their checklist i believe has the W9 as one of them, so shouldn't artists just do it when signing in the first time, the checklist reminds them? but, maybe it doesn't force them to actually fill it out?"*

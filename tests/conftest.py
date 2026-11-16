@@ -883,7 +883,32 @@ def _mirror_production_columns(session):
                 session.rollback()
 
 
-def create_real_table(session, *tables):
+_REAL_DDL = None
+
+
+def _real_ddl():
+    """{table: 'CREATE TABLE ...'} exactly as production declares it.
+
+    `_real_schema()` is column-level (PRAGMA table_info), which loses every
+    table constraint -- FOREIGN KEY above all. A fixture table without its
+    FK cannot reproduce an FK bug, and a test written against one passes
+    before the fix as happily as after it.
+    """
+    global _REAL_DDL
+    if _REAL_DDL is not None:
+        return _REAL_DDL
+    import sqlite3
+    _real_schema()                       # builds the schema at GIGSFILL_DB_PATH
+    con = sqlite3.connect(os.environ["GIGSFILL_DB_PATH"])
+    try:
+        _REAL_DDL = {r[0]: r[1] for r in con.execute(
+            "SELECT name, sql FROM sqlite_master WHERE type='table'") if r[1]}
+    finally:
+        con.close()
+    return _REAL_DDL
+
+
+def create_real_table(session, *tables, constraints=False):
     """Create one of production's tables in a fixture DB, from its REAL DDL.
 
     2026-11-16. `_mirror_production_columns` deliberately refuses to create
@@ -901,8 +926,17 @@ def create_real_table(session, *tables):
     Primary keys and NOT NULL are dropped for the same reason they are in
     the column mirror: a fixture row is not production data, and a test
     that wants a constraint should assert on it rather than inherit it.
+
+    `constraints=True` is the exception, for a test whose subject IS a
+    constraint. It runs production's own CREATE TABLE verbatim, so the
+    FOREIGN KEY clauses come with it -- and the fixture runs
+    `PRAGMA foreign_keys=ON`, so they are enforced. Pass it only when the
+    constraint is what the test is about, and create the parent tables in
+    the same call: a child whose parent is missing cannot be inserted into
+    at all.
     """
     real = _real_schema()
+    ddl = _real_ddl() if constraints else {}
     for table in tables:
         assert table in real, f"{table} is not a production table"
         have = session.execute(text(
@@ -910,8 +944,12 @@ def create_real_table(session, *tables):
             {"t": table}).first()
         if have:
             continue
-        cols = ", ".join(f"{n} {d}" for n, d in real[table])
-        session.execute(text(f"CREATE TABLE {table} ({cols})"))
+        if constraints:
+            assert table in ddl, f"{table} has no recorded CREATE statement"
+            session.execute(text(ddl[table]))
+        else:
+            cols = ", ".join(f"{n} {d}" for n, d in real[table])
+            session.execute(text(f"CREATE TABLE {table} ({cols})"))
     session.commit()
 
 

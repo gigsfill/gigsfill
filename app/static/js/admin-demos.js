@@ -786,6 +786,12 @@
     var row = _rowCache[reqId] || {};
     var email = row.email || '';
     var status = row.status || '';
+    // 2026-11-16: say that the thread goes too. Until today a request with
+    // any message could not be deleted at all (FK on demo_messages, see
+    // demo_requests.py:admin_delete_demo_request) — it answered 500 and the
+    // row stayed put. Now it deletes, so the confirm has to admit what it
+    // is taking with it.
+    var msgN = Number(row.message_count || 0);
     var doDelete = async function () {
       try {
         var res = await fetch('/api/admin/demo-requests/' + reqId, {
@@ -814,6 +820,9 @@
           '<div style="font-size:0.95rem;font-weight:600;color:var(--text,#e5e7eb);">' + _esc(name || '?') + '</div>' +
           (email ? '<div style="font-size:0.78rem;color:var(--text-gray,#94a3b8);margin-top:3px;">' + _esc(email) + '</div>' : '') +
           (statusPill ? '<div style="margin-top:8px;">' + statusPill + '</div>' : '') +
+          (msgN ? '<div style="font-size:0.78rem;color:#fcd34d;margin-top:8px;">' +
+                    '\uD83D\uDCAC ' + msgN + ' message' + (msgN === 1 ? '' : 's') +
+                    ' in this thread will be deleted too.</div>' : '') +
         '</div>' +
         '<p style="margin:0;color:var(--text-gray,#94a3b8);font-size:0.82rem;line-height:1.5;">' +
           '<strong style="color:#fca5a5;">This cannot be undone.</strong> The prospect will <strong>not</strong> be emailed. Use this for spam, test rows, or duplicates — for a real cancel with notification, use <em>Decline</em> instead.' +

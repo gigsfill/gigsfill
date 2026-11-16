@@ -2248,9 +2248,24 @@ def admin_set_meeting_url(req_id: int, data: dict,
 
 @router.delete("/api/admin/demo-requests/{req_id}")
 def admin_delete_demo_request(req_id: int, admin=Depends(check_admin), db=Depends(get_db)):
-    """Admin hard-deletes a demo request. Used for spam / test rows /
-    duplicates that never got actioned. Does NOT email the prospect —
-    if they need to be told the request is gone, use decline first."""
+    """Admin hard-deletes a demo request and its message thread. Used for
+    spam / test rows / duplicates that never got actioned. Does NOT email
+    the prospect — if they need to be told the request is gone, use decline
+    first.
+
+    2026-11-16: the thread has to go first. `demo_messages.demo_request_id`
+    carries a real `REFERENCES demo_requests(id)` with no ON DELETE clause,
+    and every app connection runs `PRAGMA foreign_keys=ON` (db.py:84/130/401),
+    so deleting a request that had ever been written to raised
+    `sqlite3.IntegrityError: FOREIGN KEY constraint failed` -> an unhandled
+    500. From the panel that looked like the row simply refusing to go away.
+    Deleting a request with no messages worked, which is what made it look
+    arbitrary. `admin_delete_support_ticket` already does it in this order.
+
+    The thread goes with the request on purpose: nothing can read a
+    demo_messages row whose request is gone, so leaving them behind only
+    buries orphans that the next hard delete cannot step over either.
+    """
     row = db.execute(
         text("SELECT id, name, email, status FROM demo_requests WHERE id = :id"),
         {"id": req_id}
@@ -2258,6 +2273,16 @@ def admin_delete_demo_request(req_id: int, admin=Depends(check_admin), db=Depend
     if not row:
         raise HTTPException(404, "Request not found")
     row = dict(row)
+    msg_count = 0
+    try:
+        msg_count = int(db.execute(
+            text("SELECT COUNT(*) FROM demo_messages WHERE demo_request_id = :id"),
+            {"id": req_id}
+        ).scalar() or 0)
+    except Exception:
+        msg_count = 0
+    db.execute(text("DELETE FROM demo_messages WHERE demo_request_id = :id"),
+               {"id": req_id})
     db.execute(text("DELETE FROM demo_requests WHERE id = :id"), {"id": req_id})
     db.commit()
 
@@ -2266,10 +2291,12 @@ def admin_delete_demo_request(req_id: int, admin=Depends(check_admin), db=Depend
                           target_table="demo_requests", target_id=req_id,
                           metadata={"prior_status": row.get("status"),
                                     "prospect_email": row.get("email"),
-                                    "name": row.get("name")})
+                                    "name": row.get("name"),
+                                    "messages_deleted": msg_count})
     except Exception:
         pass
-    return {"ok": True}
+    logger.info(f"[DEMO_REQUEST] deleted #{req_id} messages={msg_count}")
+    return {"ok": True, "messages_deleted": msg_count}
 
 
 # ─────────────────────────── prospect self-serve (cancel + reschedule) ───
