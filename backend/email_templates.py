@@ -59,7 +59,7 @@ TEMPLATES = {
 </tbody>
 </table>
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Charged on {{charged_on}}. It appears on your statement as <strong>{{descriptor}}</strong>.</p>
-<a href="{{payments_url}}" target="_blank" style="display:inline-block;background:#8b5cf6;color:#ffffff;padding:12px 26px;border-radius:6px;text-decoration:none;font-size:14px;font-weight:600;">See these bookings</a>
+<a href="{{payments_url}}" target="_blank" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">See these bookings</a>
 </td>
 </tr>
 <tr>
@@ -116,7 +116,7 @@ TEMPLATES = {
 {{#retrying}}
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">We&#39;ll try again in 24 hours &mdash; this was attempt {{attempt}} of {{max_attempts}}. After the last one your venue and its open gigs stop showing to artists until the balance clears. Your artists are unaffected either way; you pay them directly.</p>
 {{/retrying}}
-<a href="{{billing_url}}" target="_blank" style="display:inline-block;background:#8b5cf6;color:#ffffff;padding:12px 26px;border-radius:6px;text-decoration:none;font-size:14px;font-weight:600;">Update your card</a>
+<a href="{{billing_url}}" target="_blank" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Update your card</a>
 </td>
 </tr>
 <tr>
@@ -154,7 +154,7 @@ TEMPLATES = {
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">GigsFill is in {{city}}</h1>
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">A while back you searched {{place}} on GigsFill, found nothing, and asked us to tell you when that changed. It has.</p>
 <p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">There are open nights near you now. Venues post the dates they need filled, artists book them directly, and the contract and the payment are handled in between &#8211; so nobody spends a week texting to lock down one Saturday.</p>
-<a href="{{gigs_url}}" target="_blank" style="display:inline-block;background:#8b5cf6;color:#ffffff;padding:12px 26px;border-radius:6px;text-decoration:none;font-size:14px;font-weight:600;">See what&#39;s open in {{city}}</a></td>
+<a href="{{gigs_url}}" target="_blank" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">See what&#39;s open in {{city}}</a></td>
 </tr>
 <tr>
 <td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
@@ -278,7 +278,7 @@ TEMPLATES = {
 </tr>
 </tbody>
 </table>
-<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}" style="display: inline-block; background: #059669; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">View My Gigs</a></td>
+<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View My Gigs</a></td>
 </tr>
 <tr>
 <td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
@@ -347,7 +347,7 @@ TEMPLATES = {
 </tbody>
 </table>
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">Log into your account and see what else is available.</p>
-<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}" style="display: inline-block; background: #1a1a2e; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">Browse Gigs</a></td>
+<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Browse Gigs</a></td>
 </tr>
 <tr>
 <td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
@@ -382,7 +382,7 @@ TEMPLATES = {
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Request Sent</h1>
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hey {{artist_name}}, your preferred artist request has been sent to <strong>{{venue_name}}</strong>.</p>
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">If approved, you&#39;ll be able to auto-book gigs at this venue. We&#39;ll notify you when they respond.</p>
-<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&open_gig={{gig_id}}" style="display: inline-block; background: #1a1a2e; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">View Status</a>
+<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&open_gig={{gig_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Status</a>
 </td>
 </tr>
 <tr>
@@ -416,7 +416,7 @@ TEMPLATES = {
 {{#has_message}}<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin: 0 0 20px 0;"><tbody><tr><td style="padding: 14px 16px; background-color: #f8f9fa; border-left: 3px solid #06b6d4; border-radius: 4px;"><p style="margin: 0 0 6px 0; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: #6b7280;">A note from {{venue_name}}</p><p style="margin: 0; font-size: 14px; line-height: 1.6; color: #374151;">{{message}}</p></td></tr></tbody></table>{{/has_message}}
 <p style="margin: 0 0 8px 0; font-size: 14px; color: #6b7280;">Being preferred at a venue means you can book their open gigs directly, without waiting on approval each time.</p>
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;"><strong>Nothing changes until you accept.</strong> Take a look at the venue first &mdash; you can accept or decline.</p>
-<a href="https://gigsfill.com/app/artist-profile.html?artist_id={{artist_id}}&amp;tab=preferred" style="display: inline-block; background: #1a1a2e; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">Review Invitation</a></td>
+<a href="https://gigsfill.com/app/artist-profile.html?artist_id={{artist_id}}&amp;tab=preferred" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Review Invitation</a></td>
 </tr>
 <tr>
 <td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
@@ -447,7 +447,7 @@ TEMPLATES = {
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">You&#39;re Approved!</h1>
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Great news, {{artist_name}} - <strong>{{venue_name}}</strong> has approved you as a preferred artist.</p>
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">You can now book available gigs at this venue without waiting for approval.&#160; Some Venues have frequency limitations...</p>
-<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}" style="display: inline-block; background: #1a1a2e; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">Book a Gig</a></td>
+<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Book a Gig</a></td>
 </tr>
 <tr>
 <td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
@@ -478,7 +478,7 @@ TEMPLATES = {
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Request Denied</h1>
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}}, <strong>{{venue_name}}</strong> wasn&#39;t able to approve your preferred artist request at this time.</p>
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">Keep building your profile to showcase your talents and try again later.</p>
-<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}" style="display: inline-block; background: #1a1a2e; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">Browse Gigs</a></td>
+<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Browse Gigs</a></td>
 </tr>
 <tr>
 <td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
@@ -509,7 +509,7 @@ TEMPLATES = {
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Preferred Status Ended</h1>
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}}, <strong>{{venue_name}}</strong> has ended your preferred artist status.</p>
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">Any existing confirmed gigs will remain scheduled.&#160;&#160;</p>
-<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}" style="display: inline-block; background: #1a1a2e; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">View My Gigs</a></td>
+<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View My Gigs</a></td>
 </tr>
 <tr>
 <td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
@@ -576,7 +576,7 @@ TEMPLATES = {
 </table>
 </td></tr>
 </table>
-<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display: inline-block; background: #1a1a2e; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">View Calendar</a>
+<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Calendar</a>
 </td>
 </tr>
 <tr>
@@ -642,10 +642,10 @@ TEMPLATES = {
 <table role="presentation" cellspacing="0" cellpadding="0" border="0">
 <tr>
 <td style="padding-right: 12px;">
-<a href="{{approve_url}}" style="display:inline-block;background:#059669;color:#ffffff;padding:13px 28px;text-decoration:none;border-radius:6px;font-size:15px;font-weight:700;">&#10003; Approve</a>
+<a href="{{approve_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">&#10003; Approve</a>
 </td>
 <td>
-<a href="{{deny_url}}" style="display:inline-block;background:#dc2626;color:#ffffff;padding:13px 28px;text-decoration:none;border-radius:6px;font-size:15px;font-weight:700;">&#10005; Deny</a>
+<a href="{{deny_url}}" style="display:inline-block;background-color:#ffffff;border:1px solid #dc2626;color:#dc2626;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">&#10005; Deny</a>
 </td>
 </tr>
 </table>
@@ -831,7 +831,7 @@ TEMPLATES = {
 </tr>
 </tbody>
 </table>
-<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}" style="display: inline-block; background: #059669; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">View My Gigs</a></td>
+<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View My Gigs</a></td>
 </tr>
 <tr>
 <td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
@@ -951,7 +951,7 @@ TEMPLATES = {
 </td></tr>
 </table>
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">{{waitlist_message}}</p>
-<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display: inline-block; background: #1a1a2e; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">View Calendar</a>
+<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Calendar</a>
 </td>
 </tr>
 <tr>
@@ -1020,7 +1020,7 @@ TEMPLATES = {
 </td></tr>
 </table>
 <p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #4b5563;">{{blast_summary}} If you&#39;d like to reach out to artists directly or make any changes, head to your gig page.</p>
-<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display: inline-block; background: #1d4ed8; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">View Gig &#8594;</a>
+<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Gig &#8594;</a>
 </td>
 </tr>
 <tr>
@@ -1052,7 +1052,7 @@ TEMPLATES = {
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Preferred Artist Request</h1>
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;"><strong>{{artist_name}}</strong> has requested to become a preferred artist at <strong>{{venue_name}}</strong>.</p>
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">Preferred artists can auto-book your available gigs without requiring approval each time. Review their profile and decide, you can always revoke their preferred status later.</p>
-<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display: inline-block; background: #1a1a2e; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">Review Request</a></td>
+<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Review Request</a></td>
 </tr>
 <tr>
 <td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
@@ -1083,7 +1083,7 @@ TEMPLATES = {
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Artist Approved</h1>
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">You&#39;ve approved <strong>{{artist_name}}</strong> as a preferred artist at <strong>{{venue_name}}</strong>.</p>
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">They can now auto-book any of your available gigs but are limited to your frequency limitations set in your profile. You can always revoke this status anytime from the "My Artists" tab..</p>
-<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display: inline-block; background: #1a1a2e; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">Manage Venue</a></td>
+<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Manage Venue</a></td>
 </tr>
 <tr>
 <td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
@@ -1114,7 +1114,7 @@ TEMPLATES = {
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Request Declined</h1>
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">You&#39;ve declined <strong>{{artist_name}}</strong>'s request to become a preferred artist at <strong>{{venue_name}}</strong>.</p>
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">You can always approve them later if you change your mind.</p>
-<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display: inline-block; background: #1a1a2e; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">View Requests</a></td>
+<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Requests</a></td>
 </tr>
 <tr>
 <td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
@@ -1145,7 +1145,7 @@ TEMPLATES = {
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Status Revoked</h1>
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">You&#39;ve revoked preferred artist status for <strong>{{artist_name}}</strong> at <strong>{{venue_name}}</strong>.</p>
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">They can no longer auto-book gigs. Any existing confirmed bookings remain scheduled. You can cancel their remaining booked gigs individually from your Calendar if needed.</p>
-<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display: inline-block; background: #1a1a2e; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">Manage Venue</a></td>
+<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Manage Venue</a></td>
 </tr>
 <tr>
 <td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
@@ -1184,10 +1184,10 @@ TEMPLATES = {
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 0 auto;">
 <tr>
 <td style="padding-right: 12px;">
-<a href="{{accept_url}}" style="display: inline-block; background: #16a34a; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">Accept Invitation</a>
+<a href="{{accept_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Accept Invitation</a>
 </td>
 <td>
-<a href="{{decline_url}}" style="display: inline-block; background: #ffffff; color: #dc2626; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600; border: 1px solid #dc2626;">Decline</a>
+<a href="{{decline_url}}" style="display:inline-block;background-color:#ffffff;border:1px solid #dc2626;color:#dc2626;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Decline</a>
 </td>
 </tr>
 </table>
@@ -1229,7 +1229,7 @@ TEMPLATES = {
 {{#intro_note}}<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin: 0 0 20px 0;"><tr><td style="background: #fff7ed; border-left: 3px solid #f59e0b; border-radius: 4px; padding: 14px 16px; font-size: 15px; line-height: 1.6; color: #7c2d12;">{{intro_note}}</td></tr></table>{{/intro_note}}
 <p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Click the button below to verify your GigsFill email address. This link expires in 30 days.</p>
 <div style="margin-bottom: 24px;">
-<a href="{{verify_url}}" style="display: inline-block; background: #1a1a2e; color: #ffffff; padding: 14px 32px; text-decoration: none; border-radius: 6px; font-size: 15px; font-weight: 600;">Verify Email Address</a>
+<a href="{{verify_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Verify Email Address</a>
 </div>
 <p style="margin: 0; font-size: 13px; color: #9ca3af;">If you didn&#39;t create a GigsFill account, you can safely ignore this email.</p>
 </td>
@@ -1268,7 +1268,7 @@ TEMPLATES = {
 <p style="margin: 0 0 20px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{user_name}},</p>
 <p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">We received a request to reset the password for the GigsFill account associated with <strong>{{user_email}}</strong>. Click the button below to choose a new password. This link expires in 1 hour.</p>
 <div style="margin-bottom: 24px;">
-<a href="{{reset_url}}" style="display: inline-block; background: #1a1a2e; color: #ffffff; padding: 14px 32px; text-decoration: none; border-radius: 6px; font-size: 15px; font-weight: 600;">Reset Password</a>
+<a href="{{reset_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Reset Password</a>
 </div>
 <p style="margin: 0 0 12px 0; font-size: 13px; color: #6b7280;">If the button doesn&#39;t work, copy and paste this URL into your browser:</p>
 <p style="margin: 0 0 24px 0; font-size: 12px; color: #6b7280; word-break: break-all;"><a href="{{reset_url}}" style="color: #1a1a2e;">{{reset_url}}</a></p>
@@ -1305,7 +1305,7 @@ TEMPLATES = {
 <p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#4b5563;">{{headline}}</p>
 <p style="margin:0;font-size:13px;color:#6b7280;">View your full earnings breakdown in your affiliate dashboard.</p>
 <div style="text-align:center;margin-top:24px;">
-<a href="https://gigsfill.com/app/user-profile.html?tab=affiliates" style="display:inline-block;background:#06b6d4;color:#fff;padding:12px 28px;text-decoration:none;border-radius:6px;font-size:14px;font-weight:600;">View Affiliate Dashboard →</a>
+<a href="https://gigsfill.com/app/user-profile.html?tab=affiliates" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Affiliate Dashboard →</a>
 </div>
 </td></tr>
 <tr><td style="padding:24px 40px;background:#f8f9fa;border-top:1px solid #eee;">
@@ -1335,7 +1335,7 @@ TEMPLATES = {
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Thanks for joining GigsFill &mdash; the easiest way to connect artists with venues.</p>
 <p style="margin: 0 0 20px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">One quick step first: verify your email address so you can start using your account.</p>
 <div style="margin-bottom: 24px;">
-<a href="{{verify_url}}" style="display: inline-block; background: #1a1a2e; color: #ffffff; padding: 14px 32px; text-decoration: none; border-radius: 6px; font-size: 15px; font-weight: 600;">Verify Email Address</a>
+<a href="{{verify_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Verify Email Address</a>
 </div>
 {{#is_artist}}
 <p style="margin: 0 0 8px 0; font-size: 14px; line-height: 1.6; color: #4b5563;"><strong style="color: #111827;">Once verified as an Artist:</strong> complete your profile, browse open gigs in your area, and start booking shows.</p>
@@ -1390,7 +1390,7 @@ TEMPLATES = {
 <p style="margin: 0 0 20px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{member_name}} &mdash; {{horizon_sentence}}</p>
 <p style="margin: 0 0 20px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Your bandmates in <strong>{{band_names}}</strong> see these days on the band calendar, so marking them keeps everyone from booking a date you can&rsquo;t play.</p>
 {{marked_days_html}}
-<a href="{{calendar_url}}" target="_blank" style="display:inline-block;background:#1d4ed8;color:#ffffff;padding:12px 24px;border-radius:6px;text-decoration:none;font-size:15px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">Update my availability</a>
+<a href="{{calendar_url}}" target="_blank" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Update my availability</a>
 <p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6;"><a href="{{all_clear_url}}" style="color: #1d4ed8;">I&rsquo;m all clear &mdash; don&rsquo;t remind me for a month</a></p>
 <p style="margin: 0; font-size: 13px; line-height: 1.6; color: #9ca3af;">You&rsquo;re getting this because you play in a band on GigsFill. <a href="{{prefs_url}}" style="color: #9ca3af;">Email settings</a></p>
 </td>
@@ -1507,7 +1507,7 @@ TEMPLATES = {
 </tr>
 </tbody>
 </table>
-<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}" style="display: inline-block; background: #1d4ed8; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">View My Gigs</a></td>
+<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View My Gigs</a></td>
 </tr>
 <tr>
 <td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
@@ -1616,7 +1616,7 @@ TEMPLATES = {
 </tr>
 </tbody>
 </table>
-<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}" style="display: inline-block; background: #7c3aed; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">Book This Gig</a></td>
+<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Book This Gig</a></td>
 </tr>
 <tr>
 <td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
@@ -1725,7 +1725,7 @@ TEMPLATES = {
 </tr>
 </tbody>
 </table>
-<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}" style="display: inline-block; background: #d97706; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">Book This Gig</a></td>
+<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Book This Gig</a></td>
 </tr>
 <tr>
 <td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
@@ -1769,7 +1769,7 @@ TEMPLATES = {
 <td style="padding: 32px 40px;">
 {{body_html}}
 {{history_html}}
-<a href="{{reply_url}}" target="_blank" style="display:inline-block;background:#8b5cf6;color:#ffffff;padding:13px 26px;border-radius:6px;text-decoration:none;font-size:15px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">Reply</a>
+<a href="{{reply_url}}" target="_blank" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Reply</a>
 </td>
 </tr>
 </tbody>
@@ -1798,7 +1798,7 @@ TEMPLATES = {
 <p style="margin: 0 0 6px 0; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; color: #9ca3af; font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif;">Reply from {{user_name}}</p>
 <p style="margin: 0 0 20px 0; font-size: 15px; color: #111827; font-weight: 600; font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif;">{{subject}}</p>
 <div style="background: #f5f3ff; border-left: 3px solid #8b5cf6; padding: 12px 14px; margin: 0 0 24px;">{{body_html}}</div>
-<a href="{{thread_url}}" target="_blank" style="display:inline-block;background:#8b5cf6;color:#ffffff;padding:13px 26px;border-radius:6px;text-decoration:none;font-size:15px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">Open in admin</a>
+<a href="{{thread_url}}" target="_blank" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Open in admin</a>
 </td>
 </tr>
 </tbody>
@@ -1829,9 +1829,9 @@ TEMPLATES = {
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 28px 0 8px 0;">
 <tbody>
 <tr>
-<td><a href="{{booking_url}}" target="_blank" style="display:inline-block;background:#8b5cf6;color:#ffffff;padding:13px 26px;border-radius:6px;text-decoration:none;font-size:15px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">See the gig</a></td>
+<td><a href="{{booking_url}}" target="_blank" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">See the gig</a></td>
 <td style="width: 12px;">&#160;</td>
-<td style="border-radius: 6px; border: 1px solid #d1d5db;"><a href="{{not_available_url}}" style="display: inline-block; padding: 12px 22px; font-size: 15px; font-weight: 500; color: #6b7280; text-decoration: none;">Can&#8217;t play this one</a></td>
+<td style="border-radius: 6px; border: 1px solid #d1d5db;"><a href="{{not_available_url}}" style="display:inline-block;background-color:#ffffff;border:1px solid #dc2626;color:#dc2626;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Can&#8217;t play this one</a></td>
 </tr>
 </tbody>
 </table>
@@ -1945,7 +1945,7 @@ TEMPLATES = {
 </tr>
 </tbody>
 </table>
-<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}&amp;blast_token={{blast_token}}" style="display: inline-block; background: #dc2626; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">Book This Gig Now</a></td>
+<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}&amp;blast_token={{blast_token}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Book This Gig Now</a></td>
 </tr>
 <tr>
 <td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
@@ -1990,7 +1990,7 @@ TEMPLATES = {
 <div style="background: #fef3c7; border: 1px solid #f59e0b; border-radius: 6px; padding: 12px 16px; margin-bottom: 24px; font-size: 13px; color: #92400e;">
   &#9889; <strong>Frequency limits and Preferred status requirements are waived</strong> - any artist can book this gig!
 </div>
-<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&open_gig={{gig_id}}&blast_token={{blast_token}}" style="display: inline-block; background: #f59e0b; color: #ffffff; padding: 14px 32px; text-decoration: none; border-radius: 6px; font-size: 15px; font-weight: 600;">Book This Gig Now &#8594;</a>
+<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&open_gig={{gig_id}}&blast_token={{blast_token}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Book This Gig Now &#8594;</a>
 </td></tr>
 <tr><td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
 <p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
@@ -2067,7 +2067,7 @@ TEMPLATES = {
 </tbody>
 </table>
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">The artist has been notified. Funds typically reach their bank within 5&ndash;7 business days of the gig.</p>
-<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display: inline-block; background: #1a1a2e; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">View Calendar</a>
+<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Calendar</a>
 </td>
 </tr>
 <tr>
@@ -2131,7 +2131,7 @@ TEMPLATES = {
 </tbody>
 </table>
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">We'll email you again once it clears. The artist is paid at that point, so please make sure the account has sufficient funds &mdash; a returned payment delays their money.</p>
-<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display: inline-block; background: #1a1a2e; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">View Calendar</a>
+<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Calendar</a>
 </td>
 </tr>
 <tr>
@@ -2195,7 +2195,7 @@ TEMPLATES = {
 </tbody>
 </table>
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">This venue paid by bank transfer, which takes a few business days to clear. We send your payout automatically the moment it does &mdash; there's nothing for you to do, and you'll get another email when it's sent.</p>
-<a href="https://gigsfill.com/app/artist-book-gigs.html" style="display: inline-block; background: #1a1a2e; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">View Calendar</a>
+<a href="https://gigsfill.com/app/artist-book-gigs.html" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Calendar</a>
 </td>
 </tr>
 <tr>
@@ -2356,7 +2356,7 @@ TEMPLATES = {
 </table>
 <p style="margin: 0 0 16px 0; font-size: 14px; line-height: 1.6; color: #4b5563;">Refunds typically clear back to your card within <strong>5&ndash;10 business days</strong>, depending on your card issuer.</p>
 <p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #4b5563;">Questions? Reply to this email or reach out at <a href="mailto:support@gigsfill.com" style="color: #1a1a2e;">support@gigsfill.com</a>.</p>
-<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display: inline-block; background: #1a1a2e; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">View Calendar</a>
+<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Calendar</a>
 </td>
 </tr>
 <tr>
@@ -2436,7 +2436,7 @@ TEMPLATES = {
 </table>
 <p style="margin: 0 0 16px 0; font-size: 14px; line-height: 1.6; color: #4b5563;">The reversal pulls funds back from your Stripe Connect account to the GigsFill platform. Your next bank-account settlement from Stripe will reflect this adjustment.</p>
 <p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #4b5563;">Questions about this reversal? Reply to this email or reach out at <a href="mailto:support@gigsfill.com" style="color: #1a1a2e;">support@gigsfill.com</a>.</p>
-<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}" style="display: inline-block; background: #1a1a2e; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">Open Dashboard</a>
+<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Open Dashboard</a>
 </td>
 </tr>
 <tr>
@@ -2516,7 +2516,7 @@ TEMPLATES = {
 </tbody>
 </table>
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">Until you sign, the gig is not officially confirmed and booked.</p>
-<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display: inline-block; background: #1a1a2e; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">View Calendar &amp; Countersign</a></td>
+<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Calendar &amp; Countersign</a></td>
 </tr>
 <tr>
 <td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
@@ -2699,7 +2699,7 @@ TEMPLATES = {
 <p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #4b5563;">And when any artist asks about playing, simply send them to your GigsFill page. They see your open dates, your room and what the gig pays, and can ask to join your list. You see their music, video and set list &mdash; and decide in your own time.</p>
 {{personal_note}}
 <div style="text-align: center; margin: 0 0 14px 0;">
-<a href="{{aff_url}}" style="display: inline-block; background: #06b6d4; color: #ffffff; padding: 14px 32px; text-decoration: none; border-radius: 6px; font-size: 15px; font-weight: 600;">Create a free venue account</a>
+<a href="{{aff_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Create a free venue account</a>
 </div>
 <p style="margin: 0 0 16px 0; font-size: 14px; color: #4b5563; text-align: center; line-height:1.6;">Rather be walked through it first?<br><a href="https://gigsfill.com/#demo" style="color:#06b6d4;font-weight:600;">Request a live demo</a> &mdash; 20 minutes, pick a time that suits you.</p>
 <p style="margin: 0 0 20px 0; font-size: 13px; color: #6b7280; text-align: center; line-height:1.6; padding: 14px 16px; background:#f9fafb; border-radius:6px;">GigsFill is new, and deliberately so &mdash; we are taking venues on one at a time and setting each one up ourselves. The acts you bring stay yours; the wider roster grows as venues like you bring theirs.</p>
@@ -2971,7 +2971,7 @@ TEMPLATES = {
 </tr>
 </tbody>
 </table>
-<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}&amp;blast_token={{blast_token}}" style="display: inline-block; background: #f59e0b; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">Book This Gig Now</a></td>
+<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}&amp;blast_token={{blast_token}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Book This Gig Now</a></td>
 </tr>
 <tr>
 <td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
@@ -3088,7 +3088,7 @@ TEMPLATES = {
 </tr>
 </tbody>
 </table>
-<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}&amp;blast_token={{blast_token}}" style="display: inline-block; background: #dc2626; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">Book This Gig Now</a></td>
+<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}&amp;blast_token={{blast_token}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Book This Gig Now</a></td>
 </tr>
 <tr>
 <td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
@@ -3205,7 +3205,7 @@ TEMPLATES = {
 </tr>
 </tbody>
 </table>
-<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&open_gig={{gig_id}}" style="display: inline-block; background: #f59e0b; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">View Updated Gig</a></td>
+<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&open_gig={{gig_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Updated Gig</a></td>
 </tr>
 <tr>
 <td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
@@ -3242,7 +3242,7 @@ TEMPLATES = {
 </tbody></table>
 </td></tr></tbody></table>
 <div style="margin:24px 0;">
-<a href="{{booking_url}}" style="display:inline-block;padding:14px 32px;background:#8b5cf6;color:#ffffff;text-decoration:none;border-radius:6px;font-size:15px;font-weight:600;">Book This Gig Now</a>
+<a href="{{booking_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Book This Gig Now</a>
 </div>
 <p style="margin:8px 0 0;font-size:13px;color:#9ca3af;">Act fast - this gig is now open to all eligible artists. You received this because you joined the waitlist.</p>
 </td></tr>
@@ -3277,8 +3277,8 @@ TEMPLATES = {
 </td></tr>
 </table>
 <div style="margin: 24px 0; display: flex; gap: 12px; flex-wrap: wrap;">
-<a href="{{book_url}}" style="display:inline-block;padding:14px 32px;background:#059669;color:#ffffff;text-decoration:none;border-radius:6px;font-size:15px;font-weight:600;">&#10003; Book This Gig</a>
-<a href="{{decline_url}}" style="display:inline-block;padding:14px 32px;background:#f3f4f6;color:#374151;text-decoration:none;border-radius:6px;font-size:15px;font-weight:600;">&#10005; Not Available</a>
+<a href="{{book_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">&#10003; Book This Gig</a>
+<a href="{{decline_url}}" style="display:inline-block;background-color:#ffffff;border:1px solid #dc2626;color:#dc2626;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">&#10005; Not Available</a>
 </div>
 <p style="margin: 8px 0 0; font-size: 13px; color: #9ca3af;">This exclusive offer expires in {{expires_hours}}. After that, it goes to the next artist on the waitlist.</p>
 </td></tr>
@@ -3324,7 +3324,7 @@ TEMPLATES = {
 <div style="background:#f3f4f6;border-radius:6px;padding:16px;margin-bottom:24px;font-size:14px;line-height:1.6;color:#374151;white-space:pre-wrap;">{{description}}</div>
 <p style="margin:0 0 16px;font-size:14px;color:#4b5563;">You&#39;ll receive an email when we reply. You can also view and respond to this ticket at any time using the link below.</p>
 <div style="margin:0 0 8px;">
-<a href="{{reply_url}}" style="display:inline-block;background:#059669;color:#ffffff;padding:12px 28px;text-decoration:none;border-radius:6px;font-size:14px;font-weight:600;">View My Ticket</a>
+<a href="{{reply_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View My Ticket</a>
 </div>
 </td></tr>
 <tr><td style="padding:20px 40px;background:#f8f9fa;border-top:1px solid #eee;">
@@ -3359,7 +3359,7 @@ TEMPLATES = {
 <div>{{description}}</div>
 </div>
 <div style="margin:24px 0 8px;">
-<a href="{{reply_url}}" style="display:inline-block;background:#0ea5e9;color:#ffffff;padding:12px 28px;text-decoration:none;border-radius:6px;font-size:14px;font-weight:600;">View &amp; Reply</a>
+<a href="{{reply_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View &amp; Reply</a>
 </div>
 </td></tr>
 <tr><td style="padding:20px 40px;background:#f8f9fa;border-top:1px solid #eee;">
@@ -3407,7 +3407,7 @@ TEMPLATES = {
 <p style="margin:0 0 8px;font-size:12px;color:#9ca3af;text-transform:uppercase;letter-spacing:.05em;font-weight:600;">Message</p>
 <div style="background:#f3f4f6;border-radius:6px;padding:16px;font-size:14px;line-height:1.6;color:#374151;">{{description}}</div>
 <div style="margin:24px 0 8px;">
-<a href="{{admin_url}}" style="display:inline-block;background:#f59e0b;color:#ffffff;padding:12px 28px;text-decoration:none;border-radius:6px;font-size:14px;font-weight:600;">View &amp; Reply in Admin</a>
+<a href="{{admin_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View &amp; Reply in Admin</a>
 </div>
 </td></tr>
 <tr><td style="padding:20px 40px;background:#f8f9fa;border-top:1px solid #eee;">
@@ -3457,7 +3457,7 @@ Hi {{artist_name}}, <strong>{{venue_name}}</strong> has just added new gig dates
 </table>
 </td></tr></tbody>
 </table>
-<a href="{{booking_url}}" target="_blank" style="display:inline-block;background:#635bff;color:#ffffff;padding:14px 32px;border-radius:6px;text-decoration:none;font-size:15px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">View &amp; Book Gigs</a>
+<a href="{{booking_url}}" target="_blank" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View &amp; Book Gigs</a>
 <p style="margin: 0; font-size: 13px; color: #6b7280; line-height: 1.6;">
 You're receiving this because you're a preferred artist at {{venue_name}} or within their blast radius. Book fast - these fill up quickly!
 </p>
@@ -3486,7 +3486,7 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 </p>
 <table role="presentation" cellspacing="0" cellpadding="0" border="0">
 <tr><td style="padding-bottom: 20px;">
-<a href="{{review_url}}" style="display:inline-block;background:#f59e0b;color:#ffffff;padding:13px 28px;text-decoration:none;border-radius:6px;font-size:15px;font-weight:700;">&#11088; Leave a Review</a>
+<a href="{{review_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">&#11088; Leave a Review</a>
 </td></tr>
 </table>
 <p style="margin: 0; font-size: 12px; color: #9ca3af;">Reviews help artists grow their reputation and make GigsFill better for everyone.</p>
@@ -3516,7 +3516,7 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 </p>
 <table role="presentation" cellspacing="0" cellpadding="0" border="0">
 <tr><td style="padding-bottom: 20px;">
-<a href="{{review_url}}" style="display:inline-block;background:#06b6d4;color:#ffffff;padding:13px 28px;text-decoration:none;border-radius:6px;font-size:15px;font-weight:700;">&#11088; Leave a Review</a>
+<a href="{{review_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">&#11088; Leave a Review</a>
 </td></tr>
 </table>
 <p style="margin: 0; font-size: 12px; color: #9ca3af;">Your review helps other artists find great venues on GigsFill.</p>
@@ -3631,10 +3631,10 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 0 auto;">
 <tr>
 <td style="padding-right: 12px;">
-<a href="{{respond_url}}" style="display: inline-block; background: #16a34a; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">{{accept_label}}</a>
+<a href="{{respond_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">{{accept_label}}</a>
 </td>
 <td>
-<a href="{{decline_url}}" style="display: inline-block; background: #ffffff; color: #dc2626; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600; border: 1px solid #dc2626;">Decline</a>
+<a href="{{decline_url}}" style="display:inline-block;background-color:#ffffff;border:1px solid #dc2626;color:#dc2626;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Decline</a>
 </td>
 </tr>
 </table>
@@ -3741,10 +3741,10 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 0 auto;">
 <tr>
 <td style="padding-right: 12px;">
-<a href="{{respond_url}}" style="display: inline-block; background: #16a34a; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">{{accept_label}}</a>
+<a href="{{respond_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">{{accept_label}}</a>
 </td>
 <td>
-<a href="{{decline_url}}" style="display: inline-block; background: #ffffff; color: #dc2626; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600; border: 1px solid #dc2626;">Decline</a>
+<a href="{{decline_url}}" style="display:inline-block;background-color:#ffffff;border:1px solid #dc2626;color:#dc2626;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Decline</a>
 </td>
 </tr>
 </table>
@@ -3801,7 +3801,7 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 </td></tr>
 </table>
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">{{remaining_slots_note}}</p>
-<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display: inline-block; background: #1a1a2e; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">View Calendar</a>
+<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Calendar</a>
 </td></tr>
 <tr><td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
 <p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
@@ -3850,8 +3850,8 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 </td></tr>
 </table>
 <table cellpadding="0" cellspacing="0" border="0" style="margin: 4px 0;"><tr>
-<td style="padding-right: 12px;"><a href="{{pick_url}}" style="display:inline-block;padding:12px 28px;background:#7c6bff;color:white;border-radius:8px;text-decoration:none;font-weight:600;font-size:14px;">Pick Your Dates →</a></td>
-<td><a href="{{decline_url}}" style="display:inline-block;padding:12px 24px;background:transparent;color:#dc2626;border:1px solid #dc2626;border-radius:8px;text-decoration:none;font-weight:600;font-size:14px;">Decline All</a></td>
+<td style="padding-right: 12px;"><a href="{{pick_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Pick Your Dates →</a></td>
+<td><a href="{{decline_url}}" style="display:inline-block;background-color:#ffffff;border:1px solid #dc2626;color:#dc2626;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Decline All</a></td>
 </tr></table>
 <p style="margin: 16px 0 0 0; font-size: 12px; color: #9ca3af; line-height: 1.4;">You have {{window_label}} to respond. If we don't hear back, the offer moves to the next artist on the venue's list.</p>
 </td></tr>
@@ -3877,7 +3877,7 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;"><strong>{{artist_name}}</strong> {{decline_reason_phrase}} the private offer for the gig on <strong>{{date}}</strong>.</p>
 {{#artist_type}}<p style="margin: 0 0 16px 0; font-size: 14px; color: #6b7280; line-height: 1.6;">{{artist_type}}{{#band_formats}} &middot; {{band_formats}}{{/band_formats}}</p>{{/artist_type}}
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">{{next_step_note}}</p>
-<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display: inline-block; background: #1a1a2e; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">View Calendar</a>
+<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Calendar</a>
 </td></tr>
 <tr><td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
 <p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
@@ -3938,7 +3938,7 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 </table>
 
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">Open it up to all artists, or cancel the slots that didn&#39;t fill — your call. Manage from your calendar:</p>
-<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display: inline-block; background: #1a1a2e; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">Decide What to Do</a>
+<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Decide What to Do</a>
 </td></tr>
 <tr><td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
 <p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
@@ -4007,7 +4007,7 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 </td></tr>
 </table>
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">{{platform_note}}</p>
-<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}" style="display: inline-block; background: #059669; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">View My Payments</a>
+<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View My Payments</a>
 </td></tr>
 <tr><td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
 <p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
@@ -4068,7 +4068,7 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 </td></tr>
 </table>
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">{{platform_note}}</p>
-<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display: inline-block; background: #059669; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600;">View Payments</a>
+<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Payments</a>
 </td></tr>
 <tr><td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
 <p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
@@ -4100,7 +4100,7 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 {{/self_pay}}{{#full_service}}<div style="margin: 0 0 20px 0; padding: 14px 16px; background: #f9fafb; border-left: 3px solid #8b5cf6; border-radius: 4px; font-size: 14px; line-height: 1.7; color: #374151;"><b>GigsFill is paying {{artist_name}} for you.</b> We charge your card after the show and pay them the next day, so there is nothing to hand over on the night. <b>Please do not pay them again yourself.</b></div>
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #374151;">Your card will be charged {{charge_label}}.</p>
 {{/full_service}}<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #374151;">Whichever it is, you can change it right up until the gig ends at <b>{{ends_label}}</b>. After that, tonight is settled and the change applies to your next booking.</p>
-<a href="{{settings_url}}" target="_blank" style="display:inline-block;background:#8b5cf6;color:#ffffff;padding:13px 26px;border-radius:6px;text-decoration:none;font-size:15px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">Change who pays</a>
+<a href="{{settings_url}}" target="_blank" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Change who pays</a>
 <p style="margin: 16px 0 0 0; font-size: 13px; line-height: 1.6; color: #6b7280;">This is sent on the morning of each booked gig so the arrangement is never a surprise. <a href="{{unsubscribe_url}}" style="color:#6b7280;">Turn these off</a>.</p>
 </td>
 </tr>
@@ -4130,7 +4130,7 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 {{#self_pay}}<div style="margin: 0 0 20px 0; padding: 14px 16px; background: #fffbeb; border-left: 3px solid #f59e0b; border-radius: 4px; font-size: 15px; line-height: 1.6; color: #92400e;"><b>{{venue_name}} will now pay you directly.</b> GigsFill is not collecting this money, so ask the venue for it on the night &mdash; cash, check or however they settle up. Your pay has not changed.</div>
 {{/self_pay}}{{#full_service}}<div style="margin: 0 0 20px 0; padding: 14px 16px; background: #f9fafb; border-left: 3px solid #8b5cf6; border-radius: 4px; font-size: 14px; line-height: 1.7; color: #374151;"><b>GigsFill will now pay you for this gig.</b> You do not need to collect from the venue &mdash; your payout lands the day after you play, as normal. Your pay has not changed.</div>
 {{/full_service}}<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #374151;">The venue changed this on their account. Your booking, your contract and the amount are all exactly as they were &mdash; only which hand the money comes from.</p>
-<a href="{{gig_url}}" target="_blank" style="display:inline-block;background:#8b5cf6;color:#ffffff;padding:13px 26px;border-radius:6px;text-decoration:none;font-size:15px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">View the gig</a>
+<a href="{{gig_url}}" target="_blank" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View the gig</a>
 <p style="margin: 16px 0 0 0; font-size: 13px; line-height: 1.6; color: #6b7280;">Questions? Reply to this email and a person will read it. <a href="{{unsubscribe_url}}" style="color:#6b7280;">Email settings</a>.</p>
 </td>
 </tr>

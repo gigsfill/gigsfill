@@ -8,6 +8,26 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-16b (Every email button, one button):**
+
+  The owner, on receiving their own venue-user invitation: *"I've always hated the buttons on our email templates. can we make these buttons look uniform and like the rest of the website?"*
+
+  **The sprawl, measured before touching anything:** 68 buttons across 69 templates carrying **fourteen** background colours (`#1a1a2e` ×24, `#8b5cf6` ×9, `#059669` ×7, `#f59e0b` ×5, `#dc2626` ×4, `#06b6d4` ×4, `#1d4ed8` ×3, `#16a34a` ×3, plus `#635bff`, `#7c6bff`, `#7c3aed`, `#0ea5e9`, `#d97706`, `#f3f4f6`), **seven** paddings, two corner radii, two font weights and three font sizes. Nothing was wrong with any one of them; each template had styled its own on the day it was written.
+
+  **The site is the spec, not a new look.** `app/static/css/gigsfill.css` already defines `.btn.primary` as the purple→cyan gradient and `.btn.danger` as an outlined red whose own comment says it "reads as secondary". Emails now carry exactly those two: **61 main actions** and **7 back-out buttons** (Decline, Deny, Not Available, Can't play this one, Decline All), classified by label.
+
+  Three details worth keeping:
+
+  * **`background-color` is set before `background-image`.** Outlook's Word engine drops CSS gradients; without the fallback first, a primary button renders as unstyled text on white.
+  * **The primary carries a 1px border in its own gradient-start colour.** Invisible, and there so a primary and a back-out button in one table row are the same height to the pixel — the specific thing that made the Accept/Decline pair look homemade, since only one of them had a border before.
+  * **Both styles are byte-identical everywhere**, so the next button copied from a neighbour inherits the right one.
+
+  **Rewritten by script, 68 style attributes, with the image links left alone** — a link wrapping the logo also carries `display:inline-block`, so the presence of an `<img>` is what tells a button from a picture (68 of those, correctly skipped). Verified by rendering all 69: balanced `<table>/<tr>/<td>/<a>`, no orphan `{{#section}}` markers, no emptied `style=""`, and every button matching one of the two canonical strings. `tests/test_email_buttons_uniform.py` (9 tests) pins the lot, including that it reads the brand values **out of the site's CSS** — so restyling `.btn.primary` on the site fails the test and the emails get looked at, which is the point of the complaint. Six mutants planted (old colour restored, fallback colour dropped, padding drifted, Decline filled, a primary given the decline style, a `</a>` eaten): six caught.
+
+  **One deliberate loss, flagged to the owner:** four "Book This Gig Now" buttons were amber or red to signal a gig closing inside 36 hours. They are now the same purple as everything else; the urgency still reads in the subject and the copy.
+
+  1659 passing. Doc sections updated: this changelog.
+
 - **2026-11-16 (Four things the owner found while setting up the first real venue):**
 
   **1. A venue preference that buys nothing.** The Email Center offered *"Cover the artist's share of the GigsFill fee"*, advertising a "you keep 100%" badge to artists. The owner: *"don't think this should be a preference since we now have the admin setting that venue's pay full fee. So, maybe this preference should be hidden or shown depending how admin sets the overall split of site?"* Right, and worse than redundant: `platform_fee_artist_percent` is **0**, so `headline_rates` returns `artist_rate_percent = 0` — every artist already keeps 100% whatever a venue elects, the toggle changes nothing, and its own copy ("When OFF: the fee is split between you and the artist, the platform default") describes a split that no longer exists. The badge told an artist this venue was different when it was not.
