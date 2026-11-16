@@ -12,6 +12,26 @@
 (function () {
   "use strict";
 
+/* Do lineups apply here at all?
+ *
+ * Only Live Band splits into Solo/Duo/Trio/Full Band. 2026-11-16: on a
+ * mixed multi-slot night -- a band at 7, a DJ at 10 -- the DJ slot is sent
+ * with `band_formats = ''`, so everything below fell back to the GIG's list
+ * and the DJ slot showed the band's four lineups. The slot's own act type
+ * decides, falling back to the gig's; the server rule is the same, in
+ * gig_pay.lineups_apply, and these two must agree.
+ */
+function lineupsApply(slot, gig) {
+  var t = String(((slot && slot.artist_type) ||
+                  (gig && gig.artist_type) || '')).trim();
+  // Silence means yes: a partial row (a card that selected only pay and
+  // formats) must keep behaving as it did, so only a row that NAMES a
+  // different act type loses its lineups.
+  if (!t) return true;
+  return t.toLowerCase() === 'live band';
+}
+window.gfLineupsApply = lineupsApply;
+
 /* One slot: the booked lineup if there is one, else what it accepts.
  *
  * Once a slot is booked the lineup is settled. It set the fee and it is a
@@ -29,6 +49,7 @@ window.gfLineupText = function (slot, gig) {
     || ['open', 'cancelled', ''].indexOf(
          String(slot.status || '').toLowerCase()) === -1);
   if (booked && held) return booked;
+  if (!lineupsApply(slot, gig)) return '';
   var raw = (slot && slot.band_formats) || (gig && gig.band_formats) || '';
   return String(raw).split(',').map(function (x) { return x.trim(); })
     .filter(Boolean).join(', ');
@@ -72,6 +93,7 @@ window.gfGigLineups = function (gig, opts) {
   if (booked.length && !anyOpen) {
     return booked.filter(function (v, i) { return booked.indexOf(v) === i; });
   }
+  if (!lineupsApply(null, gig)) return [];
   return norm((gig && gig.band_formats) || '');
 };
 })();

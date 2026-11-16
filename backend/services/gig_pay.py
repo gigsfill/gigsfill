@@ -128,8 +128,47 @@ def ladder_from_row(gig_row):
     return out
 
 
-def has_ladder(gig_row):
-    return bool(ladder_from_row(gig_row))
+def governing_artist_type(gig_row=None, slot_row=None):
+    """The act type that decides this booking.
+
+    The slot's where it has one: on a multi-slot night the slot is the thing
+    being booked, the same rule pay already follows.
+    """
+    return ((slot_row or {}).get("artist_type")
+            or (gig_row or {}).get("artist_type") or "")
+
+
+def lineups_apply(gig_row=None, slot_row=None):
+    """Does this gig (or this slot of it) split into lineups?
+
+    Only `Live Band` does -- the same rule `ladder_for_new_gig` uses when it
+    writes a ladder in the first place, which is why it belongs here too.
+
+    2026-11-16, found while checking multi-slot gigs against the fee
+    options. A mixed night -- a band at 7, a DJ at 10 -- is a thing the
+    create-gig modal can build, and for a non-Live-Band slot it sends
+    `band_formats: ''` (venue.create-gigs.js:1747). Everything downstream
+    then fell back to the GIG's lineups and the GIG's ladder, so the DJ slot
+    advertised the band's "$200.00 - $400.00", offered a lineup picker, and
+    -- through `resolve_for_booking` -- would have paid a DJ a Live Band
+    rung instead of the slot's own flat fee. Nothing in production had that
+    shape yet (every laddered gig and slot is Live Band), so this closes it
+    before the first mixed gig rather than after.
+    """
+    atype = str(governing_artist_type(gig_row, slot_row) or "").strip()
+    if not atype:
+        # Nothing here SAYS what this is. Many callers pass a partial row --
+        # the ladder columns alone, a slot row with only pay and formats --
+        # and reading silence as "not a Live Band" would quietly flatten
+        # every one of them to the single `pay`. Same trap `display_lineup`
+        # fell into on 2026-11-15, caught by the same tests: distrust only
+        # what the row actually states.
+        return True
+    return _norm(atype) == _norm(MULTI_LINEUP_TYPE)
+
+
+def has_ladder(gig_row, slot_row=None):
+    return bool(ladder_from_row(gig_row)) and lineups_apply(gig_row, slot_row)
 
 
 def accepted_lineups(gig_row, slot_row=None):
@@ -154,6 +193,10 @@ def accepted_lineups(gig_row, slot_row=None):
     The slot's own `band_formats` wins when it carries one, because a
     multi-slot night can want a duo at 7 and a full band at 9.
     """
+    # A slot that is not a Live Band has no lineups, whatever the gig around
+    # it accepts -- see lineups_apply.
+    if not lineups_apply(gig_row, slot_row):
+        return []
     raw = (slot_row or {}).get("band_formats") or (gig_row or {}).get("band_formats")
     return parse_formats(raw)
 
@@ -188,7 +231,7 @@ def base_pay_cents(gig_row, lineup, slot_row=None):
     did. Slot pay wins over gig pay for the same reason it does everywhere
     else: on a multi-slot gig the slot is the thing that was booked.
     """
-    ladder = ladder_from_row(gig_row)
+    ladder = ladder_from_row(gig_row) if lineups_apply(gig_row, slot_row) else {}
     canon = canonical_lineup(lineup)
     if ladder and canon in ladder:
         return int(ladder[canon])
@@ -212,7 +255,7 @@ def best_for(gig_row, artist_row, slot_row=None):
     before.
     """
     choices = choices_for_artist(gig_row, artist_row, slot_row=slot_row)
-    if not has_ladder(gig_row):
+    if not has_ladder(gig_row, slot_row):
         return None, base_pay_cents(gig_row, None, slot_row=slot_row)
     if not choices:
         return None, base_pay_cents(gig_row, None, slot_row=slot_row)
@@ -226,7 +269,7 @@ def published_range_cents(gig_row, slot_row=None):
     The anonymous public feed has no artist, and publishing a lone "$200"
     there recreates the bounce. Equal low and high mean a single figure.
     """
-    ladder = ladder_from_row(gig_row)
+    ladder = ladder_from_row(gig_row) if lineups_apply(gig_row, slot_row) else {}
     if not ladder:
         flat = base_pay_cents(gig_row, None, slot_row=slot_row)
         return flat, flat
@@ -345,7 +388,9 @@ def resolve_for_booking(db, gig_row, artist_id, slot_row=None, requested=None):
     with no ladder so every pre-existing booking is unaffected.
     """
     gig_row = dict(gig_row or {})
-    if not has_ladder(gig_row):
+    # slot_row matters here: on a mixed multi-slot night the DJ slot must
+    # resolve flat, not against the band's ladder.
+    if not has_ladder(gig_row, slot_row):
         return None, None
 
     artist_row = db.execute(
@@ -401,7 +446,7 @@ def quote_for_artist(gig_row, artist_row, slot_row=None,
     rung, because it is a `MAX` and against the flat figure a $250 override
     would silently undercut a $400 full-band rung.
     """
-    if not has_ladder(gig_row or {}):
+    if not has_ladder(gig_row or {}, slot_row):
         return None, None
     choices = choices_for_artist(gig_row, artist_row or {}, slot_row=slot_row)
     if not choices:
@@ -432,7 +477,7 @@ def range_text(gig_row, slot_row=None):
     addressed to no particular artist. Returns None on a gig with no ladder,
     so the caller keeps its own single figure.
     """
-    if not has_ladder(gig_row or {}):
+    if not has_ladder(gig_row or {}, slot_row):
         return None
     lo, hi = published_range_cents(gig_row, slot_row=slot_row)
     if lo == hi:
@@ -671,6 +716,15 @@ def display_lineup(slot_row=None, gig_row=None):
                   or ("artist_id" in _slot and not _slot.get("artist_id")))
     if booked and not _says_open:
         return booked
+    # A lineup belongs to Live Band. 2026-11-16: on a mixed multi-slot night
+    # the DJ slot carries `band_formats = ''` (the modal sends it that way),
+    # so this fell back to the GIG's list and a DJ's own booking email read
+    # "Type: DJ" above "Lineup: Solo, Duo, Trio, Full Band". The guard used
+    # to live only in `email_lineup_vars`, and `send_booking_emails` calls
+    # this function directly -- so it belongs here, where every caller gets
+    # it, rather than in one of them.
+    if not lineups_apply(gig_row, slot_row):
+        return ""
     raw = ((slot_row or {}).get("band_formats")
            or (gig_row or {}).get("band_formats") or "")
     return ", ".join(x.strip() for x in str(raw).split(",") if x.strip())

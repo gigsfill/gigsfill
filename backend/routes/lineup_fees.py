@@ -174,7 +174,9 @@ def lineup_choices(gig_id: int, request: Request,
     choices = gp.choices_for_artist(gig_d, dict(artist), slot_row=slot_d)
     best, best_cents = gp.best_for(gig_d, dict(artist), slot_row=slot_d)
 
-    _has_ladder = gp.has_ladder(gig_d)
+    # slot_d, not just the gig: a DJ slot on a mixed night must answer
+    # "no lineup to pick" even though the gig around it has a ladder.
+    _has_ladder = gp.has_ladder(gig_d, slot_d)
     return {
         "has_ladder": _has_ladder,
         # Only ask when the answer changes the money. A flat gig open to all

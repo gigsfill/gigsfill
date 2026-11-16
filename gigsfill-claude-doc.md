@@ -8,6 +8,24 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-16d (Auditing the fee options: a mixed multi-slot night priced its DJ like a band):**
+
+  The owner: *"double check all the gig fee options venue user sets in venue edit and can change individually when created gigs. multi-slot gigs handle these fine too? All email templates show artist type and lineup, correct gig pay based on artist booked gig with, etc"*
+
+  **The fee chain itself is sound.** Exercised against a copy of production rather than re-read: the rate card fills a new Live Band gig's four rungs; the five single-fee act types get no ladder at all; a **blank** rung falls back to Default Pay rather than to zero; a venue with no card still posts flat gigs; a per-gig edit never writes back to the card; an already-posted gig keeps the fee it was published with; and an act that can only bring one lineup is quoted that one. 23 checks, all green.
+
+  **Multi-slot was fine for the shape anyone has created, and wrong for one nobody had yet.** Only `Live Band` splits into lineups, and the create-gig modal knows it — for any other act type it sends `band_formats: ''` (`venue.create-gigs.js:1747`). The gig around that slot still carries the band's `band_formats` AND the band's ladder, and every lineup/pricing helper fell back to the gig when the slot said nothing. So on a band-at-7, DJ-at-10 night the DJ slot advertised **"$200.00 – $400.00"**, offered a lineup picker, told the DJ *"Type: DJ"* above *"Lineup: Solo, Duo, Trio, Full Band"* in their own booking email, and — through `resolve_for_booking` — **would have paid them a Live Band rung instead of the slot's flat fee.** Zero rows in production had that shape (every laddered gig and slot is Live Band), so this closes it before the first mixed gig.
+
+  `gig_pay.lineups_apply(gig_row, slot_row)` now answers it once, and is wired into `accepted_lineups`, `base_pay_cents`, `published_range_cents`, `has_ladder` (which takes a slot now), `resolve_for_booking`, `best_for`, `quote_for_artist`, `range_text` and `routes/lineup_fees`. The `display_lineup` guard had existed only in `email_lineup_vars`, and `send_booking_emails` calls `display_lineup` directly — so it moved into `display_lineup`, where every caller gets it. `gig-lineup-text.js` carries the identical rule, pinned against the server by a test.
+
+  **"Silence means yes."** The first cut refused lineups whenever the act type was not Live Band, *including when it was absent*. **Nineteen** existing tests failed at once: partial rows (the ladder columns alone; a slot row carrying only pay and formats) are a common shape here, and reading silence as "not a band" flattens all of them to the single `pay`. `display_lineup` fell into exactly this trap the day before. The rule refuses only what a row actually STATES.
+
+  **The emails were already right about pay, and my own check was too weak to see the lineup bug.** Driving `send_booking_emails` per slot on a mixed gig: the band's four emails and the venue's copy all read `$300.00 / Live Band / Trio`, the DJ's read `$200.00 / DJ`. Each recipient gets their own slot's figure. The harness assertion had been `bool(got["Lineup"])`, which a DJ reading "Solo, Duo, Trio, Full Band" passes — it now requires the booked lineup for a band and **no lineup at all** for anything else.
+
+  **Two things found that are configuration, not code**, both from tonight: the venue set `require_w9 = 1` at 01:36, and `venue_tax_settings` had been cleared by the promotion, so this is a fresh decision. Of 20 real located artists, **4** hold a current W-9 and **3** have a completed payout account — so **3 can book at all**, and all three are the owner's own bands or a test artist. With blast-all still off, **0** see a Wolfe Canyon gig as bookable. The fee machinery works; the supply gate is what is shut.
+
+  1687 passing (14 new in `tests/test_mixed_act_type_slots.py`). Six mutants planted, six caught — including the over-strict variant, which fails 19 tests in the older suite and 1 in the new one. Doc sections updated: this changelog.
+
 - **2026-11-16c ("Email Clicked" on the Users tab — who is poking around):**
 
   The owner, with two invitations out for Wolfe Canyon: *"on the Users tab, we have Last Login, can we add another column to the right of this that shows if they've clicked on the email, so user can see who is poking around if they haven't officially logged in and created an account?"*
