@@ -439,6 +439,25 @@ async function renderGigModal(data, callbacks = {}) {
       html += _banner('green', _openTitle, _openMsg);
     }
 
+    // W-9 banner (2026-11-16). Shown only when this venue requires a
+    // current W-9 AND this artist hasn't got one — i.e. only when there is
+    // something to do. An artist whose W-9 already satisfies the venue
+    // needs no notice, and a venue with no requirement must not be made to
+    // look like it has one. Rendered before the approval banners because
+    // the W-9 is the harder stop: the booking 403s without it, whereas
+    // "requires approval" still lets the booking through as pending.
+    // data.w9_info comes from routes/tax.py:w9_gate_state via gig_modal.py,
+    // the same helper /booking-precheck reads.
+    if (vType === 'artist' && !isPast && !isInProgress
+        && data.w9_info && data.w9_info.blocked) {
+      const _w9Stale = data.w9_info.tax_year
+        ? `Your most recent W-9 is from <strong>${_esc(String(data.w9_info.tax_year))}</strong> and needs recertifying.`
+        : `You don't have a W-9 on file yet.`;
+      html += _banner('yellow', '📋 W-9 Required Before Booking',
+        `<strong>${_esc(data.venue_name)}</strong> requires an up-to-date W-9 on file so they can issue your 1099 at year end. ` +
+        `${_w9Stale} File it on your <strong>Legal/Taxes</strong> tab — once a year, and not every venue asks for one.`);
+    }
+
     // Approval / same-day banners.
     // 2026-09-16: split into two distinct banners now that the venue's
     // approval gate applies to any non-preferred booking (not just

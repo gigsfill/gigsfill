@@ -120,14 +120,32 @@ async function artistOpenDashboard() {
 // they already see everywhere else. The checklist's subtitle already
 // spells out that these items must be complete before booking.
 // Kept sync so the caller in artist.book-gigs.js stays sync too.
+// 2026-11-16: the W-9 came OUT of this gate.
+//
+// It used to require `_artistW9Ready` as well, which made a W-9 mandatory
+// for every artist at every venue — including the ones that ask for none
+// (of the 4 live venues, 2 require a W-9; one has no venue_tax_settings
+// row and one has it switched off). The
+// backend has always enforced it per-venue (require_w9=1) at the moment of
+// booking: routes/gigs.py book_gig / book_slot / _run_prebooking_checks and
+// services/gig_hold.py accept / series-pick. This gate was the stricter of
+// the two layers and the only one artists actually hit.
+//
+// It also sat on "Ask Venue for Preferred Status", so an artist had to file
+// a tax form before they could ask to be considered — with 16 of 20 real
+// artists holding no W-9, that was the supply gate. A W-9 exists so the
+// VENUE can issue a 1099, which is exactly why require_w9 is a per-venue
+// setting; the per-venue warning now lives in runBookingPrecheck, keyed off
+// routes/tax.py:w9_gate_state, and fires before the contract step.
+//
+// The payout account stays: nobody can be paid without it.
 function checkArtistPaymentMethod() {
   var payoutReady = window._artistConnectReady || false;
-  var w9Ready = window._artistW9Ready || false;
   if (!payoutReady) {
     var complete = document.getElementById('artistConnectComplete');
     payoutReady = complete && complete.style.display !== 'none';
   }
-  if (payoutReady && w9Ready) return true;
+  if (payoutReady) return true;
   // 2026-08-15: close the gig-detail modal underneath so the checklist
   // popup isn't buried under a stacked modal. Both entry points (Book
   // slot button + Ask Venue for Preferred Status button) live inside
@@ -157,7 +175,6 @@ function checkArtistPaymentMethod() {
   // IS coming wins and this stays quiet.
   var _why = [];
   if (!payoutReady) _why.push('connect your payout account');
-  if (!w9Ready) _why.push('file your W-9');
   setTimeout(function () {
     if (document.getElementById('onboardingOverlay')) return;   // checklist is up
     if (typeof window.showStyledModal !== 'function') return;

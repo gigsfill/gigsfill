@@ -764,6 +764,15 @@ def make_artist_preferred(venue_id: int, artist_id: int,
             except Exception as _ne:
                 logger.warning(f"[PREFERRED_INVITE] notification failed for user {au['user_id']}: {_ne}")
 
+        # 2026-11-16: same W-9 notice as the approval email, at the earlier
+        # moment — this is where the artist decides whether the venue is
+        # worth pursuing, so it is the honest place to mention a tax form.
+        try:
+            from backend.routes.tax import w9_gate_state
+            _w9_flag = '1' if w9_gate_state(db, venue_id, artist_id).get("blocked") else ''
+        except Exception:
+            _w9_flag = ''
+
         from backend.email_service import EmailService
         email_service = EmailService(db)
         for au in artist_users:
@@ -778,6 +787,7 @@ def make_artist_preferred(venue_id: int, artist_id: int,
                     'venue_id':    str(venue_id),
                     'message':     _message,
                     'has_message': 1 if _message else 0,
+                    'requires_w9': _w9_flag,
                 },
             )
     except Exception as e:
@@ -1245,6 +1255,20 @@ def approve_preferred_artist(id: int, request: Request,
         from backend.email_service import EmailService
         email_service = EmailService(db)
         
+        # 2026-11-16: tell the artist about the venue's W-9 requirement HERE,
+        # in the approval email, instead of letting them discover it from a
+        # 403 at the end of a booking. Rendered by the {{#requires_w9}} block
+        # in the template, so an artist who already holds a current W-9 — or
+        # a venue that doesn't ask for one — sees nothing. Computed once, not
+        # per recipient: every user on the artist gets the same answer.
+        try:
+            from backend.routes.tax import w9_gate_state
+            _w9_flag = '1' if w9_gate_state(
+                db, request_info["venue_id"], request_info["artist_id"]
+            ).get("blocked") else ''
+        except Exception:
+            _w9_flag = ''
+
         # Send notification email to ALL artist users
         artist_users = get_all_entity_users(db, 'artist', request_info["artist_id"])
         for au in artist_users:
@@ -1256,7 +1280,8 @@ def approve_preferred_artist(id: int, request: Request,
                     'artist_name': request_info['artist_name'],
                     'venue_name': request_info['venue_name'],
                     'artist_id': str(request_info['artist_id']),
-                    'venue_id': str(request_info['venue_id'])
+                    'venue_id': str(request_info['venue_id']),
+                    'requires_w9': _w9_flag
                 }
             )
         

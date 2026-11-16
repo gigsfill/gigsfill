@@ -883,6 +883,38 @@ def _mirror_production_columns(session):
                 session.rollback()
 
 
+def create_real_table(session, *tables):
+    """Create one of production's tables in a fixture DB, from its REAL DDL.
+
+    2026-11-16. `_mirror_production_columns` deliberately refuses to create
+    tables it wasn't asked for, so that an endpoint wandering into an
+    unexpected table still fails loudly. That rule stands. This is the
+    other half of it: a test that genuinely needs a table says so by name,
+    and gets production's own column list instead of a hand-copied CREATE
+    that can drift from it.
+
+    Hand-copying is what the suite did before -- `test_venue_handover.py`
+    spells out `venue_tax_settings` twice -- and a fixture table that has
+    quietly diverged from production is worse than a missing one: the test
+    passes against a schema that doesn't exist anywhere.
+
+    Primary keys and NOT NULL are dropped for the same reason they are in
+    the column mirror: a fixture row is not production data, and a test
+    that wants a constraint should assert on it rather than inherit it.
+    """
+    real = _real_schema()
+    for table in tables:
+        assert table in real, f"{table} is not a production table"
+        have = session.execute(text(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name=:t"),
+            {"t": table}).first()
+        if have:
+            continue
+        cols = ", ".join(f"{n} {d}" for n, d in real[table])
+        session.execute(text(f"CREATE TABLE {table} ({cols})"))
+    session.commit()
+
+
 # ─── Seed data fixtures ────────────────────────────────────────
 
 @pytest.fixture

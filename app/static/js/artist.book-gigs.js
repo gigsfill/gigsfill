@@ -2962,6 +2962,41 @@ async function runBookingPrecheck(gigId, artistId, slotId) {
       return false;
     }
 
+    // W-9 (2026-11-16). Hard stop, and placed BEFORE the proximity confirm
+    // and the contract step: the backend 403s this booking at book_slot /
+    // book_gig / book-with-contract, so there is nothing to confirm and no
+    // reason to make the artist read a contract first. Reported by
+    // /booking-precheck from routes/tax.py:w9_gate_state — the same helper
+    // those gates' logic mirrors, so this never promises a block that
+    // wouldn't happen or stays quiet about one that would.
+    //
+    // Only `blocked` is branched on: true means THIS venue requires a
+    // current W-9 and this artist's newest filing is older than the venue's
+    // calendar year. An artist at a venue with no requirement never sees it.
+    if (data.w9 && data.w9.blocked) {
+      const _vName = (typeof data.w9.venue_name === 'string' && data.w9.venue_name)
+        ? data.w9.venue_name : 'This venue';
+      const _stale = data.w9.tax_year
+        ? `Your most recent W-9 is from <strong>${data.w9.tax_year}</strong>, so it needs recertifying for ${data.w9.venue_year}.`
+        : `You don't have a W-9 on file yet.`;
+      window.showStyledModal(
+        'W-9 Required by This Venue',
+        `<p style="margin:0 0 12px 0;line-height:1.6;">${_vName} requires an up-to-date W-9 on file before you can book. ` +
+        `They need it to issue your 1099 at year end.</p>` +
+        `<p style="margin:0 0 12px 0;line-height:1.6;">${_stale}</p>` +
+        `<p style="margin:0;line-height:1.6;color:var(--text-muted);font-size:0.9rem;">` +
+        `It takes a couple of minutes, and it only has to be done once a year. ` +
+        `Not every venue asks for one.</p>`,
+        [
+          { text: 'Not now', style: 'ghost' },
+          { text: 'File My W-9', style: 'primary', onClick: function () {
+              if (typeof window.goToArtistTaxInfo === 'function') window.goToArtistTaxInfo();
+            } }
+        ]
+      );
+      return false;
+    }
+
     if (data.within_window && data.other) {
       const o = data.other;
       const mins = data.minutes_apart || 0;

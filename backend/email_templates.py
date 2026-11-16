@@ -416,7 +416,17 @@ TEMPLATES = {
 {{#has_message}}<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin: 0 0 20px 0;"><tbody><tr><td style="padding: 14px 16px; background-color: #f8f9fa; border-left: 3px solid #06b6d4; border-radius: 4px;"><p style="margin: 0 0 6px 0; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: #6b7280;">A note from {{venue_name}}</p><p style="margin: 0; font-size: 14px; line-height: 1.6; color: #374151;">{{message}}</p></td></tr></tbody></table>{{/has_message}}
 <p style="margin: 0 0 8px 0; font-size: 14px; color: #6b7280;">Being preferred at a venue means you can book their open gigs directly, without waiting on approval each time.</p>
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;"><strong>Nothing changes until you accept.</strong> Take a look at the venue first &mdash; you can accept or decline.</p>
-<a href="https://gigsfill.com/app/artist-profile.html?artist_id={{artist_id}}&amp;tab=preferred" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Review Invitation</a></td>
+{{#requires_w9}}<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin: 0 0 24px 0;">
+<tbody>
+<tr>
+<td style="padding: 14px 16px; background-color: #fffbeb; border: 1px solid #fde68a; border-radius: 6px;">
+<p style="margin: 0 0 6px 0; font-size: 14px; font-weight: 600; color: #92400e;">Worth knowing: {{venue_name}} requires a W-9</p>
+<p style="margin: 0; font-size: 13px; line-height: 1.6; color: #78350f;">They need an up-to-date W-9 on file before you can book with them, so they can issue your 1099 at year end. It&#39;s on your <strong>Legal/Taxes</strong> tab and takes a couple of minutes &mdash; once a year. Not every venue asks for one.</p>
+</td>
+</tr>
+</tbody>
+</table>
+{{/requires_w9}}<a href="https://gigsfill.com/app/artist-profile.html?artist_id={{artist_id}}&amp;tab=preferred" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Review Invitation</a></td>
 </tr>
 <tr>
 <td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
@@ -447,7 +457,17 @@ TEMPLATES = {
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">You&#39;re Approved!</h1>
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Great news, {{artist_name}} - <strong>{{venue_name}}</strong> has approved you as a preferred artist.</p>
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">You can now book available gigs at this venue without waiting for approval.&#160; Some Venues have frequency limitations...</p>
-<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Book a Gig</a></td>
+{{#requires_w9}}<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin: 0 0 24px 0;">
+<tbody>
+<tr>
+<td style="padding: 14px 16px; background-color: #fffbeb; border: 1px solid #fde68a; border-radius: 6px;">
+<p style="margin: 0 0 6px 0; font-size: 14px; font-weight: 600; color: #92400e;">One thing first: {{venue_name}} requires a W-9</p>
+<p style="margin: 0; font-size: 13px; line-height: 1.6; color: #78350f;">They need an up-to-date W-9 on file before you can book, so they can issue your 1099 at year end. It&#39;s on your <strong>Legal/Taxes</strong> tab and takes a couple of minutes &mdash; once a year. Not every venue asks for one.</p>
+</td>
+</tr>
+</tbody>
+</table>
+{{/requires_w9}}<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Book a Gig</a></td>
 </tr>
 <tr>
 <td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">

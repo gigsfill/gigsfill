@@ -105,6 +105,34 @@ function goToPaymentSettings() {
   window.scrollTo(0, 0);
 }
 
+// 2026-11-16: deep-link to the W-9 form itself. Added with the per-venue
+// W-9 notice — a prompt that says "this venue needs a current W-9" has to
+// be able to put the artist in front of the form, and the form is on the
+// Legal/Taxes tab's Tax Information sub-tab, NOT Payments. (The old global
+// gate's fallback copy sent them to Payments, which has no W-9 on it.)
+// switchArtistLegalSubtab dereferences its `btn` argument, so pass the real
+// sub-tab button rather than null.
+function goToArtistTaxInfo() {
+  const modalOverlay = document.getElementById('modalOverlay');
+  if (modalOverlay) modalOverlay.classList.add('hidden');
+
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+
+  const taxesTab = document.querySelector('.tab[onclick*="taxes"]');
+  if (taxesTab) taxesTab.classList.add('active');
+  const taxesContent = document.getElementById('taxes-tab');
+  if (taxesContent) taxesContent.classList.add('active');
+
+  if (typeof loadW9 === 'function') loadW9();
+  const subBtn = document.querySelector('.artist-legal-subtab[onclick*="artistTaxInfo"]');
+  if (subBtn && typeof switchArtistLegalSubtab === 'function') {
+    switchArtistLegalSubtab('artistTaxInfo', subBtn);
+  }
+  window.scrollTo(0, 0);
+}
+window.goToArtistTaxInfo = goToArtistTaxInfo;
+
 // 2026-11-15: the older `checkArtistPaymentMethod` lived here and was dead
 // code with teeth. artist-stripe-payment.js defines the real one (payout
 // account AND W-9, and it surfaces the onboarding checklist), and because

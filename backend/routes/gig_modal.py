@@ -364,6 +364,13 @@ def get_gig_modal_data(
     # understands why this gig is bookable when nearby dates aren't.
     freq_waiver      = None
     waitlist_status  = {"on_waitlist": False, "position": None, "total": 0, "has_offer": False}
+    # w9_info (2026-11-16): whether this venue requires a current W-9 and
+    # whether this artist has one. The venue setting alone is shown to a
+    # venue viewer; the artist's own standing is only filled in for the
+    # artist whose modal this is. Before this the requirement was invisible
+    # until the 403, so an artist could reach a signed contract preview
+    # with no idea it would be refused.
+    w9_info          = None
     artist_data      = None
     my_slots         = []
     venue_contract_required = False
@@ -399,6 +406,15 @@ def get_gig_modal_data(
             "SELECT 1 FROM venue_artist_bans WHERE venue_id=:vid AND artist_id=:aid"),
             {"vid": gig["venue_id"], "aid": viewer_id}).first()
         is_banned = bool(ban)
+
+        # W-9 standing at this venue. Same helper the booking precheck and
+        # the preferred-approved email read, so all three agree with the
+        # enforcing gates in routes/gigs.py / services/gig_hold.py.
+        try:
+            from backend.routes.tax import w9_gate_state
+            w9_info = w9_gate_state(db, gig["venue_id"], viewer_id)
+        except Exception:
+            w9_info = None
 
         # Preferred status
         if not is_banned:
@@ -1068,6 +1084,7 @@ def get_gig_modal_data(
         "viewer_id":     viewer_id,
         # Artist checks (only populated for artist viewer)
         "preferred_status":   preferred_status,
+        "w9_info":            w9_info,
         "is_banned":          is_banned,
         "freq_check":         freq_check,
         "freq_waiver":        freq_waiver,

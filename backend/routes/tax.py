@@ -357,6 +357,61 @@ def recertify_artist_w9(artist_id: int, user=Depends(get_current_user), db=Depen
 
 
 # ==========================================
+# W-9 GATE STATE (read-only, shared)
+# ==========================================
+def w9_gate_state(db, venue_id: int, artist_id: int = None) -> dict:
+    """Does this venue require a current W-9, and does this artist have one?
+
+    Read-only. The five ENFORCING gates are unchanged and still live where
+    they always did — routes/gigs.py (book_gig, book_slot,
+    _run_prebooking_checks) and services/gig_hold.py (hold accept, series
+    pick). Every surface that WARNS about the W-9 before a booking reads
+    this instead of rolling its own query, so a warning and the 403 it is
+    predicting can never disagree.
+
+    Deliberately mirrors those gates rather than _current_tax_year(): they
+    compare against the year in the VENUE's timezone, because the venue is
+    the one issuing the 1099. _current_tax_year() uses the platform's
+    timezone and answers a different question (is the artist's own filing
+    current), which is what the onboarding checklist wants.
+
+    `blocked` is the only field callers should branch on: it is True only
+    when this venue requires a W-9 AND this artist's newest filing is
+    older than the venue's current year.
+    """
+    row = db.execute(
+        text("""SELECT v.venue_name,
+                       COALESCE(t.require_w9, 0) AS require_w9
+                FROM venues v
+                LEFT JOIN venue_tax_settings t ON t.venue_id = v.id
+                WHERE v.id = :vid"""),
+        {"vid": venue_id}
+    ).mappings().first()
+    requires = bool(row and row["require_w9"])
+
+    out = {"venue_requires": requires,
+           "venue_name": (row["venue_name"] if row else None),
+           "artist_has": False,
+           "blocked": False, "tax_year": None, "venue_year": None}
+    if artist_id is None:
+        return out
+
+    from backend.utils import get_venue_timezone
+    venue_year = datetime.now(get_venue_timezone(db, venue_id)).year
+    out["venue_year"] = venue_year
+
+    w9row = db.execute(
+        text("SELECT tax_year FROM w9_forms WHERE entity_type = 'artist' "
+             "AND entity_id = :aid ORDER BY tax_year DESC LIMIT 1"),
+        {"aid": artist_id}
+    ).first()
+    out["tax_year"] = w9row[0] if w9row else None
+    out["artist_has"] = bool(w9row and w9row[0] >= venue_year)
+    out["blocked"] = requires and not out["artist_has"]
+    return out
+
+
+# ==========================================
 # ARTIST W9 STATUS CHECK (used by booking)
 # ==========================================
 @router.get("/api/artists/{artist_id}/w9-status")

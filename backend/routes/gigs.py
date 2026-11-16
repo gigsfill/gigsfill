@@ -2454,8 +2454,21 @@ def booking_precheck(gig_id: int, artist_id: int, slot_id: int = None,
         new_dt = _parse_gig_slot_dt(db, gig["venue_id"], gig["date"],
                                      gig.get("start_time"), gig.get("end_time"))
 
+    # W-9 (2026-11-16). The five enforcing gates 403 at the moment of
+    # booking; until now nothing told the artist beforehand, so the first
+    # news of a venue's W-9 requirement arrived after they had already
+    # signed a contract preview. Read-only, and from the same helper the
+    # gig modal and the preferred-approved email use, so the warning and
+    # the 403 cannot disagree.
+    try:
+        from backend.routes.tax import w9_gate_state
+        _w9 = w9_gate_state(db, gig["venue_id"], artist_id)
+    except Exception:
+        _w9 = None
+
     if not new_dt:
-        return {"overlap": False, "within_window": False, "member_blackouts": []}
+        return {"overlap": False, "within_window": False,
+                "member_blackouts": [], "w9": _w9}
 
     new_start, new_end = new_dt
     result = _check_artist_time_conflict(db, artist_id, gig_id, new_start, new_end)
@@ -2474,6 +2487,7 @@ def booking_precheck(gig_id: int, artist_id: int, slot_id: int = None,
         )
     except Exception:
         result["member_blackouts"] = []
+    result["w9"] = _w9
     return result
 
 
