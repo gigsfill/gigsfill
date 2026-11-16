@@ -7184,19 +7184,35 @@ async def delete_gig_with_slots(gig_id: int, request: Request, db=Depends(get_db
         if "application/json" in content_type:
             try:
                 body = await request.body()
-                if body:
-                    import json as _json
-                    body_data = _json.loads(body)
-                    cancellation_reason = body_data.get("cancellation_reason", "")
-                    keep_open = body_data.get("keep_open", False)
-                    keep_cancelled = body_data.get("keep_cancelled", False)
-                    # keep_open and keep_cancelled are mutually exclusive.
-                    # If both slip through (frontend bug), keep_cancelled wins
-                    # since it's the more explicit "keep on calendar" intent.
-                    if keep_cancelled:
-                        keep_open = False
             except Exception:
-                pass
+                body = None
+            if body:
+                import json as _json
+                try:
+                    body_data = _json.loads(body)
+                except Exception:
+                    # 2026-11-16: this used to `pass`, and every default
+                    # below is the destructive one -- `keep_open = False`
+                    # means DELETE THE GIG. So a body the venue sent and we
+                    # could not read was silently read as "delete it
+                    # permanently", on the endpoint CLAUDE.md names as the
+                    # venue UI's own Cancel Gig button. A body nobody sent
+                    # still takes the defaults (the hold-offer banner
+                    # deliberately sends none and does mean delete); a body
+                    # we cannot parse is now refused.
+                    raise HTTPException(
+                        400,
+                        "Could not read the cancellation options from the "
+                        "request body. Nothing was changed — try again."
+                    )
+                cancellation_reason = body_data.get("cancellation_reason", "")
+                keep_open = body_data.get("keep_open", False)
+                keep_cancelled = body_data.get("keep_cancelled", False)
+                # keep_open and keep_cancelled are mutually exclusive.
+                # If both slip through (frontend bug), keep_cancelled wins
+                # since it's the more explicit "keep on calendar" intent.
+                if keep_cancelled:
+                    keep_open = False
 
         # Snapshot booked slots and gig info BEFORE deleting anything.
         # Audit fix (May 2026 part 8): include all in-flight states. Previously

@@ -59,6 +59,34 @@ def db():
     Session = sessionmaker(bind=engine)
     session = Session()
     
+    # The schema is built ONCE and cloned into each test's database.
+    #
+    # It used to be rebuilt per test, which was fine at 12ms -- and then
+    # mirroring the production columns (below) added 116 `ALTER TABLE ADD
+    # COLUMN`, each of which rewrites `sqlite_master`, for 111ms a test and
+    # 50s on the suite. A finished in-memory schema copies in well under a
+    # millisecond, so the mirror costs nothing per test and the suite got
+    # faster than it was before any of this.
+    if not _clone_schema_into(session):
+        _create_fixture_tables(session)
+        _mirror_production_columns(session)
+        session.commit()
+        _save_schema_template(session)
+
+    yield session
+
+    session.close()
+    engine.dispose()
+
+
+def _create_fixture_tables(session):
+    """Every table a test can rely on, written by hand.
+
+    By hand because `setup_database()` takes ~1.7s and seeds email
+    templates and venue prospects no test wants. Whatever these
+    hand-written tables are missing is filled in afterwards by
+    `_mirror_production_columns`, so the shortfall costs nothing.
+    """
     # Create core tables
     session.execute(text("""
         CREATE TABLE users (
@@ -724,11 +752,135 @@ def db():
         )
     """))
     session.commit()
-    
-    yield session
-    
-    session.close()
-    engine.dispose()
+
+
+_SCHEMA_TEMPLATE = None
+
+
+def _raw_sqlite(session):
+    """The sqlite3 connection under SQLAlchemy's pooling proxy."""
+    raw = session.connection().connection
+    return getattr(raw, "driver_connection", raw)
+
+
+def _save_schema_template(session):
+    global _SCHEMA_TEMPLATE
+    import sqlite3
+    tmpl = sqlite3.connect(":memory:")
+    _raw_sqlite(session).backup(tmpl)
+    _SCHEMA_TEMPLATE = tmpl
+
+
+def _clone_schema_into(session):
+    """True when the finished schema was copied in; False on the first test."""
+    if _SCHEMA_TEMPLATE is None:
+        return False
+    _SCHEMA_TEMPLATE.backup(_raw_sqlite(session))
+    return True
+
+
+_REAL_SCHEMA = None
+
+
+def _real_schema():
+    """{table: [(column, declaration)]} from the real `setup_database()`.
+
+    Built once per session, against GIGSFILL_DB_PATH -- the temp file set at
+    the top of this module, never production. `test_tests_do_not_touch_
+    production.py` is what keeps that honest.
+    """
+    global _REAL_SCHEMA
+    if _REAL_SCHEMA is not None:
+        return _REAL_SCHEMA
+    import sqlite3
+    path = Path(os.environ["GIGSFILL_DB_PATH"])
+    assert "backend.db" not in path.name or str(path).startswith(
+        tempfile.gettempdir()), f"refusing to build a schema at {path}"
+    from backend.db import setup_database
+    setup_database()                      # idempotent and additive
+    con = sqlite3.connect(str(path))
+    out = {}
+    try:
+        tables = [r[0] for r in con.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")]
+        for t in tables:
+            cols = []
+            for _, name, ctype, _notnull, dflt, _pk in con.execute(
+                    f"PRAGMA table_info({t})"):
+                decl = ctype or "TEXT"
+                if dflt is not None:
+                    decl += f" DEFAULT {dflt}"
+                cols.append((name, decl))
+            out[t] = cols
+    finally:
+        con.close()
+    _REAL_SCHEMA = out
+    return out
+
+
+_MIRROR_SQL = None
+
+
+def _mirror_sql(session):
+    """The ALTER statements, worked out once and reused."""
+    global _MIRROR_SQL
+    if _MIRROR_SQL is not None:
+        return _MIRROR_SQL
+    real = _real_schema()
+    stmts = []
+    rows = session.execute(text(
+        "SELECT name FROM sqlite_master WHERE type='table'")).fetchall()
+    for (table,) in rows:
+        if table not in real:
+            continue
+        have = {r[1] for r in session.execute(
+            text(f"PRAGMA table_info({table})")).fetchall()}
+        for name, decl in real[table]:
+            if name not in have:
+                stmts.append(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+    _MIRROR_SQL = stmts
+    return _MIRROR_SQL
+
+
+def _mirror_production_columns(session):
+    """Add every production column the hand-written tables above lack.
+
+    2026-11-16. Writing the tables by hand was a deliberate trade, and the
+    cost had quietly become the thing that stops a test driving a real
+    endpoint. On one day: `create_gig` needed five `recurring_*` columns,
+    the gig modal needed 21 `ovr_*`/hold columns on `gigs` and 17 room-spec
+    columns on `venues`, `PUT /api/venues` names 55 columns in one UPDATE,
+    and `POST /api/venues` wanted `display_order`, `created_at` and
+    `calendar_feed_rev`. Each was found the same way -- write the test,
+    watch it fail on `no such column`, add one line, repeat. The measured
+    gap across the 27 fixture tables was **103 columns**, including
+    `gigs.last_cancelled_artist_id`, which CLAUDE.md names as a
+    cancellation invariant and no test could reach.
+
+    So the gap closes itself now. Additive only: new tables are NOT created
+    (a test that wants one still says so, and an endpoint reaching an
+    unexpected table should still fail loudly), existing declarations are
+    untouched, and columns are appended -- so a positional
+    `INSERT INTO x VALUES (...)` keeps working. NOT NULL is deliberately
+    dropped: SQLite cannot add a NOT NULL column without a default, and a
+    fixture row is not production data.
+    """
+    stmts = _mirror_sql(session)
+    if not stmts:
+        return
+    raw = session.connection().connection
+    try:
+        raw.executescript(";\n".join(stmts) + ";")
+    except Exception:
+        # One declaration SQLite will not take as an ADD COLUMN (a
+        # generated column, say) must not cost the other hundred. Fall
+        # back to one at a time and skip only what fails.
+        session.rollback()
+        for stmt in stmts:
+            try:
+                session.execute(text(stmt))
+            except Exception:
+                session.rollback()
 
 
 # ─── Seed data fixtures ────────────────────────────────────────

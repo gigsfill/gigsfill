@@ -8,6 +8,28 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-16g (Deep dive: the test fixture was the bug, and two real ones behind it):**
+
+  The owner: *"Then, when done with all of this, do another deep dive into everything."*
+
+  **The headline is the harness.** `tests/conftest.py` writes its tables by hand -- a deliberate trade, since `setup_database()` takes ~1.7s and seeds email templates and venue prospects no test wants -- and the cost had quietly become *the thing that stops a test driving a real endpoint*. Measured against a fresh production schema: **103 missing columns across the 27 fixture tables.** `artists` had 13 of 49. Every failure today came from the same place -- write the test, hit `no such column`, add one line, repeat, six times across two features.
+
+  It closes itself now. The fixture mirrors every production column after creating its own tables, additively (no new tables, nothing redeclared, columns appended so positional INSERTs still work, NOT NULL dropped). The first cut cost 111ms a test -- 116 `ALTER TABLE ADD COLUMN`, each of which rewrites `sqlite_master` -- and took the suite from 71s to 121s; building the finished schema once and cloning it into each test's database with `sqlite3.backup()` brought it to **64s, faster than before any of this**.
+
+  **Real bug #1: three columns declared nowhere but a runtime backstop.** `gigs.approval_requested_at`, `gigs.approval_token` and `gig_slots.approval_requested_at` existed only because `gigs._ensure_approval_columns` ALTERs them in on demand — while that function's own docstring says *"the canonical schema declarations live in db.py:setup_database() so this function is a defensive backstop"*. A grep for the name in `db.py` returned **nothing**: it was the only declaration site. So a fresh deployment had no such column until some request happened to run the backstop, any query reading them first would 500, and the function was described in a way that invited someone to delete it. Declared in `setup_database()` now, which is what makes that comment true. A no-op on this database, where the backstop ran long ago — and the test that pins it builds a **fresh** schema, because the suite's own template is a long-lived file that an additive migration would never shrink.
+
+  **Real bug #2: a destructive default on an unreadable body.** `DELETE /api/gigs/{id}/with-slots` -- the endpoint CLAUDE.md names as the venue UI's own Cancel Gig button -- parsed its body inside `except Exception: pass`, and every default it falls back to is the destructive one (`keep_open = False` means delete the gig and its slots). A body the venue sent and the server could not read was therefore read as *"delete it permanently"*. Now refused with a 400 that says nothing was changed. A request with **no** body still takes the defaults, because `venue-hold-offers-banner.js` deliberately sends none behind a "This cannot be undone" confirm. Not reachable from the shipped UI, which sets the header — found by a test harness that forgot to.
+
+  **The three cancellation endpoints now have tests**, which is the first thing the fixture fix bought: `gigs.last_cancelled_artist_id` had no column in the fixture, so the invariant CLAUDE.md calls out was literally unreachable. All three agree -- slot reopened, artist off it, payout rows gone, and the leaver recorded so the reopen blast does not invite them back to the date they dropped. `cancel_slot` writes it twice (an UPDATE and `_record_artist_cancellation`); removing either leaves the other, so the mutant that proves the test is the one that removes **both**.
+
+  **Checked and clean**, against live data rather than read: 0 payout children transferable before their parent cleared, 0 orphan payout rows, 0 gigs without a slot, 0 single-slot gigs whose `gigs.artist_id` disagrees with their slot, no `is_admin` truthiness gates, no `pending_transfer` created at booking time, schedulers only in their own unit. The 69 runtime email templates match the file exactly on buttons after the restyle (the `#1a1a2e` still in 55 of them is body text, never a button). `notes_to_artists` cannot leak: `gig_spec` and the contract renderers all use explicit field lists, and the gig modal authorizes `viewer_id` against the caller.
+
+  **One thing left for the owner**, because changing a systemd unit was refused by the sandbox: `gigsfill-scheduler.service` puts prose in `Documentation=`, which takes URLs only, so systemd logs `Invalid URL, ignoring: <word>` for **every word on every start** -- about 30 lines of noise in the journal that gets grepped for real errors. Comment that line out and the noise goes.
+
+  **A note on my own tooling.** The mutation harness restored files with `shutil.move`, which preserves the original mtime -- so Python kept a `.pyc` newer than the restored source and ran *mutated* code afterwards. One test failed for that reason and nothing was wrong with it. Clear `__pycache__` after restoring, or touch the file.
+
+  1741 passing (14 new in `tests/test_three_cancel_paths.py`). Doc sections updated: this changelog.
+
 - **2026-11-16f (Notes to Artists — a venue says its policy once, up front):**
 
   The owner: *"I think I want to add one more section called 'Notes to Artists'. with a text box the user can explain what their policies are ... sometimes, a venue books an artist, they don't bring in anyone and they want to keep playing, nope, venues don't like this. and i want to give them a way to hide behind it but be honest up front."*

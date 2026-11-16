@@ -857,6 +857,18 @@ def setup_database():
         # is venue-configurable (default 24).
         "hold_status TEXT",
         "hold_offer_window_hours INTEGER DEFAULT 24",
+        # Same-day / non-preferred booking approval. 2026-11-16: these three
+        # were declared NOWHERE but `gigs._ensure_approval_columns`, whose
+        # own docstring says "the canonical schema declarations live in
+        # db.py:setup_database() so this function is a defensive backstop"
+        # -- it was the only declaration site, and a grep for the name in
+        # this file returned nothing. A fresh deployment therefore had no
+        # such column until some request happened to run that backstop, any
+        # query reading them before that 500'd, and the function was
+        # described in a way that invited someone to delete it. Declared
+        # here now, which is what makes that comment true.
+        "approval_requested_at TEXT",
+        "approval_token TEXT",
         "hold_email_artists INTEGER DEFAULT 1",
         "hold_created_at DATETIME",
     ])
@@ -1067,6 +1079,9 @@ def setup_database():
         "pay_duo INTEGER",
         "pay_trio INTEGER",
         "pay_full_band INTEGER",
+        # The slot-level twin of gigs.approval_requested_at; see the note
+        # there on why this was only ever created by a runtime backstop.
+        "approval_requested_at TEXT",
         # 2026-11-15: the lineup the artist locked in at booking, one of
         # gig_pay.LINEUPS. It picks which rung of the gig's pay ladder
         # applies, and it is the figure the contract then states -- so
