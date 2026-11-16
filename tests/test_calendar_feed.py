@@ -23,9 +23,20 @@ def signing_key(monkeypatch):
 
 @pytest.fixture
 def feed_db(db):
-    """conftest's artists/venues tables predate the revision column."""
-    db.execute(text("ALTER TABLE artists ADD COLUMN calendar_feed_rev INTEGER DEFAULT 0"))
-    db.execute(text("ALTER TABLE venues ADD COLUMN calendar_feed_rev INTEGER DEFAULT 0"))
+    """conftest's artists table predates the revision column.
+
+    Tolerant of the column already being there: `venues.calendar_feed_rev`
+    joined conftest on 2026-11-16 (the Venue ORM model names it on insert,
+    so POST /api/venues could not run without it), and an unconditional
+    ALTER then failed every test in this file on a duplicate column. The
+    production migration helper is idempotent for the same reason.
+    """
+    for table in ("artists", "venues"):
+        try:
+            db.execute(text(f"ALTER TABLE {table} "
+                            f"ADD COLUMN calendar_feed_rev INTEGER DEFAULT 0"))
+        except Exception:
+            db.rollback()
     db.execute(text(
         "INSERT INTO users (id, email, password_hash) VALUES (701, 'a@b.c', 'x')"))
     db.execute(text(

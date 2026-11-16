@@ -142,6 +142,12 @@ class Venue(Base):
 
     bar_tab_details = Column(Text)
     food_tab_details = Column(Text)
+    # 2026-11-16: artist-only house policies, free text. Gated by
+    # `viewer_is_artist` on the public profile the same way the rest of the
+    # room spec is; see backend/db.py for why it is not a contract term.
+    notes_to_artists = Column(Text)
+    # Show/Hide for the note. Default and NULL both mean shown.
+    notes_to_artists_visible = Column(Integer, default=1)
 
     artist_frequency_days = Column(Integer)
 

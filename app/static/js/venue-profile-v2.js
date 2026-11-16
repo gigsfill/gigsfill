@@ -266,11 +266,22 @@
     if (v.bar_tab_details)  rows.push(["Bar tab", "", v.bar_tab_details]);
     if (v.food_tab_details) rows.push(["Food", "", v.food_tab_details]);
 
+    // The venue's house policies, in its own words (2026-11-16). Last,
+    // because it is prose rather than a spec, and a paragraph between two
+    // one-line rows reads like the layout broke. Only reaches an artist:
+    // the endpoint strips the field for everyone else, and this whole
+    // section is already behind `viewer_is_artist` above.
+    // Last, on its own full-width line: it is a paragraph, and a paragraph
+    // squeezed into one column of three reads as a broken layout.
+    if (v.notes_to_artists) {
+      rows.push(["Notes to artists", "", v.notes_to_artists, true]);
+    }
+
     // Label, then body text. Value and detail share one treatment — the
     // mix of white values and muted details made rows that happened to
     // have both look like a different kind of row from those that didn't.
     $("v2Specs").innerHTML = rows.map(function (r) {
-      return '<div class="v2-spec">' +
+      return '<div class="v2-spec' + (r[3] ? " v2-spec-wide" : "") + '">' +
         '<div class="v2-spec-label">' + esc(r[0]) + "</div>" +
         (r[1] ? '<div class="v2-spec-value">' + r[1] + "</div>" : "") +
         (r[2] ? '<div class="v2-spec-value">' + esc(r[2]) + "</div>" : "") +

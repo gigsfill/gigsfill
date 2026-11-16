@@ -6,6 +6,25 @@ from fastapi import HTTPException
 from datetime import datetime, timezone as _dt_tz
 from zoneinfo import ZoneInfo
 
+# The policy a new venue starts with, written for it rather than left to a
+# blank box (2026-11-16, at the owner's request). Live from the moment the
+# venue is created, and switchable off in one click -- `notes_to_artists`
+# holds it, `notes_to_artists_visible` is the switch, and Show/Hide is what
+# makes offering a default defensible: a venue that reads this and finds it
+# too blunt turns it off instead of having to clear the box.
+#
+# It lives here because three places need the SAME words -- venue signup,
+# `POST /api/venues`, and the editor's prefill for venues that predate the
+# column (served to the browser as `notes_to_artists_default`, so the page
+# carries no copy of its own). The wording changed twice on the day it was
+# written; a second copy would still be saying something else.
+DEFAULT_NOTES_TO_ARTISTS = (
+    "We expect our artists to help bring people out to their shows. "
+    "We reserve the right to revoke preferred status if we feel an "
+    "artist isn't the right fit for our room."
+)
+
+
 
 def log_admin_action(db, admin_user, action: str, *,
                      target_table: str = None, target_id=None,

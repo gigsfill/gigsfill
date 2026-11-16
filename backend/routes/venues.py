@@ -18,6 +18,7 @@ router = APIRouter()
 def create_venue(data: dict, user=Depends(get_current_user), db=Depends(get_db)):
     """v83: Create venue - EXACT copy of signup venue creation logic"""
     from backend.us_cities import find_city
+    from backend.utils import DEFAULT_NOTES_TO_ARTISTS as _DEFAULT_NOTES
     
     # v83: DEBUG - Log all incoming data
     
@@ -141,6 +142,11 @@ def create_venue(data: dict, user=Depends(get_current_user), db=Depends(get_db))
                     arrival_no_earlier_than_period = :arrival_period,
                     bar_tab_details = :bar_tab,
                     food_tab_details = :food_tab,
+                    -- A new venue starts with a policy already written and
+                    -- switched on (2026-11-16). A venue that sends its own
+                    -- keeps it; the default only fills a silent payload.
+                    notes_to_artists = COALESCE(:notes_to_artists, :notes_default),
+                    notes_to_artists_visible = 1,
                     pro_certified = :pro_cert,
                     pro_certified_at = :pro_cert_at
                 WHERE id = :vid
@@ -164,6 +170,8 @@ def create_venue(data: dict, user=Depends(get_current_user), db=Depends(get_db))
                 "has_lighting": has_lighting,
                 "lighting_desc": lighting_description,
                 "load_details": load_in_out_details,
+                "notes_to_artists": data.get("notes_to_artists") or None,
+                "notes_default": _DEFAULT_NOTES,
                 "arrival_type": arrival_time_type,
                 "arrival_hour": arrival_no_earlier_than_hour,
                 "arrival_period": arrival_no_earlier_than_period,
@@ -275,6 +283,8 @@ def get_venue_public(venue_id: int, request: Request,
                 default_pay_cents,
                 bar_tab_details,
                 food_tab_details,
+                notes_to_artists,
+                COALESCE(notes_to_artists_visible, 1) AS notes_to_artists_visible,
                 artist_frequency_days,
                 website_url,
                 COALESCE(website_public, 0) as website_public,
@@ -387,9 +397,19 @@ def get_venue_public(venue_id: int, request: Request,
             "default_pay_dollars", "default_pay_cents",
             "lineup_pay_low_cents", "lineup_pay_high_cents", "lineup_pay_text",
             "bar_tab_details", "food_tab_details",
+            # 2026-11-16: the venue's house policies, written for artists.
+            # Stripped here and not merely hidden by the UI, for the reason
+            # the comment above gives -- the endpoint is public, so a field
+            # the UI hides is still a field a scraper reads.
+            "notes_to_artists", "notes_to_artists_visible",
             "artist_frequency_days",
         ):
             out.pop(_gated, None)
+    elif not out.get("notes_to_artists_visible"):
+        # Switched off. Drop the TEXT, not merely the flag -- a hidden
+        # policy that still rides along in the payload is a policy the
+        # artist's browser was handed, which is the thing Show/Hide is for.
+        out.pop("notes_to_artists", None)
     return out
 
 # LIST (PROFILE PAGE) - MOVED TO me.py (supports display_order and entity_users)
@@ -460,7 +480,14 @@ def get_venue_api(venue_id: int, user=Depends(get_current_user), db=Depends(get_
     if not row:
         raise HTTPException(404)
 
-    return dict(row)
+    out = dict(row)
+    # The editor prefills this for a venue whose note was never set (NULL,
+    # as distinct from a note the venue cleared on purpose). Sent from here
+    # so the page does not carry its own copy of the wording -- see
+    # utils.DEFAULT_NOTES_TO_ARTISTS.
+    from backend.utils import DEFAULT_NOTES_TO_ARTISTS as _dn
+    out["notes_to_artists_default"] = _dn
+    return out
 
 # ✅ NEW: Get venue frequency (PUBLIC - for artists)
 @router.get("/api/venues/{venue_id}/frequency")
@@ -669,6 +696,12 @@ def update_venue(venue_id: int, data: dict, request: Request,
         "default_pay_cents": data.get("default_pay_cents"),
         "bar_tab_details": data.get("bar_tab_details"),
         "food_tab_details": data.get("food_tab_details"),
+        "notes_to_artists": data.get("notes_to_artists"),
+        # Same 0/1/None coercion website_public uses: None leaves the
+        # stored value alone, 0 or 1 is an explicit switch.
+        "notes_to_artists_visible": (
+            None if data.get("notes_to_artists_visible") is None
+            else (1 if int(data.get("notes_to_artists_visible") or 0) else 0)),
         "artist_frequency_days": data.get("artist_frequency_days"),
         "website_url": data.get("website_url"),
         # 2026-09-14: same 0/1/None coercion for website_public. None →
@@ -761,6 +794,12 @@ def update_venue(venue_id: int, data: dict, request: Request,
             default_pay_cents = COALESCE(:default_pay_cents, default_pay_cents),
             bar_tab_details = COALESCE(:bar_tab_details, bar_tab_details),
             food_tab_details = COALESCE(:food_tab_details, food_tab_details),
+            -- CASE/_set rather than COALESCE, like load_in_out_details
+            -- above: a venue that deletes its policy note means to delete
+            -- it, and under COALESCE an explicit null reads as "leave it
+            -- alone" so the old text would stay on every artist's screen.
+            notes_to_artists = CASE WHEN :notes_to_artists_set = 1 THEN :notes_to_artists ELSE notes_to_artists END,
+            notes_to_artists_visible = COALESCE(:notes_to_artists_visible, notes_to_artists_visible),
             artist_frequency_days = COALESCE(:artist_frequency_days, artist_frequency_days),
             latitude = COALESCE(:latitude, latitude),
             longitude = COALESCE(:longitude, longitude),
@@ -787,6 +826,7 @@ def update_venue(venue_id: int, data: dict, request: Request,
         "arrival_hour_set":       1 if "arrival_no_earlier_than_hour" in data else 0,
         "arrival_period_set":     1 if "arrival_no_earlier_than_period" in data else 0,
         "load_in_out_details_set":1 if "load_in_out_details" in data else 0,
+        "notes_to_artists_set":   1 if "notes_to_artists" in data else 0,
     }
 )
     

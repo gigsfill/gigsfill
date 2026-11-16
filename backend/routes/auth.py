@@ -767,6 +767,7 @@ def signup(request: Request, data: dict, response: Response):
             has_lighting = data.get("has_lighting", 0)
             lighting_description = data.get("lighting_description") or None
             load_in_out_details = data.get("load_in_out_details") or None
+            from backend.utils import DEFAULT_NOTES_TO_ARTISTS as _DEFAULT_NOTES
             bar_tab_details = data.get("bar_tab_details") or None
             food_tab_details = data.get("food_tab_details") or None
             
@@ -846,6 +847,11 @@ def signup(request: Request, data: dict, response: Response):
                             arrival_no_earlier_than_period = :arrival_period,
                             bar_tab_details = :bar_tab,
                             food_tab_details = :food_tab,
+                            -- Every new venue starts with a policy already
+                            -- written and switched on (2026-11-16). A
+                            -- signup that sends its own keeps it.
+                            notes_to_artists = COALESCE(:notes_to_artists, :notes_default),
+                            notes_to_artists_visible = 1,
                             pro_certified = :pro_cert,
                             pro_certified_at = :pro_cert_at
                         WHERE id = :vid
@@ -869,6 +875,8 @@ def signup(request: Request, data: dict, response: Response):
                         "has_lighting": has_lighting,
                         "lighting_desc": lighting_description,
                         "load_details": load_in_out_details,
+                        "notes_to_artists": data.get("notes_to_artists") or None,
+                        "notes_default": _DEFAULT_NOTES,
                         "arrival_type": arrival_time_type,
                         "arrival_hour": arrival_no_earlier_than_hour,
                         "arrival_period": arrival_no_earlier_than_period,

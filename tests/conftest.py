@@ -159,9 +159,51 @@ def db():
             arrival_no_earlier_than_period VARCHAR,
             bar_tab_details TEXT,
             food_tab_details TEXT,
+            -- 2026-11-16: the venue's house policies for artists, free
+            -- text. Mirrors backend/db.py.
+            notes_to_artists TEXT,
+            notes_to_artists_visible INTEGER DEFAULT 1,
+            -- Set by the Venue ORM model on insert, so POST /api/venues
+            -- cannot run without it. Mirrors backend/db.py.
+            display_order INTEGER,
+            created_at DATETIME,
+            calendar_feed_rev INTEGER,
             default_pay_cents INTEGER DEFAULT 0,
             auto_flyers INTEGER DEFAULT 0,
             default_flyer_template_id INTEGER,
+            -- The rest of what PUT /api/venues/{id} writes, mirroring
+            -- backend/db.py. Added 2026-11-16: every autosave from the
+            -- venue editor goes through one UPDATE naming all 55 of these
+            -- columns, so a fixture short of any one of them made the
+            -- whole endpoint undrivable by a test.
+            description TEXT,
+            venue_size VARCHAR,
+            website_url TEXT,
+            website_public INTEGER DEFAULT 0,
+            facebook_url TEXT,
+            instagram_url TEXT,
+            twitter_url TEXT,
+            yelp_url TEXT,
+            google_maps_url TEXT,
+            social_order TEXT,
+            pro_certified INTEGER DEFAULT 0,
+            pro_certified_at TIMESTAMP,
+            require_same_day_approval INTEGER DEFAULT 1,
+            hero_media_id INTEGER,
+            hero_focal_x REAL,
+            hero_focal_y REAL,
+            hero_ratio REAL,
+            hero_zoom REAL,
+            hero_logo_scale REAL,
+            hero_logo_x REAL,
+            hero_logo_y REAL,
+            hero_logo_opacity REAL,
+            hero_logo_overlay INTEGER,
+            hero_motion INTEGER DEFAULT 0,
+            hero_video_path TEXT,
+            hero_video_poster TEXT,
+            avg_rating REAL,
+            review_count INTEGER DEFAULT 0,
             -- A tombstoned venue keeps its row so historical joins render
             -- "[Deleted] X"; check_venue_access refuses every write to one.
             deleted_at DATETIME,
@@ -419,6 +461,11 @@ def db():
             entity_type VARCHAR NOT NULL,
             entity_id INTEGER NOT NULL,
             role VARCHAR DEFAULT 'member',
+            -- Written when a venue or artist is created and when a user is
+            -- invited; mirrors backend/db.py. Added 2026-11-16 so
+            -- POST /api/venues can be driven by a test.
+            added_by_user_id INTEGER,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (user_id) REFERENCES users(id)
         )
     """))

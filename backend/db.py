@@ -664,6 +664,28 @@ def setup_database():
         "arrival_no_earlier_than_period VARCHAR",
         "bar_tab_details TEXT",
         "food_tab_details TEXT",
+        # 2026-11-16: the venue's standing policies, in its own words, for
+        # artists only. The owner's example: "We book artists that are able
+        # to bring people to their performances. If you are unable to, we
+        # will have no choice but to revoke your preferred status." The
+        # point is to let a venue say that ONCE, up front, instead of
+        # having the conversation after a quiet night -- so it sits with
+        # the other artist-only room-spec fields, behind the same
+        # `viewer_is_artist` gate, and never on the public profile.
+        #
+        # Deliberately NOT a contract term and NOT in any email: it is a
+        # policy the venue states, not something the artist signs, and a
+        # paragraph of house rules in a blast would be noise.
+        "notes_to_artists TEXT",
+        # Show/Hide for the note above, default ON. A venue can switch its
+        # policy off without deleting it -- which is also what lets the
+        # editor offer a ready-made default: the venue can read it, decide
+        # it is too blunt, and turn it off in one click rather than
+        # clearing the box and losing the wording.
+        #
+        # NULL on every venue that predates the column, and read as ON, so
+        # a note written before this existed does not vanish.
+        "notes_to_artists_visible INTEGER DEFAULT 1",
         "website_url TEXT",
         # 2026-09-14: per-venue opt-in to surface the website link in
         # the hero area of the public profile. Off by default.

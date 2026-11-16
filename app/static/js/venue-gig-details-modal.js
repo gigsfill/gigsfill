@@ -165,6 +165,16 @@
     if (arr) rows.push(line('Arrival Time', _esc(arr)));
     if (has(v.load_in_out_details)) rows.push(line('Load In / Out Details', _esc(v.load_in_out_details)));
 
+    /* The venue's own house policies (2026-11-16). Same position as on
+       venue-edit.html, between Load In/Out and the PRO row, so a venue
+       editing it knows where an artist will read it. `line` already sets
+       white-space:pre-wrap, so the paragraphs the venue typed survive.
+       The endpoint strips this field for anyone who is not a registered
+       artist, so there is nothing to gate here. */
+    if (has(v.notes_to_artists)) {
+      rows.push(line('Notes to Artists', _esc(v.notes_to_artists)));
+    }
+
     if (isTrue(v.pro_certified)) {
       rows.push(line('PRO Certified', '<span style="color:#22c55e;font-weight:600;">✓ Yes — venue holds public performance license(s)</span>'));
     }

@@ -44,8 +44,19 @@ def test_newly_exposed_fields_are_not_sensitive():
     select_block = src[src.rindex("SELECT", 0, i):i]
     assert "avg_rating" in select_block and "hero_media_id" in select_block
     # The gated list must not have shrunk to let something through.
-    gate = src[src.index("if not viewer_is_artist:"):][:900]
+    #
+    # Bounded by the end of the tuple rather than by a fixed 900 characters
+    # (2026-11-16): a comment added inside the list pushed the last entry
+    # past the window and failed a correct file — the very mistake
+    # `_function_body` below was written to stop, in this same file.
+    gate_start = src.index("if not viewer_is_artist:")
+    gate = src[gate_start:src.index("):", gate_start)]
     assert "artist_frequency_days" in gate
+    # Everything the artist-only block has ever covered is still in it.
+    for field in ("has_stage", "load_in_out_details", "bar_tab_details",
+                  "food_tab_details", "default_pay_dollars",
+                  "arrival_time_type", "notes_to_artists"):
+        assert field in gate, f"{field} is no longer gated"
 
 
 def _function_body(js, name):

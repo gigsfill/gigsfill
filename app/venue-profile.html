@@ -510,6 +510,14 @@ try {
     padding: 14px 16px; border-radius: 10px;
     background: var(--v2-raise-2); border: 1px solid var(--v2-line);
   }
+  /* A card on its own line, across every column. The grid is
+     `auto-fit, minmax(300px, 1fr)`, so `1 / -1` spans whatever that
+     resolved to — three columns on a wide page, one on a phone, with no
+     media query to keep in step. For Notes to Artists, which is a
+     paragraph: in a 1fr column it wraps to five or six short lines beside
+     two one-line cards, which reads as a layout fault rather than as
+     prose. 2026-11-16. */
+  .v2-spec.v2-spec-wide { grid-column: 1 / -1; }
   .v2-spec-label {
     font-family: 'Oswald', sans-serif; font-size: 0.68rem; font-weight: 600;
     letter-spacing: 0.12em; text-transform: uppercase; color: var(--cyan);
@@ -1032,7 +1040,7 @@ try {
 <script src="/app/static/js/gf-hero-video.js?v=2"></script>
 <!-- gf-analytics defines gfTrackPageView, which the profile script calls as soon as it resolves the entity id — it must load first. -->
 <script src="/app/static/js/gf-analytics.js?v=2"></script>
-<script src="/app/static/js/venue-profile-v2.js?v=37"></script>
+<script src="/app/static/js/venue-profile-v2.js?v=38"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/gf-logo-link.js?v=1"></script>
 <script src="/app/static/js/maintenance-banner.js"></script>

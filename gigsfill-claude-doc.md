@@ -8,6 +8,24 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-16f (Notes to Artists — a venue says its policy once, up front):**
+
+  The owner: *"I think I want to add one more section called 'Notes to Artists'. with a text box the user can explain what their policies are ... sometimes, a venue books an artist, they don't bring in anyone and they want to keep playing, nope, venues don't like this. and i want to give them a way to hide behind it but be honest up front."*
+
+  `venues.notes_to_artists` plus `notes_to_artists_visible`, in the venue editor under Load In/Out. One hard requirement: **a registered artist reads it and nobody else does.** It sits with the rest of the room spec behind the same `viewer_is_artist` gate, enforced in the endpoint and not by the UI — the 2026-08-08 audit found exactly these fields being sent to every caller with only the page hiding them, which is not hiding them. Hiding the note drops the **text**, not just the flag, for the same reason.
+
+  **Show/Hide** is what makes offering a ready-made default defensible. A new venue is created with a policy already written (`utils.DEFAULT_NOTES_TO_ARTISTS`) and switched on, so a venue that reads it and finds it too blunt turns it off in one click instead of clearing the box and losing the wording. The flag is `COALESCE`, so editing the words never republishes a hidden note; the text is `CASE WHEN :..._set` like `load_in_out_details`, so a deletion is a deletion. NULL visibility reads as **shown**, so a note written before the column existed does not vanish when it arrives.
+
+  **The prefill rests on NULL vs `''`.** NULL means never set and gets the default written and saved; `''` means the venue deleted it and is left alone. Backwards, and every page load reinstates a policy the venue removed. One wording, server-side, handed to the editor as `notes_to_artists_default` — it changed twice on the day it was written, and three places need it (signup, `POST /api/venues`, the editor's prefill for venues that predate the column).
+
+  Shown on both artist-facing surfaces: the venue profile's Gig Details section (last, `grid-column: 1 / -1` so a paragraph gets its own full-width line instead of wrapping to six short lines in one of three columns) and the shared Venue Gig Details modal. Deliberately **not** a contract term (a venue states a policy; the artist does not sign it) and **not** a `gig_spec` override — there is no `ovr_notes_to_artists`, so it stays out of `venue-spec-drift.js`, which offers to push a changed spec onto open gigs.
+
+  The Show/Hide button uses `.btn.ghost-outline`, the site's standalone secondary button: bare `.btn` is transparent with no border and inherits the card's dark text, so it first shipped as unreadable letters on a dark card.
+
+  **`tests/conftest.py` grew again, and the pattern is now worth naming.** Driving `PUT /api/venues` needed 25 more `venues` columns (its one UPDATE names 55), `POST /api/venues` needed `display_order`, `created_at`, `calendar_feed_rev` and two `entity_users` columns, and the public profile needed four more. A `venues.calendar_feed_rev` in the fixture then broke `test_calendar_feed.py`, which had been ALTERing it in itself — now tolerant, the way `_add_columns` is. **Every endpoint worth testing needs its whole column list present, and the fixture has been diverging from production one hand-written table at a time.**
+
+  1733 passing (21 new). 23 mutants planted, 23 caught — four escaped first and were closed by driving `renderSpecs`, `get_venue_api`, and a `null` clear (an emptied box sends `""`, which `COALESCE` happens to store, so `""` alone never proved the column clearable). Doc sections updated: this changelog.
+
 - **2026-11-16e (A two-band night: the headliner was published, booked and paid at the opener's fee):**
 
   The owner: *"make sure the multi-slot is all solid and fixed completely. anything else?"*

@@ -432,6 +432,7 @@ async function loadVenue() {
     { id: "default_pay_cents", field: "default_pay_cents" },
     { id: "bar_tab_details", field: "bar_tab_details" },
     { id: "food_tab_details", field: "food_tab_details" },
+    { id: "notes_to_artists", field: "notes_to_artists" },
     { id: "website_url", field: "website_url" },
     { id: "facebook_url", field: "facebook_url" },
     { id: "instagram_url", field: "instagram_url" },
@@ -476,6 +477,96 @@ async function loadVenue() {
 
   document.getElementById("has_lighting").value = venueData.has_lighting ? "true" : "false";
   document.getElementById("arrival_time_type").value = venueData.arrival_time_type || "flexible";
+  /* ── Notes to Artists: the ready-made default, and Show/Hide ─────────
+     2026-11-16. The owner wanted a venue to be able to just use the
+     example rather than compose a policy from a blank box, and wanted it
+     live without a second step. So a venue that has NEVER set a note gets
+     the default written for them, here, and saved.
+
+     "Never set" is `null`, and that distinction is the whole safety of
+     this: a venue that cleared the box stores `''`, which is not null, so
+     their deletion is not undone on the next page load. Getting that
+     backwards would reinstate a policy every time they opened the page.
+
+     Show/Hide is what makes offering a default defensible at all -- a
+     venue who reads it and finds it too blunt switches it off in one
+     click instead of having to clear the box and lose the wording. */
+  // The wording comes from the server (utils.DEFAULT_NOTES_TO_ARTISTS, sent
+  // as `notes_to_artists_default`), so signup, POST /api/venues and this
+  // prefill cannot drift. The fallback is only for an older API response.
+  const NOTES_DEFAULT = venueData.notes_to_artists_default || "";
+
+  const _notesBox   = document.getElementById("notes_to_artists");
+  const _notesBtn   = document.getElementById("notesVisibleBtn");
+  const _notesState = document.getElementById("notesVisibleState");
+
+  async function _saveNotes(body) {
+    try {
+      const res = await fetch(`/api/venues/${venueId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(body)
+      });
+      if (!res.ok) {
+        let detail = "";
+        try { const j = await res.json(); detail = j?.detail || ""; } catch (_) {}
+        console.warn("[venue.edit notes_to_artists]", detail || `HTTP ${res.status}`);
+        if (window.showErrorModal) {
+          window.showErrorModal("Save failed",
+            detail || `Couldn't save (HTTP ${res.status}).`);
+        }
+        return false;
+      }
+      return true;
+    } catch (_) {
+      if (window.showErrorModal) {
+        window.showErrorModal("Save failed", "Couldn't reach the server. Try again.");
+      }
+      return false;
+    }
+  }
+
+  if (_notesBox && _notesBtn && _notesState) {
+    // NULL and absent both mean "never set". Empty string means cleared on
+    // purpose and is left alone.
+    if (NOTES_DEFAULT &&
+        (venueData.notes_to_artists === null ||
+         venueData.notes_to_artists === undefined)) {
+      _notesBox.value = NOTES_DEFAULT;
+      _saveNotes({ notes_to_artists: NOTES_DEFAULT });
+    }
+
+    // NULL reads as visible, so a note written before this column existed
+    // does not disappear the moment the column arrives.
+    let _notesVisible = venueData.notes_to_artists_visible === undefined ||
+                        venueData.notes_to_artists_visible === null
+      ? true
+      : !!Number(venueData.notes_to_artists_visible);
+
+    function _paintNotesVisibility() {
+      _notesBtn.textContent = _notesVisible ? "Show" : "Hide";
+      _notesState.textContent = _notesVisible
+        ? "Visible to artists" : "Hidden from artists";
+      _notesBox.classList.toggle("notes-blacked-out", !_notesVisible);
+      _notesBox.readOnly = !_notesVisible;
+    }
+    _paintNotesVisibility();
+
+    _notesBtn.addEventListener("click", async () => {
+      _notesVisible = !_notesVisible;
+      _paintNotesVisibility();
+      const ok = await _saveNotes(
+        { notes_to_artists_visible: _notesVisible ? 1 : 0 });
+      if (!ok) {
+        // The switch did not reach the server, so the button must not sit
+        // there claiming it did.
+        _notesVisible = !_notesVisible;
+        _paintNotesVisibility();
+      }
+    });
+  }
+
   // 2026-09-14: opt-in flag for displaying the website link on the
   // public profile hero. Off by default.
   const _websitePublicCb = document.getElementById("website_public");
@@ -605,6 +696,7 @@ async function bindAllFields(venueId) {
     "default_pay_cents",
     "bar_tab_details",
     "food_tab_details",
+    "notes_to_artists",
     "website_url",
     "facebook_url",
     "instagram_url",

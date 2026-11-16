@@ -257,7 +257,20 @@
     textarea.single-line {
       min-height: 42px;
     }
-    
+
+    /* Hidden Notes to Artists: blacked out, and read-only while blacked
+       out — typing into a box you cannot read is worse than not being able
+       to type. One click on Show gives it back. */
+    textarea.notes-blacked-out {
+      background: #000 !important;
+      color: #000 !important;
+      caret-color: transparent;
+      border-color: #000 !important;
+      cursor: not-allowed;
+    }
+    textarea.notes-blacked-out::selection { background: #000; color: #000; }
+    textarea.notes-blacked-out::placeholder { color: #000 !important; }
+
     .conditional-textarea {
       margin-top: 6px;
     }
@@ -521,7 +534,7 @@
   <script src="/app/static/js/time-format.js"></script>
   <script src="/app/static/js/city-autocomplete.js?v=3"></script>
   <script src="/app/static/js/gf-modals.js?v=14"></script>
-  <script defer src="/app/static/js/venue.edit.js?v=26"></script>
+  <script defer src="/app/static/js/venue.edit.js?v=27"></script>
   
 <style>
     .hero-btn {
@@ -1054,6 +1067,43 @@
         </div>
       </div>
       <textarea id="load_in_out_details" class="single-line hidden" placeholder="Load In/Out Details..."></textarea>
+    </div>
+
+    <!-- SECTION 12A: NOTES TO ARTISTS
+         2026-11-16. The venue's standing house policies, in its own words.
+         The owner's reason for it: a venue books an act, nobody turns up
+         for them, and the act wants to keep playing — so the venue needs
+         to have said so up front rather than having that conversation
+         afterwards. Stating it once, on the page every artist reads before
+         booking, is kinder than saying it later and it is also the honest
+         version.
+
+         Artist-only, like the rest of this block: the API strips it for
+         anyone who is not a registered artist, so it is never on the
+         public profile. The line under the box says so, because a venue
+         will not write candidly here unless it knows who is reading. -->
+    <div class="content-card">
+      <div class="section-header-row">
+        <h2>Notes to Artists</h2>
+        <span class="description">(Your booking policies, in your own words)</span>
+      </div>
+      <!-- Show/Hide. The button reads the CURRENT state, as asked, and the
+           word beside it says which way round that is -- a button labelled
+           "Show" while the thing is showing reads backwards on its own. -->
+      <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 10px;">
+        <!-- `.btn.ghost-outline` is the site's standalone secondary button
+             (gigsfill.css) -- bare `.btn` is transparent with no border and
+             inherits the card's dark text, so it rendered as unreadable
+             letters on a dark card. -->
+        <button type="button" id="notesVisibleBtn" class="btn ghost-outline"
+                style="padding: 4px 14px !important; font-size: 0.72rem !important;">Show</button>
+        <span id="notesVisibleState" style="font-size: 0.7rem; color: var(--text-gray); font-style: italic;">Visible to artists</span>
+      </div>
+      <div class="field" style="margin-bottom: 0;">
+        <textarea id="notes_to_artists" rows="4"
+                  style="min-height: 92px; resize: vertical;"
+                  placeholder="Your booking policies, in your own words..."></textarea>
+      </div>
     </div>
 
     <!-- SECTION 12B: PUBLIC PERFORMANCE LICENSING -->
