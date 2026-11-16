@@ -189,3 +189,194 @@ def test_the_shield_is_loaded_before_the_editor_that_uses_it():
     html = ADMIN_HTML.read_text(encoding="utf-8")
     assert html.index("email-template-shield.js") < html.index("admin-templates.js"), \
         "admin-templates.js would run with window.EmailTemplateShield undefined"
+
+
+# ── row and band ordering (2026-11-16, "make everything consistent") ──
+
+def test_every_template_is_in_canonical_row_order():
+    """`tools/normalize_template_rows.py --check` is the authority. It sorts
+    only consecutive runs of recognised detail rows, so an unranked row
+    (`Gig Pay`, `Reason`, `Total Charged`) anchors its neighbours."""
+    r = subprocess.run(
+        [str(ROOT / "venv" / "bin" / "python"),
+         str(ROOT / "tools" / "normalize_template_rows.py"), "--check"],
+        cwd=ROOT, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def _detail_sequences():
+    """Each template's detail table as a list of row labels, rules included."""
+    from backend.email_templates import TEMPLATES
+    row = re.compile(
+        r'<tr>\s*<td[^>]*>([^<>{}]{1,28}?)</td>\s*<td[^>]*>.*?</td>\s*</tr>', re.S)
+    rule = re.compile(
+        r'<tr>\s*<td colspan="2"[^>]*border-top[^>]*>\s*</td>\s*</tr>', re.S)
+    bare = re.compile(r'^[ \t]*\{\{(slots_html|slots_table_rows)\}\}[ \t]*$', re.M)
+    out = {}
+    for key, tpl in TEMPLATES.items():
+        body = tpl["body"]
+        items = [(m.start(), m.group(1).strip()) for m in row.finditer(body)]
+        items += [(m.start(), "----") for m in rule.finditer(body)]
+        items += [(m.start(), "<<slots>>") for m in bare.finditer(body)]
+        items.sort()
+        out[key] = [l for _, l in items]
+    return out
+
+
+def _ranks():
+    """The tool's own ORDER, so there is one definition of canonical.
+
+    Labels inside one ORDER group share a rank on purpose: `Venue` and
+    `Artist` are peers and whichever the email is ABOUT comes first --
+    `payment_refunded_venue` leads with Venue, `venue_payment_charged` with
+    Artist. That is the email's subject, not drift.
+    """
+    import tools.normalize_template_rows as N
+    out = {}
+    for i, group in enumerate(N.ORDER):
+        for label in group:
+            out[label] = i
+    out["<<slots>>"] = out["<<slots_html>>"]
+    return out
+
+
+def test_the_lineup_row_always_follows_the_type_row():
+    bad = {}
+    for key, seq in _detail_sequences().items():
+        if "Lineup" in seq and "Type" in seq:
+            if seq.index("Type") + 1 != seq.index("Lineup"):
+                bad[key] = seq
+    assert not bad, f"Type and Lineup are not adjacent in {list(bad)}"
+
+
+def test_styles_sits_with_type_and_lineup_not_after_the_slot_table():
+    """The ask that started this: removing the duplicate Lineup row left
+    Styles stranded after {{slots_html}} in two templates."""
+    bad = {}
+    for key, seq in _detail_sequences().items():
+        if "Styles" not in seq:
+            continue
+        if seq.index("Lineup") + 1 != seq.index("Styles"):
+            bad[key] = seq
+    assert not bad, f"Styles is detached from Lineup in {list(bad)}"
+
+
+def test_the_detail_rows_never_run_backwards():
+    """Every recognised label appears in canonical relative order. Rules are
+    excluded here -- the band test below owns those."""
+    ranks = _ranks()
+    bad = {}
+    for key, seq in _detail_sequences().items():
+        got = [ranks[l] for l in seq if l in ranks]
+        if got != sorted(got):
+            bad[key] = [l for l in seq if l in ranks]
+    assert not bad, f"rows out of canonical order: {bad}"
+
+
+def test_the_amenity_block_is_in_one_order_everywhere():
+    """Three orderings were in use before today -- 9 templates against 3 and
+    1. A template may omit rows (Notes, Engineer); what it may not do is
+    order the rows it has differently from everyone else."""
+    amen = ["Notes", "Capacity", "Arrival", "Bar Tab", "Food Tab",
+            "Stage", "Sound", "Engineer", "Lighting"]
+    bad = {}
+    for key, seq in _detail_sequences().items():
+        got = [l for l in seq if l in amen]
+        if len(got) < 5:
+            continue
+        want = [l for l in amen if l in got]
+        if got != want:
+            bad[key] = got
+    assert not bad, f"amenity rows ordered differently: {bad}"
+
+
+def test_notes_gets_its_own_band_between_two_rules():
+    """The canonical three-band layout: gig details, then Notes, then the
+    venue's amenities. The hold_* templates used to put Address in the
+    second band and Notes in the third."""
+    bad = {}
+    for key, seq in _detail_sequences().items():
+        if "Notes" not in seq or "Capacity" not in seq:
+            continue
+        i = seq.index("Notes")
+        if not (i > 0 and seq[i - 1] == "----"):
+            bad[key] = ("no rule before Notes", seq)
+        elif seq[i + 1] != "----":
+            bad[key] = ("no rule after Notes", seq)
+    assert not bad, f"band layout differs: {bad}"
+
+
+def test_no_table_shows_two_rules_in_a_row():
+    """Two adjacent 1px rules render as a visible double line -- the thing to
+    get wrong when moving a separator between bands."""
+    bad = [key for key, seq in _detail_sequences().items()
+           if "----,----" in ",".join(seq)]
+    assert not bad, f"doubled separators in {bad}"
+
+
+def test_address_is_in_the_first_band_with_the_venue():
+    bad = {}
+    for key, seq in _detail_sequences().items():
+        if "Address" not in seq:
+            continue
+        before = seq[:seq.index("Address")]
+        if "----" in before:
+            bad[key] = seq
+    assert not bad, f"Address is below a band separator in {list(bad)}"
+
+
+# The labels that are deliberately NOT ranked: payment summaries, settlement
+# figures and support-ticket fields, which belong after the gig details and
+# whose order is the email's own business. Listed so that a RENAMED detail
+# row shows up here as a new entry rather than silently escaping the
+# ordering tests, which only constrain labels they recognise.
+UNRANKED = {
+    "Artist Payout", "Artist paid", "Category", "Door receipts",
+    "Email", "Final payout", "From", "Gig Pay", "Guarantee (floor)",
+    "Hours Away", "Original charge", "Original payout", "Performance Fee",
+    "Platform Fee", "Reason", "Refunded", "Reversed", "Stripe refund ID",
+    "Stripe reversal ID", "Subject", "Ticket #", "To", "Total",
+    "Total Charged", "You Were Charged", "Your Payout",
+}
+
+
+def test_no_detail_row_label_carries_a_trailing_colon():
+    """`support_ticket` had `From:` / `Category:` / `Subject:` while the other
+    two templates in its family had none, and every gig-detail row in the
+    system is colon-free. 2026-11-16: dropped the colons."""
+    bad = {}
+    for key, seq in _detail_sequences().items():
+        colons = [l for l in seq if l.endswith(":")]
+        if colons:
+            bad[key] = colons
+    assert not bad, f"labels with a trailing colon: {bad}"
+
+
+def test_every_detail_row_label_is_one_we_know_about():
+    """A label that is neither ranked nor listed above is either a new row
+    that needs placing in the canonical order, or a typo in an existing one."""
+    ranked = set(_ranks())
+    seen = set()
+    for seq in _detail_sequences().values():
+        seen.update(l for l in seq if l != "----")
+    unknown = seen - ranked - UNRANKED
+    assert not unknown, (
+        f"unrecognised detail-row labels: {sorted(unknown)}. Add to "
+        f"tools/normalize_template_rows.py ORDER if they belong in the gig "
+        f"details, or to UNRANKED here if their position is the email's own.")
+
+
+def test_the_tool_still_ranks_the_rows_these_tests_rely_on():
+    """The ordering tests above read the templates, so they keep passing even
+    if the tool's ORDER loses an entry -- and the next person to run
+    `--check` then gets told everything is fine when it is not."""
+    ranks = _ranks()
+    for label in ("Venue", "Artist", "Address", "Title", "Date", "Time",
+                  "Pay", "Type", "Lineup", "Styles", "Notes", "Capacity",
+                  "Arrival", "Bar Tab", "Food Tab", "Stage", "Sound",
+                  "Engineer", "Lighting"):
+        assert label in ranks, f"{label} is no longer ranked by the tool"
+    # And the relative order the templates are built on.
+    for a, b in (("Type", "Lineup"), ("Lineup", "Styles"), ("Styles", "Notes"),
+                 ("Notes", "Capacity"), ("Address", "Date"), ("Venue", "Address")):
+        assert ranks[a] < ranks[b], f"the tool no longer puts {a} before {b}"

@@ -2514,6 +2514,7 @@ TEMPLATES = {
 <tr>
 <td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
 </tr>
+{{#title}}<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Event</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{title}}</td></tr>{{/title}}
 <tr>
 <td style="padding: 32px 40px;">
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">{{artist_name}} has booked a gig!</h1>
@@ -2527,7 +2528,6 @@ TEMPLATES = {
 <tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 130px;">Date</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{date}}</td></tr>
 {{#artist_type}}<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 130px;">Type</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{artist_type}}</td></tr>{{/artist_type}}
 {{#band_formats}}<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 130px;">Lineup</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td></tr>{{/band_formats}}
-{{#title}}<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Event</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{title}}</td></tr>{{/title}}
 {{slots_html}}
 </tbody>
 </table>
@@ -2567,15 +2567,15 @@ TEMPLATES = {
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin-bottom: 24px;">
 <tbody>
 <tr>
-<td style="padding: 2px 0px; font-size: 14px; color: rgb(107, 114, 128); width: 100px;">From:</td>
+<td style="padding: 2px 0px; font-size: 14px; color: rgb(107, 114, 128); width: 100px;">From</td>
 <td style="padding: 2px 0px; font-size: 14px; color: rgb(17, 24, 39); font-weight: 500;">{{venue_name}}</td>
 </tr>
 <tr>
-<td style="padding: 2px 0px; font-size: 14px; color: rgb(107, 114, 128);">To:</td>
+<td style="padding: 2px 0px; font-size: 14px; color: rgb(107, 114, 128);">To</td>
 <td style="padding: 2px 0px; font-size: 14px; color: rgb(17, 24, 39); font-weight: 500;">{{artist_name}}</td>
 </tr>
 <tr>
-<td style="padding: 2px 0px; font-size: 14px; color: rgb(107, 114, 128);">Subject:</td>
+<td style="padding: 2px 0px; font-size: 14px; color: rgb(107, 114, 128);">Subject</td>
 <td style="padding: 2px 0px; font-size: 14px; color: rgb(17, 24, 39); font-weight: 500;">{{subject}}</td>
 </tr>
 </tbody>
@@ -2616,9 +2616,9 @@ TEMPLATES = {
 <td style="padding: 32px 40px;">
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">New Support Ticket</h1>
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin-bottom: 24px;">
-<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 100px;">From:</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{user_name}} ({{user_email}})</td></tr>
-<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Category:</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{category}}</td></tr>
-<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Subject:</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{subject}}</td></tr>
+<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 100px;">From</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{user_name}} ({{user_email}})</td></tr>
+<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Category</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{category}}</td></tr>
+<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Subject</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{subject}}</td></tr>
 </table>
 <div style="background: #f3f4f6; border-radius: 6px; padding: 20px; font-size: 14px; line-height: 1.6; color: #374151;">
 {{description}}
@@ -3051,11 +3051,11 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
-{{slots_html}}
 {{#styles}}<tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Styles</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{styles}}</td>
 </tr>{{/styles}}
+{{slots_html}}
 <tr>
 <td colspan="2" style="padding: 0; border-top: 1px solid #e5e7eb;"></td>
 </tr>
@@ -3164,11 +3164,11 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
-{{slots_html}}
 {{#styles}}<tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Styles</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{styles}}</td>
 </tr>{{/styles}}
+{{slots_html}}
 <tr>
 <td colspan="2" style="padding: 0; border-top: 1px solid #e5e7eb;"></td>
 </tr>
@@ -3575,6 +3575,14 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{venue_name}}</td>
 </tr>
 <tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Address</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{venue_address_link}}</td>
+</tr>
+{{#title}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Title</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{title}}</td>
+</tr>{{/title}}
+<tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Date</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{date}}</td>
 </tr>
@@ -3586,17 +3594,16 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
-{{#title}}<tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Title</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{title}}</td>
-</tr>{{/title}}
 {{slots_table_rows}}
-<tr>
+{{#notes_to_artist}}<tr>
 <td colspan="2" style="padding: 4px 0; border-top: 1px solid #e5e7eb;"></td>
 </tr>
 <tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Address</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{venue_address_link}}</td>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280; vertical-align: top;">Notes</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500; white-space: pre-wrap;">{{notes_to_artist}}</td>
+</tr>{{/notes_to_artist}}
+<tr>
+<td colspan="2" style="padding: 4px 0; border-top: 1px solid #e5e7eb;"></td>
 </tr>
 <tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Capacity</td>
@@ -3605,6 +3612,14 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 <tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Arrival</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{arrival_info}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Bar Tab</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{bar_tab}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Food Tab</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{food_tab}}</td>
 </tr>
 <tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Stage</td>
@@ -3622,21 +3637,6 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lighting</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{lighting_info}}</td>
 </tr>
-<tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Bar Tab</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{bar_tab}}</td>
-</tr>
-<tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Food Tab</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{food_tab}}</td>
-</tr>
-{{#notes_to_artist}}<tr>
-<td colspan="2" style="padding: 4px 0; border-top: 1px solid #e5e7eb;"></td>
-</tr>
-<tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280; vertical-align: top;">Notes</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500; white-space: pre-wrap;">{{notes_to_artist}}</td>
-</tr>{{/notes_to_artist}}
 </table>
 </td></tr>
 </table>
@@ -3685,6 +3685,14 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{venue_name}}</td>
 </tr>
 <tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Address</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{venue_address_link}}</td>
+</tr>
+{{#title}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Title</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{title}}</td>
+</tr>{{/title}}
+<tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Date</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{date}}</td>
 </tr>
@@ -3696,17 +3704,16 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
-{{#title}}<tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Title</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{title}}</td>
-</tr>{{/title}}
 {{slots_table_rows}}
-<tr>
+{{#notes_to_artist}}<tr>
 <td colspan="2" style="padding: 4px 0; border-top: 1px solid #e5e7eb;"></td>
 </tr>
 <tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Address</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{venue_address_link}}</td>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280; vertical-align: top;">Notes</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500; white-space: pre-wrap;">{{notes_to_artist}}</td>
+</tr>{{/notes_to_artist}}
+<tr>
+<td colspan="2" style="padding: 4px 0; border-top: 1px solid #e5e7eb;"></td>
 </tr>
 <tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Capacity</td>
@@ -3715,6 +3722,14 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 <tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Arrival</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{arrival_info}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Bar Tab</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{bar_tab}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Food Tab</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{food_tab}}</td>
 </tr>
 <tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Stage</td>
@@ -3732,21 +3747,6 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lighting</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{lighting_info}}</td>
 </tr>
-<tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Bar Tab</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{bar_tab}}</td>
-</tr>
-<tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Food Tab</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{food_tab}}</td>
-</tr>
-{{#notes_to_artist}}<tr>
-<td colspan="2" style="padding: 4px 0; border-top: 1px solid #e5e7eb;"></td>
-</tr>
-<tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280; vertical-align: top;">Notes</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500; white-space: pre-wrap;">{{notes_to_artist}}</td>
-</tr>{{/notes_to_artist}}
 </table>
 </td></tr>
 </table>
@@ -3848,16 +3848,17 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 <p style="margin: 0 0 10px 0; font-size: 12px; color: #92400e; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;">Venue Details</p>
 <table cellpadding="0" cellspacing="0" border="0" width="100%">
 <tr><td style="padding: 4px 0; font-size: 13px; color: #6b7280; width: 90px;">Address</td><td style="padding: 4px 0; font-size: 13px; color: #111827; font-weight: 500;">{{venue_address_link}}</td></tr>
+{{#notes_to_artist}}<tr><td colspan="2" style="padding: 4px 0; border-top: 1px solid #fcd34d;"></td></tr>
+<tr><td style="padding: 4px 0; font-size: 13px; color: #6b7280; vertical-align: top;">Notes</td><td style="padding: 4px 0; font-size: 13px; color: #111827; font-weight: 500; white-space: pre-wrap;">{{notes_to_artist}}</td></tr>{{/notes_to_artist}}
+<tr><td colspan="2" style="padding: 4px 0; border-top: 1px solid #fcd34d;"></td></tr>
 <tr><td style="padding: 4px 0; font-size: 13px; color: #6b7280;">Capacity</td><td style="padding: 4px 0; font-size: 13px; color: #111827; font-weight: 500;">{{venue_capacity}}</td></tr>
 <tr><td style="padding: 4px 0; font-size: 13px; color: #6b7280;">Arrival</td><td style="padding: 4px 0; font-size: 13px; color: #111827; font-weight: 500;">{{arrival_info}}</td></tr>
+<tr><td style="padding: 4px 0; font-size: 13px; color: #6b7280;">Bar Tab</td><td style="padding: 4px 0; font-size: 13px; color: #111827; font-weight: 500;">{{bar_tab}}</td></tr>
+<tr><td style="padding: 4px 0; font-size: 13px; color: #6b7280;">Food Tab</td><td style="padding: 4px 0; font-size: 13px; color: #111827; font-weight: 500;">{{food_tab}}</td></tr>
 <tr><td style="padding: 4px 0; font-size: 13px; color: #6b7280;">Stage</td><td style="padding: 4px 0; font-size: 13px; color: #111827; font-weight: 500;">{{stage_info}}</td></tr>
 <tr><td style="padding: 4px 0; font-size: 13px; color: #6b7280;">Sound</td><td style="padding: 4px 0; font-size: 13px; color: #111827; font-weight: 500;">{{sound_info}}</td></tr>
 <tr><td style="padding: 4px 0; font-size: 13px; color: #6b7280;">Engineer</td><td style="padding: 4px 0; font-size: 13px; color: #111827; font-weight: 500;">{{engineer_info}}</td></tr>
 <tr><td style="padding: 4px 0; font-size: 13px; color: #6b7280;">Lighting</td><td style="padding: 4px 0; font-size: 13px; color: #111827; font-weight: 500;">{{lighting_info}}</td></tr>
-<tr><td style="padding: 4px 0; font-size: 13px; color: #6b7280;">Bar Tab</td><td style="padding: 4px 0; font-size: 13px; color: #111827; font-weight: 500;">{{bar_tab}}</td></tr>
-<tr><td style="padding: 4px 0; font-size: 13px; color: #6b7280;">Food Tab</td><td style="padding: 4px 0; font-size: 13px; color: #111827; font-weight: 500;">{{food_tab}}</td></tr>
-{{#notes_to_artist}}<tr><td colspan="2" style="padding: 4px 0; border-top: 1px solid #fcd34d;"></td></tr>
-<tr><td style="padding: 4px 0; font-size: 13px; color: #6b7280; vertical-align: top;">Notes</td><td style="padding: 4px 0; font-size: 13px; color: #111827; font-weight: 500; white-space: pre-wrap;">{{notes_to_artist}}</td></tr>{{/notes_to_artist}}
 </table>
 </td></tr>
 </table>

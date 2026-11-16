@@ -8,6 +8,30 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-16l (One row order for every email template):**
+
+  The owner, on the Styles row left stranded by 11-16k's de-duplication: *"yeah move them, make everything consistent."*
+
+  Surveying first showed the drift was wider than Styles. **The canonical order is the one the templates already mostly agreed on** — the amenity block runs Notes/Capacity/Arrival/Bar Tab/Food Tab/Stage/Sound/Engineer/Lighting in 9 templates, against 3 and 1 for the alternatives. Every gig-detail table now reads:
+
+  ```
+  Venue|Artist · Address · Title · Date · [Time · Pay ·] Type · Lineup · [Styles ·] [slot rows]
+  ────
+  Notes
+  ────
+  Capacity · Arrival · Bar Tab · Food Tab · Stage · Sound · Engineer · Lighting
+  ```
+
+  `tools/normalize_template_rows.py` does the row sorting and doubles as the checker the suite runs. It only sorts **consecutive runs of recognised rows**, so a row it does not rank — `Gig Pay`, `Your Payout`, `Reason`, `Total Charged`, the settlement and support-ticket fields — anchors its neighbours and nothing is ever sorted across it. Labels inside one `ORDER` group share a rank deliberately: `Venue` and `Artist` are peers, and whichever the email is *about* comes first (`payment_refunded_venue` leads with Venue, `venue_payment_charged` with Artist). It rewrote **6 templates**, verified byte-length-identical — only order changed.
+
+  Two things it could not do, done by hand for 3 templates. A **rule is a hard boundary** no row may be sorted across, and the `hold_offer_*` pair had Address in the second band and Notes in the third. Address moved up beside Venue, and the loose rule moved down to become the Notes→amenities separator — so with notes it reads rule/Notes/rule/Capacity and without them rule/Capacity, never two rules in a row. `hold_series_offer_artist` is its own "Venue Details" sub-table and only wanted that second separator. A generalised "band" pass was written for this and **thrown away**: it kept tripping over parser edge cases (`{{slots_table_rows}}` unlisted, a conditional whose match spanned two Notes rows) and three explicit edits were more trustworthy than a tool that silently did nothing, which is what it had been doing.
+
+  **Left alone deliberately.** `hold_offer_*` wrap Notes in `{{#notes_to_artist}}` so the band disappears when there are none; `artist_gig_booked` renders it unconditionally. Making those identical changes *behaviour*, not order, so it was not touched.
+
+  **Also normalised:** six labels carrying a trailing colon. `support_ticket` had `From:` / `Category:` / `Subject:` while the other two templates in its family had none, and every gig-detail row in the system is colon-free.
+
+  11 new tests, and three mutation rounds to get there. The first round left three escapes, all real gaps: relabelling an amenity row went unnoticed (the ordering tests only constrain labels they recognise — the full label vocabulary is now pinned, with the 26 deliberately-unranked ones listed), and deleting an entry from the tool's `ORDER` went unnoticed twice over (the ordering tests read the *templates*, so they keep passing while the next person to run `--check` is told everything is fine). 1829 passing, 20 of 20 mutants caught across 11-16k and this entry. Doc sections updated: this changelog.
+
 - **2026-11-16k (The template editor would have destroyed the conditional rows in 23 templates):**
 
   The owner: *"templates/Email Templates...don't have enough control over editing. removing rows, adding rows, changing row heights, etc... And, we still have the Export All button... are we permanently saving templates everytime I click Save Template button... i need a Cancel button when opening a template... Make sure no templates have two duplicate lines of LIneup {{band_formats}}."*
