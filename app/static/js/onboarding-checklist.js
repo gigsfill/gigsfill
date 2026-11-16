@@ -151,16 +151,24 @@
       // checkArtistPaymentMethod. Role-aware examples so an artist sees
       // "booking gigs / requesting preferred status" and a venue sees
       // "posting gigs / inviting artists."
-      const _blockedActions = entityType === 'artist'
-        ? 'booking gigs, requesting preferred artist status, or accepting invitations'
-        : 'posting gigs, inviting artists, or managing bookings';
+      //
+      // 2026-11-16: the artist arm no longer says "before". Every venue
+      // task really does block, but of the artist's three only Payments
+      // does: the W-9 became per-venue (venue_tax_settings.require_w9 —
+      // see routes/tax.py:w9_gate_state) and nothing at all gates the
+      // preferred-status request any more. Promising a blockade this
+      // list cannot enforce is how an artist learns to ignore it, and
+      // the W-9 row carries its own "only some venues" sentence.
+      const _subtitle = entityType === 'artist'
+        ? 'Finish these to book gigs, request preferred artist status, and accept invitations.'
+        : 'Complete these items before posting gigs, inviting artists, or managing bookings.';
       header.innerHTML = `
         <div>
           <h2 style="margin:0 0 4px; font-size:20px; font-weight:700; color:#f1f5f9; letter-spacing:-0.01em;">
             ${entityLabel} Setup Checklist
           </h2>
           <p style="margin:0; font-size:13px; color:#94a3b8; line-height:1.5;">
-            Complete these items before ${_blockedActions}.
+            ${_subtitle}
           </p>
         </div>
         <button id="obClose" style="
@@ -281,7 +289,9 @@
       // click triggered, reads as broken.
       // Also: the overlay had no backdrop-click dismiss, so clicking
       // outside the card absorbed the click into a no-op void.
-      // Now: standard modal — X and backdrop both close cleanly. The
+      // Now: the X closes cleanly. (Backdrop-click close was removed
+      // again in ad30dda, "Stop every modal closing on a backdrop
+      // click" — the handler below swallows the click on purpose.) The
       // checklist still re-fires on meaningful triggers (tab switches
       // via setupRecheck, page refresh, and Book-button gate via
       // checkArtistPaymentMethod → showOnboardingChecklist).
