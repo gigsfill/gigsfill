@@ -405,10 +405,52 @@ async function loadVenueEmailNotifications(venueId) {
       // so it must be an explicit choice, never a default they inherit.
       const _abs = _el('venue_absorbs_artist_fee');
       if (_abs) _abs.checked = !!parseInt(v.absorbs_artist_fee || 0, 10);
+      // 2026-11-16: ...and the row is only OFFERED while the admin split
+      // actually charges the artist a share. At 0% there is nothing to
+      // cover: every artist keeps 100% of the listed pay whatever the
+      // venue elects, so the choice is meaningless and its own copy is
+      // wrong. The row ships hidden; this reveals it.
+      _revealFeeAbsorptionIfArtistsPayAShare();
     }
   } catch (_) {}
 
   window._emailNotifLoaded = true; // allow saves now
+}
+
+/* Show "Cover the artist's share of the GigsFill fee" only when there IS
+ * an artist share.
+ *
+ * 2026-11-16. The admin split has charged the artist 0% since artists were
+ * made free, so the toggle changed nothing, and its copy told a venue that
+ * leaving it OFF means "the fee is split between you and the artist, the
+ * platform default" — a split that no longer exists. The badge it buys
+ * ("you keep 100%") was being shown to artists as though this venue were
+ * different from the rest.
+ *
+ * The server answers it: `artist_rate_percent` on
+ * /api/venues/{id}/billing-mode, from platform_fees.headline_rates — the
+ * same arithmetic that charges the fee, so this cannot drift from what is
+ * actually billed. Anything other than a number greater than zero leaves
+ * the row hidden.
+ */
+async function _revealFeeAbsorptionIfArtistsPayAShare() {
+  const row = _el('venueAbsorbsFeeRow');
+  if (!row) return;
+  const id = new URLSearchParams(window.location.search).get('venue_id');
+  if (!id) return;
+  try {
+    const data = window.apiGetSafe
+      ? await window.apiGetSafe('/api/venues/' + id + '/billing-mode')
+      : await fetch('/api/venues/' + id + '/billing-mode',
+                    { credentials: 'include' }).then(r => {
+          if (!r.ok) throw new Error('billing-mode load failed');
+          return r.json();
+        });
+    if (Number(data && data.artist_rate_percent) > 0) row.style.display = '';
+  } catch (_) {
+    // Stays hidden. Offering a choice that does nothing is worse than
+    // omitting one that would.
+  }
 }
 
 // 2026-08-10: standalone save for the venue-level booking policy toggle

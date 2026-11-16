@@ -704,10 +704,17 @@ function recommendDefaultNote() {
 }
 
 // Aimed at the artists, not at another venue: what changes for them.
+// 2026-11-16, the owner's wording, as the first real venue invites the acts
+// it already books: it opens like a note to the room rather than an
+// announcement, says "auto-book" because booking themselves is the actual
+// change, and names support — an act who stalls on signup otherwise asks
+// the venue, which is the opposite of streamlining anything.
 var INVITE_DEFAULT_NOTE =
-  "We have moved our bookings over to GigsFill. It will make it easier for " +
-  "you to see our open dates and grab the ones you want, streamlining the " +
-  "entire booking process.";
+  "Hey everyone, we are moving our bookings over to GigsFill. It will make " +
+  "it easier for you to see our open dates and auto-book the dates that " +
+  "work for you, streamlining the entire booking process. If you have any " +
+  "problems setting up your account, reach out to GigsFill support, they " +
+  "can help you. Thanks!";
 
 function openRecommendModal(event) {
   if (event) event.preventDefault();

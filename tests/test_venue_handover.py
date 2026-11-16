@@ -454,3 +454,149 @@ def test_the_promotion_tool_is_dry_run_by_default():
     assert "DRY RUN" in src
     # The order matters: nothing may be written before the --apply check.
     assert src.index("DRY RUN") < src.index("print(\"\\n    applying:\")")
+
+
+# ── a venue preference that buys nothing is not offered ───────────────────
+#
+# The owner, 2026-11-16: "don't think this should be a preference since we
+# now have the admin setting that venue's pay full fee. So, maybe this
+# preference should be hidden or shown depending how admin sets the overall
+# split of site?"
+
+from backend.services import platform_fees as pf        # noqa: E402
+
+TIERS = {"platform_fee_tiers": "1000:10,2500:7.5,0:5"}
+ARTISTS_FREE = dict(TIERS, platform_fee_venue_percent="100",
+                    platform_fee_artist_percent="0")
+SPLIT_5050 = dict(TIERS, platform_fee_venue_percent="5",
+                  platform_fee_artist_percent="5")
+
+
+def test_no_artist_share_means_the_preference_buys_nothing():
+    """The live setting. Artists pay 0%, so "cover the artist's share" has
+    nothing to cover and its badge marks no difference."""
+    assert pf.artist_pays_a_share(ARTISTS_FREE) is False
+    assert pf.headline_rates(ARTISTS_FREE)["artist_rate_percent"] == 0
+
+
+def test_an_artist_share_brings_the_preference_back():
+    """Nothing is deleted — reinstate a share from Admin and the toggle and
+    the badge mean something again."""
+    assert pf.artist_pays_a_share(SPLIT_5050) is True
+
+
+def test_it_reads_the_same_arithmetic_that_charges_the_fee():
+    """Via headline_rates, not a second copy of the split maths — the way
+    this went wrong before was a duplicate (see its docstring)."""
+    for settings in (ARTISTS_FREE, SPLIT_5050):
+        assert pf.artist_pays_a_share(settings) == (
+            pf.headline_rates(settings)["artist_rate_percent"] > 0)
+
+
+def test_artist_share_exists_fails_closed(db):
+    """With the settings unreadable, the honest answer is not to advertise a
+    distinction we cannot confirm. (The conftest fixture SEEDS
+    platform_settings with the pre-2026-10-06 keys, where 'split' means
+    50/50 and an artist share does exist — so the table is dropped here to
+    reach the failure path rather than the default.)"""
+    assert pf.artist_share_exists(db) is True, "fixture default is a 50/50 split"
+    db.execute(text("DROP TABLE platform_settings"))
+    db.commit()
+    assert pf.artist_share_exists(db) is False
+
+
+def test_the_badge_is_suppressed_while_artists_are_free(db):
+    """Through the real query shape the artist's invitation list uses: the
+    venue's stored election stays 1, and what the artist is TOLD is False."""
+    db.execute(text("CREATE TABLE IF NOT EXISTS platform_settings ("
+                    "   setting_key TEXT PRIMARY KEY, setting_value TEXT)"))
+    for k, v in ARTISTS_FREE.items():
+        db.execute(text("INSERT INTO platform_settings (setting_key, setting_value) "
+                        "VALUES (:k, :v)"), {"k": k, "v": v})
+    db.commit()
+    assert pf.artist_share_exists(db) is False
+
+    for k in ARTISTS_FREE:
+        db.execute(text("DELETE FROM platform_settings WHERE setting_key = :k"), {"k": k})
+    for k, v in SPLIT_5050.items():
+        db.execute(text("INSERT INTO platform_settings (setting_key, setting_value) "
+                        "VALUES (:k, :v)"), {"k": k, "v": v})
+    db.commit()
+    assert pf.artist_share_exists(db) is True
+
+
+def test_the_row_ships_hidden_and_is_revealed_by_the_server_answer():
+    """Default-hidden is the point: a JS error or a dead endpoint then hides
+    a meaningless choice instead of offering one."""
+    page = open(os.path.join(ROOT, "app", "venue-create-gigs.html")).read()
+    row = page[page.index('id="venueAbsorbsFeeRow"'):][:220]
+    assert "display: none" in row
+    js = open(os.path.join(ROOT, "app", "static", "js",
+                           "venue-create-gigs-init.js")).read()
+    assert "_revealFeeAbsorptionIfArtistsPayAShare" in js
+    # Revealed only on a number strictly greater than zero.
+    assert "Number(data && data.artist_rate_percent) > 0" in js
+
+
+def test_the_billing_endpoint_publishes_the_artist_rate():
+    """The page cannot decide without it."""
+    src = open(os.path.join(ROOT, "backend", "routes", "venues.py")).read()
+    fn = src[src.index("def get_venue_billing_mode"):]
+    fn = fn[:fn.index("@router.put")]
+    assert '"artist_rate_percent": rates["artist_rate_percent"]' in fn
+
+
+def test_the_email_center_empty_state_is_sized_where_it_is_used():
+    """The Email Center lives embedded in venue-create-gigs.html, NOT in
+    app/venue-email-center.html (CLAUDE.md says so). Its empty-state <svg>
+    carries a viewBox and no width/height, so without these rules it falls
+    back to the 300x150 default replaced-element box, stroked in
+    currentColor: a venue with no preferred artists opened Send Email to a
+    giant white graphic."""
+    page = open(os.path.join(ROOT, "app", "venue-create-gigs.html")).read()
+    assert ".empty-state svg" in page, \
+        "the embedded Email Center has no empty-state icon sizing"
+    rule = page[page.index(".empty-state svg"):][:160]
+    assert "width: 56px" in rule and "height: 56px" in rule
+    # And the markup that needs it is on this page, not only the orphan.
+    js = open(os.path.join(ROOT, "app", "static", "js",
+                           "venue-email-center.js")).read()
+    assert 'class="empty-state"' in js
+
+
+def test_the_invite_note_tells_artists_what_changes_and_where_to_get_help():
+    """The owner's wording, 2026-11-16. Copy, so asserted as copy — but on
+    the two things it must not lose: that the artist books the dates
+    themselves, and that support exists, because an act who stalls on signup
+    otherwise asks the venue."""
+    js = open(os.path.join(ROOT, "app", "static", "js", "user-dropdown.js")).read()
+    note = js[js.index("var INVITE_DEFAULT_NOTE"):]
+    note = note[:note.index(";")]
+    assert "auto-book" in note
+    assert "GigsFill support" in note
+    assert "grab the ones you want" not in note, "superseded wording"
+    # And it is what the invite modal actually prefills — a default nobody
+    # sees is not a default.
+    assert "document.getElementById('invMessage').value = INVITE_DEFAULT_NOTE;" in js
+
+
+def test_the_checklist_does_not_nag_the_page_it_sent_you_to():
+    """Runs tests/js/onboarding_no_renag.js against the shipped file.
+
+    The owner: "if getting to a page from the popup, don't let the popup
+    happen again." The risk in obeying that is a dead button — the Add Gig
+    and Book gates call showOnboardingChecklist() to explain why they
+    refused — so the harness pins both directions.
+    """
+    import shutil
+    if not shutil.which("node"):
+        pytest.skip("node not available")
+    script = os.path.join(ROOT, "tests", "js", "onboarding_no_renag.js")
+    res = subprocess.run(["node", script], capture_output=True, text=True,
+                         timeout=60, cwd=str(ROOT))
+    assert res.returncode == 0, res.stdout + res.stderr
+    for needed in ("clicking a task does not put the popup back",
+                   "nor does a tab click while they are there",
+                   "a gate that ASKS for it still opens it",
+                   "a marker for another page does not silence this one"):
+        assert needed in res.stdout, needed

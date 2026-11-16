@@ -8,6 +8,26 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-16 (Four things the owner found while setting up the first real venue):**
+
+  **1. A venue preference that buys nothing.** The Email Center offered *"Cover the artist's share of the GigsFill fee"*, advertising a "you keep 100%" badge to artists. The owner: *"don't think this should be a preference since we now have the admin setting that venue's pay full fee. So, maybe this preference should be hidden or shown depending how admin sets the overall split of site?"* Right, and worse than redundant: `platform_fee_artist_percent` is **0**, so `headline_rates` returns `artist_rate_percent = 0` — every artist already keeps 100% whatever a venue elects, the toggle changes nothing, and its own copy ("When OFF: the fee is split between you and the artist, the platform default") describes a split that no longer exists. The badge told an artist this venue was different when it was not.
+
+  `platform_fees.artist_pays_a_share(settings)` (pure, reads the same arithmetic that charges the fee) plus `artist_share_exists(db)` (fails closed) now gate all three presentation sites: the toggle row, which ships `display:none` and is revealed by `venue-create-gigs-init.js` only when `/api/venues/{id}/billing-mode` reports `artist_rate_percent > 0`; the gig modal's badge (`gig_modal.py`); and the "covers all fees" label on an artist's venue invitations (`preferred_artists.py`). **Nothing stored changes** — a venue keeps its election, and reinstating an artist share from Admin brings all three back on the next page load.
+
+  **2. "A big white graphic thing" in Send Email.** The Email Center's empty states render an inline `<svg>` with a viewBox and no width/height, and the rules that sized them (`width:56px`, `opacity:0.5`) existed **only in `app/venue-email-center.html`** — the standalone page the live UI does not load. Embedded in `venue-create-gigs.html` the icon fell back to the CSS default replaced-element box, **300×150**, stroked in `currentColor`: a venue with no preferred artists opened Send Email to a giant white outline. Five rules copied to the page that actually serves them. (This is the hazard CLAUDE.md already warns about for this tab, in its CSS form.)
+
+  **3. The invite note.** Replaced with the owner's wording — it opens like a note to the room, says **auto-book** because booking themselves is the actual change, and names **GigsFill support**, since an act who stalls on signup otherwise asks the venue, which is the opposite of streamlining anything.
+
+  **4. The checklist nagged the page it had just sent you to.** The owner: *"clicking on an item on the checklist, it brings user to that page, but then immediately pops up the checklist again. this is annoying."*
+
+  **Driving the real file found the actual path, and it was not the obvious one.** `_obSuppressNextRecheck` already swallows the one recheck caused by the popup's own programmatic `switchTab` — measured, that works (0 rebuilds on the task click). The nag is one step later: `setupRecheck` re-fires the popup 400ms after **any** tab click, so arriving at Payments and then touching a tab brought it straight back. (My first harness also "reproduced" a re-pop that did not exist — it called `showOnboardingChecklist()` while the file's own bootstrap timer was also running, and two inits raced. Worth recording: the harness lied before the code did.)
+
+  The fix is the owner's rule, scoped three ways: a `sessionStorage` marker recording **which path** a task click sent the user to, honoured only by the **two callers that open the list by themselves** (the page-load bootstrap and the tab recheck, which now pass `{auto: true}`), and expiring after 30 minutes. **The danger was a dead button** — `window.showOnboardingChecklist` *is* `init`, and the Add Gig and Book gates call it to explain why they refused — so the export is now a wrapper that clears the marker first: a gate the user triggered still opens the list, while the automatic callers stay quiet. `tests/js/onboarding_no_renag.js` pins both directions plus "a marker for another page does not silence this one", which is the check a path-blind marker sails through.
+
+  **And one more string-assertion casualty**, the same lesson as yesterday: `test_init_is_still_reachable_by_hand` asserted `"window.showOnboardingChecklist = init" in src`. The entry point survived; the string did not. It now drives the harness.
+
+  1650 passing. Mutants: 6 planted on the fee gating (4 caught, 2 equivalent — the explicit path clears the marker anyway, so removing the `auto` check changes no behaviour), 6 on the checklist (all caught after adding the path and TTL cases). Doc sections updated: this changelog.
+
 - **2026-11-15q (A free trial bypasses the card — and a Stripe customer was passing as one):**
 
   The owner, on the venue taking over Wolfe Canyon: *"ideally, free trial bypasses card. then as soon as I turn free trial off, the venue user should get the popup checklist, with Payments as the one thing not done."*

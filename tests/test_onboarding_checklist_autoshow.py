@@ -19,6 +19,8 @@ and this stayed hidden.
 """
 
 import re
+
+import pytest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,5 +64,25 @@ def test_the_poll_gives_up_rather_than_spinning_forever():
 
 def test_init_is_still_reachable_by_hand():
     """artist-stripe-payment.js calls this when Book is clicked before setup
-    is complete; that entry point must survive."""
-    assert "window.showOnboardingChecklist = init" in _text()
+    is complete; that entry point must survive.
+
+    2026-11-16: was `assert "window.showOnboardingChecklist = init" in src`.
+    The export became a wrapper — it clears the "you were sent here, stop
+    popping up" marker before delegating, so a gate the USER triggered still
+    opens the list while the automatic callers stay quiet. The entry point
+    survived; the string did not. Checked by driving it now:
+    tests/js/onboarding_no_renag.js asserts "a gate that ASKS for it still
+    opens it", which is the thing this test is actually about."""
+    import shutil
+    import subprocess
+    src = _text()
+    assert "window.showOnboardingChecklist" in src, "the entry point is gone"
+
+    if not shutil.which("node"):
+        pytest.skip("node not available")
+    root = Path(__file__).resolve().parents[1]
+    res = subprocess.run(
+        ["node", str(root / "tests" / "js" / "onboarding_no_renag.js")],
+        capture_output=True, text=True, timeout=60, cwd=str(root))
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "ok    a gate that ASKS for it still opens it" in res.stdout

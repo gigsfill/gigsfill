@@ -14,6 +14,7 @@ from sqlalchemy import text
 from backend.routes.auth import get_current_user
 from backend.db import get_db
 from backend.services.email_dispatch import format_pay_summary_with_sign, slot_has_door_terms
+from backend.services import platform_fees as _pf
 
 logger = logging.getLogger("gigsfill.gig_modal")
 router = APIRouter(tags=["gig_modal"])
@@ -1025,7 +1026,16 @@ def get_gig_modal_data(
         # 2026-09-29: venue has elected to cover the artist's share of the
         # platform fee. Surfaced so the artist can see it BEFORE booking —
         # the setting is worth nothing if it's invisible at decision time.
-        "venue_absorbs_artist_fee": bool(gig.get("venue_absorbs_artist_fee")),
+        #
+        # 2026-11-16: ...and only while there IS an artist share. The admin
+        # split charges the artist 0%, so every artist already keeps 100% of
+        # the listed pay, and gig-modal.js renders a "you keep 100%" badge
+        # off this flag — telling an artist that this venue is different
+        # when it is not. Gated here rather than in the page so every
+        # surface reading this payload agrees, and so it comes back on its
+        # own if an artist share is ever reintroduced from Admin.
+        "venue_absorbs_artist_fee": bool(gig.get("venue_absorbs_artist_fee"))
+                                    and _pf.artist_share_exists(db),
         # Timing
         "is_past":       is_past,
         "is_in_progress": is_in_progress,

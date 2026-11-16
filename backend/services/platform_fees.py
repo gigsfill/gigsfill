@@ -422,6 +422,51 @@ def headline_rates(settings, venue_absorbs=False):
     }
 
 
+def artist_pays_a_share(settings):
+    """Is any part of the platform fee charged to the ARTIST?
+
+    2026-11-15. A venue preference, "Cover the artist's share of the
+    GigsFill fee", has been offered since 2026-09-29, and it advertises
+    itself to artists with a "you keep 100%" badge. Since artists were
+    made free — `platform_fee_artist_percent = 0`, the admin setting —
+    there has been no artist share to cover: every artist already keeps
+    100% of the listed pay, whatever a venue elects. So the toggle buys
+    nothing, its own copy is wrong ("When OFF: the fee is split between
+    you and the artist, the platform default" describes a split that no
+    longer exists), and the badge tells an artist this venue is
+    different when it is not.
+
+    The owner, finding it: *"don't think this should be a preference
+    since we now have the admin setting that venue's pay full fee. So,
+    maybe this preference should be hidden or shown depending how admin
+    sets the overall split of site?"*
+
+    So the preference and the badges are shown only while this is True.
+    Nothing stored changes: a venue that elected it keeps the election,
+    and if an artist share is ever reintroduced from Admin, the toggle
+    and the badge mean something again on the next page load.
+    """
+    return (headline_rates(settings) or {}).get("artist_rate_percent", 0) > 0
+
+
+def artist_share_exists(db):
+    """`artist_pays_a_share` for a caller holding a database session.
+
+    Fails CLOSED. If the fee split cannot be read, the honest answer is
+    not to advertise a distinction we cannot confirm exists.
+    """
+    try:
+        from sqlalchemy import text as _text
+        # SETTING_KEYS is a module constant, never caller input.
+        keys = ", ".join(f"'{k}'" for k in SETTING_KEYS)
+        rows = db.execute(_text(
+            "SELECT setting_key, setting_value FROM platform_settings "
+            f" WHERE setting_key IN ({keys})")).fetchall()
+        return artist_pays_a_share({r[0]: r[1] for r in rows})
+    except Exception:
+        return False
+
+
 DEFAULT_SELF_PAY_FLAT = 5.0
 DEFAULT_SELF_PAY_PCT = 5.0
 

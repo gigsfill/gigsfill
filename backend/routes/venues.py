@@ -1596,6 +1596,12 @@ def get_venue_billing_mode(venue_id: int, user=Depends(get_current_user),
             settings.get("self_pay_billing_enabled", "")).strip().lower()
             in ("1", "true", "yes", "on"),
         "mid_flight": _mid_flight(db, venue_id),
+        # 2026-11-16: whether the ARTIST is charged any share of the fee at
+        # all. The venue page uses it to decide whether to offer "Cover the
+        # artist's share" — a preference that buys nothing while this is 0,
+        # since every artist then already keeps 100% of the listed pay. See
+        # platform_fees.artist_pays_a_share.
+        "artist_rate_percent": rates["artist_rate_percent"],
         "full_service": {
             "rate_percent": rates["venue_rate_percent"],
             "rate_steps_down": rates["steps_down"],

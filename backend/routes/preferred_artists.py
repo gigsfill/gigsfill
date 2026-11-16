@@ -805,7 +805,20 @@ def list_preferred_invitations(artist_id: int,
         WHERE pa.artist_id = :aid AND pa.status = 'invited'
         ORDER BY pa.created_at DESC, pa.id DESC
     """), {"aid": artist_id}).mappings().all()
-    return [dict(r) for r in rows]
+    # 2026-11-16: my-venues-redesign.js prints "covers all fees" off this
+    # flag. It only means something while the admin split charges the artist
+    # a share -- at 0% every artist keeps 100% of the listed pay, so the
+    # label would mark this venue as different from every other one when it
+    # is not. Same gate as the gig modal's "you keep 100%" badge; see
+    # platform_fees.artist_pays_a_share.
+    from backend.services import platform_fees as _pf
+    _share = _pf.artist_share_exists(db) if rows else False
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["venue_absorbs_artist_fee"] = bool(d.get("venue_absorbs_artist_fee")) and _share
+        out.append(d)
+    return out
 
 
 @router.post("/api/preferred-invitations/{preferred_id}/respond")

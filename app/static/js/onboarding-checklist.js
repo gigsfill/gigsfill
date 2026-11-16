@@ -324,6 +324,23 @@
   
       closeModal();
   
+      // 2026-11-16, the owner: "when clicking on an item on the checklist,
+      // it brings user to that page, but then immediately pops up the
+      // checklist again. this is annoying. if getting to a page from the
+      // popup, don't let the popup happen again."
+      //
+      // `_obSuppressNextRecheck` below only swallows the ONE recheck caused
+      // by the popup's own programmatic switchTab. It does nothing about the
+      // next thing the user does: `setupRecheck` re-fires the popup 400ms
+      // after any tab click, so arriving at Payments and then touching any
+      // tab brought it straight back — and for a task that navigates to
+      // another page, landing there runs init() from scratch. Record where
+      // they were sent so the AUTO path can stay out of the way while they
+      // are there. The gates are untouched: Add Gig still refuses and still
+      // opens this list on demand, so nothing can be skipped — the user is
+      // just not nagged while doing what the list asked.
+      rememberSentTo(nav.action === 'url' ? nav.url : window.location.pathname);
+
       if (nav.action === 'tab') {
         // Switch to the correct tab on this page.
         // 2026-08-23: set a suppress flag BEFORE calling switchTab so
@@ -363,6 +380,45 @@
     }
   
   
+    // ── "Don't pop up again, I'm doing it" ───────────────────────────
+    //
+    // Session-scoped and path-scoped, with an expiry: it must not silence
+    // the checklist forever for a venue who clicked one item and wandered
+    // off, and it must not follow them onto an unrelated page.
+    const SENT_KEY = 'ob_sent_to';
+    const SENT_TTL_MS = 30 * 60 * 1000;
+
+    function rememberSentTo(dest) {
+      try {
+        // Store the PATH only: a task may send the user to a url carrying a
+        // query string, and arriving there the query is what differs.
+        const path = String(dest || '').split('?')[0].split('#')[0]
+                     || window.location.pathname;
+        sessionStorage.setItem(SENT_KEY, JSON.stringify(
+          { path: path, at: Date.now() }));
+      } catch (_) { /* private mode — fall back to nagging */ }
+    }
+
+    function wasSentHereByChecklist() {
+      try {
+        const raw = sessionStorage.getItem(SENT_KEY);
+        if (!raw) return false;
+        const mark = JSON.parse(raw);
+        if (!mark || mark.path !== window.location.pathname) {
+          // They have moved on; stop carrying it.
+          sessionStorage.removeItem(SENT_KEY);
+          return false;
+        }
+        if (Date.now() - Number(mark.at || 0) > SENT_TTL_MS) {
+          sessionStorage.removeItem(SENT_KEY);
+          return false;
+        }
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
     // ── Re-check after switching tabs (for mandatory items) ──────────
     // 2026-08-15: made this persistent + debounced. Was one-shot (unwrapped
     // itself on first tab click), which meant fast tab-clicking bypassed
@@ -386,7 +442,7 @@
           return;
         }
         clearTimeout(wrapped._obTimer);
-        wrapped._obTimer = setTimeout(() => init(), 400);
+        wrapped._obTimer = setTimeout(() => init({ auto: true }), 400);
       };
       wrapped._obWrapped = true;
       window.switchTab = wrapped;
@@ -423,7 +479,14 @@
   
   
     // ── Init ─────────────────────────────────────────────────────────
-    async function init() {
+    // `opts.auto` marks the two callers that open this BY THEMSELVES: the
+    // page-load bootstrap and the tab recheck. Everything else — the Add Gig
+    // gate, the Book gate, a post-Stripe refresh — is a response to the user
+    // asking for something, and must still open, or those buttons become
+    // dead ends. An Event argument (if this is ever used as a handler) has
+    // no `auto`, so it counts as asked-for, which is the safe direction.
+    async function init(opts) {
+      const auto = !!(opts && opts.auto === true);
       // On edit pages, just show the return banner — don't show checklist
       const isEditPage = window.location.pathname.includes('-edit.html');
       if (isEditPage) {
@@ -437,7 +500,21 @@
       // BEFORE opening their own modals. Undefined = fetch pending;
       // true = incomplete (block); false = complete (allow).
       window._obNeedsSetup = !!(data && !data.all_complete);
-      if (!data || data.all_complete) return;
+      if (!data || data.all_complete) {
+        // Finished: the marker has nothing left to suppress, and leaving it
+        // behind would silence the list if a task later goes incomplete.
+        try { sessionStorage.removeItem(SENT_KEY); } catch (_) {}
+        return;
+      }
+
+      // Sent here by the list itself. The gate above still stands — this
+      // only declines to put the popup back on top of the page the user
+      // was just sent to. 2026-11-16.
+      if (auto && wasSentHereByChecklist()) {
+        checklistData = data;
+        setupRecheck();     // still armed, so a LATER page behaves normally
+        return;
+      }
 
       checklistData = data;
 
@@ -457,7 +534,13 @@
     // popup on demand (e.g. checkArtistPaymentMethod in
     // artist-stripe-payment.js when the user clicks Book without their
     // setup complete). One popup surface — no more competing modals.
-    window.showOnboardingChecklist = init;
+    // Explicitly asked for (a gate, a button, a post-action refresh): clear
+    // the "leave me alone" marker, because the user has just asked for the
+    // thing it suppresses.
+    window.showOnboardingChecklist = function () {
+      try { sessionStorage.removeItem(SENT_KEY); } catch (_) {}
+      return init();
+    };
 
     // Wait for DOM + page scripts, AND for the artist access check to settle.
     //
@@ -486,7 +569,7 @@
           if (waited > 10000) return;   // denied, or the check never resolved
           return setTimeout(poll, 150);
         }
-        init();
+        init({ auto: true });
       })();
     }
 

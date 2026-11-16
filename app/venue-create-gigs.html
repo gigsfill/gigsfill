@@ -2353,6 +2353,20 @@
 .sort-arrow:not(:empty) { opacity: 1; color: var(--cyan); }
 
 /* Email center messages */
+/* 2026-11-16: the Email Center's empty states render an inline <svg> with a
+   viewBox and no width/height (venue-email-center.js showNoArtistsMessage /
+   showNoVenuesMessage). These rules sized them -- and they existed ONLY in
+   app/venue-email-center.html, the standalone page the live UI does not
+   load. Embedded here, the icon fell back to the CSS default replaced-element
+   box, 300x150, stroked in currentColor at full opacity: a venue with no
+   preferred artists opened Send Email to a giant white graphic. Reported by
+   the owner on the first real venue's account, which has no preferred
+   artists yet. */
+.empty-state { text-align: center; padding: 40px 20px; color: var(--text-gray); }
+.empty-state svg { width: 56px; height: 56px; margin-bottom: 16px; opacity: 0.5; }
+.empty-state h3 { margin: 0 0 8px 0; color: var(--text); font-size: 1.125rem; }
+.empty-state p { margin: 0; font-size: 0.9375rem; }
+.loading { text-align: center; padding: 40px 20px; color: var(--text-gray); }
 .ec-msg-success { background: rgba(6,182,212,0.1); border: 1px solid var(--cyan); color: var(--cyan); padding: 14px 20px; border-radius: 8px; margin-bottom: 20px; }
 .ec-msg-error { background: rgba(220,53,69,0.1); border: 1px solid #dc3545; color: #ff6b6b; padding: 14px 20px; border-radius: 8px; margin-bottom: 20px; }
 
@@ -2476,7 +2490,7 @@
 </div>
 </div>
 </header>
-<script src="/app/static/js/user-dropdown.js?v=29"></script>
+<script src="/app/static/js/user-dropdown.js?v=30"></script>
 
 <div class="book-gigs-container" style="max-width: var(--container-max); margin: 0 auto; padding: 40px 20px;">
 
@@ -2797,8 +2811,18 @@
       <!-- 2026-09-29: venue-elected fee absorption. Optional and off by
            default. The value to the venue is the artist-facing badge —
            artists browsing gigs see which venues cover the fee, so this
-           is a recruiting lever, not just generosity. -->
-      <div class="setting-row" style="padding: 10px 14px; margin-bottom: 6px;">
+           is a recruiting lever, not just generosity.
+
+           2026-11-16: HIDDEN BY DEFAULT. There is nothing to cover while
+           the admin split charges the artist 0% — every artist already
+           keeps 100% of the listed pay, so the toggle buys nothing and
+           the copy below ("the fee is split between you and the artist,
+           the platform default") describes a split that no longer exists.
+           venue-create-gigs-init.js reveals the row when
+           /api/venues/{id}/billing-mode reports artist_rate_percent > 0.
+           Default-hidden on purpose: a JS error or a dead endpoint then
+           hides a meaningless choice rather than offering one. -->
+      <div class="setting-row" id="venueAbsorbsFeeRow" style="padding: 10px 14px; margin-bottom: 6px; display: none;">
         <div style="display: flex; align-items: flex-start; gap: 10px; flex: 1;">
           <label class="toggle-switch" style="flex-shrink: 0; margin-top: 2px;"><input type="checkbox" id="venue_absorbs_artist_fee" onchange="saveVenueAbsorbsArtistFee()"><span class="toggle-slider"></span></label>
           <span style="flex: 1; min-width: 0; color: var(--text-gray); font-size: 0.8rem; line-height: 1.4;">Cover the artist's share of the GigsFill fee <em style="color: var(--cyan);">(When ON: you pay the full platform fee and the artist receives 100% of the listed pay. Your gigs show a "Venue covers all fees — artist keeps 100%" badge to artists browsing, which tends to attract more and better applicants. When OFF: the fee is split between you and the artist, the platform default. Either way GigsFill's total fee is the same — this only changes who pays it.)</em></span>
@@ -4208,7 +4232,7 @@
 <script src="/app/static/js/venue-stripe-payment.js?v=33" defer></script>
 <script src="/app/static/js/venue-billing-mode.js?v=4" defer></script>
 <script src="/app/static/js/venue-payment-guard.js?v=4" defer></script>
-<script src="/app/static/js/onboarding-checklist.js?v=11" defer></script>
+<script src="/app/static/js/onboarding-checklist.js?v=12" defer></script>
 <script src="/app/static/js/messages.js?v=9"></script>
 <script src="/app/static/js/review-modal.js?v=3"></script>
 <script src="/app/static/js/artist-reviews.js?v=2"></script>
@@ -4241,7 +4265,7 @@
 </footer>
 
 <script src="/app/static/js/vanity-url-editor.js?v=4"></script>
-<script src="/app/static/js/venue-create-gigs-init.js?v=16"></script>
+<script src="/app/static/js/venue-create-gigs-init.js?v=17"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=5"></script>
 <script src="/app/static/js/maintenance-banner.js"></script>
 <script src="/app/static/js/gig-hover-card.js?v=25"></script>
