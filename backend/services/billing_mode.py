@@ -108,6 +108,74 @@ def current_mode(db, venue_id):
         return FULL_SERVICE
 
 
+# Suspensions that mean "GigsFill has no way to charge you", and nothing
+# else. A free trial makes these moot. A charge FAILURE, unpaid self-pay
+# fees and a chargeback deliberately are NOT in this list: those are
+# finance states that a trial must not wipe.
+NO_CARD_SUSPENSION_REASONS = (
+    "No payment card on file",
+    "Payment card removed",
+    "Payment card removed with booked gigs",
+)
+
+
+def card_required(db, venue_id):
+    """Does GigsFill need a usable payment method from this venue?
+
+    No, in two cases, for two different reasons:
+
+      * a DEMO venue (`is_test`) can never have one. It exists to be shown
+        to a real business, and every other payment surface already skips
+        it — "a mockup that opens on 'Venue Suspended' is worse than no
+        mockup" (2026-10-14).
+      * a FREE TRIAL is the absence of billing, not a billing mode. The
+        owner's rule, 2026-11-15: *"ideally, free trial bypasses card. then
+        as soon as I turn free trial off, the venue user should get the
+        popup checklist, with Payments as the one thing not done."*
+
+    **Self-pay is not exempt.** GigsFill does not touch the gig money
+    there, but it still bills the venue monthly for booking fees, and
+    `self_pay_billing` charges `stripe_payment_method_id` to do it.
+
+    Falls back to True — keep asking for a card — because that is the
+    direction in which GigsFill can still collect what it is owed.
+    """
+    try:
+        if db.execute(text("SELECT COALESCE(is_test, 0) FROM venues WHERE id = :v"),
+                      {"v": venue_id}).scalar():
+            return False
+        return not is_free_trial(db, venue_id)
+    except Exception as err:
+        logger.warning("card_required fell back for venue %s: %s", venue_id, err)
+        return True
+
+
+def clear_no_card_suspension(db, venue_id):
+    """Un-hide a venue that is suspended only for having no card.
+
+    `venues.payment_status = 'suspended'` is not cosmetic: it removes the
+    venue from public gig search and from the open-gig digest
+    (`routes/gigs.py`, `open_gig_digest.py`). So a venue put on a free
+    trial while carrying a no-card suspension would stay invisible, and
+    the trial would look broken for a reason nothing on screen explains.
+
+    Only the card-absence reasons are cleared — see
+    NO_CARD_SUSPENSION_REASONS. Returns True if a suspension was lifted.
+    """
+    reasons = ", ".join(f":r{i}" for i in range(len(NO_CARD_SUSPENSION_REASONS)))
+    params = {f"r{i}": r for i, r in enumerate(NO_CARD_SUSPENSION_REASONS)}
+    params["v"] = venue_id
+    res = db.execute(text(
+        "UPDATE venues SET payment_status = 'active', payment_suspended_at = NULL, "
+        "       payment_suspension_reason = NULL "
+        " WHERE id = :v AND payment_status = 'suspended' "
+        f"  AND payment_suspension_reason IN ({reasons})"), params)
+    if res.rowcount:
+        logger.info("venue %s: lifted a no-card suspension — no card is "
+                    "required of it", venue_id)
+    return bool(res.rowcount)
+
+
 def gig_end_utc(db, gig_id):
     """When this gig finishes, as naive UTC. None if it cannot be worked out.
 

@@ -2855,16 +2855,37 @@ def get_venue_payment_status(venue_id: int, user=Depends(get_current_user), db=D
         {"vid": venue_id}
     ).mappings().first()
     
-    # Auto-suspend if no card and status is active.
+    # Auto-suspend if no card and status is active — but only where a card
+    # is actually required.
     #
     # Never a demo venue. These exist to be shown to a real business, and a
     # mockup that opens on "Venue Suspended — you cannot create new gigs" is
     # worse than no mockup. Nothing can be charged on one anyway: a demo has
     # no payment method attached, every gig on it is ours, and `is_test`
     # keeps it out of search and out of every artist-facing email. 2026-10-14.
+    #
+    # And never a FREE TRIAL. 2026-11-15, the owner's rule: "ideally, free
+    # trial bypasses card." A suspension is not cosmetic — it hides the
+    # venue from public gig search and from the open-gig digest — so a
+    # trial venue was being hidden for owing nothing. An existing no-card
+    # suspension is lifted too, or starting a trial would leave the venue
+    # invisible with nothing on screen to explain it. `card_required`
+    # covers both cases; self-pay is NOT one of them, because GigsFill
+    # still bills it monthly. See services/billing_mode.py.
+    from backend.services import billing_mode as _bm
+    card_required = _bm.card_required(db, venue_id)
+
     status = venue["payment_status"] or "active"
-    if venue["is_test"]:
-        status = "active"
+    if not card_required:
+        if _bm.clear_no_card_suspension(db, venue_id):
+            db.commit()
+            status = "active"
+        elif status == "suspended":
+            # Suspended for a real finance reason (a failed charge, unpaid
+            # self-pay fees, a chargeback). A trial does not wipe that.
+            pass
+        else:
+            status = "active"
     elif not has_card and status == "active":
         db.execute(
             text("""UPDATE venues SET payment_status = 'suspended', 
@@ -2880,6 +2901,10 @@ def get_venue_payment_status(venue_id: int, user=Depends(get_current_user), db=D
         # The page uses this to skip the "add a card before creating gigs"
         # gate, which a demo venue can never satisfy.
         "is_test": bool(venue["is_test"]),
+        # ...and this to skip it for a free trial too, which is a real
+        # venue that simply owes nothing yet. One answer from the server,
+        # so the page never has to work out who gets billed.
+        "card_required": bool(card_required),
         "has_card": bool(has_card),
         "suspended_at": str(venue["payment_suspended_at"]) if venue["payment_suspended_at"] else None,
         "suspension_reason": venue["payment_suspension_reason"],

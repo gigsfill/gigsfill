@@ -1830,6 +1830,23 @@ async def toggle_venue_payment_override(request: Request, admin=Depends(check_ad
         # the Trial Mode option."
         _convert_upcoming_scheduled_to_free_trial(db, venue_id)
 
+        # 2026-11-15: a trial that leaves the venue hidden is a broken
+        # trial. `venues.payment_status = 'suspended'` removes it from
+        # public gig search and from the open-gig digest, so a venue put on
+        # a free trial while carrying a no-card suspension would owe
+        # nothing and still be invisible, with nothing on screen to
+        # explain it. Only the card-absence reasons are lifted — a failed
+        # charge or a chargeback survives. Self-pay is unaffected: it is
+        # still billed monthly, so it still needs a card.
+        try:
+            from backend.services import billing_mode as _bm_sus
+            if not _bm_sus.card_required(db, venue_id) \
+                    and _bm_sus.clear_no_card_suspension(db, venue_id):
+                db.commit()
+        except Exception as _sus_err:
+            logger.warning(f"no-card suspension not lifted for venue "
+                           f"{venue_id}: {_sus_err}")
+
     # Recalculate all pending transactions for this venue's gigs
     _recalculate_venue_pending_transactions(db, venue_id, suspend)
 

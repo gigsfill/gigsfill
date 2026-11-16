@@ -8,6 +8,26 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-15q (A free trial bypasses the card — and a Stripe customer was passing as one):**
+
+  The owner, on the venue taking over Wolfe Canyon: *"ideally, free trial bypasses card. then as soon as I turn free trial off, the venue user should get the popup checklist, with Payments as the one thing not done."*
+
+  **Asked what happens today, I ran her through both gates instead of reading them, and the answer was two bugs.**
+
+  **1. A Stripe customer was passing as a card.** The mandatory Payments task tested `stripe_customer_id`, and Stripe creates a customer the moment the Payments tab is opened — a `POST /setup-intent` in the log at 23:45 had minted `cus_VdU4k…` for venue 19 while `stripe_payment_method_id` stayed empty. So the task read **done** for a venue with no card, the Add Gig gate (`_obNeedsSetup`, venue.create-gigs.js:3363) let it through, and `/payment-status` then suspended it and **hid it from public gig search and the open-gig digest** — the worst order of events available: setup looks finished, a gig gets posted, nobody can see it. It now tests `stripe_payment_method_id`, which is what the charge path actually uses and what a card and a verified bank account both land in.
+
+  **2. A free trial was being asked for a card, and hidden for owing nothing.** `/payment-status` auto-suspends a real venue with no card and knew only about `is_test`. Venue 19 was on a free trial — the owner set it from Admin at 23:44 — and was sitting at `payment_status = 'suspended'`, reason *No payment card on file*, i.e. invisible, with nothing on screen to explain it.
+
+  **One question now answers both: `billing_mode.card_required(db, venue_id)`.** False for a demo venue (which can never have a card) and for a free trial (which is the absence of billing). **True for self-pay** — the trap in this change, because GigsFill stays out of the gig money there but still bills the venue monthly, and `self_pay_billing` charges `stripe_payment_method_id` to do it. Falls back to True, the direction in which GigsFill can still collect. The endpoint returns it as `card_required`, so neither page has to work out who gets billed, and `venue-payment-guard.js` and `checkVenuePaymentMethod` both read it.
+
+  **A suspension also had to be lifted, not just masked.** The old code left `payment_status = 'suspended'` in the database and reported "active" in the response — fine for the modal, useless for the two feeds that filter on the column. `clear_no_card_suspension` lifts it, for the three card-absence reasons only: *Payment failed: …*, *Self-pay platform fees unpaid: …* and *Chargeback filed …* are finance states and a trial must not wipe them. It runs from `/payment-status` and from the admin free-trial toggle, so the trial takes effect at once rather than on her next page load.
+
+  **The owner's second sentence needed no new code**, which is worth knowing: the checklist popup auto-shows whenever `all_complete` is false, on every page load, with no "dismissed" memory (`onboarding-checklist.js:440`). So turning the trial off makes Payments outstanding again and the popup follows. Driven end to end on a copy of production: trial on → `outstanding: nothing`, visible; trial off → **`outstanding: ['Payments']`**, popup shows, suspended and hidden; card added → clear.
+
+  **Five pre-existing tests failed, all of them correctly-behaved and wrongly-written.** `tests/test_demo_venue_not_suspended.py` pinned the 2026-11-11 demo fix by searching the shipped source for `if (data.is_test) {` and `if venue["is_test"]:` — the exact lines this generalised. The rule they protect still holds; a string assertion just cannot tell. Rewritten to drive the shipped guard and gate under node and to call the real endpoint, which also let it pin a case the string version could not see: **a demo venue already suspended is now let back out of the database**, not merely reported active.
+
+  1640 passing (`tests/test_venue_handover.py` 25, `tests/js/free_trial_card_gates.js` 19 browser assertions). Eight mutants planted across `card_required`, the reason list, the payments check, the endpoint branch, its payload and both page gates — eight caught. Doc sections updated: this changelog.
+
 - **2026-11-15p (The first demo venue became a real one — what had to be un-faked first):**
 
   The owner: *"wolfe canyon is in! can you convert the fake site we have now into a real site? i can then add he email address so she can take control."*

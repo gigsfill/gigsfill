@@ -533,7 +533,12 @@ function checkVenuePaymentMethod() {
   // blocks the single thing the demo is for. `_venuePaymentStatus` is set by
   // venue-payment-guard.js from /api/stripe/venue/{id}/payment-status on
   // every page load. 2026-10-14.
-  if (window._venuePaymentStatus && window._venuePaymentStatus.is_test) return true;
+  // 2026-11-15: and a FREE TRIAL, for the same reason one step removed —
+  // it owes nothing, so a card cannot be the price of posting a gig. The
+  // server answers that with `card_required`, which covers is_test too.
+  if (window._venuePaymentStatus &&
+      (window._venuePaymentStatus.is_test ||
+       window._venuePaymentStatus.card_required === false)) return true;
 
   var cardDisplay = document.getElementById('venueCurrentCard');
   if (cardDisplay && cardDisplay.style.display !== 'none') {

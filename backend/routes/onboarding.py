@@ -147,18 +147,36 @@ def _venue_payments_description(db, venue_id, default):
                 "artists directly, so this card is only billed for your "
                 "monthly GigsFill booking fee.")
     if mode == bm.FREE_TRIAL:
-        return ("Enter your Venue's credit card with Stripe. Nothing is "
-                "charged to it while your free trial runs.")
+        # Nothing to do, not "do this but it won't be charged": on a free
+        # trial this task is already satisfied (see _check_venue_mandatory),
+        # and it becomes outstanding the moment the trial is turned off.
+        return ("Nothing to do while your free trial runs — GigsFill charges "
+                "you nothing at all. We'll ask for a card when the trial ends.")
     return default
 
 
 def _check_venue_mandatory(db, entity_id, task_key):
     """Check if a mandatory venue task is actually complete"""
     if task_key == "payments":
+        # 2026-11-15, found on the first real venue. This used to test
+        # `stripe_customer_id`, which Stripe creates the moment the Payments
+        # tab is opened — so the mandatory task read "done" for a venue with
+        # NO CARD (`cus_…` present, `pm_…` empty), the Add Gig gate let them
+        # through, and `/payment-status` then suspended them and hid their
+        # listings from search. What the charge path actually needs is a
+        # usable payment method, which a card and a verified bank account
+        # both land in.
+        from backend.services import billing_mode as bm
+        if not bm.card_required(db, entity_id):
+            # A demo venue can never have one; a free trial is the absence
+            # of billing. Turning the trial off makes this task outstanding
+            # again, which is what pops the checklist.
+            return True
         row = db.execute(text("""
-            SELECT stripe_customer_id FROM entity_payment_settings
+            SELECT stripe_payment_method_id FROM entity_payment_settings
             WHERE entity_type = 'venue' AND entity_id = :eid
-            AND stripe_customer_id IS NOT NULL AND stripe_customer_id != ''
+            AND stripe_payment_method_id IS NOT NULL
+            AND stripe_payment_method_id != ''
         """), {"eid": entity_id}).fetchone()
         return row is not None
 

@@ -25,7 +25,12 @@
       // away from the status it was given: `!data.has_card` fires even when
       // the status it just read says "active". So every demo venue opened on
       // "Venue Suspended -- you cannot create new gigs". 2026-11-11.
-      if (data.is_test) {
+      // 2026-11-15: `card_required` extends the same escape to a FREE
+      // TRIAL, which is a real venue that owes nothing yet — the owner's
+      // rule, "free trial bypasses card". The server decides, so this page
+      // never has to work out who gets billed; it covers `is_test` too,
+      // and the older flag stays for a response cached before the deploy.
+      if (data.is_test || data.card_required === false) {
         window._venuePaymentStatus = data;
         dismissSuspensionModal();
         suspensionActive = false;
