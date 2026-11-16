@@ -380,3 +380,66 @@ def test_the_tool_still_ranks_the_rows_these_tests_rely_on():
     for a, b in (("Type", "Lineup"), ("Lineup", "Styles"), ("Styles", "Notes"),
                  ("Notes", "Capacity"), ("Address", "Date"), ("Venue", "Address")):
         assert ranks[a] < ranks[b], f"the tool no longer puts {a} before {b}"
+
+
+# ── atomic placeholders: known issue 25 ───────────────────────────────
+
+def test_text_placeholders_are_made_atomic_for_the_editor():
+    """Known issue 25: styling text containing `{{venue_name}}` made the
+    editor wrap a <span> around half of it, `render_template` then failed its
+    literal match, and the raw placeholder went out in the email. TinyMCE 6
+    treats `.mceNonEditable` as one unit in core, so a formatter cannot get
+    inside one. Behaviour is driven in tests/js/email_template_shield.js."""
+    src = SHIELD.read_text(encoding="utf-8")
+    assert "mceNonEditable" in src
+    assert "data-gf-var" in src
+
+
+def test_the_chip_is_visible_rather_than_hidden():
+    """A placeholder the admin cannot see is worse than one they can break."""
+    editor = EDITOR.read_text(encoding="utf-8")
+    assert ".gf-var {" in editor, "the chip has no styling, so it reads as plain text"
+
+
+def test_save_refuses_a_split_placeholder():
+    src = EDITOR.read_text(encoding="utf-8")
+    body = src[src.index("function _guardConditionals(body)"):]
+    body = body[:body.index("function _fromEditor")]
+    assert "splitPlaceholders" in body
+    assert body.index("splitPlaceholders") < body.index("emptyConditionals") or \
+        "if (split.length)" in body, "the split check must actually gate the save"
+
+
+def test_the_refusal_says_what_to_do_about_it():
+    src = EDITOR.read_text(encoding="utf-8")
+    body = src[src.index("function _guardConditionals(body)"):]
+    body = body[:body.index("function _fromEditor")]
+    assert "literal text" in body, "the admin is not told what goes wrong"
+    assert "clear its formatting" in body, "the admin is not told how to fix it"
+
+
+def test_no_shipped_template_has_a_split_placeholder():
+    """If one ever does, every email built from it prints the placeholder."""
+    from backend.email_templates import TEMPLATES
+    split = re.compile(r'\{(?:<[^>]*>|\s)*\{(?:[^{}<>]|<[^>]*>)*?\}(?:<[^>]*>|\s)*\}')
+    bad = {}
+    for key, tpl in TEMPLATES.items():
+        for field in ("subject", "body"):
+            for m in split.finditer(tpl[field] or ""):
+                if "<" in m.group(0):
+                    bad.setdefault(key, []).append(m.group(0)[:60])
+    assert not bad, f"split placeholders: {bad}"
+
+
+def test_render_template_really_does_need_an_intact_placeholder(db):
+    """The premise. If substitution ever became tolerant of inline markup,
+    the chips and the guard would be belt without braces."""
+    from backend.email_service import EmailService
+    render = EmailService(db).render_template
+    out = render('{<span style="font-size:18px">{venue_name}}</span>',
+                 {"venue_name": "Wolfe Canyon"})
+    assert "Wolfe Canyon" not in out, (
+        "render_template now tolerates a split placeholder; the guard could "
+        "be relaxed, but check what it does to conditionals first")
+    intact = render("{{venue_name}}", {"venue_name": "Wolfe Canyon"})
+    assert "Wolfe Canyon" in intact

@@ -84,6 +84,7 @@
   }
   // The elements whose child text gets foster-parented out of the table.
   var TABLE_CTX = { TABLE: 1, TBODY: 1, THEAD: 1, TFOOT: 1, TR: 1 };
+  var CHIP_CLASS = 'mceNonEditable gf-var';
 
   function _doc(dom) {
     if (dom && dom.createElement) return dom;
@@ -121,14 +122,40 @@
     });
     var host = _host(d, shielded);
 
-    // 2. Un-shield the ones that are NOT in table context — those are
-    //    ordinary text the admin has to be able to see and type around.
+    // 2. The ones NOT in table context become ATOMIC CHIPS — visible, but
+    //    a single indivisible node.
+    //
+    //    Known issue 25 in the reference doc, reported by admins: styling
+    //    text that contains a placeholder makes the editor wrap a <span>
+    //    around HALF of it, so `{{venue_name}}` is saved as
+    //    `{<span style="font-size:18px">{venue_name}}</span>`. Nothing looks
+    //    wrong in the editor. `email_service.render_template` matches
+    //    `{{venue_name}}` literally, finds nothing, and the raw placeholder
+    //    goes out in the email.
+    //
+    //    TinyMCE 6 treats `.mceNonEditable` as one unit in core — no plugin
+    //    — so a formatter cannot get inside it and a caret cannot land
+    //    mid-placeholder. fromEditor unwraps them again.
     _comments(d, host).forEach(function (c) {
       if (c.nodeValue.indexOf(MARK) !== 0) return;
       var parent = c.parentNode;
       if (parent && TABLE_CTX[parent.nodeName]) return;      // keep shielded
-      c.parentNode.replaceChild(
-        d.createTextNode(c.nodeValue.slice(MARK.length)), c);
+      // Already chipped: this is a second pass over editor content. Put the
+      // text back and leave the existing chip alone, or chips nest one layer
+      // deeper on every open. Caught by the idempotence test, which is the
+      // second time that check has earned its place in this file.
+      if (parent && parent.getAttribute &&
+          parent.getAttribute('data-gf-var') !== null) {
+        parent.replaceChild(
+          d.createTextNode(c.nodeValue.slice(MARK.length)), c);
+        return;
+      }
+      var chip = d.createElement('span');
+      chip.className = CHIP_CLASS;
+      chip.setAttribute('data-gf-var', '1');
+      chip.setAttribute('contenteditable', 'false');
+      chip.textContent = c.nodeValue.slice(MARK.length);
+      parent.replaceChild(chip, c);
     });
 
     // 3. Fold `{{#x}} <tr>… {{/x}}` onto the rows themselves.
@@ -200,9 +227,48 @@
       }
     }
 
-    // 2. Every remaining shield becomes plain text again.
-    return host.innerHTML.replace(
+    // 2. Chips become plain text again. textContent, not innerHTML, so a
+    //    style the editor did manage to apply INSIDE one is discarded rather
+    //    than saved into the middle of a placeholder.
+    var chips = Array.prototype.slice.call(host.querySelectorAll('[data-gf-var]'));
+    chips.forEach(function (chip) {
+      chip.parentNode.replaceChild(d.createTextNode(chip.textContent), chip);
+    });
+
+    // 3. Every remaining shield becomes plain text again.
+    var out = host.innerHTML.replace(
       /<!--gf:(\{\{[^{}]*\}\})-->/g, function (_, tag) { return tag; });
+
+    return out;
+  }
+
+  // A placeholder with markup anywhere inside it, braces included. The
+  // reported shape is `{<span style="font-size:18px">{venue_name}}</span>`:
+  // the editor's <span> landed BETWEEN the two opening braces, so a pattern
+  // anchored on a literal `{{` sees nothing wrong.
+  var SPLIT_RE =
+    /\{(?:<[^>]*>|\s)*\{((?:[^{}<>]|<[^>]*>)*?)\}(?:<[^>]*>|\s)*\}/g;
+
+  /**
+   * Placeholders broken apart by inline markup, as they currently read.
+   *
+   * Detection only, deliberately. Rewriting the braces back together would
+   * strip an opening tag and leave its close behind, unbalancing the markup
+   * around it -- so the editor PREVENTS the split (atomic chips, see
+   * toEditor) and the save REFUSES anything that arrives split anyway, from
+   * a paste or from a template the old editor already mangled. Refusing says
+   * which placeholder and leaves the admin a code view to fix it in; a
+   * silent half-repair would not.
+   */
+  function splitPlaceholders(html) {
+    var out = [];
+    String(html == null ? '' : html).replace(SPLIT_RE, function (whole, inner) {
+      if (whole.indexOf('<') !== -1) {
+        out.push(inner.replace(/<[^>]*>/g, '').trim());
+      }
+      return whole;
+    });
+    return out;
   }
 
   /**
@@ -247,6 +313,7 @@
   return {
     toEditor: toEditor,
     fromEditor: fromEditor,
+    splitPlaceholders: splitPlaceholders,
     tags: tags,
     emptyConditionals: emptyConditionals,
     unbalancedConditionals: unbalancedConditionals,

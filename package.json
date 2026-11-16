@@ -1,0 +1,11 @@
+{
+  "name": "gigsfill-dev",
+  "private": true,
+  "description": "Dev-only: the frontend is vanilla JS served straight from app/ and there is NO build step. This file exists so `npm install` restores the one package the TEST SUITE needs.",
+  "scripts": {
+    "test:js": "for f in tests/js/*.js; do echo \"== $f\"; node \"$f\" || exit 1; done"
+  },
+  "devDependencies": {
+    "jsdom": "29.1.1"
+  }
+}

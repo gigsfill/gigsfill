@@ -104,11 +104,23 @@ check('a repeated save does not grow the body', grew.length === 0, grew.slice(0,
 // ── tags outside tables stay visible ──────────────────────────────────────
 // Hiding {{artist_name}} inside a comment would make the editor useless for
 // the thing it is actually for.
-// A tag inside a <td> is ordinary content and must stay readable. A bare
-// tag sitting in table context ({{slots_html}}, {{fee_row}}, {{line_items}})
-// has nowhere valid to live and is SUPPOSED to ride as a comment.
-const inCell = h => (h.match(/<t[dh][^>]*>[^<]*\{\{\w+\}\}/g) || []).length;
-const hidden = keys.filter(k => inCell(S.toEditor(BODIES[k], dom)) < inCell(BODIES[k]));
+// A tag inside a <td> is ordinary content and must stay READABLE -- as text
+// the admin can see, whether or not it is wrapped in an atomic chip. A bare
+// tag sitting in table context ({{slots_html}}, {{slots_table_rows}},
+// {{line_items}}) has nowhere valid to live and is SUPPOSED to ride as a
+// comment.
+// The placeholders that sit inside a cell in the SOURCE -- these are the
+// ones the admin reads and edits, so every one must still be visible text in
+// the editor. Tags that only ever appear bare in table context are excluded:
+// those are the row emitters, and riding as a comment is the point of them.
+const inCellNames = h => new Set(
+  (String(h).match(/<t[dh][^>]*>[^<]*(\{\{\w[^{}]*\}\})/g) || [])
+    .map(m => m.match(/\{\{\w[^{}]*\}\}/)[0]));
+const uncommented = h => String(h).replace(/<!--[\s\S]*?-->/g, '');
+const hidden = keys.filter(k => {
+  const ed = uncommented(S.toEditor(BODIES[k], dom));
+  return [...inCellNames(BODIES[k])].some(tag => ed.indexOf(tag) === -1);
+});
 check('ordinary {{vars}} in text stay visible in the editor', hidden.length === 0,
       hidden.slice(0, 5).join(', '));
 
@@ -156,10 +168,52 @@ check('unbalancedConditionals spots a missing close',
 check('unbalancedConditionals accepts a well-formed pair',
       S.unbalancedConditionals('{{#a}}<tr></tr>{{/a}}').length === 0);
 check('toEditor is idempotent', (function () {
-  const k = keys[0];
-  const once = S.toEditor(BODIES[k], dom);
-  return S.toEditor(once, dom) === once;
+  // Every template, not just one: a second open must not chip a chip.
+  const bad = keys.filter(k => {
+    const once = S.toEditor(BODIES[k], dom);
+    return S.toEditor(once, dom) !== once;
+  });
+  if (bad.length) console.log('        ' + bad.slice(0, 5).join(', '));
+  return bad.length === 0;
 })());
+
+// ── atomic placeholders (known issue 25) ──────────────────────────────────
+(function () {
+  const withVar = keys.filter(k => /<t[dh][^>]*>[^<]*\{\{\w+\}\}/.test(BODIES[k]));
+  check('text placeholders reach the editor as atomic chips',
+        withVar.length > 0 &&
+        withVar.every(k => /data-gf-var/.test(S.toEditor(BODIES[k], dom))));
+  check('the chip is the class TinyMCE treats as one unit',
+        /mceNonEditable/.test(S.toEditor(BODIES[withVar[0]], dom)));
+  check('chips do not survive into the saved body',
+        !/data-gf-var|mceNonEditable/.test(save(BODIES[withVar[0]])));
+
+  // The reported damage, in all three shapes it takes.
+  const shapes = {
+    'span between the braces': '<p>{<span style="font-size:18px">{venue_name}}</span></p>',
+    'span around the tail':    '<p>{{venue_name<b>}}</b></p>',
+    'span inside the name':    '<p>{{venue<i>_name</i>}}</p>',
+  };
+  Object.keys(shapes).forEach(name => {
+    check('a placeholder split by a ' + name + ' is detected',
+          S.splitPlaceholders(shapes[name]).length === 1,
+          JSON.stringify(S.splitPlaceholders(shapes[name])));
+  });
+  check('a clean body has no split placeholders',
+        keys.every(k => S.splitPlaceholders(BODIES[k]).length === 0),
+        JSON.stringify(keys.filter(k => S.splitPlaceholders(BODIES[k]).length).slice(0, 4)));
+
+  // A style applied INSIDE a chip is discarded rather than saved into the
+  // middle of a placeholder.
+  const ed = dom.createElement('div');
+  ed.innerHTML = S.toEditor('<p>Hello {{venue_name}}</p>', dom);
+  const chip = ed.querySelector('[data-gf-var]');
+  chip.innerHTML = '{<span style="font-size:18px">{venue_name}}</span>';
+  const saved = S.fromEditor(ed.innerHTML, dom);
+  check('a style forced inside a chip does not reach the saved body',
+        saved.indexOf('{{venue_name}}') !== -1 && saved.indexOf('<span') === -1,
+        JSON.stringify(saved));
+})();
 
 // ── the save guard, driven rather than grepped ────────────────────────────
 // Sliced out of the shipped file and run for real. A text-presence test let

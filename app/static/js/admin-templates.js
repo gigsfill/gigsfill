@@ -110,6 +110,12 @@
         // Conditional rows are otherwise indistinguishable from fixed ones,
         // and deleting one deletes a rule the admin cannot see.
         'tr[data-gf-if] { outline: 1px dashed rgba(245,158,11,0.55); }' +
+        // A placeholder is one atomic thing, and looking like one is how the
+        // admin knows not to try to edit half of it.
+        '.gf-var { background: rgba(6,182,212,0.18); border: 1px solid ' +
+          'rgba(6,182,212,0.45); border-radius: 4px; padding: 0 3px; ' +
+          'white-space: nowrap; font-family: ui-monospace, monospace; ' +
+          'font-size: 0.92em; cursor: default; }' +
         'tr[data-gf-if] > td:first-child::before {' +
           'content: "if " attr(data-gf-if-label); display: none; }',
       setup: function (editor) {
@@ -151,6 +157,21 @@
     if (!S) return null;
     var empty = S.emptyConditionals(body);
     var unbal = S.unbalancedConditionals(body);
+    var split = S.splitPlaceholders(body);
+    // Known issue 25: a placeholder with markup through the middle of it
+    // renders as literal text in the email, because render_template matches
+    // `{{name}}` exactly. The chips in toEditor stop the editor creating
+    // these; this catches one that arrived by paste, or from a template the
+    // old editor already mangled.
+    if (split.length) {
+      return 'Not saved \u2014 ' + split.length + ' placeholder' +
+             (split.length === 1 ? ' has' : 's have') +
+             ' formatting through the middle of ' +
+             (split.length === 1 ? 'it' : 'them') + ': ' +
+             split.map(function (x) { return '{{' + x + '}}'; }).join(', ') +
+             '. It would print as literal text in the email. Select the ' +
+             'placeholder, clear its formatting, and save again.';
+    }
     if (!empty.length && !unbal.length) return null;
     var what = empty.length
       ? 'now wrap nothing: ' + empty.map(function (x) { return '{{#' + x + '}}'; }).join(', ')
