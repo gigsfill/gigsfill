@@ -19,7 +19,7 @@ from sqlalchemy import text
 from backend.db import get_db
 from backend.routes.auth import get_current_user
 from backend.services import gig_pay as gp
-from backend.utils import check_venue_access
+from backend.utils import check_venue_access, get_venue_timezone
 
 logger = logging.getLogger("gigsfill.lineup_fees")
 router = APIRouter()
@@ -200,6 +200,185 @@ def lineup_choices(gig_id: int, request: Request,
 
 # ── the venue's post-show correction ──────────────────────────────────────
 
+def _payout_hour(db):
+    """The hour the payout sweep charges the card, in the venue's own clock.
+
+    Read from the same `platform_settings` keys the scheduler reads rather
+    than calling `payout_scheduler.get_payout_time()`, which opens its own
+    raw connection; this request already has a session. The 17 default
+    matches it, so the two cannot disagree about the ordinary case.
+    """
+    try:
+        rows = db.execute(
+            text("""SELECT setting_key, setting_value FROM platform_settings
+                     WHERE setting_key IN ('payment_processing_hour',
+                                           'payout_time')""")
+        ).mappings().all()
+        vals = {r["setting_key"]: r["setting_value"] for r in rows}
+        if vals.get("payment_processing_hour"):
+            return int(vals["payment_processing_hour"]), 0
+        if vals.get("payout_time"):
+            parts = str(vals["payout_time"]).strip().split(":")
+            return int(parts[0]), int(parts[1])
+    except Exception:
+        pass
+    return 17, 0
+
+
+def _window_text(db, venue_id, scheduled_process_at, gig_date):
+    """When this correction stops being possible, in the venue's own clock.
+
+    The venue put it as "before 5pm the next day", and that is exactly
+    right: the sweep charges the card at `payment_processing_hour`
+    venue-local the day after the gig, and the charge leaving 'scheduled'
+    is the thing that closes the endpoint. So the GATE stays money-state
+    (see `relineup_slot` for why a deadline in hours would be wrong) while
+    the UI can still name the deadline, which is what the manager counting
+    the till actually needs to know.
+
+    Prefers the parent charge's own `scheduled_process_at` -- the real
+    instant the sweep will act on, already adjusted for whatever that
+    booking stored -- and only computes the day-after figure when no charge
+    row exists yet.
+    """
+    from datetime import datetime, timedelta, timezone as _tz
+    try:
+        tz = get_venue_timezone(db, venue_id)
+    except Exception:
+        return None, ""
+
+    dt = None
+    if scheduled_process_at:
+        raw = scheduled_process_at
+        if isinstance(raw, str):
+            try:
+                dt = datetime.fromisoformat(raw.replace("Z", "").strip())
+            except ValueError:
+                dt = None
+        else:
+            dt = raw
+        # Stored naive-UTC by convention (see utils.venue_local_to_utc_naive),
+        # so it has to be stamped UTC before it can be read in venue time --
+        # treating it as local would move the deadline by the offset.
+        if dt is not None:
+            dt = dt.replace(tzinfo=_tz.utc).astimezone(tz)
+
+    if dt is None and gig_date:
+        hour, minute = _payout_hour(db)
+        try:
+            y, m, d = (int(x) for x in str(gig_date)[:10].split("-"))
+            dt = (datetime(y, m, d, hour, minute, tzinfo=tz)
+                  + timedelta(days=1))
+        except (TypeError, ValueError):
+            return None, ""
+
+    if dt is None:
+        return None, ""
+    # %-I is glibc; the droplet is Linux, and the tests pin the shape.
+    return dt.isoformat(), dt.strftime("%-I:%M %p %a, %b %-d")
+
+
+@router.get("/api/gigs/{gig_id}/slots/{slot_id}/relineup-options")
+def relineup_options(gig_id: int, slot_id: int,
+                     user=Depends(get_current_user), db=Depends(get_db)):
+    """What the venue may correct this slot to, and what each one pays.
+
+    Venue-facing, and deliberately NOT `/lineup-choices`: that one resolves
+    against the signed-in artist's own `band_formats` and checks the caller
+    owns that artist, so a venue calling it for its booked act gets a 403.
+    The question here is a different one anyway -- not "what may this act
+    book" but "what turned up, and what does the gig pay for it".
+
+    Offers all four lineups, because the act that walked in is a fact and
+    not a menu: a duo can turn up on a gig that only advertised Trio and
+    Full Band, and the manager still has to be able to say so. `priced`
+    marks the rungs the gig actually set, so the UI can show that an
+    unpriced one falls back to the flat figure (`base_pay_cents`) rather
+    than looking like a fee somebody chose.
+    """
+    gig = db.execute(
+        text("""SELECT g.id, g.venue_id, g.date, g.pay, g.band_formats,
+                       g.artist_type, g.pay_solo, g.pay_duo, g.pay_trio,
+                       g.pay_full_band
+                  FROM gigs g WHERE g.id = :gid"""),
+        {"gid": gig_id}
+    ).mappings().first()
+    if not gig:
+        raise HTTPException(404, "Gig not found")
+    check_venue_access(db, gig["venue_id"], user.id)
+
+    # No join to `artists` here, deliberately. `SLOT_PRICING_SELECT` is a
+    # list of UNQUALIFIED column names -- `artist_type, band_formats, pay,
+    # pay_solo, ...` -- and `artists` carries a `band_formats` of its own, so
+    # joining it makes the select ambiguous and SQLite refuses the whole
+    # query. The artist's name is one more cheap lookup.
+    slot = db.execute(
+        text(f"""SELECT gs.id, gs.slot_number, gs.artist_id, gs.booked_lineup,
+                        gs.status, gs.deal_type, {gp.SLOT_PRICING_SELECT}
+                   FROM gig_slots gs
+                  WHERE gs.id = :sid AND gs.gig_id = :gid"""),
+        {"sid": slot_id, "gid": gig_id}
+    ).mappings().first()
+    if not slot:
+        raise HTTPException(404, "Slot not found")
+
+    gig_d, slot_d = dict(gig), dict(slot)
+    slot_d["artist_name"] = db.execute(
+        text("SELECT name FROM artists WHERE id = :aid"),
+        {"aid": slot_d.get("artist_id")}
+    ).scalar() if slot_d.get("artist_id") else None
+
+    parent = db.execute(
+        text("""SELECT status, scheduled_process_at FROM transactions
+                 WHERE gig_id = :gid AND transaction_type = 'venue_charge'
+                   AND status NOT IN ('payment_cancelled')
+                 ORDER BY id DESC LIMIT 1"""),
+        {"gid": gig_id}
+    ).mappings().first()
+    parent_status = parent["status"] if parent else None
+
+    # The same money-state test `relineup_slot` enforces, so the button and
+    # the endpoint cannot disagree about whether the window is open. Kept as
+    # one expression in one module for that reason.
+    editable, blocked = True, None
+    if not slot_d.get("artist_id"):
+        editable, blocked = False, "Nothing is booked on this slot."
+    elif parent_status is not None and parent_status not in (
+            "scheduled", "test", "free_trial"):
+        editable = False
+        blocked = (f"The venue charge has already moved past 'scheduled' "
+                   f"(currently '{parent_status}') — contact admin to revise "
+                   f"this booking.")
+
+    ladder = gp.ladder_for(gig_d, slot_d)
+    closes_at, closes_at_text = _window_text(
+        db, gig["venue_id"],
+        parent["scheduled_process_at"] if parent else None, gig["date"])
+
+    return {
+        "slot_number": slot_d.get("slot_number"),
+        "artist_name": slot_d.get("artist_name") or "",
+        "booked_lineup": slot_d.get("booked_lineup") or None,
+        "current_pay_cents": gp.base_pay_cents(
+            gig_d, slot_d.get("booked_lineup"), slot_row=slot_d),
+        # A gig that prices every lineup the same has nothing to correct
+        # here -- the figure does not move -- so the UI can stay away
+        # rather than offering a control that changes only a label.
+        "has_ladder": gp.has_ladder(gig_d, slot_d),
+        "choices": [
+            {"lineup": l,
+             "pay_cents": gp.base_pay_cents(gig_d, l, slot_row=slot_d),
+             "priced": l in ladder}
+            for l in gp.LINEUPS
+        ],
+        "editable": editable,
+        "blocked_reason": blocked,
+        "closes_at": closes_at,
+        "closes_at_text": closes_at_text,
+    }
+
+
+
 @router.post("/api/gigs/{gig_id}/slots/{slot_id}/relineup")
 def relineup_slot(gig_id: int, slot_id: int, data: dict,
                   user=Depends(get_current_user), db=Depends(get_db)):
@@ -297,5 +476,42 @@ def relineup_slot(gig_id: int, slot_id: int, data: dict,
 
     db.commit()
     logger.info("[RELINEUP] gig %s slot %s: %s", gig_id, slot_id, _note)
+
+    # Tell the artist. Their pay just moved without their involvement --
+    # they agreed to $400 as a full band and this can settle them at $200 --
+    # and until this endpoint had a UI nobody could reach it, so no artist
+    # was ever affected and the silence cost nothing. A button changes that
+    # on the first use, which is why the dispatch lands with the button.
+    #
+    # Reuses the gig-edited pair rather than a new template: both already
+    # read the slot's `booked_lineup` and `pay` off the row this function
+    # just wrote (email_dispatch.py:1145), so the mail states the corrected
+    # lineup and the corrected figure with nothing further to keep in sync.
+    # door_settle.py mails both sides for the same reason -- a post-show
+    # figure that changes what somebody is paid is not a silent edit.
+    #
+    # Only when something actually moved: re-filing the lineup already on
+    # the row is a no-op the venue should not have to explain to the artist.
+    if gp.canonical_lineup(old_lineup) != lineup:
+        try:
+            from backend.services.notification_service import notify_gig_edited
+            from backend.services.email_dispatch import send_gig_edited_emails
+            _v = db.execute(
+                text("""SELECT v.venue_name, g.date FROM gigs g
+                         JOIN venues v ON v.id = g.venue_id
+                        WHERE g.id = :gid"""),
+                {"gid": gig_id}
+            ).mappings().first()
+            if _v:
+                notify_gig_edited(db, gig_id, venue_id, _v["venue_name"],
+                                  str(_v["date"]))
+                send_gig_edited_emails(db, gig_id)
+        except Exception as err:
+            # Best-effort, exactly as door_settle treats its summary mail:
+            # the correction is committed and the books are right, and a
+            # mail failure must not hand the venue a 500 that invites a
+            # second attempt against an already-corrected slot.
+            logger.warning("[RELINEUP] gig %s notify failed: %s", gig_id, err)
+
     return {"ok": True, "lineup": lineup, "pay_cents": new_cents,
             "previous_lineup": old_lineup}

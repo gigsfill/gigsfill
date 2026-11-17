@@ -1000,6 +1000,36 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
     }
   }
 
+  // Correct the Lineup (2026-11-17) — the other post-show money control,
+  // so it sits where the venue already found that one: inline on the slot
+  // row it re-prices, not in modal-actions.
+  //
+  // Only on a LADDERED slot: where the gig pays one figure whatever walks
+  // in, there is nothing to re-price and the button would change a label.
+  // Never on a door slot, which is priced by its guarantee and its share
+  // and settles through Add Door Receipts instead (gig_pay.ladder_for
+  // returns {} for one, so the two buttons can never both apply).
+  //
+  // The window is money-state, so the button cannot know from here whether
+  // it is still open — `relineup-options` answers that, and says why not.
+  if (vType === 'venue' && slot.status === 'booked'
+      && slot.deal_type !== 'door' && slot.artist_id) {
+    // `_ladderRungsFor`, not a fresh read of `slot.pay_ladder || data.pay_ladder`:
+    // every slot carries the key, and an EMPTY array is an answer meaning
+    // "this slot has no rungs" (gig_modal.py:780). Falling back to the gig's
+    // list on an empty one is precisely how the band's range came to sit on
+    // the DJ's slot, and it would have put this button there too.
+    const _rungs = _ladderRungsFor(slot, data, true);
+    const _started = _slotStartDt && _slotStartDt <= new Date();
+    if (_started && _rungs.length) {
+      payHtml += ` <button type="button" onclick="event.stopPropagation(); if (window.gfOpenRelineup) window.gfOpenRelineup(${Number(data.id) || 0}, ${Number(slot.id) || 0});"
+        style="margin-left:6px;padding:2px 10px;background:rgba(245,158,11,0.10);border:1px solid rgba(245,158,11,0.35);border-radius:4px;color:#fbbf24;font-size:0.72rem;cursor:pointer;font-weight:600;white-space:nowrap;"
+        title="Booked a full band and a duo turned up? Re-price this slot for the lineup that actually played. Works until the payout sweep charges your card the day after the gig.">
+        Correct Lineup
+      </button>`;
+    }
+  }
+
   // Type / formats / styles for slot.artist_type — shown on its own line so
   // the header row stays uncluttered. Mirrors the venue-side three-line
   // layout (Slot N · time · pay  /  type info  /  artist row).

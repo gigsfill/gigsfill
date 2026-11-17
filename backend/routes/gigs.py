@@ -6602,7 +6602,9 @@ def approve_booking(gig_id: int, request: Request, db=Depends(get_db), user=Depe
                     f"[APPROVE] gig {gig_id} backstop slot promotion could not "
                     f"resolve a lineup for artist {artist_id} ({_bs_err.detail}) "
                     f"— slot booked with the gig's base pay and no lineup term "
-                    f"on its contract. Venue can correct via /relineup."
+                    f"on its contract. The venue can fix this with Correct "
+                    f"Lineup on the slot row (relineup_slot), until the "
+                    f"payout sweep charges the card."
                 )
             db.execute(
                 text("""UPDATE gig_slots
