@@ -4149,7 +4149,10 @@ def admin_email_onboarding_link(artist_id: int, admin=Depends(check_admin), db=D
             "is_healthy": False,
         }
         from backend.services.connect_health import _maybe_email_artist
-        sent = _maybe_email_artist(conn, artist_id, snap)
+        # force=True: this IS the admin saying send it now, so it
+        # bypasses the debounce (cleared above) and the post-escalation
+        # stop in _maybe_email_artist.
+        sent = _maybe_email_artist(conn, artist_id, snap, force=True)
         try:
             from backend.utils import log_admin_action
             log_admin_action(

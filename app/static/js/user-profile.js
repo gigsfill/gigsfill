@@ -1359,7 +1359,28 @@ function populateModalStates() {
 }
 
 // v81: Open Add Artist Modal
+/* Put a creation modal's submit button back the way it was.
+   2026-11-17, reported as "kept Creating... and never came back. Tried
+   several times." The create itself worked -- the POST returned 200 and
+   the artist was in the database -- but the success path calls
+   close*Modal(), which hides the modal and resets the FIELDS and never
+   touched the button. So the button stayed `disabled` reading
+   "Creating...", and because the modal is a single node reused for the
+   next create, the next one was impossible: the button was already dead
+   when it reopened. Nothing reached the server, which is why the journal
+   shows one POST against several attempts.
+   Called on both open and close: close covers the success path, Cancel and
+   the X, and open covers anything that hides the modal without going
+   through close. */
+function resetCreateButton(modalId, label) {
+  const btn = document.querySelector('#' + modalId + ' .btn.primary[onclick*="submit"]');
+  if (!btn) return;
+  btn.disabled = false;
+  btn.textContent = label;
+}
+
 async function openAddArtistModal() {
+  resetCreateButton('addArtistModal', 'Create Artist');
   populateModalStates();
   
   // v81: Populate booking contact with actual user info
@@ -1391,6 +1412,7 @@ async function openAddArtistModal() {
 // v80: Close Add Artist Modal
 function closeAddArtistModal() {
   document.getElementById('addArtistModal').style.display = 'none';
+  resetCreateButton('addArtistModal', 'Create Artist');
   // Reset form
   document.getElementById('modal_artistName').value = '';
   document.getElementById('modal_artistType').value = '';
@@ -1546,6 +1568,7 @@ let currentModalVenueStep = 1;
 
 // v85: Open Add Venue Modal - FORCE step 1 with inline styles
 function openAddVenueModal() {
+  resetCreateButton('addVenueModal', 'Create Venue');
   populateModalStates();
   currentModalVenueStep = 1;
   document.getElementById('addVenueModal').style.display = 'flex';
@@ -1574,6 +1597,7 @@ function openAddVenueModal() {
 // v80: Close Add Venue Modal  
 function closeAddVenueModal() {
   document.getElementById('addVenueModal').style.display = 'none';
+  resetCreateButton('addVenueModal', 'Create Venue');
   currentModalVenueStep = 1;
   // Reset form - v86: Updated for signup-new.html field IDs
   document.getElementById('modal_venueName').value = '';
@@ -1868,15 +1892,24 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
   
-  // v79: Close modals on outside click
-  window.addEventListener('click', (e) => {
-    const artistModal = document.getElementById('addArtistModal');
-    const venueModal = document.getElementById('addVenueModal');
-    const deleteModal = document.getElementById('deleteConfirmModal');
-    if (e.target === artistModal) closeAddArtistModal();
-    if (e.target === venueModal) closeAddVenueModal();
-    if (e.target === deleteModal) closeDeleteConfirmModal();
-  });
+  // No close-on-outside-click. There used to be one here, for
+  // #addArtistModal, #addVenueModal and #deleteConfirmModal.
+  //
+  // 2026-11-17, reported: "in the popup, if user clicks away, outside of
+  // the popup, it closes, lose all work. shouldn't happen." Right: the Add
+  // Artist form is a name, a type, a city, a state, a bio and two sets of
+  // checkboxes, and close*Modal() clears every field. A stray click on the
+  // backdrop -- which surrounds the dialog on all four sides -- threw the
+  // lot away with no warning and no undo. Every other overlay in this
+  // codebase that holds a form swallows the backdrop click instead
+  // (admin-init.js:459, artist-profile-init.js:296, activity-center.js:876);
+  // these two were the exception. They still close by the X and by Cancel,
+  // which are deliberate.
+  //
+  // The third id was already dead: there is no #deleteConfirmModal in
+  // user-profile.html (the account-delete overlay is #deleteAccountModal,
+  // and it never closed on an outside click either), so the whole listener
+  // went rather than leaving a branch that cannot fire.
 
   // Deep-link support: open a specific tab when the URL hash OR a
   // ?tab=<id> query param matches a tab id. Hash is the older form
@@ -1990,7 +2023,13 @@ function showProfileDuplicateModal(dupData) {
           '<div style="font-size:0.95rem;font-weight:600;color:var(--text-white);">' + (dupData.name || '') + '</div>' +
           '<div style="font-size:0.8rem;color:var(--text-gray);margin-top:3px;">' + (dupData.city || '') + ', ' + (dupData.state || '') + '</div>' +
         '</div>' +
-        '<p style="font-size:0.83rem;color:var(--text-gray);line-height:1.6;margin:0 0 20px;">A ' + typeLabel.toLowerCase() + ' with this name already exists in this city. Would you like to request access to that profile instead?</p>' +
+        // 2026-11-17: the old copy ("A artist with this name already exists
+        // in this city") left the owner concluding the profile had been
+        // created and then hidden -- he went looking for it in the admin
+        // panel and in the database. It had not been created; the name
+        // matched ANOTHER user's profile in the same city, which is all this
+        // check does. So say whose it is and say that nothing was created.
+        '<p style="font-size:0.83rem;color:var(--text-gray);line-height:1.6;margin:0 0 20px;">This ' + typeLabel.toLowerCase() + ' name is already taken in that city by another GigsFill account, so <strong>nothing was created</strong>. If this is you, request access and the owner can add you to it.</p>' +
         '<div style="display:flex;gap:10px;justify-content:center;">' +
           '<button id="profDupBack" style="padding:8px 20px;background:transparent;border:1px solid rgba(255,255,255,0.15);border-radius:6px;color:var(--text-gray);font-size:0.8rem;cursor:pointer;">No, Go Back</button>' +
           '<button id="profDupRequest" style="padding:8px 22px;background:rgba(6,182,212,0.2);border:1px solid rgba(6,182,212,0.5);border-radius:6px;color:var(--cyan);font-size:0.8rem;font-weight:700;cursor:pointer;">Request Access</button>' +

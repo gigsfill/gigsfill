@@ -287,10 +287,15 @@
       background: #151b28 !important;
       border: 1px solid #333 !important;
     }
+    /* No text-align here. It was `center`, and Blink paints the closed
+       select's value from the SELECTED OPTION's style -- so State sat
+       centred while City, right above it, was left-aligned. Reported
+       2026-11-17: "state is centered in field rather than left justified
+       like all other fields." The deliberately centred dropdowns
+       (.tight-select, .arrival-select) set text-align on the SELECT. */
     select option {
       background: #151b28;
       color: #ffffff;
-      text-align: center;
     }
     
     /* Match input background to dropdown background */
@@ -1086,7 +1091,7 @@
   <script src="/app/static/js/gf-modals.js?v=14"></script>
   <script src="/app/static/js/city-autocomplete.js?v=3"></script>
   <script src="/app/static/js/gf-date-picker.js?v=1"></script>
-  <script src="/app/static/js/user-profile.js?v=24"></script>
+  <script src="/app/static/js/user-profile.js?v=25"></script>
   <script src="/app/static/js/user-affiliate.js?v=14"></script>
   <script src="/app/static/js/band-calendar.js?v=37"></script>
   <script>

@@ -112,6 +112,72 @@ def _get_or_create_onboarding_url_for_artist(conn, artist_id: int) -> Optional[s
     return f"https://gigsfill.com/api/stripe/onboarding/{tok}"
 
 
+# Stripe requirement keys -> what to call them in an email to a musician.
+# Several keys map to one phrase on purpose: an account missing
+# individual.address.city, .line1, .postal_code and .state is missing "your
+# address", not four things. Keys we have no phrase for are counted, never
+# printed raw -- "individual.verification.additional_document" in a sentence
+# is worse than saying nothing.
+_REQUIREMENT_WORDS = (
+    ("external_account",                 "a bank account to pay out to"),
+    ("individual.address",               "your address"),
+    ("company.address",                  "your business address"),
+    ("individual.dob",                   "your date of birth"),
+    ("individual.ssn_last_4",            "the last 4 digits of your SSN"),
+    ("individual.id_number",             "your SSN"),
+    ("individual.verification.document", "a photo of your ID"),
+    ("individual.first_name",            "your legal name"),
+    ("individual.last_name",             "your legal name"),
+    ("individual.email",                 "your email address"),
+    ("individual.phone",                 "your phone number"),
+    ("business_profile.mcc",             "what kind of act you are"),
+    ("business_profile.url",             "a website or social link"),
+    ("business_profile.product_description", "a line about what you do"),
+    ("settings.payments.statement_descriptor",
+                                         "how your name shows on statements"),
+    ("tos_acceptance",                   "your agreement to Stripe's terms"),
+    ("company.tax_id",                   "your business tax ID"),
+)
+
+# More than this and the sentence stops being a sentence.
+_REQUIREMENT_MAX = 6
+
+
+def _requirements_sentence(keys):
+    """"Stripe still needs your address, your date of birth and ..." or "".
+
+    2026-11-17. The reminder said only "Stripe is asking for some additional
+    information", which tells an artist nothing about whether this is two
+    minutes of typing or a passport scan -- and the one real artist on the
+    receiving end had been getting it weekly since June without ever
+    learning what it wanted. We already store the exact keys
+    (`currently_due_json` / `past_due_json`); this turns them into the
+    plainest true sentence we can and stops there.
+    """
+    phrases = []
+    extra = 0
+    for key in (keys or []):
+        k = str(key or "")
+        word = next((w for prefix, w in _REQUIREMENT_WORDS
+                     if k == prefix or k.startswith(prefix + ".")), None)
+        if word is None:
+            extra += 1
+        elif word not in phrases:
+            phrases.append(word)
+    if not phrases:
+        return ""
+    if len(phrases) > _REQUIREMENT_MAX:
+        extra += len(phrases) - _REQUIREMENT_MAX
+        phrases = phrases[:_REQUIREMENT_MAX]
+    if extra:
+        phrases.append("a few more details")
+    if len(phrases) == 1:
+        listed = phrases[0]
+    else:
+        listed = ", ".join(phrases[:-1]) + " and " + phrases[-1]
+    return f"Stripe still needs {listed}."
+
+
 def _safe_json(obj):
     """Stripe SDK objects can be Stripe object models, not plain
     dicts/lists — coerce to JSON-serializable form."""
@@ -294,22 +360,27 @@ def audit_account(stripe, conn, artist_id: int, connect_acct: str) -> Optional[d
     }
 
 
-def _maybe_email_artist(conn, artist_id: int, snapshot: dict):
+def _maybe_email_artist(conn, artist_id: int, snapshot: dict, force: bool = False):
     """Email the artist about Connect account issues, debounced to
     ARTIST_EMAIL_DEBOUNCE_DAYS per artist. Returns True if email
-    was sent. Reads the artist's email, builds a Stripe Express
+    was sent.
+
+    `force=True` is the admin's "I never got the email" button
+    (admin.py:admin_email_onboarding_link), which bypasses both the
+    debounce and the escalation stop below. Reads the artist's email, builds a Stripe Express
     onboarding link (Account Link for type='account_onboarding'),
     sends via the platform SMTP."""
     if ARTIST_EMAIL_DEBOUNCE_DAYS is None:
         return False
     if snapshot.get("is_healthy"):
         return False
-    # Debounce
+    # Debounce, and the stop that the debounce alone did not give us.
     row = conn.execute(
-        "SELECT artist_emailed_at FROM connect_account_health WHERE artist_id = ?",
+        "SELECT artist_emailed_at, auto_suspended_at, currently_due_json, "
+        "past_due_json FROM connect_account_health WHERE artist_id = ?",
         (artist_id,),
     ).fetchone()
-    if row and row[0]:
+    if not force and row and row[0]:
         try:
             r = conn.execute(
                 "SELECT julianday('now') - julianday(?)",
@@ -319,6 +390,20 @@ def _maybe_email_artist(conn, artist_id: int, snapshot: dict):
                 return False
         except Exception:
             pass
+    # Once the 30-day final notice has gone out, stop. A 7-day debounce is
+    # a debounce, not an end: an account that is never going to be finished
+    # kept generating "Action needed" every week forever, and the one real
+    # artist in this state had collected roughly twenty of them since June
+    # for a Connect account he never started (details_submitted = 0).
+    # Nothing further is gained by the twenty-first -- the escalation email
+    # already said payouts are paused, and an artist who tries to book is
+    # told at the booking itself (gigs.py returns
+    # STRIPE_ONBOARDING_INCOMPLETE), which is the moment it actually costs
+    # them something. `auto_suspended_at` is cleared the moment the account
+    # goes healthy again, so a LATER incident on the same account is a new
+    # incident and does get its reminders.
+    if not force and row and row[1]:
+        return False
     # Build the email
     try:
         meta = conn.execute(
@@ -347,11 +432,21 @@ def _maybe_email_artist(conn, artist_id: int, snapshot: dict):
         smtp = get_smtp_settings(conn.cursor())
         if not smtp:
             return False
+        _due = snapshot.get("currently_due") or snapshot.get("past_due")
+        if _due is None:
+            # The admin force-send builds a minimal snapshot, so fall back to
+            # the keys the last audit stored.
+            try:
+                _due = (json.loads(row[2] or "[]") if row else [])
+                _due = _due or (json.loads(row[3] or "[]") if row else [])
+            except Exception:
+                _due = []
+        _needs = (_requirements_sentence(_due)
+                  or "Stripe is asking for some additional information.")
         subj = "Action needed: your GigsFill payout account"
         body = f"""<p>Hi {artist_name},</p>
 <p>Your Stripe payout account linked to GigsFill needs a quick update before
-we can send you future payouts. Stripe is asking for some additional
-information.</p>
+we can send you future payouts. {_needs}</p>
 <p><a href="{action_url}" style="display:inline-block;padding:10px 16px;
 background:#06b6d4;color:#fff;text-decoration:none;border-radius:6px;font-weight:600;">
 Complete account setup</a></p>
