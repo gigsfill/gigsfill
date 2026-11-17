@@ -825,7 +825,7 @@ async function loadReusablePayoutAccounts() {
 
   // The first row is the prompt, not an act, so no act is ever linked by a
   // stray scroll or arrow key over a focused select.
-  sel.innerHTML = '<option value="">Choose an act\u2026</option>'
+  sel.innerHTML = '<option value="">Choose Existing Account</option>'
     + options.map(function (o) {
       // "(2 acts)" tells them the account is already shared, which is the
       // thing someone might otherwise be surprised by later.
