@@ -98,6 +98,56 @@ def test_the_preview_says_which_day_is_which():
     assert ".gfbc-peek {" in src and ".gfbc-peeknote {" in src
 
 
+def test_a_click_never_clears_a_day_that_has_bands_to_narrow():
+    """2026-11-17, the owner: "clicking on a day should not auto clear the
+    day if there are more than one artist... the user should uncheck the
+    bands for each day if they want to toggle between options."
+
+    It is the destructive direction that matters: a marked day carries a
+    scope (every band, or one named one) and a stray click threw it away
+    wholesale with no undo and nothing on screen first. With two or more
+    bands a click only ever ADDS; clearing and narrowing move to the
+    checkboxes, where every option is visible before it is chosen."""
+    src = SRC.read_text()
+    fn = src[src.index("Cal.prototype.onDay"):]
+    fn = fn[:fn.index("\n  };")]
+    assert "if (this.iAmOff(day) && this.scopeBands().length >= 2) {" in fn
+    # The guard has to come BEFORE the POST, not after it.
+    assert fn.index("this.scopeBands().length >= 2") < fn.index("/days-off/toggle")
+    assert "this.showDetail(day);" in fn, "it opens the day instead"
+    assert "untick bands below" in fn, "and says why nothing cleared"
+
+
+def test_one_band_keeps_click_to_undo():
+    """Below two there is nothing to narrow — the panel says "Applies to
+    every band you play in" and the click is the only control there is."""
+    src = SRC.read_text()
+    bands = src[src.index("Cal.prototype.scopeBands"):]
+    bands = bands[:bands.index("\n  };")]
+    assert 'this.o.mode === "band"' in bands
+    assert "this.data.myBands" in bands and "this.data.bands" in bands
+    fn = src[src.index("Cal.prototype.onDay"):]
+    fn = fn[:fn.index("\n  };")]
+    assert ">= 2" in fn, "one band must fall through to the toggle"
+
+
+def test_the_grid_explains_the_rule_where_it_applies():
+    src = SRC.read_text()
+    assert "untick bands to narrow it" in src
+    assert "this.scopeBands().length > 1" in src, (
+        "the note is for anyone with bands to narrow, not just band mode")
+
+
+@pytest.mark.parametrize("page", ["app/user-profile.html",
+                                  "app/artist-book-gigs.html"])
+def test_the_help_text_no_longer_promises_click_to_undo_flatly(page):
+    """Both pages told everyone "click again to undo", which is now true
+    only for someone with a single band."""
+    html = pathlib.Path(ROOT, page).read_text()
+    assert "no reason needed, click again to undo" not in html
+    assert "untick them all to clear it" in html
+
+
 @pytest.mark.parametrize("page", ["app/user-profile.html",
                                   "app/artist-book-gigs.html"])
 def test_both_calendars_get_the_fix(page):

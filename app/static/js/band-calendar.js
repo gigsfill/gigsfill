@@ -373,6 +373,16 @@
     return (this.data.days && this.data.days[day]) || [];
   };
 
+  // The bands a day can be narrowed to -- the same list `scopeBlock`
+  // renders, so "is there a scope control on screen" has one answer. Below
+  // two there is nothing to narrow: the panel says "Applies to every band
+  // you play in" and the click is the only control there is.
+  Cal.prototype.scopeBands = function () {
+    return (this.o.mode === "band"
+      ? (this.data.myBands || [])
+      : (this.data.bands || []));
+  };
+
   Cal.prototype.iAmOff = function (day) {
     var list = this.offOn(day);
     if (this.o.mode === "band") return list.some(function (m) { return m.is_self; });
@@ -471,9 +481,13 @@
           "</span>" +
         "</div>" +
         '<div class="gfbc-banner">Click the days you <b>can\u2019t</b> play</div>' +
-        (this.o.mode === "band" && (this.data.myBands || []).length > 1
+        // Both modes now, not just the band calendar: the rule it explains
+        // is the one that changed, and the profile calendar is where someone
+        // with several bands does most of this.
+        (this.scopeBands().length > 1
           ? '<div class="gfbc-subnote">Marks you out for <b>all your bands</b>. ' +
-            "Open a day to limit it to this band.</div>"
+            "Click a marked day to open it \u2014 untick bands to narrow it, " +
+            "or untick them all to clear it.</div>"
           : "") +
         '<div class="gfbc-dow">' + DOW.map(function (x) { return "<span>" + x + "</span>"; }).join("") + "</div>" +
         '<div class="gfbc-grid">' + cells + "</div>" +
@@ -616,6 +630,27 @@
   // who else cannot play that day.
   Cal.prototype.onDay = async function (day) {
     if (this.busy) return;
+    // 2026-11-17, the owner: "clicking on a day should not auto clear the
+    // day if there are more than one artist... the user should uncheck the
+    // bands for each day if they want to toggle between options."
+    //
+    // Right, and it is the destructive direction that matters. With two or
+    // more bands a marked day carries a SCOPE -- out for all of them, or for
+    // one named one -- and a stray click threw that away wholesale, with no
+    // undo and nothing on screen first. So with a scope control on offer a
+    // click only ever ADDS a day; clearing and narrowing both move to the
+    // checkboxes, where "untick them all to clear the day" is already the
+    // rule and every option is visible before it is chosen.
+    //
+    // One band keeps the toggle. There is nothing to narrow, the panel says
+    // so, and click-to-undo is the whole of the interaction.
+    if (this.iAmOff(day) && this.scopeBands().length >= 2) {
+      this.selected = day;
+      this.markSelected();
+      this.showDetail(day);
+      this.status("Already marked \u2014 untick bands below to change it.");
+      return;
+    }
     this.busy = true;
     this.status("Saving…");
     try {

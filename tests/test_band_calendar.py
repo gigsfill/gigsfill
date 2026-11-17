@@ -633,9 +633,20 @@ def test_the_band_calendar_states_what_a_click_covers():
     # 2026-10-09: both calendars now default to all bands, so the note says
     # that and points at the way to narrow it. Previously they disagreed —
     # band-only here, all-bands on the profile — with nothing saying so.
-    assert "all your bands" in js and "limit it to this band" in js
-    # Only worth saying to someone actually in more than one band.
-    assert "myBands || []).length > 1" in js
+    assert "all your bands" in js
+    # 2026-11-17: "Open a day to limit it to this band" became "untick bands
+    # to narrow it", because unticking is now the ONLY way to narrow or clear
+    # a day for anyone with two or more bands — a click on a marked day no
+    # longer clears it, it opens it. Same job, named after the control that
+    # does it.
+    assert "untick bands to narrow it" in js
+    assert "untick them all to clear it" in js
+    # Still only worth saying to someone actually in more than one band —
+    # and now said on BOTH calendars, via the one list the scope control
+    # itself renders.
+    assert "this.scopeBands().length > 1" in js
+    assert "myBands || []).length > 1" not in js, (
+        "the note is no longer band-mode only")
 
 
 def test_a_multi_band_member_can_widen_a_day_from_the_band_calendar():

@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-17f (A click stops clearing a multi-band day):**
+
+  The owner: *"availability, clicking on a day should not auto clear the day if there are more than one artist. if user has only one artist, then yes, clicking day that is empty marks it as unavailable. clicking the day again, marks it as available. with multiple artists for the user, it should not do this, and the user should uncheck the bands for each day if they want to toggle between options."*
+
+  It is the destructive direction that matters. With two or more bands a marked day carries a **scope** — out for all of them, or for one named one — and a stray click threw that away wholesale, with no undo and nothing on screen first. So `onDay` now checks `iAmOff(day) && scopeBands().length >= 2` **before** the POST: a click only ever ADDS a day, and clearing and narrowing both move to the checkboxes, where *"untick them all to clear the day"* was already the rule and every option is visible before it is chosen. The day is pinned and opened instead, with `"Already marked — untick bands below to change it."` on the status line so nothing looks ignored.
+
+  **One band keeps the toggle**, exactly as the owner specified: there is nothing to narrow, the panel already says "Applies to every band you play in", and click-to-undo is the whole interaction. `scopeBands()` is the same list `scopeBlock` renders (`myBands` in band mode, `bands` on the profile), so "is there a scope control on screen" has one answer rather than two that can drift.
+
+  The grid's subnote now appears on **both** calendars whenever there is more than one band — it was band-mode only — and says the rule: *"Marks you out for all your bands. Click a marked day to open it — untick bands to narrow it, or untick them all to clear it."* Both pages' help paragraphs said "click again to undo" to everyone, which is now true only for a single-band member; both were rewritten to cover the two cases. `test_the_band_calendar_states_what_a_click_covers` pinned the old wording and was updated to the new control rather than deleted.
+
+  **8 of 8 mutants caught.** 1923 passing (+6), 13 node suites green, `band-calendar.js?v=39` on both pages.
+
 - **2026-11-17e (The artist page went blank on the way back from Stripe):**
 
   Reported seconds after a brand-new artist finished Connect onboarding: *"stripe took me back to the gigsfill page: ...artist-book-gigs.html?artist_id=38&tab=payments....the headers are all there, but the page is blank. something wrong."*

@@ -43,7 +43,7 @@ const MARKED = dayIn(3);
 const OTHER = dayIn(4);
 const THIRD = dayIn(5);
 
-function boot() {
+function boot(bands) {
   const dom = new JSDOM(
     '<div id="myCalendar" data-gfbc-mode="me"></div>',
     { url: 'http://x/app/user-profile.html', runScripts: 'outside-only' });
@@ -52,8 +52,8 @@ function boot() {
   win.esc = (s) => String(s === undefined || s === null ? '' : s);
   const payload = {
     days: {},
-    bands: [{ id: 2, name: 'Stage 5 Clinger' },
-            { id: 37, name: 'Begin the Begin' }],
+    bands: bands || [{ id: 2, name: 'Stage 5 Clinger' },
+                     { id: 37, name: 'Begin the Begin' }],
     members: [], gigs: {}
   };
   payload.days[MARKED] = [{ scope: 'all', user_id: 3, is_self: true,
@@ -173,4 +173,56 @@ const boxes = (win) =>
      panel(w).querySelector('h4').textContent.indexOf(
        String(Number(MARKED.slice(8)))) !== -1,
      panel(w).querySelector('h4').textContent);
+
+  // 6. With two bands a click must never CLEAR a day. 2026-11-17, the
+  //    owner: "clicking on a day should not auto clear the day if there are
+  //    more than one artist... the user should uncheck the bands for each
+  //    day if they want to toggle between options." A marked day carries a
+  //    scope, and a stray click threw it away wholesale with no undo.
+  w = boot();
+  await wait(30);
+  cell(w, MARKED).dispatchEvent(new w.Event('click', { bubbles: true }));
+  await wait(30);
+  ok('clicking a marked day posts nothing', w.posted.length === 0,
+     JSON.stringify(w.posted));
+  ok('it is still marked',
+     cell(w, MARKED).className.indexOf('gfbc-mine') !== -1,
+     cell(w, MARKED).className);
+  ok('it becomes the pinned day instead', ringed(w).join() === MARKED,
+     JSON.stringify(ringed(w)));
+  ok('with its bands on screen to untick', boxes(w).length === 2);
+  ok('and the status says why nothing cleared',
+     /untick bands/i.test(w.document.querySelector('.gfbc-status').textContent),
+     w.document.querySelector('.gfbc-status').textContent);
+
+  // An UNMARKED day still marks in one click -- the frequent, bulk action.
+  cell(w, OTHER).dispatchEvent(new w.Event('click', { bubbles: true }));
+  await wait(30);
+  ok('an unmarked day still marks in one click',
+     w.posted.some(p => p.url.indexOf('/toggle') !== -1 && p.body.day === OTHER),
+     JSON.stringify(w.posted));
+
+  // Unticking every band is the way to clear it, and the panel says so.
+  boxes(w).forEach(b => { b.checked = false; });
+  boxes(w)[0].dispatchEvent(new w.Event('change', { bubbles: true }));
+  await wait(30);
+  const cleared = w.posted.filter(p => p.url.indexOf('/scope') !== -1);
+  ok('unticking every band clears the day',
+     cleared.length === 1 && JSON.stringify(cleared[0].body.bands) === '[]',
+     JSON.stringify(cleared));
+  ok('and the panel told them that was the way',
+     /Untick them all to clear the day/i.test(panel(w).textContent));
+
+  // 7. ONE band keeps the toggle: nothing to narrow, so click-to-undo is
+  //    the whole interaction and the panel says as much.
+  w = boot([{ id: 2, name: 'Stage 5 Clinger' }]);
+  await wait(30);
+  cell(w, MARKED).dispatchEvent(new w.Event('click', { bubbles: true }));
+  await wait(30);
+  ok('one band still clears by clicking',
+     w.posted.some(p => p.url.indexOf('/toggle') !== -1 && p.body.day === MARKED),
+     JSON.stringify(w.posted));
+  ok('and shows no scope checkboxes at all', boxes(w).length === 0);
+  ok('the multi-band note is only shown when it applies',
+     !/untick bands to narrow/i.test(w.document.body.textContent));
 })();
