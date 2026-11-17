@@ -346,6 +346,21 @@ def choices_for_artist(gig_row, artist_row, slot_row=None):
     return [l for l in accepted if l in declared]
 
 
+def _row_says_booked(slot_row):
+    """Does this slot row STATE that an artist is on it?
+
+    Only what the row actually says, the same rule `lineups_apply` and
+    `display_lineup` follow: many callers pass a partial row (contracts
+    selects deal terms plus `SLOT_PRICING_SELECT` and no booking columns at
+    all), and reading silence as "booked" would reprice every one of them.
+    A row that says neither keeps the answer it has always had.
+    """
+    s = slot_row or {}
+    if s.get("artist_id"):
+        return True
+    return bool(str(s.get("booked_lineup") or "").strip())
+
+
 def base_pay_cents(gig_row, lineup, slot_row=None):
     """What `lineup` is worth on this gig, in cents, before any override.
 
@@ -353,6 +368,23 @@ def base_pay_cents(gig_row, lineup, slot_row=None):
     existed before this module -- resolves to exactly the number it always
     did. Slot pay wins over gig pay for the same reason it does everywhere
     else: on a multi-slot gig the slot is the thing that was booked.
+
+    One exception, and it is the whole of the 2026-11-17 pay bug: on a
+    BOOKED slot of a LADDERED gig, `slot.pay` is no longer a base figure at
+    all. Booking writes the rung it settled on into that column
+    (gigs.py:6012) and the preferred-artist override can raise it again on
+    top, so reading it back as the fallback for an UNPRICED rung answers
+    with the figure the caller is trying to replace. That is exactly what
+    made the venue's post-show correction a no-op: a full band booked at
+    $400, corrected to a duo the gig never priced, resolved the duo to...
+    $400. The gig's own `pay` is the published base and no booking
+    overwrites it, so on a laddered gig that is the honest answer; only
+    where the gig states no base does the slot's figure remain the best
+    available one, because answering $0 would be worse.
+
+    Nothing changes for a flat gig (no ladder, so no fallback to reach) or
+    for a gig whose ladder prices the lineup -- which, after
+    `complete_ladder`, is every rung of every ladder written from now on.
     """
     ladder = ladder_for(gig_row, slot_row)
     canon = canonical_lineup(lineup)
@@ -360,12 +392,80 @@ def base_pay_cents(gig_row, lineup, slot_row=None):
         return int(ladder[canon])
 
     flat = (slot_row or {}).get("pay")
+    if ladder and _row_says_booked(slot_row):
+        _gig_flat = (gig_row or {}).get("pay")
+        try:
+            if _gig_flat is not None and float(_gig_flat) > 0:
+                flat = _gig_flat
+        except (TypeError, ValueError):
+            pass
     if flat is None:
         flat = (gig_row or {}).get("pay")
     try:
         return int(round(float(flat or 0) * 100))
     except (TypeError, ValueError):
         return 0
+
+
+def override_cents(db, venue_id, artist_id):
+    """An approved preferred-artist pay override, in cents, or 0.
+
+    The canonical read. Three other copies of this SQL exist and each one
+    layers it the same way -- as a MAX over the base figure, never as a
+    replacement: `email_dispatch._get_effective_pay_for_slot` (which now
+    calls this), `contracts._compute_pay_text`, and the booking path in
+    gigs.py, which is door-aware and writes rather than reads. A fourth
+    copy is how one surface comes to pay a preferred artist less than
+    another one promised them, which is precisely what `relineup` did
+    before 2026-11-17: it wrote `base_pay_cents` straight over a slot whose
+    pay the override had raised, so merely re-filing the SAME lineup cut
+    the artist's fee back to the rung.
+
+    Only `status = 'approved'` counts: a pending, denied or revoked row
+    still carries the override columns from whenever it was set.
+    """
+    try:
+        row = db.execute(
+            text("""SELECT COALESCE(pay_dollars_override, 0)
+                           + COALESCE(pay_cents_override, 0) / 100.0 AS op
+                      FROM preferred_artists
+                     WHERE venue_id = :vid AND artist_id = :aid
+                       AND status = 'approved'"""),
+            {"vid": int(venue_id), "aid": int(artist_id)}
+        ).mappings().first()
+    except Exception as err:
+        logger.warning("override_cents unavailable for venue %s artist %s: %s",
+                       venue_id, artist_id, err)
+        return 0
+    if not row or not row["op"]:
+        return 0
+    try:
+        return int(round(float(row["op"]) * 100))
+    except (TypeError, ValueError):
+        return 0
+
+
+def settled_pay_cents(db, gig_row, lineup, slot_row=None, venue_id=None,
+                      artist_id=None):
+    """What a booking of `lineup` on this slot actually PAYS, in cents.
+
+    `base_pay_cents` is the gig's figure; this is the artist's. The
+    difference is the approved preferred-artist override, which is a floor
+    the venue has already promised that act and is applied as a MAX
+    everywhere a figure is quoted, written or contracted.
+
+    The invariant worth holding onto, and what the tests pin: correcting a
+    slot to lineup L must produce the same number as booking that slot as L
+    in the first place. Booking resolves the rung and then MAXes the
+    override over it (gigs.py:6012-6052); so does this.
+
+    Falls back to the base figure when no venue/artist is given, so a
+    caller that only wants the gig's rates can pass neither.
+    """
+    base = base_pay_cents(gig_row, lineup, slot_row=slot_row)
+    if not venue_id or not artist_id:
+        return base
+    return max(base, override_cents(db, venue_id, artist_id))
 
 
 def best_for(gig_row, artist_row, slot_row=None):
@@ -857,8 +957,15 @@ def clean_payload(data):
     """{column: cents} from an API payload, or {} when it says nothing.
 
     Accepts `pay_ladder` as {lineup: dollars}. A lineup present with a blank
-    or null value is dropped, which is how the form says "not accepting this
-    lineup" -- distinct from 0, which would be a real $0 offer.
+    or null value is dropped -- distinct from 0, which would be a real $0
+    offer.
+
+    A dropped rung does NOT mean "not accepting this lineup": that reading
+    was removed on 2026-11-15 (see `accepted_lineups`) and `band_formats`
+    decides what a gig accepts. It means "price this lineup at the flat
+    base", and `complete_ladder` is what then writes that figure down
+    instead of leaving it to be recomputed later from a column a booking
+    overwrites.
     """
     src = data.get("pay_ladder") if isinstance(data, dict) else None
     if not isinstance(src, dict):
@@ -883,6 +990,58 @@ def clean_payload(data):
     return out
 
 
+def complete_ladder(cols, base_cents=None):
+    """{column: cents} with every rung priced, blanks taking the flat base.
+
+    2026-11-17. A ladder that prices only some lineups left the rest to
+    `base_pay_cents`'s fallback, which reads the slot's `pay` -- and a
+    booking overwrites that column with the figure it settled on. So the
+    fallback was computed from a number that stopped being the base the
+    moment an artist booked, and the venue's post-show correction resolved
+    a duo to the full band's fee. Writing the figure down at save time is
+    the fix: it is the SAME number the fallback produced a moment earlier,
+    recorded while the column it comes from still means what it says.
+
+    Behaviour-preserving by construction on every surface -- the editor
+    already keeps the hidden pay field equal to the lowest rung
+    (gig-pay-ladder.js `syncRangePill`), so a blank rung resolved to that
+    figure before and resolves to it now, and `published_range_cents` spans
+    the same two ends. What changes is only that the answer survives a
+    booking.
+
+    All four rungs are filled, including lineups the gig does not accept:
+    `band_formats` is what decides who may book, and an unaccepted lineup
+    is exactly the one a venue needs a figure for when it turns up anyway.
+    A base of 0 or less fills nothing -- there is no figure to write.
+
+    **The base comes from the ladder itself** -- the lowest rung typed --
+    rather than from the flat `pay` column. The editor already keeps the
+    two equal (`syncRangePill` writes the lowest rung into the hidden pay
+    field, "falling back to the cheapest rung cannot over-promise"), but
+    only the payload says what the venue just typed: a slot's STORED `pay`
+    is the previous state, and reading it here made moving a headliner back
+    onto the house rates store a per-slot ladder of the old figures instead
+    of clearing it -- which is the shadowing that breaks
+    `apply_card_to_open_gigs`. Caught by test_two_band_night.
+    """
+    if not cols:
+        return {}
+    out = dict(cols)
+    if base_cents is None:
+        _typed = [v for v in out.values() if v is not None]
+        base_cents = min(_typed) if _typed else 0
+    try:
+        base = int(base_cents)
+    except (TypeError, ValueError):
+        return out
+    if base <= 0:
+        return out
+    for col in LADDER_COLUMNS:
+        if out.get(col) is None:
+            out[col] = base
+    return out
+
+
 def save_ladder(db, gig_id, venue_id, data, artist_type=None):
     """Write a new gig's ladder. Caller commits.
 
@@ -896,7 +1055,13 @@ def save_ladder(db, gig_id, venue_id, data, artist_type=None):
     priced by `pay`, exactly as before this existed.
     """
     ladder = clean_payload(data if isinstance(data, dict) else {})
-    if not ladder:
+    if ladder:
+        # Every rung priced, so no lineup has to be re-derived later from a
+        # column a booking overwrites. `ladder_for_new_gig` already returns
+        # a complete ladder (blanks from the venue's Default Pay), which is
+        # the same reading applied one layer up.
+        ladder = complete_ladder(ladder)
+    else:
         at = artist_type
         if at is None and isinstance(data, dict):
             at = data.get("artist_type")
@@ -936,6 +1101,8 @@ def save_slot_ladder(db, gig_id, slot_number, slot):
     it set last time, not leave it behind.
     """
     ladder = clean_payload(slot if isinstance(slot, dict) else {})
+    if ladder:
+        ladder = complete_ladder(ladder)
     try:
         row = db.execute(
             text(f"SELECT {LADDER_SELECT} FROM gigs WHERE id = :gid"),

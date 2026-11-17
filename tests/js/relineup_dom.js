@@ -160,28 +160,31 @@ const visible = (win) => {
      JSON.stringify(w.alerts));
   ok('a closed window posts nothing', w.posted.length === 0);
 
-  // 9. An unpriced rung is labelled, and labelled with what ACTUALLY
-  //    happens: `base_pay_cents` falls back to the slot's own pay, which on
-  //    a booked slot is the booked figure -- so picking it does not move
-  //    the money. Both halves have to be on screen or the delta line
-  //    reading "Pay stays at $400.00" is simply baffling.
+  // 9. A lineup the gig never priced per-lineup still has a figure -- the
+  //    gig's base -- and picking it MOVES the money (2026-11-17; before
+  //    that it resolved to the booked figure and the correction changed
+  //    nothing but a label). So the rung is still flagged, because nobody
+  //    typed that fee against this lineup, and the delta is real.
   w = boot(Object.assign({}, LADDERED, {
     choices: LADDERED.choices.map(c => c.lineup === 'Duo'
-      ? { lineup: 'Duo', pay_cents: 40000, priced: false } : c)
+      ? { lineup: 'Duo', pay_cents: 20000, priced: false } : c)
   }));
   await w.gfOpenRelineup(960, 9600);
   const unpriced = txt(w, 'relineupChoices');
   ok('flags a lineup the gig never priced',
-     /no fee set for this lineup/i.test(unpriced), unpriced.slice(0, 160));
-  ok('warns that picking it changes nothing',
-     /will not change the pay/i.test(unpriced));
+     /no per-lineup fee set/i.test(unpriced), unpriced.slice(0, 180));
+  ok('says what it pays instead',
+     /base figure/i.test(unpriced));
+  ok('shows that figure beside it', unpriced.indexOf('$200.00') !== -1);
   const duoUnpriced = Array.from(
     w.document.querySelectorAll('input[name="relineupPick"]'))
     .filter(r => r.value === 'Duo')[0];
   duoUnpriced.checked = true;
   duoUnpriced.dispatchEvent(new w.Event('change', { bubbles: true }));
-  ok('and the delta agrees it is a no-op',
-     /stays at \$400\.00/.test(txt(w, 'relineupDelta')), txt(w, 'relineupDelta'));
+  ok('and the delta shows the real cut',
+     /down/.test(txt(w, 'relineupDelta')) &&
+     txt(w, 'relineupDelta').indexOf('$200.00') !== -1,
+     txt(w, 'relineupDelta'));
 
   // 10. Cancel changes nothing.
   w = boot(LADDERED);

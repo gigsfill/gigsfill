@@ -81,15 +81,29 @@ def _gig(db, *, ladder=True, door=False, tz="America/Los_Angeles"):
     return 960, 9600
 
 
-def _charge(db, status, sched="2026-11-18 01:00:00"):
+def _charge(db, status, sched="2026-11-18 01:00:00", child=False):
     """The parent venue_charge. 2026-11-18 01:00 UTC is 5:00 PM Nov 17
-    Pacific -- the day after the gig, which is what the sweep stores."""
+    Pacific -- the day after the gig, which is what the sweep stores.
+
+    `child=True` adds the artist_payout row booking would have created, for
+    the tests that follow the money rather than the response body: the
+    correction rewrites that row's `amount_cents` and `_recompute_gig_fees`
+    re-derives the fee split from it.
+    """
     db.execute(text("""INSERT INTO transactions
             (id, gig_id, from_user_id, to_user_id, artist_id, amount_cents,
              venue_charge_cents, artist_payout_cents, commission_cents,
              transaction_type, status, scheduled_process_at)
         VALUES (9700, 960, 810, 810, 96, 40000, 40000, 38000, 2000,
                 'venue_charge', :st, :sc)"""), {"st": status, "sc": sched})
+    if child:
+        db.execute(text("""INSERT INTO transactions
+                (id, gig_id, parent_transaction_id, from_user_id, to_user_id,
+                 artist_id, amount_cents, venue_charge_cents,
+                 artist_payout_cents, commission_cents, transaction_type,
+                 status)
+            VALUES (9701, 960, 9700, 810, 810, 96, 40000, 0, 38000, 2000,
+                    'artist_payout', 'scheduled')"""))
     db.commit()
 
 
@@ -112,19 +126,21 @@ def test_the_options_endpoint_offers_every_lineup_with_its_fee(db):
     assert out["editable"] is True and out["blocked_reason"] is None
 
 
-def test_a_lineup_the_gig_never_priced_does_not_move_the_money(db):
-    """The sharp edge of this feature, and why `priced` has to be on screen.
+def test_a_lineup_the_gig_never_priced_pays_the_gigs_base_figure(db):
+    """The pay bug the venue reported on 2026-11-17, from the top.
 
-    `base_pay_cents` falls back to the SLOT's own `pay` before the gig's,
-    and on a booked slot that is the figure the booking already wrote. So a
-    gig that priced Trio and Full Band, booked as a Full Band at $400, will
-    answer $400 for Duo as well -- correcting to Duo re-labels the lineup
-    and pays exactly the same.
+    `base_pay_cents` fell back to the SLOT's own `pay` before the gig's --
+    and a booking OVERWRITES that column with the figure it settled on. So
+    a gig that priced Trio and Full Band, booked as a Full Band at $400,
+    answered $400 for Duo as well: the one control that exists to re-price
+    the night resolved the duo to the full band's fee and the correction
+    changed nothing but a label.
 
-    That is the documented rule and this test pins it rather than wishing it
-    away, because the venue has to be told: the dialog flags the rung as
-    unpriced AND its delta line reads "Pay stays at $400.00". The fix for a
-    venue that wants to pay a duo less is to price Duo on the gig.
+    The figure a duo is owed on that gig is the gig's base, $200 -- which
+    is what the unpriced rung ALWAYS meant (`accepted_lineups`) and what the
+    editor shows in the pay box. Two things now make that survive a
+    booking: `complete_ladder` writes the figure down at save time, and the
+    fallback stops reading a booked slot's settled pay as a base.
     """
     gig_id, slot_id = _gig(db)
     db.execute(text("UPDATE gigs SET pay_duo = NULL WHERE id = :g"), {"g": gig_id})
@@ -132,20 +148,123 @@ def test_a_lineup_the_gig_never_priced_does_not_move_the_money(db):
 
     out = lf.relineup_options(gig_id, slot_id, user=VENUE_USER, db=db)
     by = {c["lineup"]: c for c in out["choices"]}
-    assert by["Duo"]["priced"] is False
-    assert by["Duo"]["pay_cents"] == 40000, (
-        "the slot's booked pay wins over the gig's flat figure")
-    assert out["current_pay_cents"] == 40000, (
-        "so the dialog shows no change, which is what the venue must see")
+    assert by["Duo"]["priced"] is False, "still flagged: nobody typed this fee"
+    assert by["Duo"]["pay_cents"] == 20000, (
+        "the gig's base figure -- NOT the $400 the full band was booked at")
     assert by["Full Band"]["priced"] is True
+    assert out["current_pay_cents"] == 40000, "the slot's own figure, as stored"
 
-    # And the correction really is a no-op on the money, not just in the
-    # preview -- a reader could reasonably assume the POST resolves it
-    # differently from the GET.
-    _charge(db, "scheduled")
+    _charge(db, "scheduled", child=True)
     got = lf.relineup_slot(gig_id, slot_id, {"lineup": "Duo"},
                            user=VENUE_USER, db=db)
-    assert got["pay_cents"] == 40000
+    assert got["pay_cents"] == 20000, "and the POST agrees with the preview"
+    assert db.execute(text("SELECT pay FROM gig_slots WHERE id = :s"),
+                      {"s": slot_id}).scalar() == 200.0
+    # All the way to the row the payout sweep actually transfers.
+    paid = db.execute(
+        text("""SELECT amount_cents, artist_payout_cents FROM transactions
+                 WHERE id = 9701"""),).mappings().first()
+    assert paid["amount_cents"] == 20000, "the payout follows the lineup"
+    assert 0 < paid["artist_payout_cents"] <= 20000, (
+        "and the net transfer cannot exceed the corrected gross")
+
+
+def test_a_correction_pays_what_booking_that_lineup_would_have_paid(db):
+    """The invariant, driven against the booking resolver itself.
+
+    "It should pay correctly for the artist and what they booked, duo, full
+    band, etc." -- the owner, 2026-11-17. Said as a property: correcting a
+    slot to lineup L must produce the same number as booking that slot as L
+    in the first place. Anything else means the correction is a second,
+    disagreeing pricer, which is the hazard `gig_pay` exists to prevent.
+
+    So this asks `resolve_for_booking` -- the function both booking
+    endpoints use -- what each lineup would have locked in on this slot
+    BEFORE it was booked, then corrects the booked slot to that lineup and
+    compares. Unpriced rungs included, which is where it used to diverge.
+    """
+    gig_id, slot_id = _gig(db)
+    db.execute(text("UPDATE gigs SET pay_duo = NULL WHERE id = :g"), {"g": gig_id})
+    db.commit()
+    gig = db.execute(text("""SELECT id, pay, band_formats, artist_type,
+                                    pay_solo, pay_duo, pay_trio, pay_full_band
+                               FROM gigs WHERE id = :g"""),
+                     {"g": gig_id}).mappings().first()
+    # The slot as it stood before anyone booked it: `pay` is the gig's base
+    # and no artist is on it. This is the row the booking path reads.
+    unbooked = {"id": slot_id, "pay": 200, "artist_id": None,
+                "artist_type": "Live Band",
+                "band_formats": "Solo,Duo,Trio,Full Band",
+                "pay_solo": None, "pay_duo": None, "pay_trio": None,
+                "pay_full_band": None}
+
+    would_pay = {}
+    for lineup in gp.LINEUPS:
+        _lu, cents = gp.resolve_for_booking(db, dict(gig), 96,
+                                            slot_row=unbooked,
+                                            requested=lineup)
+        assert _lu == lineup
+        would_pay[lineup] = cents
+
+    _charge(db, "scheduled")
+    for lineup in gp.LINEUPS:
+        got = lf.relineup_slot(gig_id, slot_id, {"lineup": lineup},
+                               user=VENUE_USER, db=db)
+        assert got["pay_cents"] == would_pay[lineup], (
+            f"correcting to {lineup} must pay what booking it paid: "
+            f"{would_pay[lineup]}, got {got['pay_cents']}")
+        opts = lf.relineup_options(gig_id, slot_id, user=VENUE_USER, db=db)
+        assert opts["current_pay_cents"] == would_pay[lineup], (
+            "and the dialog reopens on the figure it just wrote")
+
+
+def test_a_correction_cannot_cut_a_preferred_artists_agreed_floor(db):
+    """An approved pay override is a floor, and the correction ignored it.
+
+    Booking resolves the rung and then MAXes the override over it
+    (gigs.py:6012-6052); contracts and every gig email do the same. The
+    correction wrote the bare rung -- so for an artist the venue had
+    promised $450, merely RE-FILING the lineup already on the row cut them
+    to $400, and correcting to a duo took them to $200. Nothing on screen
+    said so, because the dialog quoted the same bare rungs.
+    """
+    gig_id, slot_id = _gig(db)
+    db.execute(text("""INSERT INTO preferred_artists
+                           (venue_id, artist_id, status, pay_dollars_override,
+                            pay_cents_override)
+                       VALUES (96, 96, 'approved', 450, 0)"""))
+    # What booking would have left on the row: max(rung, override).
+    db.execute(text("UPDATE gig_slots SET pay = 450 WHERE id = :s"),
+               {"s": slot_id})
+    db.commit()
+
+    out = lf.relineup_options(gig_id, slot_id, user=VENUE_USER, db=db)
+    assert out["current_pay_cents"] == 45000
+    assert {c["lineup"]: c["pay_cents"] for c in out["choices"]} == {
+        "Solo": 45000, "Duo": 45000, "Trio": 45000, "Full Band": 45000}, (
+        "every rung is quoted at the floor the venue promised this act")
+
+    _charge(db, "scheduled")
+    assert lf.relineup_slot(gig_id, slot_id, {"lineup": "Full Band"},
+                            user=VENUE_USER, db=db)["pay_cents"] == 45000, (
+        "re-filing the same lineup must not cut the override away")
+    assert lf.relineup_slot(gig_id, slot_id, {"lineup": "Duo"},
+                            user=VENUE_USER, db=db)["pay_cents"] == 45000
+    assert db.execute(text("SELECT pay FROM gig_slots WHERE id = :s"),
+                      {"s": slot_id}).scalar() == 450.0
+
+
+def test_an_override_that_is_not_approved_does_not_raise_the_pay(db):
+    """A pending, denied or revoked row still carries the columns."""
+    gig_id, slot_id = _gig(db)
+    db.execute(text("""INSERT INTO preferred_artists
+                           (venue_id, artist_id, status, pay_dollars_override,
+                            pay_cents_override)
+                       VALUES (96, 96, 'pending', 450, 0)"""))
+    db.commit()
+    _charge(db, "scheduled")
+    assert lf.relineup_slot(gig_id, slot_id, {"lineup": "Duo"},
+                            user=VENUE_USER, db=db)["pay_cents"] == 20000
 
 
 def test_a_flat_gig_offers_no_correction(db):

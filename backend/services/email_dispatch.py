@@ -189,15 +189,19 @@ def _get_effective_pay_for_slot(db, venue_id: int, artist_id: int, base_pay: flo
 
     Override only applies when status='approved' — a pending/denied/revoked row still
     carries the override columns from before, but should not affect emails.
+
+    2026-11-17: the read moved into `gig_pay.override_cents`, which the
+    post-show lineup correction also needs. Two copies of this SQL is how an
+    email comes to quote a figure the booking does not pay — the same bug
+    one layer over from the one that made `relineup` discard the override
+    outright. The MAX stays here because this half is display-side and
+    takes dollars.
     """
     try:
-        row = db.execute(
-            text("""SELECT COALESCE(pay_dollars_override,0) + COALESCE(pay_cents_override,0)/100.0 as op
-                    FROM preferred_artists WHERE venue_id=:vid AND artist_id=:aid AND status='approved'"""),
-            {"vid": venue_id, "aid": artist_id}
-        ).mappings().first()
-        if row and row["op"] and float(row["op"]) > base_pay:
-            return float(row["op"])
+        from backend.services.gig_pay import override_cents as _ov
+        ov = _ov(db, venue_id, artist_id) / 100.0
+        if ov > base_pay:
+            return ov
     except Exception:
         pass
     return base_pay

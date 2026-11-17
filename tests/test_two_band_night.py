@@ -116,9 +116,20 @@ def two_band_night(db, seed_entities):
 
 def test_the_headliners_rungs_survive_the_post(two_band_night):
     """The bug, at its source: before this, slot 2's $400 was never written
-    anywhere and the only record of the night was the opener's ladder."""
-    assert gp.ladder_from_row(two_band_night["headliner"]) == {
-        "Trio": 30000, "Full Band": 40000}
+    anywhere and the only record of the night was the opener's ladder.
+
+    2026-11-17: the rungs the venue did NOT type are written down too, at
+    the lowest one it did ($300) -- which is the figure they resolved to
+    anyway, via the flat fallback. Writing them is what makes the answer
+    survive a booking, because booking overwrites the column that fallback
+    read. See `gig_pay.complete_ladder`.
+    """
+    headliner = two_band_night["headliner"]
+    assert gp.ladder_from_row(headliner) == {
+        "Solo": 30000, "Duo": 30000, "Trio": 30000, "Full Band": 40000}
+    # The two the venue typed are its own, untouched.
+    assert headliner["pay_trio"] == 30000
+    assert headliner["pay_full_band"] == 40000
 
 
 def test_the_opener_stores_nothing_because_it_matches_the_gig(two_band_night):
@@ -127,9 +138,17 @@ def test_the_opener_stores_nothing_because_it_matches_the_gig(two_band_night):
     opener = two_band_night["opener"]
     assert gp.ladder_from_row(opener) == {}
     assert all(opener[c] is None for c in gp.LADDER_COLUMNS)
-    # ...and it is still priced, by the gig.
-    assert gp.ladder_for(two_band_night["gig"], opener) == {
-        "Trio": 12000, "Full Band": 15000}
+    # ...and it is still priced, by the gig -- whose own ladder is complete
+    # for the same reason the headliner's is, and resolves every lineup to
+    # exactly the figure it resolved to before anything was written down.
+    gig = two_band_night["gig"]
+    assert gp.ladder_for(gig, opener) == {
+        "Solo": 12000, "Duo": 12000, "Trio": 12000, "Full Band": 15000}
+    assert gp.base_pay_cents(gig, "Trio", slot_row=opener) == 12000
+    assert gp.base_pay_cents(gig, "Solo", slot_row=opener) == 12000, (
+        "the flat fallback's answer, now stored rather than recomputed")
+    assert gp.range_text(gig, opener) == "$120.00 – $150.00", (
+        "and the published range is unmoved")
 
 
 def test_the_rate_card_still_reaches_a_two_band_night(db, two_band_night):

@@ -103,17 +103,17 @@
     host.innerHTML = (opts.choices || []).map(function (c) {
       var isBooked = String(c.lineup).trim().toLowerCase() === booked;
       var checked = String(c.lineup) === _state.picked ? " checked" : "";
-      // An unpriced rung is not a fee the venue chose. `base_pay_cents`
-      // falls back to the SLOT's own pay, and on a booked slot that is the
-      // figure the booking already wrote -- so correcting to a lineup this
-      // gig never priced does not move the money at all. The delta line
-      // then reads "Pay stays at $400.00", which is true but baffling
-      // without this. Price the lineup on the gig to make it payable.
+      // An unpriced rung is still a real figure -- the gig's base pay --
+      // but it is not a fee the venue typed against this lineup, and the
+      // difference matters when the number beside it is lower than the one
+      // on the row above. Said plainly rather than left to be inferred
+      // from two figures that happen to match. (Before 2026-11-17 picking
+      // one did not move the money at all; see gig_pay.complete_ladder.)
       var note = c.priced
         ? ""
         : ' <span style="color:var(--text-muted);font-style:italic;font-size:0.72rem;">' +
-          '(no fee set for this lineup on this gig — picking it will not ' +
-          'change the pay)</span>';
+          '(no per-lineup fee set for this on this gig — it pays the gig\'s ' +
+          'base figure)</span>';
       var tag = isBooked
         ? ' <span style="color:#22c55e;font-size:0.7rem;font-weight:700;' +
           'background:rgba(34,197,94,0.12);border:1px solid rgba(34,197,94,0.3);' +

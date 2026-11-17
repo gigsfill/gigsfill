@@ -75,6 +75,177 @@ def test_an_unpriced_rung_falls_back_to_the_flat_pay():
     assert gp.base_pay_cents(gig, "Full Band") == 40000
 
 
+# ── a booked slot's pay is not a base figure (2026-11-17) ─────────────────
+
+def test_a_booked_slot_does_not_price_an_unpriced_rung_from_its_own_pay():
+    """The pay bug the owner reported: "it should pay correctly for the
+    artist and what they booked, duo, full band, etc."
+
+    The flat fallback reads the SLOT's `pay` before the gig's -- and
+    booking OVERWRITES that column with the figure it settled on
+    (gigs.py:6012). So on a booked slot the fallback answered with the
+    booked figure, and the venue's post-show correction resolved a duo to
+    the full band's fee. Nothing was wrong with the fallback itself; the
+    column it read had stopped meaning "the base" the moment an artist
+    booked.
+    """
+    gig = {"pay": 200, "band_formats": "Trio,Full Band", "artist_type": "Live Band",
+           "pay_trio": 30000, "pay_full_band": 40000}
+    booked = {"artist_id": 7, "booked_lineup": "Full Band", "pay": 400,
+              "artist_type": "Live Band", "band_formats": "Trio,Full Band",
+              "pay_solo": None, "pay_duo": None, "pay_trio": None,
+              "pay_full_band": None}
+    assert gp.base_pay_cents(gig, "Duo", slot_row=booked) == 20000, (
+        "the gig's published base -- NOT the $400 the full band was booked at")
+    assert gp.base_pay_cents(gig, "Full Band", slot_row=booked) == 40000, (
+        "a priced rung is untouched by any of this")
+
+
+def test_a_thin_slot_row_that_says_nothing_keeps_the_answer_it_had():
+    """Only what the row STATES. `contracts._compute_pay_text` selects the
+    deal terms plus `SLOT_PRICING_SELECT` and no booking columns at all, so
+    reading silence as "booked" would reprice every caller that passes a
+    partial row -- the same trap `lineups_apply` and `display_lineup` were
+    both caught by on 2026-11-15."""
+    gig = {"pay": 200, "band_formats": "Trio,Full Band", "artist_type": "Live Band",
+           "pay_trio": 30000, "pay_full_band": 40000}
+    thin = {"pay": 400, "artist_type": "Live Band",
+            "band_formats": "Trio,Full Band", "pay_solo": None,
+            "pay_duo": None, "pay_trio": None, "pay_full_band": None}
+    assert gp.base_pay_cents(gig, "Duo", slot_row=thin) == 40000
+    # A lingering `booked_lineup` is enough on its own: it says this slot
+    # WAS booked, so its `pay` was overwritten then too.
+    assert gp.base_pay_cents(
+        gig, "Duo", slot_row=dict(thin, booked_lineup="Full Band")) == 20000
+
+
+def test_an_open_slot_still_prices_its_unpriced_rungs_from_its_own_pay():
+    """The other half, and the one the two-band night depends on: while a
+    slot is OPEN its `pay` really is its base, so the all-or-nothing rule
+    stands (test_two_band_night) and nothing about an unbooked gig moves."""
+    gig = {"pay": 120, "band_formats": "Trio,Full Band", "artist_type": "Live Band",
+           "pay_trio": 12000, "pay_full_band": 15000}
+    open_slot = {"artist_id": None, "pay": 300, "artist_type": "Live Band",
+                 "band_formats": "Trio,Full Band", "pay_solo": None,
+                 "pay_duo": None, "pay_trio": None, "pay_full_band": None}
+    assert gp.base_pay_cents(gig, "Duo", slot_row=open_slot) == 30000
+
+
+def test_a_booked_slot_on_a_FLAT_gig_is_paid_what_the_row_says():
+    """No ladder, no fallback to reach: the settled figure on the row is
+    the only answer there has ever been, and it stays the answer."""
+    gig = {"pay": 200, "band_formats": "Solo,Duo"}
+    booked = {"artist_id": 7, "booked_lineup": "Duo", "pay": 450}
+    assert gp.base_pay_cents(gig, "Duo", slot_row=booked) == 45000
+    assert gp.base_pay_cents(gig, None, slot_row=booked) == 45000
+
+
+def test_a_laddered_gig_with_no_base_keeps_the_slots_figure():
+    """Answering $0 would be worse than answering late. Where the gig
+    states no flat base at all, the slot's figure remains the best
+    available one."""
+    gig = {"pay": 0, "band_formats": "Full Band", "artist_type": "Live Band",
+           "pay_full_band": 40000}
+    booked = {"artist_id": 7, "booked_lineup": "Full Band", "pay": 400,
+              "artist_type": "Live Band", "band_formats": "Full Band",
+              "pay_solo": None, "pay_duo": None, "pay_trio": None,
+              "pay_full_band": None}
+    assert gp.base_pay_cents(gig, "Duo", slot_row=booked) == 40000
+
+
+# ── every rung written down, so none has to be re-derived ─────────────────
+
+def test_complete_ladder_fills_blanks_from_the_lowest_typed_rung():
+    assert gp.complete_ladder({"pay_full_band": 40000, "pay_trio": 30000}) == {
+        "pay_solo": 30000, "pay_duo": 30000,
+        "pay_trio": 30000, "pay_full_band": 40000}
+
+
+def test_complete_ladder_leaves_a_full_ladder_and_an_empty_one_alone():
+    full = {"pay_solo": 100, "pay_duo": 200, "pay_trio": 300,
+            "pay_full_band": 400}
+    assert gp.complete_ladder(full) == full
+    assert gp.complete_ladder({}) == {}, (
+        "{} means this gig has no ladder, which is not the same as four free "
+        "lineups")
+
+
+def test_complete_ladder_writes_nothing_when_there_is_no_figure_to_write():
+    assert gp.complete_ladder({"pay_full_band": 0}) == {"pay_full_band": 0}
+
+
+def test_a_partly_priced_ladder_comes_back_complete(db):
+    """End to end through the save path, and the figures are unchanged: the
+    gig published $300-$400 before and after, and a duo was worth $300
+    before and after. What changes is that it is now written down, where a
+    booking cannot overwrite the column it used to be computed from."""
+    _seed_venue(db, 92)
+    db.execute(text("INSERT INTO gigs (id, venue_id, date, pay, artist_type, "
+                    "band_formats) VALUES (920, 92, '2099-01-01', 300, "
+                    "'Live Band', 'Trio,Full Band')"))
+    db.commit()
+    gp.save_ladder(db, 920, 92, {"artist_type": "Live Band",
+                                 "pay_ladder": {"Trio": 300, "Full Band": 400}})
+    db.commit()
+    gig = dict(db.execute(text("SELECT * FROM gigs WHERE id = 920")
+                          ).mappings().first())
+    assert gp.ladder_from_row(gig) == {
+        "Solo": 30000, "Duo": 30000, "Trio": 30000, "Full Band": 40000}
+    assert gp.accepted_lineups(gig) == ["Trio", "Full Band"], (
+        "pricing a lineup does not start accepting it -- band_formats does")
+    assert gp.range_text(gig) == "$300.00 – $400.00"
+
+    booked = {"artist_id": 7, "booked_lineup": "Full Band", "pay": 400,
+              "artist_type": "Live Band", "band_formats": "Trio,Full Band",
+              "pay_solo": None, "pay_duo": None, "pay_trio": None,
+              "pay_full_band": None}
+    assert gp.base_pay_cents(gig, "Duo", slot_row=booked) == 30000, (
+        "and a duo that turns up is priced, not handed the band's fee")
+
+
+# ── the override is a floor, wherever the figure is resolved ───────────────
+
+def test_the_override_is_read_only_when_it_is_approved(db):
+    _seed_venue(db, 93)
+    db.execute(text("INSERT OR IGNORE INTO artists (id, user_id, name) "
+                    "VALUES (93, 700, 'Floor Act')"))
+    db.execute(text("""INSERT INTO preferred_artists
+                           (venue_id, artist_id, status, pay_dollars_override,
+                            pay_cents_override)
+                       VALUES (93, 93, 'approved', 450, 50)"""))
+    db.commit()
+    assert gp.override_cents(db, 93, 93) == 45050
+    db.execute(text("UPDATE preferred_artists SET status = 'revoked' "
+                    "WHERE venue_id = 93"))
+    db.commit()
+    assert gp.override_cents(db, 93, 93) == 0
+    assert gp.override_cents(db, 93, 999999) == 0, "no row is not an error"
+
+
+def test_the_settled_figure_is_the_rung_or_the_promised_floor(db):
+    """What a booking PAYS, which is what the correction must write: the
+    rung, MAXed with an approved override. Booking does exactly this
+    (gigs.py:6012-6052) and so do contracts and every gig email -- a
+    fourth answer is how one surface pays less than another promised."""
+    _seed_venue(db, 94)
+    db.execute(text("INSERT OR IGNORE INTO artists (id, user_id, name) "
+                    "VALUES (94, 700, 'Floor Act 2')"))
+    db.execute(text("""INSERT INTO preferred_artists
+                           (venue_id, artist_id, status, pay_dollars_override,
+                            pay_cents_override)
+                       VALUES (94, 94, 'approved', 350, 0)"""))
+    db.commit()
+    gig = {"pay": 200, "band_formats": "Solo,Duo,Trio,Full Band",
+           "artist_type": "Live Band", "pay_solo": 20000, "pay_duo": 20000,
+           "pay_trio": 30000, "pay_full_band": 40000}
+    assert gp.settled_pay_cents(db, gig, "Full Band", venue_id=94,
+                                artist_id=94) == 40000, "the rung is higher"
+    assert gp.settled_pay_cents(db, gig, "Duo", venue_id=94,
+                                artist_id=94) == 35000, "the floor is higher"
+    assert gp.settled_pay_cents(db, gig, "Duo") == 20000, (
+        "with nobody named, it is just the gig's figure")
+
+
 def test_band_formats_decides_what_a_gig_accepts_not_the_ladder():
     """A venue narrows a gig on the gig, where it ticked the multi-select."""
     gig = {"pay": 200, "band_formats": "Trio,Full Band",
@@ -307,11 +478,22 @@ def test_an_explicit_ladder_in_the_payload_wins(db):
     gp.save_ladder(db, 900, 90, {"artist_type": "Live Band",
                                  "pay_ladder": {"Solo": 200, "Full Band": 400}})
     db.commit()
-    row = db.execute(text("SELECT pay_solo, pay_duo, pay_full_band FROM gigs "
-                          "WHERE id = 900")).mappings().first()
+    row = db.execute(text("SELECT pay_solo, pay_duo, pay_trio, pay_full_band "
+                          "FROM gigs WHERE id = 900")).mappings().first()
     assert row["pay_solo"] == 20000, "the payload must beat the rate card"
     assert row["pay_full_band"] == 40000
-    assert row["pay_duo"] is None, "a lineup not in the payload stays unpriced"
+    # 2026-11-17: a lineup the payload left out is PRICED, at the gig's flat
+    # base -- which is the same figure `base_pay_cents` resolved it to when
+    # the column was NULL. Writing it down is the point: the fallback read
+    # the SLOT's `pay`, and a booking overwrites that column with the figure
+    # it settled on, so an unpriced rung silently became "whatever was
+    # booked" the moment anyone booked. See gig_pay.complete_ladder.
+    assert row["pay_duo"] == 20000, "a blank rung takes the gig's base figure"
+    assert row["pay_trio"] == 20000
+    gig = dict(row) | {"pay": 200, "artist_type": "Live Band",
+                       "band_formats": "Solo,Duo,Trio,Full Band"}
+    assert gp.base_pay_cents(gig, "Duo") == 20000, \
+        "and resolves to exactly what it resolved to before it was written"
 
 
 def test_no_payload_falls_back_to_the_rate_card(db):

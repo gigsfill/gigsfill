@@ -278,6 +278,17 @@ def _window_text(db, venue_id, scheduled_process_at, gig_date):
     return dt.isoformat(), dt.strftime("%-I:%M %p %a, %b %-d")
 
 
+def _stored_pay_cents(slot_row):
+    """A slot's own `pay`, in cents, or None when it carries none."""
+    raw = (slot_row or {}).get("pay")
+    if raw is None:
+        return None
+    try:
+        return int(round(float(raw) * 100))
+    except (TypeError, ValueError):
+        return None
+
+
 @router.get("/api/gigs/{gig_id}/slots/{slot_id}/relineup-options")
 def relineup_options(gig_id: int, slot_id: int,
                      user=Depends(get_current_user), db=Depends(get_db)):
@@ -292,9 +303,15 @@ def relineup_options(gig_id: int, slot_id: int,
     Offers all four lineups, because the act that walked in is a fact and
     not a menu: a duo can turn up on a gig that only advertised Trio and
     Full Band, and the manager still has to be able to say so. `priced`
-    marks the rungs the gig actually set, so the UI can show that an
-    unpriced one falls back to the flat figure (`base_pay_cents`) rather
-    than looking like a fee somebody chose.
+    marks the rungs the gig actually set, so the UI can say that an
+    unpriced one pays the gig's base figure rather than a fee somebody
+    chose -- it is a real figure either way, and picking it moves the money
+    (which it did not before 2026-11-17; see `gig_pay.complete_ladder`).
+
+    Every figure here comes from `settled_pay_cents`, the same call the
+    POST writes, so what the venue is shown is what the artist is paid --
+    including an approved preferred-artist override, which is a floor the
+    venue has already promised that act.
     """
     gig = db.execute(
         text("""SELECT g.id, g.venue_id, g.date, g.pay, g.band_formats,
@@ -351,6 +368,12 @@ def relineup_options(gig_id: int, slot_id: int,
                    f"this booking.")
 
     ladder = gp.ladder_for(gig_d, slot_d)
+    _vid, _aid = gig["venue_id"], slot_d.get("artist_id")
+    _current = _stored_pay_cents(slot_d)
+    if _current is None:
+        _current = gp.settled_pay_cents(
+            db, gig_d, slot_d.get("booked_lineup"), slot_row=slot_d,
+            venue_id=_vid, artist_id=_aid)
     closes_at, closes_at_text = _window_text(
         db, gig["venue_id"],
         parent["scheduled_process_at"] if parent else None, gig["date"])
@@ -359,15 +382,20 @@ def relineup_options(gig_id: int, slot_id: int,
         "slot_number": slot_d.get("slot_number"),
         "artist_name": slot_d.get("artist_name") or "",
         "booked_lineup": slot_d.get("booked_lineup") or None,
-        "current_pay_cents": gp.base_pay_cents(
-            gig_d, slot_d.get("booked_lineup"), slot_row=slot_d),
+        # The slot's OWN stored figure, not a re-resolution of it: this is
+        # the "from" side of the delta, and what the artist is owed right
+        # now is what the row says, whatever put it there (a rung, an
+        # override, or an earlier correction). Re-resolving it would let
+        # the dialog claim a change it is not making.
+        "current_pay_cents": _current,
         # A gig that prices every lineup the same has nothing to correct
         # here -- the figure does not move -- so the UI can stay away
         # rather than offering a control that changes only a label.
         "has_ladder": gp.has_ladder(gig_d, slot_d),
         "choices": [
             {"lineup": l,
-             "pay_cents": gp.base_pay_cents(gig_d, l, slot_row=slot_d),
+             "pay_cents": gp.settled_pay_cents(db, gig_d, l, slot_row=slot_d,
+                                               venue_id=_vid, artist_id=_aid),
              "priced": l in ladder}
             for l in gp.LINEUPS
         ],
@@ -439,7 +467,16 @@ def relineup_slot(gig_id: int, slot_id: int, data: dict,
             f"'{parent}') — contact admin to revise this booking."
         )
 
-    new_cents = gp.base_pay_cents(dict(gig), lineup, slot_row=dict(slot))
+    # `settled_pay_cents`, not `base_pay_cents`: the figure this writes is
+    # what an artist is PAID, and an approved preferred-artist override is
+    # a floor the venue already promised them. Writing the bare rung here
+    # meant a correction -- even re-filing the lineup already on the row --
+    # silently cut an overridden artist back to the gig's rate. Booking
+    # MAXes the override over the rung (gigs.py:6012-6052) and so must the
+    # correction, or the two disagree about the same booking.
+    new_cents = gp.settled_pay_cents(db, dict(gig), lineup,
+                                     slot_row=dict(slot), venue_id=venue_id,
+                                     artist_id=slot["artist_id"])
     old_lineup = slot["booked_lineup"]
 
     db.execute(
