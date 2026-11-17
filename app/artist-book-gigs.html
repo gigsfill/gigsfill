@@ -1376,6 +1376,42 @@
       color: #9ca3af;
       border: 1px solid rgba(255,255,255,0.15);
     }
+    /* 2026-11-17: a select that looks like the rest of the site instead of
+       an OS-white box, and is only as wide as it needs to be.
+       The owner: *"it's white, should be dark like the rest of the site's
+       dropdown menus"*, then *"make the dropdown with the other accounts
+       listed just wide enough to show all the text... put the Use This
+       Account button to the right of the dropdown"*.
+       Both of those are one cause: `select { width: 100% }` in BOTH
+       gigsfill.css and gigsfill-modern.css. It stretched the box across the
+       card and pushed the button onto the next line. `width: auto` on a
+       class beats a bare type selector, and the flex row then puts the
+       button where it was asked for.
+       `background-color`, not `background`: the shorthand would wipe the
+       site's own chevron, which is a background-image on `select`. And
+       `color-scheme: dark` is what darkens the NATIVE popup list -- styling
+       the <option> rows alone does nothing on most platforms. */
+    .gf-dark-select {
+      width: auto;
+      max-width: 100%;
+      background-color: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      color: var(--text);
+      font-size: 0.8rem;
+      padding: 7px 32px 7px 10px;
+      color-scheme: dark;
+      cursor: pointer;
+      transition: border-color 0.15s ease, color 0.15s ease;
+    }
+    .gf-dark-select:hover {
+      border-color: var(--cyan);
+      color: var(--cyan);
+    }
+    .gf-dark-select option {
+      background: var(--card);
+      color: var(--text);
+    }
     ._gig-btn-ghost:hover {
       background: rgba(255,255,255,0.06);
       color: #e5e7eb;
@@ -1411,7 +1447,7 @@
 <script src="/app/static/js/gf-modals.js?v=14"></script>
 <script src="/app/static/js/activity-center.js?v=106"></script>
 <script src="https://js.stripe.com/v3/" async></script>
-<script src="/app/static/js/artist-stripe-payment.js?v=30" defer></script>
+<script src="/app/static/js/artist-stripe-payment.js?v=31" defer></script>
 <script src="/app/static/js/hold-offers-banner.js?v=19" defer></script>
 <script src="/app/static/js/series-hold-modal.js?v=9" defer></script>
 <script src="/app/static/js/flyer-overlay.js"></script>
@@ -1836,7 +1872,8 @@
         <p style="color: var(--text-gray); font-size: 0.85rem; margin-bottom: 20px; max-width: 400px; margin-left: auto; margin-right: auto;">
           Connect your bank account through Stripe to receive automatic payouts. Stripe securely handles all your banking details — we never see or store them.
         </p>
-        <button id="artistConnectBtn" onclick="artistStartConnect()" class="btn primary" style="font-size: 0.9rem; padding: 12px 28px;">
+        <button id="artistConnectBtn" onclick="artistStartConnect()" class="btn primary" style="font-size: 0.9rem; padding: 12px 28px;"
+          data-tooltip="Takes you to Stripe to set up where your gig money lands.&#10;Stripe collects your bank details directly — GigsFill never&#10;sees or stores them.">
           🔗 Connect with Stripe
         </button>
 
@@ -1871,34 +1908,25 @@
             </div>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end;">
-            <!-- Switch this act onto another of the owner's payout accounts,
-                 right here on the row (2026-11-17). The owner: *"what about
-                 another dropdown menu to the left of the remove button that
-                 lists the other accounts and their payment methods if they
-                 are added. this way, the user can set up a new artist, choose
-                 Fridays Past from the dropdown menu payment option and they
-                 are done."* Hidden unless there is another finished account to
-                 point at and nothing is in flight; the full explanation is in
-                 the confirmation dialog, which is where a decision about where
-                 money lands belongs. -->
-            <select id="artistSwitchSelect" style="display:none;font-size:0.75rem;padding:6px 8px;max-width:190px;"></select>
-            <button id="artistSwitchBtn" onclick="artistReusePayoutAccount(true)"
-              class="btn ghost" style="display:none;font-size:0.75rem;color:#06b6d4;border-color:rgba(6,182,212,0.4);">
-              Use this account
-            </button>
-            <button id="artistDashboardBtn" onclick="artistOpenDashboard()" class="btn ghost" style="font-size: 0.75rem;">Stripe Dashboard →</button>
-            <!-- Remove it (2026-11-17). Puts the act back behind the
-                 onboarding checklist — no booking, no preferred requests —
-                 which is the point. Refused by the backend while a payment is
-                 on the way or a booked gig has GigsFill paying for it; a
-                 self-pay or free-trial venue hands the money over itself, so
-                 those bookings do not hold it in place. Owner-only, like
-                 every other control on this card. -->
+            <!-- Two actions, both in the site's own button styles: the
+                 venue's saved-card row uses exactly this pair (ghost-outline
+                 + danger-solid at 0.75rem). No account dropdown here, on the
+                 owner's call (2026-11-17): *"when the user chooses a payment
+                 method, they shouldn't have the dropdown listed, only remove
+                 and dashboard are the options...then, if remove, we have the
+                 dropdown option."* So switching accounts is Remove, then
+                 choose — one path instead of two, and Remove already refuses
+                 while money is on its way.
+                 The `title` text is picked up by gf-tooltip.js, which styles
+                 it dark and strips the browser's own white tooltip. -->
+            <button id="artistDashboardBtn" onclick="artistOpenDashboard()" class="btn ghost-outline"
+              style="font-size: 0.75rem;"
+              data-tooltip="Opens your Stripe dashboard, where you can see payouts,&#10;change the bank account they land in, and update your details.">Stripe Dashboard →</button>
             <button id="artistRemovePayoutBtn" onclick="artistRemovePayoutAccount()"
-              class="btn ghost" style="font-size:0.75rem;color:#f87171;border-color:rgba(248,113,113,0.4);">
+              class="btn danger-solid" style="font-size:0.75rem;"
+              data-tooltip="Takes this payout account off this act. GigsFill would have&#10;nowhere to send your money, so you could not book gigs or ask&#10;venues for preferred status until you set one up again.">
               Remove
-            </button>
-          </div>
+            </button>          </div>
         </div>
       </div>
     </div>
@@ -1914,18 +1942,25 @@
     <div id="artistReuseAccount" style="display:none;margin-top:18px;padding-top:16px;
          border-top:1px solid rgba(255,255,255,0.08);">
       <div id="artistReuseTitle" style="font-size:0.8rem;color:var(--text-white);font-weight:600;margin-bottom:6px;">
-        Already set this up for another act?
+        Already set up a payment account for another act?
       </div>
       <p id="artistReuseBlurb" style="color:var(--text-gray);font-size:0.78rem;margin:0 0 12px;line-height:1.5;">
-        Use the same payout account instead of entering your details again.
         Both acts&rsquo; payouts land in that one account.
       </p>
+      <!-- Dropdown plus one button, both in the site's own styles. The
+           button is what commits it (2026-11-17, the owner: *"i had you
+           remove the button to lock in the dropdown payment method, add it
+           back but make it a button"*), so nothing is linked by a stray
+           arrow key over a focused select, and no confirmation dialog is
+           needed on top of a deliberate click. No width on the select: it is
+           exactly as wide as its longest option. -->
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-        <select id="artistReuseSelect"
-          style="min-width:190px;font-size:0.82rem;padding:8px 10px;"></select>
-        <button id="artistReuseBtn" onclick="artistReusePayoutAccount()" class="btn ghost"
-          style="font-size:0.82rem;padding:8px 16px;color:#06b6d4;border-color:rgba(6,182,212,0.4);">
-          Use this account
+        <select id="artistReuseSelect" class="gf-dark-select"
+          data-tooltip="Pays this act into the account one of your other acts already uses.&#10;Same person, same bank — Stripe learns nothing new from a second setup."></select>
+        <button id="artistReuseBtn" onclick="artistUseChosenAccount()"
+          class="btn ghost-outline" style="font-size:0.75rem;"
+          data-tooltip="Links the act you picked above to this one.&#10;Both acts' payouts then land in that one account.&#10;You can take it off again from this tab at any time.">
+          Use This Account
         </button>
       </div>
       <div id="artistReuseErr" style="display:none;color:#ef4444;font-size:0.76rem;margin-top:10px;"></div>

@@ -769,20 +769,23 @@ window.addEventListener('gigsfill:payments-stale', function () {
  * this act has an account of its own -- re-pointing one that may be holding
  * an unlanded payout is refused by the endpoint, so it must not be on offer.
  */
+const _REMOVE_TIP_BASE =
+  'Takes this payout account off this act. GigsFill would have\n'
+  + 'nowhere to send your money, so you could not book gigs or ask\n'
+  + 'venues for preferred status until you set one up again.';
+const _REMOVE_TIP_SWITCH =
+  '\n\nRemove it and you can pick one of your other acts\u2019 payout\n'
+  + 'accounts from the dropdown instead, without entering any\n'
+  + 'bank details again.';
+
 async function loadReusablePayoutAccounts() {
   const wrap = document.getElementById('artistReuseAccount');
   const sel = document.getElementById('artistReuseSelect');
   const blocked = document.getElementById('artistReuseBlocked');
-  // The inline pair on the connected row, left of Remove.
-  const inSel = document.getElementById('artistSwitchSelect');
-  const inBtn = document.getElementById('artistSwitchBtn');
+  const removeBtn = document.getElementById('artistRemovePayoutBtn');
   if (!wrap || !sel) return;
   if (blocked) { blocked.style.display = 'none'; blocked.textContent = ''; }
-  const _hideInline = function () {
-    if (inSel) inSel.style.display = 'none';
-    if (inBtn) inBtn.style.display = 'none';
-  };
-  _hideInline();
+  if (removeBtn) removeBtn.setAttribute('data-tooltip', _REMOVE_TIP_BASE);
   const artistId = getArtistId();
   if (!artistId) return;
   let data;
@@ -794,110 +797,81 @@ async function loadReusablePayoutAccounts() {
   } catch (e) { return; }
   if (!data) { wrap.style.display = 'none'; return; }
 
-  // Why there is no offer right now, when there could have been one. This
-  // sentence exists because its absence read as the feature being broken:
-  // "logged into Fridays Past, i have 2 other artists i control too...
-  // don't see the Use This Account button" — the act already had its own
-  // account, and nothing said so.
+  const options = data.options || [];
+
+  // 2026-11-17, the owner: *"the hover text over 'remove' can add that
+  // explanation if the user has multiple artists to choose from."* So the
+  // tooltip grows only when there is actually something to pick afterwards.
+  // `data-tooltip` rather than `title` because gf-tooltip.js stashes and
+  // restores `title` around a hover, and would put the old text back.
+  if (removeBtn && data.has_own_account && options.length && data.can_manage) {
+    removeBtn.setAttribute('data-tooltip',
+                           _REMOVE_TIP_BASE + _REMOVE_TIP_SWITCH);
+  }
+
+  // Why Remove will not work yet, said before it is clicked rather than
+  // after. An act that already has an account only ever sees this one.
   if (data.blocked_reason && blocked) {
     blocked.textContent = data.blocked_reason;
     blocked.style.display = 'block';
   }
 
-  const options = data.options || [];
-  const optionHtml = options.map(function (o) {
-    // "(2 acts)" tells them the account is already shared, which is the
-    // thing someone might otherwise be surprised by later.
-    const shared = (o.shared_with_count > 1)
-      ? ` \u2014 already shared by ${o.shared_with_count} acts` : '';
-    return `<option value="${parseInt(o.artist_id, 10) || 0}">` +
-           `${esc(o.artist_name)}${esc(shared)}</option>`;
-  }).join('');
-
-  // Two places, by state. An act that is already set up gets the compact
-  // pair on its own row beside Remove; an act being set up for the first
-  // time gets the block below, where there is room to say what sharing one
-  // account means before they commit to it.
-  if (data.can_switch && options.length && inSel && inBtn) {
-    inSel.innerHTML = optionHtml;
-    inSel.style.display = '';
-    inBtn.style.display = '';
-    wrap.style.display = 'none';
-    return;
-  }
-
+  // The dropdown belongs to the empty state only: an act WITH an account
+  // gets Stripe Dashboard and Remove, and switching is Remove-then-choose.
   if (!data.can_reuse || !options.length) {
     wrap.style.display = 'none';
     return;
   }
 
-  const title = document.getElementById('artistReuseTitle');
-  const blurb = document.getElementById('artistReuseBlurb');
-  const btn = document.getElementById('artistReuseBtn');
-  if (title) title.textContent = 'Already set this up for another act?';
-  if (blurb) {
-    blurb.innerHTML = 'Use the same payout account instead of entering your '
-      + 'details again. Both acts&rsquo; payouts land in that one account.';
-  }
-  if (btn) btn.textContent = 'Use this account';
-  wrap.dataset.switching = '';
-  sel.innerHTML = optionHtml;
+  // The first row is the prompt, not an act, so no act is ever linked by a
+  // stray scroll or arrow key over a focused select.
+  sel.innerHTML = '<option value="">Choose an act\u2026</option>'
+    + options.map(function (o) {
+      // "(2 acts)" tells them the account is already shared, which is the
+      // thing someone might otherwise be surprised by later.
+      const shared = (o.shared_with_count > 1)
+        ? ` \u2014 shared by ${o.shared_with_count} acts` : '';
+      return `<option value="${parseInt(o.artist_id, 10) || 0}">` +
+             `${esc(o.artist_name)}${esc(shared)}</option>`;
+    }).join('');
+  sel.value = '';
   wrap.style.display = 'block';
 }
 
-async function artistReusePayoutAccount(fromInline) {
-  // `fromInline` = the pair on the connected row, which only ever appears for
-  // a switch; the block below only ever appears for a first setup.
-  const sel = document.getElementById(
-    fromInline ? 'artistSwitchSelect' : 'artistReuseSelect');
-  const btn = document.getElementById(
-    fromInline ? 'artistSwitchBtn' : 'artistReuseBtn');
+/**
+ * Link the act chosen in the dropdown. The button is what commits it --
+ * 2026-11-17, the owner: *"i had you remove the button to lock in the
+ * dropdown payment method, add it back but make it a button"* -- so a
+ * deliberate click is the confirmation, and no dialog is stacked on top of
+ * it. What it means is on the panel above and in the button's own hover text.
+ */
+async function artistUseChosenAccount() {
+  const sel = document.getElementById('artistReuseSelect');
+  const btn = document.getElementById('artistReuseBtn');
+  const err = document.getElementById('artistReuseErr');
   const artistId = getArtistId();
   if (!sel || !btn || !artistId) return;
   const sourceId = parseInt(sel.value, 10) || 0;
-  if (!sourceId) return;
-  const switching = !!fromInline;
-
-  // Moving an act that is already set up changes where money lands, so it is
-  // confirmed first — and the dialog is where the explanation lives, since
-  // the row itself has no room for it. `switch: true` is also required by the
-  // endpoint, so the plain link call can never move an existing account.
-  if (switching && typeof window.showStyledModal === 'function') {
-    const name = sel.options[sel.selectedIndex]
-      ? sel.options[sel.selectedIndex].textContent : 'that account';
-    window.showStyledModal(
-      'Move this act\u2019s payouts?',
-      '<p style="margin:0;">From now on this act is paid into the same account as '
-        + '<strong>' + esc(name) + '</strong>.</p>'
-        + '<p style="margin:10px 0 0;font-size:0.82rem;color:var(--text-gray);">'
-        + 'Payouts already sent are unaffected. The account this act uses now stays '
-        + 'on Stripe and simply stops being paid into \u2014 an account that receives '
-        + 'nothing costs nothing.</p>',
-      [{ text: 'Cancel', style: 'ghost' },
-       { text: 'Switch', style: 'primary',
-         onClick: function () { _artistDoReuse(sourceId, true, true); } }],
-      { tone: 'warning' }
-    );
+  if (err) { err.style.display = 'none'; err.textContent = ''; }
+  if (!sourceId) {
+    // The first row is a prompt, not an act. Say so rather than doing
+    // nothing, which reads as a dead button.
+    if (err) {
+      err.style.display = 'block';
+      err.textContent = 'Pick which act\u2019s payout account to use.';
+    }
     return;
   }
-  _artistDoReuse(sourceId, switching, !!fromInline);
-}
 
-async function _artistDoReuse(sourceId, switching, fromInline) {
-  const btn = document.getElementById(
-    fromInline ? 'artistSwitchBtn' : 'artistReuseBtn');
-  const err = document.getElementById('artistReuseErr');
-  const artistId = getArtistId();
-  if (!btn || !artistId) return;
   btn.disabled = true;
+  sel.disabled = true;
   const label = btn.textContent;
-  btn.textContent = switching ? 'Switching\u2026' : 'Linking\u2026';
-  if (err) { err.style.display = 'none'; err.textContent = ''; }
+  btn.textContent = 'Linking\u2026';
   try {
     const r = await fetch(`/api/artists/${artistId}/payout-account/reuse`, {
       method: 'POST', credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ source_artist_id: sourceId, switch: !!switching })
+      body: JSON.stringify({ source_artist_id: sourceId })
     });
     if (!r.ok) {
       let detail = 'Could not link that account.';
@@ -911,21 +885,12 @@ async function _artistDoReuse(sourceId, switching, fromInline) {
       window.showOnboardingChecklist();
     }
   } catch (e) {
-    // The inline pair has no error line beside it — the row is full — so it
-    // borrows the same dialog the Remove refusal uses.
-    if (fromInline && typeof window.showStyledModal === 'function') {
-      window.showStyledModal(
-        'Not yet',
-        '<p style="margin:0;line-height:1.6;">' + esc(e.message) + '</p>',
-        [{ text: 'OK', style: 'primary' }], { tone: 'warning' });
-    } else if (err) {
-      err.style.display = 'block';
-      err.textContent = e.message;
-    }
+    if (err) { err.style.display = 'block'; err.textContent = e.message; }
   } finally {
     // Always back, with its label: the stuck-"Creating…" lesson from the
     // profile modal earlier today.
     btn.disabled = false;
+    sel.disabled = false;
     btn.textContent = label;
   }
 }
@@ -994,4 +959,4 @@ async function _artistDoRemove() {
 
 window.artistRemovePayoutAccount = artistRemovePayoutAccount;
 window.loadReusablePayoutAccounts = loadReusablePayoutAccounts;
-window.artistReusePayoutAccount = artistReusePayoutAccount;
+window.artistUseChosenAccount = artistUseChosenAccount;

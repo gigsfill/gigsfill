@@ -814,12 +814,16 @@ def reusable_payout_accounts(artist_id: int, user=Depends(get_current_user),
     ]
     switchable = [o for o in options if not o["is_current"]]
 
+    # Said on the page before Remove is clicked rather than after it fails.
+    # It is about REMOVAL, not about switching: since 2026-11-17 the page
+    # offers no switch control at all -- an act with an account shows Stripe
+    # Dashboard and Remove, and changing accounts is Remove, then choose. So
+    # this does not depend on there being anything to switch to.
     blocked_reason = None
-    if (has_own and not already_shared and switchable and can_manage
-            and in_flight):
+    if has_own and can_manage and in_flight:
         blocked_reason = (
-            "This act has a payout that hasn't gone out yet. You can move it "
-            "to another of your payout accounts once that has landed.")
+            "A payment on its way means this payout account can't be removed "
+            "just yet. Once it has landed, Remove is available again.")
 
     return {
         "can_manage": can_manage,
@@ -827,8 +831,11 @@ def reusable_payout_accounts(artist_id: int, user=Depends(get_current_user),
         "already_shared": already_shared,
         # First setup: no account of its own yet.
         "can_reuse": (not has_own) and bool(options) and can_manage,
-        # Already set up separately -- the case every existing multi-act user
-        # is in. Allowed only with nothing in flight.
+        # Whether a direct switch WOULD be allowed. No page offers one since
+        # 2026-11-17 (changing accounts is Remove, then choose), so this is
+        # for API callers and for the tests that pin the `switch: true` path
+        # on `/reuse` -- which stays, because that path is the guard that
+        # stops a repoint happening by accident, not a feature of its own.
         "can_switch": (has_own and not already_shared and bool(switchable)
                        and can_manage and not in_flight),
         "blocked_reason": blocked_reason,

@@ -15,6 +15,7 @@ The guardrails are the design, because this decides where money lands.
 import datetime as _dt
 import os
 import pathlib
+import re
 
 import pytest
 from fastapi import HTTPException
@@ -387,29 +388,132 @@ def test_the_offer_says_when_an_account_is_already_shared(seeded):
 
 # ── the UI ────────────────────────────────────────────────────────────────
 
-def test_the_dropdown_is_hidden_until_there_is_something_to_offer():
+def test_the_dropdown_belongs_to_the_empty_state_only():
+    """2026-11-17, the owner: *"when the user chooses a payment method, they
+    shouldn't have the dropdown listed, only remove and dashboard are the
+    options...then, if remove, we have the dropdown option."* So changing
+    accounts is Remove-then-choose, not a second path of its own."""
+    page = pathlib.Path(ROOT, "app/artist-book-gigs.html").read_text()
+    row = page[page.index('id="artistConnectComplete"'):
+               page.index('id="artistReuseAccount"')]
+    assert 'id="artistDashboardBtn"' in row and 'id="artistRemovePayoutBtn"' in row
+    assert "<select" not in row, "no dropdown beside an account already set up"
+
     js = pathlib.Path(ROOT, "app/static/js/artist-stripe-payment.js").read_text()
     fn = js[js.index("async function loadReusablePayoutAccounts"):]
     fn = fn[:fn.index("\n}")]
-    assert "data.can_switch && options.length" in fn, "the inline pair"
-    assert "!data.can_reuse || !options.length" in fn, "the block panel"
+    assert "!data.can_reuse || !options.length" in fn
     assert "wrap.style.display = 'none'" in fn
-    assert "_hideInline();" in fn, (
-        "both controls have to be cleared before either is offered, or a "
-        "switch that has just been taken leaves its own dropdown on screen")
-    page = pathlib.Path(ROOT, "app/artist-book-gigs.html").read_text()
-    assert 'id="artistReuseAccount" style="display:none' in page
+    assert "can_switch" not in fn, (
+        "the page offers no switch control; the flag stays on the endpoint "
+        "for its own tests")
 
 
-def test_the_panel_is_not_trapped_inside_the_not_connected_box():
-    """It serves the switch case too, which only ever shows while the act IS
-    connected -- so it must not live inside `artistConnectNotSetup`."""
+def test_the_two_buttons_are_the_sites_own():
+    """*"Let's make these buttons like the rest of the site"* -- the venue's
+    saved-card row is the precedent: ghost-outline beside danger-solid at
+    0.75rem."""
     page = pathlib.Path(ROOT, "app/artist-book-gigs.html").read_text()
-    not_setup = page[page.index('id="artistConnectNotSetup"'):
-                     page.index('id="artistConnectPending"')]
-    assert "artistReuseAccount" not in not_setup
-    complete_onwards = page[page.index('id="artistConnectComplete"'):]
-    assert "artistReuseAccount" in complete_onwards
+    row = page[page.index('id="artistConnectComplete"'):
+               page.index('id="artistReuseAccount"')]
+    assert 'class="btn ghost-outline"' in row
+    assert 'class="btn danger-solid"' in row
+    assert "color:#f87171" not in row, "no hand-rolled red"
+    venue = pathlib.Path(ROOT, "app/venue-create-gigs.html").read_text()
+    assert 'class="btn danger-solid"' in venue, "the venue's Remove, matched"
+
+
+def test_every_control_explains_itself_on_hover():
+    """*"add hover text that explains to the user what these do"*.
+    `data-tooltip`, not `title`: gf-tooltip.js stashes and restores `title`
+    around a hover, so a tooltip rewritten from JS would be put back."""
+    page = pathlib.Path(ROOT, "app/artist-book-gigs.html").read_text()
+    card = page[page.index('id="artistConnectNotSetup"'):
+                page.index('id="artistPayoutOwnerOnly"')]
+    for el in ('id="artistConnectBtn"', 'id="artistDashboardBtn"',
+               'id="artistRemovePayoutBtn"', 'id="artistReuseSelect"'):
+        tag = card[card.index(el):]
+        tag = tag[:tag.index(">")]
+        assert "data-tooltip" in tag, el
+        assert "title=" not in tag, el
+
+
+def test_the_remove_tooltip_grows_when_there_is_an_account_to_pick():
+    """*"the hover text over 'remove' can add that explanation if the user has
+    multiple artists to choose from."* -- so only then."""
+    js = pathlib.Path(ROOT, "app/static/js/artist-stripe-payment.js").read_text()
+    fn = js[js.index("async function loadReusablePayoutAccounts"):]
+    fn = fn[:fn.index("\n}")]
+    assert "_REMOVE_TIP_BASE + _REMOVE_TIP_SWITCH" in fn
+    assert "data.has_own_account && options.length" in fn
+    assert "setAttribute('data-tooltip', _REMOVE_TIP_BASE)" in fn, (
+        "reset first, or the long version sticks after the account is linked")
+
+
+def test_the_dropdown_is_dark_and_sized_to_its_contents():
+    """*"make it smaller width, just big enough for the longest text inside it
+    AND, it's white, should be dark like the rest of the site's dropdown
+    menus."*"""
+    page = pathlib.Path(ROOT, "app/artist-book-gigs.html").read_text()
+    tag = page[page.index('id="artistReuseSelect"'):]
+    tag = tag[:tag.index(">")]
+    assert 'class="gf-dark-select"' in tag
+    for pinned in ("width", "min-width", "max-width"):
+        assert pinned not in tag, (
+            "a select with no width set is exactly as wide as its longest "
+            "option, which is the ask")
+    css = page[page.index(".gf-dark-select {"):]
+    css = css[:css.index("}")]
+    assert "color-scheme: dark" in css, (
+        "what actually darkens the native popup list -- styling <option> "
+        "alone does nothing on most platforms")
+    assert "var(--card)" in css and "var(--text)" in css
+    assert "width: auto" in css, (
+        "BOTH gigsfill.css and gigsfill-modern.css set `select "
+        "{ width: 100% }`; without this the box spans the card and pushes "
+        "the button onto the next line")
+    assert "background-color" in css and "background:" not in css, (
+        "the shorthand would wipe the site's own chevron, which is a "
+        "background-image on `select`")
+    # And the site really does force that width, so the override is not
+    # cargo cult -- if the global rule ever goes, this says so.
+    for sheet in ("app/static/css/gigsfill.css",
+                  "app/static/css/gigsfill-modern.css"):
+        assert "width: 100%" in pathlib.Path(ROOT, sheet).read_text()
+
+
+def test_the_dropdown_has_a_button_to_commit_it():
+    """2026-11-17, the owner: *"i had you remove the button to lock in the
+    dropdown payment method, add it back but make it a button."* So: one
+    dropdown, one site-styled button, and the click is the confirmation --
+    no dialog stacked on top of a deliberate press."""
+    page = pathlib.Path(ROOT, "app/artist-book-gigs.html").read_text()
+    panel = page[page.index('id="artistReuseAccount"'):
+                 page.index('id="artistPayoutOwnerOnly"')]
+    rendered = re.sub(r"<!--.*?-->", "", panel, flags=re.S)
+    assert 'onclick="artistUseChosenAccount()"' in rendered
+    assert 'class="btn ghost-outline"' in rendered, "the site's own style"
+    assert "Use This Account" in rendered, "capitalised, as asked"
+    assert "onchange=" not in rendered, (
+        "the button commits it, so a stray arrow key over the select cannot")
+    assert rendered.count("<button") == 1
+
+    js = pathlib.Path(ROOT, "app/static/js/artist-stripe-payment.js").read_text()
+    fn = js[js.index("async function artistUseChosenAccount"):]
+    fn = fn[:fn.index("\n}")]
+    assert "if (!sourceId) {" in fn, (
+        "the first row is a prompt; pressing the button on it has to say so "
+        "rather than read as a dead button")
+    assert "switch" not in fn, "a first setup is not a switch"
+
+
+def test_the_control_comes_back_after_a_failure():
+    js = pathlib.Path(ROOT, "app/static/js/artist-stripe-payment.js").read_text()
+    fn = js[js.index("async function artistUseChosenAccount"):]
+    fn = fn[:fn.index("\n}")]
+    assert "sel.disabled = false;" in fn
+    assert "btn.disabled = false;" in fn
+    assert "btn.textContent = label;" in fn
 
 
 def test_the_page_has_somewhere_to_say_why_there_is_no_offer():
@@ -423,34 +527,6 @@ def test_the_page_has_somewhere_to_say_why_there_is_no_offer():
     assert "data.blocked_reason" in js
 
 
-def test_a_switch_is_confirmed_before_it_is_sent():
-    """It moves where money lands, so it asks first -- and sends
-    `switch: true`, without which the endpoint refuses."""
-    js = pathlib.Path(ROOT, "app/static/js/artist-stripe-payment.js").read_text()
-    fn = js[js.index("async function artistReusePayoutAccount"):]
-    fn = fn[:fn.index("async function _artistDoReuse")]
-    assert "showStyledModal" in fn and "switching" in fn
-    send = js[js.index("async function _artistDoReuse"):]
-    assert "switch: !!switching" in send
-
-
-def test_the_switch_control_sits_beside_remove():
-    """2026-11-17, the owner, once he could see it: *"what about another
-    dropdown menu to the left of the remove button that lists the other
-    accounts"*."""
-    page = pathlib.Path(ROOT, "app/artist-book-gigs.html").read_text()
-    row = page[page.index('id="artistConnectComplete"'):]
-    row = row[:row.index('id="artistReuseAccount"')]
-    for el in ('id="artistSwitchSelect"', 'id="artistSwitchBtn"',
-               'id="artistRemovePayoutBtn"'):
-        assert el in row, el
-    assert row.index('id="artistSwitchSelect"') < row.index(
-        'id="artistRemovePayoutBtn"'), "to the LEFT of Remove"
-    # Hidden until the endpoint says there is something to point at.
-    sel = row[row.index('id="artistSwitchSelect"'):][:160]
-    assert "display:none" in sel
-
-
 def test_the_payout_controls_are_hidden_from_a_comanager():
     js = pathlib.Path(ROOT, "app/static/js/artist-stripe-payment.js").read_text()
     fn = js[js.index("async function loadArtistConnectStatus"):]
@@ -462,18 +538,18 @@ def test_the_payout_controls_are_hidden_from_a_comanager():
         "an older cached response must not lock the owner out")
 
 
-def test_the_button_always_comes_back():
-    js = pathlib.Path(ROOT, "app/static/js/artist-stripe-payment.js").read_text()
-    fn = js[js.index("async function artistReusePayoutAccount"):]
-    assert "btn.textContent = label;" in fn and "btn.disabled = false;" in fn
-
-
 def test_the_panel_says_both_acts_share_the_one_account():
-    """Nobody should be surprised later about where the money lands."""
+    """Nobody should be surprised later about where the money lands -- on the
+    panel, and again in the dialog that picking an act opens."""
     page = pathlib.Path(ROOT, "app/artist-book-gigs.html").read_text()
-    block = page[page.index('id="artistReuseAccount"'):]
-    block = block[:block.index("</div>\n      </div>")]
+    block = page[page.index('id="artistReuseAccount"'):
+                 page.index('id="artistPayoutOwnerOnly"')]
     assert "payouts land in that one account" in block
+    tag = page[page.index('id="artistReuseBtn"'):]
+    tag = tag[:tag.index(">")]
+    assert "land in that one account" in tag, (
+        "and again in the button's own hover text, which is where the "
+        "confirmation dialog used to say it")
 
 
 # ── switching an act that is already set up ───────────────────────────────
@@ -563,12 +639,35 @@ def test_a_switch_is_refused_while_a_payout_is_owed(seeded):
     assert _acct(seeded, 102) == "acct_itsOwn", "nothing moved"
 
 
-def test_the_page_is_told_why_it_cannot_switch_yet(seeded):
+def test_the_page_is_told_why_remove_will_not_work_yet(seeded):
+    """Said before the button is clicked rather than after it fails. It does
+    not depend on there being another account to pick: an act with a payout on
+    the way cannot be removed either way."""
     _own_account(seeded, 102)
     _owed_payout(seeded, 102)
     out = sc.reusable_payout_accounts(artist_id=102, user=OWNER, db=seeded)
     assert out["can_switch"] is False
-    assert out["blocked_reason"] and "hasn't gone out yet" in out["blocked_reason"]
+    assert out["blocked_reason"] and "removed" in out["blocked_reason"]
+
+
+def test_the_hint_stays_away_when_nothing_is_owed(seeded):
+    _own_account(seeded, 102)
+    assert sc.reusable_payout_accounts(
+        artist_id=102, user=OWNER, db=seeded)["blocked_reason"] is None
+
+
+def test_a_sole_act_with_a_payout_on_the_way_is_told_too(seeded):
+    """The hint is about removal, so it is owed even to a user with no other
+    act to point at."""
+    seeded.execute(text("DELETE FROM artists WHERE id = 101"))
+    seeded.commit()
+    _own_account(seeded, 102)
+    _owed_payout(seeded, 102)
+    out = sc.reusable_payout_accounts(artist_id=102, user=OWNER, db=seeded)
+    assert out["options"] == []
+    assert out["blocked_reason"], (
+        "nothing to switch to, but Remove is still blocked, and saying so is "
+        "the whole point of the line")
 
 
 def test_a_payout_already_sent_does_not_block_a_switch(seeded):
