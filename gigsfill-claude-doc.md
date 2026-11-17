@@ -8,6 +8,16 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-17j (The doubled preferred request, reported twice):**
+
+  The owner, after 17g had already shipped the fix: *"why does venue demo have two preferred requested?"* — both rows still there, now each with a Message button, which is how it was clear the new file was being served.
+
+  **Stamping `entity_type` on new rows only fixes new rows.** 17g added it to both notifications a request writes, and `_wrongSide(n)` in `activity-center.js` uses it — but it returns false when the row carries NULL, by design, so legacy rows fall through to the old heuristics. The two rows being looked at were written **minutes before** that change. And the legacy venue-side heuristic is precisely what was broken: its own comment says *"Check the TITLE to determine if it's artist-side vs venue-side"* and the code only checked the **type** — which both rows share. 17g called the fallback "the old heuristics, which is why those stay"; it should have said "which is why those are the thing to fix".
+
+  Two changes, belt and braces. The venue filter now does the title check its comment promised (`preferred_request` + "Preferred Status Requested" = artist-side), mirroring what the artist-side filter has always done in the other direction. And `setup_database` **backfills** the old rows — keyed on the title, which is the only thing that separates them in legacy data, and idempotent on `entity_type IS NULL`. All four rows in production now carry a side; the venue sees one event with Approve/Deny, the artist sees their own.
+
+  The test pins the titles in `preferred_artists.py` alongside the backfill's literals: reword either and the backfill silently stops matching. 1974 passing (+2), `activity-center.js?v=106/8`.
+
 - **2026-11-17i (Messaging an artist before deciding anything):**
 
   The owner: *"Preferred Request, for the Venue side, it would be great if the venue can have the message artist button on the Activity Center and My Artists tab... All of these rows of artists should have the 'Message Artist' button, so they can start a dialog before making a decision if they want to. Maybe venue user wants to ask them how many people can they bring in, etc. or they can tell them to use the Showcase feature and show me that you have 20 people responded Yes, then I'll book you."*

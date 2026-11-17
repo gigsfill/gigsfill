@@ -955,10 +955,27 @@ class ActivityCenter {
               // Check the TITLE to determine if it's artist-side vs venue-side
               // Artist-side: "Preferred Status Requested", "Preferred Status Approved", etc.
               // Venue-side: "New Preferred Artist Request", "Preferred Artist Approved", etc.
+              //
+              // The comment above says TITLE and the code only looked at
+              // TYPE, which is how the doubled event survived: a request
+              // writes one row for each side with the SAME
+              // `notification_type` ('preferred_request') and the same
+              // `venue_id`, so the artist's own "Preferred Status Requested"
+              // passed this and was rendered with Approve/Deny beside the
+              // real one. The artist-side filter above has always done the
+              // title check; this is its mirror.
+              //
+              // Stamping `entity_type` on new rows (2026-11-17) was not
+              // enough on its own: every row written before that carries
+              // NULL and lands here, which is exactly the pair that was
+              // being reported. `setup_database` backfills them too, so this
+              // is the belt to that braces.
               const isArtistSideNotification =
                 n.notification_type === 'preferred_approved' ||
                 n.notification_type === 'preferred_denied' ||
-                n.notification_type === 'preferred_revoked';
+                n.notification_type === 'preferred_revoked' ||
+                (n.notification_type === 'preferred_request' &&
+                 n.title === 'Preferred Status Requested');
 
               // User-level notifications (always show)
               const isUserLevelNotification =

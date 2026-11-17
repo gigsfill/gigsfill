@@ -3539,6 +3539,36 @@ def setup_database():
             FOREIGN KEY (sender_user_id) REFERENCES users(id)
         )
     """)
+    # One-time backfill: which SIDE an old preferred-status notification
+    # belongs to (2026-11-17).
+    #
+    # A request writes two rows -- one for the venue, one for the artist --
+    # with the same `notification_type` AND the same `venue_id`. New rows
+    # carry `entity_type`/`entity_id` so the two Activity Centers can tell
+    # them apart; every row written before that carries NULL, and the venue's
+    # centre showed BOTH, each with Approve/Deny. Reported twice, the second
+    # time after the stamping was already live -- because stamping only fixes
+    # rows written after it.
+    #
+    # The title is the only thing that distinguishes them in legacy data, and
+    # both strings are fixed literals from routes/preferred_artists.py.
+    # Idempotent: WHERE entity_type IS NULL.
+    try:
+        c4.execute("""
+            UPDATE notifications SET entity_type = 'venue', entity_id = venue_id
+             WHERE notification_type = 'preferred_request'
+               AND entity_type IS NULL AND venue_id IS NOT NULL
+               AND title = 'New Preferred Artist Request'
+        """)
+        c4.execute("""
+            UPDATE notifications SET entity_type = 'artist', entity_id = artist_id
+             WHERE notification_type = 'preferred_request'
+               AND entity_type IS NULL AND artist_id IS NOT NULL
+               AND title = 'Preferred Status Requested'
+        """)
+    except Exception as _bf:
+        print(f"[DB] preferred_request side backfill skipped: {_bf}")
+
     # Pre-booking messages: a venue and an artist, with NO gig between them
     # (2026-11-17). Deliberately its own table rather than a nullable
     # `gig_messages.gig_id` -- a conversation about whether to book has no

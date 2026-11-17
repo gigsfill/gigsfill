@@ -245,3 +245,43 @@ def test_the_backend_already_returns_a_pending_venue_with_no_gigs():
     fn = fn[:fn.index("# Fetch avg_rating")]
     assert "# Venue with preferred status but no gigs yet" in fn
     assert "venue_dict[vid]['preferred_status'] = pref['status']" in fn
+
+
+# ── the doubled event, reported twice ─────────────────────────────────────
+
+def test_old_notifications_get_a_side_too():
+    """Stamping `entity_type` on new rows fixed only new rows.
+
+    2026-11-17, the owner, after the stamping was already live: *"why does
+    venue demo have two preferred requested?"* — the two rows being looked at
+    were written minutes before it and carried NULL, so they fell through to
+    the legacy heuristics, where the venue filter checked the TYPE while its
+    own comment said TITLE. Both rows share the type.
+
+    So: a one-time backfill in `setup_database`, keyed on the title (the only
+    thing that separates them in old data) and idempotent on
+    `entity_type IS NULL`.
+    """
+    src = pathlib.Path(ROOT, "backend/db.py").read_text()
+    assert "preferred_request side backfill skipped" in src, (
+        "the backfill must be in setup_database, not a one-off script")
+    block = src[src.index("One-time backfill: which SIDE"):]
+    block = block[:block.index("# Pre-booking messages")]
+    assert "entity_type = 'venue', entity_id = venue_id" in block
+    assert "entity_type = 'artist', entity_id = artist_id" in block
+    assert block.count("AND entity_type IS NULL") == 2, "must be idempotent"
+    assert "title = 'New Preferred Artist Request'" in block
+    assert "title = 'Preferred Status Requested'" in block
+    # The titles are literals in the endpoint; if either is ever reworded the
+    # backfill silently stops matching, so pin them together.
+    pa = pathlib.Path(ROOT, "backend/routes/preferred_artists.py").read_text()
+    assert '"title": "New Preferred Artist Request"' in pa
+    assert '"title": "Preferred Status Requested"' in pa
+
+
+def test_the_venue_filter_now_checks_the_title_as_its_comment_promised():
+    js = pathlib.Path(ROOT, "app/static/js/activity-center.js").read_text()
+    venue = js[js.index("} else if (this.entityType === 'venue') {"):]
+    venue = venue[:venue.index("return shouldShow;")]
+    assert "n.notification_type === 'preferred_request' &&" in venue
+    assert "n.title === 'Preferred Status Requested'" in venue

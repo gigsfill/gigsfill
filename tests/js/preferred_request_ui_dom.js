@@ -179,6 +179,18 @@ function mvBoot(venues) {
        ac.notifications[0].title === 'Preferred Status Requested',
        JSON.stringify(ac.notifications.map(n => n.title)));
 
+    // ...and on the VENUE side, which is where the doubled event was
+    // reported -- twice. Stamping entity_type fixed only rows written after
+    // it; the two being looked at carried NULL and landed in the legacy
+    // path, where the venue filter checked TYPE while its own comment said
+    // TITLE. Both rows share the type, so it let the artist's through.
+    ac = acBoot('venue', 1, [LEGACY_VENUE, LEGACY_ARTIST]);
+    await ac.loadNotifications();
+    ok('a legacy pair resolves on the venue side too',
+       ac.notifications.length === 1 &&
+       ac.notifications[0].title === 'New Preferred Artist Request',
+       JSON.stringify(ac.notifications.map(n => n.title)));
+
     // A user-level notification is shown wherever you are standing.
     const INVITE = { id: 2000, notification_type: 'entity_invite',
                      title: 'You were invited', message: 'x',
