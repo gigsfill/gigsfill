@@ -8,6 +8,20 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-17i (Messaging an artist before deciding anything):**
+
+  The owner: *"Preferred Request, for the Venue side, it would be great if the venue can have the message artist button on the Activity Center and My Artists tab... All of these rows of artists should have the 'Message Artist' button, so they can start a dialog before making a decision if they want to. Maybe venue user wants to ask them how many people can they bring in, etc. or they can tell them to use the Showcase feature and show me that you have 20 people responded Yes, then I'll book you."*
+
+  **Every message in the codebase was filed under a gig.** `gig_messages.gig_id` is NOT NULL with a foreign key to `gigs`, and every authorization decision ran through `_get_user_role_for_gig`. A conversation about *whether to book* has no gig by definition, so the existing Message Artist button could not be put on a preferred-request row — there was nothing to key the thread to.
+
+  **A second table, keyed on the pair** (`venue_artist_messages`), additive, declared in `db.py:setup_database()` with the lazy `_ensure_pair_messages_table` as belt-and-braces. Not a nullable `gig_id`: dropping that NOT NULL means rebuilding a table whose gig threads still want it, and the two conversations genuinely differ — a gig thread is about one booking and its email deep-links to that gig, a pair thread is about the relationship and outlives any night. Each then has exactly one authorization rule (`_pair_role`: either side of the pair, by ownership **or** `entity_users`, so a band member and a second venue manager can both answer) instead of one table with two.
+
+  `GET` / `POST` / `PUT …/read` on `/api/venues/{venue_id}/artists/{artist_id}/messages`, plus the pair count folded into `/api/me/messages/unread-count` — without that a reply showed up nowhere until the venue happened to reopen the row it sent from. The POST carries over three lessons from earlier the same day: the email goes out **behind the response** via `BackgroundTasks` (17g's fifteen-second spinner), per-thread 5-minute coalescing so a quick exchange is one email rather than ten, and a **banned** artist is refused in both directions, because the ban exists so that conversation is over.
+
+  **The UI is deliberately the same modal**, so neither side learns two interfaces: `openArtistChatModal(venueId, artistId, name)` in `messages.js`, with the same bubbles and the same chrome. Its draft box carries the other two lessons from today — the backdrop swallows clicks (17c), the input clears only after a send really succeeds, and the Send button always comes back with its label (17c's stuck "Creating…"). **Message Artist** now sits on every My Artists row except a banned one, and **first** on the Activity Center's preferred-request row: the conversation comes before Approve and Deny, on the row as in life.
+
+  Two more test-schema gaps closed on the way, both the same shape as 17h's: `conftest.py`'s `gig_messages` was missing `is_read`, `sender_entity_id` and `target_artist_id` — all three in production, added there by ALTER — so `/api/me/messages/unread-count` raised "no such column" under test and nothing covered it. 1972 passing (+18), 14 node suites green.
+
 - **2026-11-17h (Only a night that happened can be rated; Preferred Status Pending):**
 
   The owner: *"'Rate Venue' and 'Rate Artist' buttons/options...Only artists that have completed a gig should be shown the Rate Venue button, and vice versa. We don't want disgruntled artists who have not played at a venue posting about how venue won't let them play or whatever...Put a gate on it, everywhere this button is shown."* And: *"My Artists tab, we should add another option to the left of 'preferred Status Denied' button, add 'Preferred Status Pending', and list all artists that the venue hasn't approved or denied yet."*

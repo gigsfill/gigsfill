@@ -240,8 +240,15 @@ class ActivityCenter {
       // Action buttons (approve/deny, accept/decline)
       let actionButtons = '';
       if (this.isVenue && n.notification_type === 'preferred_request' && n.artist_id && n.venue_id) {
+        // Message Artist sits first, deliberately. 2026-11-17, the owner:
+        // "so they can start a dialog before making a decision if they want
+        // to. Maybe venue user wants to ask them how many people can they
+        // bring in" -- the conversation comes BEFORE Approve and Deny, so it
+        // comes before them on the row too. Not the per-gig thread: there is
+        // no gig yet, which is the whole point (see openArtistChatModal).
         actionButtons = `
           <div style="display: flex; gap: 4px;">
+            <button onclick="event.stopPropagation(); window.openArtistChatModal && window.openArtistChatModal(${n.venue_id}, ${n.artist_id}, ${(window.jsAttr || JSON.stringify)(n.artist_name || 'Artist')})" class="btn ghost" style="padding: 3px 10px; font-size: 0.7rem; line-height: 1.4; font-weight: 500; color:#06b6d4; border-color:rgba(6,182,212,0.3);" title="Message this artist — not tied to a gig">Message</button>
             <button onclick="event.stopPropagation(); window.${instanceName}.approvePreferred(${n.artist_id}, ${n.venue_id})" class="btn" style="padding: 3px 10px; font-size: 0.7rem; background: #22c55e; border: 1px solid #22c55e; line-height: 1.4; font-weight: 500;">Approve</button>
             <button onclick="event.stopPropagation(); window.${instanceName}.denyPreferred(${n.artist_id}, ${n.venue_id})" class="btn ghost" style="padding: 3px 10px; font-size: 0.7rem; line-height: 1.4; font-weight: 500;">Deny</button>
           </div>

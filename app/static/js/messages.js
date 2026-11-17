@@ -632,3 +632,200 @@ function _fmt12(t) {
   h = h % 12 || 12;
   return `${h}:${m} ${ampm}`;
 }
+
+/* ───────────────────────────────────────────────────────────────────────────
+ * PRE-BOOKING CHAT: a venue and an artist, with no gig between them
+ *
+ * 2026-11-17, the owner: "it would be great if the venue can have the message
+ * artist button on the Activity Center and My Artists tab... so they can start
+ * a dialog before making a decision if they want to."
+ *
+ * Everything above is keyed on a gig id, all the way down to the endpoints.
+ * This talks to /api/venues/{venue_id}/artists/{artist_id}/messages instead,
+ * and deliberately reuses the SAME modal chrome and the same bubbles: the
+ * venue should not be able to tell that one conversation is filed under a gig
+ * and the other is not.
+ * ─────────────────────────────────────────────────────────────────────────── */
+
+let _pairPoller = null;
+let _pairLastId = 0;
+
+function _pairEsc(s) {
+  return String(s === null || s === undefined ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function stopPairPolling() {
+  if (_pairPoller) { clearInterval(_pairPoller); _pairPoller = null; }
+}
+
+/** Open the pre-booking thread with one artist. */
+window.openArtistChatModal = function (venueId, artistId, artistName) {
+  const vId = parseInt(venueId, 10) || 0;
+  const aId = parseInt(artistId, 10) || 0;
+  if (!vId || !aId) return;
+
+  const existing = document.getElementById('pairMessageModal');
+  if (existing) existing.remove();
+  stopPairPolling();
+  _pairLastId = 0;
+
+  const modal = document.createElement('div');
+  modal.id = 'pairMessageModal';
+  // Above the gig modal (10000) and level with the gig message modal, for the
+  // same reason: opened from inside a modal, anything lower looks like the
+  // button did nothing.
+  modal.style.cssText = `
+    position:fixed;top:0;left:0;right:0;bottom:0;
+    background:rgba(0,0,0,0.7);z-index:10010;
+    display:flex;align-items:center;justify-content:center;
+    padding:20px;box-sizing:border-box;
+  `;
+  modal.innerHTML = `
+    <div style="background:var(--bg, #0f1117);border-radius:12px;width:100%;max-width:600px;
+                max-height:90vh;overflow:hidden;display:flex;flex-direction:column;
+                box-shadow:0 20px 60px rgba(0,0,0,0.5);">
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 16px;
+                  border-bottom:1px solid var(--border);">
+        <span style="font-size:0.9rem;font-weight:600;color:var(--text);">
+          💬 ${_pairEsc(artistName || 'Artist')}
+        </span>
+        <button onclick="closeArtistChatModal()"
+          style="background:none;border:none;color:var(--text-gray);font-size:1.3rem;
+                 cursor:pointer;line-height:1;" title="Close">&times;</button>
+      </div>
+      <div style="padding:8px 16px;border-bottom:1px solid var(--border);
+                  color:var(--text-muted);font-size:0.72rem;">
+        Not about a booking &mdash; this is a direct conversation.
+      </div>
+      <div id="pairMsgList" style="flex:1;overflow-y:auto;padding:14px;display:flex;
+                  flex-direction:column;gap:8px;background:var(--bg);min-height:220px;">
+        <div style="color:var(--text-gray);font-size:0.8rem;text-align:center;">Loading…</div>
+      </div>
+      <div id="pairMsgErr" style="display:none;padding:0 16px 6px;color:#ef4444;font-size:0.75rem;"></div>
+      <div style="padding:10px;background:var(--card);border-top:1px solid var(--border);
+                  display:flex;gap:8px;">
+        <textarea id="pairMsgInput" placeholder="Type a message…"
+          style="flex:1;background:var(--bg);border:1px solid var(--border);border-radius:8px;
+                 padding:8px 10px;color:var(--text);font-size:0.8rem;resize:none;height:38px;
+                 font-family:inherit;"></textarea>
+        <button id="pairMsgSend"
+          style="background:var(--cyan);color:#fff;border:none;border-radius:8px;padding:0 16px;
+                 font-weight:600;font-size:0.8rem;cursor:pointer;white-space:nowrap;">Send</button>
+      </div>
+    </div>`;
+  document.body.appendChild(modal);
+
+  // The backdrop swallows clicks: the box holds an unsent draft, and losing
+  // one to a stray click is the complaint that closed the Add Artist modal's
+  // outside-click on this same day.
+  modal.addEventListener('click', (e) => { if (e.target === modal) e.stopPropagation(); });
+
+  const send = () => _pairSend(vId, aId);
+  document.getElementById('pairMsgSend').addEventListener('click', send);
+  document.getElementById('pairMsgInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+  });
+
+  _pairLoad(vId, aId, true);
+  _pairPoller = setInterval(() => _pairLoad(vId, aId, false), 15000);
+};
+
+window.closeArtistChatModal = function () {
+  stopPairPolling();
+  const m = document.getElementById('pairMessageModal');
+  if (m) m.remove();
+  // The badge and any open list were counting this thread as unread.
+  if (typeof window.refreshUnreadBadge === 'function') window.refreshUnreadBadge();
+};
+
+async function _pairLoad(venueId, artistId, markRead) {
+  const list = document.getElementById('pairMsgList');
+  if (!list) { stopPairPolling(); return; }
+  let data;
+  try {
+    const r = await fetch(`/api/venues/${venueId}/artists/${artistId}/messages`,
+                          { credentials: 'include' });
+    if (!r.ok) throw new Error('load failed');
+    data = await r.json();
+  } catch (e) {
+    list.innerHTML = '<div style="color:#ef4444;font-size:0.8rem;text-align:center;">' +
+                     'Could not load this conversation.</div>';
+    stopPairPolling();
+    return;
+  }
+  const msgs = data.messages || [];
+  // Only repaint when something arrived, so a poll cannot scroll the reader
+  // away mid-sentence.
+  const newest = msgs.length ? msgs[msgs.length - 1].id : 0;
+  if (newest === _pairLastId && !markRead) return;
+  _pairLastId = newest;
+
+  list.innerHTML = msgs.length
+    ? msgs.map(m => {
+        const mine = String(m.sender_type) === String(data.my_role);
+        const bg = mine ? 'rgba(6,182,212,0.12)' : 'rgba(255,255,255,0.04)';
+        const border = mine ? 'rgba(6,182,212,0.3)' : 'var(--border)';
+        let when = '';
+        try {
+          when = new Date(String(m.created_at).replace(' ', 'T') + 'Z')
+            .toLocaleString(undefined, { month: 'short', day: 'numeric',
+                                         hour: 'numeric', minute: '2-digit' });
+        } catch (e) { when = ''; }
+        return `<div style="align-self:${mine ? 'flex-end' : 'flex-start'};max-width:80%;
+                     background:${bg};border:1px solid ${border};border-radius:10px;
+                     padding:8px 11px;">
+          <div style="font-size:0.68rem;color:var(--text-muted);margin-bottom:3px;">
+            ${_pairEsc(m.sender_name)} · ${_pairEsc(when)}</div>
+          <div style="font-size:0.82rem;color:var(--text);white-space:pre-wrap;">${_pairEsc(m.body)}</div>
+        </div>`;
+      }).join('')
+    : '<div style="color:var(--text-gray);font-size:0.8rem;text-align:center;">' +
+      'No messages yet. Say hello.</div>';
+  list.scrollTop = list.scrollHeight;
+
+  if (markRead) {
+    try {
+      await fetch(`/api/venues/${venueId}/artists/${artistId}/messages/read`,
+                  { method: 'PUT', credentials: 'include' });
+      if (typeof window.refreshUnreadBadge === 'function') window.refreshUnreadBadge();
+    } catch (e) { /* the badge catches up on its next poll */ }
+  }
+}
+
+async function _pairSend(venueId, artistId) {
+  const input = document.getElementById('pairMsgInput');
+  const btn = document.getElementById('pairMsgSend');
+  const err = document.getElementById('pairMsgErr');
+  if (!input || !btn) return;
+  const body = (input.value || '').trim();
+  if (!body) return;
+  btn.disabled = true;
+  const label = btn.textContent;
+  btn.textContent = 'Sending…';
+  if (err) { err.style.display = 'none'; err.textContent = ''; }
+  try {
+    const r = await fetch(`/api/venues/${venueId}/artists/${artistId}/messages`, {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ body: body })
+    });
+    if (!r.ok) {
+      let detail = 'Could not send that.';
+      try { const d = await r.json(); if (d && d.detail) detail = d.detail; } catch (e) {}
+      throw new Error(detail);
+    }
+    // Only clear the box once it is really sent -- a draft is the one thing
+    // in here that cannot be recovered.
+    input.value = '';
+    await _pairLoad(venueId, artistId, false);
+  } catch (e) {
+    if (err) { err.style.display = 'block'; err.textContent = e.message; }
+  } finally {
+    // Always, and with its label back: a button left on "Sending…" is the
+    // bug that made the Add Artist modal unusable for a second create.
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}

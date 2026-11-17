@@ -533,6 +533,13 @@ def _create_fixture_tables(session):
             sender_type TEXT NOT NULL,
             sender_name TEXT NOT NULL DEFAULT '',
             body TEXT,
+            -- The unread badge and the inbox both read these; production has
+            -- them (added by ALTER in `_ensure_gig_messages_table`) and this
+            -- table did not, so /api/me/messages/unread-count raised "no such
+            -- column" under test and nothing covered it. Added 2026-11-17.
+            is_read INTEGER DEFAULT 0,
+            sender_entity_id INTEGER,
+            target_artist_id INTEGER,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """))

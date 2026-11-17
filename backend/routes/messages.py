@@ -12,7 +12,8 @@ Endpoints:
   GET    /api/me/messages/unread-count         — badge count for header nav
 """
 import logging
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import (APIRouter, BackgroundTasks, Depends, HTTPException,
+                     Request)
 from sqlalchemy import text
 from backend.routes.auth import get_current_user
 from backend.db import get_db
@@ -899,8 +900,64 @@ def unread_count(venue_id: int = None, artist_id: int = None, user=Depends(get_c
         ).fetchall()
         all_gig_ids = list({r[0] for r in venue_gigs} | {r[0] for r in artist_gigs})
 
+    # Pre-booking threads (venue_artist_messages) have no gig, so they are
+    # counted on their own and added. Without this a reply to a "before we
+    # decide" message shows up nowhere until the venue happens to reopen the
+    # row it sent from. Scoped the same way as the caller asked: a venue_id
+    # counts that venue's threads, an artist_id that artist's, and the
+    # unscoped fallback counts every pair this user is on either side of.
+    pair_unread = 0
+    try:
+        _ensure_pair_messages_table(db)
+        if venue_id:
+            pair_unread = db.execute(
+                text("""SELECT COUNT(*) FROM venue_artist_messages m
+                         WHERE m.venue_id = :vid AND m.is_read = 0
+                           AND m.sender_user_id != :uid
+                           AND m.sender_type = 'artist'
+                           AND EXISTS (SELECT 1 FROM venues v WHERE v.id = m.venue_id
+                                        AND (v.user_id = :uid OR EXISTS (
+                                          SELECT 1 FROM entity_users eu
+                                           WHERE eu.entity_type='venue' AND eu.entity_id=v.id
+                                             AND eu.user_id=:uid)))"""),
+                {"vid": venue_id, "uid": user.id}).scalar() or 0
+        elif artist_id:
+            pair_unread = db.execute(
+                text("""SELECT COUNT(*) FROM venue_artist_messages m
+                         WHERE m.artist_id = :aid AND m.is_read = 0
+                           AND m.sender_user_id != :uid
+                           AND m.sender_type = 'venue'
+                           AND EXISTS (SELECT 1 FROM artists a WHERE a.id = m.artist_id
+                                        AND (a.user_id = :uid OR EXISTS (
+                                          SELECT 1 FROM entity_users eu
+                                           WHERE eu.entity_type='artist' AND eu.entity_id=a.id
+                                             AND eu.user_id=:uid)))"""),
+                {"aid": artist_id, "uid": user.id}).scalar() or 0
+        else:
+            pair_unread = db.execute(
+                text("""SELECT COUNT(*) FROM venue_artist_messages m
+                         WHERE m.is_read = 0 AND m.sender_user_id != :uid
+                           AND (
+                             (m.sender_type = 'artist' AND EXISTS (
+                                SELECT 1 FROM venues v WHERE v.id = m.venue_id
+                                 AND (v.user_id = :uid OR EXISTS (
+                                   SELECT 1 FROM entity_users eu
+                                    WHERE eu.entity_type='venue' AND eu.entity_id=v.id
+                                      AND eu.user_id=:uid))))
+                             OR
+                             (m.sender_type = 'venue' AND EXISTS (
+                                SELECT 1 FROM artists a WHERE a.id = m.artist_id
+                                 AND (a.user_id = :uid OR EXISTS (
+                                   SELECT 1 FROM entity_users eu
+                                    WHERE eu.entity_type='artist' AND eu.entity_id=a.id
+                                      AND eu.user_id=:uid))))
+                           )"""),
+                {"uid": user.id}).scalar() or 0
+    except Exception as _pe:
+        logger.warning("[PAIR MSG] unread count unavailable: %s", _pe)
+
     if not all_gig_ids:
-        return {"unread": 0}
+        return {"unread": pair_unread}
 
     placeholders = ", ".join(f":g{i}" for i in range(len(all_gig_ids)))
     params = {f"g{i}": gid for i, gid in enumerate(all_gig_ids)}
@@ -923,7 +980,7 @@ def unread_count(venue_id: int = None, artist_id: int = None, user=Depends(get_c
         params
     ).scalar() or 0
 
-    return {"unread": count}
+    return {"unread": count + pair_unread}
 
 
 # ── EMAIL NOTIFICATION HELPER ─────────────────────────────────────────────────
@@ -1125,3 +1182,307 @@ def _notify_other_party(db, gig_id: int, sender_user_id: int, sender_role: str,
     except Exception as e:
         logger.warning(f"Message email notification failed: {e}")
 
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# PRE-BOOKING MESSAGES: a venue and an artist, with no gig between them
+# ═════════════════════════════════════════════════════════════════════════════
+#
+# 2026-11-17, the owner: *"Preferred Request, for the Venue side, it would be
+# great if the venue can have the message artist button on the Activity Center
+# and My Artists tab... so they can start a dialog before making a decision if
+# they want to. Maybe venue user wants to ask them how many people can they
+# bring in, etc. or they can tell them to use the Showcase feature and show me
+# that you have 20 people responded Yes, then I'll book you."*
+#
+# Everything above this line is filed under a gig: `gig_messages.gig_id` is
+# NOT NULL with a foreign key to `gigs`, and every authorization decision runs
+# through `_get_user_role_for_gig`. A conversation about *whether to book* has
+# no gig by definition, so it cannot live there -- and it should not: dropping
+# that NOT NULL would mean rebuilding the table to remove a constraint the gig
+# threads still want.
+#
+# So: a second, additive table keyed on the pair. The two really are different
+# conversations -- a gig thread is about one booking and its email deep-links
+# to that gig; a pair thread is about the relationship and outlives any one
+# night -- and each then has exactly one authorization rule instead of one
+# table with two. The UI shows them in the same modal, and the unread badge
+# counts both, so neither the venue nor the artist learns two interfaces.
+
+_PAIR_TABLE_READY = False
+
+
+def _ensure_pair_messages_table(db):
+    """Idempotent. Raw connection, like `_ensure_gig_messages_table`, so a
+    CREATE cannot leave the request's SQLAlchemy session in a bad state."""
+    global _PAIR_TABLE_READY
+    if _PAIR_TABLE_READY:
+        return
+    from backend.db import get_db_connection as _pair_conn
+    try:
+        _conn = _pair_conn()
+        _conn.execute("""
+            CREATE TABLE IF NOT EXISTS venue_artist_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                venue_id INTEGER NOT NULL,
+                artist_id INTEGER NOT NULL,
+                sender_user_id INTEGER NOT NULL,
+                sender_type TEXT NOT NULL,
+                sender_name TEXT NOT NULL DEFAULT '',
+                body TEXT NOT NULL,
+                is_read INTEGER DEFAULT 0,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        _conn.execute("""CREATE INDEX IF NOT EXISTS idx_vam_pair
+                         ON venue_artist_messages(venue_id, artist_id, id)""")
+        _conn.commit()
+        _conn.close()
+        logger.info("venue_artist_messages table ready")
+    except Exception as e:
+        logger.error(f"_ensure_pair_messages_table failed: {e}")
+    finally:
+        _PAIR_TABLE_READY = True
+
+
+def _pair_role(db, venue_id: int, artist_id: int, user_id: int):
+    """('venue'|'artist', display_name) for this user on this pair, or 403.
+
+    Both sides of the pair may read and write the one thread. Checked against
+    ownership OR `entity_users`, the same way every other state-changing
+    endpoint does it -- a band member and a second venue manager are real
+    users here, and a thread only one of them can answer is worse than none.
+
+    The venue side is checked first only because it is the side that starts
+    these conversations; a user who somehow holds both gets 'venue', which
+    is the role the UI would have sent them in with.
+    """
+    v = db.execute(
+        text("""SELECT v.venue_name FROM venues v
+                 WHERE v.id = :vid AND (
+                   v.user_id = :uid
+                   OR EXISTS (SELECT 1 FROM entity_users eu
+                               WHERE eu.entity_type='venue' AND eu.entity_id=v.id
+                                 AND eu.user_id=:uid))"""),
+        {"vid": venue_id, "uid": user_id}
+    ).first()
+    if v:
+        return "venue", (v[0] or "Venue")
+    a = db.execute(
+        text("""SELECT a.name FROM artists a
+                 WHERE a.id = :aid AND (
+                   a.user_id = :uid
+                   OR EXISTS (SELECT 1 FROM entity_users eu
+                               WHERE eu.entity_type='artist' AND eu.entity_id=a.id
+                                 AND eu.user_id=:uid))"""),
+        {"aid": artist_id, "uid": user_id}
+    ).first()
+    if a:
+        return "artist", (a[0] or "Artist")
+    raise HTTPException(403, "You are not part of this conversation")
+
+
+@router.get("/api/venues/{venue_id}/artists/{artist_id}/messages")
+def get_pair_messages(venue_id: int, artist_id: int,
+                      user=Depends(get_current_user), db=Depends(get_db)):
+    """The pre-booking thread between one venue and one artist."""
+    _ensure_pair_messages_table(db)
+    role, _name = _pair_role(db, venue_id, artist_id, user.id)
+
+    rows = db.execute(
+        text("""SELECT id, sender_user_id, sender_type, sender_name, body,
+                       is_read, created_at
+                  FROM venue_artist_messages
+                 WHERE venue_id = :vid AND artist_id = :aid
+                 ORDER BY id ASC
+                 LIMIT 500"""),
+        {"vid": venue_id, "aid": artist_id}
+    ).mappings().all()
+
+    venue_name = db.execute(text("SELECT venue_name FROM venues WHERE id = :v"),
+                            {"v": venue_id}).scalar() or "Venue"
+    artist_name = db.execute(text("SELECT name FROM artists WHERE id = :a"),
+                             {"a": artist_id}).scalar() or "Artist"
+    return {
+        "messages": [dict(r) for r in rows],
+        "my_role": role,
+        # Who the OTHER side is, so the modal can title itself without a
+        # second request.
+        "counterparty": artist_name if role == "venue" else venue_name,
+        "venue_name": venue_name,
+        "artist_name": artist_name,
+        "gig_id": None,
+    }
+
+
+@router.post("/api/venues/{venue_id}/artists/{artist_id}/messages")
+@limiter.limit(rate_email_send_limit)
+def send_pair_message(request: Request, venue_id: int, artist_id: int,
+                      data: dict, background_tasks: BackgroundTasks,
+                      user=Depends(get_current_user), db=Depends(get_db)):
+    """Send a message in the pre-booking thread.
+
+    Rate-limited like the gig thread: every message can send an email, and
+    without a cap this is a way to grief someone's inbox.
+    """
+    _ensure_pair_messages_table(db)
+    role, sender_name = _pair_role(db, venue_id, artist_id, user.id)
+
+    body = str(data.get("body", "")).strip()[:3000]
+    if not body:
+        raise HTTPException(400, "Message body is required")
+
+    # A banned artist is not someone the venue is deciding about any more, and
+    # the ban exists so they cannot reach it. Refused in both directions.
+    banned = db.execute(
+        text("""SELECT 1 FROM venue_artist_bans
+                 WHERE venue_id = :vid AND artist_id = :aid"""),
+        {"vid": venue_id, "aid": artist_id}
+    ).first()
+    if banned:
+        raise HTTPException(409, "This conversation is closed.")
+
+    res = db.execute(
+        text("""INSERT INTO venue_artist_messages
+                    (venue_id, artist_id, sender_user_id, sender_type,
+                     sender_name, body)
+                VALUES (:vid, :aid, :uid, :role, :name, :body)"""),
+        {"vid": venue_id, "aid": artist_id, "uid": user.id, "role": role,
+         "name": sender_name, "body": body}
+    )
+    msg_id = res.lastrowid
+
+    # Per-thread email coalescing, same five minutes as the gig thread: a
+    # quick back-and-forth should not be ten emails. The in-app notification
+    # below still fires every time.
+    skip_email = False
+    try:
+        dup = db.execute(
+            text("""SELECT 1 FROM venue_artist_messages
+                     WHERE venue_id = :vid AND artist_id = :aid
+                       AND sender_user_id = :uid AND id < :this
+                       AND is_read = 0
+                       AND created_at >= datetime('now', '-5 minutes')
+                     LIMIT 1"""),
+            {"vid": venue_id, "aid": artist_id, "uid": user.id, "this": msg_id}
+        ).first()
+        skip_email = bool(dup)
+    except Exception:
+        pass
+
+    # In-app notification to every user on the other side, before the commit
+    # so one transaction carries the message and the notice.
+    try:
+        from backend.services.notification_service import create_notification
+        from backend.utils import get_all_entity_users
+        other = ("artist", artist_id) if role == "venue" else ("venue", venue_id)
+        preview = body[:120] + ("…" if len(body) > 120 else "")
+        for u in get_all_entity_users(db, other[0], other[1]) or []:
+            if u["user_id"] == user.id:
+                continue
+            create_notification(db, u["user_id"], "new_message",
+                                f"New message from {sender_name}", preview,
+                                venue_id=venue_id, artist_id=artist_id)
+    except Exception as e:
+        logger.warning("[PAIR MSG] in-app notification failed for venue %s "
+                       "artist %s: %s", venue_id, artist_id, e)
+
+    db.commit()
+
+    # The email goes behind the response. 2026-11-17, from the preferred
+    # request a few hours earlier: sending inside the request cost the user
+    # fifteen seconds of spinner, and this one is a chat box.
+    if not skip_email:
+        snap = {"venue_id": int(venue_id), "artist_id": int(artist_id),
+                "role": role, "sender_name": sender_name, "body": body,
+                "sender_user_id": int(user.id)}
+
+        def _notify_pair():
+            from backend.db import SessionLocal as _SL
+            _bg = _SL()
+            try:
+                _notify_pair_counterparty(_bg, **snap)
+            except Exception as err:
+                logger.warning("[PAIR MSG] email failed for venue %s artist "
+                               "%s: %s", snap["venue_id"], snap["artist_id"], err)
+            finally:
+                try:
+                    _bg.close()
+                except Exception:
+                    pass
+
+        background_tasks.add_task(_notify_pair)
+
+    return {"ok": True, "message_id": msg_id}
+
+
+@router.put("/api/venues/{venue_id}/artists/{artist_id}/messages/read")
+def mark_pair_read(venue_id: int, artist_id: int,
+                   user=Depends(get_current_user), db=Depends(get_db)):
+    """Mark the other side's messages in this thread as read."""
+    _ensure_pair_messages_table(db)
+    role, _name = _pair_role(db, venue_id, artist_id, user.id)
+    other_role = "artist" if role == "venue" else "venue"
+    db.execute(
+        text("""UPDATE venue_artist_messages SET is_read = 1
+                 WHERE venue_id = :vid AND artist_id = :aid
+                   AND sender_type = :other AND is_read = 0"""),
+        {"vid": venue_id, "aid": artist_id, "other": other_role}
+    )
+    db.commit()
+    return {"ok": True}
+
+
+def _notify_pair_counterparty(db, venue_id, artist_id, role, sender_name,
+                              body, sender_user_id):
+    """Email every user on the other side of a pre-booking thread.
+
+    Deliberately NOT `_notify_other_party`: that one resolves its recipient
+    and its deep link from a gig, and there is no gig here. It also mails the
+    owner alone -- this fans out across `entity_users`, which is the rule the
+    rest of the codebase settled on (see Changelog 2026-10-09c: a band member
+    cannot answer for the owner, but they can see the question).
+    """
+    from backend.utils import get_all_entity_users
+    other = ("artist", artist_id) if role == "venue" else ("venue", venue_id)
+    recipients = [u for u in (get_all_entity_users(db, other[0], other[1]) or [])
+                  if u.get("email") and u["user_id"] != sender_user_id]
+    if not recipients:
+        return
+
+    site_url = db.execute(
+        text("SELECT setting_value FROM platform_settings WHERE setting_key='site_url'")
+    ).scalar() or "https://gigsfill.com"
+    if role == "venue":
+        # The artist reads it on their own page, where their Venues tab is.
+        link = f"{site_url}/app/artist-book-gigs.html?artist_id={artist_id}&tab=artists"
+        about = db.execute(text("SELECT venue_name FROM venues WHERE id = :v"),
+                           {"v": venue_id}).scalar() or "A venue"
+    else:
+        link = f"{site_url}/app/venue-create-gigs.html?venue_id={venue_id}&tab=artists"
+        about = db.execute(text("SELECT name FROM artists WHERE id = :a"),
+                           {"a": artist_id}).scalar() or "An artist"
+
+    safe_body = (body or "").replace("&", "&amp;").replace("<", "&lt;")
+    html = f"""<p>{sender_name} sent you a message on GigsFill.</p>
+<blockquote style="margin:12px 0;padding:10px 14px;border-left:3px solid #06b6d4;
+background:#f8fafc;color:#111827;white-space:pre-wrap;">{safe_body}</blockquote>
+<p><a href="{link}" style="display:inline-block;padding:10px 16px;background:#06b6d4;
+color:#fff;text-decoration:none;border-radius:6px;font-weight:600;">Reply on GigsFill</a></p>
+<p style="color:#6b7280;font-size:12px;">This conversation is between you and
+{about}. It is not tied to a booking.</p>"""
+
+    from backend.email_service import EmailService, _smtp_send
+    from email.mime.text import MIMEText
+    from email.mime.multipart import MIMEMultipart
+    svc = EmailService(db)
+    for u in recipients:
+        msg = MIMEMultipart("alternative")
+        msg["Subject"] = f"New message from {sender_name}"
+        msg["From"] = svc.from_address if hasattr(svc, "from_address") else svc.smtp_username
+        msg["To"] = u["email"]
+        msg.attach(MIMEText(html, "html"))
+        _smtp_send(svc.smtp_server, svc.smtp_port, svc.smtp_username,
+                   svc.smtp_password, msg)
+        logger.info("[PAIR MSG] emailed %s (venue %s artist %s)",
+                    u["email"], venue_id, artist_id)

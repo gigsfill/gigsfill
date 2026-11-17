@@ -3539,6 +3539,33 @@ def setup_database():
             FOREIGN KEY (sender_user_id) REFERENCES users(id)
         )
     """)
+    # Pre-booking messages: a venue and an artist, with NO gig between them
+    # (2026-11-17). Deliberately its own table rather than a nullable
+    # `gig_messages.gig_id` -- a conversation about whether to book has no
+    # gig by definition, while a gig thread wants that NOT NULL and its FK.
+    # One authorization rule each instead of one table with two. See the
+    # PRE-BOOKING section of routes/messages.py.
+    c4.execute("""
+        CREATE TABLE IF NOT EXISTS venue_artist_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            venue_id INTEGER NOT NULL,
+            artist_id INTEGER NOT NULL,
+            sender_user_id INTEGER NOT NULL,
+            sender_type TEXT NOT NULL CHECK(sender_type IN ('venue', 'artist', 'admin')),
+            sender_name TEXT NOT NULL DEFAULT '',
+            body TEXT NOT NULL,
+            is_read INTEGER DEFAULT 0,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (venue_id) REFERENCES venues(id),
+            FOREIGN KEY (artist_id) REFERENCES artists(id),
+            FOREIGN KEY (sender_user_id) REFERENCES users(id)
+        )
+    """)
+    c4.execute("""CREATE INDEX IF NOT EXISTS idx_vam_pair
+                  ON venue_artist_messages(venue_id, artist_id, id)""")
+    c4.execute("""CREATE INDEX IF NOT EXISTS idx_vam_unread
+                  ON venue_artist_messages(is_read, sender_type)""")
+
     c4.execute("CREATE INDEX IF NOT EXISTS idx_messages_gig ON gig_messages(gig_id)")
     c4.execute("CREATE INDEX IF NOT EXISTS idx_messages_sender ON gig_messages(sender_user_id)")
     c4.execute("CREATE INDEX IF NOT EXISTS idx_messages_unread ON gig_messages(is_read, gig_id)")

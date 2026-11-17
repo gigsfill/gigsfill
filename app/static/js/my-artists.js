@@ -649,6 +649,21 @@ class MyArtists {
     // the endpoint cannot disagree. Absent (an older cached payload) reads
     // as ineligible: the endpoint would refuse anyway, and a button that
     // opens a modal to be told no is worse than no button.
+    // Message Artist, on every row whatever the status.
+    //
+    // 2026-11-17, the owner: "All of these rows of artists should have the
+    // 'Message Artist' button, so they can start a dialog before making a
+    // decision if they want to. Maybe venue user wants to ask them how many
+    // people can they bring in, etc. or they can tell them to use the
+    // Showcase feature."
+    //
+    // Not the per-gig thread: there may be no gig, which is the whole point
+    // of asking before deciding. `openArtistChatModal` talks to the
+    // venue+artist thread instead (messages.js). Banned rows are the one
+    // exception -- the ban exists so that conversation is over.
+    const _msgBtn = (artist && artist.preferred_status !== 'banned')
+      ? `<button onclick="event.stopPropagation(); if (window.openArtistChatModal) window.openArtistChatModal(${parseInt(this.venueId, 10) || 0}, ${_aid_safe}, '${_aname_a}')" class="btn ghost" style="padding: 3px 10px; font-size: 0.7rem; line-height: 1.4; font-weight: 500; color:#06b6d4; border-color:rgba(6,182,212,0.3);" title="Message this artist — not tied to a gig">Message Artist</button>`
+      : '';
     const _canRate = (artist && artist.has_completed_gig === true)
       ? `<button onclick="event.stopPropagation(); openReviewModal({ artistId: ${_aid_safe}, artistName: '${_aname_a}' })" class="btn ghost _rateArtistBtn" data-artist-id="${_aid_safe}" style="padding: 3px 10px; font-size: 0.7rem; line-height: 1.4; font-weight: 500; color:#f59e0b; border-color:rgba(245,158,11,0.3);" title="Leave a review for this artist">Rate Artist</button>`
       : '';
@@ -702,17 +717,21 @@ class MyArtists {
           <div onclick="event.stopPropagation()" style="display: flex; align-items: center; gap: 8px; justify-content: flex-end;">
             ${status === 'pending' ? `
               <button onclick="event.stopPropagation(); myArtists.approveArtist(${artist.preferred_id})" class="btn" style="padding: 3px 10px; font-size: 0.7rem; background: #22c55e; border: 1px solid #22c55e; line-height: 1.4; font-weight: 500;" title="Approve as Preferred Artist — they can book your gigs directly">Approve</button>
+              ${_msgBtn}
               <button onclick="event.stopPropagation(); myArtists.denyArtist(${artist.preferred_id})" class="btn ghost" style="padding: 3px 10px; font-size: 0.7rem; line-height: 1.4; font-weight: 500;" title="Deny this preferred status request">Deny</button>
               <button onclick="event.stopPropagation(); myArtists.banArtist(${_aid_safe}, '${_aname_a}')" class="btn" style="padding: 3px 10px; font-size: 0.7rem; background: #7f1d1d; border: 1px solid #ef4444; color: #fca5a5; line-height: 1.4; font-weight: 500;" title="Ban artist from ever booking a gig at this venue">🚫 Ban</button>
             ` : (status === 'denied' || status === 'revoked') ? `
+              ${_msgBtn}
               ${_canRate}
               <button onclick="event.stopPropagation(); myArtists.approveArtist(${artist.preferred_id})" class="btn" style="padding: 3px 10px; font-size: 0.7rem; background: #22c55e; border: 1px solid #22c55e; line-height: 1.4; font-weight: 500;" title="Approve as Preferred Artist — they can book your gigs directly">Approve</button>
               <button onclick="event.stopPropagation(); myArtists.banArtist(${_aid_safe}, '${_aname_a}')" class="btn" style="padding: 3px 10px; font-size: 0.7rem; background: #7f1d1d; border: 1px solid #ef4444; color: #fca5a5; line-height: 1.4; font-weight: 500;" title="Ban artist from ever booking a gig at this venue">🚫 Ban</button>
             ` : status === 'approved' ? `
+              ${_msgBtn}
               ${_canRate}
               <button onclick="event.stopPropagation(); myArtists.revokePreferred(${_aid_safe}, ${artist.preferred_id}, '${_aname_a}')" class="btn" style="padding: 3px 10px; font-size: 0.7rem; background: #ef4444; border: 1px solid #ef4444; color: white; line-height: 1.4; font-weight: 500;" title="Revoke preferred status — artist can no longer book gigs normally">Revoke</button>
               <button onclick="event.stopPropagation(); myArtists.banArtist(${_aid_safe}, '${_aname_a}')" class="btn" style="padding: 3px 10px; font-size: 0.7rem; background: #7f1d1d; border: 1px solid #ef4444; color: #fca5a5; line-height: 1.4; font-weight: 500;" title="Ban artist from ever booking a gig at this venue">🚫 Ban</button>
             ` : status === 'non_preferred' ? `
+              ${_msgBtn}
               ${_canRate}
               <button onclick="event.stopPropagation(); myArtists.makePreferred(${_aid_safe}, '${_aname_a}')" class="btn" style="padding: 3px 10px; font-size: 0.7rem; background: #22c55e; border: 1px solid #22c55e; line-height: 1.4; font-weight: 500;" title="Make this artist a Preferred Artist — they can book your gigs directly">Make Preferred</button>
               <button onclick="event.stopPropagation(); myArtists.banArtist(${_aid_safe}, '${_aname_a}')" class="btn" style="padding: 3px 10px; font-size: 0.7rem; background: #7f1d1d; border: 1px solid #ef4444; color: #fca5a5; line-height: 1.4; font-weight: 500;" title="Ban artist from ever booking a gig at this venue">🚫 Ban</button>
