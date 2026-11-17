@@ -192,6 +192,14 @@
          not what it is, and on the personal calendar there is nothing else on
          the cell to carry the meaning. */
       ".gfbc-cell.gfbc-mine { background:rgba(239,68,68,0.18); border-color:rgba(239,68,68,0.6); }",
+      /* The day the panel below belongs to. 2026-11-17: `selected` was
+         tracked but never drawn, so a click left nothing on screen saying
+         which day was "in" -- reported as "clicking a day, doesn't lock that
+         day in". An inset ring rather than a border colour, because
+         `:hover` already takes the border and the pinned day has to stay
+         distinguishable from the one under the pointer. */
+      ".gfbc-cell.gfbc-sel { box-shadow:inset 0 0 0 2px var(--cyan); }",
+      ".gfbc-cell.gfbc-sel .gfbc-num { color:var(--cyan); font-weight:800; }",
       ".gfbc-dots { display:flex; flex-wrap:wrap; gap:2px; margin-top:auto;",
       "  min-width:0; max-width:100%; }",
       /* Centred in the whole square on the personal calendar, where the row
@@ -232,6 +240,11 @@
       ".gfbc-detail { margin-top:12px; padding:11px 13px; border:1px solid var(--border); border-radius:8px;",
       "  background:rgba(255,255,255,0.02); font-size:0.82rem; }",
       ".gfbc-detail h4 { margin:0 0 7px; font-size:0.82rem; color:var(--text); font-weight:700; }",
+      ".gfbc-peeknote { margin:9px 0 0; font-size:0.72rem; color:var(--text-muted);",
+      "  font-style:italic; }",
+      ".gfbc-peek { font-size:0.62rem; font-weight:700; letter-spacing:0.08em;",
+      "  text-transform:uppercase; color:var(--text-muted); border:1px solid var(--border);",
+      "  border-radius:999px; padding:1px 7px; margin-left:6px; vertical-align:middle; }",
       ".gfbc-scope { display:flex; flex-wrap:wrap; gap:4px 14px; margin-top:6px; }",
       ".gfbc-scope label { display:inline-flex; align-items:center; gap:6px;",
       "  font-size:0.78rem; color:var(--text-gray); cursor:pointer; }",
@@ -384,6 +397,10 @@
       if (day === todayIso) cls += " gfbc-today-cell";
       if (day < todayIso) cls += " gfbc-past";
       if (this.iAmOff(day)) cls += " gfbc-mine";
+      // The ring (.gfbc-sel) is NOT set here: `markSelected()` at the end of
+      // this function owns it, because the "open on today" default below
+      // assigns `selected` after the cells are built. Setting it in both
+      // places left a copy that could never be observed to be wrong.
 
       var dots = "";
 
@@ -502,6 +519,7 @@
         // already happened. (2026-10-05)
         if (c.dataset.day < iso(new Date())) {
           self.selected = c.dataset.day;
+          self.markSelected();
           self.showDetail(c.dataset.day);
           self.status("That day has passed.", "err");
           return;
@@ -542,6 +560,28 @@
       });
     });
 
+    // Leaving the grid puts the panel back on the day that was CLICKED.
+    //
+    // 2026-11-17, reported: "clicking a day, doesn't lock that day in, so the
+    // mouse changes the day when i move it down to the lower left of page to
+    // uncheck my other bands or make selections." Exactly right. The panel
+    // sits below the grid, so the pointer crosses other cells on its way to
+    // the band checkboxes, each one firing `peek` -- and on an unmarked day
+    // the panel has no checkboxes at all, so the controls being reached for
+    // vanished mid-reach.
+    //
+    // `peek` deliberately never touches `selected` (see its comment), so the
+    // clicked day is still known: re-render the panel from it the moment the
+    // pointer is off the grid, which is before it can arrive anywhere in the
+    // panel. Hover-to-read is untouched -- reading is done with the eyes,
+    // with the pointer still resting on the cell.
+    var grid = this.root.querySelector(".gfbc-grid");
+    if (grid) {
+      grid.addEventListener("mouseleave", function () {
+        if (self.selected && !self.busy) self.showDetail(self.selected);
+      });
+    }
+
     // Open on today rather than on nothing. The panel is the only place the
     // calendar explains itself, and an empty one on arrival reads as broken —
     // worse, a stale `selected` from a previous render made it look like the
@@ -553,6 +593,10 @@
         this.selected = todayIso_;
       }
     }
+    // After the default above, not before: the cells were built from
+    // `selected` while it was still null, so the ring only appeared on the
+    // NEXT render and today opened with a panel and no ring to match it.
+    this.markSelected();
     if (this.selected) this.showDetail(this.selected);
   };
 
@@ -660,6 +704,17 @@
     } catch (e) {
       this.status("Could not save that.", "err");
     }
+  };
+
+  // Move the ring to `selected` without rebuilding the grid. `render()`
+  // already draws it, but the past-day branch of the click handler only
+  // repoints the PANEL -- and a panel showing one day while the ring sits on
+  // another is the confusion this ring exists to remove.
+  Cal.prototype.markSelected = function () {
+    var self = this;
+    this.root.querySelectorAll(".gfbc-cell[data-day]").forEach(function (c) {
+      c.classList.toggle("gfbc-sel", c.dataset.day === self.selected);
+    });
   };
 
   Cal.prototype.peek = function (day) {
@@ -856,6 +911,10 @@
     var box = this.root.querySelector(".gfbc-detail");
     if (!box) return;
     var off = this.offOn(day);
+    // Say which day this is about, and whether it is the chosen one. Without
+    // it a preview and the real thing are the same panel with a different
+    // date in the heading, which is precisely what was confusing.
+    var previewing = Boolean(this.selected && day !== this.selected);
     var pretty = new Date(day + "T12:00:00").toLocaleDateString(undefined, {
       weekday: "long", month: "long", day: "numeric", year: "numeric"
     });
@@ -925,7 +984,19 @@
     var act = "";
 
     box.style.display = "block";
-    box.innerHTML = "<h4>" + esc(pretty) + "</h4>" + who + act;
+    // A previewed day is the one under the pointer, not the one that was
+    // clicked -- and the only difference between the two panels used to be
+    // the date in this heading, which is exactly what made the panel seem to
+    // wander. Both halves are said here, in one place: the chip on the
+    // heading, and the line that names the day still selected.
+    var tag = previewing ? ' <span class="gfbc-peek">preview</span>' : "";
+    var note = previewing
+      ? '<p class="gfbc-peeknote">Previewing \u2014 the day you clicked (' +
+        esc(new Date(this.selected + "T12:00:00").toLocaleDateString(
+          undefined, { month: "short", day: "numeric" })) +
+        ") stays selected.</p>"
+      : "";
+    box.innerHTML = "<h4>" + esc(pretty) + tag + "</h4>" + who + act + note;
 
     var self2 = this;
     // One handler for both calendars: the band panel and the profile panel

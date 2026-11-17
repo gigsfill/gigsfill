@@ -1,0 +1,176 @@
+/* The availability calendar: the day you click stays the day the panel acts on.
+ *
+ * 2026-11-17, reported: "Availability tab on artist page...clicking a day,
+ * doesn't lock that day in, so the mouse changes the day when i move it down
+ * to the lower left of page to uncheck my other bands or make selections."
+ *
+ * Exactly right, and for two reasons at once. `selected` was tracked but
+ * never drawn, so nothing on the grid said which day was in. And the panel
+ * sits BELOW the grid, so the pointer crosses other cells on its way to the
+ * band checkboxes -- each one firing `peek`, which repoints the panel. On an
+ * unmarked day that panel has no checkboxes at all, so the controls being
+ * reached for vanished mid-reach.
+ *
+ * Run: node tests/js/band_calendar_pin_dom.js   (needs jsdom)
+ */
+const fs = require('fs');
+const path = require('path');
+const { JSDOM } = require('jsdom');
+const SRC = path.resolve(__dirname, '../../app/static/js/band-calendar.js');
+
+let failed = 0;
+const ok = (name, cond, extra) => {
+  if (!cond) failed++;
+  console.log((cond ? 'PASS  ' : 'FAIL  ') + name +
+              (extra === undefined ? '' : '  ' + extra));
+};
+process.on('exit', () => {
+  if (failed) { console.log(failed + ' FAILED'); process.exitCode = 1; }
+});
+
+const iso = (d) => d.toISOString().slice(0, 10);
+const TODAY = new Date();
+const dayIn = (n) => {
+  const d = new Date(TODAY.getFullYear(), TODAY.getMonth(), TODAY.getDate() + n);
+  return [d.getFullYear(),
+          String(d.getMonth() + 1).padStart(2, '0'),
+          String(d.getDate()).padStart(2, '0')].join('-');
+};
+
+/* Two future days in the current month, far enough apart to be different
+   cells, with the first already marked off for every band. */
+const MARKED = dayIn(3);
+const OTHER = dayIn(4);
+const THIRD = dayIn(5);
+
+function boot() {
+  const dom = new JSDOM(
+    '<div id="myCalendar" data-gfbc-mode="me"></div>',
+    { url: 'http://x/app/user-profile.html', runScripts: 'outside-only' });
+  const win = dom.window;
+  win.posted = [];
+  win.esc = (s) => String(s === undefined || s === null ? '' : s);
+  const payload = {
+    days: {},
+    bands: [{ id: 2, name: 'Stage 5 Clinger' },
+            { id: 37, name: 'Begin the Begin' }],
+    members: [], gigs: {}
+  };
+  payload.days[MARKED] = [{ scope: 'all', user_id: 3, is_self: true,
+                            name: 'Jeff' }];
+  win.fetch = async (url, opts) => {
+    const u = String(url);
+    if (opts && opts.method === 'POST') {
+      win.posted.push({ url: u, body: JSON.parse(opts.body) });
+      if (u.indexOf('/toggle') !== -1) {
+        const day = JSON.parse(opts.body).day;
+        payload.days[day] = [{ scope: 'all', user_id: 3, is_self: true,
+                               name: 'Jeff' }];
+        return { ok: true, json: async () => ({ off: true, scope: 'all' }) };
+      }
+      return { ok: true, json: async () => ({ ok: true }) };
+    }
+    return { ok: true, json: async () => payload };
+  };
+  win.eval(fs.readFileSync(SRC, 'utf8'));
+  return win;
+}
+
+const wait = (ms) => new Promise(r => setTimeout(r, ms));
+const cell = (win, day) =>
+  win.document.querySelector('.gfbc-cell[data-day="' + day + '"]');
+const panel = (win) => win.document.querySelector('.gfbc-detail');
+const ringed = (win) =>
+  Array.from(win.document.querySelectorAll('.gfbc-cell.gfbc-sel'))
+    .map(c => c.dataset.day);
+const boxes = (win) =>
+  Array.from(win.document.querySelectorAll('.gfbc-band'));
+
+(async () => {
+  let w = boot();
+  await wait(30);
+  ok('the calendar mounted', !!w.document.querySelector('.gfbc-grid'));
+  ok('the month has cells', !!cell(w, OTHER), OTHER);
+
+  // 1. The ring. A click has to leave something on screen saying which day
+  //    the panel belongs to -- "doesn't lock that day in".
+  ok('today starts as the pinned day', ringed(w).join() === dayIn(0),
+     JSON.stringify(ringed(w)));
+  cell(w, OTHER).dispatchEvent(new w.Event('click', { bubbles: true }));
+  await wait(30);
+  ok('clicking a day marks it off',
+     w.posted.some(p => p.url.indexOf('/toggle') !== -1 && p.body.day === OTHER),
+     JSON.stringify(w.posted));
+  ok('and that day is now the only ringed one',
+     ringed(w).join() === OTHER, JSON.stringify(ringed(w)));
+  ok('the panel is on it',
+     panel(w).textContent.indexOf(String(Number(OTHER.slice(8)))) !== -1,
+     panel(w).querySelector('h4') && panel(w).querySelector('h4').textContent);
+  ok('and it offers the band checkboxes', boxes(w).length === 2,
+     boxes(w).length);
+  ok('which are live', boxes(w).every(b => b.disabled === false));
+
+  // 2. THE REPORT. Travelling to those checkboxes crosses other cells.
+  cell(w, THIRD).dispatchEvent(new w.Event('mouseenter', { bubbles: true }));
+  ok('crossing a cell previews it',
+     /preview/i.test(panel(w).textContent), panel(w).textContent.slice(0, 80));
+  ok('the ring does NOT follow the pointer', ringed(w).join() === OTHER,
+     JSON.stringify(ringed(w)));
+  // ...and the moment the pointer is off the grid, the clicked day is back --
+  // which is before it can reach anything in the panel below.
+  w.document.querySelector('.gfbc-grid')
+    .dispatchEvent(new w.Event('mouseleave', { bubbles: true }));
+  ok('leaving the grid restores the clicked day',
+     !/preview/i.test(panel(w).textContent) &&
+     panel(w).querySelector('h4').textContent.indexOf(
+       String(Number(OTHER.slice(8)))) !== -1,
+     panel(w).querySelector('h4').textContent);
+  ok('the checkboxes are the clicked day\'s, and live',
+     boxes(w).length === 2 && boxes(w).every(b => b.disabled === false));
+  ok('and the panel is not labelled a preview',
+     !panel(w).querySelector('.gfbc-peek') &&
+     !/stays selected/i.test(panel(w).textContent) &&
+     /All ticked means every band/i.test(panel(w).textContent),
+     panel(w).textContent.slice(-90));
+
+  // 3. Unchecking a band now saves THAT day -- the whole point of the report.
+  boxes(w)[0].checked = false;
+  boxes(w)[0].dispatchEvent(new w.Event('change', { bubbles: true }));
+  await wait(30);
+  const scope = w.posted.filter(p => p.url.indexOf('/scope') !== -1);
+  ok('the scope save went to the clicked day',
+     scope.length === 1 && scope[0].body.day === OTHER,
+     JSON.stringify(scope));
+  ok('and carries the band still ticked',
+     scope.length === 1 && JSON.stringify(scope[0].body.bands) === '[37]',
+     scope.length && JSON.stringify(scope[0].body.bands));
+
+  // 4. A preview is read-only, and says so. Hover inspects and changes
+  //    nothing -- which is what the calendar already claimed to do, while
+  //    rendering live controls on a day nobody had chosen.
+  w = boot();
+  await wait(30);
+  cell(w, MARKED).dispatchEvent(new w.Event('mouseenter', { bubbles: true }));
+  ok('a marked day previews its scope', boxes(w).length === 2, boxes(w).length);
+  ok('and it is labelled a preview',
+     !!panel(w).querySelector('.gfbc-peek'));
+  // The boxes stay enabled on purpose: `disabled` inside an editable day is
+  // the dead end the old "All bands" radio created, and the pointer cannot
+  // reach a preview's controls anyway -- leaving the grid restores the
+  // clicked day first. What the panel owes the reader is which day is which.
+  ok('and names the day still selected',
+     /stays selected/i.test(panel(w).textContent),
+     panel(w).textContent.slice(-110));
+  ok('hovering changed nothing on the server', w.posted.length === 0,
+     JSON.stringify(w.posted));
+  ok('and did not move the ring', ringed(w).join() === dayIn(0),
+     JSON.stringify(ringed(w)));
+
+  // 5. Reading a day still works: the pointer rests on the cell and the
+  //    panel describes it. (The regression would be a panel that refuses to
+  //    show anything but the pinned day.)
+  ok('the preview still names the hovered day',
+     panel(w).querySelector('h4').textContent.indexOf(
+       String(Number(MARKED.slice(8)))) !== -1,
+     panel(w).querySelector('h4').textContent);
+})();

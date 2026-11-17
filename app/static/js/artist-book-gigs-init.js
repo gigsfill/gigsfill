@@ -168,7 +168,23 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Auto-switch to Activity tab on first load only if unread notifications exist
   // (NOT on every poll cycle — that would yank the user away from whatever tab they're on)
-  window._activityAutoSwitchDone = false;
+  // ?tab=<name> opens that tab. Added 2026-11-17 with the switchTab fix
+  // above: Stripe's return_url and the "Update Stripe account" link in the
+  // account-health email both carry `tab=payments`, and nothing on this page
+  // read it -- the artist landed on the Calendar tab, which looks like the
+  // link did nothing. `checkStripeReturn` also sets it via replaceState, so
+  // a reload of the URL in the address bar now comes back to the same tab.
+  // Unknown names are inert (switchTab resolves the panel first and bails).
+  const _tabParam = (params.get('tab') || '').trim();
+  if (_tabParam) {
+    setTimeout(function () { switchTab(_tabParam); }, 0);
+  }
+
+  // An explicit ?tab= beats the unread-notification auto-switch below. The
+  // auto-switch fires once, after the activity data loads -- which is after
+  // the deep link has already opened its tab, so without this a Stripe
+  // return would land on Payments and then get yanked to Activity.
+  window._activityAutoSwitchDone = Boolean(_tabParam);
   window.onActivityCenterLoaded = function(unreadCount, entityType) {
     if (window._activityAutoSwitchDone) return;  // only switch once on initial load
     if (unreadCount > 0) {
@@ -256,11 +272,29 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
 // === Block 5 of 5 ===
+/* `button` is optional, and the order of the four lines below is the fix for
+   a blank page.
+   2026-11-17, reported right after a Stripe onboarding return: "the headers
+   are all there, but the page is blank." `checkStripeReturn` calls
+   switchTab('payments') with NO button -- it has no element to hand, it is
+   reacting to a URL -- and this function used to clear `active` from every
+   tab and every panel and THEN dereference `button`. The TypeError landed
+   after the clearing and before the new panel was activated, so the page
+   kept its header and its tab strip and showed no content at all. Nothing
+   in the server logs, because nothing was wrong on the server: every
+   request that pageload made returned 200.
+   So: resolve the panel FIRST and bail if there isn't one (an unknown tab
+   name must leave the page alone, not empty it), find the button from the
+   tab name when the caller has none, and only then move `active`. */
 function switchTab(tabName, button) {
+  const content = document.getElementById(tabName + '-tab');
+  if (!content) return;
+  const btn = button ||
+    document.querySelector('.tab[onclick*="\'' + tabName + '\'"]');
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
   document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
-  button.classList.add('active');
-  document.getElementById(tabName + '-tab').classList.add('active');
+  if (btn) btn.classList.add('active');
+  content.classList.add('active');
   
   // If switching to Calendar tab, always collapse Search Gigs
   if (tabName === 'calendar') {

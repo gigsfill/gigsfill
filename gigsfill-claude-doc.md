@@ -8,6 +8,32 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-17e (The artist page went blank on the way back from Stripe):**
+
+  Reported seconds after a brand-new artist finished Connect onboarding: *"stripe took me back to the gigsfill page: ...artist-book-gigs.html?artist_id=38&tab=payments....the headers are all there, but the page is blank. something wrong."*
+
+  **One line, and nothing in the server log.** Every request that pageload made returned 200. `checkStripeReturn` calls `switchTab('payments')` with **no button** — it is reacting to a URL and has no element to hand — and `switchTab` cleared `active` from every `.tab` and every `.tab-content` *before* doing `button.classList.add('active')`. The TypeError landed in between: tab strip and header intact, no panel active, no content. It needed a first-ever Stripe return on that page to reach, which is why it surfaced on the newest artist.
+
+  `switchTab` now resolves the panel **first** and returns if there is none (an unknown tab must leave the page alone, not empty it), finds the button from the tab name when the caller has none (`.tab[onclick*="'<name>'"]`), and only then moves `active`.
+
+  **Second half: nothing on that page read `?tab=`.** Stripe's `return_url` *and* the "Update Stripe account" link in the account-health email both carry `tab=payments`, and `checkStripeReturn` sets it again via `replaceState` — so even without the crash the artist landed on Calendar and the link looked inert. `?tab=<name>` now opens that tab on load, with unknown names inert by the guard above.
+
+  `tests/js/artist_tab_switch_dom.js` slices the real `switchTab` out of the init file and drives it against the real `artist-book-gigs.html`: the buttonless call, a clicked call, an unknown tab, `switchTab(undefined)`, and **every tab in the strip with no button given** — which is also a check that the strip's `onclick` names still match the panel ids. **5 of 5 mutants caught.**
+
+- **2026-11-17d (The availability calendar pins the day you clicked):**
+
+  Reported: *"Availability tab on artist page...clicking a day, doesn't lock that day in, so the mouse changes the day when i move it down to the lower left of page to uncheck my other bands or make selections."*
+
+  Two causes at once. **`selected` was tracked but never drawn** — no ring, no highlight, nothing on the grid saying which day the panel belonged to. And **the panel sits below the grid**, so the pointer crosses other cells on its way to the band checkboxes, each firing `peek` and repointing the panel; on an unmarked day that panel has no checkboxes at all, so the controls being reached for vanished mid-reach.
+
+  `peek` deliberately never touches `selected` ("hover inspects, and changes nothing"), so the clicked day was still known — the panel just had no reason to go back to it. Now **leaving the grid restores it** (`.gfbc-grid` `mouseleave` → `showDetail(this.selected)`), which happens before the pointer can arrive anywhere in the panel. Hover-to-read is untouched: reading is done with the eyes, pointer still resting on the cell. The pinned day carries an inset cyan ring (`.gfbc-sel`, owned solely by `markSelected()`, which `render()` calls **after** the "open on today" default assigns `selected` — in the cells it was computed before that and the first render had a panel with no ring). A previewed day now says so: a `preview` chip on the heading and a line naming the day that stays selected.
+
+  **The existing suite caught the first version of this being too wide.** It disabled the scope checkboxes on a preview as belt-and-braces, which broke `test_the_scope_control_cannot_trap_the_user` — `disabled` inside an editable day is the dead end the old "All bands" radio created, and that guard is right: a preview needs no guard, because leaving the grid restores the clicked day before its controls can be reached. `test_inspecting_a_day_does_not_mark_you_off` failed too, because its slice spans from `peek` to `showDetail` and the `this.selected` added to `scopeBlock` tripped "hover sets selection". Both reverted; all preview wording lives in `showDetail` instead.
+
+  Still true, and not changed here: clicking a day that is **already** marked clears it rather than opening it, so re-scoping a day marked in an earlier session is click-clear-click-remark-untick. Changing that would make bulk *unmarking* two clicks per day, so it is the owner's call rather than mine.
+
+  **9 of 10 mutants caught; the tenth is equivalent** (an extra `markSelected()` call before the default changes nothing observable). Both calendars serve `?v=38`: `me` mode on the profile and `band` mode on the artist page share the panel and the scope control.
+
 - **2026-11-17c (Four reported issues from a real artist account):**
 
   Forwarded user report, verbatim: *"Tried to add a third band under my profile and kept 'Creating...' and never came back. Tried several times."* · *"state is centered in field rather than left justified like all other fields."* · *"in the popup, if user clicks away, outside of the popup, it closes, lose all work. shouldn't happen."* · *"the artist was actually created, but is not showing in my Profile under Artists... admin, going to the db, under Artists, i don't see the new artist either... trying to create an artist again with same name, brings up popup that artist already exists."* Plus a forwarded *"Action needed: your GigsFill payout account"* email with *"Having problems with this"*.
