@@ -1,0 +1,531 @@
+/**
+ * The band-splits panel and the self-pay status dropdown, driven in jsdom
+ * against the REAL app/static/js/band-splits.js and the REAL earnings-table
+ * renderer in artist-stripe-payment.js.
+ *
+ * 2026-11-17, the owner: *"Status should be user assignable so they can keep
+ * track if the venue paid them or not"*, and *"give the band manager an easy
+ * way to calculate and track payments to band members after payment has been
+ * made. None of this is required, just a tool for them."*
+ *
+ * The arithmetic is what this file is mostly about: a ledger that is a cent
+ * out is a ledger nobody uses twice.
+ */
+const fs = require('fs');
+const path = require('path');
+const { JSDOM } = require('jsdom');
+
+const ROOT = path.resolve(__dirname, '..', '..');
+const PAY_JS = fs.readFileSync(
+  path.join(ROOT, 'app/static/js/artist-stripe-payment.js'), 'utf8');
+const SPLITS_JS = fs.readFileSync(
+  path.join(ROOT, 'app/static/js/band-splits.js'), 'utf8');
+
+let failures = 0;
+function check(name, cond, extra) {
+  if (cond) { console.log('  ok   ' + name); }
+  else { failures++; console.log('  FAIL ' + name + (extra ? '  — ' + extra : '')); }
+}
+
+const SELF_PAY_TXN = {
+  gig_id: 403, gig_date: '2026-11-10', venue_name: 'The Room',
+  resolved_venue_id: 402, amount_cents: 30000, artist_payout_cents: 30000,
+  transaction_type: 'self_pay_fee', status: 'fee_accrued',
+  self_paid: true, payer: 'self_pay', tracked_status: 'pending',
+};
+const GIGSFILL_TXN = {
+  gig_id: 404, gig_date: '2026-11-11', venue_name: 'Other Room',
+  resolved_venue_id: 402, amount_cents: 40000, artist_payout_cents: 40000,
+  transaction_type: 'artist_payout', status: 'paid', self_paid: false,
+};
+
+function build(opts) {
+  opts = opts || {};
+  const dom = new JSDOM(
+    '<!doctype html><html><body><div id="artistEarningsHistory"></div></body></html>',
+    { url: 'https://gigsfill.com/app/artist-book-gigs.html?artist_id=401',
+      runScripts: 'outside-only', pretendToBeVisual: true });
+  const w = dom.window;
+  const calls = [];
+  w.getArtistId = () => 401;
+  w.modals = [];
+  w.showStyledModal = function (title, body, buttons) {
+    w.modals.push({ title, body, buttons });
+  };
+  let splitRows = opts.rows !== undefined ? opts.rows : null;
+  w.fetch = async (url, o) => {
+    calls.push({ url, opts: o || {} });
+    const method = (o && o.method) || 'GET';
+    if (url.indexOf('/transactions') > -1) {
+      return { ok: true, json: async () => (opts.txns || [SELF_PAY_TXN]) };
+    }
+    if (url.indexOf('/splits/start') > -1 || url.indexOf('/splits') > -1) {
+      if (method === 'PUT') {
+        const sent = JSON.parse(o.body).rows;
+        splitRows = sent.map((r, i) => Object.assign({ id: i + 1 }, r));
+        if (opts.saveFails) {
+          return { ok: false, json: async () => ({ detail: 'Nope, said the server.' }) };
+        }
+      } else if (splitRows === null) {
+        // What POST /start answers the first time: an even split of the
+        // roster, laid out by the server.
+        splitRows = [
+          { id: 1, member_id: 11, name: 'Dana Player', payment_method: 'venmo',
+            payment_handle: '', percent: 50, amount_cents: 15000, paid: 0,
+            paid_date: null },
+          { id: 2, member_id: 12, name: 'Sam Player', payment_method: 'venmo',
+            payment_handle: '', percent: 50, amount_cents: 15000, paid: 0,
+            paid_date: null },
+        ];
+      }
+      if (opts.openFails) {
+        return { ok: false, json: async () => ({ detail: 'That gig is not yours.' }) };
+      }
+      const rows = splitRows || [];
+      return { ok: true, json: async () => ({
+        gig_pay_cents: opts.pay_cents !== undefined ? opts.pay_cents : 30000,
+        rows,
+        total_percent: rows.reduce((a, r) => a + (Number(r.percent) || 0), 0),
+        total_cents: rows.reduce((a, r) => a + (Number(r.amount_cents) || 0), 0),
+        methods: [{ value: 'venmo', label: 'Venmo' },
+                  { value: 'paypal', label: 'PayPal' },
+                  { value: 'cashapp', label: 'Cash App' },
+                  { value: 'other', label: 'Other' }],
+      }) };
+    }
+    if (url.indexOf('/band-members') > -1) {
+      if (method === 'DELETE') return { ok: true, json: async () => ({ ok: true }) };
+      return { ok: true, json: async () => ({
+        members: opts.roster || [],
+        methods: [{ value: 'venmo', label: 'Venmo' }] }) };
+    }
+    if (url.indexOf('/payment-status') > -1) {
+      if (opts.statusFails) {
+        return { ok: false, json: async () => ({
+          detail: 'GigsFill pays you for this gig.' }) };
+      }
+      return { ok: true, json: async () => ({ ok: true, status: JSON.parse(o.body).status }) };
+    }
+    return { ok: true, json: async () => ({}) };
+  };
+  w.eval(PAY_JS);
+  w.eval(SPLITS_JS);
+  return { w, calls, sent: () => splitRows };
+}
+
+const sleep = () => new Promise(r => setTimeout(r, 0));
+
+function panelText(w, gigId) {
+  const el = w.document.getElementById('splitsBody-' + gigId);
+  return el ? el.textContent : '';
+}
+// `tbody tr` would also match the header row, so the member rows carry
+// their own class -- the same reason the renderer uses it.
+function memberRows(w, gigId) {
+  const body = w.document.getElementById('splitsBody-' + gigId);
+  return body ? body.querySelectorAll('tr.gf-split-row') : [];
+}
+function rowInputs(w, gigId, nth) {
+  const tr = memberRows(w, gigId)[nth];
+  return tr ? tr.querySelectorAll('input') : [];
+}
+function pctInput(w, gigId, nth) {
+  const tr = memberRows(w, gigId)[nth];
+  return tr ? tr.querySelector('td:nth-child(4) input') : null;
+}
+function amtInput(w, gigId, nth) {
+  const tr = memberRows(w, gigId)[nth];
+  return tr ? tr.querySelector('td:nth-child(5) input') : null;
+}
+
+(async () => {
+  console.log('\n— a Venue Pays gig on Earnings History —');
+  {
+    const { w } = build({});
+    await w.loadArtistEarningsHistory();
+    const html = w.document.getElementById('artistEarningsHistory').innerHTML;
+    check('the gig is listed at all', html.indexOf('The Room') > -1,
+          'the bug underneath the request: these rows were filtered out');
+    check('Gig Pay is the full fee', html.indexOf('$300.00') > -1);
+    check('Platform Fee is zero', html.indexOf('$0.00') > -1);
+    const sel = w.document.querySelector('#artistEarningsHistory select');
+    check('the status is a dropdown', !!sel);
+    check('defaulting to Pending', sel && sel.value === 'pending',
+          'the owner: "Pending (should be default)"');
+    const opts = Array.from(sel.options).map(o => o.textContent);
+    check('with the three entries asked for',
+          opts.join('|') === 'Pending|Mark as Paid|Calculate Band Splits',
+          opts.join('|'));
+    check('and it says who pays',
+          html.indexOf('Venue pays you') > -1);
+    // What the Status column sorts on and what the CSV/PDF export prints --
+    // "Processing" there would claim GigsFill is doing something with money
+    // it never touches.
+    const row = (w._artistEarnData || [])[0];
+    check('the exported status is the act\u2019s own, not "Processing"',
+          row.status === 'Pending \u2014 venue pays', row.status);
+    check('and the platform fee is zero', row.platform_fee === 0);
+    check('with the whole fee as Total Paid', row.total_paid === 300);
+  }
+
+  console.log('\n— once the venue has paid —');
+  {
+    const { w } = build({ txns: [Object.assign({}, SELF_PAY_TXN,
+                                               { tracked_status: 'paid' })] });
+    await w.loadArtistEarningsHistory();
+    check('the dropdown shows it', w.document
+      .querySelector('#artistEarningsHistory select').value === 'paid');
+    check('the row says so',
+          w.document.getElementById('artistEarningsHistory').innerHTML
+            .indexOf('Venue paid') > -1);
+    check('and the export reads Paid by venue',
+          (w._artistEarnData || [])[0].status === 'Paid by venue');
+  }
+
+  console.log('\n— a gig GigsFill pays —');
+  {
+    const { w } = build({ txns: [GIGSFILL_TXN] });
+    await w.loadArtistEarningsHistory();
+    const html = w.document.getElementById('artistEarningsHistory').innerHTML;
+    check('no status dropdown',
+          !w.document.querySelector('#artistEarningsHistory select'),
+          'its status is a fact, not a preference');
+    check('but the splits tool is still offered',
+          html.indexOf('artistToggleSplits(404)') > -1,
+          'a GigsFill-paid gig still has to be divided among the band');
+  }
+
+  console.log('\n— marking the venue paid —');
+  {
+    const { w, calls } = build({});
+    await w.loadArtistEarningsHistory();
+    const sel = w.document.querySelector('#artistEarningsHistory select');
+    sel.value = 'paid';
+    await w.artistEarnStatusPick(sel, 403);
+    await sleep();
+    const put = calls.filter(c => c.url.indexOf('/payment-status') > -1);
+    check('it is saved', put.length === 1, JSON.stringify(put));
+    check('as a PUT with the status', put[0].opts.method === 'PUT'
+          && JSON.parse(put[0].opts.body).status === 'paid');
+    check('and the row now says so',
+          w.document.getElementById('artistEarningsHistory').innerHTML
+            .indexOf('Venue paid') > -1);
+  }
+
+  console.log('\n— the server refusing a status —');
+  {
+    const { w } = build({ statusFails: true });
+    await w.loadArtistEarningsHistory();
+    const sel = w.document.querySelector('#artistEarningsHistory select');
+    sel.value = 'paid';
+    await w.artistEarnStatusPick(sel, 403);
+    await sleep();
+    check('the reason is shown', w.modals.length === 1
+          && String(w.modals[0].body).indexOf('GigsFill pays you') > -1);
+    check('and the dropdown goes back', sel.value === 'pending',
+          'never left showing a state that was not saved');
+    check('and is usable again', sel.disabled === false);
+  }
+
+  console.log('\n— Calculate Band Splits is an action, not a state —');
+  {
+    const { w, calls } = build({});
+    await w.loadArtistEarningsHistory();
+    const sel = w.document.querySelector('#artistEarningsHistory select');
+    sel.value = 'splits';
+    await w.artistEarnStatusPick(sel, 403);
+    await sleep();
+    check('no status was saved',
+          calls.filter(c => c.url.indexOf('/payment-status') > -1).length === 0);
+    check('the dropdown snapped back to the real status', sel.value === 'pending');
+    check('and the panel opened',
+          w.document.getElementById('splitsRow-403').style.display !== 'none');
+  }
+
+  console.log('\n— the panel, first time —');
+  {
+    const { w, calls } = build({});
+    await w.loadArtistEarningsHistory();
+    await w.artistToggleSplits(403);
+    await sleep();
+    check('it asked the server to lay one out',
+          calls.some(c => c.url.indexOf('/splits/start') > -1
+                       && c.opts.method === 'POST'));
+    const txt = panelText(w, 403);
+    check('both band members are listed', memberRows(w, 403).length === 2,
+          'one line per member, as the owner asked');
+    const first = rowInputs(w, 403, 0);
+    check('the name is there and editable',
+          first[0] && first[0].value === 'Dana Player');
+    check('and so is the second', rowInputs(w, 403, 1)[0].value === 'Sam Player');
+    check('an even split is shown',
+          pctInput(w, 403, 0).value === '50'
+          && amtInput(w, 403, 0).value === '150.00');
+    check('the running total reads 100%', txt.indexOf('100% · $300.00') > -1, txt.slice(0, 200));
+    check('and it says GigsFill is not paying anyone',
+          txt.indexOf('GigsFill doesn’t send these payments') > -1);
+    check('there is a Paid button per line',
+          memberRows(w, 403)[0].querySelectorAll('button').length === 2,
+          'Paid, and the × that drops the line');
+  }
+
+  console.log('\n— percentages drive the dollars —');
+  {
+    const { w } = build({});
+    await w.loadArtistEarningsHistory();
+    await w.artistToggleSplits(403);
+    await sleep();
+    w.bandSplits.edit(403, 0, 'percent', '70');
+    w.bandSplits.edit(403, 1, 'percent', '30');
+    check('70% of $300 is $210', amtInput(w, 403, 0).value === '210.00',
+          amtInput(w, 403, 0).value);
+    check('30% is $90', amtInput(w, 403, 1).value === '90.00');
+    check('the total still reads 100%',
+          panelText(w, 403).indexOf('100% · $300.00') > -1);
+  }
+
+  console.log('\n— dollars drive the percentage —');
+  {
+    const { w } = build({});
+    await w.loadArtistEarningsHistory();
+    await w.artistToggleSplits(403);
+    await sleep();
+    w.bandSplits.edit(403, 0, 'amount', '200');
+    check('$200 of $300 is 66.6667%',
+          Math.abs(Number(pctInput(w, 403, 0).value) - 66.67) < 0.01,
+          pctInput(w, 403, 0).value);
+  }
+
+  console.log('\n— a split that does not add up says so —');
+  {
+    const { w } = build({});
+    await w.loadArtistEarningsHistory();
+    await w.artistToggleSplits(403);
+    await sleep();
+    w.bandSplits.edit(403, 0, 'percent', '10');
+    check('the running total warns as it is typed',
+          panelText(w, 403).indexOf('doesn’t add up yet') > -1,
+          panelText(w, 403).slice(0, 160));
+    // And on a fresh draw of the same state -- the two paths used to work
+    // this out separately, so breaking one left the other telling the truth.
+    w.bandSplits.addRow(403);
+    check('and on a redraw',
+          panelText(w, 403).indexOf('doesn’t add up yet') > -1,
+          panelText(w, 403).slice(0, 160));
+    w.bandSplits.removeRow(403, 2);
+    w.bandSplits.edit(403, 0, 'percent', '50');
+    check('and goes quiet once it does add up',
+          panelText(w, 403).indexOf('doesn’t add up yet') === -1,
+          panelText(w, 403).slice(0, 160));
+    w.bandSplits.addRow(403);
+    check('still quiet on a redraw',
+          panelText(w, 403).indexOf('doesn’t add up yet') === -1);
+  }
+
+  console.log('\n— dollars that disagree with the gig pay —');
+  {
+    // Percentages add to 100 but the dollars do not -- which is what a saved
+    // split looks like after the gig pay changes underneath it (a door deal
+    // settling higher, a corrected lineup). The percentage check alone would
+    // call this finished.
+    const { w } = build({ pay_cents: 30000, rows: [
+      { id: 1, member_id: 11, name: 'Dana Player', payment_method: 'venmo',
+        percent: 50, amount_cents: 10000, paid: 0 },
+      { id: 2, member_id: 12, name: 'Sam Player', payment_method: 'venmo',
+        percent: 50, amount_cents: 10000, paid: 0 }] });
+    await w.loadArtistEarningsHistory();
+    await w.artistToggleSplits(403);
+    await sleep();
+    check('the panel says it does not add up',
+          panelText(w, 403).indexOf('doesn’t add up yet') > -1,
+          panelText(w, 403).slice(0, 170));
+    check('and shows what the lines actually come to',
+          panelText(w, 403).indexOf('$200.00') > -1);
+  }
+
+  console.log('\n— an awkward number of ways —');
+  {
+    const { w } = build({ pay_cents: 10000, rows: [
+      { id: 1, member_id: 1, name: 'A', payment_method: 'venmo', percent: 33.3333,
+        amount_cents: 3334, paid: 0 },
+      { id: 2, member_id: 2, name: 'B', payment_method: 'venmo', percent: 33.3333,
+        amount_cents: 3333, paid: 0 },
+      { id: 3, member_id: 3, name: 'C', payment_method: 'venmo', percent: 33.3333,
+        amount_cents: 3333, paid: 0 }] });
+    await w.loadArtistEarningsHistory();
+    await w.artistToggleSplits(403);
+    await sleep();
+    w.bandSplits.evenSplit(403);
+    const cents = [0, 1, 2].map(i => Math.round(Number(amtInput(w, 403, i).value) * 100));
+    check('three ways of $100 totals exactly $100',
+          cents.reduce((a, b) => a + b, 0) === 10000, JSON.stringify(cents));
+    check('and the odd cent goes somewhere rather than nowhere',
+          cents.indexOf(3334) > -1, JSON.stringify(cents));
+  }
+
+  console.log('\n— the Paid button —');
+  {
+    const { w } = build({});
+    await w.loadArtistEarningsHistory();
+    await w.artistToggleSplits(403);
+    await sleep();
+    const before = memberRows(w, 403)[0].querySelector('button');
+    check('it starts dark', before.textContent.trim() === 'Paid'
+          && before.getAttribute('style').indexOf('rgba(255,255,255,0.03)') > -1,
+          before.getAttribute('style'));
+    w.bandSplits.togglePaid(403, 0);
+    const after = memberRows(w, 403)[0].querySelector('button');
+    check('and lights up when pressed', after.textContent.indexOf('Paid') > -1
+          && after.getAttribute('style').indexOf('#10b981') > -1);
+    const dateIn = memberRows(w, 403)[0].querySelector('input[type="date"]');
+    check('today’s date is filled in',
+          /^\d{4}-\d{2}-\d{2}$/.test(dateIn.value), dateIn.value);
+    w.bandSplits.togglePaid(403, 0);
+    check('pressing again undoes it',
+          memberRows(w, 403)[0].querySelector('button').textContent.trim() === 'Paid');
+    check('and the date it filled in is left alone',
+          memberRows(w, 403)[0].querySelector('input[type="date"]').value
+            === dateIn.value,
+          'typed dates must survive a mis-click');
+  }
+
+  console.log('\n— a paid date the manager typed —');
+  {
+    const { w } = build({});
+    await w.loadArtistEarningsHistory();
+    await w.artistToggleSplits(403);
+    await sleep();
+    // Paid last Tuesday, entered by hand before the button was pressed.
+    w.bandSplits.edit(403, 0, 'paid_date', '2026-11-03');
+    w.bandSplits.togglePaid(403, 0);
+    check('the button does not stamp today over it',
+          memberRows(w, 403)[0].querySelector('input[type="date"]').value
+            === '2026-11-03',
+          memberRows(w, 403)[0].querySelector('input[type="date"]').value);
+    w.bandSplits.togglePaid(403, 0);
+    w.bandSplits.togglePaid(403, 0);
+    check('nor on the way back through',
+          memberRows(w, 403)[0].querySelector('input[type="date"]').value
+            === '2026-11-03');
+  }
+
+  console.log('\n— adding and removing a line —');
+  {
+    const { w } = build({});
+    await w.loadArtistEarningsHistory();
+    await w.artistToggleSplits(403);
+    await sleep();
+    await w.bandSplits.addRow(403);
+    await sleep();
+    check('a blank third line appears when the band list has nobody spare',
+          memberRows(w, 403).length === 3);
+    w.bandSplits.removeRow(403, 2);
+    w.bandSplits.removeRow(403, 1);
+    check('and lines can be dropped for a duo night',
+          memberRows(w, 403).length === 1);
+  }
+
+  console.log('\n— adding somebody already on the band list —');
+  {
+    const { w } = build({ roster: [
+      { id: 11, name: 'Dana Player', payment_method: 'venmo', payment_handle: '@dana' },
+      { id: 12, name: 'Sam Player', payment_method: 'venmo', payment_handle: '' },
+      { id: 13, name: 'Hired Horn', payment_method: 'cashapp', payment_handle: '$horn' }] });
+    await w.loadArtistEarningsHistory();
+    await w.artistToggleSplits(403);
+    await sleep();
+    await w.bandSplits.addRow(403);
+    await sleep();
+    check('the band list is offered', w.modals.length === 1);
+    const body = String(w.modals[0].body || '');
+    check('with the spare member on it', body.indexOf('Hired Horn') > -1);
+    check('and their handle', body.indexOf('$horn') > -1,
+          'typed once, not per gig');
+    check('people already on tonight are not offered again',
+          body.indexOf('Dana Player') === -1, body.slice(0, 200));
+    check('"Someone new" is still there',
+          (w.modals[0].buttons || []).some(b => /someone new/i.test(b.text || '')));
+    w.closeAllModals = function () {};
+    w.bandSplits.pickMember(403, 13);
+    check('picking them adds a line', memberRows(w, 403).length === 3);
+    check('pre-filled', memberRows(w, 403)[2].querySelector('input').value
+          === 'Hired Horn');
+  }
+
+  console.log('\n— "Other" asks which —');
+  {
+    const { w } = build({});
+    await w.loadArtistEarningsHistory();
+    await w.artistToggleSplits(403);
+    await sleep();
+    const otherBox = () => memberRows(w, 403)[0]
+      .querySelector('input[placeholder="Which?"]');
+    check('no free-text box while a named method is picked', !otherBox());
+    w.bandSplits.edit(403, 0, 'payment_method', 'other');
+    check('one appears for Other', !!otherBox(),
+          'the owner: "Other (they can enter their own payment method)"');
+    check('and it is kept with the line',
+          memberRows(w, 403)[0].querySelectorAll('select option').length === 4);
+  }
+
+  console.log('\n— saving —');
+  {
+    const { w, calls, sent } = build({});
+    await w.loadArtistEarningsHistory();
+    await w.artistToggleSplits(403);
+    await sleep();
+    w.bandSplits.edit(403, 0, 'payment_handle', '@dana');
+    w.bandSplits.togglePaid(403, 0);
+    await w.bandSplits.save(403);
+    await sleep();
+    const put = calls.filter(c => c.url.indexOf('/splits') > -1
+                                && c.opts.method === 'PUT');
+    check('it is sent once', put.length === 1);
+    const body = JSON.parse(put[0].opts.body);
+    check('with every line', body.rows.length === 2);
+    check('the handle', body.rows[0].payment_handle === '@dana');
+    check('the paid flag', body.rows[0].paid === 1);
+    check('and a paid date', /^\d{4}-\d{2}-\d{2}$/.test(body.rows[0].paid_date));
+    check('the panel says it saved',
+          panelText(w, 403).indexOf('Saved') > -1, panelText(w, 403).slice(-80));
+    check('and the server’s rows came back', (sent() || []).length === 2);
+  }
+
+  console.log('\n— a save the server refuses —');
+  {
+    const { w } = build({ saveFails: true });
+    await w.loadArtistEarningsHistory();
+    await w.artistToggleSplits(403);
+    await sleep();
+    await w.bandSplits.save(403);
+    await sleep();
+    check('the reason is shown in the panel',
+          panelText(w, 403).indexOf('Nope, said the server.') > -1,
+          panelText(w, 403).slice(-120));
+  }
+
+  console.log('\n— a gig that is not yours —');
+  {
+    const { w } = build({ openFails: true });
+    await w.loadArtistEarningsHistory();
+    await w.artistToggleSplits(403);
+    await sleep();
+    check('the panel says why rather than sitting blank',
+          panelText(w, 403).indexOf('not yours') > -1,
+          panelText(w, 403).slice(0, 120));
+  }
+
+  console.log('\n— closing it again —');
+  {
+    const { w } = build({});
+    await w.loadArtistEarningsHistory();
+    await w.artistToggleSplits(403);
+    await sleep();
+    await w.artistToggleSplits(403);
+    check('the row is hidden',
+          w.document.getElementById('splitsRow-403').style.display === 'none');
+  }
+
+  console.log(failures ? `\n${failures} FAILED` : '\nall ok');
+  process.exit(failures ? 1 : 0);
+})();

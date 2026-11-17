@@ -3604,6 +3604,94 @@ def setup_database():
     c4.execute("""CREATE INDEX IF NOT EXISTS idx_vam_unread
                   ON venue_artist_messages(is_read, sender_type)""")
 
+    # ── Paying the band: the manager's own ledger (2026-11-17) ───────────────
+    #
+    # The owner: *"for a venue that pays the gig themselves, either with Free
+    # Trial or Venue Pays setting... Status should be user assignable so they
+    # can keep track if the venue paid them or not"*, and then the splits
+    # tool: *"this could be a useful function for managers... give the band
+    # manager an easy way to calculate and track payments to band members
+    # after payment has been made. None of this is required, just a tool."*
+    #
+    # NO MONEY MOVES THROUGH ANY OF THIS. GigsFill neither sends nor verifies
+    # these payments; the three tables are a record the band keeps for itself,
+    # which is why they hold handles (a Venmo @name is a public identifier,
+    # not a credential) and never bank or card details.
+
+    # Whether a self-paying venue has actually paid this act, as the act says
+    # so. Only meaningful where GigsFill is not the payer -- for a
+    # full-service gig the transaction row is the truth and this is ignored.
+    c4.execute("""
+        CREATE TABLE IF NOT EXISTS artist_gig_payment_status (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            artist_id INTEGER NOT NULL,
+            gig_id INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending'
+                CHECK(status IN ('pending', 'paid')),
+            marked_at DATETIME,
+            marked_by_user_id INTEGER,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME,
+            UNIQUE(artist_id, gig_id),
+            FOREIGN KEY (artist_id) REFERENCES artists(id),
+            FOREIGN KEY (gig_id) REFERENCES gigs(id)
+        )
+    """)
+
+    # The band's pay roster, typed once and reused on every gig. Seeded from
+    # `entity_users` the first time it is read, because that list already IS
+    # the band (the availability calendar treats it the same way), but it is a
+    # copy rather than a view: a hired sideman has no GigsFill account, and a
+    # member who leaves the account should not vanish from last month's
+    # splits.
+    c4.execute("""
+        CREATE TABLE IF NOT EXISTS artist_band_members (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            artist_id INTEGER NOT NULL,
+            user_id INTEGER,
+            name TEXT NOT NULL,
+            payment_method TEXT DEFAULT 'venmo',
+            payment_method_other TEXT,
+            payment_handle TEXT,
+            sort_order INTEGER DEFAULT 0,
+            is_active INTEGER DEFAULT 1,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME,
+            FOREIGN KEY (artist_id) REFERENCES artists(id)
+        )
+    """)
+    c4.execute("""CREATE INDEX IF NOT EXISTS idx_abm_artist
+                  ON artist_band_members(artist_id, is_active, sort_order)""")
+
+    # What each person is owed for ONE gig. Per-gig rather than per-member
+    # because the line-up changes -- a duo night is two lines, and the
+    # percentages move with it -- and because the name, handle and method are
+    # snapshotted here, so changing a handle today does not rewrite what was
+    # paid in March.
+    c4.execute("""
+        CREATE TABLE IF NOT EXISTS gig_band_splits (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            artist_id INTEGER NOT NULL,
+            gig_id INTEGER NOT NULL,
+            member_id INTEGER,
+            name TEXT NOT NULL DEFAULT '',
+            payment_method TEXT DEFAULT 'venmo',
+            payment_method_other TEXT,
+            payment_handle TEXT,
+            percent REAL DEFAULT 0,
+            amount_cents INTEGER DEFAULT 0,
+            paid INTEGER DEFAULT 0,
+            paid_date DATE,
+            sort_order INTEGER DEFAULT 0,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME,
+            FOREIGN KEY (artist_id) REFERENCES artists(id),
+            FOREIGN KEY (gig_id) REFERENCES gigs(id)
+        )
+    """)
+    c4.execute("""CREATE INDEX IF NOT EXISTS idx_gbs_gig
+                  ON gig_band_splits(artist_id, gig_id, sort_order)""")
+
     c4.execute("CREATE INDEX IF NOT EXISTS idx_messages_gig ON gig_messages(gig_id)")
     c4.execute("CREATE INDEX IF NOT EXISTS idx_messages_sender ON gig_messages(sender_user_id)")
     c4.execute("CREATE INDEX IF NOT EXISTS idx_messages_unread ON gig_messages(is_read, gig_id)")

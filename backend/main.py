@@ -329,6 +329,12 @@ app.include_router(door_settle.router)
 # reach the payout before it fires.
 from backend.routes import lineup_fees
 app.include_router(lineup_fees.router)
+
+# Paying the band (2026-11-17): the artist's own record of whether a
+# self-paying venue has paid them, and the per-gig split across band members.
+# No money moves through any of it -- see the module docstring.
+from backend.routes import band_splits
+app.include_router(band_splits.router)
 app.include_router(availability.router)
 app.include_router(waitlist.router)
 app.include_router(gig_modal_router)

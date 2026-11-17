@@ -1,0 +1,685 @@
+"""Paying the band: the self-pay status and the per-gig split ledger.
+
+2026-11-17, the owner, on gigs the venue pays itself: *"Status should be user
+assignable so they can keep track if the venue paid them or not"*, and on the
+splits: *"give the band manager an easy way to calculate and track payments to
+band members after payment has been made. None of this is required, just a
+tool for them."*
+
+No money moves through any of this, which is exactly why the arithmetic has to
+be right: the tool's only job is to be trusted.
+"""
+import pathlib
+import re
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import text
+
+from backend.routes import band_splits as bs
+from backend.routes import stripe_connect as sc
+from tests.conftest import create_real_table
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+MGR = type("U", (), {"id": 910, "is_admin": "false", "email": "mgr@x.test"})()
+MATE = type("U", (), {"id": 911, "is_admin": "false", "email": "mate@x.test"})()
+OUTSIDER = type("U", (), {"id": 912, "is_admin": "false",
+                          "email": "nope@x.test"})()
+
+ARTIST = 401
+VENUE = 402
+GIG = 403          # a Venue Pays night
+FS_GIG = 404       # a full-service night
+
+
+@pytest.fixture
+def seeded(db):
+    # constraints=True for the real PRIMARY KEY: these tables are addressed
+    # by row id (a roster line, a split line), and `create_real_table`
+    # otherwise drops the key, leaving every id NULL -- which no endpoint
+    # could then find again.
+    create_real_table(db, "artist_band_members", "gig_band_splits",
+                      "artist_gig_payment_status", constraints=True)
+    for uid, first in ((910, "Dana"), (911, "Sam"), (912, "Outsider")):
+        db.execute(text("INSERT OR IGNORE INTO users (id, first_name, "
+                        "last_name, email, password_hash, is_admin) VALUES "
+                        "(:u, :f, 'Player', :e, 'x', 'false')"),
+                   {"u": uid, "f": first, "e": f"{first.lower()}@x.test"})
+    db.execute(text("INSERT OR IGNORE INTO artists (id, user_id, name) "
+                    "VALUES (:a, 910, 'The Ledger')"), {"a": ARTIST})
+    db.execute(text("""INSERT OR IGNORE INTO entity_users
+            (entity_type, entity_id, user_id, role, added_by_user_id)
+            VALUES ('artist', :a, 911, 'member', 910)"""), {"a": ARTIST})
+    db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name) "
+                    "VALUES (:v, 910, 'The Room')"), {"v": VENUE})
+    for gid, when in ((GIG, "2026-11-10"), (FS_GIG, "2026-11-11")):
+        db.execute(text("""INSERT OR IGNORE INTO gigs
+                    (id, venue_id, date, status, pay, artist_id)
+                    VALUES (:g, :v, :d, 'booked', 300, :a)"""),
+                   {"g": gid, "v": VENUE, "d": when, "a": ARTIST})
+    # The Venue Pays night: override row plus the history row that
+    # `billing_mode.mode_at` actually reads.
+    db.execute(text("""INSERT INTO venue_payment_overrides
+            (venue_id, payments_suspended, billing_mode)
+            VALUES (:v, 1, 'self_pay')"""), {"v": VENUE})
+    from backend.services.billing_mode import record_change, SELF_PAY
+    import datetime as dt
+    record_change(db, VENUE, SELF_PAY, source="test",
+                  when=dt.datetime(2026, 1, 1))
+    # Its audit transaction, exactly as `_create_booking_transaction` writes
+    # one: the gig pay in BOTH money columns, the fee as the venue charge.
+    db.execute(text("""INSERT INTO transactions
+            (gig_id, artist_id, from_user_id, to_user_id, amount_cents,
+             venue_charge_cents, artist_payout_cents, commission_cents,
+             payment_method_type, transaction_type, status)
+            VALUES (:g, :a, 910, 910, 30000, 1000, 30000, 1000,
+                    'self_pay', 'self_pay_fee', 'fee_accrued')"""),
+        {"g": GIG, "a": ARTIST})
+    db.commit()
+    return db
+
+
+def _rows(db, gig_id=GIG):
+    return db.execute(text(
+        """SELECT name, percent, amount_cents, paid, paid_date, sort_order
+             FROM gig_band_splits WHERE artist_id = :a AND gig_id = :g
+            ORDER BY sort_order"""), {"a": ARTIST, "g": gig_id}).mappings().all()
+
+
+# ── the gig showing up at all ─────────────────────────────────────────────
+
+def test_a_venue_pays_gig_reaches_earnings_history(seeded):
+    """The bug underneath the whole request: the row was written and then
+    filtered out by both the type list and the status list, so a Venue Pays
+    gig was invisible to the artist -- no row, no money, no record it
+    happened."""
+    out = sc.get_artist_transactions(artist_id=ARTIST, user=MGR, db=seeded)
+    assert len(out) == 1, out
+    row = out[0]
+    assert row["transaction_type"] == "self_pay_fee"
+    assert row["status"] == "fee_accrued"
+
+
+def test_the_figures_need_no_special_casing(seeded):
+    """Gig Pay is the pay, Platform Fee is zero, Total Paid is the whole fee
+    -- which falls out of the row as written, because a self-pay booking puts
+    the gig pay in `amount_cents` AND `artist_payout_cents`. The owner:
+    *"Gig Pay, Platform Fee (should be $0), Total Paid"*."""
+    row = sc.get_artist_transactions(artist_id=ARTIST, user=MGR, db=seeded)[0]
+    gig_pay = row["amount_cents"]
+    total_paid = row["artist_payout_cents"]
+    assert gig_pay == 30000
+    assert total_paid == 30000
+    # The page computes platform_fee as gig_fee - artist_payout.
+    assert gig_pay - total_paid == 0
+
+
+def test_the_row_says_gigsfill_is_not_paying(seeded):
+    row = sc.get_artist_transactions(artist_id=ARTIST, user=MGR, db=seeded)[0]
+    assert row["self_paid"] is True
+    assert row["payer"] == "self_pay"
+    assert row["tracked_status"] == "pending", "the default the owner asked for"
+
+
+def test_a_full_service_row_carries_no_assignable_status(seeded):
+    """For a gig GigsFill pays, the transaction row is the truth."""
+    seeded.execute(text("""INSERT INTO transactions
+            (gig_id, artist_id, from_user_id, to_user_id, amount_cents,
+             venue_charge_cents, artist_payout_cents, commission_cents,
+             transaction_type, status)
+            VALUES (:g, :a, 910, 910, 30000, 30000, 30000, 0,
+                    'artist_payout', 'paid')"""),
+        {"g": FS_GIG, "a": ARTIST})
+    seeded.commit()
+    rows = {r["gig_id"]: r for r in
+            sc.get_artist_transactions(artist_id=ARTIST, user=MGR, db=seeded)}
+    assert rows[FS_GIG]["self_paid"] is False
+    assert "tracked_status" not in rows[FS_GIG]
+
+
+# ── the status the artist assigns ─────────────────────────────────────────
+
+def test_pending_is_the_default_and_paid_sticks(seeded):
+    assert bs.get_payment_statuses(
+        artist_id=ARTIST, user=MGR, db=seeded)["statuses"] == {}
+    out = bs.set_payment_status(artist_id=ARTIST, gig_id=GIG,
+                                data={"status": "paid"}, user=MGR, db=seeded)
+    assert out["status"] == "paid"
+    assert bs.get_payment_statuses(
+        artist_id=ARTIST, user=MGR, db=seeded)["statuses"] == {str(GIG): "paid"}
+    row = sc.get_artist_transactions(artist_id=ARTIST, user=MGR, db=seeded)[0]
+    assert row["tracked_status"] == "paid", "and Earnings History shows it"
+
+
+def test_it_can_be_put_back_to_pending(seeded):
+    bs.set_payment_status(artist_id=ARTIST, gig_id=GIG,
+                          data={"status": "paid"}, user=MGR, db=seeded)
+    bs.set_payment_status(artist_id=ARTIST, gig_id=GIG,
+                          data={"status": "pending"}, user=MGR, db=seeded)
+    assert bs.get_payment_statuses(
+        artist_id=ARTIST, user=MGR, db=seeded
+    )["statuses"] == {str(GIG): "pending"}
+    assert seeded.execute(text(
+        """SELECT COUNT(*) FROM artist_gig_payment_status
+            WHERE artist_id = :a AND gig_id = :g"""),
+        {"a": ARTIST, "g": GIG}).scalar() == 1, "one row, updated in place"
+
+
+def test_a_gig_gigsfill_pays_refuses_an_assigned_status(seeded):
+    """Letting it through would put a contradiction inside the band's own
+    records -- the one thing a ledger must not contain."""
+    seeded.execute(text("DELETE FROM venue_payment_overrides "
+                        "WHERE venue_id = :v"), {"v": VENUE})
+    seeded.execute(text("DELETE FROM venue_billing_mode_history "
+                        "WHERE venue_id = :v"), {"v": VENUE})
+    seeded.commit()
+    with pytest.raises(HTTPException) as e:
+        bs.set_payment_status(artist_id=ARTIST, gig_id=GIG,
+                              data={"status": "paid"}, user=MGR, db=seeded)
+    assert e.value.status_code == 409
+    assert "GigsFill pays you" in str(e.value.detail)
+
+
+def test_the_payer_check_fails_closed(seeded):
+    class _Broken:
+        def execute(self, *a, **k):
+            raise RuntimeError("no such table: venue_payment_overrides")
+    assert bs.gigsfill_is_paying(_Broken(), GIG) is True, (
+        "a check that cannot read the database has not proved the venue is "
+        "the payer")
+
+
+def test_a_bad_status_is_refused(seeded):
+    with pytest.raises(HTTPException) as e:
+        bs.set_payment_status(artist_id=ARTIST, gig_id=GIG,
+                              data={"status": "whenever"}, user=MGR, db=seeded)
+    assert e.value.status_code == 400
+
+
+def test_another_bands_gig_is_not_reachable(seeded):
+    seeded.execute(text("INSERT OR IGNORE INTO artists (id, user_id, name) "
+                        "VALUES (409, 912, 'Someone Else')"))
+    seeded.execute(text("""INSERT OR IGNORE INTO gigs
+                (id, venue_id, date, status, pay, artist_id)
+                VALUES (999, :v, '2026-11-12', 'booked', 500, 409)"""),
+                   {"v": VENUE})
+    seeded.commit()
+    with pytest.raises(HTTPException) as e:
+        bs.set_payment_status(artist_id=ARTIST, gig_id=999,
+                              data={"status": "paid"}, user=MGR, db=seeded)
+    assert e.value.status_code == 404
+
+
+def test_an_outsider_cannot_read_the_ledger(seeded):
+    with pytest.raises(HTTPException) as e:
+        bs.get_payment_statuses(artist_id=ARTIST, user=OUTSIDER, db=seeded)
+    assert e.value.status_code == 403
+
+
+def test_a_bandmate_can_keep_it(seeded):
+    """Deliberately NOT owner-only. This is the band's shared notebook, and a
+    co-manager is exactly who it is for -- unlike the payout account, which
+    decides where real money lands."""
+    assert bs.set_payment_status(artist_id=ARTIST, gig_id=GIG,
+                                 data={"status": "paid"}, user=MATE,
+                                 db=seeded)["ok"] is True
+
+
+# ── the roster ────────────────────────────────────────────────────────────
+
+def test_the_roster_seeds_itself_from_the_account(seeded):
+    """*"Band Members should auto show all the members"* -- and the account's
+    Users tab already is the band."""
+    out = bs.list_band_members(artist_id=ARTIST, user=MGR, db=seeded)
+    names = sorted(m["name"] for m in out["members"])
+    assert names == ["Dana Player", "Sam Player"], out["members"]
+    assert all(m["payment_method"] == "venmo" for m in out["members"]), (
+        "Venmo is the default the owner asked for")
+
+
+def test_seeding_happens_once(seeded):
+    bs.list_band_members(artist_id=ARTIST, user=MGR, db=seeded)
+    bs.list_band_members(artist_id=ARTIST, user=MGR, db=seeded)
+    assert seeded.execute(text(
+        "SELECT COUNT(*) FROM artist_band_members WHERE artist_id = :a"),
+        {"a": ARTIST}).scalar() == 2
+
+
+def test_a_band_that_removed_everyone_is_not_re_seeded(seeded):
+    """Seeding runs on an EMPTY roster, and removing a member only
+    deactivates them -- so it runs again, and has to recognise the rows
+    already there. Without that, every read after a clear-out doubles the
+    table and resurrects people the band deliberately took off."""
+    members = bs.list_band_members(artist_id=ARTIST, user=MGR,
+                                   db=seeded)["members"]
+    for m in members:
+        bs.remove_band_member(artist_id=ARTIST, member_id=m["id"], user=MGR,
+                              db=seeded)
+    again = bs.list_band_members(artist_id=ARTIST, user=MGR, db=seeded)
+    assert again["members"] == [], (
+        "they were removed on purpose; seeding must not bring them back")
+    assert seeded.execute(text(
+        "SELECT COUNT(*) FROM artist_band_members WHERE artist_id = :a"),
+        {"a": ARTIST}).scalar() == 2, "and no duplicate rows were added"
+
+
+def test_removing_a_member_keeps_the_history(seeded):
+    """Past gigs' lines point at the row, and the record of who was paid in
+    March has to survive a line-up change."""
+    mid = bs.list_band_members(
+        artist_id=ARTIST, user=MGR, db=seeded)["members"][0]["id"]
+    bs.remove_band_member(artist_id=ARTIST, member_id=mid, user=MGR, db=seeded)
+    assert all(m["id"] != mid for m in bs.list_band_members(
+        artist_id=ARTIST, user=MGR, db=seeded)["members"])
+    assert seeded.execute(text(
+        "SELECT is_active FROM artist_band_members WHERE id = :i"),
+        {"i": mid}).scalar() == 0, "deactivated, not deleted"
+
+
+def test_starting_a_split_lays_out_an_even_share(seeded):
+    """*"5 members should default to 20% for each member, then auto calculate
+    the Pay Field using the gig Pay and the percentage"* -- here, two members
+    on a $300 night."""
+    out = bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    assert out["gig_pay_cents"] == 30000
+    assert len(out["rows"]) == 2
+    assert [r["percent"] for r in out["rows"]] == [50.0, 50.0]
+    assert [r["amount_cents"] for r in out["rows"]] == [15000, 15000]
+    assert out["total_cents"] == 30000
+    assert out["total_percent"] == 100.0
+
+
+def test_the_dollars_always_total_the_gig_pay(seeded):
+    """Three ways of $100 is 33.34 / 33.33 / 33.33. Dropping the remainder
+    would make the tool quietly wrong by a cent, which is the one thing a
+    ledger cannot be."""
+    assert bs._even_split(10000, 3) == [3334, 3333, 3333]
+    assert sum(bs._even_split(10000, 3)) == 10000
+    assert sum(bs._even_split(30000, 7)) == 30000
+    assert bs._even_split(0, 4) == [0, 0, 0, 0]
+    assert bs._even_split(500, 0) == []
+
+
+def test_starting_twice_does_not_overwrite_what_was_entered(seeded):
+    """The lines may already carry paid dates somebody typed by hand.
+
+    Asserts the row COUNT as well: the laying-out step inserts rather than
+    replaces, so a second pass that was not short-circuited would leave the
+    original lines intact and simply duplicate the band underneath them --
+    which a check on row 0 alone cannot see."""
+    bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    rows = bs.get_splits(artist_id=ARTIST, gig_id=GIG, user=MGR,
+                         db=seeded)["rows"]
+    rows[0]["paid"] = 1
+    rows[0]["paid_date"] = "2026-11-12"
+    rows[0]["percent"] = 70
+    rows[0]["amount_cents"] = None
+    rows[1]["percent"] = 30
+    rows[1]["amount_cents"] = None
+    bs.save_splits(artist_id=ARTIST, gig_id=GIG, data={"rows": rows},
+                   user=MGR, db=seeded)
+    again = bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    assert len(again["rows"]) == 2, "no second copy of the band"
+    assert again["rows"][0]["paid"] == 1
+    assert str(again["rows"][0]["paid_date"]) == "2026-11-12"
+    assert [r["percent"] for r in again["rows"]] == [70.0, 30.0], (
+        "and the shares that were edited are not reset to even")
+    assert again["total_cents"] == 30000
+
+
+def test_looking_at_a_gig_writes_nothing(seeded):
+    bs.get_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    assert _rows(seeded) == []
+
+
+def test_a_percentage_edit_moves_the_money(seeded):
+    """*"These should be editable per gig here too"* -- 70/30 of $300."""
+    bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    rows = bs.get_splits(artist_id=ARTIST, gig_id=GIG, user=MGR,
+                         db=seeded)["rows"]
+    rows[0]["percent"] = 70
+    rows[0]["amount_cents"] = None
+    rows[1]["percent"] = 30
+    rows[1]["amount_cents"] = None
+    out = bs.save_splits(artist_id=ARTIST, gig_id=GIG, data={"rows": rows},
+                         user=MGR, db=seeded)
+    assert [r["amount_cents"] for r in out["rows"]] == [21000, 9000]
+    assert out["total_cents"] == 30000
+
+
+def test_a_split_that_does_not_add_up_is_saved_and_reported(seeded):
+    """A working scratchpad: a manager halfway through a night's splits has
+    to be able to walk away. The mismatch comes back for the page to show
+    rather than blocking the save."""
+    bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    rows = bs.get_splits(artist_id=ARTIST, gig_id=GIG, user=MGR,
+                         db=seeded)["rows"]
+    rows[0]["percent"] = 10
+    rows[0]["amount_cents"] = None
+    rows[1]["percent"] = 10
+    rows[1]["amount_cents"] = None
+    out = bs.save_splits(artist_id=ARTIST, gig_id=GIG, data={"rows": rows},
+                         user=MGR, db=seeded)
+    assert out["total_percent"] == 20.0
+    assert out["total_cents"] == 6000
+    assert len(_rows(seeded)) == 2, "saved all the same"
+
+
+def test_the_browser_cannot_invent_money(seeded):
+    """The amount is clamped to the server's own pay figure. A page that
+    rounds is fine; a page that claims $9,000,000 is not."""
+    bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    rows = bs.get_splits(artist_id=ARTIST, gig_id=GIG, user=MGR,
+                         db=seeded)["rows"]
+    rows[0]["amount_cents"] = 900000000
+    rows[0]["percent"] = 50
+    out = bs.save_splits(artist_id=ARTIST, gig_id=GIG, data={"rows": rows},
+                         user=MGR, db=seeded)
+    assert out["rows"][0]["amount_cents"] == 30000, "the gig pay, no more"
+
+
+def test_a_percentage_outside_the_range_is_pulled_back(seeded):
+    bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    rows = bs.get_splits(artist_id=ARTIST, gig_id=GIG, user=MGR,
+                         db=seeded)["rows"]
+    rows[0]["percent"] = 500
+    rows[1]["percent"] = -20
+    out = bs.save_splits(artist_id=ARTIST, gig_id=GIG, data={"rows": rows},
+                         user=MGR, db=seeded)
+    assert [r["percent"] for r in out["rows"]] == [100.0, 0.0]
+
+
+def test_an_extra_line_can_be_added_for_one_night(seeded):
+    """*"depending on gig, may need to add new member to pay"* -- a line with
+    no roster member behind it."""
+    bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    rows = bs.get_splits(artist_id=ARTIST, gig_id=GIG, user=MGR,
+                         db=seeded)["rows"]
+    rows.append({"member_id": None, "name": "Sub Drummer", "percent": 20,
+                 "payment_method": "venmo", "payment_handle": "@sub"})
+    out = bs.save_splits(artist_id=ARTIST, gig_id=GIG, data={"rows": rows},
+                         user=MGR, db=seeded)
+    assert len(out["rows"]) == 3
+    sub = out["rows"][2]
+    assert sub["name"] == "Sub Drummer"
+    assert sub["amount_cents"] == 6000
+    # And they are on the band list now, with the gig line pointing at them.
+    assert sub["member_id"], "a one-off line still joins the band list"
+    assert any(m["name"] == "Sub Drummer" for m in bs.list_band_members(
+        artist_id=ARTIST, user=MGR, db=seeded)["members"])
+
+
+def test_a_line_can_be_dropped_for_a_duo_night(seeded):
+    bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    rows = bs.get_splits(artist_id=ARTIST, gig_id=GIG, user=MGR,
+                         db=seeded)["rows"]
+    out = bs.save_splits(artist_id=ARTIST, gig_id=GIG,
+                         data={"rows": [dict(rows[0], percent=100,
+                                             amount_cents=None)]},
+                         user=MGR, db=seeded)
+    assert len(out["rows"]) == 1
+    assert out["rows"][0]["amount_cents"] == 30000
+
+
+def test_the_paid_flag_and_date_are_kept(seeded):
+    """*"a Paid Date field... then finally a 'Paid' button"*."""
+    bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    rows = bs.get_splits(artist_id=ARTIST, gig_id=GIG, user=MGR,
+                         db=seeded)["rows"]
+    rows[0]["paid"] = True
+    rows[0]["paid_date"] = "2026-11-11"
+    out = bs.save_splits(artist_id=ARTIST, gig_id=GIG, data={"rows": rows},
+                         user=MGR, db=seeded)
+    assert out["rows"][0]["paid"] == 1
+    assert str(out["rows"][0]["paid_date"]) == "2026-11-11"
+    assert out["rows"][1]["paid"] == 0
+
+
+def test_a_handle_typed_on_a_gig_line_is_remembered(seeded):
+    """The point of the roster: typed once, pre-filled on every later gig."""
+    bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    rows = bs.get_splits(artist_id=ARTIST, gig_id=GIG, user=MGR,
+                         db=seeded)["rows"]
+    rows[0]["payment_handle"] = "@dana-pays"
+    rows[0]["payment_method"] = "venmo"
+    bs.save_splits(artist_id=ARTIST, gig_id=GIG, data={"rows": rows},
+                   user=MGR, db=seeded)
+    roster = bs.list_band_members(artist_id=ARTIST, user=MGR, db=seeded)
+    mine = [m for m in roster["members"] if m["id"] == rows[0]["member_id"]][0]
+    assert mine["payment_handle"] == "@dana-pays"
+
+
+def test_clearing_one_field_does_not_wipe_the_other(seeded):
+    """Only filled values overwrite.
+
+    Both fields are set first and then ONE is cleared, because clearing the
+    last filled field skips the roster write altogether -- so a test that
+    blanks everything proves nothing about which values survive."""
+    bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    rows = bs.get_splits(artist_id=ARTIST, gig_id=GIG, user=MGR,
+                         db=seeded)["rows"]
+    rows[0]["payment_method"] = "other"
+    rows[0]["payment_method_other"] = "Zelle"
+    rows[0]["payment_handle"] = "dana@x.test"
+    bs.save_splits(artist_id=ARTIST, gig_id=GIG, data={"rows": rows},
+                   user=MGR, db=seeded)
+
+    rows = bs.get_splits(artist_id=ARTIST, gig_id=GIG, user=MGR,
+                         db=seeded)["rows"]
+    rows[0]["payment_method_other"] = ""        # cleared for this one night
+    bs.save_splits(artist_id=ARTIST, gig_id=GIG, data={"rows": rows},
+                   user=MGR, db=seeded)
+    mine = [m for m in bs.list_band_members(artist_id=ARTIST, user=MGR,
+                                            db=seeded)["members"]
+            if m["id"] == rows[0]["member_id"]][0]
+    assert mine["payment_handle"] == "dana@x.test", "the handle is untouched"
+    assert mine["payment_method_other"] == "Zelle", (
+        "and what the band knows about an Other method survives a night it "
+        "was left blank")
+
+    # The other direction: clear the handle, keep the method note.
+    rows = bs.get_splits(artist_id=ARTIST, gig_id=GIG, user=MGR,
+                         db=seeded)["rows"]
+    rows[0]["payment_method_other"] = "Zelle"
+    rows[0]["payment_handle"] = ""
+    bs.save_splits(artist_id=ARTIST, gig_id=GIG, data={"rows": rows},
+                   user=MGR, db=seeded)
+    mine = [m for m in bs.list_band_members(artist_id=ARTIST, user=MGR,
+                                            db=seeded)["members"]
+            if m["id"] == rows[0]["member_id"]][0]
+    assert mine["payment_handle"] == "dana@x.test"
+
+
+def test_splits_work_on_a_gig_gigsfill_pays_too(seeded):
+    """The tool is not about who pays the band -- the manager still has to
+    divide a GigsFill payout among five people."""
+    seeded.execute(text("""INSERT INTO transactions
+            (gig_id, artist_id, from_user_id, to_user_id, amount_cents,
+             venue_charge_cents, artist_payout_cents, commission_cents,
+             transaction_type, status)
+            VALUES (:g, :a, 910, 910, 40000, 40000, 40000, 0,
+                    'artist_payout', 'paid')"""),
+        {"g": FS_GIG, "a": ARTIST})
+    seeded.commit()
+    out = bs.start_splits(artist_id=ARTIST, gig_id=FS_GIG, user=MGR, db=seeded)
+    assert out["gig_pay_cents"] == 40000
+    assert out["total_cents"] == 40000
+
+
+def test_the_split_is_divided_from_the_servers_own_pay_figure(seeded):
+    """Never the browser's. The transaction row is preferred because it is
+    what Earnings History shows -- including a door deal that settled higher
+    than the booked figure."""
+    seeded.execute(text("""UPDATE transactions
+                             SET artist_payout_cents = 45000
+                           WHERE gig_id = :g AND artist_id = :a"""),
+                   {"g": GIG, "a": ARTIST})
+    seeded.commit()
+    out = bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    assert out["gig_pay_cents"] == 45000
+    assert out["total_cents"] == 45000
+
+
+def test_an_outsider_cannot_touch_the_splits(seeded):
+    for call in (lambda: bs.get_splits(artist_id=ARTIST, gig_id=GIG,
+                                       user=OUTSIDER, db=seeded),
+                 lambda: bs.start_splits(artist_id=ARTIST, gig_id=GIG,
+                                         user=OUTSIDER, db=seeded),
+                 lambda: bs.save_splits(artist_id=ARTIST, gig_id=GIG,
+                                        data={"rows": []}, user=OUTSIDER,
+                                        db=seeded)):
+        with pytest.raises(HTTPException) as e:
+            call()
+        assert e.value.status_code == 403
+
+
+def test_a_wild_number_of_lines_is_refused(seeded):
+    with pytest.raises(HTTPException) as e:
+        bs.save_splits(artist_id=ARTIST, gig_id=GIG,
+                       data={"rows": [{"name": f"n{i}"} for i in range(60)]},
+                       user=MGR, db=seeded)
+    assert e.value.status_code == 400
+
+
+def test_rows_have_to_be_a_list(seeded):
+    with pytest.raises(HTTPException) as e:
+        bs.save_splits(artist_id=ARTIST, gig_id=GIG, data={"rows": "all"},
+                       user=MGR, db=seeded)
+    assert e.value.status_code == 400
+
+
+def test_junk_in_a_line_does_not_bring_the_save_down(seeded):
+    out = bs.save_splits(
+        artist_id=ARTIST, gig_id=GIG,
+        data={"rows": [{"name": "Fine", "percent": "abc",
+                        "amount_cents": "lots", "member_id": "x",
+                        "paid_date": "whenever-ever"},
+                       "not a row at all"]},
+        user=MGR, db=seeded)
+    assert len(out["rows"]) == 1
+    assert out["rows"][0]["percent"] == 0.0
+    assert out["rows"][0]["amount_cents"] == 0
+
+
+# ── it must not look like GigsFill is paying ──────────────────────────────
+
+def test_the_module_says_no_money_moves_through_it():
+    """A reader of this code should not have to guess whether marking a line
+    Paid sends a dollar."""
+    src = pathlib.Path(ROOT, "backend/routes/band_splits.py").read_text()
+    head = src[:src.index('"""', src.index('"""') + 3)]
+    assert "No money moves" in head
+    # And no payment rail is reached from here.
+    assert "stripe" not in src.lower()
+
+
+def test_the_panel_runs_against_a_real_dom():
+    """tests/js/band_splits_dom.js drives the real panel and the real
+    earnings-table renderer: the dropdown, the two-way percent/dollar maths,
+    the Paid button, and the running total that goes amber when the lines
+    stop adding up."""
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        pytest.skip("node not available")
+    res = subprocess.run(["node", "tests/js/band_splits_dom.js"],
+                         capture_output=True, text=True, timeout=120, cwd=ROOT)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "FAIL" not in res.stdout, res.stdout
+
+
+def test_the_panel_never_indexes_the_header_row():
+    """`tbody tr` matches the header row too -- the selector engine does not
+    care which section it sits in -- so a live recalc keyed on row 0 writes
+    into the <th> row. The member lines carry their own class."""
+    js = pathlib.Path(ROOT, "app/static/js/band-splits.js").read_text()
+    assert "tr.gf-split-row" in js
+    assert not re.search(r"querySelectorAll\('tbody tr'\)", js)
+
+
+def test_the_page_says_gigsfill_is_not_paying_anyone():
+    js = pathlib.Path(ROOT, "app/static/js/band-splits.js").read_text()
+    assert "GigsFill doesn’t send these payments" in js
+    page = pathlib.Path(ROOT, "app/artist-book-gigs.html").read_text()
+    assert "band-splits.js?v=" in page, "and the script is actually loaded"
+
+
+# ── a one-off line joins the band list ────────────────────────────────────
+
+def test_a_sideman_typed_on_a_gig_joins_the_band_list(seeded):
+    """*"User needs ability to add other band members too, either initially
+    or depending on gig"* -- so next month they are already there."""
+    bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    rows = bs.get_splits(artist_id=ARTIST, gig_id=GIG, user=MGR,
+                         db=seeded)["rows"]
+    rows.append({"member_id": None, "name": "Hired Horn", "percent": 10,
+                 "payment_method": "cashapp", "payment_handle": "$horn"})
+    out = bs.save_splits(artist_id=ARTIST, gig_id=GIG, data={"rows": rows},
+                         user=MGR, db=seeded)
+    roster = bs.list_band_members(artist_id=ARTIST, user=MGR, db=seeded)
+    horn = [m for m in roster["members"] if m["name"] == "Hired Horn"]
+    assert horn, [m["name"] for m in roster["members"]]
+    assert horn[0]["payment_method"] == "cashapp"
+    assert horn[0]["payment_handle"] == "$horn"
+    assert horn[0]["user_id"] is None, "no GigsFill account, and that is fine"
+    # And the gig line now points at them, so editing the handle later moves
+    # with the person rather than orphaning.
+    assert out["rows"][2]["member_id"] == horn[0]["id"]
+
+
+def test_the_same_sideman_twice_is_one_person(seeded):
+    """Matched on name, because adding the same sub to two gigs must not grow
+    the band list every time."""
+    for gig in (GIG, FS_GIG):
+        bs.save_splits(artist_id=ARTIST, gig_id=gig,
+                       data={"rows": [{"member_id": None, "name": "Hired Horn",
+                                       "percent": 100}]},
+                       user=MGR, db=seeded)
+    names = [m["name"] for m in bs.list_band_members(
+        artist_id=ARTIST, user=MGR, db=seeded)["members"]]
+    assert names.count("Hired Horn") == 1, names
+
+
+def test_a_nameless_line_creates_nobody(seeded):
+    """A blank line the manager has not filled in yet is not a band member."""
+    before = len(bs.list_band_members(
+        artist_id=ARTIST, user=MGR, db=seeded)["members"])
+    bs.save_splits(artist_id=ARTIST, gig_id=GIG,
+                   data={"rows": [{"member_id": None, "name": "",
+                                   "percent": 0}]},
+                   user=MGR, db=seeded)
+    after = bs.list_band_members(artist_id=ARTIST, user=MGR, db=seeded)
+    assert len(after["members"]) == before
+    assert all(m["name"] != "Band member" for m in after["members"])
+
+
+def test_a_forgotten_member_can_be_added_again(seeded):
+    """Removing them deactivates the row; typing the name again should give
+    them a usable line rather than resurrecting a hidden one."""
+    mid = bs.list_band_members(
+        artist_id=ARTIST, user=MGR, db=seeded)["members"][0]["id"]
+    name = [m for m in bs.list_band_members(
+        artist_id=ARTIST, user=MGR, db=seeded)["members"]
+        if m["id"] == mid][0]["name"]
+    bs.remove_band_member(artist_id=ARTIST, member_id=mid, user=MGR, db=seeded)
+    out = bs.save_splits(artist_id=ARTIST, gig_id=GIG,
+                         data={"rows": [{"member_id": None, "name": name,
+                                         "percent": 100}]},
+                         user=MGR, db=seeded)
+    assert out["rows"][0]["member_id"] != mid, "a fresh, active row"
+    assert any(m["name"] == name for m in bs.list_band_members(
+        artist_id=ARTIST, user=MGR, db=seeded)["members"])
+
+
+def test_the_picker_offers_the_band_list(seeded):
+    """The roster endpoints have a caller: + Add Member offers the people
+    already on file before asking for a new name."""
+    js = pathlib.Path(ROOT, "app/static/js/band-splits.js").read_text()
+    fn = js[js.index("addRow: async function"):]
+    fn = fn[:fn.index("_blankRow: function")]
+    assert "/band-members" in fn
+    assert "onGig[r.member_id]" in fn, (
+        "somebody already on tonight's split is not offered twice")
+    assert "api._blankRow(gigId)" in fn, (
+        "and a dead band-members call still leaves a blank line to type into")

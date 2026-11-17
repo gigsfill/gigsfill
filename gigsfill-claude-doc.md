@@ -8,6 +8,22 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-17p (Paying the band: the Venue Pays gig that was invisible, and the splits ledger):**
+
+  The owner: *"for a venue that pays the gig themselves, either with Free Trial or Venue Pays setting, the artist Payments tab under Earnings History will show this gig and the data should correctly be displayed... Now, Status should be user assignable so they can keep track if the venue paid them or not."* Then the tool: *"Calculate Band Splits, i think this could be a useful function for managers... Band Members should auto show all the members... a % field, so 5 members should default to 20% for each member, then auto calculate the Pay Field... a Paid Date field, auto populate to the current days date, but editable... finally a Paid button that is darkened, but when clicked is highlighted and obvious this band member was paid. The reason for this is to give the band manager an easy way to calculate and track payments to band members after payment has been made. None of this is required, just a tool for them."*
+
+  **A Venue Pays gig was invisible to the artist.** Free-trial gigs already showed correctly (🎟 Free Trial, full pay, $0 fee), but a self-pay booking writes `transaction_type='self_pay_fee'` with `status='fee_accrued'`, and the earnings query filtered on a type list and a status list that contained **neither** — so the row existed and reached nobody. No gig, no money, no record it happened. Both lists now include it, and the figures need no special casing at all: a self-pay booking stores the gig pay in `amount_cents` **and** `artist_payout_cents`, so Gig Pay is the pay, Platform Fee is zero by subtraction, and Total Paid is the whole fee. (`platform_fee_artist_percent` is 0, so that column reads $0 on every gig, not just these.)
+
+  **Status, where GigsFill is not the payer.** `artist_gig_payment_status` holds one row per (artist, gig): Pending by default, Paid when the act says the venue paid. Offered **only** on `self_pay_fee` / `free_trial` rows — the transaction type is the signal, so it cannot disagree with what was booked — and `set_payment_status` **refuses** on a gig GigsFill pays (`billing_mode.mode_for_gig`, failing closed), because a status typed over a real payment is a contradiction inside the band's own records. "Calculate Band Splits" sits in the same dropdown as the owner asked, but behaves as an action: it opens the panel and the dropdown snaps back to the real status.
+
+  **The splits are offered on every gig, not just self-paid ones** — a GigsFill-paid night still has to be divided five ways, and the manager's job is identical. Two tables: `artist_band_members` (the roster, typed once) and `gig_band_splits` (one gig's lines, with name, method and handle **snapshotted**, so changing a handle today does not rewrite what was paid in March). The roster **seeds itself from `entity_users`** the first time it is read, because that list already is the band — the availability calendar reads it the same way — but it is a copy, not a join: a hired sideman has no GigsFill account, and a member who leaves the account must not vanish from last month's splits. A line typed for one night **joins the band list on save**, matched by name so the same sub added twice is one person, and `+ Add Member` offers the people already on file (handle included) before asking for a new name.
+
+  **The arithmetic is the feature.** The gig pay comes from the server — the transaction row, so a door deal that settled higher is what gets divided — and never from the browser, which can only round: an amount is clamped to the gig pay and a percentage to 0–100. An even split spreads the remainder a cent at a time (three ways of $100 is 33.34 / 33.33 / 33.33), so the lines total the pay **exactly**; the page does the same with the largest-remainder rule while typing. Percent and dollars each derive the other. **A split that does not add up is saved anyway** and reported back in `total_percent` / `total_cents` for the page to show in amber: a manager halfway through a night's splits has to be able to walk away, and a hard gate on a scratchpad is a trap.
+
+  **Nothing here moves money, and the panel says so**: *"Your own record. GigsFill doesn't send these payments or check them."* Which is why these tables hold payment *handles* — a Venmo @name is the public identifier you give a stranger so they can pay you — and never a bank account or card. Authorization is `check_artist_access`, deliberately not the owner-only rule that guards the payout account: this is the band's shared notebook and a co-manager is exactly who it is for.
+
+  A real bug found by its own test: the live recalc keyed on `tbody tr`, which **also matches the header row** — the selector engine does not care which section a row sits in — so typing a percentage would have written into the `<th>` row. The member lines carry their own class now. Also fixed on the way: `test_the_public_feed_never_carries_pay_or_notes` searched for "450" anywhere in an iCalendar body, and `DTSTAMP:…T214503Z` contains it — the test failed for three seconds in every hundred, depending on when the suite ran. New: `backend/routes/band_splits.py`, `app/static/js/band-splits.js?v=1`, `tests/test_band_splits.py`, `tests/js/band_splits_dom.js`.
+
 - **2026-11-17o (The Payments tab, as the owner wanted it):**
 
   Six notes in a row while looking at the live page, each narrowing the last: *"i don't like the way the dropdown looks when an existing payment method is setup... i want it in line with the other options Stripe Dashboard and Remove. Let's make these buttons like the rest of the site, and add hover text that explains to the user what these do."* Then: *"the dropdown menu, make it smaller width, just big enough for the longest text inside it AND, it's white, should be dark like the rest of the site's dropdown menus. Remove the text line 'Use this account', redundant."* Then the decision that simplified the lot: *"now i see...when the user chooses a payment method, they shouldn't have the dropdown listed, only remove and dashboard are the options. ok, makes sense...then, if remove, we have the dropdown option."* Then: *"the hover text over 'remove' can add that explanation if the user has multiple artists to choose from"*, *"i had you remove the button to lock in the dropdown payment method, add it back but make it a button"*, and *"put the Use This Account button to the right of the dropdown, capitalize all words"*.
@@ -6037,12 +6053,33 @@ transactions                          ← every charge + transfer
   charge_attempts, last_charge_attempt_at, charge_failure_reason,
   cancel_reason, cancelled_at, notes,
   stripe_payment_intent_id, stripe_transfer_id, external_transaction_id,
-  transaction_type ('venue_charge'|'artist_payout'|'single'),  ← multi-slot model
+  transaction_type ('venue_charge'|'artist_payout'|'single'      ← multi-slot model
+                   |'free_trial'|'self_pay_fee'),                 ← no platform money moves
   parent_transaction_id                ← child artist_payout points to parent venue_charge
 
 payment_cancellations                 ← audit log when a tx is cancelled
   id, transaction_id, gig_id, cancelled_by_user_id,
   cancellation_reason, cancelled_at
+
+artist_gig_payment_status             ← the ACT's own record of whether a
+                                        self-paying venue has paid it. No
+                                        money behind it; ignored where
+                                        GigsFill is the payer
+  id, artist_id, gig_id, status ('pending'|'paid'), marked_at,
+  marked_by_user_id, UNIQUE(artist_id, gig_id)
+
+artist_band_members                   ← the band's pay roster, typed once.
+                                        Seeded from entity_users; handles
+                                        only, never bank details
+  id, artist_id, user_id (NULL for a non-user sideman), name,
+  payment_method ('venmo'|'paypal'|'cashapp'|'other'),
+  payment_method_other, payment_handle, sort_order, is_active
+
+gig_band_splits                       ← what each person is owed for ONE gig,
+                                        with name/method/handle snapshotted
+  id, artist_id, gig_id, member_id, name, payment_method,
+  payment_method_other, payment_handle, percent, amount_cents,
+  paid, paid_date, sort_order
 
 venue_payment_overrides               ← admin-only; suspends payments OR
                                         marks venue as free trial (direct-pay,

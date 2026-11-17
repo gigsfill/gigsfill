@@ -228,14 +228,32 @@ def public_feed_db(feed_db):
     return feed_db
 
 
+def _feed_text(body):
+    """The feed's human-readable lines only.
+
+    2026-11-17: this test looked for "450" anywhere in the body, and an
+    iCalendar body is full of timestamps -- `DTSTAMP:20261117T214503Z`
+    contains "450", so the test failed for three seconds in every hundred
+    depending on when the suite happened to run. The leak it is guarding
+    against would be in a SUMMARY, DESCRIPTION or LOCATION, so the clock
+    lines are dropped before looking.
+    """
+    skip = ("DTSTAMP", "DTSTART", "DTEND", "UID", "CREATED", "LAST-MODIFIED",
+            "SEQUENCE", "X-WR-CALNAME", "PRODID", "RECURRENCE-ID")
+    return "\n".join(
+        line for line in body.splitlines()
+        if not any(line.startswith(k) for k in skip))
+
+
 def test_the_public_feed_never_carries_pay_or_notes(public_feed_db):
     res = _public_feed(70, request=None, db=public_feed_db)
     body = res.body.decode()
     assert "BEGIN:VEVENT" in body, "no events rendered; test would pass vacuously"
-    assert "450" not in body, "pay leaked into the public feed"
+    assert "450" not in _feed_text(body), "pay leaked into the public feed"
+    text_only = _feed_text(body).lower()
     for word in ("Pay:", "door", "guarantee", "Load in", "555-1234", "Notes:",
                  "Bring the small PA"):
-        assert word.lower() not in body.lower(), f"{word!r} leaked into the public feed"
+        assert word.lower() not in text_only, f"{word!r} leaked into the public feed"
 
 
 def test_the_public_feed_still_carries_what_fans_need(public_feed_db):

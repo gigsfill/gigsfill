@@ -3008,7 +3008,16 @@ def get_artist_transactions(artist_id: int, user=Depends(get_current_user), db=D
             JOIN gigs g ON t.gig_id = g.id
             LEFT JOIN venues v ON v.id = g.venue_id
             WHERE t.artist_id = :aid
-              AND t.transaction_type IN ('artist_payout', 'single', 'free_trial')
+              -- 'self_pay_fee' rows (2026-11-17): a gig at a venue on Venue
+              -- Pays. The row was being written and then filtered out by
+              -- BOTH this list and the status list below, so the gig was
+              -- invisible to the artist -- no row, no money, no record it
+              -- happened. The figures need no special casing: a self-pay
+              -- booking stores the gig pay in `amount_cents` AND
+              -- `artist_payout_cents`, so Gig Pay is the pay, Platform Fee
+              -- is zero by subtraction, and Total Paid is the whole fee.
+              AND t.transaction_type IN ('artist_payout', 'single',
+                                         'free_trial', 'self_pay_fee')
               -- Include the failure states (transfer_failed, payment_failed)
               -- so artists can see their stalled payouts and know to contact
               -- support. The frontend's status map renders these as red
@@ -3020,7 +3029,8 @@ def get_artist_transactions(artist_id: int, user=Depends(get_current_user), db=D
               -- their Earnings History even though no platform money moved.
               AND t.status IN ('paid','transferred','payment_cancelled','suspended',
                                'scheduled','test','pending_transfer','charged','charge_retry',
-                               'transfer_failed','payment_failed','free_trial')
+                               'transfer_failed','payment_failed','free_trial',
+                               'fee_accrued')
             ORDER BY g.date DESC
             LIMIT 50
         """),
@@ -3034,6 +3044,17 @@ def get_artist_transactions(artist_id: int, user=Depends(get_current_user), db=D
         if vid is not None and aid is not None:
             _correct_transaction_amount_if_needed(db, t, vid, aid, t.get("gig_pay"))
 
+    # Who is paying, and what the artist says about it (2026-11-17). On a
+    # free-trial or Venue Pays gig GigsFill moves nothing, so the only status
+    # worth showing is the one the act keeps itself -- Pending until they say
+    # the venue paid. `self_paid` marks those rows; `tracked_status` is their
+    # own answer. For a full-service gig both are absent and the transaction's
+    # own status stands.
+    try:
+        _attach_self_pay_status(db, txns, artist_id)
+    except Exception as _se:
+        logger.warning(f"[artist_txns] self-pay status enrich failed: {_se}")
+
     # Pay-detail enrichment — surface the door-deal breakdown on each
     # artist payment row. Artist sees ONE payout per gig/slot, so we
     # fetch just THIS artist's slot's deal columns. Powers the
@@ -3043,6 +3064,38 @@ def get_artist_transactions(artist_id: int, user=Depends(get_current_user), db=D
     except Exception as _ee:
         logger.warning(f"[artist_txns] deal-info enrich failed: {_ee}")
     return txns
+
+
+def _attach_self_pay_status(db, txns, artist_id: int):
+    """Mark the rows GigsFill does not pay, and attach the act's own status.
+
+    The transaction row itself is the signal -- `self_pay_fee` / `free_trial`
+    are written precisely when no platform money moves -- so this needs no
+    billing-mode lookup per row and cannot disagree with what was booked.
+    """
+    if not txns:
+        return
+    tracked = {}
+    try:
+        for r in db.execute(
+            text("""SELECT gig_id, status FROM artist_gig_payment_status
+                     WHERE artist_id = :aid"""),
+            {"aid": artist_id}
+        ).mappings().all():
+            tracked[int(r["gig_id"])] = r["status"]
+    except Exception as e:
+        # The table arrives with the next schema run; until then every row
+        # simply reads Pending, which is its default anyway.
+        logger.warning("[artist_txns] payment-status table unreadable: %s", e)
+    for t in txns:
+        self_paid = t.get("transaction_type") in ("self_pay_fee", "free_trial")
+        t["self_paid"] = bool(self_paid)
+        if self_paid:
+            t["tracked_status"] = tracked.get(int(t.get("gig_id") or 0),
+                                              "pending")
+            t["payer"] = ("free_trial"
+                          if t.get("transaction_type") == "free_trial"
+                          else "self_pay")
 
 
 def _enrich_artist_txns_with_deal_info(db, txns):

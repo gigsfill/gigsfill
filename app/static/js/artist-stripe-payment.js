@@ -304,14 +304,25 @@ async function loadArtistEarningsHistory() {
       // free_trial is terminal — no money will ever move through GigsFill for
       // this row. The Upcoming/Processing override doesn't apply; always
       // display 🎟 Free Trial.
-      var TERMINAL = { paid:1, payment_cancelled:1, payment_failed:1, transfer_failed:1, free_trial:1 };
+      var TERMINAL = { paid:1, payment_cancelled:1, payment_failed:1, transfer_failed:1, free_trial:1, fee_accrued:1 };
       var displayStatus = statusMap[t.status] || 'Pending';
       var displayColor  = colorMap[t.status] || '#f59e0b';
+      // 2026-11-17: on a gig the VENUE pays, the only true status is the
+      // act's own. Set here as well as in the table cell, because this is
+      // what the Status column sorts on and what the CSV and PDF exports
+      // print -- "Processing" would claim GigsFill is doing something with
+      // money it never touches.
+      if (t.self_paid) {
+        displayStatus = t.tracked_status === 'paid' ? 'Paid by venue'
+                                                    : 'Pending — venue pays';
+        displayColor  = t.tracked_status === 'paid' ? '#10b981' : '#f59e0b';
+      }
       // Skip the lifecycle override (Upcoming/Processing) when:
       //   1. The row is in a TERMINAL status (paid/cancelled/etc) — by design
       //   2. The 'transferred' row has a known bank-settlement sub-state —
       //      our label above is more specific than "Processing"
-      var skipLifecycleOverride = TERMINAL[t.status] || hasDetailedTransferredLabel;
+      var skipLifecycleOverride = TERMINAL[t.status] || hasDetailedTransferredLabel
+        || t.self_paid;
       if (!skipLifecycleOverride) {
         if (dateTimeSort > nowMs) {
           displayStatus = 'Upcoming';
@@ -325,6 +336,13 @@ async function loadArtistEarningsHistory() {
       return {
         venue_name: t.venue_name || 'Venue',
         venue_id: t.resolved_venue_id || '',
+        gig_id: t.gig_id || 0,
+        // 2026-11-17: the venue pays this one itself (free trial or Venue
+        // Pays), so GigsFill has no status to report and the only one worth
+        // showing is the act's own -- Pending until they say they were paid.
+        self_paid: !!t.self_paid,
+        payer: t.payer || '',
+        tracked_status: t.tracked_status || 'pending',
         gig_date: t.gig_date || '',
         gig_date_sort: dateTimeSort,
         gig_time: displayTime,
@@ -452,13 +470,48 @@ function renderArtistEarningsTable() {
       var baseMsg = "Venue has cancelled the payment for this gig. If you disagree, reach out directly to the venue to settle dispute.";
       var reasonTip = ' title="' + baseMsg + (t.cancel_reason ? ' Reason for cancellation: ' + t.cancel_reason.replace(/"/g, '&quot;') : '') + '"';
       html += '<td style="padding:10px;font-size:0.75rem;font-weight:600;color:#f97316;cursor:help;"' + reasonTip + '>Cancelled ⓘ</td>';
+    } else if (t.self_paid) {
+      // The venue pays this one directly, so the status is the band's own
+      // record. "Calculate Band Splits" is an action rather than a state --
+      // it opens the panel and the dropdown snaps back (2026-11-17, the
+      // owner: *"have a small dropdown that says Pending (should be
+      // default), Calculate Band Splits and Mark as Paid"*).
+      var _payerWord = t.payer === 'free_trial'
+        ? 'This venue is on a GigsFill free trial'
+        : 'This venue pays its artists directly';
+      html += '<td style="padding:10px;">'
+        + '<select class="gf-dark-select" style="font-size:0.72rem;padding:5px 26px 5px 8px;"'
+        + ' data-tooltip="' + _payerWord + ', so GigsFill never handles this money.&#10;'
+        + 'Keep your own record here: Pending until they have paid you."'
+        + ' onchange="artistEarnStatusPick(this, ' + (parseInt(t.gig_id, 10) || 0) + ')">'
+        + '<option value="pending"' + (t.tracked_status === 'paid' ? '' : ' selected') + '>Pending</option>'
+        + '<option value="paid"' + (t.tracked_status === 'paid' ? ' selected' : '') + '>Mark as Paid</option>'
+        + '<option value="splits">Calculate Band Splits</option>'
+        + '</select>'
+        + (t.tracked_status === 'paid'
+            ? '<div style="font-size:0.66rem;color:#10b981;margin-top:3px;">✓ Venue paid</div>'
+            : '<div style="font-size:0.66rem;color:var(--text-muted);margin-top:3px;">Venue pays you</div>')
+        + '</td>';
     } else {
       var tip = (window._artistEarnStatusTip && window._artistEarnStatusTip[t.rawStatus]) || '';
       var tipAttr = tip ? ' title="' + tip + '" style="padding:10px;font-size:0.75rem;font-weight:600;color:' + t.statusColor + ';cursor:help;"' : ' style="padding:10px;font-size:0.75rem;font-weight:600;color:' + t.statusColor + ';"';
       var statusIcon = t.rawStatus === 'transferred' ? ' ⓘ' : (t.rawStatus === 'paid' ? ' ✓' : '');
-      html += '<td' + tipAttr + '>' + t.status + statusIcon + '</td>';
+      var _splitsLink = t.gig_id
+        ? '<div style="margin-top:4px;"><a href="javascript:void(0)" onclick="artistToggleSplits('
+          + (parseInt(t.gig_id, 10) || 0) + ')" data-tooltip="Work out what each band member is owed&#10;'
+          + 'from this gig, and tick them off as you pay them." style="font-size:0.66rem;color:#06b6d4;'
+          + 'text-decoration:none;border-bottom:1px dashed rgba(6,182,212,0.4);">Band splits</a></div>'
+        : '';
+      html += '<td' + tipAttr + '>' + t.status + statusIcon + _splitsLink + '</td>';
     }
     html += '</tr>';
+    // The splits panel lives in a row of its own underneath, so the table's
+    // seven columns are untouched by it.
+    if (t.gig_id) {
+      html += '<tr id="splitsRow-' + (parseInt(t.gig_id, 10) || 0) + '" style="display:none;">'
+        + '<td colspan="7" style="padding:0 10px 14px;"><div id="splitsBody-'
+        + (parseInt(t.gig_id, 10) || 0) + '"></div></td></tr>';
+    }
   });
   html += '</tbody></table>';
 
