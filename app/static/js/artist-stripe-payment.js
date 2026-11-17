@@ -570,6 +570,12 @@ async function loadArtistPaymentSettings() {
     }
   } catch(e) {}
   await loadArtistConnectStatus();
+  // Offered beside the Connect button, so it loads with it. Its own endpoint
+  // decides whether there is anything to offer; the block stays hidden when
+  // there is not, which is the common case of one act per user.
+  if (typeof loadReusablePayoutAccounts === 'function') {
+    loadReusablePayoutAccounts();
+  }
   await loadArtistW9Status();
   loadArtistEarningsHistory();
   loadArtistPayoutSummary();
@@ -732,3 +738,87 @@ window.addEventListener('gigsfill:payments-stale', function () {
     loadArtistEarningsHistory();
   }
 });
+
+/* ── one payout account, several bands ──────────────────────────────────────
+ *
+ * 2026-11-17, the owner: "user has multiple artists, when setting up band 2,
+ * let's give them the option to use the payment info from payment band 1 that
+ * they can use."
+ *
+ * Shown only when there is something to reuse: the endpoint answers with an
+ * empty list for the common case (one act per user), and this leaves the
+ * block hidden rather than offering an empty dropdown. It is also hidden once
+ * this act has an account of its own -- re-pointing one that may be holding
+ * an unlanded payout is refused by the endpoint, so it must not be on offer.
+ */
+async function loadReusablePayoutAccounts() {
+  const wrap = document.getElementById('artistReuseAccount');
+  const sel = document.getElementById('artistReuseSelect');
+  if (!wrap || !sel) return;
+  const artistId = getArtistId();
+  if (!artistId) return;
+  let data;
+  try {
+    const r = await fetch(`/api/artists/${artistId}/payout-account/reusable`,
+                          { credentials: 'include' });
+    if (!r.ok) return;
+    data = await r.json();
+  } catch (e) { return; }
+
+  if (!data || !data.can_reuse || !(data.options || []).length) {
+    wrap.style.display = 'none';
+    return;
+  }
+  sel.innerHTML = (data.options || []).map(function (o) {
+    // "(2 acts)" tells them the account is already shared, which is the
+    // thing someone might otherwise be surprised by later.
+    const shared = (o.shared_with_count > 1)
+      ? ` — already shared by ${o.shared_with_count} acts` : '';
+    return `<option value="${parseInt(o.artist_id, 10) || 0}">` +
+           `${esc(o.artist_name)}${esc(shared)}</option>`;
+  }).join('');
+  wrap.style.display = 'block';
+}
+
+async function artistReusePayoutAccount() {
+  const sel = document.getElementById('artistReuseSelect');
+  const btn = document.getElementById('artistReuseBtn');
+  const err = document.getElementById('artistReuseErr');
+  const artistId = getArtistId();
+  if (!sel || !btn || !artistId) return;
+  const sourceId = parseInt(sel.value, 10) || 0;
+  if (!sourceId) return;
+
+  btn.disabled = true;
+  const label = btn.textContent;
+  btn.textContent = 'Linking…';
+  if (err) { err.style.display = 'none'; err.textContent = ''; }
+  try {
+    const r = await fetch(`/api/artists/${artistId}/payout-account/reuse`, {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source_artist_id: sourceId })
+    });
+    if (!r.ok) {
+      let detail = 'Could not link that account.';
+      try { const d = await r.json(); if (d && d.detail) detail = d.detail; } catch (e) {}
+      throw new Error(detail);
+    }
+    // The panel it belongs to is now the wrong one: this act is set up.
+    await loadArtistConnectStatus();
+    await loadReusablePayoutAccounts();
+    if (typeof window.showOnboardingChecklist === 'function') {
+      window.showOnboardingChecklist();
+    }
+  } catch (e) {
+    if (err) { err.style.display = 'block'; err.textContent = e.message; }
+  } finally {
+    // Always back, with its label: the stuck-"Creating…" lesson from the
+    // profile modal earlier today.
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
+
+window.loadReusablePayoutAccounts = loadReusablePayoutAccounts;
+window.artistReusePayoutAccount = artistReusePayoutAccount;

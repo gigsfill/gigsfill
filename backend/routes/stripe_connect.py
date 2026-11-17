@@ -697,6 +697,231 @@ def remove_venue_payment_method(venue_id: int, user=Depends(get_current_user), d
 # ARTIST: Stripe Connect Express Onboarding
 # =====================================================
 
+# ── one payout account, several bands ────────────────────────────────────────
+#
+# 2026-11-17, the owner: *"user has multiple artists, when setting up band 2,
+# let's give them the option to use the payment info from payment band 1 that
+# they can use."*
+#
+# Legitimate with Stripe, and worth being clear why: a connected account is
+# the RECIPIENT of the money, not the seller. One person playing in two bands
+# is one recipient -- same legal name, same SSN, same bank -- so asking them
+# to hand Stripe the same details twice collects nothing new. It also halves
+# the thing artists actually balk at (see the Changelog entry on bank-detail
+# reluctance) and avoids a second account quietly accruing Stripe's monthly
+# per-account cost.
+#
+# The guardrails are the whole of the design, because this decides where money
+# lands:
+#
+#   * **Same owning user on both artists.** Not "the caller can reach both":
+#     `check_artist_access` passes for a co-manager (`entity_users`), and a
+#     co-manager of two bands owned by two different people must not be able
+#     to point one band's payouts at the other person's account.
+#   * **The source must be finished.** Copying a half-onboarded account would
+#     just move the unfinished state, and `stripe_connect_onboarding_complete`
+#     is what the booking gate and the payout sweep read.
+#   * **Never over the top of an existing account.** If the target already has
+#     one it may hold a balance or pending transfers, and repointing would
+#     strand them. Refused with the reason, rather than silently replacing.
+#
+# What it does NOT do: anything on Stripe's side. No API call, no second
+# account, nothing to undo there -- it is one column on one row, and
+# `/payout-account/unlink` puts it back.
+
+
+def _artist_owner(db, artist_id: int):
+    """The user who owns this artist, or None."""
+    return db.execute(
+        text("SELECT user_id FROM artists WHERE id = :aid"), {"aid": artist_id}
+    ).scalar()
+
+
+@router.get("/api/artists/{artist_id}/payout-account/reusable")
+def reusable_payout_accounts(artist_id: int, user=Depends(get_current_user),
+                             db=Depends(get_db)):
+    """The caller's OTHER artists whose payout account this one could reuse.
+
+    Empty list is the normal answer -- most artists are the only one their
+    user has -- and the UI shows nothing at all then.
+    """
+    from backend.utils import check_artist_access
+    check_artist_access(db, artist_id, user.id)
+    owner = _artist_owner(db, artist_id)
+
+    mine = db.execute(
+        text("""SELECT a.id, a.name, eps.stripe_connect_account_id AS acct
+                  FROM artists a
+                  JOIN entity_payment_settings eps
+                    ON eps.entity_type = 'artist' AND eps.entity_id = a.id
+                 WHERE a.id != :aid
+                   AND a.deleted_at IS NULL
+                   AND a.user_id = :owner
+                   AND eps.stripe_connect_account_id IS NOT NULL
+                   AND TRIM(eps.stripe_connect_account_id) != ''
+                   AND COALESCE(eps.stripe_connect_onboarding_complete, 0) = 1
+                 ORDER BY a.name"""),
+        {"aid": artist_id, "owner": owner}
+    ).mappings().all()
+
+    current = db.execute(
+        text("""SELECT stripe_connect_account_id AS acct,
+                       COALESCE(stripe_connect_onboarding_complete, 0) AS done
+                  FROM entity_payment_settings
+                 WHERE entity_type = 'artist' AND entity_id = :aid"""),
+        {"aid": artist_id}
+    ).mappings().first()
+    has_own = bool(current and current["acct"])
+
+    return {
+        # Offered only while this artist has none of its own: see the third
+        # guardrail above.
+        "can_reuse": (not has_own) and len(mine) > 0,
+        "has_own_account": has_own,
+        "options": [
+            # The account id is NOT returned. The name is what the person
+            # picks by, and an `acct_...` on screen is a credential-shaped
+            # string with no use to them.
+            {"artist_id": r["id"], "artist_name": r["name"],
+             "shared_with_count": _shared_count(db, r["acct"])}
+            for r in mine
+        ],
+    }
+
+
+def _shared_count(db, acct_id):
+    """How many of this user's artists already pay into that account."""
+    try:
+        return int(db.execute(
+            text("""SELECT COUNT(*) FROM entity_payment_settings
+                     WHERE entity_type = 'artist'
+                       AND stripe_connect_account_id = :a"""),
+            {"a": acct_id}).scalar() or 0)
+    except Exception:
+        return 1
+
+
+@router.post("/api/artists/{artist_id}/payout-account/reuse")
+def reuse_payout_account(artist_id: int, data: dict,
+                         user=Depends(get_current_user), db=Depends(get_db)):
+    """Point this artist's payouts at another of the owner's artists' account."""
+    from backend.utils import check_artist_access
+    check_artist_access(db, artist_id, user.id)
+
+    try:
+        source_id = int((data or {}).get("source_artist_id") or 0)
+    except (TypeError, ValueError):
+        source_id = 0
+    if not source_id or source_id == artist_id:
+        raise HTTPException(400, "Pick which band's payout account to use.")
+
+    owner = _artist_owner(db, artist_id)
+    src_owner = _artist_owner(db, source_id)
+    # The rule that matters. Access to both is not enough -- see the guardrail
+    # note above this endpoint.
+    if not owner or owner != src_owner:
+        raise HTTPException(
+            403,
+            "Both acts have to belong to the same account to share a payout "
+            "account.")
+
+    src = db.execute(
+        text("""SELECT stripe_connect_account_id AS acct,
+                       COALESCE(stripe_connect_onboarding_complete, 0) AS done
+                  FROM entity_payment_settings
+                 WHERE entity_type = 'artist' AND entity_id = :aid"""),
+        {"aid": source_id}
+    ).mappings().first()
+    if not src or not src["acct"]:
+        raise HTTPException(400, "That act has no payout account yet.")
+    if not int(src["done"] or 0):
+        raise HTTPException(
+            400,
+            "That act's payout account isn't finished yet — complete it first "
+            "and it can then be shared.")
+
+    cur = db.execute(
+        text("""SELECT stripe_connect_account_id AS acct
+                  FROM entity_payment_settings
+                 WHERE entity_type = 'artist' AND entity_id = :aid"""),
+        {"aid": artist_id}
+    ).mappings().first()
+    if cur and cur["acct"]:
+        if cur["acct"] == src["acct"]:
+            return {"ok": True, "already": True}
+        raise HTTPException(
+            409,
+            "This act already has its own payout account. Unlink it first — "
+            "it may be holding a payout that has not landed yet.")
+
+    # One row, one column pair. No Stripe call: the account already exists and
+    # this changes nothing about it.
+    if cur:
+        db.execute(
+            text("""UPDATE entity_payment_settings
+                       SET stripe_connect_account_id = :acct,
+                           stripe_connect_onboarding_complete = 1,
+                           default_payment_method = 'stripe',
+                           updated_at = :now
+                     WHERE entity_type = 'artist' AND entity_id = :aid"""),
+            {"acct": src["acct"], "aid": artist_id, "now": utcnow_naive()})
+    else:
+        db.execute(
+            text("""INSERT INTO entity_payment_settings
+                        (entity_type, entity_id, stripe_connect_account_id,
+                         stripe_connect_onboarding_complete,
+                         default_payment_method, created_at, updated_at)
+                    VALUES ('artist', :aid, :acct, 1, 'stripe', :now, :now)"""),
+            {"acct": src["acct"], "aid": artist_id, "now": utcnow_naive()})
+    db.commit()
+
+    src_name = db.execute(text("SELECT name FROM artists WHERE id = :a"),
+                          {"a": source_id}).scalar() or "your other act"
+    logger.info("[CONNECT REUSE] artist %s now pays out to artist %s's account "
+                "(user %s)", artist_id, source_id, user.id)
+    return {"ok": True, "shared_with": src_name,
+            "message": f"Payouts for this act will go to the same account as "
+                       f"{src_name}."}
+
+
+@router.post("/api/artists/{artist_id}/payout-account/unlink")
+def unlink_payout_account(artist_id: int, user=Depends(get_current_user),
+                          db=Depends(get_db)):
+    """Detach a SHARED payout account from this artist.
+
+    Only a shared one. An account this artist is the sole user of is its own
+    Stripe account: detaching it here would orphan it -- the row would forget
+    an `acct_...` that still exists, still costs, and may still hold money --
+    so that case is refused and sent to support instead.
+    """
+    from backend.utils import check_artist_access
+    check_artist_access(db, artist_id, user.id)
+    cur = db.execute(
+        text("""SELECT stripe_connect_account_id AS acct
+                  FROM entity_payment_settings
+                 WHERE entity_type = 'artist' AND entity_id = :aid"""),
+        {"aid": artist_id}
+    ).mappings().first()
+    if not cur or not cur["acct"]:
+        return {"ok": True, "already": True}
+    if _shared_count(db, cur["acct"]) < 2:
+        raise HTTPException(
+            409,
+            "This payout account belongs to this act alone, so unlinking it "
+            "here would lose track of it. Contact support instead.")
+    db.execute(
+        text("""UPDATE entity_payment_settings
+                   SET stripe_connect_account_id = NULL,
+                       stripe_connect_onboarding_complete = 0,
+                       updated_at = :now
+                 WHERE entity_type = 'artist' AND entity_id = :aid"""),
+        {"aid": artist_id, "now": utcnow_naive()})
+    db.commit()
+    logger.info("[CONNECT REUSE] artist %s unlinked from a shared account "
+                "(user %s)", artist_id, user.id)
+    return {"ok": True}
+
+
 @router.post("/api/stripe/artist/{artist_id}/create-connect-account")
 def create_artist_connect_account(artist_id: int, user=Depends(get_current_user), db=Depends(get_db)):
     """Create Stripe Connect Express account and return onboarding URL"""

@@ -8,6 +8,23 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-17k (One payout account, several bands):**
+
+  The owner: *"user has multiple artists, when setting up band 2, let's give them the option to use the payment info from payment band 1 that they can use. should be a dropdown or something."*
+
+  **Legitimate with Stripe, and the reason is the design.** A connected account is the **recipient** of the money, not the seller. One person playing in two bands is one recipient — same legal name, same SSN, same bank — so a second round of the same details collects nothing Stripe does not already have, costs another monthly per-account fee, and asks again for the one thing artists actually balk at. Nothing happens on Stripe's side: this is one column on one row, no API call, and `/payout-account/unlink` puts it back.
+
+  `GET /api/artists/{id}/payout-account/reusable` offers the caller's **other acts** whose account is finished; `POST …/payout-account/reuse` points this act at one. The guardrails are the whole of it, because this decides where money lands:
+
+  - **Same owning user on both acts** — not "the caller can reach both". `check_artist_access` passes for a co-manager (`entity_users`), and a co-manager of two acts owned by two different people must not be able to point one act's payouts at the other person's account. That is the mutant the suite is built around.
+  - **The source must be finished.** `stripe_connect_onboarding_complete` is what the booking gate and the payout sweep read; copying a half-onboarded account just moves the unfinished state.
+  - **Never over the top of an existing account**, which may be holding a payout that has not landed — refused with the reason rather than silently replaced. Unlink is for a *shared* account only: forgetting an `acct_…` that nothing else references would orphan a Stripe account that still exists, still costs and may still hold money.
+  - The account id is never sent to the browser. The act's name is what someone picks by; an `acct_…` on screen is a credential-shaped string of no use to them.
+
+  The dropdown sits under the Connect button and stays hidden unless there is something to offer — the common case is one act per user — and says plainly that **both acts' payouts land in that one account**, so nobody is surprised later. **12 of 12 mutants caught**, three of them only after the tests that let them through were strengthened: one passed because the user under test had nothing to offer anyway, one because every test hit the INSERT branch and never the UPDATE one, and one because removing the self-link guard still raised a 400 from the next check along. 1995 passing (+21).
+
+  **Noted, not changed:** transferring an act to another user does not clear `entity_payment_settings`, so its payouts keep going to whoever completed the KYC. That predates this and is not made worse by sharing — but a shared account makes it easier to hit, and it wants its own pass.
+
 - **2026-11-17j (The doubled preferred request, reported twice):**
 
   The owner, after 17g had already shipped the fix: *"why does venue demo have two preferred requested?"* — both rows still there, now each with a Message button, which is how it was clear the new file was being served.
