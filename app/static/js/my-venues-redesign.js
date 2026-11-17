@@ -25,7 +25,18 @@ function _mv_attr(s) {
 class MyVenuesRedesign {
   constructor() {
     this.venues = [];
-    this.activeFilters = new Set(['preferred']);
+    // 2026-11-17, the owner: "artist page, Venues tab, shouldn't we list
+    // venues that the artist is asking for preferred status here? It would
+    // make sense, displayed exactly like other venues are, just have the
+    // Preferred Pending button or something."
+    //
+    // The row was already in the API response (`get_artist_venues` adds a
+    // venue with a preferred row and no gigs) and `filterVenues` already
+    // knew the 'pending' filter -- but nothing ever turned it on and there
+    // was no bubble to turn it on with, so a request the artist had just
+    // sent was unreachable from the one screen it belongs on. It is on by
+    // default now: a venue you have asked is a venue you are waiting on.
+    this.activeFilters = new Set(['preferred', 'pending']);
     this.expandedVenues = new Set();
     this.showPastGigs = false;
     this.collapsedGigs = new Set();
@@ -396,6 +407,11 @@ class MyVenuesRedesign {
             <span style="font-size: 0.75rem; color: var(--text-muted); margin-left: 4px;">Preferred Venues</span>
           </div>
 
+          ${stats.pending > 0 ? `<div class="stat-bubble" onclick="myVenuesRedesign.toggleFilter('pending')" style="background: ${isActive('pending') ? 'rgba(249, 115, 22, 0.3)' : 'rgba(249, 115, 22, 0.1)'}; border: 2px solid ${isActive('pending') ? '#f97316' : 'rgba(249, 115, 22, 0.3)'}; padding: 4px 8px; border-radius: 4px; cursor: pointer; transition: all 0.2s; box-shadow: ${isActive('pending') ? '0 0 12px rgba(249, 115, 22, 0.5)' : 'none'};" title="Venues you have asked for preferred status, waiting on an answer">
+            <span style="font-size: 0.9rem; font-weight: 600; color: #f97316;">${stats.pending}</span>
+            <span style="font-size: 0.75rem; color: var(--text-muted); margin-left: 4px;">Preferred Pending</span>
+          </div>` : ''}
+
           ${stats.revoked > 0 ? `<div class="stat-bubble" onclick="myVenuesRedesign.toggleFilter('revoked')" style="background: ${isActive('revoked') ? 'rgba(245, 158, 11, 0.3)' : 'rgba(245, 158, 11, 0.1)'}; border: 2px solid ${isActive('revoked') ? '#f59e0b' : 'rgba(245, 158, 11, 0.3)'}; padding: 4px 8px; border-radius: 4px; cursor: pointer; transition: all 0.2s; box-shadow: ${isActive('revoked') ? '0 0 12px rgba(245, 158, 11, 0.5)' : 'none'};" title="Venues where your preferred status was revoked but you have past gigs">
             <span style="font-size: 0.9rem; font-weight: 600; color: #f59e0b;">${stats.revoked}</span>
             <span style="font-size: 0.75rem; color: var(--text-muted); margin-left: 4px;">Preferred Status Revoked</span>
@@ -465,7 +481,7 @@ class MyVenuesRedesign {
     if (status === 'approved') {
       statusBadge = '<span style="background: rgba(34, 197, 94, 0.2); border: 1px solid rgba(34, 197, 94, 0.5); color: #22c55e; padding: 4px 8px; border-radius: 4px; font-size: 0.8rem; font-weight: 500;">Preferred</span>';
     } else if (status === 'pending') {
-      statusBadge = '<span style="background: rgba(249, 115, 22, 0.2); border: 1px solid rgba(249, 115, 22, 0.5); color: #f97316; padding: 4px 8px; border-radius: 4px; font-size: 0.8rem; font-weight: 500;">Pending</span>';
+      statusBadge = '<span style="background: rgba(249, 115, 22, 0.2); border: 1px solid rgba(249, 115, 22, 0.5); color: #f97316; padding: 4px 8px; border-radius: 4px; font-size: 0.8rem; font-weight: 500;">Preferred Pending</span>';
     } else if (status === 'denied') {
       statusBadge = '<span style="background: rgba(239, 68, 68, 0.2); border: 1px solid rgba(239, 68, 68, 0.5); color: #ef4444; padding: 4px 8px; border-radius: 4px; font-size: 0.8rem; font-weight: 500;">Denied</span>';
     } else if (status === 'revoked') {

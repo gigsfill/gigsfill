@@ -885,6 +885,26 @@ class ActivityCenter {
       if (response.ok) {
         let notifications = await response.json();
         
+        // Which SIDE a notification belongs to, when the row says so.
+        //
+        // 2026-11-17: a preferred-status request writes two rows -- one for
+        // the venue, one for the artist -- with the same notification_type
+        // AND the same venue_id. The venue filter below excluded artist-side
+        // rows by type, so the artist's own "Preferred Status Requested"
+        // passed it and was rendered with Approve/Deny. Someone who owns
+        // both sides (the demo venue and a test artist) saw one action as
+        // two events, both offering to approve it.
+        //
+        // The backend now stamps entity_type/entity_id on both, so the
+        // question has a real answer instead of a title match. Rows written
+        // before that carry neither and fall through to the heuristics,
+        // which is why those stay.
+        const _wrongSide = (n) => {
+          if (!n.entity_type || !n.entity_id) return false;
+          return String(n.entity_type) !== String(this.entityType) ||
+                 parseInt(n.entity_id) !== parseInt(this.entityId);
+        };
+
         // v88: Filter by specific artist_id or venue_id if provided
         if (this.entityId && this.entityType) {
           
@@ -911,7 +931,8 @@ class ActivityCenter {
           
               const shouldShow =
                 (matchesArtistId || isUserLevelNotification) &&
-                !isVenueSideNotification;
+                !isVenueSideNotification &&
+                (isUserLevelNotification || !_wrongSide(n));
           
               return shouldShow;
             });
@@ -938,7 +959,9 @@ class ActivityCenter {
                 n.notification_type === 'entity_invite_accepted' ||
                 n.notification_type === 'entity_invite_declined';
               
-              const shouldShow = (matchesVenueId || isUserLevelNotification) && !isArtistSideNotification;
+              const shouldShow = (matchesVenueId || isUserLevelNotification) &&
+                !isArtistSideNotification &&
+                (isUserLevelNotification || !_wrongSide(n));
               
               if (!shouldShow) {
               } else {

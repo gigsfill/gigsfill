@@ -39,6 +39,22 @@ class _User:
     id = 900
 
 
+class _Tasks:
+    """FastAPI's BackgroundTasks, recorded instead of run.
+
+    2026-11-17: the endpoint takes one now, because the two notification
+    emails moved off the request -- they were costing the artist about 15
+    seconds of spinner. Nothing in this file is about the emails, so the
+    tasks are collected and dropped.
+    """
+
+    def __init__(self):
+        self.tasks = []
+
+    def add_task(self, fn, *a, **kw):
+        self.tasks.append((fn, a, kw))
+
+
 def _note(db, venue_id=91, artist_id=90):
     return db.execute(text(
         "SELECT request_note FROM preferred_artists "
@@ -53,7 +69,7 @@ def _message(db):
 
 def test_a_note_is_stored_and_shown_to_the_venue(pref_db):
     pa.request_preferred_artist(
-        91, _Req(90), data={"request_note": "We played your Thursday last summer."},
+        91, _Req(90), _Tasks(), data={"request_note": "We played your Thursday last summer."},
         user=_User(), db=pref_db)
     assert _note(pref_db) == "We played your Thursday last summer."
     # The venue's notification is where they actually read it.
@@ -62,7 +78,7 @@ def test_a_note_is_stored_and_shown_to_the_venue(pref_db):
 
 def test_no_note_still_works(pref_db):
     """The common path. Nobody is made to write a pitch just to ask."""
-    pa.request_preferred_artist(91, _Req(90), data=None, user=_User(), db=pref_db)
+    pa.request_preferred_artist(91, _Req(90), _Tasks(), data=None, user=_User(), db=pref_db)
     assert _note(pref_db) is None
     msg = _message(pref_db)
     assert "Fridays Past" in msg and "“" not in msg, "empty quotes in the message"
@@ -70,7 +86,7 @@ def test_no_note_still_works(pref_db):
 
 @pytest.mark.parametrize("payload", [{}, {"request_note": ""}, {"request_note": "   "}])
 def test_blank_notes_are_stored_as_nothing_not_empty_quotes(pref_db, payload):
-    pa.request_preferred_artist(91, _Req(90), data=payload, user=_User(), db=pref_db)
+    pa.request_preferred_artist(91, _Req(90), _Tasks(), data=payload, user=_User(), db=pref_db)
     assert _note(pref_db) is None
     assert "“" not in _message(pref_db)
 
@@ -78,14 +94,14 @@ def test_blank_notes_are_stored_as_nothing_not_empty_quotes(pref_db, payload):
 def test_an_overlong_note_is_truncated_rather_than_rejected(pref_db):
     """Losing a request over a long note would be a poor trade."""
     pa.request_preferred_artist(
-        91, _Req(90), data={"request_note": "x" * 5000}, user=_User(), db=pref_db)
+        91, _Req(90), _Tasks(), data={"request_note": "x" * 5000}, user=_User(), db=pref_db)
     stored = _note(pref_db)
     assert len(stored) == pa.MAX_REQUEST_NOTE
 
 
 def test_the_note_survives_whitespace_around_it(pref_db):
     pa.request_preferred_artist(
-        91, _Req(90), data={"request_note": "  hello  "}, user=_User(), db=pref_db)
+        91, _Req(90), _Tasks(), data={"request_note": "  hello  "}, user=_User(), db=pref_db)
     assert _note(pref_db) == "hello"
 
 
@@ -110,7 +126,7 @@ def pending(pref_db):
             pref_db.execute(text(f"ALTER TABLE preferred_artists ADD COLUMN {col}"))
         except Exception:
             pref_db.rollback()
-    pa.request_preferred_artist(91, _Req(90), data=None, user=_User(), db=pref_db)
+    pa.request_preferred_artist(91, _Req(90), _Tasks(), data=None, user=_User(), db=pref_db)
     return pref_db.execute(text(
         "SELECT id FROM preferred_artists WHERE venue_id=91 AND artist_id=90")).scalar()
 

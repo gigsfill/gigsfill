@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi import (APIRouter, BackgroundTasks, Body, Depends,
+                     HTTPException, Request)
 import logging
 from sqlalchemy import text
 from backend.db import get_db
@@ -18,6 +19,7 @@ MAX_REQUEST_NOTE = 1000
 def request_preferred_artist(
     venue_id: int,
     request: Request,
+    background_tasks: BackgroundTasks,
     # 2026-10-08: optional note to the venue. Both callers already POSTed a
     # body; it was simply never read. Optional on purpose — most artists just
     # want to book, and forcing a pitch would tax the common path.
@@ -103,9 +105,11 @@ def request_preferred_artist(
         db.execute(
             text("""
                 INSERT INTO notifications
-                    (user_id, notification_type, title, message, venue_id, artist_id, is_read, created_at)
+                    (user_id, notification_type, title, message, venue_id,
+                     artist_id, entity_type, entity_id, is_read, created_at)
                 VALUES
-                    (:user_id, :type, :title, :message, :venue_id, :artist_id, FALSE, :created_at)
+                    (:user_id, :type, :title, :message, :venue_id,
+                     :artist_id, 'venue', :venue_id, FALSE, :created_at)
             """),
             {
                 "user_id": venue_info["user_id"],
@@ -124,13 +128,24 @@ def request_preferred_artist(
             }
         )
         
-        # v73: Also notify the artist that their request was sent
+        # v73: Also notify the artist that their request was sent.
+        #
+        # 2026-11-17: both rows now carry `entity_type` + `entity_id`, which
+        # is what tells the two Activity Centers apart. They share a
+        # `notification_type` AND a `venue_id`, so the venue centre's filter
+        # -- which excluded artist-side rows by TYPE -- let this one through
+        # and rendered Approve/Deny on it. A user who owns both sides (the
+        # demo venue and a test artist) saw one action as two events, both
+        # offering to approve. The artist-side filter had already hit this
+        # and worked around it by matching the TITLE string.
         db.execute(
             text("""
                 INSERT INTO notifications
-                    (user_id, notification_type, title, message, venue_id, artist_id, is_read, created_at)
+                    (user_id, notification_type, title, message, venue_id,
+                     artist_id, entity_type, entity_id, is_read, created_at)
                 VALUES
-                    (:user_id, :type, :title, :message, :venue_id, :artist_id, FALSE, :created_at)
+                    (:user_id, :type, :title, :message, :venue_id,
+                     :artist_id, 'artist', :artist_id, FALSE, :created_at)
             """),
             {
                 "user_id": user.id,
@@ -143,47 +158,66 @@ def request_preferred_artist(
             }
         )
 
-    # v76: Send email notifications
-    # v97: Send to ALL users with access to artist/venue
-    try:
-        from backend.email_service import EmailService
-        email_service = EmailService(db)
-        
-        # Send confirmation email to ALL artist users
-        artist_users = get_all_entity_users(db, 'artist', artist_id)
-        for au in artist_users:
-            email_service.send_notification_email(
-                user_email=au["email"],
-                user_id=au["user_id"],
-                notification_type='artist_preferred_request',
-                variables={
-                    'venue_name': venue_info['venue_name'],
-                    'artist_name': artist_name,
-                    'artist_id': str(artist_id),
-                    'venue_id': str(venue_id)
-                }
-            )
-        
-        # Send notification email to ALL venue users
-        venue_users = get_all_entity_users(db, 'venue', venue_id)
-        for vu in venue_users:
-            email_service.send_notification_email(
-                user_email=vu["email"],
-                user_id=vu["user_id"],
-                notification_type='venue_preferred_request',
-                variables={
-                    'venue_name': venue_info['venue_name'],
-                    'artist_name': artist_name,
-                    'artist_id': str(artist_id),
-                    'venue_id': str(venue_id)
-                }
-            )
-    except Exception as e:
-        logger.error(f"Email error: {e}")
-
     db.commit()
 
-    return {"success": True}
+    # v76/v97: the emails -- one per artist user, one per venue user -- used
+    # to be sent HERE, inside the request.
+    #
+    # 2026-11-17, the owner: "asking for Preferred artists staus for Venue
+    # Demo...stuck on 'Sending Request' for about 15 seconds before it
+    # completed." The journal shows exactly why: the two sends landed 21
+    # seconds apart (17:11:28 and 17:11:49), because each one opens its own
+    # connection to the mail transport and waits for it. The artist was
+    # watching a spinner for the platform's SMTP latency, and a venue with
+    # several users would have waited a multiple of it.
+    #
+    # Nothing in the request depends on the sends, so they move behind the
+    # response. The pattern is the one `gigs.batch_blast` uses: snapshot what
+    # the task needs, then open a FRESH session inside it -- this request's
+    # session is closed by the time it runs. The commit above is deliberately
+    # before this, so the row the emails describe is already durable.
+    _snap = {
+        "venue_id": int(venue_id),
+        "artist_id": int(artist_id),
+        "artist_name": artist_name,
+        "venue_name": (venue_info or {}).get("venue_name") or "",
+    }
+
+    def _send_request_emails():
+        """Runs after the response. Fresh session; never raises at the caller."""
+        from backend.db import SessionLocal as _SL
+        _bg = _SL()
+        try:
+            from backend.email_service import EmailService
+            _svc = EmailService(_bg)
+            _vars = {
+                "venue_name": _snap["venue_name"],
+                "artist_name": _snap["artist_name"],
+                "artist_id": str(_snap["artist_id"]),
+                "venue_id": str(_snap["venue_id"]),
+            }
+            for _side, _tmpl in (("artist", "artist_preferred_request"),
+                                 ("venue", "venue_preferred_request")):
+                _eid = _snap["artist_id"] if _side == "artist" else _snap["venue_id"]
+                for _u in get_all_entity_users(_bg, _side, _eid):
+                    _svc.send_notification_email(
+                        user_email=_u["email"],
+                        user_id=_u["user_id"],
+                        notification_type=_tmpl,
+                        variables=_vars,
+                    )
+        except Exception as e:
+            logger.error(f"[PREFERRED] request email failed for artist "
+                         f"{_snap['artist_id']} -> venue {_snap['venue_id']}: {e}")
+        finally:
+            try:
+                _bg.close()
+            except Exception:
+                pass
+
+    background_tasks.add_task(_send_request_emails)
+
+    return {"success": True, "queued_emails": True}
 
 # ARTIST → CHECK PREFERRED STATUS
 @router.get("/api/venues/{venue_id}/preferred/status")

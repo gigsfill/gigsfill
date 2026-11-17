@@ -1,0 +1,232 @@
+"""Asking a venue for preferred status: the wait, and the two activity rows.
+
+2026-11-17, from the owner in one message:
+
+  *"Test Artist New, asking for Preferred artists staus for Venue Demo...
+  stuck on 'Sending Request' for about 15 seconds before it completed"*
+
+  *"Venue page, in Activity Center, I'm showing two events for same
+  action?"* — with both rows offering Approve/Deny.
+
+The journal showed why the first one happened: the two notification emails
+were sent **inside the request**, and their log rows landed 21 seconds apart
+(17:11:28 and 17:11:49). The artist was watching a spinner for the
+platform's SMTP latency, and a venue with several users would have waited a
+multiple of it.
+
+The two rows are the venue's notification and the artist's own. They share a
+`notification_type` *and* a `venue_id`, and the venue centre's filter
+excluded artist-side rows by TYPE — so the artist's "Preferred Status
+Requested" passed it and was rendered with Approve/Deny. Whoever owns both
+sides (the demo venue and a test artist) saw one action as two events, both
+offering to approve it.
+"""
+import os
+import pathlib
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import text
+
+from backend.routes import preferred_artists as pa
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+class _Tasks:
+    """Stands in for FastAPI's BackgroundTasks: records instead of running,
+    which is also the point — nothing it holds may be needed by the
+    response."""
+
+    def __init__(self):
+        self.tasks = []
+
+    def add_task(self, fn, *a, **kw):
+        self.tasks.append((fn, a, kw))
+
+
+class _Req:
+    def __init__(self, artist_id):
+        self.query_params = {"artist_id": str(artist_id)}
+
+
+ARTIST_USER = type("U", (), {"id": 820, "is_admin": "false",
+                             "email": "pref-ui@example.com"})()
+
+
+@pytest.fixture
+def seeded(db):
+    db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
+                    "email, password_hash, is_admin) VALUES "
+                    "(820, 'A', 'Owner', 'pref-ui@example.com', 'x', 'false')"))
+    db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
+                    "email, password_hash, is_admin) VALUES "
+                    "(821, 'V', 'Owner', 'pref-venue@example.com', 'x', 'false')"))
+    db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name, "
+                    "city, state) VALUES (97, 821, 'Venue Demo', "
+                    "'Thousand Oaks', 'CA')"))
+    db.execute(text("INSERT OR IGNORE INTO artists (id, user_id, name, city, "
+                    "state) VALUES (97, 820, 'Test Artist New', "
+                    "'Thousand Oaks', 'CA')"))
+    db.commit()
+    return db
+
+
+def _ask(db, note=None):
+    bg = _Tasks()
+    out = pa.request_preferred_artist(
+        venue_id=97, request=_Req(97), background_tasks=bg,
+        data={"request_note": note} if note else None,
+        user=ARTIST_USER, db=db)
+    return out, bg
+
+
+# ── the wait ──────────────────────────────────────────────────────────────
+
+def test_the_request_does_not_wait_for_any_email(seeded):
+    """The fix for "stuck on Sending Request for about 15 seconds". The
+    response must be ready with the sends still queued."""
+    out, bg = _ask(seeded)
+    assert out["success"] is True
+    assert out["queued_emails"] is True
+    assert len(bg.tasks) == 1, "the sends have to be behind the response"
+
+
+def test_the_row_is_committed_before_the_emails_are_queued(seeded):
+    """The task opens its own session, so it can only see committed rows —
+    and it describes a request that must already be durable."""
+    src = pathlib.Path(ROOT, "backend/routes/preferred_artists.py").read_text()
+    fn = src[src.index("def request_preferred_artist"):]
+    fn = fn[:fn.index("# ARTIST → CHECK PREFERRED STATUS")]
+    assert fn.index("db.commit()") < fn.index("background_tasks.add_task"), \
+        "a backgrounded email must not race the commit of the row it is about"
+    assert "SessionLocal as _SL" in fn, "the task needs a fresh session"
+
+
+def test_the_queued_task_sends_both_sides_and_swallows_failures(seeded,
+                                                                monkeypatch):
+    """Run the task the endpoint queued, with the mailer intercepted. A
+    background task that raises has nobody to tell, so it must log and
+    return rather than bubble into the event loop."""
+    sent = []
+
+    class _Svc:
+        def __init__(self, db):
+            pass
+
+        def send_notification_email(self, user_email, user_id,
+                                    notification_type, variables):
+            sent.append((user_email, notification_type))
+            return True
+
+    import backend.email_service as es
+    monkeypatch.setattr(es, "EmailService", _Svc)
+    # The task opens its own session (it has to -- the request's is closed by
+    # then), and under pytest that is the throwaway database, not the one
+    # these fixtures seeded. Recipient resolution has its own coverage; what
+    # is being pinned here is that BOTH sides get a send and that a failure
+    # cannot escape the task.
+    monkeypatch.setattr(pa, "get_all_entity_users", lambda db, kind, eid: (
+        [{"user_id": 820, "email": "pref-ui@example.com"}] if kind == "artist"
+        else [{"user_id": 821, "email": "pref-venue@example.com"}]))
+    out, bg = _ask(seeded)
+    fn, a, kw = bg.tasks[0]
+    fn(*a, **kw)
+    kinds = sorted(k for _, k in sent)
+    assert kinds == ["artist_preferred_request", "venue_preferred_request"], sent
+    assert {"pref-ui@example.com", "pref-venue@example.com"} == {e for e, _ in sent}
+
+    # And a mailer that explodes must not escape the task.
+    class _Boom(_Svc):
+        def send_notification_email(self, **kw):
+            raise RuntimeError("smtp down")
+
+    monkeypatch.setattr(es, "EmailService", _Boom)
+    seeded.execute(text("DELETE FROM preferred_artists WHERE venue_id = 97"))
+    seeded.commit()
+    out2, bg2 = _ask(seeded)
+    fn2, a2, kw2 = bg2.tasks[0]
+    fn2(*a2, **kw2)          # must not raise
+
+
+# ── the two activity rows ─────────────────────────────────────────────────
+
+def test_each_notification_says_which_side_it_belongs_to(seeded):
+    """The venue's row and the artist's own share a notification_type AND a
+    venue_id, so the only thing that can tell them apart in a filter is the
+    entity they belong to."""
+    _ask(seeded)
+    rows = seeded.execute(
+        text("""SELECT user_id, title, entity_type, entity_id, venue_id,
+                       artist_id
+                  FROM notifications
+                 WHERE notification_type = 'preferred_request'
+                 ORDER BY id""")
+    ).mappings().all()
+    assert len(rows) == 2, "one for the venue, one for the artist"
+    by_side = {r["entity_type"]: dict(r) for r in rows}
+    assert set(by_side) == {"venue", "artist"}, [dict(r) for r in rows]
+
+    assert by_side["venue"]["entity_id"] == 97
+    assert by_side["venue"]["user_id"] == 821, "the venue's owner"
+    assert by_side["venue"]["title"] == "New Preferred Artist Request"
+
+    assert by_side["artist"]["entity_id"] == 97
+    assert by_side["artist"]["user_id"] == 820, "the asking user"
+    assert by_side["artist"]["title"] == "Preferred Status Requested"
+
+
+def test_the_note_the_artist_wrote_reaches_the_venue_row_only(seeded):
+    _ask(seeded, note="Hey, I'd love to play there!!!")
+    rows = {r["entity_type"]: r["message"] for r in seeded.execute(
+        text("""SELECT entity_type, message FROM notifications
+                 WHERE notification_type = 'preferred_request'""")
+    ).mappings().all()}
+    assert "love to play there" in rows["venue"], (
+        "a venue deciding on a cold request needs the artist's case")
+    assert "love to play there" not in rows["artist"]
+
+
+def test_a_second_request_is_still_refused(seeded):
+    _ask(seeded)
+    with pytest.raises(HTTPException) as e:
+        _ask(seeded)
+    assert e.value.status_code == 400
+    assert "already exists" in str(e.value.detail)
+
+
+def test_the_request_row_lands_pending(seeded):
+    _ask(seeded)
+    assert seeded.execute(
+        text("SELECT status FROM preferred_artists WHERE venue_id = 97 "
+             "AND artist_id = 97")).scalar() == "pending"
+
+
+# ── the two surfaces it shows up on ───────────────────────────────────────
+
+def test_the_activity_filters_use_the_entity_and_keep_the_fallback():
+    js = pathlib.Path(ROOT, "app/static/js/activity-center.js").read_text()
+    assert "const _wrongSide = (n) => {" in js
+    assert "if (!n.entity_type || !n.entity_id) return false;" in js, (
+        "rows written before entity_type must keep working")
+    # Both sides apply it, and neither applies it to user-level rows.
+    assert js.count("(isUserLevelNotification || !_wrongSide(n))") == 2
+
+
+def test_a_pending_venue_is_listed_on_the_artists_venues_tab():
+    js = pathlib.Path(ROOT, "app/static/js/my-venues-redesign.js").read_text()
+    assert "new Set(['preferred', 'pending'])" in js, (
+        "a venue you have asked is a venue you are waiting on")
+    assert "stats.pending > 0 ?" in js, "and there is a bubble to filter by"
+    assert ">Preferred Pending<" in js
+    assert ">Pending<" not in js, '"Pending" alone reads as a pending gig'
+
+
+def test_the_backend_already_returns_a_pending_venue_with_no_gigs():
+    """The row was never missing — `get_artist_venues` adds a venue that has
+    a preferred row and no gigs. Only the UI dropped it."""
+    src = pathlib.Path(ROOT, "backend/routes/artists.py").read_text()
+    fn = src[src.index("def get_artist_venues"):]
+    fn = fn[:fn.index("# Fetch avg_rating")]
+    assert "# Venue with preferred status but no gigs yet" in fn
+    assert "venue_dict[vid]['preferred_status'] = pref['status']" in fn

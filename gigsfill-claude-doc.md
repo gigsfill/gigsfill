@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-17g (A preferred request: the 15-second wait, the doubled event, the missing row):**
+
+  Three things in one message. *"Test Artist New, asking for Preferred artists staus for Venue Demo...stuck on 'Sending Request' for about 15 seconds before it completed"* · *"artist page, Venues tab, shouldn't we list venues that the artist is asking for preferred status here?"* · *"Venue page, in Activity Center, I'm showing two events for same action?"*
+
+  **1. The wait was the mail transport, inside the request.** The journal is unambiguous: the two notification emails logged 21 seconds apart (17:11:28 and 17:11:49) and the POST returned at 17:11:59. Each send opens its own connection and waits for it, and a venue with several users would have waited a multiple of that. Nothing in the response depends on them, so they moved behind it with `BackgroundTasks`, following `gigs.batch_blast`: snapshot what the task needs, open a **fresh** session inside it (the request's is closed by then), and `db.commit()` **before** queueing so the row the emails describe is already durable. Failures log and stop there — a background task has nobody to tell.
+
+  **2. The two events were the two sides of one action.** A request writes a notification for the venue *and* one for the artist. They share a `notification_type` **and** a `venue_id`, and the venue centre's filter excluded artist-side rows **by type** — so the artist's own "Preferred Status Requested" passed it and was rendered with Approve/Deny beside the real one. Anyone who owns both sides (the demo venue and a test artist) saw one action as two events, both offering to approve it. The artist-side filter had already hit this and worked around it by matching the **title string**. Both rows now carry `entity_type` + `entity_id`, and `_wrongSide(n)` in `activity-center.js` uses them on both sides; rows written before this carry neither and fall through to the old heuristics, which is why those stay.
+
+  **3. The pending venue was never missing from the API.** `get_artist_venues` already adds a venue that has a preferred row and no gigs, and `filterVenues` already knew the `pending` filter — but nothing ever turned it on and there was no bubble to turn it on with, so a request the artist had just sent was unreachable from the one screen it belongs on. `pending` is now on by default alongside `preferred`, there is a **Preferred Pending** bubble when there is anything in it, and the card's badge reads "Preferred Pending" rather than a bare "Pending", which beside a venue reads as a pending gig.
+
+  1934 passing (+11), 14 node suites green. The existing `test_preferred_request_note.py` called the endpoint directly and was given the new `BackgroundTasks` argument rather than the endpoint being given a default, which would have left a second, inline code path.
+
 - **2026-11-17f (A click stops clearing a multi-band day):**
 
   The owner: *"availability, clicking on a day should not auto clear the day if there are more than one artist. if user has only one artist, then yes, clicking day that is empty marks it as unavailable. clicking the day again, marks it as available. with multiple artists for the user, it should not do this, and the user should uncheck the bands for each day if they want to toggle between options."*
