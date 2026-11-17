@@ -8,6 +8,22 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-17q (Tips, locking in, and the Band Splits column):**
+
+  Five passes over the splits panel in one sitting, all from using it. *"Make everything lock in with Enter key or clicking to another place."* *"The text 'doesn't add up yet', change to 'Must add up to $5' or whatever the Total Paid should be."* *"Users need another field next to Total Paid for Tips. So in upper left we have 'Band Splits - $5.00 to divide' make this line have it all: $5.00 + Text Field (example text say 'Tips', force numerals only, auto fill cents as they type) = $5.00 Total Payout."* Then the widths, then: *"let's add another column to the right of STATUS, called 'Band Splits'... clicking opens up what we have now. Then, below the Band Splits button, show the 'Pending' or 'Paid'... but if user clicks the Paid button on all the band members lines, then this gig has been paid out"* — and on second look, *"i do like having everything on one line, so... let's put the two buttons next to each other."*
+
+  **Tips are part of what gets divided.** A new `tips_cents` on `artist_gig_payment_status` — the act's own money notes for one gig, which is what that row already was — entered through a cents-first mask in the heading, which now reads `$300.00 + [Tips] = $350.00 Total Payout`. Typing `5000` reads `$50.00`: there is no decimal point to put in the wrong place while counting a jar at 1am, and the same mask now drives the **Pay** column (six digits, two decimals, always). `edit`'s old dollars-as-typed branch is gone with it — two ways to enter the same figure is two ways to round it differently. Tips are accepted from the browser (clamped to $100k) **unlike the gig pay**, because they are the band's own figure and GigsFill has never seen them; a payload that omits them leaves them alone, so a keystroke-commit cannot wipe a total somebody entered.
+
+  **Everything locks in on Enter or on leaving a field.** One `_lock(gigId)` helper puts `onkeydown` (Enter → blur) and `onblur` (→ commit) on every input including the tips box, so no field can be built without it; Enter blurs rather than saving directly, leaving **one** path to the server. A deliberate click — Paid, Even Split, picking a member, dropping a line — saves itself too. The commit is **quiet**: it skips the redraw, because a redraw under someone's hands while they tab from field to field is worse than a stale pixel. A blur with nothing changed sends nothing.
+
+  **The warning names the figure instead of the problem**: "must add up to $350.00" rather than "doesn't add up yet". It says what to type next.
+
+  **Band Splits is its own column**, right of Status, with the button and a Pending/Paid pill side by side on one line; Date and Venue gave up a few percent to fit it. **Paid means every member line is ticked** — one member still owed is still pending, which is the honest reading and the useful one. `splits_states(db, artist_id)` answers it for the whole page in one query, and the panel patches that one cell as lines are ticked rather than redrawing the table, which would close the panel the person is working in. "Calculate Band Splits" left the status dropdown with the move: one way in beats two, and an action in a list of states always read oddly.
+
+  Widths, from the same pass: `%` is 54px (three digits), `Pay` 80px (six digits and a point), and the slack went to **Pays With**, which has to fit a dropdown *and* a free-text box; the method select shrinks to 84px — just enough for "Cash App" — only when the box is beside it. The venue name in Earnings History opens in a new tab, and the splits button reads **Band Splits**.
+
+  **Also in this pass:** the **Admin** link moved out of the user-profile header and into the user dropdown, first in the list with a divider under it — which puts it on all ten pages carrying the header instead of one. `is_admin` is spelt out against its four historical forms rather than tested for truthiness, because the literal string `'false'` is truthy in JS and would hand the link to everybody (the same trap CLAUDE.md records on the Python side). 2120 passing, `band-splits.js?v=3`, `artist-stripe-payment.js?v=36`, `user-dropdown.js?v=32`, `user-profile.js?v=26`.
+
 - **2026-11-17p (Paying the band: the Venue Pays gig that was invisible, and the splits ledger):**
 
   The owner: *"for a venue that pays the gig themselves, either with Free Trial or Venue Pays setting, the artist Payments tab under Earnings History will show this gig and the data should correctly be displayed... Now, Status should be user assignable so they can keep track if the venue paid them or not."* Then the tool: *"Calculate Band Splits, i think this could be a useful function for managers... Band Members should auto show all the members... a % field, so 5 members should default to 20% for each member, then auto calculate the Pay Field... a Paid Date field, auto populate to the current days date, but editable... finally a Paid button that is darkened, but when clicked is highlighted and obvious this band member was paid. The reason for this is to give the band manager an easy way to calculate and track payments to band members after payment has been made. None of this is required, just a tool for them."*
@@ -6063,12 +6079,12 @@ payment_cancellations                 ← audit log when a tx is cancelled
   id, transaction_id, gig_id, cancelled_by_user_id,
   cancellation_reason, cancelled_at
 
-artist_gig_payment_status             ← the ACT's own record of whether a
-                                        self-paying venue has paid it. No
-                                        money behind it; ignored where
-                                        GigsFill is the payer
+artist_gig_payment_status             ← the ACT's own money notes for one
+                                        gig. STATUS is ignored where GigsFill
+                                        is the payer; TIPS apply to any gig
+                                        and are divided with the pay
   id, artist_id, gig_id, status ('pending'|'paid'), marked_at,
-  marked_by_user_id, UNIQUE(artist_id, gig_id)
+  marked_by_user_id, tips_cents, UNIQUE(artist_id, gig_id)
 
 artist_band_members                   ← the band's pay roster, typed once.
                                         Seeded from entity_users; handles

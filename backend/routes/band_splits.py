@@ -128,6 +128,62 @@ def _gig_pay_cents(db, artist_id: int, gig_id: int) -> int:
     return 0
 
 
+TIPS_CAP_CENTS = 10_000_00          # $100,000 a night, which no bar is.
+
+
+def _tips_cents(db, artist_id: int, gig_id: int) -> int:
+    """Tips the band took that night, as they typed them.
+
+    2026-11-17, the owner: *"Users need another field next to Total Paid for
+    Tips... make this line have it all: $5.00 + [Tips] = $5.00 Total
+    Payout"*. Money GigsFill has never seen, so it is typed rather than
+    derived -- and it is divided along with the gig pay, because a band
+    splits the tip jar the same way it splits the fee.
+    """
+    try:
+        return int(db.execute(
+            text("""SELECT COALESCE(tips_cents, 0)
+                      FROM artist_gig_payment_status
+                     WHERE artist_id = :aid AND gig_id = :gid"""),
+            {"aid": artist_id, "gid": gig_id}).scalar() or 0)
+    except Exception as e:
+        # The column arrives with the next schema run; until then a night's
+        # tips simply read as none, which is their default.
+        logger.warning("[SPLITS] tips unreadable for artist %s gig %s: %s",
+                       artist_id, gig_id, e)
+        return 0
+
+
+def _save_tips(db, artist_id: int, gig_id: int, tips_cents: int):
+    """Upsert the tips WITHOUT touching the payment status.
+
+    They live on the same row because both are the act's own notes about one
+    gig's money, but they are independent: tips apply to every gig, while a
+    status only means anything where the venue is the payer.
+    """
+    now = utcnow_naive()
+    updated = db.execute(
+        text("""UPDATE artist_gig_payment_status
+                   SET tips_cents = :tips, updated_at = :now
+                 WHERE artist_id = :aid AND gig_id = :gid"""),
+        {"tips": tips_cents, "now": now, "aid": artist_id,
+         "gid": gig_id}).rowcount
+    if not updated:
+        db.execute(
+            text("""INSERT INTO artist_gig_payment_status
+                        (artist_id, gig_id, status, tips_cents, created_at,
+                         updated_at)
+                    VALUES (:aid, :gid, 'pending', :tips, :now, :now)"""),
+            {"aid": artist_id, "gid": gig_id, "tips": tips_cents, "now": now})
+
+
+def _clean_tips(value) -> int:
+    try:
+        return max(0, min(TIPS_CAP_CENTS, int(value or 0)))
+    except (TypeError, ValueError):
+        return 0
+
+
 def _even_split(total_cents: int, n: int):
     """n shares that add up to exactly `total_cents`.
 
@@ -277,6 +333,43 @@ def gigsfill_is_paying(db, gig_id: int) -> bool:
         return True
 
 
+def splits_states(db, artist_id: int):
+    """{gig_id: 'pending'|'paid'} for every gig this act has split lines on.
+
+    2026-11-17, the owner: *"below the Band Splits button, show the Pending
+    or Paid, defaults to Pending, but if user clicks the Paid button on all
+    the band members lines, then this gig has been paid out, so the Band
+    Split column would change to Paid."*
+
+    So **paid means every line is ticked** -- one unpaid member and the gig is
+    still pending, which is the honest reading: somebody is still owed.
+    Computed in one query for the whole Earnings History rather than per row.
+    """
+    try:
+        rows = db.execute(
+            text("""SELECT gig_id, COUNT(*) AS lines,
+                           SUM(CASE WHEN COALESCE(paid, 0) = 1 THEN 1 ELSE 0 END)
+                               AS paid_lines
+                      FROM gig_band_splits
+                     WHERE artist_id = :aid
+                     GROUP BY gig_id"""),
+            {"aid": artist_id}).mappings().all()
+    except Exception as e:
+        # The table arrives with the next schema run; until then every gig
+        # simply reads Pending, which is its default anyway.
+        logger.warning("[SPLITS] states unreadable for artist %s: %s",
+                       artist_id, e)
+        return {}
+    out = {}
+    for r in rows:
+        lines = int(r["lines"] or 0)
+        if not lines:
+            continue
+        out[int(r["gig_id"])] = ("paid" if int(r["paid_lines"] or 0) == lines
+                                 else "pending")
+    return out
+
+
 # ── the roster ───────────────────────────────────────────────────────────────
 
 @router.get("/api/artists/{artist_id}/band-members")
@@ -325,10 +418,16 @@ def _splits(db, artist_id: int, gig_id: int):
         {"aid": artist_id, "gid": gig_id}).mappings().all()
 
 
-def _payload(db, artist_id: int, gig_id: int, pay_cents: int):
+def _payload(db, artist_id: int, gig_id: int, pay_cents: int,
+             tips_cents: int = None):
     rows = [dict(r) for r in _splits(db, artist_id, gig_id)]
+    tips = _tips_cents(db, artist_id, gig_id) if tips_cents is None \
+        else int(tips_cents)
     return {
         "gig_pay_cents": pay_cents,
+        "tips_cents": tips,
+        # What the percentages apply to: the fee plus the tip jar.
+        "divide_cents": pay_cents + tips,
         "rows": rows,
         # Totals come from the server so the page and the saved rows cannot
         # disagree about whether the split is finished.
@@ -360,6 +459,7 @@ def start_splits(artist_id: int, gig_id: int,
     check_artist_access(db, artist_id, user.id)
     _gig_for_artist(db, artist_id, gig_id)
     pay = _gig_pay_cents(db, artist_id, gig_id)
+    divide = pay + _tips_cents(db, artist_id, gig_id)
     if _splits(db, artist_id, gig_id):
         return _payload(db, artist_id, gig_id, pay)
 
@@ -371,7 +471,7 @@ def start_splits(artist_id: int, gig_id: int,
         # fill in rather than an error.
         return _payload(db, artist_id, gig_id, pay)
 
-    shares = _even_split(pay, len(members))
+    shares = _even_split(divide, len(members))
     pct = round(100.0 / len(members), 4)
     now = utcnow_naive()
     for i, (m, cents) in enumerate(zip(members, shares)):
@@ -408,6 +508,14 @@ def save_splits(artist_id: int, gig_id: int, data: dict,
     check_artist_access(db, artist_id, user.id)
     _gig_for_artist(db, artist_id, gig_id)
     pay = _gig_pay_cents(db, artist_id, gig_id)
+    # Tips are the band's own figure, so they are accepted here (clamped) --
+    # unlike the gig pay, which the browser can only round. Left alone when
+    # the payload does not mention them, so saving a split never clears a
+    # tip total somebody entered.
+    if (data or {}).get("tips_cents") is not None:
+        _save_tips(db, artist_id, gig_id, _clean_tips(data.get("tips_cents")))
+    tips = _tips_cents(db, artist_id, gig_id)
+    divide = pay + tips
     rows = (data or {}).get("rows")
     if not isinstance(rows, list):
         raise HTTPException(400, "Send the split lines.")
@@ -427,11 +535,12 @@ def save_splits(artist_id: int, gig_id: int, data: dict,
         # from the browser: the page can round, but it cannot invent money.
         if r.get("amount_cents") is not None:
             try:
-                cents = max(0, min(int(pay), int(r.get("amount_cents") or 0)))
+                cents = max(0, min(int(divide),
+                                   int(r.get("amount_cents") or 0)))
             except (TypeError, ValueError):
-                cents = int(round(pay * pct / 100.0))
+                cents = int(round(divide * pct / 100.0))
         else:
-            cents = int(round(pay * pct / 100.0))
+            cents = int(round(divide * pct / 100.0))
         paid_date = _s(r.get("paid_date"), 10) or None
         member_id = r.get("member_id")
         try:
@@ -536,4 +645,4 @@ def save_splits(artist_id: int, gig_id: int, data: dict,
                 {"pm": c["pm"], "pmo": c["pmo"], "handle": c["handle"],
                  "now": now, "mid": c["member_id"], "aid": artist_id})
     db.commit()
-    return _payload(db, artist_id, gig_id, pay)
+    return _payload(db, artist_id, gig_id, pay, tips)

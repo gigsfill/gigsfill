@@ -3618,9 +3618,12 @@ def setup_database():
     # which is why they hold handles (a Venmo @name is a public identifier,
     # not a credential) and never bank or card details.
 
-    # Whether a self-paying venue has actually paid this act, as the act says
-    # so. Only meaningful where GigsFill is not the payer -- for a
-    # full-service gig the transaction row is the truth and this is ignored.
+    # The act's own money notes for one gig: whether a self-paying venue has
+    # actually paid them, and the tips they took that night. The STATUS is
+    # only meaningful where GigsFill is not the payer -- for a full-service
+    # gig the transaction row is the truth and the status is ignored -- while
+    # TIPS apply to any gig, because the band splits tips on a GigsFill-paid
+    # night exactly as on any other.
     c4.execute("""
         CREATE TABLE IF NOT EXISTS artist_gig_payment_status (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -3630,6 +3633,10 @@ def setup_database():
                 CHECK(status IN ('pending', 'paid')),
             marked_at DATETIME,
             marked_by_user_id INTEGER,
+            -- 2026-11-17: tips taken that night, entered by the band and
+            -- divided along with the gig pay. Not money GigsFill has ever
+            -- seen, which is why it is typed rather than derived.
+            tips_cents INTEGER DEFAULT 0,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             updated_at DATETIME,
             UNIQUE(artist_id, gig_id),
@@ -3662,6 +3669,9 @@ def setup_database():
     """)
     c4.execute("""CREATE INDEX IF NOT EXISTS idx_abm_artist
                   ON artist_band_members(artist_id, is_active, sort_order)""")
+    _add_columns(c4, "artist_gig_payment_status", [
+        "tips_cents INTEGER DEFAULT 0",
+    ])
 
     # What each person is owed for ONE gig. Per-gig rather than per-member
     # because the line-up changes -- a duo night is two lines, and the

@@ -3075,6 +3075,16 @@ def _attach_self_pay_status(db, txns, artist_id: int):
     """
     if not txns:
         return
+    # How far along the band's own split is for each gig -- Pending until
+    # every member line is ticked. Owned by routes/band_splits.py, which owns
+    # the table.
+    try:
+        from backend.routes.band_splits import splits_states
+        splits = splits_states(db, artist_id)
+    except Exception as e:
+        logger.warning("[artist_txns] split states unreadable: %s", e)
+        splits = {}
+
     tracked = {}
     try:
         for r in db.execute(
@@ -3090,6 +3100,7 @@ def _attach_self_pay_status(db, txns, artist_id: int):
     for t in txns:
         self_paid = t.get("transaction_type") in ("self_pay_fee", "free_trial")
         t["self_paid"] = bool(self_paid)
+        t["splits_state"] = splits.get(int(t.get("gig_id") or 0), "pending")
         if self_paid:
             t["tracked_status"] = tracked.get(int(t.get("gig_id") or 0),
                                               "pending")

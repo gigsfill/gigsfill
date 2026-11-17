@@ -343,6 +343,8 @@ async function loadArtistEarningsHistory() {
         self_paid: !!t.self_paid,
         payer: t.payer || '',
         tracked_status: t.tracked_status || 'pending',
+        // Pending until every band member line is ticked.
+        splits_state: t.splits_state || 'pending',
         gig_date: t.gig_date || '',
         gig_date_sort: dateTimeSort,
         gig_time: displayTime,
@@ -407,7 +409,12 @@ function renderArtistEarningsTable() {
 
   var hdrStyle = 'cursor:pointer;user-select:none;padding:8px 10px;font-size:0.75rem;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.05em;border-bottom:1px solid rgba(255,255,255,0.08);white-space:nowrap;';
   var html = '<table style="width:100%;border-collapse:collapse;table-layout:fixed;">';
-  html += '<colgroup><col style="width:14%"><col style="width:10%"><col style="width:22%"><col style="width:14%"><col style="width:14%"><col style="width:14%"><col style="width:12%"></colgroup>';
+  // 2026-11-17: Band Splits is its own column, to the right of Status --
+  // the owner: *"let's add another column to the right of STATUS, called
+  // Band Splits, then move the button... on the same line as Paid but under
+  // new column Band Splits."*
+  // Date and Venue give up a little so the pair above fits on one line.
+  html += '<colgroup><col style="width:9%"><col style="width:8%"><col style="width:15%"><col style="width:11%"><col style="width:12%"><col style="width:11%"><col style="width:14%"><col style="width:20%"></colgroup>';
   html += '<thead><tr>';
   html += '<th style="' + hdrStyle + 'text-align:left;" onclick="artistEarnSortBy(\'gig_date_sort\')">Date' + arrow('gig_date_sort') + '</th>';
   html += '<th style="' + hdrStyle + 'text-align:left;">Time</th>';
@@ -416,6 +423,7 @@ function renderArtistEarningsTable() {
   html += '<th style="' + hdrStyle + 'text-align:left;" onclick="artistEarnSortBy(\'platform_fee\')">Platform Fee' + arrow('platform_fee') + '</th>';
   html += '<th style="' + hdrStyle + 'text-align:left;" onclick="artistEarnSortBy(\'total_paid\')">Total Paid' + arrow('total_paid') + '</th>';
   html += '<th style="' + hdrStyle + 'text-align:left;" onclick="artistEarnSortBy(\'status\')">Status' + arrow('status') + '</th>';
+  html += '<th style="' + hdrStyle + 'text-align:left;" onclick="artistEarnSortBy(\'splits_state\')">Band Splits' + arrow('splits_state') + '</th>';
   html += '</tr></thead><tbody>';
 
   // Audit fix (May 2026 part 8): escape venue_name; clamp id.
@@ -489,7 +497,9 @@ function renderArtistEarningsTable() {
         + ' onchange="artistEarnStatusPick(this, ' + (parseInt(t.gig_id, 10) || 0) + ')">'
         + '<option value="pending"' + (t.tracked_status === 'paid' ? '' : ' selected') + '>Pending</option>'
         + '<option value="paid"' + (t.tracked_status === 'paid' ? ' selected' : '') + '>Mark as Paid</option>'
-        + '<option value="splits">Calculate Band Splits</option>'
+        // "Calculate Band Splits" was a third entry here until the splits
+        // got a column of their own (2026-11-17). One way in beats two, and
+        // an action in a list of states always read oddly.
         + '</select>'
         + (t.tracked_status === 'paid'
             ? '<div style="font-size:0.66rem;color:#10b981;margin-top:3px;">✓ Venue paid</div>'
@@ -499,20 +509,37 @@ function renderArtistEarningsTable() {
       var tip = (window._artistEarnStatusTip && window._artistEarnStatusTip[t.rawStatus]) || '';
       var tipAttr = tip ? ' title="' + tip + '" style="padding:10px;font-size:0.75rem;font-weight:600;color:' + t.statusColor + ';cursor:help;"' : ' style="padding:10px;font-size:0.75rem;font-weight:600;color:' + t.statusColor + ';"';
       var statusIcon = t.rawStatus === 'transferred' ? ' ⓘ' : (t.rawStatus === 'paid' ? ' ✓' : '');
-      var _splitsLink = t.gig_id
-        ? '<div style="margin-top:4px;"><a href="javascript:void(0)" onclick="artistToggleSplits('
-          + (parseInt(t.gig_id, 10) || 0) + ')" data-tooltip="Work out what each band member is owed&#10;'
-          + 'from this gig, and tick them off as you pay them." style="font-size:0.66rem;color:#06b6d4;'
-          + 'text-decoration:none;border-bottom:1px dashed rgba(6,182,212,0.4);">Band splits</a></div>'
-        : '';
-      html += '<td' + tipAttr + '>' + t.status + statusIcon + _splitsLink + '</td>';
+      html += '<td' + tipAttr + '>' + t.status + statusIcon + '</td>';
+    }
+    // ── Band Splits: the button, with how far along it is underneath ──────
+    var _gid = parseInt(t.gig_id, 10) || 0;
+    if (_gid) {
+      var _paidOut = t.splits_state === 'paid';
+      // Side by side on one line, on the owner's second look: *"i do like
+      // having everything on one line, so on the Band Split column we are
+      // adding, let's put the two buttons next to each other."*
+      html += '<td style="padding:10px 6px;">'
+        + '<div style="display:flex;gap:6px;align-items:center;flex-wrap:nowrap;">'
+        + '<button onclick="artistToggleSplits(' + _gid + ')" class="btn ghost-outline"'
+        + ' style="font-size:0.66rem;padding:4px 8px;white-space:nowrap;"'
+        + ' data-tooltip="Work out what each band member is owed from this gig,&#10;'
+        + 'and tick them off as you pay them.">Band Splits</button>'
+        + '<span id="splitsState-' + _gid + '"'
+        + ' data-tooltip="Paid once every band member line is ticked."'
+        + ' style="font-size:0.66rem;font-weight:600;white-space:nowrap;padding:3px 7px;'
+        + 'border-radius:10px;border:1px solid ' + (_paidOut ? 'rgba(16,185,129,0.45)' : 'var(--border)')
+        + ';color:' + (_paidOut ? '#10b981' : 'var(--text-muted)') + ';">'
+        + (_paidOut ? '✓ Paid' : 'Pending') + '</span>'
+        + '</div></td>';
+    } else {
+      html += '<td style="padding:10px;"></td>';
     }
     html += '</tr>';
     // The splits panel lives in a row of its own underneath, so the table's
     // seven columns are untouched by it.
     if (t.gig_id) {
       html += '<tr id="splitsRow-' + (parseInt(t.gig_id, 10) || 0) + '" style="display:none;">'
-        + '<td colspan="7" style="padding:0 10px 14px;"><div id="splitsBody-'
+        + '<td colspan="8" style="padding:0 10px 14px;"><div id="splitsBody-'
         + (parseInt(t.gig_id, 10) || 0) + '"></div></td></tr>';
     }
   });

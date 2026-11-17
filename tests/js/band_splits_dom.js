@@ -53,6 +53,7 @@ function build(opts) {
     w.modals.push({ title, body, buttons });
   };
   let splitRows = opts.rows !== undefined ? opts.rows : null;
+  let tips = opts.tips_cents || 0;
   w.fetch = async (url, o) => {
     calls.push({ url, opts: o || {} });
     const method = (o && o.method) || 'GET';
@@ -82,8 +83,15 @@ function build(opts) {
         return { ok: false, json: async () => ({ detail: 'That gig is not yours.' }) };
       }
       const rows = splitRows || [];
+      const pay = opts.pay_cents !== undefined ? opts.pay_cents : 30000;
+      if (method === 'PUT') {
+        const sentTips = JSON.parse(o.body).tips_cents;
+        if (sentTips !== undefined) tips = Number(sentTips) || 0;
+      }
       return { ok: true, json: async () => ({
-        gig_pay_cents: opts.pay_cents !== undefined ? opts.pay_cents : 30000,
+        gig_pay_cents: pay,
+        tips_cents: tips,
+        divide_cents: pay + tips,
         rows,
         total_percent: rows.reduce((a, r) => a + (Number(r.percent) || 0), 0),
         total_cents: rows.reduce((a, r) => a + (Number(r.amount_cents) || 0), 0),
@@ -153,9 +161,8 @@ function amtInput(w, gigId, nth) {
     check('defaulting to Pending', sel && sel.value === 'pending',
           'the owner: "Pending (should be default)"');
     const opts = Array.from(sel.options).map(o => o.textContent);
-    check('with the three entries asked for',
-          opts.join('|') === 'Pending|Mark as Paid|Calculate Band Splits',
-          opts.join('|'));
+    check('with the two states on it',
+          opts.join('|') === 'Pending|Mark as Paid', opts.join('|'));
     check('and it says who pays',
           html.indexOf('Venue pays you') > -1);
     // What the Status column sorts on and what the CSV/PDF export prints --
@@ -227,19 +234,79 @@ function amtInput(w, gigId, nth) {
     check('and is usable again', sel.disabled === false);
   }
 
-  console.log('\n— Calculate Band Splits is an action, not a state —');
+  console.log('\n— the Band Splits column —');
   {
-    const { w, calls } = build({});
+    const { w } = build({});
     await w.loadArtistEarningsHistory();
-    const sel = w.document.querySelector('#artistEarningsHistory select');
-    sel.value = 'splits';
-    await w.artistEarnStatusPick(sel, 403);
+    const html = w.document.getElementById('artistEarningsHistory').innerHTML;
+    check('it is a column of its own, right of Status',
+          html.indexOf('>Status') < html.indexOf('>Band Splits'),
+          'the owner: "add another column to the right of STATUS"');
+    const cells = w.document.querySelectorAll('#artistEarningsHistory thead th');
+    check('the table has eight columns', cells.length === 8, String(cells.length));
+    const cols = w.document.querySelectorAll('#artistEarningsHistory colgroup col');
+    check('and a width declared for each', cols.length === 8, String(cols.length));
+
+    const btn = w.document.querySelector('#splitsState-403');
+    check('the state sits beside the button, not under it',
+          !!btn && btn.tagName === 'SPAN');
+    const pair = btn.parentElement;
+    check('on one line',
+          (pair.getAttribute('style') || '').indexOf('display:flex') > -1
+          && pair.querySelectorAll('button').length === 1,
+          'the owner: "put the two buttons next to each other"');
+    check('defaulting to Pending', btn.textContent.indexOf('Pending') > -1,
+          btn.textContent);
+    check('and the button opens the panel',
+          (pair.querySelector('button').getAttribute('onclick') || '')
+            .indexOf('artistToggleSplits(403)') > -1);
+  }
+
+  console.log('\n— the column follows the member lines —');
+  {
+    const { w } = build({});
+    await w.loadArtistEarningsHistory();
+    await w.artistToggleSplits(403);
     await sleep();
-    check('no status was saved',
-          calls.filter(c => c.url.indexOf('/payment-status') > -1).length === 0);
-    check('the dropdown snapped back to the real status', sel.value === 'pending');
-    check('and the panel opened',
-          w.document.getElementById('splitsRow-403').style.display !== 'none');
+    const pill = () => w.document.getElementById('splitsState-403').textContent;
+    check('Pending while anyone is still owed', pill().indexOf('Pending') > -1);
+    w.bandSplits.togglePaid(403, 0);
+    await sleep();
+    check('still Pending with one member ticked', pill().indexOf('Pending') > -1,
+          'one member still owed is still pending');
+    w.bandSplits.togglePaid(403, 1);
+    await sleep();
+    check('Paid once every line is ticked', pill().indexOf('Paid') > -1, pill());
+    check('and the row data agrees, so a redraw keeps it',
+          (w._artistEarnData || [])[0].splits_state === 'paid');
+    w.bandSplits.togglePaid(403, 1);
+    await sleep();
+    check('and back to Pending if one is un-ticked',
+          pill().indexOf('Pending') > -1, pill());
+  }
+
+  console.log('\n— every field locks in on Enter or on leaving it —');  console.log('\n— every field locks in on Enter or on leaving it —');
+  {
+    const { w } = build({});
+    await w.loadArtistEarningsHistory();
+    await w.artistToggleSplits(403);
+    await sleep();
+    const row = memberRows(w, 403)[0];
+    const inputs = row.querySelectorAll('input');
+    check('there are fields to check', inputs.length >= 5, String(inputs.length));
+    let locked = 0;
+    inputs.forEach(function (el) {
+      const k = el.getAttribute('onkeydown') || '';
+      const b = el.getAttribute('onblur') || '';
+      if (k.indexOf('Enter') > -1 && k.indexOf('blur()') > -1
+          && b.indexOf('bandSplits.commit') > -1) locked++;
+    });
+    check('and every one of them commits on Enter and on blur',
+          locked === inputs.length, locked + ' of ' + inputs.length);
+    const tipBox = w.document.getElementById('splitsTips-403');
+    check('including the tips box',
+          (tipBox.getAttribute('onblur') || '').indexOf('commit') > -1
+          && (tipBox.getAttribute('onkeydown') || '').indexOf('Enter') > -1);
   }
 
   console.log('\n— the panel, first time —');
@@ -317,16 +384,80 @@ function amtInput(w, gigId, nth) {
           panelText(w, 403).indexOf('100% · $300.00') > -1);
   }
 
-  console.log('\n— dollars drive the percentage —');
+  console.log('\n— the Pay box puts the decimal in itself —');
   {
     const { w } = build({});
     await w.loadArtistEarningsHistory();
     await w.artistToggleSplits(403);
     await sleep();
-    w.bandSplits.edit(403, 0, 'amount', '200');
-    check('$200 of $300 is 66.6667%',
+    const amt = amtInput(w, 403, 0);
+    // Six digits typed; the cents fill from the right.
+    amt.value = '20000';
+    w.bandSplits.pay(403, 0, amt);
+    check('20000 reads 200.00', amt.value === '200.00', amt.value);
+    check('and the percentage follows',
           Math.abs(Number(pctInput(w, 403, 0).value) - 66.67) < 0.01,
           pctInput(w, 403, 0).value);
+    amt.value = '7';
+    w.bandSplits.pay(403, 0, amt);
+    check('a single digit is seven cents', amt.value === '0.07', amt.value);
+    amt.value = '12ab34';
+    w.bandSplits.pay(403, 0, amt);
+    check('letters are ignored', amt.value === '12.34', amt.value);
+    amt.value = '123456789';
+    w.bandSplits.pay(403, 0, amt);
+    check('and it stops at six digits', amt.value === '1234.56', amt.value);
+  }
+
+  console.log('\n— tips, in the heading —');
+  {
+    const { w, calls } = build({});
+    await w.loadArtistEarningsHistory();
+    await w.artistToggleSplits(403);
+    await sleep();
+    const tipBox = w.document.getElementById('splitsTips-403');
+    check('there is a tips field in the heading', !!tipBox);
+    check('labelled Tips', tipBox && tipBox.getAttribute('placeholder') === 'Tips');
+    check('the heading reads pay + tips = total',
+          panelText(w, 403).indexOf('Total Payout') > -1
+          && panelText(w, 403).indexOf('$300.00') > -1,
+          panelText(w, 403).slice(0, 170));
+
+    tipBox.value = '5000';
+    w.bandSplits.tips(403, tipBox);
+    check('typing 5000 reads $50.00', tipBox.value === '$50.00', tipBox.value);
+    check('the total payout grows',
+          w.document.getElementById('splitsDivide-403').textContent === '$350.00',
+          w.document.getElementById('splitsDivide-403').textContent);
+    const cents = [0, 1].map(i => Math.round(Number(amtInput(w, 403, i).value) * 100));
+    check('and the shares are worth more, still totalling the payout',
+          cents.reduce((a, b) => a + b, 0) === 35000, JSON.stringify(cents));
+    check('with the split still reading as finished',
+          panelText(w, 403).indexOf('must add up to') === -1,
+          panelText(w, 403).slice(0, 200));
+
+    // Clicking away saves it.
+    await w.bandSplits.commit(403);
+    await sleep();
+    const put = calls.filter(c => c.url.indexOf('/splits') > -1
+                                && c.opts.method === 'PUT');
+    check('the tips are sent', put.length === 1
+          && JSON.parse(put[0].opts.body).tips_cents === 5000,
+          put.length ? put[0].opts.body.slice(0, 80) : 'none');
+  }
+
+  console.log('\n— the wording when it does not add up —');
+  {
+    const { w } = build({ tips_cents: 500, pay_cents: 0 });
+    await w.loadArtistEarningsHistory();
+    await w.artistToggleSplits(403);
+    await sleep();
+    w.bandSplits.edit(403, 0, 'percent', '10');
+    check('it names the figure to reach, not the problem',
+          panelText(w, 403).indexOf('must add up to $5.00') > -1,
+          panelText(w, 403).slice(0, 200));
+    check('and the old wording is gone',
+          panelText(w, 403).indexOf('add up yet') === -1);
   }
 
   console.log('\n— a split that does not add up says so —');
@@ -337,22 +468,22 @@ function amtInput(w, gigId, nth) {
     await sleep();
     w.bandSplits.edit(403, 0, 'percent', '10');
     check('the running total warns as it is typed',
-          panelText(w, 403).indexOf('doesn’t add up yet') > -1,
+          panelText(w, 403).indexOf('must add up to $300.00') > -1,
           panelText(w, 403).slice(0, 160));
     // And on a fresh draw of the same state -- the two paths used to work
     // this out separately, so breaking one left the other telling the truth.
     w.bandSplits.addRow(403);
     check('and on a redraw',
-          panelText(w, 403).indexOf('doesn’t add up yet') > -1,
+          panelText(w, 403).indexOf('must add up to $300.00') > -1,
           panelText(w, 403).slice(0, 160));
     w.bandSplits.removeRow(403, 2);
     w.bandSplits.edit(403, 0, 'percent', '50');
     check('and goes quiet once it does add up',
-          panelText(w, 403).indexOf('doesn’t add up yet') === -1,
+          panelText(w, 403).indexOf('must add up to') === -1,
           panelText(w, 403).slice(0, 160));
     w.bandSplits.addRow(403);
     check('still quiet on a redraw',
-          panelText(w, 403).indexOf('doesn’t add up yet') === -1);
+          panelText(w, 403).indexOf('must add up to') === -1);
   }
 
   console.log('\n— dollars that disagree with the gig pay —');
@@ -370,7 +501,7 @@ function amtInput(w, gigId, nth) {
     await w.artistToggleSplits(403);
     await sleep();
     check('the panel says it does not add up',
-          panelText(w, 403).indexOf('doesn’t add up yet') > -1,
+          panelText(w, 403).indexOf('must add up to') > -1,
           panelText(w, 403).slice(0, 170));
     check('and shows what the lines actually come to',
           panelText(w, 403).indexOf('$200.00') > -1);
@@ -508,13 +639,30 @@ function amtInput(w, gigId, nth) {
     await w.artistToggleSplits(403);
     await sleep();
     w.bandSplits.edit(403, 0, 'payment_handle', '@dana');
+    // A deliberate click locks itself in -- the owner: *"make everything
+    // lock in with Enter key or clicking to another place."*
     w.bandSplits.togglePaid(403, 0);
+    await sleep();
+    const puts = () => calls.filter(c => c.url.indexOf('/splits') > -1
+                                      && c.opts.method === 'PUT');
+    check('pressing Paid saves by itself', puts().length === 1,
+          String(puts().length));
+    const first = JSON.parse(puts()[0].opts.body);
+    check('carrying the handle typed a moment before',
+          first.rows[0].payment_handle === '@dana');
+    check('and the paid flag', first.rows[0].paid === 1);
+
+    // Nothing is dirty now, so a commit is a no-op rather than a second PUT.
+    await w.bandSplits.commit(403);
+    await sleep();
+    check('a commit with nothing pending sends nothing',
+          puts().length === 1, String(puts().length));
+
     await w.bandSplits.save(403);
     await sleep();
-    const put = calls.filter(c => c.url.indexOf('/splits') > -1
-                                && c.opts.method === 'PUT');
-    check('it is sent once', put.length === 1);
-    const body = JSON.parse(put[0].opts.body);
+    const put = puts();
+    check('and the Save button still works', put.length === 2);
+    const body = JSON.parse(put[put.length - 1].opts.body);
     check('with every line', body.rows.length === 2);
     check('the handle', body.rows[0].payment_handle === '@dana');
     check('the paid flag', body.rows[0].paid === 1);

@@ -714,3 +714,269 @@ def test_the_splits_columns_are_locked():
     assert "display:flex;gap:4px;align-items:center;" in js, (
         "and the Other box shares the method cell instead of adding a line "
         "beneath it, so the row height holds as well")
+
+
+# ── tips ──────────────────────────────────────────────────────────────────
+#
+# 2026-11-17, the owner: *"Users need another field next to Total Paid for
+# Tips. So in upper left we have 'Band Splits - $5.00 to divide' make this
+# line have it all: $5.00 + Text Field (example text say 'Tips', force
+# numerals only, auto fill cents as they type) = $5.00 Total Payout"*.
+
+def test_tips_start_at_nothing(seeded):
+    out = bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    assert out["tips_cents"] == 0
+    assert out["divide_cents"] == out["gig_pay_cents"] == 30000
+
+
+def test_tips_are_divided_with_the_pay(seeded):
+    """A band splits the tip jar the same way it splits the fee, so the
+    percentages apply to the sum."""
+    bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    rows = bs.get_splits(artist_id=ARTIST, gig_id=GIG, user=MGR,
+                         db=seeded)["rows"]
+    for r in rows:
+        r["amount_cents"] = None            # derive from the percentages
+    out = bs.save_splits(artist_id=ARTIST, gig_id=GIG,
+                         data={"rows": rows, "tips_cents": 5000},
+                         user=MGR, db=seeded)
+    assert out["tips_cents"] == 5000
+    assert out["divide_cents"] == 35000
+    assert [r["amount_cents"] for r in out["rows"]] == [17500, 17500]
+    assert out["total_cents"] == 35000
+
+
+def test_an_even_split_covers_pay_plus_tips(seeded):
+    bs.save_splits(artist_id=ARTIST, gig_id=GIG,
+                   data={"rows": [], "tips_cents": 1000}, user=MGR, db=seeded)
+    out = bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    assert out["divide_cents"] == 31000
+    assert out["total_cents"] == 31000, "the laid-out lines total the payout"
+
+
+def test_tips_survive_a_save_that_does_not_mention_them(seeded):
+    """The page sends rows on every keystroke-commit; a payload without a
+    tips figure must not wipe the one somebody entered."""
+    bs.save_splits(artist_id=ARTIST, gig_id=GIG,
+                   data={"rows": [], "tips_cents": 2500}, user=MGR, db=seeded)
+    out = bs.save_splits(artist_id=ARTIST, gig_id=GIG,
+                         data={"rows": [{"name": "Dana", "percent": 100}]},
+                         user=MGR, db=seeded)
+    assert out["tips_cents"] == 2500
+    assert out["rows"][0]["amount_cents"] == 32500, "pay plus tips"
+
+
+def test_tips_are_cleared_by_sending_zero(seeded):
+    bs.save_splits(artist_id=ARTIST, gig_id=GIG,
+                   data={"rows": [], "tips_cents": 2500}, user=MGR, db=seeded)
+    out = bs.save_splits(artist_id=ARTIST, gig_id=GIG,
+                         data={"rows": [], "tips_cents": 0}, user=MGR,
+                         db=seeded)
+    assert out["tips_cents"] == 0
+
+
+def test_junk_tips_are_nothing_and_silly_tips_are_capped(seeded):
+    for sent, want in (("abc", 0), (-500, 0), (None, 0),
+                       (99_999_999_99, bs.TIPS_CAP_CENTS)):
+        out = bs.save_splits(artist_id=ARTIST, gig_id=GIG,
+                             data={"rows": [], "tips_cents": sent},
+                             user=MGR, db=seeded)
+        if sent is None:
+            continue            # omitted entirely: the previous value stands
+        assert out["tips_cents"] == want, sent
+
+
+def test_tips_do_not_touch_the_payment_status(seeded):
+    """They share a row because both are the act's notes about one gig's
+    money, but they are independent."""
+    bs.set_payment_status(artist_id=ARTIST, gig_id=GIG,
+                          data={"status": "paid"}, user=MGR, db=seeded)
+    bs.save_splits(artist_id=ARTIST, gig_id=GIG,
+                   data={"rows": [], "tips_cents": 4200}, user=MGR, db=seeded)
+    assert bs.get_payment_statuses(
+        artist_id=ARTIST, user=MGR, db=seeded)["statuses"] == {str(GIG): "paid"}
+    assert bs._tips_cents(seeded, ARTIST, GIG) == 4200
+
+
+def test_tips_can_be_kept_on_a_gig_gigsfill_pays(seeded):
+    """A status cannot be assigned there, but tips can: the band still took
+    them and still has to split them."""
+    seeded.execute(text("""INSERT INTO transactions
+            (gig_id, artist_id, from_user_id, to_user_id, amount_cents,
+             venue_charge_cents, artist_payout_cents, commission_cents,
+             transaction_type, status)
+            VALUES (:g, :a, 910, 910, 40000, 40000, 40000, 0,
+                    'artist_payout', 'paid')"""),
+        {"g": FS_GIG, "a": ARTIST})
+    seeded.commit()
+    out = bs.save_splits(artist_id=ARTIST, gig_id=FS_GIG,
+                         data={"rows": [{"name": "Dana", "percent": 100}],
+                               "tips_cents": 1500},
+                         user=MGR, db=seeded)
+    assert out["divide_cents"] == 41500
+    assert out["rows"][0]["amount_cents"] == 41500
+
+
+def test_the_browser_cannot_invent_money_with_tips_either(seeded):
+    """An amount is still clamped -- to pay plus tips now, not to the pay."""
+    out = bs.save_splits(
+        artist_id=ARTIST, gig_id=GIG,
+        data={"rows": [{"name": "Dana", "percent": 50,
+                        "amount_cents": 900000000}],
+              "tips_cents": 1000},
+        user=MGR, db=seeded)
+    assert out["rows"][0]["amount_cents"] == 31000
+
+
+# ── the panel's own shape ─────────────────────────────────────────────────
+
+def test_the_heading_carries_the_whole_sum():
+    """*"make this line have it all: $5.00 + Tips = $5.00 Total Payout"*."""
+    js = pathlib.Path(ROOT, "app/static/js/band-splits.js").read_text()
+    head = js[js.index("h += '<div style=\"display:flex;justify-content:space-between"):]
+    head = head[:head.index("splitsTotals-")]
+    assert "splitsTips-" in head and "placeholder=\"Tips\"" in head
+    assert "inputmode=\"numeric\"" in head, "numerals only"
+    assert "Total Payout" in head
+    assert "splitsDivide-" in head, "and the sum updates as tips are typed"
+
+
+def test_the_warning_names_the_figure_to_reach():
+    """*"the text 'doesn't add up yet', change to 'Must add up to $5'"*."""
+    js = pathlib.Path(ROOT, "app/static/js/band-splits.js").read_text()
+    fn = js[js.index("function _totalsLine"):]
+    fn = fn[:fn.index("\n  }")]
+    assert "must add up to ' + _money(_divide(st))" in fn
+    # The old wording survives only in the comment that quotes the owner
+    # asking for it to change; it must not reach the page.
+    code = re.sub(r"//.*", "", js)
+    assert "add up yet" not in code
+
+
+def test_every_field_locks_in_on_enter_or_blur():
+    """*"make everything lock in with Enter key or clicking to another
+    place."* One helper, so no field can be built without it."""
+    js = pathlib.Path(ROOT, "app/static/js/band-splits.js").read_text()
+    fn = js[js.index("function _lock(gigId)"):]
+    fn = fn[:fn.index("\n  }")]
+    assert "Enter" in fn and "this.blur()" in fn
+    assert "bandSplits.commit(" in fn
+    # Every input in the table is built with it, and so is the tips box.
+    assert js.count("_lock(gigId)") >= 7
+    commit = js[js.index("commit: function (gigId)"):]
+    commit = commit[:commit.index("\n    },")]
+    assert "!st.dirty" in commit, (
+        "a blur with nothing changed must not fire a save on every tab press")
+    assert "api.save(gigId, true)" in commit, "quiet, so focus is not stolen"
+
+
+def test_the_pay_box_masks_its_own_decimal():
+    """*"Pay can be 6 digits, auto put decimals in and force only 2 digits
+    after decimal."*"""
+    js = pathlib.Path(ROOT, "app/static/js/band-splits.js").read_text()
+    fn = js[js.index("pay: function (gigId, idx, el)"):]
+    fn = fn[:fn.index("\n    },")]
+    assert ".replace(/[^0-9]/g, '')" in fn, "numerals only"
+    assert ".slice(0, 6)" in fn, "six digits"
+    assert "(cents / 100).toFixed(2)" in fn, "always two decimal places"
+    assert "_percentFromAmount(st, idx)" in fn
+    assert "field === 'amount'" not in js, (
+        "and there is no second, unmasked way to type the same figure")
+
+
+def test_the_narrow_columns_went_to_pays_with():
+    """*"% field can be just 3 digits wide. Pay can be 6 digits... Doing this
+    gives us more room for Pays With field."*"""
+    js = pathlib.Path(ROOT, "app/static/js/band-splits.js").read_text()
+    cols = js[js.index("h += '<colgroup>'"):]
+    cols = cols[:cols.index("</colgroup>")]
+    assert 'width:54px"' in cols, "% — three digits"
+    assert 'width:80px"' in cols, "Pay — six digits and a decimal point"
+    assert 'width:26%"' in cols, "Pays With got the room"
+    # And the method select shrinks only when it is sharing the cell.
+    assert "'0 0 84px' : '1 1 auto'" in js, (
+        "just enough for 'Cash App' beside the Which? box")
+
+
+def test_the_splits_control_is_capitalised():
+    """*"Band splits button (capitalize both words)"* -- and it is a real
+    button in its own column now rather than a link under Status."""
+    js = pathlib.Path(ROOT, "app/static/js/artist-stripe-payment.js").read_text()
+    assert ">Band Splits</button>" in js
+    assert "Band splits" not in js
+
+
+# ── the Band Splits column ────────────────────────────────────────────────
+
+def test_a_gig_is_paid_out_only_when_every_line_is_ticked(seeded):
+    """2026-11-17, the owner: *"if user clicks the Paid button on all the
+    band members lines, then this gig has been paid out, so the Band Split
+    column would change to Paid."* One member still owed is still pending --
+    the honest reading, and the useful one."""
+    bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    assert bs.splits_states(seeded, ARTIST) == {GIG: "pending"}
+
+    rows = bs.get_splits(artist_id=ARTIST, gig_id=GIG, user=MGR,
+                         db=seeded)["rows"]
+    rows[0]["paid"] = 1
+    bs.save_splits(artist_id=ARTIST, gig_id=GIG, data={"rows": rows},
+                   user=MGR, db=seeded)
+    assert bs.splits_states(seeded, ARTIST) == {GIG: "pending"}, (
+        "one of two ticked is not paid out")
+
+    rows = bs.get_splits(artist_id=ARTIST, gig_id=GIG, user=MGR,
+                         db=seeded)["rows"]
+    for r in rows:
+        r["paid"] = 1
+    bs.save_splits(artist_id=ARTIST, gig_id=GIG, data={"rows": rows},
+                   user=MGR, db=seeded)
+    assert bs.splits_states(seeded, ARTIST) == {GIG: "paid"}
+
+
+def test_a_gig_with_no_lines_is_not_in_the_states(seeded):
+    """Nothing split yet reads as Pending from its absence, which is its
+    default -- rather than claiming a paid-out gig with no lines."""
+    assert bs.splits_states(seeded, ARTIST) == {}
+
+
+def test_the_states_do_not_leak_between_acts(seeded):
+    bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    seeded.execute(text("INSERT OR IGNORE INTO artists (id, user_id, name) "
+                        "VALUES (411, 912, 'Someone Else')"))
+    seeded.commit()
+    assert bs.splits_states(seeded, 411) == {}
+
+
+def test_the_states_fail_quiet(seeded):
+    """A ledger that cannot be read should leave the column saying Pending,
+    not take the whole Earnings History down with it."""
+    class _Broken:
+        def execute(self, *a, **k):
+            raise RuntimeError("no such table: gig_band_splits")
+    assert bs.splits_states(_Broken(), ARTIST) == {}
+
+
+def test_earnings_history_carries_the_split_state(seeded):
+    bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    row = sc.get_artist_transactions(artist_id=ARTIST, user=MGR, db=seeded)[0]
+    assert row["splits_state"] == "pending"
+    rows = bs.get_splits(artist_id=ARTIST, gig_id=GIG, user=MGR,
+                         db=seeded)["rows"]
+    for r in rows:
+        r["paid"] = 1
+    bs.save_splits(artist_id=ARTIST, gig_id=GIG, data={"rows": rows},
+                   user=MGR, db=seeded)
+    row = sc.get_artist_transactions(artist_id=ARTIST, user=MGR, db=seeded)[0]
+    assert row["splits_state"] == "paid"
+
+
+def test_the_splits_moved_out_of_the_status_dropdown():
+    """They have a column of their own now, so the dropdown is two states
+    again. One way in beats two."""
+    js = pathlib.Path(ROOT, "app/static/js/artist-stripe-payment.js").read_text()
+    cell = js[js.index("} else if (t.self_paid) {"):]
+    cell = cell[:cell.index("} else {")]
+    assert 'value="splits"' not in cell
+    assert "Calculate Band Splits" not in re.sub(r"//.*", "", cell)
+    # And the panel's own row still spans the whole table.
+    assert 'colspan="8"' in js

@@ -23,7 +23,7 @@ function check(name, cond, extra) {
   else { failures++; console.log('  FAIL ' + name + (extra ? '  — ' + extra : '')); }
 }
 
-async function build({ artists, venues, pathname }) {
+async function build({ artists, venues, pathname, isAdmin }) {
   const dom = new JSDOM(
     '<!doctype html><html><head></head><body>' +
     '<div class="header-actions"></div></body></html>',
@@ -32,7 +32,9 @@ async function build({ artists, venues, pathname }) {
   const w = dom.window;
   w.fetch = async (url) => {
     const body =
-      url.indexOf('/api/me') === 0 ? { id: 1, first_name: 'Jo', last_name: 'Q' }
+      url.indexOf('/api/me') === 0
+        ? { id: 1, first_name: 'Jo', last_name: 'Q',
+            is_admin: isAdmin === undefined ? 'false' : isAdmin }
       : url.indexOf('/api/my/artists') === 0 ? artists
       : url.indexOf('/api/my/venues') === 0 ? venues
       : {};
@@ -153,6 +155,43 @@ const V2 = [{ id: 7, venue_name: 'Wolfe Canyon', name: 'Wolfe Canyon' },
     check('the menu still renders', labels(w).includes('My Profile'),
           'a dead entity endpoint must not cost the person their Sign Out');
     check('with no entity rows', !labels(w).includes('My Artists'));
+  }
+
+  console.log('\n— the Admin link —');
+  {
+    const w = await build({ artists: [], venues: [], isAdmin: 'true' });
+    const items = labels(w);
+    check('an admin gets it', items.includes('Admin'));
+    check('at the very top', items[0] === 'Admin',
+          'the owner: "put it at the very top with a separator line under it"');
+    const menu = w.document.querySelector('.user-dropdown-menu');
+    const kids = Array.from(menu.children);
+    check('with a separator under it',
+          kids[0].tagName === 'A' && kids[0].textContent.trim() === 'Admin'
+          && kids[1].className === 'divider',
+          kids.slice(0, 2).map(k => k.tagName + '.' + k.className).join(','));
+    check('and it goes to the admin page',
+          (kids[0].getAttribute('href') || '').indexOf('/app/admin.html') === 0);
+  }
+
+  console.log('\n— a user who is not an admin —');
+  {
+    const w = await build({ artists: [], venues: [] });
+    check('does not see it', !labels(w).includes('Admin'));
+  }
+
+  console.log('\n— is_admin as the string "false" —');
+  {
+    // The literal string 'false' is truthy in JS, which is how this goes
+    // wrong: a truthiness test would hand every user the admin link.
+    const w = await build({ artists: [], venues: [], isAdmin: 'false' });
+    check('is still not an admin', !labels(w).includes('Admin'));
+    const w2 = await build({ artists: [], venues: [], isAdmin: 0 });
+    check('nor is 0', !labels(w2).includes('Admin'));
+    const w3 = await build({ artists: [], venues: [], isAdmin: 1 });
+    check('while 1 is', labels(w3).includes('Admin'));
+    const w4 = await build({ artists: [], venues: [], isAdmin: true });
+    check('and so is true', labels(w4).includes('Admin'));
   }
 
   console.log('\n— the rename —');

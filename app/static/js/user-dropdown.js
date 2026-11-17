@@ -245,6 +245,20 @@ async function initUserDropdown() {
       + entitySection('My Venues', userVenues, 'my-venues',
                       it => '/app/venue-create-gigs.html?venue_id=' + encodeURIComponent(it.id));
 
+    // 2026-11-17, the owner: *"upper right corner, 'Admin' link, let's move
+    // this under the pulldown menu, put it at the very top with a separator
+    // line under it."* It lived as a header button on user-profile.html
+    // alone; in the menu it reaches all ten pages that carry the header,
+    // which is where an admin actually wants it.
+    // `is_admin` has had four forms -- true, 'true', 1, '1' -- and the
+    // literal string 'false' is truthy in JS, so this is spelt out rather
+    // than tested for truthiness (see CLAUDE.md).
+    const _isAdmin = user.is_admin === true || user.is_admin === 'true'
+                  || user.is_admin === 1 || user.is_admin === '1';
+    const adminLink = _isAdmin
+      ? '<a href="/app/admin.html">Admin</a>\n        <div class="divider"></div>\n        '
+      : '';
+
     // Create dropdown HTML
     const dropdown = document.createElement('div');
     dropdown.className = 'user-dropdown';
@@ -254,7 +268,7 @@ async function initUserDropdown() {
         <span class="dropdown-arrow">▼</span>
       </button>
       <div class="user-dropdown-menu">
-        <a href="/app/user-profile.html">My Profile</a>
+        ${adminLink}<a href="/app/user-profile.html">My Profile</a>
         ${entityLinks}        <div class="divider"></div>
         <a href="#" onclick="openHelpModal(event)">Help</a>
         <a href="#" onclick="openFeedbackModal(event)">Feedback</a>

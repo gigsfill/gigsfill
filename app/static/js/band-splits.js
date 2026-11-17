@@ -28,8 +28,18 @@
     });
   };
 
-  // Per-gig working copy. The page is a scratchpad until Save is pressed, so
-  // nothing here is written back until the manager asks for it.
+  // Attributes that make a field "lock in" -- 2026-11-17, the owner: *"make
+  // everything lock in with Enter key or clicking to another place."* Enter
+  // blurs the field, and the blur is what saves, so there is one path to the
+  // server rather than two that can disagree. Written once here instead of
+  // being pasted onto eight inputs.
+  function _lock(gigId) {
+    return ' onkeydown="if(event.key===&#39;Enter&#39;){event.preventDefault();this.blur();}"'
+      + ' onblur="bandSplits.commit(' + gigId + ')"';
+  }
+
+  // Per-gig working copy. Edits are kept here and written back when a field
+  // is left or Enter is pressed.
   var _state = {};        // gigId -> { pay_cents, rows[], methods[], dirty }
 
   function _artistId() {
@@ -66,6 +76,7 @@
     var data = await res.json();
     _state[gigId] = {
       pay_cents: Number(data.gig_pay_cents) || 0,
+      tips_cents: Number(data.tips_cents) || 0,
       rows: (data.rows || []).map(function (r) {
         return {
           id: r.id, member_id: r.member_id, name: r.name || '',
@@ -86,11 +97,17 @@
 
   // ── arithmetic ──────────────────────────────────────────────────────────
 
+  // Everything is divided from the fee PLUS the tip jar: a band splits the
+  // tips the same way it splits the pay.
+  function _divide(st) {
+    return (Number(st.pay_cents) || 0) + (Number(st.tips_cents) || 0);
+  }
+
   // Dollars from percentages, with the remainder spread a cent at a time so
-  // the lines total the gig pay EXACTLY. A tool that is a cent out is a tool
+  // the lines total the payout EXACTLY. A tool that is a cent out is a tool
   // nobody trusts with the next gig.
   function _recalcFromPercent(st) {
-    var total = st.pay_cents;
+    var total = _divide(st);
     var raw = st.rows.map(function (r) { return total * (Number(r.percent) || 0) / 100; });
     var floored = raw.map(function (v) { return Math.floor(v); });
     var sum = floored.reduce(function (a, b) { return a + b; }, 0);
@@ -108,8 +125,9 @@
 
   function _percentFromAmount(st, idx) {
     var r = st.rows[idx];
-    r.percent = st.pay_cents > 0
-      ? Math.round((r.amount_cents / st.pay_cents) * 1000000) / 10000
+    var total = _divide(st);
+    r.percent = total > 0
+      ? Math.round((r.amount_cents / total) * 1000000) / 10000
       : 0;
   }
 
@@ -125,14 +143,18 @@
   // breaking one copy left the other still telling the truth.
   function _addsUp(st) {
     var t = _totals(st);
-    return Math.abs(t.percent - 100) <= 0.011 && t.cents === st.pay_cents;
+    return Math.abs(t.percent - 100) <= 0.011 && t.cents === _divide(st);
   }
 
   // And one line that says so, so the two paths cannot word it differently.
+  // 2026-11-17, the owner: *"the text 'doesn't add up yet', change to
+  // 'Must add up to $5' or whatever the Total Paid should be."* Naming
+  // the figure beats naming the problem -- it says what to type next.
   function _totalsLine(st) {
     var t = _totals(st);
     return t.percent.toFixed(2).replace(/\.00$/, '') + '% \u00b7 ' + _money(t.cents)
-      + (_addsUp(st) ? ' \u2713' : ' \u2014 doesn\u2019t add up yet');
+      + (_addsUp(st) ? ' \u2713'
+                     : ' \u2014 must add up to ' + _money(_divide(st)));
   }
 
   // ── render ──────────────────────────────────────────────────────────────
@@ -154,13 +176,35 @@
 
     var h = '<div style="background:var(--bg);border:1px solid var(--border);'
       + 'border-radius:8px;padding:14px;">';
-    h += '<div style="display:flex;justify-content:space-between;align-items:baseline;'
+    // The heading carries the whole sum, on the owner's instruction:
+    // *"in upper left we have 'Band Splits - $5.00 to divide' make this line
+    // have it all: $5.00 + Text Field (example text say 'Tips', force
+    // numerals only, auto fill cents as they type) = $5.00 Total Payout"*.
+    // The tips box is a cents-first mask -- typing 500 reads $5.00 -- so
+    // there is no decimal point to get wrong mid-gig.
+    h += '<div style="display:flex;justify-content:space-between;align-items:center;'
       + 'flex-wrap:wrap;gap:8px;margin-bottom:4px;">'
-      + '<div style="font-size:0.8rem;font-weight:700;color:var(--text-white);">'
-      + 'Band Splits <span style="font-weight:400;color:var(--text-gray);">— '
-      + _money(st.pay_cents) + ' to divide</span></div>'
-      + '<div style="font-size:0.72rem;color:' + (off ? '#f59e0b' : '#10b981')
-      + ';font-weight:600;text-align:right;min-width:210px;">'
+      + '<div style="font-size:0.8rem;font-weight:700;color:var(--text-white);'
+      + 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;">'
+      + '<span>Band Splits</span>'
+      + '<span style="font-weight:400;color:var(--text-gray);">—</span>'
+      + '<span>' + _money(st.pay_cents) + '</span>'
+      + '<span style="font-weight:400;color:var(--text-gray);">+</span>'
+      + '<input id="splitsTips-' + gigId + '" value="'
+      + (st.tips_cents ? _money(st.tips_cents) : '') + '" placeholder="Tips"'
+      + ' inputmode="numeric" data-tooltip="Tips the band took that night.&#10;'
+      + 'Type the digits \u2014 500 reads $5.00 \u2014 and they are divided with the pay."'
+      + ' style="background:var(--card);border:1px solid var(--border);border-radius:5px;'
+      + 'color:var(--text);font-size:0.75rem;padding:4px 7px;width:84px;text-align:right;"'
+      + ' oninput="bandSplits.tips(' + gigId + ',this)"'
+      + _lock(gigId) + '>'
+      + '<span style="font-weight:400;color:var(--text-gray);">=</span>'
+      + '<span id="splitsDivide-' + gigId + '">' + _money(_divide(st)) + '</span>'
+      + '<span style="font-weight:400;color:var(--text-gray);">Total Payout</span>'
+      + '</div>'
+      + '<div id="splitsTotals-' + gigId + '" style="font-size:0.72rem;color:'
+      + (off ? '#f59e0b' : '#10b981')
+      + ';font-weight:600;text-align:right;min-width:230px;">'
       + _totalsLine(st) + '</div></div>';
     // The sentence that keeps this honest.
     h += '<p style="margin:0 0 12px;font-size:0.7rem;color:var(--text-muted);line-height:1.5;">'
@@ -181,13 +225,19 @@
       // the row. Fixed layout reads these widths and ignores the content.
       h += '<div style="overflow-x:auto;"><table style="width:100%;'
         + 'border-collapse:collapse;min-width:760px;table-layout:fixed;">';
+      // 2026-11-17, the owner: *"let's make the % and Pay fields both less
+      // wide, they don't need to waste so much room. % field can be just 3
+      // digits wide. Pay can be 6 digits... Doing this gives us more room
+      // for Pays With field."* So the two number columns are sized in px for
+      // the digits they hold, and the slack goes to Pays With, which has to
+      // fit a dropdown AND a free-text box side by side.
       h += '<colgroup>'
-        + '<col style="width:19%">'     // Band Member
-        + '<col style="width:16%">'     // Pays With
-        + '<col style="width:21%">'     // Send To
-        + '<col style="width:9%">'      // %
-        + '<col style="width:11%">'     // Pay
-        + '<col style="width:14%">'     // Paid Date
+        + '<col style="width:21%">'     // Band Member
+        + '<col style="width:26%">'     // Pays With  (select + "Which?")
+        + '<col style="width:23%">'     // Send To
+        + '<col style="width:54px">'    // %     — 3 digits
+        + '<col style="width:80px">'    // Pay   — 6 digits, 0000.00
+        + '<col style="width:120px">'   // Paid Date
         + '<col style="width:76px">'    // Paid
         + '<col style="width:30px">'    // the x that drops a line
         + '</colgroup>';
@@ -208,34 +258,50 @@
         // live recalc that updates row 0 writes into the <th> row.
         h += '<tr class="gf-split-row">';
         h += '<td style="padding:3px 6px;"><input value="' + _esc(r.name) + '" style="' + inp
-          + '" oninput="bandSplits.edit(' + gigId + ',' + i + ',\'name\',this.value)"></td>';
+          + '" oninput="bandSplits.edit(' + gigId + ',' + i + ',\'name\',this.value)"'
+          + _lock(gigId) + '></td>';
         // The select and the "Which?" box share one row inside the cell,
         // so picking Other changes neither the column width nor the row
         // height -- it only splits the space already reserved here.
         h += '<td style="padding:3px 6px;"><div style="display:flex;gap:4px;align-items:center;">'
           + '<select class="gf-dark-select" style="font-size:0.75rem;'
-          + 'padding:5px 20px 5px 6px;min-width:0;flex:'
-          + (r.payment_method === 'other' ? '0 0 52%' : '1 1 auto') + ';"'
+          // Just enough for "Cash App" once the "Which?" box is sharing the
+          // cell -- the owner: *"make the dropdown a bit smaller, just
+          // enough to show Cash App, then this gives the Which? text box a
+          // little more room to enter data."*
+          + 'padding:5px 18px 5px 6px;min-width:0;flex:'
+          + (r.payment_method === 'other' ? '0 0 84px' : '1 1 auto') + ';"'
           + ' onchange="bandSplits.edit(' + gigId + ',' + i
           + ',\'payment_method\',this.value)">' + _methodOptions(st, r) + '</select>'
           + (r.payment_method === 'other'
               ? '<input value="' + _esc(r.payment_method_other) + '" placeholder="Which?" style="'
                 + inp + 'flex:1 1 auto;min-width:0;" oninput="bandSplits.edit(' + gigId + ',' + i
-                + ',\'payment_method_other\',this.value)">'
+                + ',\'payment_method_other\',this.value)"'
+                + _lock(gigId) + '>'
               : '')
           + '</div></td>';
         h += '<td style="padding:3px 6px;"><input value="' + _esc(r.payment_handle)
           + '" placeholder="@handle" style="' + inp + '" oninput="bandSplits.edit('
-          + gigId + ',' + i + ',\'payment_handle\',this.value)"></td>';
-        h += '<td style="padding:3px 6px;width:78px;"><input type="number" min="0" max="100" step="0.01" value="'
-          + (Math.round(r.percent * 100) / 100) + '" style="' + inp
-          + '" oninput="bandSplits.edit(' + gigId + ',' + i + ',\'percent\',this.value)"></td>';
-        h += '<td style="padding:3px 6px;width:92px;"><input value="'
+          + gigId + ',' + i + ',\'payment_handle\',this.value)"'
+          + _lock(gigId) + '></td>';
+        h += '<td style="padding:3px 4px;"><input type="number" min="0" max="100" step="0.01"'
+          + ' maxlength="6" value="' + (Math.round(r.percent * 100) / 100)
+          + '" style="' + inp + 'text-align:right;padding:5px 4px;"'
+          + ' oninput="bandSplits.edit(' + gigId + ',' + i + ',\'percent\',this.value)"'
+          + _lock(gigId) + '></td>';
+        // *"Pay can be 6 digits, auto put decimals in and force only 2
+        // digits after decimal"* -- the same cents-first mask as the tips
+        // box: the digits fill from the right and the decimal point is never
+        // typed, so it cannot be typed wrong.
+        h += '<td style="padding:3px 4px;"><input inputmode="numeric" value="'
           + ((r.amount_cents || 0) / 100).toFixed(2) + '" style="' + inp
-          + '" oninput="bandSplits.edit(' + gigId + ',' + i + ',\'amount\',this.value)"></td>';
-        h += '<td style="padding:3px 6px;width:130px;"><input type="date" value="'
+          + 'text-align:right;padding:5px 5px;"'
+          + ' oninput="bandSplits.pay(' + gigId + ',' + i + ',this)"'
+          + _lock(gigId) + '></td>';
+        h += '<td style="padding:3px 6px;"><input type="date" value="'
           + _esc(String(r.paid_date || '').slice(0, 10)) + '" style="' + inp
-          + '" oninput="bandSplits.edit(' + gigId + ',' + i + ',\'paid_date\',this.value)"></td>';
+          + '" oninput="bandSplits.edit(' + gigId + ',' + i + ',\'paid_date\',this.value)"'
+          + _lock(gigId) + '></td>';
         // Dark until it is pressed, then unmistakable — the owner asked for
         // exactly that: *"a Paid button that is darkened, but when clicked is
         // highlighted and obvious this band member was paid."*
@@ -273,6 +339,33 @@
     h += '<button onclick="artistToggleSplits(' + gigId + ')" style="' + btn + '">Close</button>';
     h += '</div></div>';
     body.innerHTML = h;
+    _syncRowState(gigId);
+  }
+
+  /**
+   * The Band Splits cell up in the earnings row, kept in step as lines are
+   * ticked. 2026-11-17, the owner: *"if user clicks the Paid button on all
+   * the band members lines, then this gig has been paid out, so the Band
+   * Split column would change to Paid."*
+   *
+   * Patched in place rather than by redrawing the table, because the table
+   * redraw closes this panel -- and the person is still working in it.
+   * Paid means EVERY line is ticked: one member still owed is still pending.
+   */
+  function _syncRowState(gigId) {
+    var st = _state[gigId];
+    if (!st) return;
+    var paid = st.rows.length > 0 && st.rows.every(function (r) { return !!r.paid; });
+    var state = paid ? 'paid' : 'pending';
+    (window._artistEarnData || []).forEach(function (t) {
+      if (Number(t.gig_id) === Number(gigId)) t.splits_state = state;
+    });
+    var cell = document.getElementById('splitsState-' + gigId);
+    if (cell) {
+      cell.textContent = paid ? '\u2713 Paid' : 'Pending';
+      cell.style.color = paid ? '#10b981' : 'var(--text-muted)';
+      cell.style.borderColor = paid ? 'rgba(16,185,129,0.45)' : 'var(--border)';
+    }
   }
 
   function _msg(gigId, text, color) {
@@ -292,14 +385,60 @@
         r.percent = Math.max(0, Math.min(100, Number(value) || 0));
         _recalcFromPercent(st);
         _renderTotalsOnly(gigId);
-      } else if (field === 'amount') {
-        r.amount_cents = Math.max(0, Math.round((Number(value) || 0) * 100));
-        _percentFromAmount(st, idx);
-        _renderTotalsOnly(gigId);
       } else {
+        // The Pay box has its own masked handler, `pay()`. There is no
+        // dollars-as-typed branch here any more: two ways of entering the
+        // same figure is two ways to round it differently.
+
         r[field] = value;
         if (field === 'payment_method') _render(gigId);   // "Other" box appears
       }
+    },
+    /**
+     * The tips box: digits only, filling cents from the right, so typing
+     * 500 reads $5.00. No decimal point to put in the wrong place while
+     * counting a jar at 1am.
+     */
+    tips: function (gigId, el) {
+      var st = _state[gigId];
+      if (!st || !el) return;
+      var digits = String(el.value || '').replace(/[^0-9]/g, '').slice(0, 9);
+      st.tips_cents = digits ? parseInt(digits, 10) : 0;
+      st.dirty = true;
+      // Shown back formatted, with the caret left at the end -- which is
+      // where a cents-first mask always types.
+      el.value = st.tips_cents ? _money(st.tips_cents) : '';
+      try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) {}
+      // The shares stay as they are; what each share is WORTH moves.
+      _recalcFromPercent(st);
+      _renderTotalsOnly(gigId);
+    },
+    /**
+     * The Pay box, masked the same way as Tips: six digits at most, cents
+     * filling from the right, always two decimal places. Percent follows
+     * from the figure.
+     */
+    pay: function (gigId, idx, el) {
+      var st = _state[gigId];
+      if (!st || !st.rows[idx] || !el) return;
+      var digits = String(el.value || '').replace(/[^0-9]/g, '').slice(0, 6);
+      var cents = digits ? parseInt(digits, 10) : 0;
+      st.rows[idx].amount_cents = cents;
+      _percentFromAmount(st, idx);
+      st.dirty = true;
+      el.value = (cents / 100).toFixed(2);
+      try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) {}
+      _renderTotalsOnly(gigId);
+    },
+    /**
+     * Enter, or clicking away. Writes whatever is in hand to the server and
+     * says so -- without redrawing the panel, which would take the focus
+     * away from wherever the person has just tabbed to.
+     */
+    commit: function (gigId) {
+      var st = _state[gigId];
+      if (!st || !st.dirty) return;
+      return api.save(gigId, true);
     },
     togglePaid: function (gigId, idx) {
       var st = _state[gigId];
@@ -313,7 +452,7 @@
       if (r.paid && !r.paid_date) r.paid_date = _today();
       st.dirty = true;
       _render(gigId);
-      _msg(gigId, 'Not saved yet', '#f59e0b');
+      api.commit(gigId);
     },
     /**
      * Who else played tonight. Offers the band list first -- a sub who
@@ -385,7 +524,7 @@
       st.dirty = true;
       if (typeof window.closeAllModals === 'function') window.closeAllModals();
       _render(gigId);
-      _msg(gigId, 'Not saved yet', '#f59e0b');
+      api.commit(gigId);
     },
     forgetMember: async function (gigId, memberId) {
       try {
@@ -401,6 +540,7 @@
       st.rows.splice(idx, 1);
       st.dirty = true;
       _render(gigId);
+      api.commit(gigId);
     },
     evenSplit: function (gigId) {
       var st = _state[gigId];
@@ -410,9 +550,9 @@
       _recalcFromPercent(st);
       st.dirty = true;
       _render(gigId);
-      _msg(gigId, 'Not saved yet', '#f59e0b');
+      api.commit(gigId);
     },
-    save: async function (gigId) {
+    save: async function (gigId, quiet) {
       var st = _state[gigId];
       var aid = _artistId();
       if (!st || !aid) return;
@@ -421,7 +561,8 @@
         var res = await fetch('/api/artists/' + aid + '/gigs/' + gigId + '/splits', {
           method: 'PUT', credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ rows: st.rows.map(function (r) {
+          body: JSON.stringify({ tips_cents: st.tips_cents || 0,
+                                 rows: st.rows.map(function (r) {
             return {
               member_id: r.member_id, name: r.name,
               payment_method: r.payment_method,
@@ -438,7 +579,12 @@
           throw new Error(detail);
         }
         await _load(gigId, false);
-        _render(gigId);
+        // A quiet save keeps the focus where the person put it: they are
+        // mid-edit, tabbing from field to field, and a redraw under their
+        // hands is worse than a stale pixel.
+        if (quiet) { _renderTotalsOnly(gigId); } else { _render(gigId); }
+        _state[gigId].dirty = false;
+        _syncRowState(gigId);
         var t = _totals(_state[gigId]);
         var ok = _addsUp(_state[gigId]);
         _msg(gigId, ok
@@ -459,11 +605,13 @@
     var body = document.getElementById('splitsBody-' + gigId);
     if (!st || !body) return;
     var off = !_addsUp(st);
-    var head = body.querySelector('div > div > div:last-child');
+    var head = document.getElementById('splitsTotals-' + gigId);
     if (head) {
       head.textContent = _totalsLine(st);
       head.style.color = off ? '#f59e0b' : '#10b981';
     }
+    var divide = document.getElementById('splitsDivide-' + gigId);
+    if (divide) divide.textContent = _money(_divide(st));
     var rows = body.querySelectorAll('tr.gf-split-row');
     st.rows.forEach(function (r, i) {
       var tr = rows[i];

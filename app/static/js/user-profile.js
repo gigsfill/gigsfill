@@ -198,14 +198,9 @@ async function loadUserSettings() {
     // is filed per artist, on that artist's Legal/Taxes tab, which is the
     // only copy any payout or 1099 actually reads.
 
-    // v79: Show admin button if user is admin.
-    // Audit fix (May 2026): handle every form `is_admin` has had — true,
-    // 'true', 1, '1'. Post-migration values are 0/1; legacy was 'true'/'false'.
-    if (user.is_admin === true || user.is_admin === 'true'
-        || user.is_admin === 1 || user.is_admin === '1') {
-      const adminBtn = document.getElementById('adminButton');
-      if (adminBtn) adminBtn.style.display = 'inline-block';
-    }
+    // 2026-11-17: the Admin link moved into the header dropdown
+    // (user-dropdown.js), which puts it on every page instead of this one,
+    // so there is no button here to reveal any more.
     
     const firstName = document.getElementById('firstName');
     const lastName = document.getElementById('lastName');
