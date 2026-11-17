@@ -222,6 +222,21 @@ def test_a_pending_venue_is_listed_on_the_artists_venues_tab():
     assert ">Pending<" not in js, '"Pending" alone reads as a pending gig'
 
 
+def test_the_venues_my_artists_tab_lists_pending_requests():
+    """2026-11-17, the owner: "My Artists tab, we should add another option to
+    the left of 'preferred Status Denied' button, add 'Preferred Status
+    Pending', and list all artists that the venue hasn't approved or denied
+    yet." The count and the filter both already existed; no bubble turned it
+    on, so the artists waiting on a decision were reachable from nowhere."""
+    js = pathlib.Path(ROOT, "app/static/js/my-artists.js").read_text()
+    assert "new Set(['preferred', 'pending'])" in js
+    assert "Preferred Status Pending" in js
+    assert "stats.pending > 0 ?" in js
+    # To the LEFT of Denied, as asked.
+    assert js.index("Preferred Status Pending") < js.index("Preferred Status Denied")
+    assert "this.activeFilters.has('pending') && artist.preferred_status === 'pending'" in js
+
+
 def test_the_backend_already_returns_a_pending_venue_with_no_gigs():
     """The row was never missing — `get_artist_venues` adds a venue that has
     a preferred row and no gigs. Only the UI dropped it."""

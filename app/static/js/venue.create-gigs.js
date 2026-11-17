@@ -3308,6 +3308,14 @@ async function renderCalendar() {
     msgBtn.textContent = 'Message Artist';
     msgBtn.onclick = () => { if (typeof openMessageModal === 'function') openMessageModal(gig.id, _aname, _aid); };
 
+    // Rate Artist needs a night that happened. This function has no callers
+    // today (2026-11-17), which is the only reason it was not part of the
+    // report -- gated anyway, so wiring it up cannot reintroduce the hole.
+    const _gigPast = (function () {
+      try {
+        return String(gig.date || '') < new Date().toISOString().slice(0, 10);
+      } catch (e) { return false; }
+    })();
     const rateBtn = document.createElement('button');
     rateBtn.id = '_rateArtistBtn';
     rateBtn.className = 'btn ghost _rateArtistBtn';
@@ -3316,6 +3324,7 @@ async function renderCalendar() {
     rateBtn.dataset.artistId = _aid;
     rateBtn.onclick = () => { if (typeof openReviewModal === 'function') openReviewModal({ artistId: _aid, artistName: gig.artist_name, gigId: gig.id, gigDate: gig.date, gigTitle: gig.title }); };
     _checkAndMarkArtistReviewed(rateBtn, _aid);
+    if (!_gigPast) rateBtn.style.display = 'none';
 
     // Insert at front of modal-actions (before Flyer button)
     modalActions.insertBefore(rateBtn, modalActions.firstChild);

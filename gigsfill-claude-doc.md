@@ -8,6 +8,22 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-17h (Only a night that happened can be rated; Preferred Status Pending):**
+
+  The owner: *"'Rate Venue' and 'Rate Artist' buttons/options...Only artists that have completed a gig should be shown the Rate Venue button, and vice versa. We don't want disgruntled artists who have not played at a venue posting about how venue won't let them play or whatever...Put a gate on it, everywhere this button is shown."* And: *"My Artists tab, we should add another option to the left of 'preferred Status Denied' button, add 'Preferred Status Pending', and list all artists that the venue hasn't approved or denied yet."*
+
+  **Everywhere included the endpoints, which is where it mattered.** Both GENERAL review endpoints (`gig_id IS NULL`) took any (venue, artist) pair from anyone with access to one side: a venue could rate an artist it had just denied, an artist could rate a venue it had never played. Both per-gig endpoints checked the booking but not the **date** — `gigs.status` is `'booked'` from the moment it is booked — so either side could rate the other for a gig next month. Hiding a button leaves the POST open, and the POST writes the star that moves a public average.
+
+  `reviews.has_completed_gig(db, venue_id, artist_id)` is the one rule: **a booked slot on a gig whose date has passed.** The slot, because on a multi-slot night only that artist's own slot says they played and every cancel path moves a slot off `'booked'`; the date, for the reason above. It **fails closed** — a gate that cannot read the database has not proved anything. `GET /api/reviews/eligibility?venue_id=&artist_id=` exposes the same answer for a surface that holds neither list payload's flag.
+
+  **The test that counts review writers found a fifth.** `_submit_venue_review_general` is a shared helper behind three more routes, one of them on a path registered **twice** in the file (FastAPI matches the first, so the second is unreachable — until someone reorders it). Gating the helper covers all three; gating per caller would have left the unreachable one armed.
+
+  **And a latent bug one layer down.** `db.py` declares `artist_reviews.gig_id` **NOT NULL** while `submit_general_review` inserts NULL for a general review — so on any database created from that DDL the venue's Rate Artist button would 500 on every attempt. Production is unaffected only because its table predates the line and `CREATE TABLE IF NOT EXISTS` never rewrites one; a fresh deployment or the Postgres migration would have hit it. Fixed in `db.py`, in the lazy creator in `reviews.py`, and in `conftest.py`, which had mirrored the wrong one.
+
+  **The buttons** now read `has_completed_gig`, stamped by the same rule: on every row of the venue's roster (after all three row shapes — preferred, banned, non-preferred — because a missing flag reads as ineligible and would have hidden the button from exactly the artists who HAVE played and carry no preferred row), and on every venue in the artist's list. Absent reads as ineligible. The gig modal's per-slot Rate Artist moved inside `isPast`, where the Rate Venue button opposite it has always been, and the unreferenced `_injectVenueActionButtons` was gated too so wiring it up cannot reintroduce the hole.
+
+  **Preferred Status Pending** joins the My Artists bubbles, to the left of Denied and on by default — `stats.pending` and the filter both already existed, so the artists waiting on a decision were reachable from no bubble at all. 1954 passing (+20), 14 node suites green.
+
 - **2026-11-17g (A preferred request: the 15-second wait, the doubled event, the missing row):**
 
   Three things in one message. *"Test Artist New, asking for Preferred artists staus for Venue Demo...stuck on 'Sending Request' for about 15 seconds before it completed"* · *"artist page, Venues tab, shouldn't we list venues that the artist is asking for preferred status here?"* · *"Venue page, in Activity Center, I'm showing two events for same action?"*

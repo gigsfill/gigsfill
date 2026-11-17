@@ -37,7 +37,9 @@ def _ensure_artist_reviews_table(db):
     try:
         db.execute(text("""CREATE TABLE IF NOT EXISTS artist_reviews (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                gig_id INTEGER NOT NULL,
+                -- Nullable: a general review is `gig_id IS NULL`, which is
+                -- what `submit_general_review` writes. See db.py.
+                gig_id INTEGER,
                 venue_id INTEGER NOT NULL,
                 artist_id INTEGER NOT NULL,
                 reviewer_user_id INTEGER NOT NULL,
@@ -67,6 +69,84 @@ def _ensure_artist_reviews_table(db):
 
 
 # ── SUBMIT REVIEW ──────────────────────────────────────────────────────────────
+
+# ── who may review whom ──────────────────────────────────────────────────────
+
+# The message a refused review gets, in both directions. Said once so the two
+# sides cannot drift into explaining the same rule differently.
+NO_GIG_ARTIST = ("You can review a venue once you have played a gig there. "
+                 "Reviews are for nights that actually happened.")
+NO_GIG_VENUE = ("You can review an artist once they have played a gig at your "
+                "venue. Reviews are for nights that actually happened.")
+
+
+def has_completed_gig(db, venue_id, artist_id) -> bool:
+    """Did this artist actually play this venue, on a night that has passed?
+
+    2026-11-17, the owner: *"Only artists that have completed a gig should be
+    shown the Rate Venue button, and vice versa. We don't want disgruntled
+    artists who have not played at a venue posting about how venue won't let
+    them play or whatever... Put a gate on it, everywhere this button is
+    shown."*
+
+    Everywhere includes the endpoints, not only the buttons: both GENERAL
+    review endpoints (`gig_id IS NULL`) took any (venue, artist) pair from
+    anyone with access to one side, so a venue could rate an artist it had
+    just denied and an artist could rate a venue it had never played. Hiding
+    a button leaves the POST open, and the POST is what writes the star that
+    moves a public average.
+
+    The test is a BOOKED slot on a gig whose date has passed:
+
+      * the slot, not the gig -- a multi-slot night only means this artist
+        played if THEIR slot was booked, and every cancel path moves the slot
+        off 'booked', so a cancelled night cannot qualify,
+      * the date, because `gigs.status` stays 'booked' for a gig that has not
+        happened yet, which is how the per-gig endpoint let a venue rate an
+        artist for next month,
+      * `date('now')` is UTC, so eligibility can arrive a few hours before a
+        late set finishes and a gig that ended this evening may not count
+        until tomorrow. Both are harmless next to the thing being prevented,
+        and the alternative is a per-venue timezone lookup inside a gate.
+
+    Fails CLOSED. A gate that cannot read the database has not proved
+    anything, and the cost of a false negative is a button that reappears
+    tomorrow.
+    """
+    try:
+        row = db.execute(
+            text("""SELECT 1
+                      FROM gig_slots gs
+                      JOIN gigs g ON g.id = gs.gig_id
+                     WHERE gs.artist_id = :aid
+                       AND g.venue_id = :vid
+                       AND gs.status = 'booked'
+                       AND g.date < date('now')
+                     LIMIT 1"""),
+            {"aid": int(artist_id), "vid": int(venue_id)}
+        ).first()
+        return bool(row)
+    except Exception as err:
+        logger.warning("[REVIEWS] eligibility check failed for venue %s "
+                       "artist %s: %s", venue_id, artist_id, err)
+        return False
+
+
+@router.get("/api/reviews/eligibility")
+def review_eligibility(venue_id: int, artist_id: int,
+                       user=Depends(get_current_user), db=Depends(get_db)):
+    """Whether this pair may review each other yet.
+
+    For a surface that holds neither list payload's flag. Readable by either
+    side of the pair -- it says nothing but yes or no about two ids the caller
+    already has -- and the answer is the same one the POSTs enforce, from the
+    same function.
+    """
+    ok = has_completed_gig(db, venue_id, artist_id)
+    return {"eligible": ok,
+            "reason": None if ok else "no completed gig at this venue"}
+
+
 @router.post("/api/venues/{venue_id}/gigs/{gig_id}/review")
 def submit_review(venue_id: int, gig_id: int, data: dict,
                   user=Depends(get_current_user), db=Depends(get_db)):
@@ -99,6 +179,10 @@ def submit_review(venue_id: int, gig_id: int, data: dict,
         raise HTTPException(400, "No artist booked for this gig")
 
     artist_id = gig["artist_id"]
+    # `gigs.status` is 'booked' from the moment it is booked, so without this
+    # a venue could rate an artist for a gig next month.
+    if not has_completed_gig(db, venue_id, artist_id):
+        raise HTTPException(400, NO_GIG_VENUE)
 
     # Upsert using INSERT OR REPLACE to handle UNIQUE(gig_id, venue_id, artist_id)
     try:
@@ -268,6 +352,8 @@ def submit_general_review(venue_id: int, artist_id: int, data: dict,
     ).mappings().first()
     if not artist:
         raise HTTPException(404, "Artist not found")
+    if not has_completed_gig(db, venue_id, artist_id):
+        raise HTTPException(400, NO_GIG_VENUE)
 
     try:
         db.rollback()
@@ -417,6 +503,11 @@ def submit_venue_review_for_gig(artist_id: int, gig_id: int, data: dict,
     if not gig:
         raise HTTPException(404, "Gig not found or you weren't booked on it")
     venue_id = gig["venue_id"]
+    # The EXISTS above says they were booked on it, not that it happened --
+    # and it does not even require the slot to still be booked, so a
+    # cancelled booking passed it. Both are what `has_completed_gig` tests.
+    if not has_completed_gig(db, venue_id, artist_id):
+        raise HTTPException(400, NO_GIG_ARTIST)
 
     try:
         db.rollback()
@@ -459,6 +550,8 @@ def submit_venue_review_general(artist_id: int, venue_id: int, data: dict,
                        {"vid": venue_id}).mappings().first()
     if not venue:
         raise HTTPException(404, "Venue not found")
+    if not has_completed_gig(db, venue_id, artist_id):
+        raise HTTPException(400, NO_GIG_ARTIST)
 
     try:
         db.rollback()
@@ -801,7 +894,18 @@ def get_artist_venue_review_general(artist_id: int, venue_id: int,
 
 
 def _submit_venue_review_general(db, artist_id, venue_id, user_id, rating, review_text):
-    """Upsert a general (non-gig) venue review. One per artist+venue pair."""
+    """Upsert a general (non-gig) venue review. One per artist+venue pair.
+
+    Gated here rather than in its callers, and that is the point: there are
+    three of them, one of which sits on a route that is registered TWICE
+    (`POST /api/artists/{id}/venues/{id}/review` at two places in this file,
+    so FastAPI matches the first and the second is unreachable). A gate per
+    caller would have left the unreachable one ungated, ready to go live the
+    moment the order changed. 2026-11-17, found by the test that counts
+    review writers.
+    """
+    if not has_completed_gig(db, venue_id, artist_id):
+        raise HTTPException(400, NO_GIG_ARTIST)
     try:
         db.rollback()
         db.execute(

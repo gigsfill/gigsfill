@@ -27,7 +27,10 @@ class MyArtists {
   constructor(venueId) {
     this.venueId = venueId;
     this.artists = [];
-    this.activeFilters = new Set(['preferred']); // v73: Default to Preferred
+    // Preferred AND pending: a request waiting on this venue is the one
+    // thing on this screen that needs an answer, and until 2026-11-17 no
+    // bubble turned it on (see the stat bubbles in render()).
+    this.activeFilters = new Set(['preferred', 'pending']);
     this.expandedArtists = new Set();
     this.showPastGigs = false; // Track if showing past gigs
     this.collapsedGigs = new Set(); // Track collapsed gig sections
@@ -491,6 +494,20 @@ class MyArtists {
             <span style="font-size: 0.75rem; color: var(--text-muted); margin-left: 4px;">Preferred Status Revoked</span>
           </div>` : ''}
 
+          <!-- 2026-11-17, the owner: "My Artists tab, we should add another
+               option to the left of 'preferred Status Denied' button, add
+               'Preferred Status Pending', and list all artists that the
+               venue hasn't approved or denied yet." The count was already
+               computed (stats.pending) and the filter already existed; the
+               only artists with a pending row were reachable by no bubble
+               at all, which is where a decision waits. On by default
+               alongside Preferred, because a request waiting on this venue
+               is the one thing on this screen that needs an answer. -->
+          ${stats.pending > 0 ? `<div class="stat-bubble" onclick="myArtists.toggleFilter('pending')" style="background: ${isActive('pending') ? 'rgba(249, 115, 22, 0.3)' : 'rgba(249, 115, 22, 0.1)'}; border: 2px solid ${isActive('pending') ? '#f97316' : 'rgba(249, 115, 22, 0.3)'}; padding: 4px 8px; border-radius: 4px; cursor: pointer; transition: all 0.2s; box-shadow: ${isActive('pending') ? '0 0 12px rgba(249, 115, 22, 0.5)' : 'none'};" title="Artists who asked to be preferred and are waiting on your answer">
+            <span style="font-size: 0.9rem; font-weight: 600; color: #f97316;">${stats.pending}</span>
+            <span style="font-size: 0.75rem; color: var(--text-muted); margin-left: 4px;">Preferred Status Pending</span>
+          </div>` : ''}
+
           <div class="stat-bubble" onclick="myArtists.toggleFilter('denied')" style="background: ${isActive('denied') ? 'rgba(239, 68, 68, 0.3)' : 'rgba(239, 68, 68, 0.1)'}; border: 2px solid ${isActive('denied') ? '#ef4444' : 'rgba(239, 68, 68, 0.3)'}; padding: 4px 8px; border-radius: 4px; cursor: pointer; transition: all 0.2s; box-shadow: ${isActive('denied') ? '0 0 12px rgba(239, 68, 68, 0.5)' : 'none'};">
             <span style="font-size: 0.9rem; font-weight: 600; color: #ef4444;">${stats.denied}</span>
             <span style="font-size: 0.75rem; color: var(--text-muted); margin-left: 4px;">Preferred Status Denied</span>
@@ -619,6 +636,22 @@ class MyArtists {
       : '';
     const _aname_h = _ma_esc(artistName);
     const _aname_a = _ma_attr(artistName);
+    // Rate Artist, only for an artist who has actually played here.
+    //
+    // 2026-11-17, the owner: "Only artists that have completed a gig should
+    // be shown the Rate Venue button, and vice versa... Put a gate on it,
+    // everywhere this button is shown." It used to render on every status
+    // except pending and banned -- including an artist the venue had just
+    // denied, who had never set foot in the room.
+    //
+    // `has_completed_gig` is stamped on every roster row by the same rule
+    // `reviews.has_completed_gig` enforces on the POST, so the button and
+    // the endpoint cannot disagree. Absent (an older cached payload) reads
+    // as ineligible: the endpoint would refuse anyway, and a button that
+    // opens a modal to be told no is worse than no button.
+    const _canRate = (artist && artist.has_completed_gig === true)
+      ? `<button onclick="event.stopPropagation(); openReviewModal({ artistId: ${_aid_safe}, artistName: '${_aname_a}' })" class="btn ghost _rateArtistBtn" data-artist-id="${_aid_safe}" style="padding: 3px 10px; font-size: 0.7rem; line-height: 1.4; font-weight: 500; color:#f59e0b; border-color:rgba(245,158,11,0.3);" title="Leave a review for this artist">Rate Artist</button>`
+      : '';
     const _city_h  = _ma_esc(artist.artist_city || '');
     const _state_h = _ma_esc(artist.artist_state || '');
     return `
@@ -661,21 +694,26 @@ class MyArtists {
               <span style="font-size: 0.75rem; color: var(--text-muted);">days</span>
             </div>
           </div>` : '<div></div>'}
+          <!-- Rate Artist is gated on a gig this artist actually played
+               here. 2026-11-17: "only allow artists that have completed a
+               gig successfully should be shown this button." The flag comes
+               from the same rule the POST enforces
+               (reviews.has_completed_gig); absent reads as ineligible. -->
           <div onclick="event.stopPropagation()" style="display: flex; align-items: center; gap: 8px; justify-content: flex-end;">
             ${status === 'pending' ? `
               <button onclick="event.stopPropagation(); myArtists.approveArtist(${artist.preferred_id})" class="btn" style="padding: 3px 10px; font-size: 0.7rem; background: #22c55e; border: 1px solid #22c55e; line-height: 1.4; font-weight: 500;" title="Approve as Preferred Artist — they can book your gigs directly">Approve</button>
               <button onclick="event.stopPropagation(); myArtists.denyArtist(${artist.preferred_id})" class="btn ghost" style="padding: 3px 10px; font-size: 0.7rem; line-height: 1.4; font-weight: 500;" title="Deny this preferred status request">Deny</button>
               <button onclick="event.stopPropagation(); myArtists.banArtist(${_aid_safe}, '${_aname_a}')" class="btn" style="padding: 3px 10px; font-size: 0.7rem; background: #7f1d1d; border: 1px solid #ef4444; color: #fca5a5; line-height: 1.4; font-weight: 500;" title="Ban artist from ever booking a gig at this venue">🚫 Ban</button>
             ` : (status === 'denied' || status === 'revoked') ? `
-              <button onclick="event.stopPropagation(); openReviewModal({ artistId: ${_aid_safe}, artistName: '${_aname_a}' })" class="btn ghost _rateArtistBtn" data-artist-id="${_aid_safe}" style="padding: 3px 10px; font-size: 0.7rem; line-height: 1.4; font-weight: 500; color:#f59e0b; border-color:rgba(245,158,11,0.3);" title="Leave a review for this artist">Rate Artist</button>
+              ${_canRate}
               <button onclick="event.stopPropagation(); myArtists.approveArtist(${artist.preferred_id})" class="btn" style="padding: 3px 10px; font-size: 0.7rem; background: #22c55e; border: 1px solid #22c55e; line-height: 1.4; font-weight: 500;" title="Approve as Preferred Artist — they can book your gigs directly">Approve</button>
               <button onclick="event.stopPropagation(); myArtists.banArtist(${_aid_safe}, '${_aname_a}')" class="btn" style="padding: 3px 10px; font-size: 0.7rem; background: #7f1d1d; border: 1px solid #ef4444; color: #fca5a5; line-height: 1.4; font-weight: 500;" title="Ban artist from ever booking a gig at this venue">🚫 Ban</button>
             ` : status === 'approved' ? `
-              <button onclick="event.stopPropagation(); openReviewModal({ artistId: ${_aid_safe}, artistName: '${_aname_a}' })" class="btn ghost _rateArtistBtn" data-artist-id="${_aid_safe}" style="padding: 3px 10px; font-size: 0.7rem; line-height: 1.4; font-weight: 500; color:#f59e0b; border-color:rgba(245,158,11,0.3);" title="Leave a review for this artist">Rate Artist</button>
+              ${_canRate}
               <button onclick="event.stopPropagation(); myArtists.revokePreferred(${_aid_safe}, ${artist.preferred_id}, '${_aname_a}')" class="btn" style="padding: 3px 10px; font-size: 0.7rem; background: #ef4444; border: 1px solid #ef4444; color: white; line-height: 1.4; font-weight: 500;" title="Revoke preferred status — artist can no longer book gigs normally">Revoke</button>
               <button onclick="event.stopPropagation(); myArtists.banArtist(${_aid_safe}, '${_aname_a}')" class="btn" style="padding: 3px 10px; font-size: 0.7rem; background: #7f1d1d; border: 1px solid #ef4444; color: #fca5a5; line-height: 1.4; font-weight: 500;" title="Ban artist from ever booking a gig at this venue">🚫 Ban</button>
             ` : status === 'non_preferred' ? `
-              <button onclick="event.stopPropagation(); openReviewModal({ artistId: ${_aid_safe}, artistName: '${_aname_a}' })" class="btn ghost _rateArtistBtn" data-artist-id="${_aid_safe}" style="padding: 3px 10px; font-size: 0.7rem; line-height: 1.4; font-weight: 500; color:#f59e0b; border-color:rgba(245,158,11,0.3);" title="Leave a review for this artist">Rate Artist</button>
+              ${_canRate}
               <button onclick="event.stopPropagation(); myArtists.makePreferred(${_aid_safe}, '${_aname_a}')" class="btn" style="padding: 3px 10px; font-size: 0.7rem; background: #22c55e; border: 1px solid #22c55e; line-height: 1.4; font-weight: 500;" title="Make this artist a Preferred Artist — they can book your gigs directly">Make Preferred</button>
               <button onclick="event.stopPropagation(); myArtists.banArtist(${_aid_safe}, '${_aname_a}')" class="btn" style="padding: 3px 10px; font-size: 0.7rem; background: #7f1d1d; border: 1px solid #ef4444; color: #fca5a5; line-height: 1.4; font-weight: 500;" title="Ban artist from ever booking a gig at this venue">🚫 Ban</button>
             ` : status === 'banned' ? `

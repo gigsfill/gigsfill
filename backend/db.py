@@ -3239,7 +3239,16 @@ def setup_database():
     c4.execute("""
         CREATE TABLE IF NOT EXISTS artist_reviews (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            gig_id INTEGER NOT NULL,
+            -- NULLABLE, and it has to be: a GENERAL review (a venue rating
+            -- an artist who played, with no one gig in mind) is stored as
+            -- `gig_id IS NULL`, which is also how the code finds and
+            -- replaces it. 2026-11-17: this said NOT NULL, so on any
+            -- database created from this DDL the venue's Rate Artist button
+            -- would 500 on every attempt -- `routes/reviews.py` inserts
+            -- NULL. Production never hit it because its table predates this
+            -- line and CREATE TABLE IF NOT EXISTS never rewrites one; a
+            -- fresh deployment or a Postgres migration would have.
+            gig_id INTEGER,
             venue_id INTEGER NOT NULL,
             artist_id INTEGER NOT NULL,
             reviewer_user_id INTEGER NOT NULL,

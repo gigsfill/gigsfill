@@ -704,6 +704,35 @@ def get_preferred_artists_with_gigs(venue_id: int, db=Depends(get_db), user=Depe
             "venue_default_freq_days": default_freq_days or 0,
         })
 
+    # Has this artist actually PLAYED here, on a night that has passed?
+    #
+    # 2026-11-17, the owner: "only allow artists that have completed a gig
+    # successfully should be shown this button. Same on the Venue side for
+    # Rate Artist." `latest_gig_date` cannot answer it -- a booking next
+    # month is still the latest one -- and `gigs_count` counts bookings
+    # whatever their date.
+    #
+    # Stamped here, after all THREE row shapes are in `result` (preferred,
+    # banned, non-preferred). A column on the first query would have left
+    # the other two without the flag, and a missing flag reads as
+    # ineligible, which would have hidden the button from exactly the
+    # artists who HAVE played and carry no preferred row.
+    #
+    # One query for the whole roster, and the same rule as
+    # `reviews.has_completed_gig` -- a booked slot on a gig whose date has
+    # passed -- because that function is what the POST enforces.
+    played = {r[0] for r in db.execute(
+        text("""SELECT DISTINCT gs.artist_id
+                  FROM gig_slots gs
+                  JOIN gigs g ON g.id = gs.gig_id
+                 WHERE g.venue_id = :vid
+                   AND gs.status = 'booked'
+                   AND g.date < date('now')"""),
+        {"vid": venue_id}
+    ).fetchall()}
+    for artist_dict in result:
+        artist_dict["has_completed_gig"] = artist_dict.get("artist_id") in played
+
     return result
 
 

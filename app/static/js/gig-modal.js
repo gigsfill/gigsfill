@@ -1152,6 +1152,12 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
           const _msgCb  = `typeof openMessageModal==='function'&&openMessageModal(${parseInt(data.id,10)||0},${_jsa(data.venue_name)},${parseInt(slot.artist_id,10)||0})`;
           const _rateCb = `typeof openReviewModal==='function'&&openReviewModal({artistId:${parseInt(slot.artist_id,10)||0},artistName:${_jsa(slot.artist_name||'Artist')},gigId:${parseInt(data.id,10)||0},gigDate:${_jsa(data.date||'')},gigTitle:${_jsa(data.title||'')}})`;
           const _cancelCb = `window.cancelSlotBooking&&cancelSlotBooking(${data.id}, ${slot.id}, ${slot.slot_number}, ${slot.artist_id || 'null'})`;
+          // Rate Artist only once the night has happened (2026-11-17). This
+          // rendered on any booked slot, so a venue could rate an artist for
+          // a gig next month -- the opposite case from the Rate Venue button
+          // above, which has always sat inside `if (isPast)`. The endpoint
+          // refuses it either way now (reviews.has_completed_gig), and
+          // `isPast` is the same answer one step earlier.
           const _cancelBtnHtml = (!isPast && !slotStarted)
             ? `<button onclick="${_cancelCb}"
                 style="background:rgba(239,68,68,0.15);border:1px solid rgba(239,68,68,0.3);color:#ef4444;border-radius:4px;padding:2px 8px;font-size:0.72rem;cursor:pointer;white-space:nowrap;"
@@ -1164,10 +1170,10 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
               style="background:transparent;border:1px solid rgba(6,182,212,0.4);color:#06b6d4;border-radius:4px;padding:2px 8px;font-size:0.72rem;cursor:pointer;white-space:nowrap;">
               Message
             </button>
-            <button onclick="${_rateCb}"
+            ${isPast ? `<button onclick="${_rateCb}"
               style="background:transparent;border:1px solid rgba(245,158,11,0.4);color:#f59e0b;border-radius:4px;padding:2px 8px;font-size:0.72rem;cursor:pointer;white-space:nowrap;">
               Rate Artist
-            </button>
+            </button>` : ''}
             ${_cancelBtnHtml}
           </div>`;
         } else {

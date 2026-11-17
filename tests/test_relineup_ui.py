@@ -636,7 +636,16 @@ def test_the_dialog_is_loaded_on_the_venue_page_only():
     # Cache-busted like every other script on these pages, or the browser
     # keeps a gig-modal.js that has never heard of the button.
     assert "venue-relineup.js?v=" in venue
-    assert "gig-modal.js?v=47" in venue and "gig-modal.js?v=47" in artist
+    # The two pages must serve the SAME gig-modal, whatever its version --
+    # pinning the literal number made this fail on every legitimate bump
+    # (caught 2026-11-17 by the review-gate change, which bumped it).
+    import re as _re
+    _v = [_re.search(r"gig-modal\.js\?v=(\d+)", p) for p in (venue, artist)]
+    assert all(_v), "both pages must load gig-modal.js with a cache-bust"
+    assert _v[0].group(1) == _v[1].group(1), (
+        f"the venue page serves v={_v[0].group(1)} and the artist page "
+        f"v={_v[1].group(1)}; one of them keeps a stale copy")
+    assert int(_v[0].group(1)) >= 47
 
 
 def test_the_dialog_module_runs_against_a_real_dom():

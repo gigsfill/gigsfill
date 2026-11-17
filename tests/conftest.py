@@ -595,7 +595,11 @@ def _create_fixture_tables(session):
     session.execute(text("""
         CREATE TABLE artist_reviews (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            gig_id INTEGER NOT NULL,
+            -- Nullable, like production: a general (not gig-tied) review is
+            -- stored as gig_id IS NULL. Mirrored NOT NULL from db.py until
+            -- 2026-11-17, which hid the fact that db.py's own DDL
+            -- contradicted the code writing to it.
+            gig_id INTEGER,
             venue_id INTEGER NOT NULL,
             artist_id INTEGER NOT NULL,
             reviewer_user_id INTEGER NOT NULL,

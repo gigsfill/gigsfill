@@ -946,6 +946,25 @@ def get_artist_venues(artist_id: int, user=Depends(get_current_user), db=Depends
                 vdata['venue_default_pay_cents'] = d.get('default_pay_cents', 0) or 0
                 vdata['venue_default_freq_days'] = d.get('artist_frequency_days', 0) or 0
 
+    # Can this artist review this venue yet? One flag per row, from the same
+    # function the POST enforces (`reviews.has_completed_gig`), so the button
+    # and the endpoint cannot disagree.
+    #
+    # 2026-11-17, the owner: "Only artists that have completed a gig should be
+    # shown the Rate Venue button... We don't want disgruntled artists who have
+    # not played at a venue posting about how venue won't let them play."
+    # `gigs_count` could not answer it: it counts booked slots whatever their
+    # date, so a gig next month looked like a gig played.
+    try:
+        from backend.routes.reviews import has_completed_gig as _played
+        for _vid, _vdata in venue_dict.items():
+            _vdata["has_completed_gig"] = bool(_played(db, _vid, artist_id))
+    except Exception as _e:
+        logger.warning("venue review eligibility unavailable for artist %s: %s",
+                       artist_id, _e)
+        for _vdata in venue_dict.values():
+            _vdata["has_completed_gig"] = False
+
     # Fetch avg_rating, review_count, and this artist's existing review for all venues
     all_venue_ids = list(venue_dict.keys())
     if all_venue_ids:

@@ -896,6 +896,17 @@ document.addEventListener('click', function(e) {
 function _buildRateVenueBtn(venue, venueId, venueName) {
   const params = new URLSearchParams(window.location.search);
   const artistId = params.get('artist_id');
+  // No gig played here, no rating. 2026-11-17, the owner: "We don't want
+  // disgruntled artists who have not played at a venue posting about how
+  // venue won't let them play or whatever... Put a gate on it, everywhere
+  // this button is shown."
+  //
+  // `has_completed_gig` comes from `reviews.has_completed_gig`, the same
+  // function the POST enforces, so the button and the endpoint cannot
+  // disagree about one pair. Absent (an older cached payload) reads as
+  // ineligible: the endpoint would refuse anyway, and a button that opens a
+  // modal to be told no is worse than no button.
+  if (!venue || venue.has_completed_gig !== true) return '';
   const hasReview = venue.my_review && venue.my_review.rating;
   const rating = hasReview ? venue.my_review.rating : 0;
   const reviewText = hasReview ? (venue.my_review.review_text || '') : '';
