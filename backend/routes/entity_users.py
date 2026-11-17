@@ -1000,8 +1000,86 @@ def _revoke_invitation(entity_type: str, entity_id: int, invitation_id: int, use
 # reassigned — they reflect who owned the entity AT THE TIME. Only the
 # live ownership pointer moves.
 
+def _clear_payment_settings(db, entity_type: str, entity_id: int,
+                            actor_user_id: int):
+    """Drop the entity's payment setting as part of an ownership transfer.
+
+    2026-11-17, the owner: *"transferring, it's fine to keep payment settings.
+    maybe we can add that as an option when transferring... default to leave
+    as is?"* -- so this runs only when the box is ticked, and leaving it alone
+    stays the default.
+
+    Keeping them is the right default because the settings describe the act or
+    the venue, not the person: a band whose manager hands the account over is
+    still paid into the same bank. But handing over an act whose payouts land
+    in YOUR bank is the one case where carrying them across is wrong, and
+    until today there was no way to say so.
+
+    Refuses outright, changing nothing, if money is still moving -- the sweeps
+    read these columns when they run, so clearing one mid-flight strands a
+    payout or fails a charge. The transfer itself is never blocked: untick the
+    box and it goes through.
+    """
+    from backend.services.money_in_flight import (unsent_artist_payouts,
+                                                  uncharged_venue_charges)
+    if entity_type == 'artist':
+        if unsent_artist_payouts(db, entity_id):
+            raise HTTPException(
+                409,
+                "This act has a payout that hasn't gone out yet, so its "
+                "payout account can't be cleared — transfer without clearing "
+                "it, or wait until the payout lands.")
+        db.execute(text("""
+            UPDATE entity_payment_settings
+               SET stripe_connect_account_id = NULL,
+                   stripe_connect_onboarding_complete = 0,
+                   previous_stripe_connect_account_id =
+                       COALESCE(stripe_connect_account_id,
+                                previous_stripe_connect_account_id),
+                   updated_at = :now
+             WHERE entity_type = 'artist' AND entity_id = :ei"""),
+            {"ei": entity_id, "now": utcnow_naive()})
+        logger.info("[TRANSFER] artist %s payout account cleared by user %s; "
+                    "previous account kept on the row", entity_id,
+                    actor_user_id)
+        return "The payout account was cleared — the new owner sets up their own."
+
+    if uncharged_venue_charges(db, entity_id):
+        raise HTTPException(
+            409,
+            "This venue has a charge that hasn't been taken yet, so its card "
+            "can't be removed — transfer without clearing it, or wait until "
+            "the charge goes through.")
+    db.execute(text("""
+        UPDATE entity_payment_settings
+           SET stripe_payment_method_id = NULL, updated_at = :now
+         WHERE entity_type = 'venue' AND entity_id = :ei"""),
+        {"ei": entity_id, "now": utcnow_naive()})
+    # A venue with no card is hidden from public search — but only where a
+    # card is actually required of it, so a demo or free-trial venue is not
+    # quietly taken off the map. The reason string is one of
+    # NO_CARD_SUSPENSION_REASONS so `clear_no_card_suspension` can lift it.
+    try:
+        from backend.services.billing_mode import card_required
+        if card_required(db, entity_id):
+            db.execute(text("""
+                UPDATE venues
+                   SET payment_status = 'suspended',
+                       payment_suspended_at = :now,
+                       payment_suspension_reason = 'Payment card removed'
+                 WHERE id = :ei"""),
+                {"ei": entity_id, "now": utcnow_naive()})
+    except Exception as e:
+        logger.warning("[TRANSFER] venue %s suspension after card clear: %s",
+                       entity_id, e)
+    logger.info("[TRANSFER] venue %s card cleared by user %s", entity_id,
+                actor_user_id)
+    return "The saved card was removed — the new owner adds their own."
+
+
 def _do_transfer_owner(db, entity_type: str, entity_id: int,
-                        new_owner_user_id: int, actor_user_id: int):
+                        new_owner_user_id: int, actor_user_id: int,
+                        clear_payment_settings: bool = False):
     """Shared transfer logic. Caller must have already auth'd the actor."""
     if entity_type not in ('artist', 'venue'):
         raise HTTPException(400, "entity_type must be 'artist' or 'venue'")
@@ -1031,6 +1109,14 @@ def _do_transfer_owner(db, entity_type: str, entity_id: int,
     ).mappings().first()
     if not new_owner:
         raise HTTPException(404, "New owner user not found")
+
+    # 0) Payment settings, if asked for. FIRST, because it is the only step
+    # that can refuse: it raises before writing anything, so a refusal leaves
+    # the transfer undone rather than half done.
+    payment_note = None
+    if clear_payment_settings:
+        payment_note = _clear_payment_settings(db, entity_type, entity_id,
+                                               actor_user_id)
 
     # 1) Move the ownership pointer
     if entity_type == 'artist':
@@ -1078,9 +1164,13 @@ def _do_transfer_owner(db, entity_type: str, entity_id: int,
         """), {"et": entity_type, "ei": entity_id, "uid": new_owner_user_id, "actor": actor_user_id})
 
     db.commit()
+    message = f"Ownership of {row['name']} transferred to {new_owner['email']}."
+    if payment_note:
+        message += " " + payment_note
     return {
         "ok": True,
-        "message": f"Ownership of {row['name']} transferred to {new_owner['email']}.",
+        "message": message,
+        "payment_settings_cleared": bool(payment_note),
         "entity_type": entity_type, "entity_id": entity_id,
         "old_owner_id": old_owner_id, "new_owner_id": new_owner_user_id,
     }
@@ -1124,7 +1214,9 @@ def _transfer_owner_self(entity_type: str, entity_id: int, data: dict, user, db)
         raise HTTPException(400,
             f"New owner must already be a team member on this {entity_type}. "
             f"Invite them first, then transfer.")
-    return _do_transfer_owner(db, entity_type, entity_id, new_owner_id, user.id)
+    return _do_transfer_owner(
+        db, entity_type, entity_id, new_owner_id, user.id,
+        clear_payment_settings=bool(data.get("clear_payment_settings")))
 
 
 # ============================================

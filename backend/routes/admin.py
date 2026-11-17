@@ -4198,7 +4198,10 @@ def _admin_transfer_owner(entity_type: str, entity_id: int, data: dict,
         prior_owner = db.execute(
             text("SELECT user_id FROM venues  WHERE id = :i"), {"i": entity_id}
         ).scalar()
-    result = _do_transfer_owner(db, entity_type, entity_id, new_owner_id, admin.id)
+    result = _do_transfer_owner(
+        db, entity_type, entity_id, new_owner_id, admin.id,
+        # Same opt-in as the self-serve flow; off unless asked for.
+        clear_payment_settings=bool(data.get("clear_payment_settings")))
     try:
         from backend.utils import log_admin_action
         log_admin_action(

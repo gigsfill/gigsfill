@@ -613,6 +613,8 @@ class EntityPaymentSetting(Base):
     stripe_payment_method_id = Column(String)
     stripe_connect_account_id = Column(String)
     stripe_connect_onboarding_complete = Column(Boolean, default=False)
+    # Kept so a payout account the pointer moved off can still be found.
+    previous_stripe_connect_account_id = Column(String)
     affiliate_stripe_connect_account_id = Column(String)
     affiliate_stripe_connect_onboarding_complete = Column(Boolean, default=False)
     paypal_email = Column(String)

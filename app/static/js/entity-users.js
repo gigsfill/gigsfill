@@ -326,12 +326,28 @@ class EntityUsersManager {
       const label = ((u.first_name || '') + ' ' + (u.last_name || '')).trim() || u.email || ('user #' + u.user_id);
       return `<option value="${u.user_id}">${_esc(label)} — ${_esc(u.email || '')}</option>`;
     }).join('');
+    const isArtist = this.entityType === 'artist';
     const bodyHtml =
       `<p style="margin:0 0 12px;">Hand off ownership of this ${_esc(this.entityType)} to another team member. You'll keep <strong style="color:var(--cyan);">admin</strong> access afterward — you won't lose your ability to manage.</p>` +
       `<label style="display:block;font-size:0.8rem;color:var(--text-gray);margin-bottom:6px;">New owner</label>` +
       `<select id="_transferOwnerSelect" style="width:100%;padding:10px 12px;border-radius:8px;border:1px solid rgba(255,255,255,0.2);background:rgba(255,255,255,0.05);color:var(--text);font-size:0.95rem;">` +
         options +
       `</select>` +
+      // 2026-11-17, the owner: "maybe we can add that as an option when
+      // transferring... default to leave as is?" — so unchecked. Keeping the
+      // settings is right for most hand-overs, because they describe the act
+      // or the venue rather than the person; handing over an act whose
+      // payouts land in YOUR bank is the case this box is for. The backend
+      // refuses the clear (and only the clear) while money is still moving.
+      `<label style="display:flex;gap:8px;align-items:flex-start;margin:14px 0 0;` +
+        `font-size:0.8rem;color:var(--text-gray);cursor:pointer;">` +
+        `<input type="checkbox" id="_transferClearPayment" style="margin-top:3px;flex:none;">` +
+        `<span>${isArtist
+          ? `Also clear the payout account, so the new owner sets up their own. ` +
+            `Leave unticked and this act keeps paying into the same bank account.`
+          : `Also remove the saved payment card, so the new owner adds their own. ` +
+            `Leave unticked and the venue keeps the card on file.`}</span>` +
+      `</label>` +
       `<p style="margin:12px 0 0;font-size:0.78rem;color:var(--text-gray);">The new owner gets full control immediately. This can't be undone by them alone — they'd have to transfer it back to you.</p>`;
 
     window.showStyledModal(
@@ -345,7 +361,8 @@ class EntityUsersManager {
             const sel = document.getElementById('_transferOwnerSelect');
             const newOwnerId = sel ? parseInt(sel.value, 10) : 0;
             if (!newOwnerId) return;
-            this.transferOwner(newOwnerId);
+            const box = document.getElementById('_transferClearPayment');
+            this.transferOwner(newOwnerId, !!(box && box.checked));
           }
         },
       ],
@@ -353,13 +370,16 @@ class EntityUsersManager {
     );
   }
 
-  async transferOwner(newOwnerUserId) {
+  async transferOwner(newOwnerUserId, clearPaymentSettings) {
     try {
       const res = await fetch(`/api/entity-users/${this.entityType}/${this.entityId}/transfer-owner`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ new_owner_user_id: newOwnerUserId })
+        body: JSON.stringify({
+          new_owner_user_id: newOwnerUserId,
+          clear_payment_settings: !!clearPaymentSettings,
+        })
       });
       let body = null;
       try { body = await res.json(); } catch (_) {}

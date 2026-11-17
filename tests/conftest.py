@@ -413,8 +413,10 @@ def _create_fixture_tables(session):
         CREATE TABLE transactions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             gig_id INTEGER NOT NULL,
-            from_user_id INTEGER NOT NULL,
-            to_user_id INTEGER NOT NULL,
+            -- Nullable, as in production (backend/db.py): a row can exist
+            -- without a payer (self-pay invoices) or payee (legacy rows).
+            from_user_id INTEGER,
+            to_user_id INTEGER,
             artist_id INTEGER,
             amount_cents INTEGER NOT NULL,
             venue_charge_cents INTEGER NOT NULL,

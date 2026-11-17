@@ -360,6 +360,46 @@ def check_artist_access(db, artist_id: int, user_id: int):
         raise HTTPException(403, "You don't have access to this artist")
 
 
+def is_artist_owner(db, artist_id: int, user_id: int) -> bool:
+    """Is this user the OWNER of the act -- `artists.user_id` itself?
+
+    Deliberately narrower than `check_artist_access`, which passes for every
+    `entity_users` row. See `check_artist_payout_owner` for why.
+    """
+    return bool(db.execute(
+        text("""SELECT 1 FROM artists
+                 WHERE id = :aid AND deleted_at IS NULL AND user_id = :uid"""),
+        {"aid": artist_id, "uid": user_id}
+    ).first())
+
+
+def check_artist_payout_owner(db, artist_id: int, user_id: int):
+    """Only the owning user may set or change where an act's money lands.
+
+    2026-11-17, the owner's question: *"wondering if only Managing member can
+    change the Payment settings instead?"* -- yes, and this is the gate.
+
+    A payout account is a Stripe **connected account**: the owner's legal
+    name, date of birth, SSN and bank account. A co-manager invited to help
+    run the calendar has no business pointing the band's money at a different
+    bank, and `check_artist_access` cannot tell the two apart -- it passes for
+    anyone with an `entity_users` row. Roles are not consulted either: the old
+    owner is demoted to `admin` on an ownership transfer, and someone who has
+    just handed an act over must not keep control of its bank details.
+
+    This narrows a May 2026 audit change that widened the Connect endpoints
+    from owner-only to any entity user, because co-managers were blocked from
+    *starting* onboarding. Reading status and earnings is still open to them;
+    only the money destination is not.
+    """
+    check_artist_access(db, artist_id, user_id)   # 403s on no access at all
+    if not is_artist_owner(db, artist_id, user_id):
+        raise HTTPException(
+            403,
+            "Only the account owner can set up or change this act's payout "
+            "account. Ask the owner (shown under the Users tab) to do it.")
+
+
 def get_all_entity_users(db, entity_type: str, entity_id: int):
     """
     Get ALL users who have access to an entity (owner + entity_users).

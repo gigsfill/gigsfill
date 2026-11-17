@@ -12,6 +12,7 @@ fee, and asks again for the thing artists actually balk at.
 
 The guardrails are the design, because this decides where money lands.
 """
+import datetime as _dt
 import os
 import pathlib
 
@@ -194,23 +195,105 @@ def test_linking_twice_is_harmless(seeded):
     assert out["already"] is True
 
 
-def test_a_comanager_cannot_redirect_money_between_two_owners_acts(seeded):
-    """THE guardrail. `check_artist_access` passes for a co-manager, so
-    access to both is not enough: a co-manager of two acts owned by two
-    different people must not be able to point one act's payouts at the
-    other person's account."""
-    for aid in (102, 103):
-        seeded.execute(text("""INSERT INTO entity_users
-                (entity_type, entity_id, user_id, role, added_by_user_id)
-                VALUES ('artist', :a, 852, 'manager', 850)"""), {"a": aid})
+def test_a_comanager_cannot_touch_the_payout_account_at_all(seeded):
+    """2026-11-17, the owner: *"wondering if only Managing member can change
+    the Payment settings instead?"* -- yes. A payout account is the owner's
+    legal name, SSN and bank; a co-manager invited to help run the calendar
+    has no business pointing the band's money anywhere."""
+    seeded.execute(text("""INSERT INTO entity_users
+            (entity_type, entity_id, user_id, role, added_by_user_id)
+            VALUES ('artist', 102, 852, 'manager', 850)"""))
     seeded.commit()
     with pytest.raises(HTTPException) as e:
-        sc.reuse_payout_account(artist_id=102,
-                                data={"source_artist_id": 103},
+        sc.reuse_payout_account(artist_id=102, data={"source_artist_id": 101},
                                 user=COMANAGER, db=seeded)
+    assert e.value.status_code == 403
+    assert "account owner" in str(e.value.detail)
+    assert _acct(seeded, 102) is None, "nothing was written"
+
+
+def test_the_page_tells_a_comanager_rather_than_offering_a_button(seeded):
+    """The read is still open to them -- it says nothing about a bank -- but
+    `can_manage` is false, so the page explains instead of handing over a
+    button that 403s."""
+    seeded.execute(text("""INSERT INTO entity_users
+            (entity_type, entity_id, user_id, role, added_by_user_id)
+            VALUES ('artist', 102, 852, 'manager', 850)"""))
+    seeded.commit()
+    out = sc.reusable_payout_accounts(artist_id=102, user=COMANAGER, db=seeded)
+    assert out["can_manage"] is False
+    assert out["can_reuse"] is False, "nothing is on offer to them"
+    assert [o["artist_name"] for o in out["options"]] == ["Band One"], (
+        "and yet there IS something an owner would be offered")
+
+
+def test_a_demoted_owner_cannot_keep_control_of_the_bank_details(seeded):
+    """An ownership transfer demotes the old owner to `admin` in
+    `entity_users`. Roles are deliberately not consulted: someone who has
+    just handed an act over must not keep its payout account."""
+    seeded.execute(text("UPDATE artists SET user_id = 852 WHERE id = 102"))
+    seeded.execute(text("""INSERT INTO entity_users
+            (entity_type, entity_id, user_id, role, added_by_user_id)
+            VALUES ('artist', 102, 850, 'admin', 850)"""))
+    seeded.commit()
+    with pytest.raises(HTTPException) as e:
+        sc.reuse_payout_account(artist_id=102, data={"source_artist_id": 101},
+                                user=OWNER, db=seeded)
+    assert e.value.status_code == 403
+
+
+def test_the_owner_cannot_source_somebody_elses_act(seeded):
+    """The same-owner rule, which the owner gate does NOT subsume: the source
+    act is named in the request body and is never access-checked on its own,
+    so this is the only thing between a typo and another person's account."""
+    with pytest.raises(HTTPException) as e:
+        sc.reuse_payout_account(artist_id=102, data={"source_artist_id": 103},
+                                user=OWNER, db=seeded)
     assert e.value.status_code == 403
     assert "same account" in str(e.value.detail)
     assert _acct(seeded, 102) is None, "nothing was written"
+
+
+def test_only_the_owner_can_unlink(seeded):
+    sc.reuse_payout_account(artist_id=102, data={"source_artist_id": 101},
+                            user=OWNER, db=seeded)
+    seeded.execute(text("""INSERT INTO entity_users
+            (entity_type, entity_id, user_id, role, added_by_user_id)
+            VALUES ('artist', 102, 852, 'manager', 850)"""))
+    seeded.commit()
+    with pytest.raises(HTTPException) as e:
+        sc.unlink_payout_account(artist_id=102, user=COMANAGER, db=seeded)
+    assert e.value.status_code == 403
+    assert _acct(seeded, 102) == ACCT, "still linked"
+
+
+def test_only_the_owner_can_start_onboarding(seeded):
+    """`create-connect-account` opens a Stripe account in the owner's name.
+    The check runs before `init_stripe`, so authorization does not depend on
+    whether Stripe happens to be configured in this environment."""
+    seeded.execute(text("""INSERT INTO entity_users
+            (entity_type, entity_id, user_id, role, added_by_user_id)
+            VALUES ('artist', 102, 852, 'manager', 850)"""))
+    seeded.commit()
+    with pytest.raises(HTTPException) as e:
+        sc.create_artist_connect_account(artist_id=102, user=COMANAGER,
+                                         db=seeded)
+    assert e.value.status_code == 403, (
+        "403 and not 503 -- the owner check comes first")
+
+
+def test_only_the_owner_can_open_the_stripe_dashboard(seeded):
+    """Not a read-only view: the Express dashboard can change the bank
+    account the payouts land in, which makes it the widest payment-settings
+    control we hand out."""
+    seeded.execute(text("""INSERT INTO entity_users
+            (entity_type, entity_id, user_id, role, added_by_user_id)
+            VALUES ('artist', 101, 852, 'manager', 850)"""))
+    seeded.commit()
+    with pytest.raises(HTTPException) as e:
+        sc.create_artist_dashboard_link(artist_id=101, user=COMANAGER,
+                                        db=seeded)
+    assert e.value.status_code == 403
 
 
 def test_an_account_already_in_place_is_not_overwritten(seeded):
@@ -271,14 +354,24 @@ def test_a_shared_account_can_be_unlinked(seeded):
     assert _acct(seeded, 101) == ACCT, "band one keeps its own account"
 
 
-def test_an_acts_only_account_cannot_be_unlinked(seeded):
-    """Forgetting an `acct_...` that nothing else references would orphan a
-    Stripe account that still exists, still costs, and may still hold
-    money."""
-    with pytest.raises(HTTPException) as e:
-        sc.unlink_payout_account(artist_id=101, user=OWNER, db=seeded)
-    assert e.value.status_code == 409
-    assert _acct(seeded, 101) == ACCT
+def test_an_acts_only_account_can_be_removed_and_is_recorded(seeded):
+    """Until `previous_stripe_connect_account_id` existed this was refused,
+    because the row would forget an `acct_...` that still exists, still costs
+    and may still hold money. Recording it is the better answer -- and the
+    owner asked for a Remove option: *"this puts them back into the checklist
+    popup, can't ask for preferred, book gigs, etc"*."""
+    out = sc.unlink_payout_account(artist_id=101, user=OWNER, db=seeded)
+    assert out["removed"] is True and out["was_shared"] is False
+    assert _acct(seeded, 101) is None
+    row = seeded.execute(text(
+        """SELECT COALESCE(stripe_connect_onboarding_complete, 0) AS done,
+                  previous_stripe_connect_account_id AS prev
+             FROM entity_payment_settings
+            WHERE entity_type='artist' AND entity_id=101""")).mappings().first()
+    assert int(row["done"]) == 0, (
+        "the flag the booking gate and the checklist read has to come down, "
+        "or Remove removes nothing anyone can see")
+    assert row["prev"] == ACCT
 
 
 def test_the_offer_says_when_an_account_is_already_shared(seeded):
@@ -298,9 +391,75 @@ def test_the_dropdown_is_hidden_until_there_is_something_to_offer():
     js = pathlib.Path(ROOT, "app/static/js/artist-stripe-payment.js").read_text()
     fn = js[js.index("async function loadReusablePayoutAccounts"):]
     fn = fn[:fn.index("\n}")]
-    assert "!data.can_reuse" in fn and "wrap.style.display = 'none'" in fn
+    assert "data.can_switch && options.length" in fn, "the inline pair"
+    assert "!data.can_reuse || !options.length" in fn, "the block panel"
+    assert "wrap.style.display = 'none'" in fn
+    assert "_hideInline();" in fn, (
+        "both controls have to be cleared before either is offered, or a "
+        "switch that has just been taken leaves its own dropdown on screen")
     page = pathlib.Path(ROOT, "app/artist-book-gigs.html").read_text()
     assert 'id="artistReuseAccount" style="display:none' in page
+
+
+def test_the_panel_is_not_trapped_inside_the_not_connected_box():
+    """It serves the switch case too, which only ever shows while the act IS
+    connected -- so it must not live inside `artistConnectNotSetup`."""
+    page = pathlib.Path(ROOT, "app/artist-book-gigs.html").read_text()
+    not_setup = page[page.index('id="artistConnectNotSetup"'):
+                     page.index('id="artistConnectPending"')]
+    assert "artistReuseAccount" not in not_setup
+    complete_onwards = page[page.index('id="artistConnectComplete"'):]
+    assert "artistReuseAccount" in complete_onwards
+
+
+def test_the_page_has_somewhere_to_say_why_there_is_no_offer():
+    """The reported confusion: *"logged into Fridays Past, i have 2 other
+    artists i control too...don't see the Use This Account button"* -- the act
+    already had its own account and nothing on screen said so."""
+    page = pathlib.Path(ROOT, "app/artist-book-gigs.html").read_text()
+    assert 'id="artistReuseBlocked"' in page
+    assert 'id="artistPayoutOwnerOnly"' in page
+    js = pathlib.Path(ROOT, "app/static/js/artist-stripe-payment.js").read_text()
+    assert "data.blocked_reason" in js
+
+
+def test_a_switch_is_confirmed_before_it_is_sent():
+    """It moves where money lands, so it asks first -- and sends
+    `switch: true`, without which the endpoint refuses."""
+    js = pathlib.Path(ROOT, "app/static/js/artist-stripe-payment.js").read_text()
+    fn = js[js.index("async function artistReusePayoutAccount"):]
+    fn = fn[:fn.index("async function _artistDoReuse")]
+    assert "showStyledModal" in fn and "switching" in fn
+    send = js[js.index("async function _artistDoReuse"):]
+    assert "switch: !!switching" in send
+
+
+def test_the_switch_control_sits_beside_remove():
+    """2026-11-17, the owner, once he could see it: *"what about another
+    dropdown menu to the left of the remove button that lists the other
+    accounts"*."""
+    page = pathlib.Path(ROOT, "app/artist-book-gigs.html").read_text()
+    row = page[page.index('id="artistConnectComplete"'):]
+    row = row[:row.index('id="artistReuseAccount"')]
+    for el in ('id="artistSwitchSelect"', 'id="artistSwitchBtn"',
+               'id="artistRemovePayoutBtn"'):
+        assert el in row, el
+    assert row.index('id="artistSwitchSelect"') < row.index(
+        'id="artistRemovePayoutBtn"'), "to the LEFT of Remove"
+    # Hidden until the endpoint says there is something to point at.
+    sel = row[row.index('id="artistSwitchSelect"'):][:160]
+    assert "display:none" in sel
+
+
+def test_the_payout_controls_are_hidden_from_a_comanager():
+    js = pathlib.Path(ROOT, "app/static/js/artist-stripe-payment.js").read_text()
+    fn = js[js.index("async function loadArtistConnectStatus"):]
+    fn = fn[:fn.index("\n}")]
+    for el in ("artistConnectBtn", "artistConnectPendingBtn",
+               "artistDashboardBtn", "artistPayoutOwnerOnly"):
+        assert el in fn, el
+    assert "data.can_manage !== false" in fn, (
+        "an older cached response must not lock the owner out")
 
 
 def test_the_button_always_comes_back():
@@ -315,3 +474,390 @@ def test_the_panel_says_both_acts_share_the_one_account():
     block = page[page.index('id="artistReuseAccount"'):]
     block = block[:block.index("</div>\n      </div>")]
     assert "payouts land in that one account" in block
+
+
+# ── switching an act that is already set up ───────────────────────────────
+#
+# 2026-11-17, the owner: *"logged into Fridays Past, i have 2 other artists i
+# control too...don't see the Use This Account button"* -- all three of those
+# acts had been set up separately, so the first pass's "never over an existing
+# account" rule meant the feature was invisible to the very user who asked
+# for it. Switching is now allowed when nothing is in flight.
+
+def _own_account(db, artist_id, acct="acct_itsOwn"):
+    db.execute(text("""INSERT INTO entity_payment_settings
+            (entity_type, entity_id, stripe_connect_account_id,
+             stripe_connect_onboarding_complete)
+            VALUES ('artist', :a, :c, 1)"""), {"a": artist_id, "c": acct})
+    db.commit()
+
+
+def _owed_payout(db, artist_id, status="scheduled"):
+    """A payout this act is owed that has not gone out yet."""
+    db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name) "
+                    "VALUES (9000, 850, 'Somewhere')"))
+    db.execute(text("INSERT OR IGNORE INTO gigs (id, venue_id, date) "
+                    "VALUES (9100, 9000, '2026-11-01')"))
+    db.execute(text("""INSERT INTO transactions
+            (gig_id, artist_id, from_user_id, to_user_id, amount_cents,
+             venue_charge_cents, artist_payout_cents, commission_cents,
+             transaction_type, status)
+            VALUES (9100, :a, 851, 850, 20000, 20000, 19000, 1000,
+                    'artist_payout', :s)"""),
+        {"a": artist_id, "s": status})
+    db.commit()
+
+
+def test_an_act_set_up_separately_can_be_switched(seeded):
+    _own_account(seeded, 102)
+    out = sc.reusable_payout_accounts(artist_id=102, user=OWNER, db=seeded)
+    assert out["has_own_account"] is True
+    assert out["can_reuse"] is False, "not a first setup"
+    assert out["can_switch"] is True
+    assert [o["artist_name"] for o in out["options"]] == ["Band One"]
+    assert out["blocked_reason"] is None
+
+
+def test_switching_moves_the_pointer_and_keeps_the_old_account(seeded):
+    """The old `acct_...` still exists on Stripe and may still hold a
+    balance, so it is recorded rather than forgotten."""
+    _own_account(seeded, 102)
+    out = sc.reuse_payout_account(artist_id=102,
+                                  data={"source_artist_id": 101,
+                                        "switch": True},
+                                  user=OWNER, db=seeded)
+    assert out["ok"] is True and out["switched"] is True
+    assert _acct(seeded, 102) == ACCT
+    assert seeded.execute(text(
+        """SELECT previous_stripe_connect_account_id
+             FROM entity_payment_settings
+            WHERE entity_type='artist' AND entity_id=102""")
+    ).scalar() == "acct_itsOwn"
+
+
+def test_a_switch_has_to_be_asked_for(seeded):
+    """Without `switch: true` the plain link call still refuses, so nothing
+    moves an existing account by accident."""
+    _own_account(seeded, 102)
+    with pytest.raises(HTTPException) as e:
+        sc.reuse_payout_account(artist_id=102, data={"source_artist_id": 101},
+                                user=OWNER, db=seeded)
+    assert e.value.status_code == 409
+    assert "confirmed" in str(e.value.detail)
+    assert _acct(seeded, 102) == "acct_itsOwn"
+
+
+def test_a_switch_is_refused_while_a_payout_is_owed(seeded):
+    """The payout sweep resolves the destination LATE -- it reads this column
+    when it runs -- so moving the pointer now would send money this act has
+    already earned to the other account."""
+    _own_account(seeded, 102)
+    _owed_payout(seeded, 102)
+    with pytest.raises(HTTPException) as e:
+        sc.reuse_payout_account(artist_id=102,
+                                data={"source_artist_id": 101,
+                                      "switch": True},
+                                user=OWNER, db=seeded)
+    assert e.value.status_code == 409
+    assert "hasn't gone out yet" in str(e.value.detail)
+    assert _acct(seeded, 102) == "acct_itsOwn", "nothing moved"
+
+
+def test_the_page_is_told_why_it_cannot_switch_yet(seeded):
+    _own_account(seeded, 102)
+    _owed_payout(seeded, 102)
+    out = sc.reusable_payout_accounts(artist_id=102, user=OWNER, db=seeded)
+    assert out["can_switch"] is False
+    assert out["blocked_reason"] and "hasn't gone out yet" in out["blocked_reason"]
+
+
+def test_a_payout_already_sent_does_not_block_a_switch(seeded):
+    """`transferred` money has left to the old account and has a
+    `stripe_transfer_id` to prove it. Treating it as in flight would park a
+    multi-act user permanently."""
+    _own_account(seeded, 102)
+    _owed_payout(seeded, 102, status="transferred")
+    out = sc.reusable_payout_accounts(artist_id=102, user=OWNER, db=seeded)
+    assert out["can_switch"] is True
+
+
+def test_a_legacy_payout_row_blocks_too(seeded):
+    """Old rows carry no `artist_id` and the sweep falls back to
+    `to_user_id`, which fans out across every act the user owns -- so such a
+    row could be routed here. Counted, for the same fail-closed reason."""
+    _own_account(seeded, 102)
+    seeded.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name) "
+                        "VALUES (9000, 850, 'Somewhere')"))
+    seeded.execute(text("INSERT OR IGNORE INTO gigs (id, venue_id, date) "
+                        "VALUES (9101, 9000, '2026-11-02')"))
+    seeded.execute(text("""INSERT INTO transactions
+            (gig_id, from_user_id, to_user_id, amount_cents,
+             venue_charge_cents, artist_payout_cents, commission_cents,
+             transaction_type, status)
+            VALUES (9101, 851, 850, 20000, 20000, 19000, 1000,
+                    'artist_payout', 'pending_transfer')"""))
+    seeded.commit()
+    out = sc.reusable_payout_accounts(artist_id=102, user=OWNER, db=seeded)
+    assert out["can_switch"] is False
+
+
+def test_an_act_already_on_the_shared_account_is_offered_nothing(seeded):
+    """Nothing to switch to, and "switch" would be nonsense."""
+    sc.reuse_payout_account(artist_id=102, data={"source_artist_id": 101},
+                            user=OWNER, db=seeded)
+    out = sc.reusable_payout_accounts(artist_id=102, user=OWNER, db=seeded)
+    assert out["already_shared"] is True
+    assert out["can_switch"] is False and out["can_reuse"] is False
+    assert out["options"] == []
+    assert out["blocked_reason"] is None
+
+
+def test_unlinking_is_refused_while_a_payout_is_owed(seeded):
+    """An act with no payout account has nowhere for an owed payout to go --
+    the sweep would skip the row every hour, silently."""
+    sc.reuse_payout_account(artist_id=102, data={"source_artist_id": 101},
+                            user=OWNER, db=seeded)
+    _owed_payout(seeded, 102)
+    with pytest.raises(HTTPException) as e:
+        sc.unlink_payout_account(artist_id=102, user=OWNER, db=seeded)
+    assert e.value.status_code == 409
+    assert _acct(seeded, 102) == ACCT
+
+
+def test_unlinking_keeps_a_record_of_the_account(seeded):
+    sc.reuse_payout_account(artist_id=102, data={"source_artist_id": 101},
+                            user=OWNER, db=seeded)
+    sc.unlink_payout_account(artist_id=102, user=OWNER, db=seeded)
+    assert seeded.execute(text(
+        """SELECT previous_stripe_connect_account_id
+             FROM entity_payment_settings
+            WHERE entity_type='artist' AND entity_id=102""")).scalar() == ACCT
+
+
+def test_money_in_flight_fails_closed(seeded):
+    """A guard that cannot read the database has proved nothing. The cost of a
+    false "yes, money is moving" is a refusal the owner retries later; the
+    cost of a false "no" is a payout sent to the wrong bank."""
+    from backend.services import money_in_flight as mif
+
+    class _Broken:
+        def execute(self, *a, **k):
+            raise RuntimeError("no such table: transactions")
+
+    assert mif.unsent_artist_payouts(_Broken(), 102) >= 1
+    assert mif.uncharged_venue_charges(_Broken(), 9000) >= 1
+
+    # And the switch refuses on the back of that answer.
+    _own_account(seeded, 102)
+    import backend.routes.stripe_connect as _sc
+
+    real = mif.unsent_artist_payouts
+
+    def _boom(db, artist_id):
+        return real(_Broken(), artist_id)
+
+    mif.unsent_artist_payouts = _boom
+    try:
+        with pytest.raises(HTTPException) as e:
+            _sc.reuse_payout_account(artist_id=102,
+                                     data={"source_artist_id": 101,
+                                           "switch": True},
+                                     user=OWNER, db=seeded)
+        assert e.value.status_code == 409
+    finally:
+        mif.unsent_artist_payouts = real
+    assert _acct(seeded, 102) == "acct_itsOwn"
+
+
+def test_the_panel_runs_against_a_real_dom():
+    """tests/js/payout_reuse_dom.js drives the real script and the real
+    markup: the confirm step, the two sets of words, and the co-manager
+    view."""
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        pytest.skip("node not available")
+    res = subprocess.run(["node", "tests/js/payout_reuse_dom.js"],
+                         capture_output=True, text=True, timeout=120, cwd=ROOT)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "FAIL" not in res.stdout, res.stdout
+
+
+# ── the status endpoint ───────────────────────────────────────────────────
+
+def test_connect_status_is_not_readable_by_strangers(seeded):
+    """It had no access check at all: any signed-in user could read any act's
+    `acct_...` id, bank name and last 4 by walking artist ids."""
+    with pytest.raises(HTTPException) as e:
+        sc.get_artist_connect_status(artist_id=101, user=OTHER, db=seeded)
+    assert e.value.status_code == 403
+
+
+def test_connect_status_tells_the_page_who_may_manage(seeded):
+    """Band Two has no account, so this is the early return -- which has to
+    carry the flag too, or the page shows a co-manager a Connect button."""
+    seeded.execute(text("""INSERT INTO entity_users
+            (entity_type, entity_id, user_id, role, added_by_user_id)
+            VALUES ('artist', 102, 852, 'manager', 850)"""))
+    seeded.commit()
+    assert sc.get_artist_connect_status(
+        artist_id=102, user=COMANAGER, db=seeded)["can_manage"] is False
+    assert sc.get_artist_connect_status(
+        artist_id=102, user=OWNER, db=seeded)["can_manage"] is True
+
+
+def test_the_account_id_is_not_in_the_status_either(seeded):
+    out = sc.get_artist_connect_status(artist_id=102, user=OWNER, db=seeded)
+    assert "account_id" not in out
+
+
+# ── removing it ───────────────────────────────────────────────────────────
+#
+# 2026-11-17, the owner: *"they can't remove payment option if they have
+# booked gigs with venues that will pay them through gigsfill. if venues pay
+# themselves, they can remove payment method. but any booked gig with venue
+# that needs to pay them, can't remove until after gig is finished and payment
+# is finalized."*
+
+def _booked_gig(db, artist_id, venue_id=9000, gig_id=9300,
+                date="2026-12-24", slot=True):
+    db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name) "
+                    "VALUES (:v, 850, 'Somewhere')"), {"v": venue_id})
+    db.execute(text("""INSERT OR IGNORE INTO gigs (id, venue_id, date, status,
+                                                   artist_id)
+                       VALUES (:g, :v, :d, 'booked', :a)"""),
+               {"g": gig_id, "v": venue_id, "d": date,
+                "a": None if slot else artist_id})
+    if slot:
+        db.execute(text("""INSERT INTO gig_slots (gig_id, artist_id, status,
+                                                  slot_number)
+                           VALUES (:g, :a, 'booked', 1)"""),
+                   {"g": gig_id, "a": artist_id})
+    db.commit()
+
+
+def _self_pay(db, venue_id=9000):
+    """Self-pay as production records it: the override row AND a history row.
+    `billing_mode.mode_at` reads the history, and a venue with none has never
+    changed anything -- so without it the mode reads full_service, which is
+    the trap the schema backfill exists for."""
+    from backend.services.billing_mode import record_change, SELF_PAY
+    db.execute(text("""INSERT INTO venue_payment_overrides
+            (venue_id, payments_suspended, billing_mode)
+            VALUES (:v, 1, 'self_pay')"""), {"v": venue_id})
+    record_change(db, venue_id, SELF_PAY, source='test',
+                  when=_dt.datetime(2026, 1, 1))
+    db.commit()
+
+
+def _free_trial(db, venue_id=9000):
+    db.execute(text("""INSERT INTO venue_payment_overrides
+            (venue_id, payments_suspended) VALUES (:v, 1)"""), {"v": venue_id})
+    db.commit()
+
+
+def test_a_booked_full_service_gig_holds_the_account_in_place(seeded):
+    _booked_gig(seeded, 101)
+    with pytest.raises(HTTPException) as e:
+        sc.unlink_payout_account(artist_id=101, user=OWNER, db=seeded)
+    assert e.value.status_code == 409
+    assert "pays you through GigsFill" in str(e.value.detail)
+    assert _acct(seeded, 101) == ACCT
+
+
+def test_a_self_pay_venues_booking_does_not(seeded):
+    """The venue hands the money over itself, so no payout account is needed
+    to play that night."""
+    _booked_gig(seeded, 101)
+    _self_pay(seeded)
+    out = sc.unlink_payout_account(artist_id=101, user=OWNER, db=seeded)
+    assert out["removed"] is True
+    assert _acct(seeded, 101) is None
+
+
+def test_a_free_trial_venues_booking_does_not_either(seeded):
+    _booked_gig(seeded, 101)
+    _free_trial(seeded)
+    assert sc.unlink_payout_account(
+        artist_id=101, user=OWNER, db=seeded)["removed"] is True
+
+
+def test_a_single_slot_booking_counts_too(seeded):
+    """Single-slot gigs carry the artist on `gigs.artist_id` and multi-slot
+    ones on `gig_slots`; a check that reads one shape misses half the
+    bookings on the platform."""
+    _booked_gig(seeded, 101, slot=False)
+    with pytest.raises(HTTPException) as e:
+        sc.unlink_payout_account(artist_id=101, user=OWNER, db=seeded)
+    assert e.value.status_code == 409
+
+
+def test_a_cancelled_gig_does_not_hold_it(seeded):
+    _booked_gig(seeded, 101)
+    seeded.execute(text("UPDATE gigs SET status = 'cancelled' WHERE id = 9300"))
+    seeded.execute(text("UPDATE gig_slots SET status = 'cancelled' "
+                        "WHERE gig_id = 9300"))
+    seeded.commit()
+    assert sc.unlink_payout_account(
+        artist_id=101, user=OWNER, db=seeded)["removed"] is True
+
+
+def test_a_gig_cancelled_with_its_slot_row_left_booked_does_not_hold_it(seeded):
+    """Pins the gig-level status filter on its own. The cancel paths do not
+    all move both rows, and a slot still reading `booked` under a cancelled
+    gig is not a night anyone is being paid for."""
+    _booked_gig(seeded, 101)
+    seeded.execute(text("UPDATE gigs SET status = 'cancelled' WHERE id = 9300"))
+    seeded.commit()
+    assert seeded.execute(text(
+        "SELECT status FROM gig_slots WHERE gig_id = 9300")).scalar() == 'booked'
+    assert sc.unlink_payout_account(
+        artist_id=101, user=OWNER, db=seeded)["removed"] is True
+
+
+def test_a_gig_long_past_does_not_hold_it(seeded):
+    """Once the night is over and the payment has gone out, the option comes
+    back -- an unsent payout is the thing that still blocks, not the history."""
+    _booked_gig(seeded, 101, date="2026-01-05")
+    assert sc.unlink_payout_account(
+        artist_id=101, user=OWNER, db=seeded)["removed"] is True
+
+
+def test_another_acts_booking_is_not_this_acts_problem(seeded):
+    _booked_gig(seeded, 102)
+    assert sc.unlink_payout_account(
+        artist_id=101, user=OWNER, db=seeded)["removed"] is True
+
+
+def test_the_bookings_check_fails_closed(seeded):
+    from backend.services import money_in_flight as mif
+
+    class _Broken:
+        def execute(self, *a, **k):
+            raise RuntimeError("no such table: gig_slots")
+
+    assert mif.full_service_bookings_ahead(_Broken(), 101) >= 1
+
+
+def test_removing_a_shared_account_leaves_the_other_act_alone(seeded):
+    sc.reuse_payout_account(artist_id=102, data={"source_artist_id": 101},
+                            user=OWNER, db=seeded)
+    out = sc.unlink_payout_account(artist_id=102, user=OWNER, db=seeded)
+    assert out["was_shared"] is True
+    assert _acct(seeded, 102) is None
+    assert _acct(seeded, 101) == ACCT
+
+
+def test_the_remove_button_says_what_it_costs():
+    js = pathlib.Path(ROOT, "app/static/js/artist-stripe-payment.js").read_text()
+    fn = js[js.index("function artistRemovePayoutAccount"):]
+    fn = fn[:fn.index("async function _artistDoRemove")]
+    assert "showStyledModal" in fn, "it confirms first"
+    for phrase in ("book gigs", "preferred"):
+        assert phrase in fn, phrase
+    page = pathlib.Path(ROOT, "app/artist-book-gigs.html").read_text()
+    assert 'id="artistRemovePayoutBtn"' in page
+    status = js[js.index("async function loadArtistConnectStatus"):]
+    status = status[:status.index("\n}")]
+    assert "artistRemovePayoutBtn" in status, (
+        "owner-only, like every other control on that card")

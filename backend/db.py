@@ -1811,6 +1811,14 @@ def setup_database():
         "stripe_payment_method_id VARCHAR",
         "stripe_connect_account_id VARCHAR",
         "stripe_connect_onboarding_complete BOOLEAN DEFAULT FALSE",
+        # 2026-11-17: where an act's PREVIOUS payout account went when the
+        # pointer moved off it -- switching an act onto another of the
+        # owner's accounts, or clearing it during an ownership transfer. The
+        # `acct_...` still exists on Stripe and may still hold a balance, so
+        # nulling the live column without recording it anywhere orphans a
+        # real account. Nothing reads this at runtime; it exists so support
+        # can find the account again.
+        "previous_stripe_connect_account_id VARCHAR",
         # Persistent token embedded in the onboarding email URL. Per
         # entity, unguessable, reusable. The redirect endpoint
         # /api/stripe/onboarding/<token> mints a FRESH Stripe

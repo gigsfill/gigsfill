@@ -52,7 +52,10 @@
       position: absolute;
       top: calc(100% + 4px);
       right: 0;
-      min-width: 140px;
+      min-width: 180px;
+      max-width: 280px;
+      max-height: 78vh;
+      overflow-y: auto;
       background: linear-gradient(135deg, #1a1f2e 0%, #0f1419 100%);
       border: 1px solid rgba(124, 107, 255, 0.3);
       border-radius: 8px;
@@ -90,6 +93,53 @@
       background: rgba(255, 255, 255, 0.1);
       margin: 4px 0;
     }
+
+    /* 2026-11-17: My Artists / My Venues, each with its own entities under
+       an arrow. The row is a flex pair -- the label navigates to the
+       profile tab, the chevron only expands -- so the two jobs never fight
+       over one hit area. */
+    .user-dropdown-menu .gf-dd-row {
+      display: flex;
+      align-items: stretch;
+    }
+    .user-dropdown-menu .gf-dd-row > a {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .user-dropdown-menu .gf-dd-caret {
+      flex: none;
+      background: none;
+      border: none;
+      color: var(--text-gray, #9ca3af);
+      font-size: 0.6rem;
+      padding: 0 14px 0 6px;
+      cursor: pointer;
+      transition: transform 0.2s ease, color 0.15s ease;
+    }
+    .user-dropdown-menu .gf-dd-caret:hover {
+      color: var(--text, #e5e5e5);
+    }
+    .user-dropdown-menu .gf-dd-caret.open {
+      transform: rotate(90deg);
+    }
+    .user-dropdown-menu .gf-dd-sub {
+      display: none;
+      border-left: 2px solid rgba(124, 107, 255, 0.35);
+      margin: 0 0 4px 16px;
+    }
+    .user-dropdown-menu .gf-dd-sub.open {
+      display: block;
+    }
+    .user-dropdown-menu .gf-dd-sub a {
+      padding: 7px 16px 7px 12px;
+      font-size: 0.8rem;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
   `;
   document.head.appendChild(styles);
 })();
@@ -107,12 +157,23 @@ async function initUserDropdown() {
     const user = await response.json();
     const userName = [user.first_name, user.last_name].filter(Boolean).join(' ') || user.email || 'User';
     
-    // Fetch user's venues to determine if they can invite artists
+    // Fetch user's venues to determine if they can invite artists, and the
+    // acts they control, for the My Artists / My Venues entries below.
+    // Fetched together: the menu is built once, and a second round trip in
+    // series would show the header a beat later on every page.
     let userVenues = [];
-    try {
-      const vr = await fetch('/api/my/venues', { credentials: 'include' });
-      if (vr.ok) userVenues = await vr.json();
-    } catch(e) {}
+    let userArtists = [];
+    const _list = async (url) => {
+      try {
+        const r = await fetch(url, { credentials: 'include' });
+        if (!r.ok) return [];
+        const j = await r.json();
+        return Array.isArray(j) ? j : [];
+      } catch (e) { return []; }
+    };
+    [userVenues, userArtists] = await Promise.all([
+      _list('/api/my/venues'), _list('/api/my/artists'),
+    ]);
     
     // Find the header-actions container
     const headerActions = document.querySelector('.header-actions');
@@ -152,6 +213,38 @@ async function initUserDropdown() {
     // venue already is when a date needs filling; managing an existing
     // relationship happens on the Artists tab.
 
+    // 2026-11-17, the owner: *"under profile, I want to add My Artists and
+    // My Venues, show them depending on what the User controls. If only
+    // artists, don't show the My Venues option obviuosly... if they have
+    // more than one artist or venue, add an arrow next to My Artists, the
+    // user can click this and then expand under, showing the artists, so
+    // they can go directly to that artist or venue"*.
+    //
+    // The label goes to the profile tab that lists them all; the caret only
+    // expands, and appears only when there is more than one to choose
+    // between. A user with one act gets a plain row, because an arrow over a
+    // list of one is just another click.
+    const entitySection = (label, items, tab, href) => {
+      if (!items.length) return '';
+      const key = tab;
+      const caret = items.length > 1
+        ? `<button class="gf-dd-caret" aria-expanded="false"
+             title="Show each one" onclick="toggleDropdownSection(event, '${key}')">\u25b6</button>`
+        : '';
+      const sub = items.length > 1
+        ? `<div class="gf-dd-sub" id="gf-dd-sub-${key}">` + items.map(it =>
+            `<a href="${href(it)}">${escapeHtml(it.name || it.venue_name || 'Untitled')}</a>`
+          ).join('') + '</div>'
+        : '';
+      return `<div class="gf-dd-row"><a href="/app/user-profile.html?tab=${key}">`
+           + `${label}</a>${caret}</div>${sub}`;
+    };
+    const entityLinks =
+      entitySection('My Artists', userArtists, 'my-artists',
+                    it => '/app/artist-book-gigs.html?artist_id=' + encodeURIComponent(it.id))
+      + entitySection('My Venues', userVenues, 'my-venues',
+                      it => '/app/venue-create-gigs.html?venue_id=' + encodeURIComponent(it.id));
+
     // Create dropdown HTML
     const dropdown = document.createElement('div');
     dropdown.className = 'user-dropdown';
@@ -161,8 +254,8 @@ async function initUserDropdown() {
         <span class="dropdown-arrow">▼</span>
       </button>
       <div class="user-dropdown-menu">
-        <a href="/app/user-profile.html">Profile</a>
-        <div class="divider"></div>
+        <a href="/app/user-profile.html">My Profile</a>
+        ${entityLinks}        <div class="divider"></div>
         <a href="#" onclick="openHelpModal(event)">Help</a>
         <a href="#" onclick="openFeedbackModal(event)">Feedback</a>
         <a href="#" onclick="openRecommendModal(event)">Recommend GigsFill</a>
@@ -172,7 +265,7 @@ async function initUserDropdown() {
     `;
     
     // Store user info globally for modals
-    window._currentUserInfo = { id: user.id, name: userName, email: user.email || '', venues: userVenues };
+    window._currentUserInfo = { id: user.id, name: userName, email: user.email || '', venues: userVenues, artists: userArtists };
     
     // Append to header actions
     headerActions.appendChild(dropdown);
@@ -203,6 +296,25 @@ function toggleUserDropdown(event) {
     dropdown.classList.toggle('open');
   }
 }
+
+/**
+ * Expand/collapse one of the entity sections. Stops the click from reaching
+ * the document handler that closes the whole menu -- expanding is not
+ * choosing, and the person is still deciding where to go.
+ */
+function toggleDropdownSection(event, key) {
+  event.preventDefault();
+  event.stopPropagation();
+  const sub = document.getElementById('gf-dd-sub-' + key);
+  const caret = event.currentTarget;
+  if (!sub) return;
+  const open = sub.classList.toggle('open');
+  if (caret) {
+    caret.classList.toggle('open', open);
+    caret.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+}
+window.toggleDropdownSection = toggleDropdownSection;
 
 /**
  * Handle sign out

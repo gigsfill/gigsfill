@@ -714,20 +714,34 @@ def remove_venue_payment_method(venue_id: int, user=Depends(get_current_user), d
 # The guardrails are the whole of the design, because this decides where money
 # lands:
 #
-#   * **Same owning user on both artists.** Not "the caller can reach both":
-#     `check_artist_access` passes for a co-manager (`entity_users`), and a
-#     co-manager of two bands owned by two different people must not be able
-#     to point one band's payouts at the other person's account.
+#   * **Only the owner.** `check_artist_payout_owner`, not
+#     `check_artist_access`: see that helper for the reasoning. It covers the
+#     cross-owner case too, since the caller must own the target act outright.
+#   * **Same owning user on both artists.** Kept alongside the owner gate, not
+#     replaced by it: the source act is named in the request body and is never
+#     access-checked on its own, so this is the only thing standing between a
+#     typo (or a probe) and another person's account.
 #   * **The source must be finished.** Copying a half-onboarded account would
 #     just move the unfinished state, and `stripe_connect_onboarding_complete`
 #     is what the booking gate and the payout sweep read.
-#   * **Never over the top of an existing account.** If the target already has
-#     one it may hold a balance or pending transfers, and repointing would
-#     strand them. Refused with the reason, rather than silently replacing.
+#   * **No money may be in flight.** 2026-11-17, second pass: the payout sweep
+#     resolves the destination LATE (`backend/payout_scheduler.py` reads the
+#     column when it runs), so moving the pointer while a payout is owed sends
+#     already-earned money somewhere else, and clearing it leaves the sweep
+#     with no destination. `services/money_in_flight.py` answers this and
+#     fails closed.
+#
+# **Switching an act that already has an account** (2026-11-17, second pass)
+# is allowed when nothing is in flight, and takes an explicit `switch: true`
+# so it cannot happen through the plain link call. The first pass refused it
+# outright, which read as the feature being broken: every multi-act user who
+# set up each band separately -- which is all of them, before today -- saw no
+# offer at all. The old `acct_...` is kept in
+# `previous_stripe_connect_account_id` rather than forgotten, because it still
+# exists on Stripe and may still hold a balance.
 #
 # What it does NOT do: anything on Stripe's side. No API call, no second
-# account, nothing to undo there -- it is one column on one row, and
-# `/payout-account/unlink` puts it back.
+# account, nothing to undo there -- it is one column on one row.
 
 
 def _artist_owner(db, artist_id: int):
@@ -737,15 +751,31 @@ def _artist_owner(db, artist_id: int):
     ).scalar()
 
 
+def _payout_settings(db, artist_id: int):
+    """This act's payout row, or None."""
+    return db.execute(
+        text("""SELECT stripe_connect_account_id AS acct,
+                       COALESCE(stripe_connect_onboarding_complete, 0) AS done
+                  FROM entity_payment_settings
+                 WHERE entity_type = 'artist' AND entity_id = :aid"""),
+        {"aid": artist_id}
+    ).mappings().first()
+
+
 @router.get("/api/artists/{artist_id}/payout-account/reusable")
 def reusable_payout_accounts(artist_id: int, user=Depends(get_current_user),
                              db=Depends(get_db)):
-    """The caller's OTHER artists whose payout account this one could reuse.
+    """The caller's OTHER artists whose payout account this one could use.
 
-    Empty list is the normal answer -- most artists are the only one their
-    user has -- and the UI shows nothing at all then.
+    Readable by any co-manager -- it says nothing about a bank -- but
+    `can_manage` tells the page whether this person may act on it, so a
+    non-owner is told why instead of being handed a button that 403s.
+
+    An empty list is the normal answer for a user with one act, and the UI
+    then shows nothing at all.
     """
-    from backend.utils import check_artist_access
+    from backend.utils import check_artist_access, is_artist_owner
+    from backend.services.money_in_flight import unsent_artist_payouts
     check_artist_access(db, artist_id, user.id)
     owner = _artist_owner(db, artist_id)
 
@@ -764,28 +794,45 @@ def reusable_payout_accounts(artist_id: int, user=Depends(get_current_user),
         {"aid": artist_id, "owner": owner}
     ).mappings().all()
 
-    current = db.execute(
-        text("""SELECT stripe_connect_account_id AS acct,
-                       COALESCE(stripe_connect_onboarding_complete, 0) AS done
-                  FROM entity_payment_settings
-                 WHERE entity_type = 'artist' AND entity_id = :aid"""),
-        {"aid": artist_id}
-    ).mappings().first()
+    current = _payout_settings(db, artist_id)
     has_own = bool(current and current["acct"])
+    # Already pointed at one of the accounts on the list: there is nothing to
+    # offer, and saying "switch" would be nonsense.
+    already_shared = bool(has_own and any(
+        r["acct"] == current["acct"] for r in mine))
+    can_manage = is_artist_owner(db, artist_id, user.id)
+    in_flight = unsent_artist_payouts(db, artist_id) if has_own else 0
+
+    options = [
+        # The account id is NOT returned. The name is what the person picks
+        # by, and an `acct_...` on screen is a credential-shaped string with
+        # no use to them.
+        {"artist_id": r["id"], "artist_name": r["name"],
+         "shared_with_count": _shared_count(db, r["acct"]),
+         "is_current": bool(has_own and r["acct"] == current["acct"])}
+        for r in mine
+    ]
+    switchable = [o for o in options if not o["is_current"]]
+
+    blocked_reason = None
+    if (has_own and not already_shared and switchable and can_manage
+            and in_flight):
+        blocked_reason = (
+            "This act has a payout that hasn't gone out yet. You can move it "
+            "to another of your payout accounts once that has landed.")
 
     return {
-        # Offered only while this artist has none of its own: see the third
-        # guardrail above.
-        "can_reuse": (not has_own) and len(mine) > 0,
+        "can_manage": can_manage,
         "has_own_account": has_own,
-        "options": [
-            # The account id is NOT returned. The name is what the person
-            # picks by, and an `acct_...` on screen is a credential-shaped
-            # string with no use to them.
-            {"artist_id": r["id"], "artist_name": r["name"],
-             "shared_with_count": _shared_count(db, r["acct"])}
-            for r in mine
-        ],
+        "already_shared": already_shared,
+        # First setup: no account of its own yet.
+        "can_reuse": (not has_own) and bool(options) and can_manage,
+        # Already set up separately -- the case every existing multi-act user
+        # is in. Allowed only with nothing in flight.
+        "can_switch": (has_own and not already_shared and bool(switchable)
+                       and can_manage and not in_flight),
+        "blocked_reason": blocked_reason,
+        "options": switchable,
     }
 
 
@@ -804,9 +851,14 @@ def _shared_count(db, acct_id):
 @router.post("/api/artists/{artist_id}/payout-account/reuse")
 def reuse_payout_account(artist_id: int, data: dict,
                          user=Depends(get_current_user), db=Depends(get_db)):
-    """Point this artist's payouts at another of the owner's artists' account."""
-    from backend.utils import check_artist_access
-    check_artist_access(db, artist_id, user.id)
+    """Point this artist's payouts at another of the owner's artists' account.
+
+    `switch: true` in the body is required to move an act that already has an
+    account of its own -- see the design note above.
+    """
+    from backend.utils import check_artist_payout_owner
+    from backend.services.money_in_flight import unsent_artist_payouts
+    check_artist_payout_owner(db, artist_id, user.id)
 
     try:
         source_id = int((data or {}).get("source_artist_id") or 0)
@@ -814,24 +866,19 @@ def reuse_payout_account(artist_id: int, data: dict,
         source_id = 0
     if not source_id or source_id == artist_id:
         raise HTTPException(400, "Pick which band's payout account to use.")
+    switch = bool((data or {}).get("switch"))
 
     owner = _artist_owner(db, artist_id)
     src_owner = _artist_owner(db, source_id)
-    # The rule that matters. Access to both is not enough -- see the guardrail
-    # note above this endpoint.
+    # The source act is named in the body and never access-checked on its own
+    # -- see the design note above this endpoint.
     if not owner or owner != src_owner:
         raise HTTPException(
             403,
             "Both acts have to belong to the same account to share a payout "
             "account.")
 
-    src = db.execute(
-        text("""SELECT stripe_connect_account_id AS acct,
-                       COALESCE(stripe_connect_onboarding_complete, 0) AS done
-                  FROM entity_payment_settings
-                 WHERE entity_type = 'artist' AND entity_id = :aid"""),
-        {"aid": source_id}
-    ).mappings().first()
+    src = _payout_settings(db, source_id)
     if not src or not src["acct"]:
         raise HTTPException(400, "That act has no payout account yet.")
     if not int(src["done"] or 0):
@@ -840,19 +887,25 @@ def reuse_payout_account(artist_id: int, data: dict,
             "That act's payout account isn't finished yet — complete it first "
             "and it can then be shared.")
 
-    cur = db.execute(
-        text("""SELECT stripe_connect_account_id AS acct
-                  FROM entity_payment_settings
-                 WHERE entity_type = 'artist' AND entity_id = :aid"""),
-        {"aid": artist_id}
-    ).mappings().first()
+    cur = _payout_settings(db, artist_id)
+    previous = None
     if cur and cur["acct"]:
         if cur["acct"] == src["acct"]:
             return {"ok": True, "already": True}
-        raise HTTPException(
-            409,
-            "This act already has its own payout account. Unlink it first — "
-            "it may be holding a payout that has not landed yet.")
+        if not switch:
+            raise HTTPException(
+                409,
+                "This act already has its own payout account. Switching it "
+                "has to be confirmed.")
+        if unsent_artist_payouts(db, artist_id):
+            raise HTTPException(
+                409,
+                "This act has a payout that hasn't gone out yet. Wait until "
+                "it lands, then switch — otherwise money already earned "
+                "would go to the other account.")
+        # Kept, not forgotten: the account still exists on Stripe and may
+        # still hold a balance.
+        previous = cur["acct"]
 
     # One row, one column pair. No Stripe call: the account already exists and
     # this changes nothing about it.
@@ -861,10 +914,13 @@ def reuse_payout_account(artist_id: int, data: dict,
             text("""UPDATE entity_payment_settings
                        SET stripe_connect_account_id = :acct,
                            stripe_connect_onboarding_complete = 1,
+                           previous_stripe_connect_account_id =
+                               COALESCE(:prev, previous_stripe_connect_account_id),
                            default_payment_method = 'stripe',
                            updated_at = :now
                      WHERE entity_type = 'artist' AND entity_id = :aid"""),
-            {"acct": src["acct"], "aid": artist_id, "now": utcnow_naive()})
+            {"acct": src["acct"], "aid": artist_id, "prev": previous,
+             "now": utcnow_naive()})
     else:
         db.execute(
             text("""INSERT INTO entity_payment_settings
@@ -878,8 +934,10 @@ def reuse_payout_account(artist_id: int, data: dict,
     src_name = db.execute(text("SELECT name FROM artists WHERE id = :a"),
                           {"a": source_id}).scalar() or "your other act"
     logger.info("[CONNECT REUSE] artist %s now pays out to artist %s's account "
-                "(user %s)", artist_id, source_id, user.id)
-    return {"ok": True, "shared_with": src_name,
+                "(user %s)%s", artist_id, source_id, user.id,
+                " [switched, previous account kept on the row]" if previous
+                else "")
+    return {"ok": True, "shared_with": src_name, "switched": bool(previous),
             "message": f"Payouts for this act will go to the same account as "
                        f"{src_name}."}
 
@@ -887,51 +945,83 @@ def reuse_payout_account(artist_id: int, data: dict,
 @router.post("/api/artists/{artist_id}/payout-account/unlink")
 def unlink_payout_account(artist_id: int, user=Depends(get_current_user),
                           db=Depends(get_db)):
-    """Detach a SHARED payout account from this artist.
+    """Remove this act's payout account.
 
-    Only a shared one. An account this artist is the sole user of is its own
-    Stripe account: detaching it here would orphan it -- the row would forget
-    an `acct_...` that still exists, still costs, and may still hold money --
-    so that case is refused and sent to support instead.
+    2026-11-17, the owner: *"payment option, should also have remove payment
+    option, this puts them back into the checklist popup, can't ask for
+    preferred, book gigs, etc...though, if they have booked gigs, then they
+    cannot remove payment option, until after the gig is finished and payments
+    are completed"* -- refined the same day to: *"they can't remove payment
+    option if they have booked gigs with venues that will pay them through
+    gigsfill. if venues pay themselves, they can remove payment method."*
+
+    So two refusals, both about money that is still coming:
+
+      * an **unsent payout** -- the sweep reads this column when it runs, so
+        an act with no account has nowhere for an owed payout to go, and the
+        row would be skipped every hour, silently;
+      * a **booked full-service gig** -- GigsFill is going to pay them for
+        that night. A self-pay or free-trial venue hands the money over
+        itself, so those bookings do not hold the account in place.
+
+    Clearing it drops `stripe_connect_onboarding_complete`, which is what the
+    booking gate and the onboarding checklist read -- so the act goes back
+    behind the checklist and cannot book or ask for preferred status until a
+    payout account is set up again. That is the intended effect.
+
+    The `acct_...` is kept in `previous_stripe_connect_account_id`. Before
+    that column existed this endpoint refused to detach an account no other
+    act shared, because the row would have forgotten a Stripe account that
+    still exists, still costs and may still hold money. Recording it is the
+    better answer to the same problem.
     """
-    from backend.utils import check_artist_access
-    check_artist_access(db, artist_id, user.id)
-    cur = db.execute(
-        text("""SELECT stripe_connect_account_id AS acct
-                  FROM entity_payment_settings
-                 WHERE entity_type = 'artist' AND entity_id = :aid"""),
-        {"aid": artist_id}
-    ).mappings().first()
+    from backend.utils import check_artist_payout_owner
+    from backend.services.money_in_flight import (unsent_artist_payouts,
+                                                  full_service_bookings_ahead)
+    check_artist_payout_owner(db, artist_id, user.id)
+    cur = _payout_settings(db, artist_id)
     if not cur or not cur["acct"]:
         return {"ok": True, "already": True}
-    if _shared_count(db, cur["acct"]) < 2:
+    if unsent_artist_payouts(db, artist_id):
         raise HTTPException(
             409,
-            "This payout account belongs to this act alone, so unlinking it "
-            "here would lose track of it. Contact support instead.")
+            "You have a payment on the way that hasn't gone out yet. You can "
+            "remove your payout account once it has landed.")
+    if full_service_bookings_ahead(db, artist_id):
+        raise HTTPException(
+            409,
+            "You have a booked gig where the venue pays you through GigsFill. "
+            "You can remove your payout account after that gig is finished "
+            "and the payment has gone out.")
+    shared = _shared_count(db, cur["acct"]) > 1
     db.execute(
         text("""UPDATE entity_payment_settings
                    SET stripe_connect_account_id = NULL,
                        stripe_connect_onboarding_complete = 0,
+                       previous_stripe_connect_account_id = :prev,
                        updated_at = :now
                  WHERE entity_type = 'artist' AND entity_id = :aid"""),
-        {"aid": artist_id, "now": utcnow_naive()})
+        {"aid": artist_id, "prev": cur["acct"], "now": utcnow_naive()})
     db.commit()
-    logger.info("[CONNECT REUSE] artist %s unlinked from a shared account "
-                "(user %s)", artist_id, user.id)
-    return {"ok": True}
+    logger.info("[CONNECT REUSE] artist %s payout account removed (user %s); "
+                "account %s", artist_id, user.id,
+                "kept by the acts sharing it" if shared
+                else "no longer used by any act, kept on the row")
+    return {"ok": True, "removed": True, "was_shared": shared}
 
 
 @router.post("/api/stripe/artist/{artist_id}/create-connect-account")
 def create_artist_connect_account(artist_id: int, user=Depends(get_current_user), db=Depends(get_db)):
     """Create Stripe Connect Express account and return onboarding URL"""
+    # Owner-only (2026-11-17), and BEFORE init_stripe: authorization should
+    # not depend on whether Stripe happens to be configured. The May 2026
+    # audit widened this to any entity_user because co-managers were blocked
+    # from starting onboarding; the account being created carries the OWNER's
+    # legal name, DOB, SSN and bank, so it is theirs to create. See
+    # `check_artist_payout_owner`.
+    from backend.utils import check_artist_payout_owner
+    check_artist_payout_owner(db, artist_id, user.id)
     stripe, keys = init_stripe(db)
-    
-    # Audit fix (May 2026): use multi-user-aware access check. Owner-only
-    # gating blocked secondary entity_users (co-managers of multi-user artist
-    # accounts) from starting onboarding.
-    from backend.utils import check_artist_access
-    check_artist_access(db, artist_id, user.id)
     artist = db.execute(
         text("SELECT id, name, user_id FROM artists WHERE id = :aid"),
         {"aid": artist_id}
@@ -1139,17 +1229,34 @@ def stripe_onboarding_redirect(token: str, db=Depends(get_db)):
 
 @router.get("/api/stripe/artist/{artist_id}/connect-status")
 def get_artist_connect_status(artist_id: int, user=Depends(get_current_user), db=Depends(get_db)):
-    """Check artist's Stripe Connect onboarding status"""
-    stripe, keys = init_stripe(db)
-    
+    """Check artist's Stripe Connect onboarding status.
+
+    2026-11-17: this had NO access check — any signed-in user could read any
+    act's `acct_...` id, bank name and last 4 by walking artist ids. Now
+    access-checked, and the account id is no longer returned at all (nothing
+    in the app read it; the admin Connect Health panel reads the DB).
+
+    `can_manage` is the owner flag, so the page can explain itself to a
+    co-manager instead of showing buttons that 403.
+    """
+    from backend.utils import check_artist_access, is_artist_owner
+    check_artist_access(db, artist_id, user.id)
+    can_manage = is_artist_owner(db, artist_id, user.id)
+
     settings = db.execute(
         text("SELECT stripe_connect_account_id, stripe_connect_onboarding_complete FROM entity_payment_settings WHERE entity_type = 'artist' AND entity_id = :aid"),
         {"aid": artist_id}
     ).mappings().first()
-    
+
     if not settings or not settings.get("stripe_connect_account_id"):
-        return {"connected": False, "onboarding_complete": False}
-    
+        # Answered without touching Stripe: an act with no account needs no
+        # API call, and the page still renders where Stripe is unconfigured
+        # instead of taking a 500 out of init_stripe.
+        return {"connected": False, "onboarding_complete": False,
+                "can_manage": can_manage}
+
+    stripe, keys = init_stripe(db)
+
     try:
         account = stripe.Account.retrieve(settings["stripe_connect_account_id"])
         onboarding_complete = account.charges_enabled and account.payouts_enabled
@@ -1167,7 +1274,7 @@ def get_artist_connect_status(artist_id: int, user=Depends(get_current_user), db
             "onboarding_complete": onboarding_complete,
             "charges_enabled": account.charges_enabled,
             "payouts_enabled": account.payouts_enabled,
-            "account_id": account.id,
+            "can_manage": can_manage,
         }
         
         # Get bank info if available
@@ -1178,16 +1285,20 @@ def get_artist_connect_status(artist_id: int, user=Depends(get_current_user), db
         
         return result
     except Exception as e:
-        return {"connected": False, "onboarding_complete": False, "error": str(e)}
+        return {"connected": False, "onboarding_complete": False,
+                "can_manage": can_manage, "error": str(e)}
 
 
 @router.post("/api/stripe/artist/{artist_id}/dashboard-link")
 def create_artist_dashboard_link(artist_id: int, user=Depends(get_current_user), db=Depends(get_db)):
     """Create a link to the Stripe Express dashboard for the artist"""
-    # Audit fix (May 2026): require artist-access (owner OR entity_users)
-    # so co-managers can open the Stripe Express dashboard.
-    from backend.utils import check_artist_access
-    check_artist_access(db, artist_id, user.id)
+    # Owner-only (2026-11-17), narrowing the May 2026 audit change that opened
+    # this to co-managers. The Express dashboard is not a read-only view: it
+    # can change the bank account the payouts land in, which makes it the
+    # widest payment-settings control we hand out. See
+    # `check_artist_payout_owner`.
+    from backend.utils import check_artist_payout_owner
+    check_artist_payout_owner(db, artist_id, user.id)
     stripe, keys = init_stripe(db)
 
     settings = db.execute(
