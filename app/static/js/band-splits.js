@@ -159,7 +159,8 @@
       + '<div style="font-size:0.8rem;font-weight:700;color:var(--text-white);">'
       + 'Band Splits <span style="font-weight:400;color:var(--text-gray);">— '
       + _money(st.pay_cents) + ' to divide</span></div>'
-      + '<div style="font-size:0.72rem;color:' + (off ? '#f59e0b' : '#10b981') + ';font-weight:600;">'
+      + '<div style="font-size:0.72rem;color:' + (off ? '#f59e0b' : '#10b981')
+      + ';font-weight:600;text-align:right;min-width:210px;">'
       + _totalsLine(st) + '</div></div>';
     // The sentence that keeps this honest.
     h += '<p style="margin:0 0 12px;font-size:0.7rem;color:var(--text-muted);line-height:1.5;">'
@@ -170,13 +171,32 @@
       h += '<p style="font-size:0.78rem;color:var(--text-gray);margin:0 0 12px;">'
         + 'No one on the list yet.</p>';
     } else {
-      h += '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;min-width:720px;">';
+      // table-layout: fixed + a colgroup, so NOTHING moves as the panel is
+      // used. 2026-11-17, the owner: *"lock all of these columns, I don't
+      // like that they move depending on what user clicks. For instance,
+      // choosing Other in pulldown, shifts everything. Or clicking Paid
+      // button to activate it, shifts columns."* With automatic layout each
+      // column is sized from its widest content, so the free-text box that
+      // appears under "Other" and the Paid button growing a tick re-flowed
+      // the row. Fixed layout reads these widths and ignores the content.
+      h += '<div style="overflow-x:auto;"><table style="width:100%;'
+        + 'border-collapse:collapse;min-width:760px;table-layout:fixed;">';
+      h += '<colgroup>'
+        + '<col style="width:19%">'     // Band Member
+        + '<col style="width:16%">'     // Pays With
+        + '<col style="width:21%">'     // Send To
+        + '<col style="width:9%">'      // %
+        + '<col style="width:11%">'     // Pay
+        + '<col style="width:14%">'     // Paid Date
+        + '<col style="width:76px">'    // Paid
+        + '<col style="width:30px">'    // the x that drops a line
+        + '</colgroup>';
       h += '<thead><tr>';
       ['Band Member', 'Pays With', 'Send To', '%', 'Pay', 'Paid Date', '', '']
         .forEach(function (head, i) {
           h += '<th style="text-align:left;padding:4px 6px;font-size:0.65rem;'
             + 'text-transform:uppercase;letter-spacing:0.05em;color:var(--text-muted);'
-            + 'font-weight:700;' + (i >= 3 ? 'white-space:nowrap;' : '') + '">'
+            + 'font-weight:700;white-space:nowrap;overflow:hidden;">'
             + head + '</th>';
         });
       h += '</tr></thead><tbody>';
@@ -189,15 +209,21 @@
         h += '<tr class="gf-split-row">';
         h += '<td style="padding:3px 6px;"><input value="' + _esc(r.name) + '" style="' + inp
           + '" oninput="bandSplits.edit(' + gigId + ',' + i + ',\'name\',this.value)"></td>';
-        h += '<td style="padding:3px 6px;"><select class="gf-dark-select" style="font-size:0.75rem;'
-          + 'padding:5px 24px 5px 7px;" onchange="bandSplits.edit(' + gigId + ',' + i
+        // The select and the "Which?" box share one row inside the cell,
+        // so picking Other changes neither the column width nor the row
+        // height -- it only splits the space already reserved here.
+        h += '<td style="padding:3px 6px;"><div style="display:flex;gap:4px;align-items:center;">'
+          + '<select class="gf-dark-select" style="font-size:0.75rem;'
+          + 'padding:5px 20px 5px 6px;min-width:0;flex:'
+          + (r.payment_method === 'other' ? '0 0 52%' : '1 1 auto') + ';"'
+          + ' onchange="bandSplits.edit(' + gigId + ',' + i
           + ',\'payment_method\',this.value)">' + _methodOptions(st, r) + '</select>'
           + (r.payment_method === 'other'
               ? '<input value="' + _esc(r.payment_method_other) + '" placeholder="Which?" style="'
-                + inp + 'margin-top:4px;" oninput="bandSplits.edit(' + gigId + ',' + i
+                + inp + 'flex:1 1 auto;min-width:0;" oninput="bandSplits.edit(' + gigId + ',' + i
                 + ',\'payment_method_other\',this.value)">'
               : '')
-          + '</td>';
+          + '</div></td>';
         h += '<td style="padding:3px 6px;"><input value="' + _esc(r.payment_handle)
           + '" placeholder="@handle" style="' + inp + '" oninput="bandSplits.edit('
           + gigId + ',' + i + ',\'payment_handle\',this.value)"></td>';
@@ -215,7 +241,10 @@
         // highlighted and obvious this band member was paid."*
         h += '<td style="padding:3px 6px;"><button onclick="bandSplits.togglePaid(' + gigId + ',' + i + ')"'
           + ' data-tooltip="' + (r.paid ? 'Paid. Click to undo.' : 'Mark this member paid.&#10;Fills in today’s date if it is empty.') + '"'
-          + ' style="white-space:nowrap;font-size:0.7rem;font-weight:700;padding:5px 12px;border-radius:5px;cursor:pointer;'
+          // One width, tick or no tick: padding alone makes the button
+          // grow as it is pressed, which is the shift the owner saw.
+          + ' style="width:100%;box-sizing:border-box;text-align:center;'
+          + 'white-space:nowrap;font-size:0.7rem;font-weight:700;padding:5px 4px;border-radius:5px;cursor:pointer;'
           + (r.paid
               ? 'background:#10b981;border:1px solid #10b981;color:#06281d;'
               : 'background:rgba(255,255,255,0.03);border:1px solid var(--border);color:var(--text-muted);')

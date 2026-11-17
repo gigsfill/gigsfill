@@ -269,6 +269,39 @@ function amtInput(w, gigId, nth) {
           'Paid, and the × that drops the line');
   }
 
+  console.log('\n— nothing moves as the panel is used —');
+  {
+    const { w } = build({});
+    await w.loadArtistEarningsHistory();
+    await w.artistToggleSplits(403);
+    await sleep();
+    const table = w.document.getElementById('splitsBody-403')
+      .querySelector('table');
+    const cols = table.querySelectorAll('colgroup col');
+    check('the table is fixed-layout',
+          (table.getAttribute('style') || '').indexOf('table-layout:fixed') > -1,
+          'otherwise every column is sized from its widest content');
+    check('with a width declared per column', cols.length === 8, cols.length);
+    const cells = () => Array.from(memberRows(w, 403)[0].children)
+      .map(td => td.getAttribute('style') || '');
+
+    // The two things the owner caught moving.
+    const before = cells();
+    w.bandSplits.edit(403, 0, 'payment_method', 'other');
+    check('choosing Other leaves the cells alone',
+          JSON.stringify(cells()) === JSON.stringify(before));
+    check('and the free-text box shares the cell rather than adding a line',
+          memberRows(w, 403)[0]
+            .querySelectorAll('td:nth-child(2) > div > *').length === 2,
+          'select + box on one row');
+    w.bandSplits.togglePaid(403, 0);
+    check('pressing Paid leaves them alone too',
+          JSON.stringify(cells()) === JSON.stringify(before));
+    const btn = memberRows(w, 403)[0].querySelector('button');
+    check('because the button is one fixed width, tick or no tick',
+          (btn.getAttribute('style') || '').indexOf('width:100%') > -1);
+  }
+
   console.log('\n— percentages drive the dollars —');
   {
     const { w } = build({});

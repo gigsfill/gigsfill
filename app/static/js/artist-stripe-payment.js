@@ -422,7 +422,10 @@ function renderArtistEarningsTable() {
   var _asp_esc = function(s){return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});};
   pageData.forEach(function(t) {
     var link = t.venue_id
-      ? '<a href="/app/venue-profile.html?venue_id=' + (parseInt(t.venue_id, 10) || 0) + '" style="color:var(--text-white);text-decoration:none;border-bottom:1px dashed rgba(255,255,255,0.3);" onmouseover="this.style.color=\'#a78bfa\'" onmouseout="this.style.color=\'var(--text-white)\'">' + _asp_esc(t.venue_name) + '</a>'
+      // 2026-11-17: a new tab, like the By Venue list below already does.
+      // Earnings History is a page people read down; following a venue link
+      // in place loses their sort, their filter and their page number.
+      ? '<a href="/app/venue-profile.html?venue_id=' + (parseInt(t.venue_id, 10) || 0) + '" target="_blank" rel="noopener" style="color:var(--text-white);text-decoration:none;border-bottom:1px dashed rgba(255,255,255,0.3);" onmouseover="this.style.color=\'#a78bfa\'" onmouseout="this.style.color=\'var(--text-white)\'">' + _asp_esc(t.venue_name) + '</a>'
       : _asp_esc(t.venue_name);
     var isCancelled = t.rawStatus === 'payment_cancelled';
     // Door-deal breakdown — moved from an inline sub-line to a hover

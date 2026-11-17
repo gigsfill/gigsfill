@@ -683,3 +683,34 @@ def test_the_picker_offers_the_band_list(seeded):
         "somebody already on tonight's split is not offered twice")
     assert "api._blankRow(gigId)" in fn, (
         "and a dead band-members call still leaves a blank line to type into")
+
+
+def test_the_venue_name_opens_in_a_new_tab():
+    """2026-11-17, the owner: *"Earnings History, clicking on Venue name,
+    opens public venue page, but make this open in a new tab."* Following it
+    in place loses the sort, the filter and the page number of a list people
+    read down. `rel="noopener"` comes with it, as it does everywhere else
+    that opens a tab."""
+    js = pathlib.Path(ROOT, "app/static/js/artist-stripe-payment.js").read_text()
+    link = js[js.index("venue-profile.html?venue_id="):]
+    link = link[:link.index("</a>")]
+    assert 'target="_blank"' in link
+    assert 'rel="noopener"' in link
+
+
+def test_the_splits_columns_are_locked():
+    """*"lock all of these columns, I don't like that they move depending on
+    what user clicks."* Automatic table layout sizes each column from its
+    widest content, so a box appearing under "Other" -- or a tick appearing
+    on the Paid button -- re-flowed the row."""
+    js = pathlib.Path(ROOT, "app/static/js/band-splits.js").read_text()
+    table = js[js.index("<div style=\"overflow-x:auto;\">"):]
+    table = table[:table.index("</tr></thead><tbody>")]
+    assert "table-layout:fixed" in table
+    assert table.count("<col style=") == 8, "one declared width per column"
+    # The two shifting controls are pinned, not merely padded.
+    assert "width:100%;box-sizing:border-box;text-align:center;" in js, (
+        "the Paid button keeps one width whether or not it carries a tick")
+    assert "display:flex;gap:4px;align-items:center;" in js, (
+        "and the Other box shares the method cell instead of adding a line "
+        "beneath it, so the row height holds as well")
