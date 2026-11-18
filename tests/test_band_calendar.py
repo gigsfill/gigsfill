@@ -526,7 +526,9 @@ def test_a_crowded_day_collapses_to_a_count():
     """Three 16px squares already crowd a cell that may also carry gig
     bubbles."""
     js = MARKS.read_text()
-    assert "off.slice(0, 2)" in js and '"+" + (off.length - 2)' in js
+    # `unavail`, not `off`, since 2026-11-18: a row replaced by an
+    # other-band chip is not one of the squares being counted.
+    assert "unavail.slice(0, 2)" in js and '"+" + (unavail.length - 2)' in js
 
 
 def test_clearing_a_globally_marked_day_from_a_band_calendar_works():
@@ -638,7 +640,7 @@ def test_each_mark_says_what_it_means_on_hover():
     js = MARKS.read_text()
     assert "b.title = m.name" in js and "unavailable" in js
     # The "+N" chip names the people it is standing in for.
-    assert "more.title = off.slice(2)" in js
+    assert "more.title = unavail.slice(2)" in js
 
 
 # ── Telling a multi-band member which bands a click covers ──────────────────
@@ -1169,3 +1171,23 @@ def test_the_chip_cannot_be_mistaken_for_this_bands_booking():
     chip = chip[:chip.index("});")]
     assert "gfbc-otherband" in chip
     assert "gfbc-gig-tag" not in chip
+
+
+def test_the_booking_grid_follows_the_same_rule():
+    """2026-11-18, the owner: *"i'm on fifty proof calendar and today, i see
+    the JC, shouldn't i see the fridays past marker we just added instead?"*
+    He was on the BOOKING grid, which draws its own red squares from the same
+    payload (`artist-availability-marks.js`) and had the same confusion. One
+    rule, two calendars."""
+    js = (ROUTES.parent.parent.parent
+          / "app/static/js/artist-availability-marks.js").read_text()
+    assert "m.is_self && m.locked && !m.marked && m.with_artist" in js, (
+        "the same test as the band calendar, word for word")
+    assert "unavail.slice(0, 2)" in js, (
+        "the squares are what is LEFT after the replaced rows come out")
+    assert "if (!wrap.childNodes.length) return;" in js, (
+        "and a day whose only row became a chip must not leave an empty mark")
+    # The row's own tooltip may only describe the squares it still has.
+    row = js[js.index("var names = unavail.map"):]
+    row = row[:row.index("// Two initials")]
+    assert "unavail.length === 1" in row and "off.length" not in row

@@ -18,7 +18,11 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   **The chip is an outline, never a badge.** A solid `BOOKED` badge on Fifty Proof's calendar would read at a glance as Fifty Proof being booked, which is the opposite of what it means. Same reasoning in the day panel, which said "You are committed elsewhere this day" to the one person entitled to know where: it now names the band and adds that there is nothing to clear, because they never marked anything off.
 
-  This is the third surface in two days to be fixed for the same underlying confusion — the booking popup, the personal availability headline, and now the band grid — all of them cases where GigsFill knew why a night was taken and said something vaguer instead. 2150 passing, `band-calendar.js?v=41`, new `tests/js/other_band_chip_dom.js`.
+  **And then the same thing on the other calendar.** The owner: *"i'm on fifty proof calendar and today, i see the JC, shouldn't i see the fridays past marker we just added instead?"* He was on the **booking** grid, not the Availability tab — `artist-availability-marks.js` draws its own red squares there from the same `/calendar` payload, so it had the same confusion and now carries the same rule, word for word. Checked before answering: the server was sending `with_artist: "Fridays Past"` correctly, so this was a second renderer rather than a data problem.
+
+  One test in the new harness was **tautological** and would have passed against a broken feature: it asserted `indexOf('<b>') === -1` to prove the red square was gone, and `<b title="...">` never matches `'<b>'`. Both halves of that pair count DOM nodes now.
+
+  This is the fourth surface in two days to be fixed for the same underlying confusion — the booking popup, the personal availability headline, and now the band grid — all of them cases where GigsFill knew why a night was taken and said something vaguer instead. 2150 passing, `band-calendar.js?v=41`, new `tests/js/other_band_chip_dom.js`.
 
 - **2026-11-17r (The spec panel's dependent fields, a trial nobody else's business, and the night that read two ways):**
 

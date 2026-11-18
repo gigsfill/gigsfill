@@ -77,9 +77,11 @@ function marksOf(w, day) {
       with_artist: 'Fridays Past', is_self: true,
     }));
     const marks = marksOf(w, DAY);
+    const cellOf = cell(w, DAY);
     check('the band is named', marks.indexOf('Fridays Past') > -1, marks);
     check('and it says booked', marks.indexOf('Booked') > -1);
-    check('the JC square is gone', marks.indexOf('gfbc-dot') === -1,
+    check('the JC square is gone',
+          cellOf.querySelectorAll('.gfbc-dot').length === 0,
           'the owner: "the JC is availability, and is only there when JC is '
           + 'unavailable"');
     check('the chip is an outline, not this band’s BOOKED badge',
@@ -95,7 +97,8 @@ function marksOf(w, day) {
       scope: 'all', with_artist: 'Fridays Past', is_self: true,
     }));
     const marks = marksOf(w, DAY);
-    check('the square stays', marks.indexOf('gfbc-dot') > -1,
+    check('the square stays',
+          cell(w, DAY).querySelectorAll('.gfbc-dot').length === 1,
           'they really are away: they clicked the day as well');
     check('and the tooltip says so', marks.indexOf('marked this day off') > -1);
   }
@@ -156,6 +159,86 @@ function marksOf(w, day) {
           txt.indexOf('you have not marked it off') > -1, txt.slice(0, 220));
     check('the old causeless line is gone',
           txt.indexOf('committed elsewhere') === -1);
+  }
+
+  // ── the OTHER calendar: the booking grid ────────────────────────────────
+  // Same payload, same confusion. The owner: *"i'm on fifty proof calendar
+  // and today, i see the JC, shouldn't i see the fridays past marker we just
+  // added instead?"* -- he was on the booking grid, not the Availability tab.
+  const MARKS = fs.readFileSync(
+    path.join(ROOT, 'app/static/js/artist-availability-marks.js'), 'utf8');
+
+  async function bookingGrid(entry) {
+    const dom = new JSDOM(
+      '<!doctype html><html><body><div id="calendar">'
+      + '<div class="calendar-day" data-date="' + DAY + '"></div>'
+      + '<div class="calendar-day" data-date="2026-11-19"></div>'
+      + '</div></body></html>',
+      { url: 'https://gigsfill.com/app/artist-book-gigs.html?artist_id=3',
+        runScripts: 'outside-only', pretendToBeVisual: true });
+    const w = dom.window;
+    w.fetch = async () => ({ ok: true,
+      json: async () => ({ days: entry ? { [DAY]: [entry] } : {} }) });
+    w.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+    w.cancelAnimationFrame = () => {};
+    // The module reads the artist from the URL and starts itself on load.
+    w.eval(MARKS);
+    await w.gfAvailabilityMarks.forceRefresh();
+    await new Promise(r => setTimeout(r, 0));
+    return w;
+  }
+  function mark(w) {
+    const cell = w.document.querySelector('[data-date="' + DAY + '"]');
+    return cell && cell.querySelector('.gf-unavail-mark');
+  }
+  // Counted from the DOM, not matched as a string: `indexOf('<b>')` never
+  // finds `<b title="...">`, so a string check here passes whether the
+  // square is drawn or not. It did, in the first draft of this file.
+  function squareCount(w) {
+    const m = mark(w);
+    return m ? m.querySelectorAll('b').length : 0;
+  }
+  function chipText(w) {
+    const m = mark(w);
+    const u = m && m.querySelector('u');
+    return u ? u.textContent : '';
+  }
+  function markHtml(w) {
+    const m = mark(w);
+    return m ? m.outerHTML : '';
+  }
+
+  console.log('\n— the booking grid, my own band booked —');
+  {
+    const w = await bookingGrid({
+      user_id: 1, name: 'John Carta', locked: true, marked: false,
+      with_artist: 'Fridays Past', is_self: true,
+    });
+    check('the band is named', chipText(w).indexOf('Fridays Past') > -1,
+          markHtml(w));
+    check('and it says booked', chipText(w).indexOf('Booked') > -1);
+    check('and the red JC square is gone', squareCount(w) === 0,
+          'the owner: shouldn\'t i see the fridays past marker instead?');
+    check('the row claims nobody is unavailable',
+          markHtml(w).indexOf('is unavailable') === -1, markHtml(w));
+  }
+
+  console.log('\n— the booking grid, somebody else away —');
+  {
+    const w = await bookingGrid({
+      user_id: 2, name: 'Scott Larson', locked: false, marked: true,
+      is_self: false,
+    });
+    check('the square is drawn', squareCount(w) === 1
+          && markHtml(w).indexOf('SL') > -1, markHtml(w));
+    check('and nothing names a band', chipText(w) === ''
+          && markHtml(w).indexOf('Booked') === -1);
+  }
+
+  console.log('\n— the booking grid, a quiet day —');
+  {
+    const w = await bookingGrid(null);
+    check('no marks at all', markHtml(w) === '');
   }
 
   console.log(failures ? `\n${failures} FAILED` : '\nall ok');

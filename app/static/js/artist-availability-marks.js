@@ -60,8 +60,16 @@
       "  background:#ef4444 !important; color:#fff; letter-spacing:-0.02em;",
       "  display:block; }",
       "." + MARK + " i { font-style:normal; font-size:0.54rem; color:#fca5a5; }",
+      /* The other-band chip: outline, grey, text-decoration cleared. A <u>
+         because this row already uses <b> and <i> as its two shapes and a
+         third tag keeps the CSS as flat as the rest of this file. */
+      "." + MARK + " u { text-decoration:none; font-size:0.5rem; font-weight:700;",
+      "  color:#94a3b8; border:1px solid rgba(148,163,184,0.5); border-radius:3px;",
+      "  padding:0 3px; line-height:1.6; white-space:nowrap; max-width:78px;",
+      "  overflow:hidden; text-overflow:ellipsis; display:block; }",
       "@media (max-width:620px) { ." + MARK + " b { width:11px; height:11px;",
-      "  line-height:11px; font-size:0.42rem; } }"
+      "  line-height:11px; font-size:0.42rem; }",
+      "  ." + MARK + " u { max-width:56px; font-size:0.44rem; } }"
     ].join("\n");
     document.head.appendChild(el);
   }
@@ -115,10 +123,30 @@
         if (getComputedStyle(cell).position === "static") {
           cell.style.position = "relative";
         }
-        var names = off.map(function (m) { return m.name; }).join(", ");
+        // 2026-11-18: the same rule as the band calendar. A square means
+        // AVAILABILITY -- somebody cannot play -- and a row DERIVED from a
+        // booking with one of the VIEWER's own bands is not that. The owner,
+        // on Fifty Proof's booking calendar: *"i'm on fifty proof calendar
+        // and today, i see the JC, shouldn't i see the fridays past marker
+        // we just added instead?"* Yes: this calendar reads the same payload
+        // and had the same confusion.
+        //
+        // `with_artist` arrives filled in only on the viewer's own row and
+        // only for bands they play in, so nothing here can name another
+        // member's other band.
+        var mineBooked = off.filter(function (m) {
+          return m.is_self && m.locked && !m.marked && m.with_artist;
+        });
+        var unavail = off.filter(function (m) {
+          return mineBooked.indexOf(m) === -1;
+        });
+        var names = unavail.map(function (m) { return m.name; }).join(", ");
         var wrap = document.createElement("div");
         wrap.className = MARK;
-        wrap.title = names + (off.length === 1 ? " is" : " are") + " unavailable";
+        // The row title only ever describes the squares in it.
+        wrap.title = names
+          ? names + (unavail.length === 1 ? " is" : " are") + " unavailable"
+          : "";
 
         // Two initials then a count: three 14px squares already crowd a cell
         // that may also be carrying gig bubbles.
@@ -126,7 +154,7 @@
         // question is "can we take this gig", and red is the same "cannot
         // play" the availability calendar uses. Per-member hues made the
         // marks read as decoration and the darker ones looked black at 16px.
-        off.slice(0, 2).forEach(function (m) {
+        unavail.slice(0, 2).forEach(function (m) {
           var b = document.createElement("b");
           b.textContent = initials(m.name);
           // Per chip, not only on the row: initials alone do not say what
@@ -134,13 +162,24 @@
           b.title = m.name + " \u2014 unavailable";
           wrap.appendChild(b);
         });
-        if (off.length > 2) {
+        if (unavail.length > 2) {
           var more = document.createElement("i");
-          more.textContent = "+" + (off.length - 2);
-          more.title = off.slice(2).map(function (m) { return m.name; })
+          more.textContent = "+" + (unavail.length - 2);
+          more.title = unavail.slice(2).map(function (m) { return m.name; })
                           .join(", ") + " \u2014 unavailable";
           wrap.appendChild(more);
         }
+        // One chip per band of theirs that is playing. Outlined and grey,
+        // never the red square's look: this band is free that night, another
+        // of their bands is not.
+        mineBooked.forEach(function (m) {
+          var tag = document.createElement("u");
+          tag.textContent = m.with_artist + " \u2013 Booked";
+          tag.title = m.with_artist + " is booked this day \u2014 you play in " +
+                      "that band. Nothing is marked off on your availability.";
+          wrap.appendChild(tag);
+        });
+        if (!wrap.childNodes.length) return;
         cell.appendChild(wrap);
       });
     } finally {
