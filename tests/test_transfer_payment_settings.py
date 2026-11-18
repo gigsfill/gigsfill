@@ -283,3 +283,50 @@ def test_the_dialogs_answer_is_what_gets_sent():
     caller = js[js.index("openTransferOwnerModal()"):]
     caller = caller[:caller.index("async transferOwner")]
     assert "this.transferOwner(newOwnerId, !!(box && box.checked))" in caller
+
+
+def test_clearing_a_card_never_weakens_an_existing_suspension(seeded):
+    """2026-11-18 audit. A venue can already be suspended for something
+    STRONGER than having no card: "Payment failed: ..." from the charge
+    sweep, or "Self-pay platform fees unpaid: ..." from the monthly billing.
+    Neither is in `NO_CARD_SUSPENSION_REASONS`, so neither can be lifted by
+    `clear_no_card_suspension` -- but writing 'Payment card removed' over one
+    of them hands it a reason that CAN be lifted, and a venue that owes money
+    comes back to life the next time a trial starts."""
+    from backend.services.billing_mode import NO_CARD_SUSPENSION_REASONS
+    for stronger in ("Payment failed: card_declined",
+                     "Self-pay platform fees unpaid: insufficient_funds"):
+        seeded.execute(text("""UPDATE venues
+                                 SET payment_status = 'suspended',
+                                     payment_suspension_reason = :why
+                               WHERE id = 302"""), {"why": stronger})
+        seeded.execute(text("""UPDATE entity_payment_settings
+                                 SET stripe_payment_method_id = :c
+                               WHERE entity_type='venue' AND entity_id=302"""),
+                       {"c": CARD})
+        seeded.execute(text("UPDATE venues SET user_id = 870 WHERE id = 302"))
+        seeded.commit()
+
+        eu._transfer_owner_self('venue', 302,
+                                {"new_owner_user_id": 871,
+                                 "clear_payment_settings": True}, OLD, seeded)
+        row = seeded.execute(text(
+            """SELECT payment_status, payment_suspension_reason
+                 FROM venues WHERE id = 302""")).mappings().first()
+        assert row["payment_status"] == 'suspended'
+        assert row["payment_suspension_reason"] == stronger, (
+            f"{stronger!r} was overwritten")
+        assert row["payment_suspension_reason"] not in NO_CARD_SUSPENSION_REASONS
+        assert _card(seeded) is None, "and the card still went"
+
+
+def test_an_unsuspended_venue_is_still_suspended_by_the_clear(seeded):
+    """The guard must not stop the suspension that SHOULD happen."""
+    eu._transfer_owner_self('venue', 302,
+                            {"new_owner_user_id": 871,
+                             "clear_payment_settings": True}, OLD, seeded)
+    row = seeded.execute(text(
+        """SELECT payment_status, payment_suspension_reason
+             FROM venues WHERE id = 302""")).mappings().first()
+    assert row["payment_status"] == 'suspended'
+    assert row["payment_suspension_reason"] == 'Payment card removed'

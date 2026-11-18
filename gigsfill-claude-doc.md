@@ -8,6 +8,22 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-18c (The audit: five defects in two days' work, three of them nobody had hit yet):**
+
+  The owner: *"do a deep dive into all of the features we've added today, make sure they are 100% complete, no mistakes, check every possible iteration of each."* Each feature already had its own tests; what the audit went after is what isolation cannot see — features used **together**, against the same rows, in the order a real night happens in.
+
+  **1. A gig with a band split could not be deleted.** `gig_band_splits` and `artist_gig_payment_status` both declare `FOREIGN KEY (gig_id) REFERENCES gigs(id)`, `PRAGMA foreign_keys` is ON for every connection, and neither was added to `delete_gig_completely` — whose own comment reads *"ALL tables with FK to gigs must be cleared first"*. So `DELETE FROM gigs` failed on a constraint the moment any artist split that night: the venue's Cancel Gig, broken, by a feature on the artist's side. Both are cleared now; the **roster** deliberately is not, because it belongs to the act and outlives every gig on it. `tests/test_orm_mirrors_schema.py` now enumerates every FK to `gigs` from a schema built from scratch and requires each table to be cleared explicitly — the sentence in that comment, enforced. It also found `venue_payment_reminder_log`, which cascades (so the delete worked) but was the only sibling left to the pragma; it is explicit now, as the file's own 2026-10-12 note says it should be.
+
+  **2. Clearing a venue's card on transfer could un-suspend a venue that owed money.** The clear wrote `payment_suspension_reason = 'Payment card removed'` unconditionally — over *"Payment failed: …"* from the charge sweep or *"Self-pay platform fees unpaid: …"* from the monthly billing. Neither of those can be lifted by `clear_no_card_suspension`; `'Payment card removed'` **can**. So a venue suspended for unpaid money would have come back to life the next time a trial started. One `AND COALESCE(payment_status, 'active') != 'suspended'`: the stronger reason stays, the card goes either way.
+
+  **3. A fresh install was missing eight columns.** `_add_columns(cursor, "venue_email_notifications", …)` sat ~5,600 characters **before** that table's `CREATE`. On an existing database the ALTERs worked, which is why nothing complained; on a new one every ALTER failed and the columns were simply never added — no `blast_all_*`, no `blink_*`, no `waive_frequency`, no `cancel_notify_*`. A new deploy would have come up with the open-gig radius blast and the cancelled-gig blast quietly inert. Moved after the CREATE, and a scan now asserts no table is ALTERed before it exists.
+
+  **4. Four tables had no ORM model**, against CLAUDE.md's standing rule that `models.py` mirrors the schema by hand. Nothing read them through the ORM, so nothing failed — the file had just stopped being a picture of the database. All four written, and a test compares `models.py` against a from-scratch schema in both directions: no model may invent a column (the direction that breaks code), and the four new ones must be complete.
+
+  **5. A dead model and a dead endpoint.** `City`/`cities` described a table `setup_database()` does not create, nothing read it, and city lookup is served from the static list in `us_cities.py` — deleted. `GET /api/reviews/eligibility` has no caller: left in place and reported rather than removed, since it is a read-only helper rather than an unreachable feature.
+
+  **Two of the audit's own tests were worthless and said so under mutation.** One asserted the roster survived a gig delete *through `list_band_members`*, which re-seeds an empty roster from `entity_users` — so deleting every row looked like success. The other let a table counted as "cleared on gig delete" because its name appeared in a **comment**. Both fixed; the ledger-loop guarantee (it deletes `WHERE gig_id`, so a table without that column cannot be emptied by it) is now asserted rather than inferred. **9 of 9 audit mutants caught**, on top of 46 + 35 + 12 earlier in the week. 2188 passing, 19 node suites green.
+
 - **2026-11-18b (Verizon turned off email-to-text; an assigned slot stops quoting a range):**
 
   The owner booked a gig and got a bounce instead of a text:

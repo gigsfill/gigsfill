@@ -5,7 +5,8 @@ Kept in sync with db.py setup_database().
 All tables and columns defined here must match the CREATE TABLE statements in db.py.
 """
 
-from sqlalchemy import Column, Integer, String, Text, Boolean, ForeignKey, DateTime, Float, UniqueConstraint
+from sqlalchemy import (Column, Integer, String, Text, Boolean, ForeignKey,
+                        DateTime, Date, Float, UniqueConstraint)
 from sqlalchemy.orm import declarative_base, relationship
 from datetime import datetime
 
@@ -770,16 +771,11 @@ class CoverageRequest(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
-class City(Base):
-    __tablename__ = "cities"
-
-    id = Column(Integer, primary_key=True)
-    city = Column(Text, nullable=False)
-    state = Column(Text, nullable=False)
-    lat = Column(Float)
-    lon = Column(Float)
-
-    __table_args__ = (UniqueConstraint("city", "state"),)
+# `City` / `cities` removed 2026-11-18. The model described a table
+# `setup_database()` does not create, nothing in the codebase read it, and the
+# empty table in production is a leftover: city lookup is served from the
+# static list in `backend/us_cities.py` (see routes/cities.py), which is where
+# the data actually lives. Found by tests/test_orm_mirrors_schema.py.
 
 
 class VenuePaymentOverride(Base):
@@ -1122,3 +1118,106 @@ class SelfPayInvoice(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     paid_at = Column(DateTime)
     notes = Column(Text)
+
+
+class VenueArtistMessage(Base):
+    """A conversation between a venue and an artist with NO gig between them.
+
+    Mirrors `venue_artist_messages` in db.py:setup_database() -- kept in sync
+    by hand, as the rest of this file is. Deliberately its own table rather
+    than a nullable `gig_messages.gig_id`: a conversation about whether to
+    book has no gig by definition, while a gig thread wants that NOT NULL and
+    its foreign key. See the PRE-BOOKING section of routes/messages.py.
+    """
+    __tablename__ = "venue_artist_messages"
+
+    id = Column(Integer, primary_key=True)
+    venue_id = Column(Integer, ForeignKey("venues.id"), nullable=False)
+    artist_id = Column(Integer, ForeignKey("artists.id"), nullable=False)
+    sender_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    sender_type = Column(Text, nullable=False)        # venue | artist | admin
+    sender_name = Column(Text, nullable=False, default="")
+    body = Column(Text, nullable=False)
+    is_read = Column(Integer, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class ArtistGigPaymentStatus(Base):
+    """The act's own money notes for one gig: has the venue paid us, and what
+    did we take in tips.
+
+    Mirrors `artist_gig_payment_status` in db.py:setup_database(). NO MONEY
+    MOVES THROUGH THIS -- it is a record the band keeps for itself. `status`
+    is only meaningful where GigsFill is not the payer (for a full-service
+    gig the transaction row is the truth and this is ignored), while
+    `tips_cents` applies to any gig and is divided along with the pay. See
+    routes/band_splits.py.
+    """
+    __tablename__ = "artist_gig_payment_status"
+
+    id = Column(Integer, primary_key=True)
+    artist_id = Column(Integer, ForeignKey("artists.id"), nullable=False)
+    gig_id = Column(Integer, ForeignKey("gigs.id"), nullable=False)
+    status = Column(Text, nullable=False, default="pending")   # pending | paid
+    marked_at = Column(DateTime)
+    marked_by_user_id = Column(Integer)
+    tips_cents = Column(Integer, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime)
+
+
+class ArtistBandMember(Base):
+    """The band's pay roster, typed once and reused on every gig.
+
+    Mirrors `artist_band_members` in db.py:setup_database(). Seeded from
+    `entity_users` on first read but a COPY, not a view: a hired sideman has
+    no GigsFill account (`user_id` NULL), and a member who leaves the account
+    must not vanish from last month's splits -- which is also why removal
+    sets `is_active = 0` rather than deleting the row.
+
+    Holds payment HANDLES only. A Venmo @name is the public identifier you
+    give a stranger so they can pay you; a bank account is not, and must
+    never be stored here.
+    """
+    __tablename__ = "artist_band_members"
+
+    id = Column(Integer, primary_key=True)
+    artist_id = Column(Integer, ForeignKey("artists.id"), nullable=False)
+    user_id = Column(Integer)                  # NULL for a non-user sideman
+    name = Column(Text, nullable=False)
+    payment_method = Column(Text, default="venmo")   # venmo|paypal|cashapp|other
+    payment_method_other = Column(Text)
+    payment_handle = Column(Text)
+    sort_order = Column(Integer, default=0)
+    is_active = Column(Integer, default=1)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime)
+
+
+class GigBandSplit(Base):
+    """What each person is owed for ONE gig.
+
+    Mirrors `gig_band_splits` in db.py:setup_database(). Per-gig rather than
+    per-member because the line-up changes -- a duo night is two lines -- and
+    name, method and handle are SNAPSHOTTED here, so changing a handle today
+    does not rewrite what was paid in March. `percent` is the input and
+    `amount_cents` is derived from the gig pay plus tips, server-side; see
+    routes/band_splits.py for why the browser is never trusted with it.
+    """
+    __tablename__ = "gig_band_splits"
+
+    id = Column(Integer, primary_key=True)
+    artist_id = Column(Integer, ForeignKey("artists.id"), nullable=False)
+    gig_id = Column(Integer, ForeignKey("gigs.id"), nullable=False)
+    member_id = Column(Integer)                # NULL for a one-off line
+    name = Column(Text, nullable=False, default="")
+    payment_method = Column(Text, default="venmo")
+    payment_method_other = Column(Text)
+    payment_handle = Column(Text)
+    percent = Column(Float, default=0)
+    amount_cents = Column(Integer, default=0)
+    paid = Column(Integer, default=0)
+    paid_date = Column(Date)
+    sort_order = Column(Integer, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime)

@@ -439,11 +439,13 @@ def delete_gig_completely(db, gig_id: int):
         db.execute(text("DELETE FROM gig_cancelled_artists WHERE gig_id = :gid"), {"gid": gig_id})
     except Exception as _gcae:
         logger.warning(f"delete_gig_completely gig_cancelled_artists skip: {_gcae}")
-    # Same reasoning for the reminder tables (2026-10-12). Both declare
-    # ON DELETE CASCADE, but every sibling here is deleted explicitly and
-    # the cascade only fires while PRAGMA foreign_keys is on — relying on
+    # Same reasoning for the reminder tables (2026-10-12, and
+    # venue_payment_reminder_log added by the 2026-11-18 audit). All three
+    # declare ON DELETE CASCADE, but every sibling here is deleted explicitly
+    # and the cascade only fires while PRAGMA foreign_keys is on — relying on
     # it where nothing else does is how orphans accumulate unnoticed.
-    for _tbl in ("gig_artist_declines", "gig_reminder_log"):
+    for _tbl in ("gig_artist_declines", "gig_reminder_log",
+                 "venue_payment_reminder_log"):
         try:
             db.execute(text(f"DELETE FROM {_tbl} WHERE gig_id = :gid"), {"gid": gig_id})
         except Exception as _gre:
@@ -465,6 +467,21 @@ def delete_gig_completely(db, gig_id: int):
         db.execute(text("UPDATE venue_reviews SET gig_id = NULL WHERE gig_id = :gid"), {"gid": gig_id})
     except Exception as _vre:
         logger.warning(f"delete_gig_completely venue_reviews.gig_id NULL skip: {_vre}")
+    # The band's own ledger for this night (2026-11-17). Both tables carry a
+    # FOREIGN KEY to gigs, and PRAGMA foreign_keys is ON for every
+    # connection, so leaving them made `DELETE FROM gigs` fail outright --
+    # the venue's Cancel Gig died on a constraint the moment any artist had
+    # split the night. Found by the 2026-11-18 audit.
+    #
+    # The ROSTER (`artist_band_members`) is deliberately not touched: it
+    # belongs to the act, not to the gig, and survives every gig on it.
+    for _ledger in ("gig_band_splits", "artist_gig_payment_status"):
+        try:
+            db.execute(text(f"DELETE FROM {_ledger} WHERE gig_id = :gid"),
+                       {"gid": gig_id})
+        except Exception as _le:
+            logger.warning("delete_gig_completely %s skip: %s", _ledger, _le)
+
     db.execute(text("DELETE FROM gig_slots WHERE gig_id = :gid"), {"gid": gig_id})
     # Jul 1 2026: capture the recurring_group_id BEFORE deleting so we
     # can clean up an orphaned singleton series after the row is gone.

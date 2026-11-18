@@ -301,3 +301,39 @@ def test_no_rate_button_is_rendered_unconditionally():
                     or "//" in line or "/*" in line), (
                 f"{path}:{i + 1} renders a rate control with no gate in sight:"
                 f"\n{line.strip()[:120]}")
+
+
+# ── the tokenised review links ────────────────────────────────────────────
+
+def test_a_review_token_is_itself_proof_of_a_completed_gig():
+    """2026-11-18 audit. `routes/review_links.py` writes both review tables
+    WITHOUT calling `has_completed_gig`, which looks like a hole and is not:
+    a token is minted only by the scheduler, only for a slot that is
+    `booked`, and only once the gig's end time is at least 12 hours past. The
+    token is therefore stronger evidence than the gate -- it names the gig --
+    and it is single-use.
+
+    This test exists because the cheap "fix" is to mint tokens earlier (at
+    booking, say, so the email can be queued), and that would open the hole
+    the gate was added to close."""
+    import pathlib
+    sched = pathlib.Path("backend/scheduler.py").read_text()
+    q = sched[sched.index("from backend.routes.review_links import generate_review_token")]
+    # The query the minting loop runs over.
+    block = sched[:sched.index(
+        "from backend.routes.review_links import generate_review_token")]
+    query = block[block.rindex("SELECT DISTINCT"):]
+    assert "gs.status = 'booked'" in query, "a booked slot"
+    assert "COALESCE(g.end_time" in query and "<= ?" in query, (
+        "and the gig has to have ENDED, not merely been booked")
+
+    links = pathlib.Path("backend/routes/review_links.py").read_text()
+    assert "used_at" in links, "single use"
+    assert "expires_at" in links
+    # And nothing else may mint one.
+    import subprocess
+    out = subprocess.run(["grep", "-rn", "generate_review_token",
+                          "backend/"], capture_output=True, text=True).stdout
+    callers = {l.split(":")[0] for l in out.splitlines()
+               if "def generate_review_token" not in l}
+    assert callers <= {"backend/scheduler.py"}, callers

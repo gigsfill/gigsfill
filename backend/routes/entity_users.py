@@ -1062,12 +1062,23 @@ def _clear_payment_settings(db, entity_type: str, entity_id: int,
     try:
         from backend.services.billing_mode import card_required
         if card_required(db, entity_id):
+            # `WHERE payment_status != 'suspended'` is the whole of it
+            # (2026-11-18 audit): a venue can already be suspended for
+            # something STRONGER -- "Payment failed: ..." from the charge
+            # sweep, or "Self-pay platform fees unpaid: ..." from the
+            # monthly billing. Neither is in NO_CARD_SUSPENSION_REASONS, so
+            # neither can be lifted by `clear_no_card_suspension`. Writing
+            # 'Payment card removed' over one of them would hand it a reason
+            # it IS allowed to lift, and a venue that owes money would come
+            # back to life the next time a trial started. The stronger
+            # reason stays; the card is gone either way.
             db.execute(text("""
                 UPDATE venues
                    SET payment_status = 'suspended',
                        payment_suspended_at = :now,
                        payment_suspension_reason = 'Payment card removed'
-                 WHERE id = :ei"""),
+                 WHERE id = :ei
+                   AND COALESCE(payment_status, 'active') != 'suspended'"""),
                 {"ei": entity_id, "now": utcnow_naive()})
     except Exception as e:
         logger.warning("[TRANSFER] venue %s suspension after card clear: %s",

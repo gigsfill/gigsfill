@@ -1597,31 +1597,6 @@ def setup_database():
         "created_at DATETIME DEFAULT CURRENT_TIMESTAMP",
     ])
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_entity_users_lookup ON entity_users(entity_type, entity_id)")
-    # Add radius_miles to venue_email_notifications (for existing DBs pre-dating this column)
-    _add_columns(cursor, "venue_email_notifications", [
-        "radius_miles INTEGER DEFAULT NULL",
-        "blast_all_radius INTEGER DEFAULT NULL",      # miles for open-gig radius blast (NULL = disabled)
-        "blast_all_enabled INTEGER DEFAULT 0",        # whether radius blast is enabled for this row
-        "blink_enabled INTEGER DEFAULT 0",            # whether to blink gig bubble after email fires
-        "blink_color TEXT DEFAULT NULL",              # hex color for blink (NULL = use system default)
-        # Jul 2026: per-open-gig-notification override. When a 4w/2w/1w/36h
-        # reminder fires, the scheduler sets gigs.frequency_exempt=1 so
-        # preferred artists can book even if inside their frequency window.
-        # Venues that want the reminder to fire but keep frequency limits
-        # in place set waive_frequency=0. Default 1 = current behavior.
-        "waive_frequency INTEGER DEFAULT 1",
-        # Jul 2026: Cancelled-gig-blast folded into the 4w/2w/1w/36h rows.
-        # fire_cancelled_gig_blast now picks the smallest window that covers
-        # days-until-gig AND has at least one cancel_* flag ON. If
-        # cancel_notify_preferred=1 → email that row's preferred artists.
-        # If cancel_notify_all_enabled=1 → also email non-preferred within
-        # cancel_notify_all_radius. waive_frequency on the same row is
-        # honored (sets gigs.frequency_exempt=1).
-        "cancel_notify_preferred INTEGER DEFAULT 0",
-        "cancel_notify_all_enabled INTEGER DEFAULT 0",
-        "cancel_notify_all_radius INTEGER DEFAULT 20",
-    ])
-    
     # ==========================================
     # ENTITY_INVITATIONS
     # ==========================================
@@ -1735,6 +1710,41 @@ def setup_database():
             UNIQUE(venue_id, notification_key)
         )
     """)
+
+    # Columns added after this table shipped. 2026-11-18: this block used
+    # to sit ~5,600 characters EARLIER in the file, before the CREATE above.
+    # On an existing install the ALTERs worked, which is why nothing
+    # complained -- but on a FRESH database the table did not exist yet, every
+    # ALTER failed, and the eight columns were simply never added: no
+    # blast_all_*, no blink_*, no waive_frequency, no cancel_notify_*. A new
+    # deploy would have come up with the open-gig radius blast and the
+    # cancelled-gig blast quietly inert. Found by tests/test_orm_mirrors_
+    # schema.py, which compares models.py against a schema built from
+    # scratch.
+    _add_columns(cursor, "venue_email_notifications", [
+        "radius_miles INTEGER DEFAULT NULL",
+        "blast_all_radius INTEGER DEFAULT NULL",      # miles for open-gig radius blast (NULL = disabled)
+        "blast_all_enabled INTEGER DEFAULT 0",        # whether radius blast is enabled for this row
+        "blink_enabled INTEGER DEFAULT 0",            # whether to blink gig bubble after email fires
+        "blink_color TEXT DEFAULT NULL",              # hex color for blink (NULL = use system default)
+        # Jul 2026: per-open-gig-notification override. When a 4w/2w/1w/36h
+        # reminder fires, the scheduler sets gigs.frequency_exempt=1 so
+        # preferred artists can book even if inside their frequency window.
+        # Venues that want the reminder to fire but keep frequency limits
+        # in place set waive_frequency=0. Default 1 = current behavior.
+        "waive_frequency INTEGER DEFAULT 1",
+        # Jul 2026: Cancelled-gig-blast folded into the 4w/2w/1w/36h rows.
+        # fire_cancelled_gig_blast now picks the smallest window that covers
+        # days-until-gig AND has at least one cancel_* flag ON. If
+        # cancel_notify_preferred=1 → email that row's preferred artists.
+        # If cancel_notify_all_enabled=1 → also email non-preferred within
+        # cancel_notify_all_radius. waive_frequency on the same row is
+        # honored (sets gigs.frequency_exempt=1).
+        "cancel_notify_preferred INTEGER DEFAULT 0",
+        "cancel_notify_all_enabled INTEGER DEFAULT 0",
+        "cancel_notify_all_radius INTEGER DEFAULT 20",
+    ])
+    
     
     # ==========================================
     # VENUE_EMAIL_HISTORY
