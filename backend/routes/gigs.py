@@ -4290,7 +4290,16 @@ def update_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=Depen
     new_date  = data.get("date")
 
     if new_start and new_end and new_date:
-        venue_id_for_check = gig[0]
+        # 2026-11-18: `gig` is a RowMapping (`.mappings().first()`, used as
+        # `gig["venue_id"]` twenty lines up), so `gig[0]` raised
+        # NoSuchColumnError and this endpoint returned 500 for any request
+        # carrying date + start_time + end_time together. The venue UI's
+        # ordinary gig edit sends no `date`, which is why it never showed --
+        # but "convert this gig to a recurring series" does
+        # (`venue.create-gigs.js`: `{...gigData, date}` on the gig's own
+        # date), so that one date failed while the rest of the series was
+        # created, leaving the original gig unconverted.
+        venue_id_for_check = gig["venue_id"]
         conflict = db.execute(
             text("""
                 SELECT g.id, g.start_time, g.end_time

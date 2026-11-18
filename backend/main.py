@@ -594,11 +594,37 @@ class EmailVerificationMiddleware(BaseHTTPMiddleware):
     # Prefixes: notification polling has path params (/api/notifications/{id}/read).
     EXEMPT_PREFIX = ('/api/notifications',)
 
+    # 2026-11-18: this guarded `/api/` only, and nine session-authenticated
+    # entity mutations do not live under it:
+    #
+    #   POST   /venues/{id}/gigs                              create a gig
+    #   PUT    /gigs/{id}            DELETE /gigs/{id}         edit / delete one
+    #   PUT    /venues/{id}          PUT    /artists/{id}      edit the entity
+    #   PUT    /venues/{id}/gigs/recurring/{group}             the series,
+    #   DELETE /venues/{id}/gigs/recurring/{group}             three ways
+    #   PUT    /venues/{id}/gigs/recurring/{group}/update-series
+    #   POST   /venues/{id}/preferred-requests/{artist}        resolve a request
+    #
+    # Verified by probe: an unverified signup was refused `POST /api/gigs`
+    # (a path that does not even exist) and allowed `POST /venues/2/gigs`,
+    # which created the gig — and `PUT /venues/2`, which renamed the venue.
+    # Which defeats the whole point of this middleware, whose own comment
+    # above says the frontend redirect is "client-side only": an account
+    # that has not proved its email address could post gigs into the public
+    # feed and into the open-gig blast.
+    #
+    # These three prefixes cover all nine. The token flows deliberately
+    # stay out of scope — `/hold/`, `/series-hold/`, `/m/`, `/contact/`,
+    # `/demo/` — because the token IS the credential there and the caller
+    # is usually not signed in at all.
+    GUARDED_NON_API_PREFIX = ('/venues/', '/gigs/', '/artists/')
+
     async def dispatch(self, request, call_next):
         path = request.url.path
-        # Non-API traffic and read-only methods bypass entirely — this
-        # middleware only blocks WRITES from unverified sessions.
-        if not path.startswith('/api/'):
+        # Read-only methods bypass entirely — this middleware only blocks
+        # WRITES from unverified sessions.
+        if not path.startswith('/api/') and \
+                not path.startswith(self.GUARDED_NON_API_PREFIX):
             return await call_next(request)
         if request.method in ('GET', 'HEAD', 'OPTIONS'):
             return await call_next(request)

@@ -365,6 +365,34 @@ async def _invite_multiple_users_to_entity(entity_type: str, entity_id: int, dat
     aggregate counters. Personal message is passed to each recipient's email.
     """
     import re
+
+    # 2026-11-18, found by the stranger sweep. This had no gate of its own:
+    # it validated the email list, then looped into the single-invite path,
+    # which checks access per address. So a caller with no access to the
+    # entity got `200 {"ok": true}` with every address counted under
+    # `other_errors_count` -- nothing was created and nothing was sent, but
+    # the answer was a success and the only thing standing between a
+    # stranger and the invite table was an error handler inside the loop.
+    # Gated here, before any work, with the same check the single invite
+    # makes. The per-address check stays: it is what catches an entity that
+    # is tombstoned or changes hands mid-batch.
+    entity = db.execute(
+        text(("SELECT id, user_id FROM artists WHERE id = :eid"
+              if entity_type == 'artist' else
+              "SELECT id, user_id FROM venues WHERE id = :eid")),
+        {"eid": entity_id}
+    ).mappings().first()
+    if not entity:
+        raise HTTPException(404, f"{entity_type.capitalize()} not found")
+    _has_access = db.execute(
+        text("""SELECT 1 FROM entity_users
+                 WHERE entity_type = :etype AND entity_id = :eid
+                   AND user_id = :uid"""),
+        {"etype": entity_type, "eid": entity_id, "uid": user.id}
+    ).scalar()
+    if not _has_access and entity['user_id'] != user.id:
+        raise HTTPException(403, f"You don't have access to this {entity_type}")
+
     raw = str(data.get('emails', '') or '').strip()
     personal_message = str(data.get('personal_message', '') or '').strip()[:1000]
     if not raw:
