@@ -157,6 +157,82 @@ const V2 = [{ id: 7, venue_name: 'Wolfe Canyon', name: 'Wolfe Canyon' },
     check('with no entity rows', !labels(w).includes('My Artists'));
   }
 
+  console.log('\n— hovering a section opens it —');
+  {
+    const w = await build({ artists: A2, venues: V2 });
+    const row = w.document.querySelector('.gf-dd-row');
+    const sub = w.document.getElementById('gf-dd-sub-my-artists');
+    check('it is wired on the row, not only the caret',
+          (row.getAttribute('onmouseenter') || '').indexOf('dropdownDwell') > -1,
+          'a mouse heading for "My Artists" lands on the label');
+    check('closed to start with', !sub.classList.contains('open'));
+
+    // jsdom has no real hover, so :hover never matches -- the guard that
+    // re-checks it is the thing under test here, so it is stubbed to say
+    // the pointer is still there.
+    row.matches = () => true;
+    w.dropdownDwell(row, 'my-artists');
+    check('nothing happens immediately', !sub.classList.contains('open'),
+          'brushing past must not make the menu jump about');
+    await new Promise(r => setTimeout(r, 1100));
+    check('and it opens after a second', sub.classList.contains('open'));
+    const caret = row.querySelector('.gf-dd-caret');
+    check('with the caret turned', caret.classList.contains('open')
+          && caret.getAttribute('aria-expanded') === 'true');
+  }
+
+  console.log('\n— leaving before the second is up —');
+  {
+    const w = await build({ artists: A2, venues: V2 });
+    const row = w.document.querySelector('.gf-dd-row');
+    const sub = w.document.getElementById('gf-dd-sub-my-artists');
+    row.matches = () => true;
+    w.dropdownDwell(row, 'my-artists');
+    w.dropdownDwellOff();
+    await new Promise(r => setTimeout(r, 1100));
+    check('it stays closed', !sub.classList.contains('open'));
+  }
+
+  console.log('\n— the mouse moved on, but the timer fired —');
+  {
+    const w = await build({ artists: A2, venues: V2 });
+    const row = w.document.querySelector('.gf-dd-row');
+    const sub = w.document.getElementById('gf-dd-sub-my-artists');
+    row.matches = () => false;          // no longer hovered when it fires
+    w.dropdownDwell(row, 'my-artists');
+    await new Promise(r => setTimeout(r, 1100));
+    check('it does not open behind the pointer',
+          !sub.classList.contains('open'));
+  }
+
+  console.log('\n— a click still decides —');
+  {
+    const w = await build({ artists: A2, venues: V2 });
+    const row = w.document.querySelector('.gf-dd-row');
+    const sub = w.document.getElementById('gf-dd-sub-my-artists');
+    const ev = new w.Event('click', { bubbles: true, cancelable: true });
+    Object.defineProperty(ev, 'currentTarget',
+                          { value: row.querySelector('.gf-dd-caret') });
+    row.matches = () => true;
+    w.dropdownDwell(row, 'my-artists');     // dwell pending
+    w.toggleDropdownSection(ev, 'my-artists');
+    check('the click opens it at once', sub.classList.contains('open'));
+    w.toggleDropdownSection(ev, 'my-artists');
+    check('and closes it again', !sub.classList.contains('open'));
+    await new Promise(r => setTimeout(r, 1100));
+    check('the cancelled dwell does not re-open it',
+          !sub.classList.contains('open'),
+          'a pending timer must not fight the click that just closed it');
+  }
+
+  console.log('\n— one act: nothing to dwell on —');
+  {
+    const w = await build({ artists: A1, venues: [] });
+    const row = w.document.querySelector('.gf-dd-row');
+    check('no dwell handler', !row.getAttribute('onmouseenter'),
+          'there is no sub-list to open');
+  }
+
   console.log('\n— the Admin link —');
   {
     const w = await build({ artists: [], venues: [], isAdmin: 'true' });

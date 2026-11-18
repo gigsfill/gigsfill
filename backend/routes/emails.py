@@ -150,9 +150,23 @@ def update_user_email_preferences(
 
 @router.get("/api/sms-carriers")
 def get_sms_carriers():
-    """Return list of supported SMS carriers"""
-    from backend.sms_service import CARRIER_NAMES
-    return [{"id": k, "name": v} for k, v in CARRIER_NAMES.items()]
+    """The carriers a user can actually be reached on.
+
+    2026-11-18: Verizon decommissioned email-to-text, so `verizon`,
+    `xfinity` and `visible` -- all three on vtext.com -- are no longer
+    choices. They come back under `unavailable` with the reason rather than
+    disappearing, because somebody who HAS one selected needs to be told why
+    their phone stopped buzzing. See `sms_service.DEAD_GATEWAYS`.
+    """
+    from backend.sms_service import live_carriers, dead_carriers
+    live = live_carriers()
+    return {
+        # The list the picker fills from. Still a bare array under this key
+        # for the page that reads it.
+        "carriers": [{"id": c["value"], "name": c["label"]} for c in live],
+        "unavailable": [{"id": c["value"], "name": c["label"],
+                         "reason": c["reason"]} for c in dead_carriers()],
+    }
 
 
 @router.get("/api/user-sms-preferences")

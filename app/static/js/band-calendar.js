@@ -219,12 +219,21 @@
       /* The other-band chip. Outline, not a badge: this band is NOT booked
          that day, one of the viewer\'s other bands is, and the two must not
          look alike at a glance. */
-      ".gfbc-otherband { font-size:0.52rem; font-weight:700; letter-spacing:0.02em;",
+      /* Bounded by the cell, not by a guessed pixel width: the whole label
+         has to show (2026-11-18). `.gfbc-marks` spans the cell for the same
+         reason, so 100% means "as much of this day as there is". */
+      ".gfbc-otherband { font-size:0.54rem; font-weight:700; letter-spacing:0.02em;",
       "  color:#94a3b8; border:1px solid rgba(148,163,184,0.45); border-radius:3px;",
-      "  padding:0 3px; line-height:1.5; white-space:nowrap; max-width:86px;",
+      "  padding:0 4px; line-height:1.5; white-space:nowrap; max-width:100%;",
       "  overflow:hidden; text-overflow:ellipsis; }",
-      ".gfbc-marks { position:absolute; left:4px; bottom:3px; display:flex;",
-      "  gap:2px; align-items:center; z-index:3; max-width:calc(100% - 8px); }",
+      "@media (max-width:620px) { .gfbc-otherband { white-space:normal;",
+      "  line-height:1.2; text-overflow:clip; } }",
+      /* `right` too, and wrapping, so the other-band chip can take the
+         width of the day rather than being cut to a guessed 86px. The old
+         max-width:calc(100% - 8px) was relative to a box with no right
+         edge, which is to say relative to nothing. */
+      ".gfbc-marks { position:absolute; left:4px; right:4px; bottom:3px; display:flex;",
+      "  gap:2px; align-items:center; flex-wrap:wrap; z-index:3; }",
       ".gfbc-dots-mid { position:absolute; inset:0; box-sizing:border-box; z-index:1;",
       "  padding:3px 4px; margin:0; justify-content:center; align-items:center;",
       "  align-content:center; }",

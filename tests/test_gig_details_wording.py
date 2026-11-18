@@ -196,3 +196,18 @@ def test_nothing_server_side_blocks_a_second_gig_that_day():
     fn = avail[avail.index("def _member_blackouts_for_gig"):]
     fn = fn[:fn.index("\n# ═")]
     assert "raise" not in fn, "it only reports"
+
+
+def test_an_assigned_slot_never_shows_a_range():
+    """2026-11-18, the owner, after booking both slots: *"the Gig Details
+    however for each slot is showing the gig range, not the actual pay for
+    whatever the artist chose."* Rendering his exact payload showed the
+    settled figures, so that was a stale view -- but a range over an artist's
+    name reads as "we still don't know what this pays" about a gig that is
+    booked, so `artist_id` guards it too."""
+    js = MODAL.read_text()
+    guard = js[js.index("const _ladderStr = ("):]
+    guard = guard[:guard.index(": '';")]
+    for test in ("!isBooked", "!isPending", "!slot.booked_lineup",
+                 "!slot.artist_id", "slot.deal_type !== 'door'"):
+        assert test in guard, test

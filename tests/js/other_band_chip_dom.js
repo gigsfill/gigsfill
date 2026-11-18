@@ -241,6 +241,38 @@ function marksOf(w, day) {
     check('no marks at all', markHtml(w) === '');
   }
 
+  console.log('\n— the chip is not cut off —');
+  {
+    // 2026-11-18, the owner: *"the little block 'Fridays Past-Booked' is
+    // cutting off, let's make it wider so all the text shows."* A fixed
+    // pixel cap truncated every band name; the cap is the cell now.
+    const band = fs.readFileSync(
+      path.join(ROOT, 'app/static/js/band-calendar.js'), 'utf8');
+    const marks = fs.readFileSync(
+      path.join(ROOT, 'app/static/js/artist-availability-marks.js'), 'utf8');
+    // Cut before the media query: `@media (max-width:620px)` matches the
+    // "no pixel cap" check below, which is how this test first passed while
+    // claiming to prove something about the chip.
+    const bandChip = band.slice(band.indexOf('".gfbc-otherband {'),
+                                band.indexOf('"@media (max-width:620px) { .gfbc-otherband'));
+    check('the band calendar chip has no pixel cap',
+          bandChip.indexOf('max-width:100%') > -1
+          && !/max-width:\d+px/.test(bandChip), bandChip.slice(0, 120));
+    check('and its row has a right edge to be 100% of',
+          band.indexOf('".gfbc-marks { position:absolute; left:4px; right:4px;') > -1);
+    const gridChip = marks.slice(marks.indexOf('" u { text-decoration:none'),
+                                 marks.indexOf('@media (max-width:620px)'));
+    check('the booking grid chip has no pixel cap either',
+          gridChip.indexOf('max-width:100%') > -1
+          && !/max-width:\d+px/.test(gridChip), gridChip.slice(0, 120));
+    check('its row spans the cell too',
+          marks.indexOf('left:4px; right:4px; bottom:3px') > -1);
+    check('and on a phone the label wraps rather than truncating',
+          /max-width:620px[\s\S]*white-space:normal/.test(marks)
+          && /max-width:620px[\s\S]*white-space:normal/.test(band),
+          'three short lines beat a name ending in an ellipsis');
+  }
+
   console.log(failures ? `\n${failures} FAILED` : '\nall ok');
   process.exit(failures ? 1 : 0);
 })();

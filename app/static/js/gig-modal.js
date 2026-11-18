@@ -995,8 +995,14 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
       // shows the range it can settle at. For an artist it is narrowed to
       // the rungs they can actually play, which for a full-band-only or
       // solo-only act is a single figure -- their figure.
+      // `!slot.artist_id` as well as the status tests (2026-11-18): a slot
+      // with somebody on it has a settled figure, and a range there reads as
+      // "we still don't know what this pays" about a gig that is booked. The
+      // status columns are the primary test; this is the belt, because a
+      // payload a few seconds stale -- the modal open while the booking
+      // lands -- would otherwise advertise a range over an artist's name.
       const _ladderStr = (!isBooked && !isPending && !slot.booked_lineup
-                          && slot.deal_type !== 'door')
+                          && !slot.artist_id && slot.deal_type !== 'door')
         ? _ladderPayStr(slot, data, isVenue) : '';
       if (_ladderStr) payStr = _ladderStr;
       payHtml = `<span style="color:#22c55e;font-weight:700;font-size:0.8rem;background:rgba(34,197,94,0.12);padding:1px 8px;border-radius:4px;border:1px solid rgba(34,197,94,0.25);white-space:nowrap;">${payStr}</span>`;

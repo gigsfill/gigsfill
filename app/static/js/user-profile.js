@@ -787,7 +787,15 @@ async function loadEmailPreferences() {
     
     const emailPrefs = emailRes.ok ? await emailRes.json() : [];
     const smsPrefs = smsRes.ok ? await smsRes.json() : [];
-    const carriers = carrierRes.ok ? await carrierRes.json() : [];
+    // 2026-11-18: the endpoint answers { carriers, unavailable } now --
+    // Verizon's email-to-text is gone, and a carrier that cannot be reached
+    // must not be offered. An array is still accepted so a cached copy of
+    // this script keeps working against the new shape.
+    const carrierBody = carrierRes.ok ? await carrierRes.json() : [];
+    const carriers = Array.isArray(carrierBody)
+      ? carrierBody : (carrierBody.carriers || []);
+    const deadCarriers = Array.isArray(carrierBody)
+      ? [] : (carrierBody.unavailable || []);
     const userData = userRes.ok ? await userRes.json() : {};
     
     const artistContainer = document.getElementById('artistEmailPreferences');
@@ -805,6 +813,26 @@ async function loadEmailPreferences() {
         if (userData.sms_carrier === c.id) opt.selected = true;
         carrierSelect.appendChild(opt);
       });
+    }
+
+    // Somebody whose carrier was switched off keeps it selected -- it is
+    // what the account says -- and is told why their phone stopped buzzing.
+    // Found the hard way: the owner learnt Verizon had shut email-to-text
+    // down from a bounce message, not from this page.
+    var deadNote = document.getElementById('smsCarrierGone');
+    var mineDead = deadCarriers.filter(c => c.id === userData.sms_carrier)[0];
+    if (carrierSelect && mineDead
+        && !Array.prototype.some.call(carrierSelect.options,
+                                      o => o.value === mineDead.id)) {
+      const opt = document.createElement('option');
+      opt.value = mineDead.id;
+      opt.textContent = mineDead.name + ' (no longer available)';
+      opt.selected = true;
+      carrierSelect.appendChild(opt);
+    }
+    if (deadNote) {
+      deadNote.textContent = mineDead ? mineDead.reason : '';
+      deadNote.style.display = mineDead ? 'block' : 'none';
     }
     
     // Show phone number and status

@@ -123,7 +123,11 @@ def test_no_reason_is_collected():
     body = "\n".join(l for l in src.splitlines()
                      if not l.strip().startswith(("*", "/*", "//")))
     assert "JSON.stringify({ day: day })" in body
-    assert "reason" not in body.lower()
+    # The FIELD, not the English word: a comment may well say "for the same
+    # reason", and a test that cannot tell those apart fails on prose.
+    import re
+    hits = re.findall(r"\breason\b\s*[:=.]|\.reason\b|\breason\s*\(", body)
+    assert not hits, hits
 
 
 def test_dates_are_local_not_utc():

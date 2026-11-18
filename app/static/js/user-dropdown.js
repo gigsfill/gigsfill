@@ -231,12 +231,20 @@ async function initUserDropdown() {
         ? `<button class="gf-dd-caret" aria-expanded="false"
              title="Show each one" onclick="toggleDropdownSection(event, '${key}')">\u25b6</button>`
         : '';
+      // 2026-11-18, the owner: *"After one second or so of user hovering
+      // over either, auto expand them."* So the caret stays for a
+      // deliberate click, and a dwell opens it too -- on the ROW, so
+      // hovering the label counts, which is where a mouse heading for "My
+      // Artists" actually lands.
+      const dwell = items.length > 1
+        ? ` onmouseenter="dropdownDwell(this, '${key}')" onmouseleave="dropdownDwellOff()"`
+        : '';
       const sub = items.length > 1
         ? `<div class="gf-dd-sub" id="gf-dd-sub-${key}">` + items.map(it =>
             `<a href="${href(it)}">${escapeHtml(it.name || it.venue_name || 'Untitled')}</a>`
           ).join('') + '</div>'
         : '';
-      return `<div class="gf-dd-row"><a href="/app/user-profile.html?tab=${key}">`
+      return `<div class="gf-dd-row"${dwell}><a href="/app/user-profile.html?tab=${key}">`
            + `${label}</a>${caret}</div>${sub}`;
     };
     const entityLinks =
@@ -312,6 +320,37 @@ function toggleUserDropdown(event) {
 }
 
 /**
+ * Hovering a section opens it after a beat. One second, so brushing past on
+ * the way to Sign Out does not make the menu jump about, and it never
+ * CLOSES on its own: a list that vanished while you were reading it would be
+ * worse than one that needed a click.
+ */
+var _gfDwellTimer = null;
+function dropdownDwell(row, key) {
+  clearTimeout(_gfDwellTimer);
+  var sub = document.getElementById('gf-dd-sub-' + key);
+  if (!sub || sub.classList.contains('open')) return;
+  _gfDwellTimer = setTimeout(function () {
+    // Re-checked on fire, not only on enter: the mouse may have left, the
+    // menu may have closed, or a click may have opened it in the meantime.
+    var el = document.getElementById('gf-dd-sub-' + key);
+    if (!el || el.classList.contains('open')) return;
+    if (row && row.matches && !row.matches(':hover')) return;
+    el.classList.add('open');
+    var caret = row && row.querySelector ? row.querySelector('.gf-dd-caret') : null;
+    if (caret) {
+      caret.classList.add('open');
+      caret.setAttribute('aria-expanded', 'true');
+    }
+  }, 1000);
+}
+function dropdownDwellOff() {
+  clearTimeout(_gfDwellTimer);
+}
+window.dropdownDwell = dropdownDwell;
+window.dropdownDwellOff = dropdownDwellOff;
+
+/**
  * Expand/collapse one of the entity sections. Stops the click from reaching
  * the document handler that closes the whole menu -- expanding is not
  * choosing, and the person is still deciding where to go.
@@ -319,6 +358,9 @@ function toggleUserDropdown(event) {
 function toggleDropdownSection(event, key) {
   event.preventDefault();
   event.stopPropagation();
+  // A click decides it; a pending dwell must not re-open what was just
+  // closed a moment later.
+  dropdownDwellOff();
   const sub = document.getElementById('gf-dd-sub-' + key);
   const caret = event.currentTarget;
   if (!sub) return;

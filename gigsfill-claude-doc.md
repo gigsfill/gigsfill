@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-18b (Verizon turned off email-to-text; an assigned slot stops quoting a range):**
+
+  The owner booked a gig and got a bounce instead of a text:
+
+  > 550 - 5.1.0 Blocked. **Decommission of Email to Text Vtext/VZWPix.** Contact your Verizon sales rep to learn about Enterprise Messaging (EMAG)... AUP#MXRT
+
+  **So GigsFill stops pretending it works.** `sms_service.DEAD_GATEWAYS` lists `vtext.com` and `vzwpix.com`, and `send_sms` refuses before touching the transport — a refusal rather than a failure, because every attempt costs a bounce to the platform's own From address, and a bounce is the one thing the recipient never sees. That is why this ran unnoticed: nothing on screen said SMS was dead. **Three** carriers ride that domain — Verizon, Xfinity Mobile and Visible — so all three are off, and `/api/sms-carriers` now answers `{carriers, unavailable}`: the picker fills from the live list, while a user who HAS a dead one keeps it selected, labelled "(no longer available)", with the reason in an amber note beside it. Only one account had a carrier set (the owner's, Verizon), so the practical blast radius was his own notifications — but email already carries everything important, which is why this is a switch-off rather than a scramble. Real SMS for those numbers needs a paid A2P rail (Twilio, or Verizon's own EMAG): a decision, not a patch, and now written down where the next person will look.
+
+  **And a slot with somebody on it no longer quotes a range.** The owner, after booking both slots: *"the Gig Details however for each slot is showing the gig range, not the actual pay for whatever the artist chose."* Rendering his exact payload under node showed the settled figures ($15.00 and $10.00) with a single Full Band rung, so the view he was looking at was stale rather than wrong — but `!slot.artist_id` joins the status tests anyway, because a range over an artist's name reads as "we still don't know what this pays" about a gig that is booked.
+
+  Also: hovering **My Artists** or **My Venues** in the header menu opens it after one second (*"After one second or so of user hovering over either, auto expand them"*) — it re-checks `:hover` when the timer fires, never closes on its own, and a click cancels a pending dwell so the two cannot fight; and the other-band chip is bounded by the day cell rather than a guessed 78px, after *"the little block 'Fridays Past-Booked' is cutting off"*. On a phone it wraps instead of truncating. 2162 passing.
+
 - **2026-11-18a (The JC square that meant a busy band):**
 
   The owner, on Fifty Proof's calendar: *"i see red JC in lower left corner, which is there because Fridays Past has a gig booked, not that JC is unavailable, so this is confusing... maybe that's my issue, instead of JC showing because Fridays Past is also booked, it should show 'Fridays Past - Booked', since I know I'm in that band!"* And, settling what the mark means: *"the JC is availability, and is only there when JC is unavailable."*

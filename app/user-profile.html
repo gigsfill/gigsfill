@@ -380,7 +380,7 @@
 <script src="/app/static/js/api-globals.js?v=13"></script>
 <script src="/app/static/js/email-verify-banner.js"></script>
 <script src="/app/static/js/event-delegate.js"></script>
-  <script src="/app/static/js/user-dropdown.js?v=32"></script>
+  <script src="/app/static/js/user-dropdown.js?v=33"></script>
 
   <div class="profile-container">
 
@@ -541,6 +541,13 @@
               <select id="smsCarrierSelect" onchange="updateSmsCarrier(this.value)" style="width: 100%; padding: 8px 12px; background: var(--card-bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; font-size: 0.85rem;">
                 <option value="">— Select Carrier —</option>
               </select>
+              <!-- Shown when the selected carrier's email-to-text gateway has
+                   been shut down (2026-11-18: Verizon did exactly that). The
+                   setting is left as the account has it; what was missing was
+                   anybody saying why the texts stopped. -->
+              <div id="smsCarrierGone" style="display:none;margin-top:6px;font-size:0.74rem;
+                   line-height:1.45;color:#fbbf24;background:rgba(245,158,11,0.10);
+                   border:1px solid rgba(245,158,11,0.35);border-radius:6px;padding:7px 9px;"></div>
             </div>
             <div id="smsPhoneDisplay" style="flex: 1; min-width: 150px;">
               <label style="font-size: 0.78rem; color: var(--text-gray); display: block; margin-bottom: 4px;">Phone Number</label>
@@ -1094,9 +1101,9 @@
   <script src="/app/static/js/gf-modals.js?v=14"></script>
   <script src="/app/static/js/city-autocomplete.js?v=3"></script>
   <script src="/app/static/js/gf-date-picker.js?v=1"></script>
-  <script src="/app/static/js/user-profile.js?v=26"></script>
+  <script src="/app/static/js/user-profile.js?v=27"></script>
   <script src="/app/static/js/user-affiliate.js?v=14"></script>
-  <script src="/app/static/js/band-calendar.js?v=41"></script>
+  <script src="/app/static/js/band-calendar.js?v=42"></script>
   <script>
     // Days marked here are global (artist_id 0 server-side), which is
     // what "every band you play in" means.

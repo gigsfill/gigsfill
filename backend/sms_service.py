@@ -21,6 +21,31 @@ def _needs_pw():
 logger = logging.getLogger("gigsfill.sms_service")
 
 
+# Gateways that no longer exist (2026-11-18).
+#
+# Verizon decommissioned email-to-text. A message to one now bounces:
+#
+#   550 - 5.1.0 Blocked. Decommission of Email to Text Vtext/VZWPix.
+#   Contact your Verizon sales rep to learn about Enterprise Messaging
+#   (EMAG) used for large volumes of business SMS/MMS. AUP#MXRT
+#
+# Which takes `verizon`, `xfinity` and `visible` with it -- all three ride
+# vtext.com. We do not try, because every attempt costs a bounce to the
+# platform's own From address, and a bounce is the only thing the recipient
+# never sees: the owner learnt this feature was dead from the bounce mail,
+# not from anything on screen.
+#
+# Real SMS for these numbers needs a paid A2P rail (Twilio, or Verizon's own
+# EMAG) -- a decision, not a patch. Until then those carriers are OFF, said
+# plainly in the picker, and their users get email, which is the channel
+# everything important already goes out on.
+DEAD_GATEWAYS = {
+    "vtext.com": "Verizon shut down email-to-text in 2026. Pick email "
+                 "notifications instead, or contact us about SMS.",
+    "vzwpix.com": "Verizon shut down email-to-text in 2026. Pick email "
+                  "notifications instead, or contact us about SMS.",
+}
+
 # Carrier email-to-SMS gateways
 CARRIER_GATEWAYS = {
     'att':        'txt.att.net',
@@ -52,6 +77,31 @@ CARRIER_NAMES = {
     'visible':    'Visible',
     'mint':       'Mint Mobile',
 }
+
+def live_carriers():
+    """The carriers a user can actually be reached on, for the picker.
+
+    Returns [{value, label}] sorted by label, with the dead gateways left
+    out -- offering a choice that cannot work is how somebody ends up
+    believing their phone will buzz.
+    """
+    return sorted(
+        ({"value": k, "label": CARRIER_NAMES.get(k, k)}
+         for k, domain in CARRIER_GATEWAYS.items()
+         if domain not in DEAD_GATEWAYS),
+        key=lambda c: c["label"].lower())
+
+
+def dead_carriers():
+    """The ones that are gone, with the reason, so a user whose carrier was
+    switched off is told rather than left wondering."""
+    return sorted(
+        ({"value": k, "label": CARRIER_NAMES.get(k, k),
+          "reason": DEAD_GATEWAYS[domain]}
+         for k, domain in CARRIER_GATEWAYS.items()
+         if domain in DEAD_GATEWAYS),
+        key=lambda c: c["label"].lower())
+
 
 # Short SMS templates (max ~155 chars to leave room for carrier overhead)
 SMS_TEMPLATES = {
@@ -159,6 +209,18 @@ class SmsService:
         gateway = CARRIER_GATEWAYS.get(carrier)
         if not gateway:
             logger.info(f"Unknown carrier: {carrier}")
+            return False
+
+        # A gateway that no longer exists. Attempting it sends a message that
+        # cannot arrive and returns a bounce to our own From address, so this
+        # is a refusal rather than a failure -- and it is logged loudly,
+        # because silence here is what let it run for days.
+        if gateway in DEAD_GATEWAYS:
+            logger.warning(
+                "[SMS] %s is not reachable by email-to-text any more "
+                "(%s); skipping %s for user %s. %s",
+                CARRIER_NAMES.get(carrier, carrier), gateway,
+                notification_type, user_id, DEAD_GATEWAYS[gateway])
             return False
 
         # Get message template

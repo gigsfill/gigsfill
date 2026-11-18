@@ -47,8 +47,12 @@
       /* Bottom-left, clear of the gig bubbles which stack from the top. The
          cell is given position:relative only if it has none, so an existing
          layout is not disturbed. */
-      "." + MARK + " { position:absolute; left:4px; bottom:3px; display:flex;",
-      "  gap:2px; align-items:center; pointer-events:auto; z-index:2; }",
+      /* `right` as well as `left` since 2026-11-18: the other-band chip is
+         bounded by the cell rather than by a guessed pixel width, and
+         without a right edge it had nothing to be a percentage of. */
+      "." + MARK + " { position:absolute; left:4px; right:4px; bottom:3px;",
+      "  display:flex; gap:2px; align-items:center; flex-wrap:wrap;",
+      "  pointer-events:auto; z-index:2; }",
       /* 16px and 4px radius to match the squares on the band calendar — a
          member should be the same mark in both places. */
       "." + MARK + " b { width:16px; height:16px; border-radius:4px;",
@@ -63,13 +67,22 @@
       /* The other-band chip: outline, grey, text-decoration cleared. A <u>
          because this row already uses <b> and <i> as its two shapes and a
          third tag keeps the CSS as flat as the rest of this file. */
-      "." + MARK + " u { text-decoration:none; font-size:0.5rem; font-weight:700;",
+      /* 2026-11-18, the owner: *"the little block 'Fridays Past-Booked' is
+         cutting off, let's make it wider so all the text shows."* It was
+         capped at 78px, which truncated every band name. Bounded by the
+         cell now (max-width:100% of a row that spans it), so the whole
+         label shows wherever there is room for it. */
+      "." + MARK + " u { text-decoration:none; font-size:0.52rem; font-weight:700;",
       "  color:#94a3b8; border:1px solid rgba(148,163,184,0.5); border-radius:3px;",
-      "  padding:0 3px; line-height:1.6; white-space:nowrap; max-width:78px;",
+      "  padding:0 4px; line-height:1.55; white-space:nowrap; max-width:100%;",
       "  overflow:hidden; text-overflow:ellipsis; display:block; }",
+      /* On a phone a day cell is too narrow for any one-line label, so the
+         text wraps instead of being cut -- three short lines beat a name
+         ending in an ellipsis. */
       "@media (max-width:620px) { ." + MARK + " b { width:11px; height:11px;",
       "  line-height:11px; font-size:0.42rem; }",
-      "  ." + MARK + " u { max-width:56px; font-size:0.44rem; } }"
+      "  ." + MARK + " u { white-space:normal; font-size:0.42rem;",
+      "    line-height:1.2; text-overflow:clip; } }"
     ].join("\n");
     document.head.appendChild(el);
   }
