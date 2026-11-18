@@ -159,23 +159,29 @@ function _payLadderHtml(data, isVenue) {
   var cols = ladder.map(function (r) {
     var canTake = isVenue || !mine || mine.indexOf(r.lineup) !== -1;
     var title = canTake ? '' : ' title="Not on your profile"';
-    // 2026-11-17, the owner: *"Full Band has the dollar amount Green, not
-    // white like the others. Make all the dollar amounts green, that's
-    // fine."* So the money is green on every rung -- it is the venue's fee
-    // either way. What marks a lineup the artist cannot take moved to the
-    // COLUMN, which is what the note underneath calls "greyed": dimming the
-    // pair keeps that sentence true now the figures no longer differ.
+    // The money is green on every rung the artist CAN take -- it is the
+    // venue's fee either way (2026-11-17: *"Make all the dollar amounts
+    // green, that's fine"*). A lineup they cannot take is greyed outright,
+    // name AND figure: *"'Greyed'...is showing as white now... Actually grey
+    // them out! Solo/Duo/Trio and the pay... so the user clearly sees they
+    // are not an option."* Explicit greys, because the `--text-muted` token
+    // this modal asked for eleven times is defined in none of its
+    // stylesheets -- which is why the "greyed" lineups were white.
+    var nameColor = canTake ? 'var(--text-muted, #64748b)' : '#4b5563';
+    var payColor = canTake ? '#22c55e' : '#4b5563';
     return '<div' + title + ' style="display:flex;flex-direction:column;' +
-      'gap:1px;min-width:62px;' + (canTake ? '' : 'opacity:0.45;') + '">' +
-      '<span style="color:var(--text-muted);font-size:0.72rem;' +
+      'gap:1px;min-width:62px;">' +
+      '<span style="color:' + nameColor + ';font-size:0.72rem;' +
       'letter-spacing:0.03em;white-space:nowrap;">' + _esc(r.lineup) +
-      '</span><span style="white-space:nowrap;font-weight:700;color:#22c55e;">' +
-      _money2(r.pay_cents) + '</span></div>';
+      '</span><span style="white-space:nowrap;font-weight:700;color:' +
+      payColor + ';">' + _money2(r.pay_cents) + '</span></div>';
   });
   var note = '';
   if (!isVenue && mine && mine.length && mine.length < ladder.length) {
-    // *"make this text italics and darker grey color and in parenthesis"*.
-    note = '<div style="color:#64748b;font-size:0.74rem;font-style:italic;' +
+    // *"make this text italics and darker grey color and in parenthesis"*,
+    // and the same grey as the lineups it describes, so the sentence and its
+    // subject read as one thing.
+    note = '<div style="color:#4b5563;font-size:0.74rem;font-style:italic;' +
       'margin-top:4px;">' +
       '(Greyed lineups are not on your profile. You pick yours when you book.)' +
       '</div>';
@@ -1084,7 +1090,7 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
     }
   }
   const typeInfoHtml = typeInfoText
-    ? `<div style="margin-top:5px;color:var(--text-muted);font-size:0.78rem;line-height:1.4;font-style:italic;">${typeInfoText}</div>`
+    ? `<div style="margin-top:5px;color:var(--text-muted, #64748b);font-size:0.78rem;line-height:1.4;font-style:italic;">${typeInfoText}</div>`
     : '';
 
   // Right-side content per relationship
@@ -1098,7 +1104,7 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
       rightHtml = `<a href="/app/artist-profile.html?artist_id=${slot.artist_id}" target="_blank"
         style="color:#22c55e;font-size:0.8rem;text-decoration:none;font-weight:500;">${_esc(slot.artist_name||'Booked')}</a>`;
     } else {
-      rightHtml = `<span style="color:var(--text-muted);font-size:0.75rem;">Ended</span>`;
+      rightHtml = `<span style="color:var(--text-muted, #64748b);font-size:0.75rem;">Ended</span>`;
     }
   } else if (isInProgress) {
     if (isMySlot) {
@@ -1107,7 +1113,7 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
       rightHtml = `<a href="/app/artist-profile.html?artist_id=${slot.artist_id}" target="_blank"
         style="color:#22c55e;font-size:0.8rem;text-decoration:none;">${_esc(slot.artist_name||'Booked')}</a>`;
     } else if (!slotStarted) {
-      rightHtml = `<span style="color:var(--text-muted);font-size:0.8rem;">Open</span>`;
+      rightHtml = `<span style="color:var(--text-muted, #64748b);font-size:0.8rem;">Open</span>`;
     } else {
       rightHtml = `<span style="color:#6b7280;font-size:0.75rem;">Started</span>`;
     }
@@ -1132,7 +1138,7 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
           const hrs = _hoursUntilExpiry(slot.hold_expires_at);
           extraHtml += `<div style="margin-top:8px;padding:10px 12px;background:rgba(234,179,8,0.08);border:1px solid rgba(234,179,8,0.25);border-radius:6px;">
             <p style="margin:0 0 8px;font-size:0.85rem;color:#eab308;font-weight:600;">📋 Contract Signature Required</p>
-            <p style="margin:0 0 8px;font-size:0.8rem;color:var(--text-muted);">
+            <p style="margin:0 0 8px;font-size:0.8rem;color:var(--text-muted, #64748b);">
               Download, sign, and upload to confirm your booking.
               ${hrs ? `Hold expires in ~${hrs} hours.` : ''}
             </p>
@@ -1296,7 +1302,7 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
                   class="_gig-btn _gig-btn-primary" style="font-size:0.75rem;padding:3px 10px;">
                   Leave Waitlist (${wls.position||'?'} of ${wls.total||1})
                 </button>
-                <span style="color:var(--text-muted);font-size:0.75rem;">You'll be notified if this slot opens.</span>
+                <span style="color:var(--text-muted, #64748b);font-size:0.75rem;">You'll be notified if this slot opens.</span>
               </div>`;
             } else if (!data.freq_check?.blocked) {
               // Store gig/artist ids for the waitlist modal
@@ -1310,7 +1316,7 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
                   class="_gig-btn _gig-btn-cyan" style="font-size:0.75rem;padding:3px 10px;">
                   Join Waitlist
                 </button>
-                <span style="color:var(--text-muted);font-size:0.75rem;">${_hasOpenSlot ? 'Other slots still open — or join the waitlist for this one.' : 'Get notified if this slot opens up.'}</span>
+                <span style="color:var(--text-muted, #64748b);font-size:0.75rem;">${_hasOpenSlot ? 'Other slots still open — or join the waitlist for this one.' : 'Get notified if this slot opens up.'}</span>
               </div>`;
             }
           }
@@ -1404,7 +1410,7 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
       default:
         rightHtml = isBooked
           ? `<span style="color:#22c55e;font-size:0.8rem;">${_esc(slot.artist_name||'Booked')}</span>`
-          : `<span style="color:var(--text-muted);font-size:0.8rem;">Open</span>`;
+          : `<span style="color:var(--text-muted, #64748b);font-size:0.8rem;">Open</span>`;
     }
   }
 
@@ -1441,7 +1447,7 @@ function _countersignBlock(slot, onCountersign, gigId) {
           ✓ Signed by <strong>${_esc(slot.artist_sig_name||'Artist')}</strong>${sigDate?' on '+sigDate:''}
         </p>
       </div>
-      <label style="display:block;font-size:0.85rem;color:var(--text-muted);margin-bottom:6px;font-weight:600;">
+      <label style="display:block;font-size:0.85rem;color:var(--text-muted, #64748b);margin-bottom:6px;font-weight:600;">
         Your Full Legal Name (Countersignature)
       </label>
       <input type="text" id="modalCountersignName_${slot.contract_id}"
@@ -1469,9 +1475,9 @@ function _countersignBlock(slot, onCountersign, gigId) {
 function _banner(color, title, body) {
   const colors = {
     red:    { bg: 'rgba(239,68,68,0.12)',   border: 'rgba(239,68,68,0.4)',   text: '#ef4444',  sub: '#fca5a5' },
-    yellow: { bg: 'rgba(234,179,8,0.1)',    border: 'rgba(234,179,8,0.3)',   text: '#eab308',  sub: 'var(--text-muted)' },
+    yellow: { bg: 'rgba(234,179,8,0.1)',    border: 'rgba(234,179,8,0.3)',   text: '#eab308',  sub: 'var(--text-muted, #64748b)' },
     green:  { bg: 'rgba(34,197,94,0.12)',   border: 'rgba(34,197,94,0.5)',   text: '#22c55e',  sub: '#86efac' },
-    purple: { bg: 'rgba(139,92,246,0.1)',   border: 'rgba(139,92,246,0.3)',  text: '#a78bfa',  sub: 'var(--text-muted)' },
+    purple: { bg: 'rgba(139,92,246,0.1)',   border: 'rgba(139,92,246,0.3)',  text: '#a78bfa',  sub: 'var(--text-muted, #64748b)' },
   };
   const c = colors[color] || colors.yellow;
   return `<div style="margin-bottom:14px;padding:14px;background:${c.bg};border:1px solid ${c.border};border-radius:8px;">

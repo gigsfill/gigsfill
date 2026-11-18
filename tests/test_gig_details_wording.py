@@ -30,29 +30,45 @@ def _ladder_fn():
     return fn[:fn.index("\nasync function renderGigModal")]
 
 
-def test_every_rung_prints_its_money_green():
+def test_a_takeable_rung_prints_its_money_green():
     fn = _ladder_fn()
-    cols = fn[fn.index("var cols = ladder.map"):]
-    cols = cols[:cols.index("var note")]
-    assert "font-weight:700;color:#22c55e;" in cols
-    assert "canTake ? '#22c55e' : 'var(--text-muted)'" not in cols, (
-        "the figure no longer depends on whether the viewer can take it")
+    assert "var payColor = canTake ? '#22c55e' : '#4b5563';" in fn, (
+        "green for the lineups the artist can play; grey for the rest")
 
 
-def test_a_lineup_off_the_profile_is_still_visibly_greyed():
-    """The note underneath calls them "greyed", so something has to be --
-    otherwise the sentence describes nothing and the artist cannot tell which
-    lineups are theirs."""
+def test_a_lineup_off_the_profile_is_greyed_name_and_figure():
+    """2026-11-17, the owner: *"'Greyed'...is showing as white now...
+    Actually grey them out! Solo/Duo/Trio and the pay... so the user clearly
+    sees they are not an option."* Opacity over green read as a washed-out
+    green, not as unavailable."""
     fn = _ladder_fn()
-    assert "canTake ? '' : 'opacity:0.45;'" in fn
+    assert "var nameColor = canTake ? 'var(--text-muted, #64748b)' : '#4b5563';" in fn
+    assert "opacity:0.45" not in fn, "one mechanism: a colour, not a fade"
     assert 'title="Not on your profile"' in fn
+
+
+def test_the_modal_never_asks_for_an_undefined_colour():
+    """`--text-muted` is defined in no stylesheet this modal loads, so every
+    `var(--text-muted)` fell through to the inherited `--text` (#f8fafc) --
+    which is why eleven "muted" things in this modal, the greyed lineups
+    among them, rendered near-white. Every use carries a fallback now."""
+    js = MODAL.read_text()
+    assert "var(--text-muted)" not in js, (
+        "a bare var() with no fallback inherits, it does not grey")
+    assert js.count("var(--text-muted, #64748b)") >= 10
+    # And the token really is absent, so the fallback is not cargo cult: if
+    # someone defines it later this test says so and the fallbacks can go.
+    for sheet in ROOT.glob("app/static/css/*.css"):
+        assert "--text-muted:" not in sheet.read_text(), sheet.name
 
 
 def test_the_note_is_parenthesised_and_quieter():
     fn = _ladder_fn()
     note = fn[fn.index("var note = ''"):fn.index("// Labelled")]
     assert "font-style:italic" in note
-    assert "#64748b" in note, "a darker grey than --text-muted"
+    assert "#4b5563" in note, (
+        "the same grey as the lineups it describes, so the sentence and its "
+        "subject read as one thing")
     assert "'(Greyed lineups are not on your profile." in note
     assert "book.)'" in note, "closing parenthesis"
 
