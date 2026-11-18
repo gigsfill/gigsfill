@@ -225,6 +225,9 @@ def _needs_pw():
 
 logger = logging.getLogger("gigsfill.gigs")
 
+# Who is on a gig -- all of them. See services/gig_artists.py.
+from backend.services import gig_artists as _ga
+
 def _record_artist_cancellation(db, gig_id, artist_id):
     """Audit fix (May 2026 part 9): track every cancellation in gig_cancelled_artists
     so the blast filter can exclude ALL previously-cancelled artists. Also writes the
@@ -2215,6 +2218,12 @@ def list_venue_gigs(venue_id: int, user=Depends(get_current_user), db=Depends(ge
             if _st:
                 gig["pay_summary"] = _st
             _enrich_pay_summary(gig)
+            # EVERY act on this gig as one string (2026-11-18). `artist_name`
+            # above is `gigs.artist_id` -- NULL on a gig booked slot by slot --
+            # COALESCEd to whichever act signed a contract last. It is one
+            # name on a night that has two, and any surface that reads it
+            # gets that one name. This is the string to read instead.
+            gig["artist_names"] = _ga.name_list(_ga.taken(gig.get("slots") or []))
             result.append(gig)
 
         return result
@@ -2273,6 +2282,8 @@ def get_gig_detail(gig_id: int, user=Depends(get_current_user), db=Depends(get_d
     # Gig-level pay_summary too (single-slot gigs don't have door deals yet
     # but this keeps the response shape consistent for the frontend).
     _enrich_pay_summary(result)
+    # See list_venue_gigs: `artist_name` names at most one act.
+    result["artist_names"] = _ga.name_list(_ga.taken(result["slots"]))
     return result
 
 
@@ -9759,8 +9770,11 @@ def venue_ical(venue_id: int, token: str = None,
         slot_rows = db.execute(
             text("""
                 SELECT gs.gig_id, gs.slot_number, gs.pay, gs.deal_type,
-                       gs.door_pct, gs.guarantee_cents
+                       gs.door_pct, gs.guarantee_cents,
+                       gs.start_time, gs.end_time, gs.artist_id,
+                       a.name AS artist_name
                 FROM gig_slots gs
+                LEFT JOIN artists a ON a.id = gs.artist_id
                 WHERE gs.gig_id IN :gids
                   AND gs.status IN ('booked','pending_contract','awaiting_venue_contract')
                 ORDER BY gs.gig_id, gs.slot_number
@@ -9773,8 +9787,15 @@ def venue_ical(venue_id: int, token: str = None,
     events = []
     for r in rows:
         parts = []
-        if r["artist_name"]:
-            parts.append(f"Artist: {r['artist_name']}")
+        slots = slots_by_gig.get(r["id"]) or []
+        # EVERY act on the date (2026-11-18). This read `gigs.artist_id`,
+        # the legacy single-slot column, so a venue's own calendar named
+        # one artist on a two-act night -- and nobody at all on a gig
+        # booked slot-by-slot, where that column stays NULL. The slots
+        # are already in hand; name them from there.
+        _who = _ga.ics_line(slots)
+        if _who:
+            parts.append(_who)
         elif r["artist_type"]:
             parts.append(f"Type: {r['artist_type']}")
 
@@ -9782,7 +9803,6 @@ def venue_ical(venue_id: int, token: str = None,
         # mixed flat+door gig shows both: "Pay: Slot 1 $50.00; Slot 2
         # $25.00 guarantee + 20% of door". Single-slot uses the gig.pay
         # fallback inside the helper.
-        slots = slots_by_gig.get(r["id"]) or []
         # 2026-09-10: switched the branch from is_multi_slot to the actual
         # semantic — does this gig have multiple slots worth breaking out
         # separately? Post-backfill every gig is is_multi_slot=1, so the
@@ -9806,7 +9826,11 @@ def venue_ical(venue_id: int, token: str = None,
         status_label = {"open": "Open", "booked": "Booked", "pending_contract": "Pending Contract"}.get(r["status"], r["status"].title())
         parts.append(f"Status: {status_label}")
 
-        summary = r["title"] or (f"{r['artist_name']} @ {venue_name}" if r["artist_name"] else f"{r['artist_type'] or 'Event'} @ {venue_name}")
+        # Same fix on the SUMMARY, which is the only line most calendar
+        # apps show in a month view: name every act, not gigs.artist_id.
+        _names = _ga.name_list(slots) or r["artist_name"]
+        summary = r["title"] or (f"{_names} @ {venue_name}" if _names
+                                 else f"{r['artist_type'] or 'Event'} @ {venue_name}")
         events.append({
             "id": r["id"],
             "uid": _make_uid(r["id"], f"-venue{venue_id}"),

@@ -119,6 +119,7 @@
             <div style="height:1px;background:var(--border,#2d3548);margin:3px 0;"></div>
             <div onclick="FE.addGigVar('venue_name')" class="fe-export-opt">Venue Name</div>
             <div onclick="FE.addGigVar('artist_name')" class="fe-export-opt">Artist Name</div>
+            <div onclick="FE.addGigVar('bill')" class="fe-export-opt">Full Lineup (all acts)</div>
             <div onclick="FE.addGigVar('location')" class="fe-export-opt">Location</div>
             <div onclick="FE.addGigVar('date')" class="fe-export-opt">Date</div>
             <div onclick="FE.addGigVar('time')" class="fe-export-opt">Time</div>
@@ -4404,7 +4405,13 @@
       live_music:  { text:'★  L I V E   M U S I C  ★', fontSize:90, fill:GREY, sw:4, ls:120 },
       date:        { text:gigInfo?.date ? new Date(gigInfo.date+'T00:00:00').toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'}) : 'DATE', fontSize:85, fill:'#ffffff', sw:4 },
       time:        { text:buildTimeText()||'TIME', fontSize:85, fill:'#ffffff', sw:4 },
-      artist_name: { text:gigInfo?.artist_name ? gigInfo.artist_name.toUpperCase() : 'ARTIST NAME', fontSize:200, fill:'#ffffff', sw:4 }
+      artist_name: { text:gigInfo?.artist_name ? gigInfo.artist_name.toUpperCase() : 'ARTIST NAME', fontSize:200, fill:'#ffffff', sw:4 },
+      // 2026-11-18. `bill` has been in the var map and in the built-in
+      // designs for a while, but the Gig Variables menu offered only
+      // `artist_name` -- so a venue laying out its own template had no way
+      // to name both acts on a two-band night. The hydration path needs no
+      // change: the generic `varMap[v]` branch already fills it.
+      bill:        { text:templateVarMap().bill || 'FULL LINEUP', fontSize:140, fill:'#ffffff', sw:4 }
     };
     const d = defs[varName]; if (!d) return;
     const tb = new fabric.Textbox(d.text, {

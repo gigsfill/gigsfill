@@ -594,6 +594,7 @@ TEMPLATES = {
 </table>
 </td></tr>
 </table>
+{{artists_block}}
 <a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Calendar</a>
 </td>
 </tr>
@@ -969,6 +970,7 @@ TEMPLATES = {
 </td></tr>
 </table>
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">{{waitlist_message}}</p>
+{{artists_block}}
 <a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Calendar</a>
 </td>
 </tr>
@@ -2084,7 +2086,8 @@ TEMPLATES = {
 </tr>
 </tbody>
 </table>
-<p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">The artist has been notified. Funds typically reach their bank within 5&ndash;7 business days of the gig.</p>
+{{artists_block}}
+<p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">{{artists_notified}} Funds typically reach their bank within 5&ndash;7 business days of the gig.</p>
 <a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Calendar</a>
 </td>
 </tr>
@@ -2149,6 +2152,7 @@ TEMPLATES = {
 </tbody>
 </table>
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">We'll email you again once it clears. The artist is paid at that point, so please make sure the account has sufficient funds &mdash; a returned payment delays their money.</p>
+{{artists_block}}
 <a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Calendar</a>
 </td>
 </tr>
@@ -3481,7 +3485,7 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 
 
     "venue_review_request": {
-        "subject": "How was {{artist_name}}? Leave a review &#11088;",
+        "subject": "How was {{artist_names}}? Leave a review &#11088;",
         "body": '''
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
 <tr><td style="padding: 40px 20px;">
@@ -3490,15 +3494,12 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 <a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height:40px;width:160px;max-width:160px;display:block;border:0;outline:none;"></a>
 </td></tr>
 <tr><td style="padding: 32px 40px;">
-<h1 style="margin: 0 0 8px 0; font-size: 22px; font-weight: 600; color: #111827;">How was {{artist_name}}? &#11088;</h1>
+<h1 style="margin: 0 0 8px 0; font-size: 22px; font-weight: 600; color: #111827;">How was {{artist_names}}? &#11088;</h1>
 <p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">
   Hi <strong>{{venue_name}}</strong> - your gig <strong>{{gig_title}}</strong> on <strong>{{gig_date}}</strong> is complete. Leave a quick review to help other venues discover great talent on GigsFill.
 </p>
-<table role="presentation" cellspacing="0" cellpadding="0" border="0">
-<tr><td style="padding-bottom: 20px;">
-<a href="{{review_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">&#11088; Leave a Review</a>
-</td></tr>
-</table>
+{{artists_block}}
+{{review_buttons}}
 <p style="margin: 0; font-size: 12px; color: #9ca3af;">Reviews help artists grow their reputation and make GigsFill better for everyone.</p>
 </td></tr>
 <tr><td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">

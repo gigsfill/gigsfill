@@ -9,6 +9,7 @@ import logging
 from sqlalchemy import text
 
 from backend.services import gig_pay as _gp
+from backend.services import gig_artists as _ga
 from backend.services.notification_service import format_time_12hr
 
 logger = logging.getLogger("gigsfill.services.email_dispatch")
@@ -476,6 +477,13 @@ def send_booking_emails(db, gig_id_or_details, slot_id: int = None, skip_artist:
                 # Who pays the artist, worded once in billing_mode.
                 **_pays_vars(db, gig_id, gig["venue_id"],
                              venue_vars.get('venue_name')),
+                # The WHOLE bill, for the venue copy (2026-11-18). The venue
+                # email names the one act that just booked -- correct, it is
+                # a booking notice -- but on a multi-act night the venue also
+                # needs to see who else is on the date and which slots are
+                # still open. Empty string on a one-act gig, so that email
+                # renders exactly as it did. See services/gig_artists.py.
+                **_ga.email_vars(db, gig_id, highlight_artist_id=aid),
                 **venue_vars,
             }
 
@@ -775,6 +783,14 @@ def send_cancellation_emails(db, gig_details: dict, cancellation_reason: str = "
             ),
             'cancellation_reason': reason,
             'waitlist_message': waitlist_message,
+            # Who is STILL on this date (2026-11-18). Read after the slot
+            # has been freed -- cancel_slot NULLs the slot and commits
+            # before it calls here -- so the cancelled act is already gone
+            # from this block and the slot it vacated shows as open.
+            # min_taken=1: on a whole-gig cancel nothing is left but open
+            # slots, and listing those under "Gig Cancelled" says nothing.
+            **_ga.email_vars(db, gig_id, include_open=True, min_taken=1,
+                             heading="Still on this date"),
         }
 
         # Send to ALL artist + venue users in ONE SMTP session

@@ -88,6 +88,9 @@ Hot spots — these files are large and hold most of the surface area:
 Cross-cutting helpers worth knowing:
 - `backend/services/notification_service.py` — `create_notification`, `notify_gig_booked/cancelled/edited`
 - `backend/services/email_dispatch.py` — `send_booking_emails`, `send_cancellation_emails`, etc.
+- `backend/services/gig_artists.py` — `slots_on`/`slots_on_raw`, `name_list`, `artists_block`, `email_vars`:
+  **who is on a gig, all of them.** Never read `gigs.artist_id` (NULL on a slot-booked gig)
+  or a `venue_charge`'s `artist_id` (NULL on every such row) to find out who played.
 - `backend/services/gig_cleanup.py` — `cleanup_gig_records`, `delete_gig_completely`
 - `backend/utils.py` — `check_venue_access`, `check_artist_access`, `get_all_entity_users`, `US_STATE_TIMEZONES`
 

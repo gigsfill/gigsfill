@@ -1934,21 +1934,27 @@ def _send_venue_ach_processing_email(conn, txn, venue_id):
     """
     try:
         info = conn.execute("""
-            SELECT g.id as gig_id, g.date, v.id as vid, v.venue_name,
-                   a.name as artist_name
+            SELECT g.id as gig_id, g.date, v.id as vid, v.venue_name
             FROM gigs g JOIN venues v ON g.venue_id = v.id
-            LEFT JOIN artists a ON a.id = ?
             WHERE g.id = ?
-        """, (txn["artist_id"] if "artist_id" in txn.keys() else None,
-              txn["gig_id"])).fetchone()
+        """, (txn["gig_id"],)).fetchone()
         if not info:
             return
+        # 2026-11-18: this named the artist off `txn.artist_id`, which is
+        # NULL on every `venue_charge` parent row -- and this email is only
+        # ever sent for a parent. So every ACH venue read "Bank payment
+        # started - Artist gig on ...", literally the word Artist, on a
+        # one-act night as much as a two-act one. Name them from the slots.
+        from backend.services import gig_artists as _ga
+        _ach_slots = _ga.slots_on_raw(conn, txn["gig_id"])
         variables = {
             # Act type + lineup, like every other gig email (2026-11-15).
             # priced per lineup it is also WHY this figure is this figure.
             **_gp.email_lineup_vars(conn, txn["gig_id"], artist_id=txn["artist_id"]),
+            "artists_block": _ga.artists_block(
+                _ach_slots, heading="Who played this date"),
             "venue_name": _esc(info["venue_name"] or ""),
-            "artist_name": _esc(info["artist_name"] or "Artist"),
+            "artist_name": _esc(_ga.name_list(_ach_slots) or "the artist"),
             "date": info["date"] or "",
             "total_charged": f"{(txn['venue_charge_cents'] or 0) / 100:.2f}",
             "venue_id": str(info["vid"] or venue_id),
@@ -2135,10 +2141,47 @@ def _send_venue_charged_email(conn, txn, venue_id):
             if a_row:
                 artist_name = a_row["name"]
 
+        # Who got what on this one charge (2026-11-18). A multi-act night is
+        # ONE venue_charge row with one artist_payout child per act, so the
+        # {{pay}} line above is the COMBINED figure -- right as a total,
+        # useless as a receipt. This block breaks it out per act. Built with
+        # every name html.escape()'d inside; this function substitutes
+        # without escaping (it pre-escapes via _esc), so it passes through.
+        _artists_block = ""
+        _artists_notified = "The artist has been notified."
+        try:
+            from backend.services import gig_artists as _ga
+            _paid_cents = {}
+            if _txn_type == "venue_charge":
+                for _pr in conn.execute(
+                    "SELECT artist_id, amount_cents FROM transactions "
+                    "WHERE parent_transaction_id = ? AND transaction_type = 'artist_payout'",
+                    (txn["id"],)
+                ).fetchall():
+                    _paid_cents[_pr[0]] = _pr[1]
+            elif txn["artist_id"]:
+                _paid_cents[txn["artist_id"]] = txn["amount_cents"]
+            _vpc_slots = _ga.slots_on_raw(conn, txn["gig_id"])
+            for _vs in _vpc_slots:
+                _c = _paid_cents.get(_vs.get("artist_id"))
+                if _c is not None:
+                    _vs["note_text"] = f"${_c / 100:,.2f}"
+            _artists_block = _ga.artists_block(
+                _vpc_slots, heading="Who played, and what each was paid")
+            _n_acts = len([_s for _s in _vpc_slots if not _s.get("is_open")])
+            if _n_acts == 2:
+                _artists_notified = "Both artists have been notified."
+            elif _n_acts > 2:
+                _artists_notified = f"All {_n_acts} artists have been notified."
+        except Exception as _abe:
+            logger.warning(f"venue charge artists block failed for txn {txn['id']}: {_abe}")
+
         # Audit fix (May 2026 part 5): HTML-escape venue_name/artist_name
         # before they're substituted into the email body — venue can set
         # their display name to anything including HTML chars.
         variables = {
+            "artists_block": _artists_block,
+            "artists_notified": _artists_notified,
             # Act type + lineup, like every other gig email (2026-11-15).
             # priced per lineup it is also WHY this figure is this figure.
             **_gp.email_lineup_vars(conn, txn["gig_id"], artist_id=txn["artist_id"]),
@@ -2191,45 +2234,70 @@ def _esc(s):
 
 
 def _send_charge_failed_email(conn, txn, reason):
-    """Notify artist that venue payment failed permanently"""
+    """Notify EVERY artist on the gig that the venue's payment failed for good.
+
+    2026-11-18: this reached nobody. It is called from
+    `_handle_charge_failure` with the PARENT `venue_charge` row, and on
+    every such row in this database `artist_id` and `to_user_id` are both
+    NULL -- the parent is the venue's charge, the artists hang off it as
+    `artist_payout` children. So the artist lookup resolved to NULL, and
+    `_get_entity_emails(conn, 'artist', None)` returned nothing: the one
+    email that tells an artist "the venue's card bounced, you are not
+    getting paid, and we have suspended them" was never sent. On a
+    multi-act night it would have had to go to all of them anyway.
+
+    Resolves the payees from the charge's own payout children, which is the
+    only authoritative list of who this charge was going to pay, and falls
+    back to `txn.artist_id` for a child row passed in directly.
+    """
     try:
-        # Resolve artist by txn.artist_id (the correct payee); fall back to
-        # user_id only for legacy rows. See _send_payout_email for the
-        # full incident write-up: joining on a.user_id matched the wrong
-        # artist when one user owns multiple artists.
-        _txn_artist_id = txn["artist_id"] if "artist_id" in txn.keys() else None
-        if _txn_artist_id:
-            gig_info = conn.execute("""
-                SELECT g.date, v.venue_name, a.name as artist_name, a.id as artist_id
-                FROM gigs g JOIN venues v ON g.venue_id = v.id
-                LEFT JOIN artists a ON a.id = ?
-                WHERE g.id = ?
-            """, (_txn_artist_id, txn["gig_id"])).fetchone()
-        else:
-            gig_info = conn.execute("""
-                SELECT g.date, v.venue_name, a.name as artist_name, a.id as artist_id
-                FROM gigs g JOIN venues v ON g.venue_id = v.id
-                LEFT JOIN artists a ON a.user_id = ?
-                WHERE g.id = ?
-            """, (txn["to_user_id"], txn["gig_id"])).fetchone()
+        gig_info = conn.execute("""
+            SELECT g.date, v.venue_name
+            FROM gigs g JOIN venues v ON g.venue_id = v.id
+            WHERE g.id = ?
+        """, (txn["gig_id"],)).fetchone()
         if not gig_info:
             return
+
+        payees = conn.execute("""
+            SELECT t.artist_id, a.name AS artist_name
+            FROM transactions t
+            JOIN artists a ON a.id = t.artist_id
+            WHERE t.parent_transaction_id = ?
+              AND t.transaction_type = 'artist_payout'
+            ORDER BY t.id
+        """, (txn["id"],)).fetchall()
+        if not payees:
+            _aid = txn["artist_id"] if "artist_id" in txn.keys() else None
+            if _aid:
+                payees = conn.execute(
+                    "SELECT id AS artist_id, name AS artist_name FROM artists WHERE id = ?",
+                    (_aid,)
+                ).fetchall()
+        if not payees:
+            logger.error(
+                f"Charge failed email: no payee for txn {txn['id']} "
+                f"(gig {txn['gig_id']}) — nobody was told the charge failed"
+            )
+            return
+
         settings = _get_smtp_settings(conn)
-        emails = _get_entity_emails(conn, 'artist', gig_info["artist_id"])
         _vname  = _esc(gig_info['venue_name'])
         _gdate  = _esc(gig_info['date'])
-        _aname  = _esc(gig_info['artist_name'] or 'there')
         _reason = _esc(reason)
-        for email in emails:
-            _send_html_email(settings, email,
-                f"Payment Issue - {gig_info['venue_name']} gig on {gig_info['date']}",
-                f"""<p>Hi {_aname},</p>
-                <p>We were unable to collect payment from <strong>{_vname}</strong>
-                for your gig on <strong>{_gdate}</strong> after multiple attempts.</p>
-                <p><strong>Reason:</strong> {_reason}</p>
-                <p>We've notified the venue and suspended their account until payment is resolved.
-                We'll continue working to get you paid.</p>
-                <p>— The GigsFill Team</p>""")
+        for _p in payees:
+            _aname = _esc(_p["artist_name"] or 'there')
+            for email in _get_entity_emails(conn, 'artist', _p["artist_id"]):
+                _send_html_email(settings, email,
+                    f"Payment Issue - {gig_info['venue_name']} gig on {gig_info['date']}",
+                    f"""<p>Hi {_aname},</p>
+                    <p>We were unable to collect payment from <strong>{_vname}</strong>
+                    for your gig on <strong>{_gdate}</strong> after multiple attempts.</p>
+                    <p><strong>Reason:</strong> {_reason}</p>
+                    <p>We've notified the venue and suspended their account until payment is resolved.
+                    We'll continue working to get you paid.</p>
+                    <p>— The GigsFill Team</p>""")
+            logger.info(f"Charge failed email sent to artist {_p['artist_id']} for txn {txn['id']}")
     except Exception as e:
         logger.error(f"Charge failed email error: {e}")
 

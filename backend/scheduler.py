@@ -1630,12 +1630,50 @@ def process_radius_blast(cursor, smtp_config):
             cursor.connection.commit()
 
 
+def _review_buttons_html(pending):
+    """One "Rate <act>" button per act the venue still owes a review.
+
+    Each act has its own signed token, so a two-act night cannot be
+    collapsed into a single button that rates whoever the query returned
+    first. A single-act gig renders one button and reads the same as the
+    email always did.
+    """
+    import html as _h
+
+    btn = ("display:inline-block;background-color:#8b5cf6;"
+           "background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);"
+           "border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;"
+           "border-radius:6px;font-size:15px;font-weight:600;"
+           "text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,"
+           "'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;")
+    rows = []
+    for _aid, name, url in pending:
+        rows.append(
+            '<tr><td style="padding-bottom:12px;">'
+            f'<a href="{_h.escape(url, quote=True)}" style="{btn}">'
+            f'&#11088; Rate {_h.escape(name)}</a>'
+            '</td></tr>'
+        )
+    return ('<table role="presentation" cellspacing="0" cellpadding="0" border="0" '
+            'style="margin-bottom:8px;">' + "".join(rows) + '</table>')
+
+
 def process_review_requests(cursor, smtp_config):
     """
-    12 hours after a gig's end_time: email BOTH the venue (rate the artist)
-    AND the artist (rate the venue). One email per direction per gig.
-    Tracked in gig_email_log with keys 'venue_review_request' and 'artist_review_request'.
+    12 hours after a gig's end_time: email BOTH the venue (rate the artists)
+    AND each artist (rate the venue).
+    Tracked in gig_email_log with keys 'venue_review_request:{artist_id}' and
+    'artist_review_request:{artist_id}'.
     Uses the venue_review_request / artist_review_request email templates.
+
+    2026-11-18: the venue email is ONE email per gig that names EVERY act,
+    with a rate button each. It used to name the first artist the query
+    happened to return and never mention the second, because the dedup key
+    was the gig alone -- so a two-act night produced "How was Fridays Past?"
+    and Fifty Proof was never asked about by email at all. Worse, the
+    "already reviewed" check also ran on that first artist only: a venue
+    that had rated the opener on some earlier gig got no email for the
+    night, headliner included.
     """
     try:
         from backend.db import get_db_connection as _raw_db_conn, _IS_POSTGRES, SessionLocal as _SL
@@ -1691,12 +1729,108 @@ def process_review_requests(cursor, smtp_config):
             if not rows:
                 return
 
-            # Deduplicate: for multi-slot gigs the query returns one row per artist.
-            # We only want ONE venue review email per gig (first artist listed).
-            # Artist review emails: one per artist per gig.
-            _venue_email_sent = set()   # gig_ids already emailed to venue this run
+            # For multi-slot gigs the query returns one row per artist.
+            # The venue gets ONE email per gig covering every act it has not
+            # rated yet (grouped pass below); each artist gets their own.
             _artist_email_sent = set()  # (gig_id, artist_id) pairs emailed this run
 
+            # ══ Venue side: one email per gig, every act on it ═════════════
+            _by_gig = {}
+            for row in rows:
+                _by_gig.setdefault(row[0], []).append(row)
+
+            from backend.services import gig_artists as _ga
+            for _gid, _grows in _by_gig.items():
+                try:
+                    _first = _grows[0]
+                    _venue_id = _first[5]
+                    _venue_name = _first[6] or 'The venue'
+                    _venue_user_id = _first[7]
+                    _venue_email = _first[8]
+
+                    # A legacy unsuffixed row means this gig's venue email
+                    # already went out under the old one-per-gig scheme.
+                    # Honour it rather than re-asking: the per-artist keys
+                    # below would otherwise re-send for every act on gigs
+                    # that were already covered. (Same reasoning as the
+                    # artist side's legacy note further down.)
+                    if cursor.execute(
+                        "SELECT 1 FROM gig_email_log WHERE gig_id=? AND notification_key='venue_review_request'",
+                        (_gid,)
+                    ).fetchone():
+                        continue
+
+                    # One entry per act the venue has neither been asked
+                    # about nor already rated. Each gets its own signed
+                    # token, so the review page opens on the right artist.
+                    _pending = []
+                    for _r in _grows:
+                        _aid = _r[9]
+                        _aname = _r[10] or 'the artist'
+                        if cursor.execute(
+                            "SELECT 1 FROM gig_email_log WHERE gig_id=? AND notification_key=?",
+                            (_gid, f"venue_review_request:{_aid}")
+                        ).fetchone():
+                            continue
+                        if cursor.execute(
+                            "SELECT 1 FROM artist_reviews WHERE venue_id=? AND artist_id=?",
+                            (_venue_id, _aid)
+                        ).fetchone():
+                            continue
+                        try:
+                            from backend.routes.review_links import generate_review_token
+                            _tok = generate_review_token(
+                                direction="venue_rates_artist",
+                                gig_id=_gid, venue_id=_venue_id,
+                                artist_id=_aid, user_id=_venue_user_id
+                            )
+                            _url = f"{base_url}/app/review.html?token={_tok}"
+                        except Exception as _te:
+                            _url = (f"{base_url}/app/venue-create-gigs.html?venue_id={_venue_id}"
+                                    f"&tab=reviews&review_gig={_gid}")
+                            logger.warning(f"Failed to generate review token for gig {_gid} artist {_aid}: {_te}")
+                        _pending.append((_aid, _aname, _url))
+
+                    if not _pending:
+                        continue
+
+                    _vars = {
+                        # The whole night, so the venue sees who played --
+                        # spread FIRST because `artist_names` below must win:
+                        # the subject asks about the acts still owed a
+                        # review, which is not always everyone who played.
+                        **_ga.email_vars(_db, _gid, heading="Who played this date"),
+                        "venue_name": _venue_name,
+                        "venue_id":   str(_venue_id),
+                        "gig_id":     str(_gid),
+                        "gig_title":  _first[1] or 'Gig',
+                        "gig_date":   format_email_date(str(_first[2] or '')[:10]),
+                        # Whichever act the single-artist wording still needs.
+                        "artist_name":  _pending[0][1],
+                        "review_url":   _pending[0][2],
+                        "artist_names": _ga.name_list(
+                            [{"artist_name": n} for _, n, _u in _pending]),
+                        "review_buttons": _review_buttons_html(_pending),
+                    }
+                    es.send_notification_email(
+                        user_email=_venue_email,
+                        user_id=_venue_user_id,
+                        notification_type="venue_review_request",
+                        variables=_vars
+                    )
+                    for _aid, _aname, _u in _pending:
+                        cursor.execute(
+                            "INSERT OR IGNORE INTO gig_email_log (gig_id, venue_id, notification_key, sent_at) "
+                            "VALUES (?, ?, ?, datetime('now'))",
+                            (_gid, _venue_id, f"venue_review_request:{_aid}")
+                        )
+                    cursor.connection.commit()
+                    logger.info(f"Venue review request sent to {_venue_email} for gig {_gid} "
+                                f"({len(_pending)} artist(s): {', '.join(n for _, n, _u in _pending)})")
+                except Exception as _ve:
+                    logger.warning(f"Venue review request failed gig {_gid}: {_ve}")
+
+            # ══ Artist side: one email per artist per gig ══════════════════
             for row in rows:
                 gig_id     = row[0]
                 gig_title  = row[1] or 'Gig'
@@ -1709,56 +1843,6 @@ def process_review_requests(cursor, smtp_config):
                 artist_name    = row[10] or 'the artist'
                 artist_user_id = row[11]
                 artist_email   = row[12]
-
-                # ── 1. Venue reviews artist ──────────────────────────────────
-                # Skip if already sent to this venue for this gig in this run
-                if gig_id in _venue_email_sent:
-                    pass  # already handled below via already_sent_v check
-                already_sent_v = cursor.execute(
-                    "SELECT 1 FROM gig_email_log WHERE gig_id=? AND notification_key='venue_review_request'",
-                    (gig_id,)
-                ).fetchone()
-                if gig_id in _venue_email_sent:
-                    already_sent_v = True  # prevent second send within same run
-                already_reviewed_v = cursor.execute(
-                    "SELECT 1 FROM artist_reviews WHERE venue_id=? AND artist_id=?",
-                    (venue_id, artist_id)
-                ).fetchone()
-
-                if not already_sent_v and not already_reviewed_v:
-                    try:
-                        from backend.routes.review_links import generate_review_token
-                        rv_token = generate_review_token(
-                            direction="venue_rates_artist",
-                            gig_id=gig_id, venue_id=venue_id,
-                            artist_id=artist_id, user_id=venue_user_id
-                        )
-                        review_url_v = f"{base_url}/app/review.html?token={rv_token}"
-                    except Exception as _te:
-                        review_url_v = f"{base_url}/app/venue-create-gigs.html?venue_id={venue_id}&tab=reviews&review_gig={gig_id}"
-                        logger.warning(f"Failed to generate review token for gig {gig_id}: {_te}")
-                    try:
-                        es.send_notification_email(
-                            user_email=venue_email,
-                            user_id=venue_user_id,
-                            notification_type="venue_review_request",
-                            variables={
-                                "venue_name":   venue_name,
-                                "artist_name":  artist_name,
-                                "gig_title":    gig_title,
-                                "gig_date":     gig_date,
-                                "review_url":   review_url_v,
-                            }
-                        )
-                        cursor.execute(
-                            "INSERT OR IGNORE INTO gig_email_log (gig_id, venue_id, notification_key, sent_at) VALUES (?, ?, 'venue_review_request', datetime('now'))",
-                            (gig_id, venue_id)
-                        )
-                        cursor.connection.commit()
-                        _venue_email_sent.add(gig_id)
-                        logger.info(f"Venue review request sent to {venue_email} for gig {gig_id}")
-                    except Exception as e:
-                        logger.warning(f"Venue review request failed gig {gig_id}: {e}")
 
                 # ── 2. Artist reviews venue ──────────────────────────────────
                 # FIX (May 2026): For multi-slot gigs, dedup must be per-artist.
@@ -1808,6 +1892,7 @@ def process_review_requests(cursor, smtp_config):
                                 "venue_name":   venue_name,
                                 "gig_title":    gig_title,
                                 "gig_date":     gig_date,
+                                "gig_id":       str(gig_id),
                                 "review_url":   review_url_a,
                             }
                         )

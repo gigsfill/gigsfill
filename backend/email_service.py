@@ -558,6 +558,12 @@ class EmailService:
         # Audit fix (May 2026 part 10h): far-away-booking notice blocks built
         # in email_dispatch.send_booking_emails as pre-styled HTML tables.
         "far_notice_artist", "far_notice_venue",
+        # 2026-11-18: the whole bill of a multi-act night, and one review
+        # button per act. Built in services/gig_artists.py with every
+        # artist name html.escape()'d inside the wrapper, so only the
+        # wrapper must escape re-escaping. Without these the venue sees
+        # literal `<table style=...>` where the lineup should be.
+        "artists_block", "review_buttons",
     })
 
     def render_template(self, template: str, variables: Dict[str, str]) -> str:
