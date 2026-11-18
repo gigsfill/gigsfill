@@ -317,306 +317,328 @@ def process_payouts_now():
             logger.info(f"Processing {len(pending)} payouts...")
 
         for txn in pending:
-            txn_id = txn["id"]
-            venue_id = txn["venue_id"]
-            attempts = txn["charge_attempts"] or 0
-
-            # ---- ATOMIC CLAIM: mark 'processing' so concurrent runs can't double-charge ----
-            claimed = conn.execute(
-                "UPDATE transactions SET status = 'processing' WHERE id = ? AND status = ?",
-                (txn_id, txn["status"])
-            ).rowcount
-            conn.commit()
-            if claimed == 0:
-                logger.info(f"Txn {txn_id}: already claimed by another process — skipping")
-                continue
-
-            # Check free trial FIRST — applies to both test and live modes
-            free_trial_check = conn.execute(
-                "SELECT payments_suspended, billing_mode FROM venue_payment_overrides WHERE venue_id = ?",
-                (venue_id,)
-            ).fetchone()
-            if is_free_trial_row(free_trial_check):
-                logger.info(f"Txn {txn_id}: Venue {venue_id} on free trial — marking suspended, skipping charge")
-                conn.execute(
-                    "UPDATE transactions SET status = 'suspended', notes = COALESCE(notes || ' | ', '') || 'Free trial venue — direct payment' WHERE id = ?",
-                    (txn_id,)
-                )
-                conn.commit()
-                continue
-            # Who was paying when this gig ENDED? Not who is paying now:
-            # this runs the day after, and a venue that switched after the
-            # show must not change what happened at it.
-            if governing_mode(txn["gig_id"], venue_id) == "self_pay":
-                convert_to_self_pay(conn, txn_id, txn["gig_id"], venue_id,
-                                    txn["amount_cents"])
-                continue
-
-            # Auto-settle unfiled door deals at $0 receipts. If the venue
-            # never POSTed to /api/gigs/{id}/slots/{sid}/settle, the slot
-            # has settled_at=NULL and the booking-time amount is the
-            # guarantee (per _create_booking_transaction's door anchor).
-            # We stamp settled_at=now with door_receipts_cents=0 +
-            # settled_pay_cents=guarantee so the audit trail captures
-            # "guarantee only — no receipts filed" instead of an indefinite
-            # NULL. The transaction amount is already the guarantee so no
-            # money math changes here; this only closes the books.
-            try:
-                _unsettled = conn.execute("""
-                    SELECT id, guarantee_cents FROM gig_slots
-                    WHERE gig_id = ?
-                      AND deal_type = 'door'
-                      AND status = 'booked'
-                      AND settled_at IS NULL
-                """, (txn["gig_id"],)).fetchall()
-                for _row in _unsettled:
-                    _g = int(_row["guarantee_cents"] or 0)
-                    conn.execute("""
-                        UPDATE gig_slots
-                        SET door_receipts_cents = 0,
-                            settled_pay_cents = ?,
-                            settled_at = ?,
-                            pay = ?
-                        WHERE id = ?
-                    """, (_g, utcnow_naive().strftime("%Y-%m-%d %H:%M:%S"), _g / 100.0, _row["id"]))
-                if _unsettled:
-                    conn.commit()
-                    logger.info(f"Txn {txn_id}: auto-settled {len(_unsettled)} unfiled door slot(s) at $0 receipts (guarantee-only payout)")
-            except Exception as _settle_e:
-                logger.warning(f"Txn {txn_id}: auto-settle of unfiled door slots failed (non-fatal): {_settle_e}")
-
-            # ---- Charge venue card ----
-            if not has_stripe_key:
-                logger.error(f"Txn {txn_id}: No Stripe key configured — CANNOT PROCESS")
-                _send_admin_alert(conn, "No Stripe Key — Payments Cannot Process",
-                    f"""<p>The payout scheduler tried to process <strong>Transaction #{txn_id}</strong> but no Stripe secret key is configured.</p>
-                    <p><strong>{_get_gig_summary(conn, txn)}</strong></p>
-                    <p>Go to Admin → Platform Settings → Payments and enter your Stripe secret key.</p>
-                    <p>All scheduled payments are <strong>blocked</strong> until this is fixed.</p>""")
-                break  # Don't process any more — they'll all fail
-
-            venue_settings = conn.execute("""
-                SELECT stripe_customer_id, stripe_payment_method_id
-                FROM entity_payment_settings
-                WHERE entity_type = 'venue' AND entity_id = ?
-            """, (venue_id,)).fetchone()
-
-            if not venue_settings or not venue_settings["stripe_payment_method_id"]:
-                _handle_charge_failure(conn, txn, venue_id, attempts, "No payment card on file", tz)
-                # Jul 2026 audit: admin no longer emailed on venue-side
-                # payment issues — this is between the venue and the
-                # artist. Venue is already notified by
-                # `_send_venue_payment_warning` inside `_handle_charge_failure`;
-                # artist is notified on final failure. `logger.error` inside
-                # `_handle_charge_failure` leaves a journalctl breadcrumb
-                # for post-hoc admin forensics.
-                continue
-
-            # (Free trial check already done above)
-
-            venue_charge = txn["venue_charge_cents"]
-            
-            # 2026-09-29: put the gig date + artist name on the venue's card
-            # statement. Venues booking several artists a month previously saw
-            # a row of identical "GigsFill.com" lines with nothing to
-            # reconcile against. Best-effort: any failure here leaves the
-            # suffix unset and Stripe falls back to the account default —
-            # a labelling problem must never block a charge.
-            _desc_kwargs = {}
-            try:
-                _dg = conn.execute("SELECT date FROM gigs WHERE id = ?",
-                                   (txn["gig_id"],)).fetchone()
-                _da = None
-                if txn["artist_id"]:
-                    _da = conn.execute("SELECT name FROM artists WHERE id = ?",
-                                       (txn["artist_id"],)).fetchone()
-                _suffix = statement_descriptor.for_gig_charge(
-                    _dg["date"] if _dg else None,
-                    _da["name"] if _da else None,
-                )
-                if _suffix:
-                    _desc_kwargs["statement_descriptor_suffix"] = _suffix
-            except Exception as _e:
-                logger.warning(f"Txn {txn_id}: statement descriptor skipped - {_e}")
-
-            payment_intent_id = None
-            try:
-                pi = stripe.PaymentIntent.create(
-                    amount=venue_charge,
-                    currency="usd",
-                    customer=venue_settings["stripe_customer_id"],
-                    payment_method=venue_settings["stripe_payment_method_id"],
-                    off_session=True,
-                    confirm=True,
-                    # Audit fix (Jul 2026 full-site audit — M-H2): include the
-                    # attempt counter in the idempotency key. Previous key was
-                    # `gig_{gig_id}_txn_{txn_id}_charge` with no attempt suffix,
-                    # so when Admin → Payments → Refire was hit within 24h Stripe
-                    # replayed the cached CardError under the same key and the
-                    # card was NOT re-charged. Admin saw "refired" but nothing
-                    # moved. Attempt-scoped key means each retry is a fresh
-                    # PaymentIntent write while still deduping true replays.
-                    idempotency_key=f"gig_{txn['gig_id']}_txn_{txn_id}_charge_attempt_{attempts + 1}",
-                    metadata={
-                        "gig_id": str(txn["gig_id"]),
-                        "transaction_id": str(txn_id),
-                        "platform": "gigsfill"
-                    },
-                    description=f"GigsFill Gig #{txn['gig_id']} - performance fee",
-                    **_desc_kwargs,
-                )
-                payment_intent_id = pi.id
-                logger.info(f"Txn {txn_id}: Venue charged ${venue_charge/100:.2f} (PI: {payment_intent_id})")
-
-            except stripe.error.CardError as e:
-                # Jul 2026 audit: no admin email on card decline — it's
-                # a venue-owned issue. Venue is warned by
-                # `_send_venue_payment_warning` inside `_handle_charge_failure`;
-                # artist is notified on final failure. Journalctl gets a
-                # `logger.error` from within the helper for forensics.
-                reason = str(getattr(e, 'user_message', e))
-                _handle_charge_failure(conn, txn, venue_id, attempts, reason, tz)
-                continue
-            except (stripe.error.APIConnectionError, stripe.error.RateLimitError,
-                    stripe.error.APIError) as e:
-                # 2026-08-08 audit fix (finding #3): transient network /
-                # rate-limit / API errors can be raised AFTER Stripe
-                # accepted the request and charged the card (TCP drop
-                # mid-response). Do NOT bump charge_attempts — the
-                # idempotency key at line 297 is attempt-scoped, so a
-                # counter bump makes the next tick's retry use a
-                # DIFFERENT key and Stripe would charge the card a
-                # second time. Instead, leave the row's status/counter
-                # untouched (it stays 'processing'); the orphan-'processing'
-                # reaper up top will reclaim it on the next tick and the
-                # retry will use the SAME idempotency key, giving Stripe
-                # a chance to return the cached success response.
-                logger.warning(
-                    f"[payout] Transient Stripe error on txn {txn_id} "
-                    f"(attempt {attempts + 1}) — leaving row 'processing' for "
-                    f"reaper reclaim under same idempotency key: {e}"
-                )
-                continue
-            except Exception as e:
-                # Non-CardError, non-network exceptions (e.g. AuthenticationError,
-                # PermissionError, unexpected shape). These are unlikely to
-                # have half-committed a charge, so we take the retry path
-                # (bump attempts, fresh idempotency key next tick).
-                reason = str(e)[:200]
-                _handle_charge_failure(conn, txn, venue_id, attempts, reason, tz)
-                continue
-
-            # Send venue charged email (one email for all slots combined)
-            _send_venue_charged_email(conn, txn, venue_id)
-
-            # Retrieve charge_id for source_transaction (bypasses pending balance)
-            # AND the real Stripe processing fee from the charge's balance_transaction.
-            # Storing the actual fee makes the admin Accounting page 100% accurate
-            # rather than using the 2.9% + $0.30 formula estimate (which truncates
-            # rather than rounding the way Stripe does, e.g. $15 → $0.73 vs $0.74).
-            charge_id = None
-            real_stripe_fee_cents = 0
-            try:
-                pi_obj = stripe.PaymentIntent.retrieve(
-                    payment_intent_id,
-                    expand=["latest_charge.balance_transaction"]
-                )
-                if pi_obj.latest_charge:
-                    charge_id = pi_obj.latest_charge.id if hasattr(pi_obj.latest_charge, "id") else pi_obj.latest_charge
-                    bt = getattr(pi_obj.latest_charge, "balance_transaction", None)
-                    if bt and getattr(bt, "fee", None) is not None:
-                        real_stripe_fee_cents = int(bt.fee)
-            except Exception as ce:
-                logger.warning(f"Txn {txn_id}: Could not retrieve charge_id/fee: {ce}")
-
-            # 2026-09-29 (ACH): a card charge is synchronous — if
-            # PaymentIntent.create didn't raise, the money is secured and
-            # 'charged' is true. An ACH debit is NOT: it comes back
-            # `processing` and settles over 3-5 business days, and can still
-            # return afterwards. Marking it 'charged' here would open the
-            # payout gate and transfer money to the artist that we have not
-            # actually received.
+            # ---- PER-TRANSACTION ISOLATION ----
+            # Everything below runs inside this try, and the reason is the
+            # 2026-11-18 `sqlite3.Row.get` crash: a defect on ONE venue's
+            # row propagated out of this loop to the function-level handler
+            # at the bottom of `process_payouts_now`, so the remaining
+            # venues in `pending` were never processed at all. One bad row
+            # stopped everybody's money for that hour.
             #
-            # So park an in-flight ACH in `charge_processing`, which is
-            # deliberately outside the payout gate's allowed set. The child
-            # payout rows stay 'scheduled' and nothing transfers. When the
-            # `payment_intent.succeeded` webhook flips the parent to
-            # 'charged', the existing hourly stalled-transfer sweep — which
-            # already picks up 'scheduled' children under a 'charged' parent
-            # — pays the artists. No extra scheduler needed.
-            _pi_state = ach.classify_intent_status(getattr(pi, "status", None))
-            _is_ach = ach.is_ach_intent(pi)
+            # The row is deliberately LEFT at 'processing'. The reaper above
+            # reverts anything stuck there for 15 minutes back to
+            # 'scheduled', using the deterministic per-(gig, txn)
+            # idempotency key, so a replay cannot double-charge. Reverting
+            # it here instead would race an in-flight PaymentIntent we
+            # cannot see the outcome of.
+            #
+            # This catches defects, NOT payment failures -- a declined card
+            # is handled by `_handle_charge_failure` inside the body and
+            # never reaches here.
+            try:
+                txn_id = txn["id"]
+                venue_id = txn["venue_id"]
+                attempts = txn["charge_attempts"] or 0
 
-            if _pi_state == "processing":
+                # ---- ATOMIC CLAIM: mark 'processing' so concurrent runs can't double-charge ----
+                claimed = conn.execute(
+                    "UPDATE transactions SET status = 'processing' WHERE id = ? AND status = ?",
+                    (txn_id, txn["status"])
+                ).rowcount
+                conn.commit()
+                if claimed == 0:
+                    logger.info(f"Txn {txn_id}: already claimed by another process — skipping")
+                    continue
+
+                # Check free trial FIRST — applies to both test and live modes
+                free_trial_check = conn.execute(
+                    "SELECT payments_suspended, billing_mode FROM venue_payment_overrides WHERE venue_id = ?",
+                    (venue_id,)
+                ).fetchone()
+                if is_free_trial_row(free_trial_check):
+                    logger.info(f"Txn {txn_id}: Venue {venue_id} on free trial — marking suspended, skipping charge")
+                    conn.execute(
+                        "UPDATE transactions SET status = 'suspended', notes = COALESCE(notes || ' | ', '') || 'Free trial venue — direct payment' WHERE id = ?",
+                        (txn_id,)
+                    )
+                    conn.commit()
+                    continue
+                # Who was paying when this gig ENDED? Not who is paying now:
+                # this runs the day after, and a venue that switched after the
+                # show must not change what happened at it.
+                if governing_mode(txn["gig_id"], venue_id) == "self_pay":
+                    convert_to_self_pay(conn, txn_id, txn["gig_id"], venue_id,
+                                        txn["amount_cents"])
+                    continue
+
+                # Auto-settle unfiled door deals at $0 receipts. If the venue
+                # never POSTed to /api/gigs/{id}/slots/{sid}/settle, the slot
+                # has settled_at=NULL and the booking-time amount is the
+                # guarantee (per _create_booking_transaction's door anchor).
+                # We stamp settled_at=now with door_receipts_cents=0 +
+                # settled_pay_cents=guarantee so the audit trail captures
+                # "guarantee only — no receipts filed" instead of an indefinite
+                # NULL. The transaction amount is already the guarantee so no
+                # money math changes here; this only closes the books.
+                try:
+                    _unsettled = conn.execute("""
+                        SELECT id, guarantee_cents FROM gig_slots
+                        WHERE gig_id = ?
+                          AND deal_type = 'door'
+                          AND status = 'booked'
+                          AND settled_at IS NULL
+                    """, (txn["gig_id"],)).fetchall()
+                    for _row in _unsettled:
+                        _g = int(_row["guarantee_cents"] or 0)
+                        conn.execute("""
+                            UPDATE gig_slots
+                            SET door_receipts_cents = 0,
+                                settled_pay_cents = ?,
+                                settled_at = ?,
+                                pay = ?
+                            WHERE id = ?
+                        """, (_g, utcnow_naive().strftime("%Y-%m-%d %H:%M:%S"), _g / 100.0, _row["id"]))
+                    if _unsettled:
+                        conn.commit()
+                        logger.info(f"Txn {txn_id}: auto-settled {len(_unsettled)} unfiled door slot(s) at $0 receipts (guarantee-only payout)")
+                except Exception as _settle_e:
+                    logger.warning(f"Txn {txn_id}: auto-settle of unfiled door slots failed (non-fatal): {_settle_e}")
+
+                # ---- Charge venue card ----
+                if not has_stripe_key:
+                    logger.error(f"Txn {txn_id}: No Stripe key configured — CANNOT PROCESS")
+                    _send_admin_alert(conn, "No Stripe Key — Payments Cannot Process",
+                        f"""<p>The payout scheduler tried to process <strong>Transaction #{txn_id}</strong> but no Stripe secret key is configured.</p>
+                        <p><strong>{_get_gig_summary(conn, txn)}</strong></p>
+                        <p>Go to Admin → Platform Settings → Payments and enter your Stripe secret key.</p>
+                        <p>All scheduled payments are <strong>blocked</strong> until this is fixed.</p>""")
+                    break  # Don't process any more — they'll all fail
+
+                venue_settings = conn.execute("""
+                    SELECT stripe_customer_id, stripe_payment_method_id
+                    FROM entity_payment_settings
+                    WHERE entity_type = 'venue' AND entity_id = ?
+                """, (venue_id,)).fetchone()
+
+                if not venue_settings or not venue_settings["stripe_payment_method_id"]:
+                    _handle_charge_failure(conn, txn, venue_id, attempts, "No payment card on file", tz)
+                    # Jul 2026 audit: admin no longer emailed on venue-side
+                    # payment issues — this is between the venue and the
+                    # artist. Venue is already notified by
+                    # `_send_venue_payment_warning` inside `_handle_charge_failure`;
+                    # artist is notified on final failure. `logger.error` inside
+                    # `_handle_charge_failure` leaves a journalctl breadcrumb
+                    # for post-hoc admin forensics.
+                    continue
+
+                # (Free trial check already done above)
+
+                venue_charge = txn["venue_charge_cents"]
+            
+                # 2026-09-29: put the gig date + artist name on the venue's card
+                # statement. Venues booking several artists a month previously saw
+                # a row of identical "GigsFill.com" lines with nothing to
+                # reconcile against. Best-effort: any failure here leaves the
+                # suffix unset and Stripe falls back to the account default —
+                # a labelling problem must never block a charge.
+                _desc_kwargs = {}
+                try:
+                    _dg = conn.execute("SELECT date FROM gigs WHERE id = ?",
+                                       (txn["gig_id"],)).fetchone()
+                    _da = None
+                    if txn["artist_id"]:
+                        _da = conn.execute("SELECT name FROM artists WHERE id = ?",
+                                           (txn["artist_id"],)).fetchone()
+                    _suffix = statement_descriptor.for_gig_charge(
+                        _dg["date"] if _dg else None,
+                        _da["name"] if _da else None,
+                    )
+                    if _suffix:
+                        _desc_kwargs["statement_descriptor_suffix"] = _suffix
+                except Exception as _e:
+                    logger.warning(f"Txn {txn_id}: statement descriptor skipped - {_e}")
+
+                payment_intent_id = None
+                try:
+                    pi = stripe.PaymentIntent.create(
+                        amount=venue_charge,
+                        currency="usd",
+                        customer=venue_settings["stripe_customer_id"],
+                        payment_method=venue_settings["stripe_payment_method_id"],
+                        off_session=True,
+                        confirm=True,
+                        # Audit fix (Jul 2026 full-site audit — M-H2): include the
+                        # attempt counter in the idempotency key. Previous key was
+                        # `gig_{gig_id}_txn_{txn_id}_charge` with no attempt suffix,
+                        # so when Admin → Payments → Refire was hit within 24h Stripe
+                        # replayed the cached CardError under the same key and the
+                        # card was NOT re-charged. Admin saw "refired" but nothing
+                        # moved. Attempt-scoped key means each retry is a fresh
+                        # PaymentIntent write while still deduping true replays.
+                        idempotency_key=f"gig_{txn['gig_id']}_txn_{txn_id}_charge_attempt_{attempts + 1}",
+                        metadata={
+                            "gig_id": str(txn["gig_id"]),
+                            "transaction_id": str(txn_id),
+                            "platform": "gigsfill"
+                        },
+                        description=f"GigsFill Gig #{txn['gig_id']} - performance fee",
+                        **_desc_kwargs,
+                    )
+                    payment_intent_id = pi.id
+                    logger.info(f"Txn {txn_id}: Venue charged ${venue_charge/100:.2f} (PI: {payment_intent_id})")
+
+                except stripe.error.CardError as e:
+                    # Jul 2026 audit: no admin email on card decline — it's
+                    # a venue-owned issue. Venue is warned by
+                    # `_send_venue_payment_warning` inside `_handle_charge_failure`;
+                    # artist is notified on final failure. Journalctl gets a
+                    # `logger.error` from within the helper for forensics.
+                    reason = str(getattr(e, 'user_message', e))
+                    _handle_charge_failure(conn, txn, venue_id, attempts, reason, tz)
+                    continue
+                except (stripe.error.APIConnectionError, stripe.error.RateLimitError,
+                        stripe.error.APIError) as e:
+                    # 2026-08-08 audit fix (finding #3): transient network /
+                    # rate-limit / API errors can be raised AFTER Stripe
+                    # accepted the request and charged the card (TCP drop
+                    # mid-response). Do NOT bump charge_attempts — the
+                    # idempotency key at line 297 is attempt-scoped, so a
+                    # counter bump makes the next tick's retry use a
+                    # DIFFERENT key and Stripe would charge the card a
+                    # second time. Instead, leave the row's status/counter
+                    # untouched (it stays 'processing'); the orphan-'processing'
+                    # reaper up top will reclaim it on the next tick and the
+                    # retry will use the SAME idempotency key, giving Stripe
+                    # a chance to return the cached success response.
+                    logger.warning(
+                        f"[payout] Transient Stripe error on txn {txn_id} "
+                        f"(attempt {attempts + 1}) — leaving row 'processing' for "
+                        f"reaper reclaim under same idempotency key: {e}"
+                    )
+                    continue
+                except Exception as e:
+                    # Non-CardError, non-network exceptions (e.g. AuthenticationError,
+                    # PermissionError, unexpected shape). These are unlikely to
+                    # have half-committed a charge, so we take the retry path
+                    # (bump attempts, fresh idempotency key next tick).
+                    reason = str(e)[:200]
+                    _handle_charge_failure(conn, txn, venue_id, attempts, reason, tz)
+                    continue
+
+                # Send venue charged email (one email for all slots combined)
+                _send_venue_charged_email(conn, txn, venue_id)
+
+                # Retrieve charge_id for source_transaction (bypasses pending balance)
+                # AND the real Stripe processing fee from the charge's balance_transaction.
+                # Storing the actual fee makes the admin Accounting page 100% accurate
+                # rather than using the 2.9% + $0.30 formula estimate (which truncates
+                # rather than rounding the way Stripe does, e.g. $15 → $0.73 vs $0.74).
+                charge_id = None
+                real_stripe_fee_cents = 0
+                try:
+                    pi_obj = stripe.PaymentIntent.retrieve(
+                        payment_intent_id,
+                        expand=["latest_charge.balance_transaction"]
+                    )
+                    if pi_obj.latest_charge:
+                        charge_id = pi_obj.latest_charge.id if hasattr(pi_obj.latest_charge, "id") else pi_obj.latest_charge
+                        bt = getattr(pi_obj.latest_charge, "balance_transaction", None)
+                        if bt and getattr(bt, "fee", None) is not None:
+                            real_stripe_fee_cents = int(bt.fee)
+                except Exception as ce:
+                    logger.warning(f"Txn {txn_id}: Could not retrieve charge_id/fee: {ce}")
+
+                # 2026-09-29 (ACH): a card charge is synchronous — if
+                # PaymentIntent.create didn't raise, the money is secured and
+                # 'charged' is true. An ACH debit is NOT: it comes back
+                # `processing` and settles over 3-5 business days, and can still
+                # return afterwards. Marking it 'charged' here would open the
+                # payout gate and transfer money to the artist that we have not
+                # actually received.
+                #
+                # So park an in-flight ACH in `charge_processing`, which is
+                # deliberately outside the payout gate's allowed set. The child
+                # payout rows stay 'scheduled' and nothing transfers. When the
+                # `payment_intent.succeeded` webhook flips the parent to
+                # 'charged', the existing hourly stalled-transfer sweep — which
+                # already picks up 'scheduled' children under a 'charged' parent
+                # — pays the artists. No extra scheduler needed.
+                _pi_state = ach.classify_intent_status(getattr(pi, "status", None))
+                _is_ach = ach.is_ach_intent(pi)
+
+                if _pi_state == "processing":
+                    conn.execute(
+                        """UPDATE transactions SET status = ?,
+                           stripe_payment_intent_id = ?, charge_attempts = ?,
+                           credit_card_fee_cents = ?,
+                           notes = COALESCE(notes || ' | ', '') || ?
+                           WHERE id = ?""",
+                        (ach.CHARGE_PROCESSING, payment_intent_id, attempts + 1,
+                         real_stripe_fee_cents,
+                         'ACH debit processing — artist payout held until settlement',
+                         txn_id)
+                    )
+                    conn.commit()
+                    logger.info(
+                        f"Txn {txn_id}: ACH debit PROCESSING (PI: {payment_intent_id}) "
+                        f"— parent parked in '{ach.CHARGE_PROCESSING}', artist payout "
+                        f"held until payment_intent.succeeded"
+                    )
+                    _send_venue_ach_processing_email(conn, txn, venue_id)
+                    _notify_artists_payout_pending(conn, txn_id)
+                    continue  # Do NOT transfer to artists yet.
+
+                if _pi_state != "charged":
+                    # Neither settled nor in flight — requires_action,
+                    # requires_payment_method, canceled. An off-session charge
+                    # that needs the customer back at the keyboard hasn't taken
+                    # the money and the scheduler can't prompt them.
+                    reason = f"PaymentIntent returned status '{getattr(pi, 'status', '?')}'"
+                    logger.error(f"Txn {txn_id}: {reason} — treating as charge failure")
+                    _handle_charge_failure(conn, txn, venue_id, attempts, reason, tz)
+                    continue
+
+                # Mark parent as charged. Persist the real Stripe fee if we got it
+                # (0 is the legacy default; admin endpoint falls back to the formula
+                # estimate when this column is 0, so unfetched rows still render).
                 conn.execute(
-                    """UPDATE transactions SET status = ?,
+                    """UPDATE transactions SET status = 'charged',
                        stripe_payment_intent_id = ?, charge_attempts = ?,
-                       credit_card_fee_cents = ?,
-                       notes = COALESCE(notes || ' | ', '') || ?
+                       credit_card_fee_cents = ?
                        WHERE id = ?""",
-                    (ach.CHARGE_PROCESSING, payment_intent_id, attempts + 1,
-                     real_stripe_fee_cents,
-                     'ACH debit processing — artist payout held until settlement',
-                     txn_id)
+                    (payment_intent_id, attempts + 1, real_stripe_fee_cents, txn_id)
                 )
                 conn.commit()
-                logger.info(
-                    f"Txn {txn_id}: ACH debit PROCESSING (PI: {payment_intent_id}) "
-                    f"— parent parked in '{ach.CHARGE_PROCESSING}', artist payout "
-                    f"held until payment_intent.succeeded"
-                )
-                _send_venue_ach_processing_email(conn, txn, venue_id)
-                _notify_artists_payout_pending(conn, txn_id)
-                continue  # Do NOT transfer to artists yet.
+                if real_stripe_fee_cents:
+                    logger.info(f"Txn {txn_id}: real Stripe fee ${real_stripe_fee_cents/100:.2f} captured from balance_transaction")
 
-            if _pi_state != "charged":
-                # Neither settled nor in flight — requires_action,
-                # requires_payment_method, canceled. An off-session charge
-                # that needs the customer back at the keyboard hasn't taken
-                # the money and the scheduler can't prompt them.
-                reason = f"PaymentIntent returned status '{getattr(pi, 'status', '?')}'"
-                logger.error(f"Txn {txn_id}: {reason} — treating as charge failure")
-                _handle_charge_failure(conn, txn, venue_id, attempts, reason, tz)
+                # Get all artist_payout children for this gig (covers multi-slot and single)
+                # Find children awaiting transfer.
+                # FIX (May 2026): Accept BOTH 'scheduled' (initial state for newly-
+                # created child rows) and 'pending_transfer' (legitimate retry case
+                # where a previous transfer attempt was blocked, e.g., artist not
+                # onboarded). Previously this only matched 'pending_transfer', but
+                # since we changed children's initial status to 'scheduled', this
+                # query needed to expand or post-charge transfers would never fire.
+                payout_rows = conn.execute("""
+                    SELECT t.id, t.gig_id, t.artist_id, t.amount_cents, t.venue_charge_cents,
+                           t.artist_payout_cents, t.commission_cents, t.to_user_id, t.from_user_id,
+                           t.status, g.venue_id, g.date as gig_date
+                    FROM transactions t
+                    JOIN gigs g ON t.gig_id = g.id
+                    WHERE t.parent_transaction_id = ?
+                      AND t.transaction_type = 'artist_payout'
+                      AND t.status IN ('scheduled', 'pending_transfer')
+                """, (txn_id,)).fetchall()
+
+                # For legacy 'single' transactions, treat the row itself as the payout
+                if txn["transaction_type"] == 'single':
+                    payout_rows = [txn]
+
+                _transfer_to_artists(conn, stripe, payout_rows, charge_id, venue_id, txn_id, venue_charge)
+            except Exception as _txn_err:
+                _isolate_txn_failure(conn, txn, _txn_err)
                 continue
-
-            # Mark parent as charged. Persist the real Stripe fee if we got it
-            # (0 is the legacy default; admin endpoint falls back to the formula
-            # estimate when this column is 0, so unfetched rows still render).
-            conn.execute(
-                """UPDATE transactions SET status = 'charged',
-                   stripe_payment_intent_id = ?, charge_attempts = ?,
-                   credit_card_fee_cents = ?
-                   WHERE id = ?""",
-                (payment_intent_id, attempts + 1, real_stripe_fee_cents, txn_id)
-            )
-            conn.commit()
-            if real_stripe_fee_cents:
-                logger.info(f"Txn {txn_id}: real Stripe fee ${real_stripe_fee_cents/100:.2f} captured from balance_transaction")
-
-            # Get all artist_payout children for this gig (covers multi-slot and single)
-            # Find children awaiting transfer.
-            # FIX (May 2026): Accept BOTH 'scheduled' (initial state for newly-
-            # created child rows) and 'pending_transfer' (legitimate retry case
-            # where a previous transfer attempt was blocked, e.g., artist not
-            # onboarded). Previously this only matched 'pending_transfer', but
-            # since we changed children's initial status to 'scheduled', this
-            # query needed to expand or post-charge transfers would never fire.
-            payout_rows = conn.execute("""
-                SELECT t.id, t.gig_id, t.artist_id, t.amount_cents, t.venue_charge_cents,
-                       t.artist_payout_cents, t.commission_cents, t.to_user_id, t.from_user_id,
-                       t.status, g.venue_id, g.date as gig_date
-                FROM transactions t
-                JOIN gigs g ON t.gig_id = g.id
-                WHERE t.parent_transaction_id = ?
-                  AND t.transaction_type = 'artist_payout'
-                  AND t.status IN ('scheduled', 'pending_transfer')
-            """, (txn_id,)).fetchall()
-
-            # For legacy 'single' transactions, treat the row itself as the payout
-            if txn["transaction_type"] == 'single':
-                payout_rows = [txn]
-
-            _transfer_to_artists(conn, stripe, payout_rows, charge_id, venue_id, txn_id, venue_charge)
 
         # ---- RETRY TRANSFERS for previously charged but untransferred transactions ----
         # CRITICAL FIX (May 2026): the retry query previously matched on status alone,
@@ -1397,6 +1419,84 @@ def _transfer_to_artists(conn, stripe, payout_rows, charge_id, venue_id, parent_
                 <p><strong>Error:</strong> {str(e)[:200]}</p>
                 <p>Artist payout: ${payout['artist_payout_cents']/100:.2f}</p>""")
 
+
+
+def _isolate_txn_failure(conn, txn, err):
+    """One venue's broken row must not stop everybody else's money.
+
+    2026-11-18. The `sqlite3.Row.get` crash (known issue 42) was an
+    *instance* of a class of problem: the `for txn in pending` loop in
+    `process_payouts_now` had no per-iteration handler, so a defect
+    anywhere in its 300-line body propagated to the function-level
+    `except` at the bottom and **every remaining venue in `pending` was
+    silently skipped for that hour**. Fixing the `.get` closed the
+    instance; this closes the class.
+
+    What this does NOT do:
+
+      * It does not touch the transaction's status. The row is left at
+        'processing' and the reaper at the top of the sweep reverts
+        anything stuck there for 15 minutes back to 'scheduled', using the
+        deterministic per-(gig, txn) idempotency key so a replay cannot
+        double-charge. Reverting here would race a PaymentIntent that may
+        already be in flight and whose outcome we cannot see.
+      * It does not catch payment failures. A declined card is handled by
+        `_handle_charge_failure` inside the loop body and never arrives
+        here. Anything that does arrive here is a BUG, and is logged and
+        alerted as one.
+
+    The admin alert is claimed once per gig, because a deterministic defect
+    would otherwise send the same mail every hour for as long as the row
+    stays due.
+    """
+    txn_id = gig_id = venue_id = None
+    try:
+        keys = txn.keys()
+        txn_id = txn["id"] if "id" in keys else None
+        gig_id = txn["gig_id"] if "gig_id" in keys else None
+        venue_id = txn["venue_id"] if "venue_id" in keys else None
+        amount = (txn["venue_charge_cents"] if "venue_charge_cents" in keys else None) \
+            or (txn["amount_cents"] if "amount_cents" in keys else None) or 0
+    except Exception:
+        amount = 0
+
+    logger.error(
+        f"[TXN_ISOLATED] txn {txn_id} (gig {gig_id}, venue {venue_id}, "
+        f"${amount / 100:,.2f}) raised {type(err).__name__}: {err} — left at "
+        f"'processing' for the reaper; the rest of this sweep continues",
+        exc_info=True,
+    )
+
+    try:
+        if not _claim_once(conn, gig_id, venue_id, "admin_txn_isolated"):
+            return
+        vname = f"Venue #{venue_id}"
+        try:
+            v = conn.execute("SELECT venue_name FROM venues WHERE id = ?",
+                             (venue_id,)).fetchone()
+            if v and v["venue_name"]:
+                vname = v["venue_name"]
+        except Exception:
+            pass
+        _send_admin_alert(
+            conn,
+            f"BUG in the payout sweep — txn #{txn_id} ({vname})",
+            f"""<p>Processing transaction <strong>#{txn_id}</strong> for
+            <strong>{_esc(vname)}</strong> (gig {gig_id},
+            <strong>${amount / 100:,.2f}</strong>) raised an exception. This is
+            not a declined card — a decline is handled normally and never
+            reaches this alert. <strong>This is a defect.</strong></p>
+            <p><code>{_esc(type(err).__name__)}: {_esc(str(err)[:400])}</code></p>
+            <p>The transaction was left at <code>processing</code> and the
+            stale-processing reaper will return it to <code>scheduled</code>
+            within 15 minutes, so it will be retried on a later sweep. Every
+            other venue in this sweep was processed normally — before
+            2026-11-18 they would all have been skipped.</p>
+            <p>Full traceback is in <code>journalctl -u gigsfill-scheduler</code>,
+            tagged <code>[TXN_ISOLATED]</code>.</p>"""
+        )
+    except Exception as alert_err:
+        logger.error(f"[TXN_ISOLATED] could not alert for txn {txn_id}: {alert_err}")
 
 
 def _claim_once(conn, gig_id, venue_id, key):

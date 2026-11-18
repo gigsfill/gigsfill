@@ -6338,7 +6338,16 @@ def book_slot(
 # alongside the POST decorator on the real `approve_booking` handler
 # further down the file.
 
-def _styled_page(icon: str, color: str, title: str, body: str) -> str:
+def _styled_page(icon: str, color: str, title: str, body: str,
+                 cta_href: str = "/app/venue-create-gigs.html",
+                 cta_label: str = "View Calendar") -> str:
+    """The landing page an emailed venue link renders.
+
+    `cta_href`/`cta_label` default to the calendar, so every pre-existing
+    call is unchanged. They exist because a refusal should point at the
+    thing that resolves it -- a suspended venue sent to its calendar can
+    only read the same no again.
+    """
     border = color.replace('#', '')
     return f'''<html>
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -6364,7 +6373,7 @@ def _styled_page(icon: str, color: str, title: str, body: str) -> str:
   <div class="icon">{icon}</div>
   <h2>{title}</h2>
   <p>{body}</p>
-  <a href="/app/venue-create-gigs.html">View Calendar</a>
+  <a href="{cta_href}">{cta_label}</a>
 </div></body></html>'''
 
 
@@ -6377,6 +6386,47 @@ def approve_booking(gig_id: int, request: Request, db=Depends(get_db), user=Depe
     if not artist_id:
         raise HTTPException(400, "artist_id required")
     artist_id = int(artist_id)
+
+    # Suspension check first, ahead of the GET confirmation page: a venue
+    # that cannot approve should never be shown the form. Answers in the
+    # shape the caller arrived in -- an emailed link (`token`) lands on the
+    # same styled page every other outcome of this endpoint uses, pointed
+    # at the Payments tab rather than the calendar, because the calendar
+    # can only tell them no again. The in-app POST gets the JSON refusal
+    # its caller reads out of `detail`.
+    from backend.services.venue_suspension import (suspension_reason,
+                                                   venue_of_gig)
+    _sus_vid = venue_of_gig(db, gig_id)
+    _sus = suspension_reason(db, _sus_vid)
+    if _sus:
+        _sus_body = (
+            f"We could not collect payment from you ({_h_esc(_sus)}), so this "
+            f"venue is suspended and cannot approve new bookings yet. "
+            f"<strong>Nothing has been booked and nothing has been "
+            f"cancelled</strong> — this artist is still waiting on an answer, "
+            f"and your existing gigs are untouched. Add a working payment "
+            f"method and approving works again straight away, along with "
+            f"paying any artist still owed."
+        )
+        if token:
+            from fastapi.responses import HTMLResponse
+            return HTMLResponse(_styled_page(
+                '🚫', '#ef4444', 'Venue Suspended', _sus_body,
+                # `?tab=` is this app's convention for a deep link into a
+                # tab (artist page, 11-17), and the venue page was taught it
+                # the same day as this. `#payments` would have been a dead
+                # fragment. venue_id is carried through because the page
+                # requires it and logs an error without it.
+                cta_href=(f"/app/venue-create-gigs.html"
+                          f"?venue_id={int(_sus_vid)}&tab=payments"),
+                cta_label="Go to Payments"), status_code=403)
+        raise HTTPException(
+            403,
+            f"Your venue is suspended ({_sus}), so you cannot approve a "
+            f"booking until it is resolved. Nothing has been booked and "
+            f"nothing has been cancelled. Add a working payment method in "
+            f"your Payments tab and everything is restored automatically — "
+            f"including paying any artist still owed.")
 
     # Prefetch defense (Jul 1 2026): Gmail/Outlook/Slack link prefetchers
     # auto-GET URLs in incoming mail. A one-click GET-that-mutates would
@@ -6432,11 +6482,10 @@ def approve_booking(gig_id: int, request: Request, db=Depends(get_db), user=Depe
     if not gig:
         raise HTTPException(404, "Gig not found")
 
-    # Approving is where the obligation is created, so it is gated while
-    # DENYING stays open -- a suspended venue has to be able to clear its
-    # pending queue rather than leave artists waiting on an answer.
-    from backend.services.venue_suspension import block_if_suspended
-    block_if_suspended(db, gig["venue_id"], "approve a booking")
+    # (The suspension gate runs at the top of this function, ahead of the
+    # GET confirmation page. DENYING stays open throughout -- a suspended
+    # venue has to be able to clear its pending queue rather than leave
+    # artists waiting on an answer it cannot give.)
 
     # Verify token OR logged-in venue user
     if token:
@@ -10266,7 +10315,16 @@ def hold_accept_slot(token: str, request: Request,
                 content={"ok": False, "venue_suspended": True, "message": _sus_msg},
                 status_code=409,
             )
-        return HTMLResponse(_hold_simple_page("Could not book", _sus_msg))
+        # Amber, not the default purple: the offer is paused, not gone, and
+        # the page should not read like a hard error the artist caused.
+        return HTMLResponse(_hold_simple_page(
+            "This offer is on hold",
+            "The venue has an unresolved payment issue on their account, so "
+            "we have paused bookings for them. <strong>Nothing has been "
+            "booked and you have not lost your place</strong> — if they "
+            "sort their payment method out the offer is live again and we "
+            "will email you. Nothing you need to do in the meantime.",
+            color="#fbbf24"))
 
     if ctx_row and _venue_requires_contract_for_booking(db, ctx_row["venue_id"], ctx_row["artist_id"]):
         if wants_json:
@@ -11378,6 +11436,19 @@ def post_series_hold_response(token: str, data: dict, request: Request,
     action = (data.get("action") or "").lower()
     picks = data.get("slot_picks") or []
     sig = data.get("signature_name")
+    # Accepting commits the venue to paying for every date in the series,
+    # so it is gated exactly like its single-gig twin `hold_accept_slot`.
+    # DECLINING stays open: an artist must always be able to say no.
+    if action == "accept":
+        _v = db.execute(
+            text("""SELECT g.venue_id FROM gig_waitlist wl
+                     JOIN gigs g ON g.id = wl.gig_id
+                    WHERE wl.offer_token = :tok AND wl.source = 'hold'
+                    LIMIT 1"""),
+            {"tok": token}
+        ).scalar()
+        from backend.services.venue_suspension import block_if_suspended
+        block_if_suspended(db, _v, audience="artist")
     ip = request.client.host if request.client else None
     result = respond_to_series_hold_offer(
         db, token=token, action=action,

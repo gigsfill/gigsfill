@@ -230,6 +230,7 @@ def test_an_unknown_venue_is_not_a_suspension(db):
 
 GATED = {
     "create_gig",                     # post a gig
+    "post_series_hold_response",      # accept a WHOLE SERIES of offers
     "update_gig",                     # change pay / slots / dates
     "update_recurring_gigs",
     "update_recurring_series",
@@ -908,3 +909,215 @@ def test_the_venue_is_told_what_it_can_and_cannot_still_do(suspending):
     assert "Cancelling and messaging stay available" in body
     assert "not cancelled" in body
     assert "retried automatically" in body
+
+
+# ══ 8. a refusal a human reaches by email gets a page, not raw JSON ══════
+#
+# "everything should always look good, no skipping corners" — the owner,
+# 2026-11-18. Three of the gated endpoints are reachable by clicking a link
+# in an email, where a bare `{"detail": "..."}` is what a broken site looks
+# like. Each renders the house landing page its own endpoint already uses
+# for every other outcome.
+
+def test_the_venue_gets_a_page_when_it_clicks_approve_from_email():
+    from backend.routes.gigs import _styled_page
+    body = "We could not collect payment from you (Payment failed: declined)."
+    html = _styled_page('🚫', '#ef4444', 'Venue Suspended', body,
+                        cta_href="/app/venue-create-gigs.html?venue_id=7&tab=payments",
+                        cta_label="Go to Payments")
+    assert "<html" in html and "</html>" in html
+    assert "Venue Suspended" in html
+    assert "#ef4444" in html                      # the refusal accent
+    assert "🎵 GigsFill" in html                  # the house header
+    # The CTA must point at the only place the venue can fix this. Sending
+    # them to the calendar lets the page only tell them no again.
+    assert 'href="/app/venue-create-gigs.html?venue_id=7&tab=payments"' in html
+    assert "Go to Payments" in html
+    assert "View Calendar" not in html
+
+
+def test_the_cta_default_is_unchanged_for_every_other_outcome():
+    """`_styled_page` is shared with Already Approved / Link Expired. The
+    new parameters must be invisible to them."""
+    from backend.routes.gigs import _styled_page
+    html = _styled_page('✅', '#22c55e', 'Already Approved', 'Already done.')
+    assert 'href="/app/venue-create-gigs.html"' in html
+    assert "View Calendar" in html
+
+
+def test_the_emailed_refusal_says_nothing_was_booked_or_cancelled():
+    """The two things a venue will assume went wrong. Freeze-never-cancel
+    is invisible unless the page says it."""
+    src = (ROOT / "backend" / "routes" / "gigs.py").read_text()
+    i = src.index("_sus_vid = venue_of_gig(db, gig_id)")
+    block = src[i:i + 2600]
+    assert "Nothing has been booked and nothing has been" in block
+    assert "still waiting on an answer" in block
+    assert "existing gigs are untouched" in block
+
+
+def test_the_suspension_is_checked_before_the_confirmation_form_renders():
+    """A venue that cannot approve must never be shown the form. The gate
+    sits ahead of the GET prefetch-defence page, not after it."""
+    src = (ROOT / "backend" / "routes" / "gigs.py").read_text()
+    fn = src.index("def approve_booking(")
+    gate = src.index("_sus_vid = venue_of_gig(db, gig_id)", fn)
+    form = src.index('if request.method == "GET" and token:', fn)
+    assert gate < form, "the gate must run before the confirmation page"
+
+
+def test_the_artist_gets_a_page_too_and_it_does_not_read_like_their_fault():
+    from backend.routes.gigs import _hold_simple_page
+    html = _hold_simple_page(
+        "This offer is on hold",
+        "The venue has an unresolved payment issue on their account, so we "
+        "have paused bookings for them. <strong>Nothing has been booked and "
+        "you have not lost your place</strong>.",
+        color="#fbbf24")
+    assert "<html" in html
+    assert "This offer is on hold" in html
+    assert "#fbbf24" in html            # amber: paused, not a hard error
+    assert "not lost your place" in html
+    # Still nothing about the venue's billing arrangements. Asserted as the
+    # words a leak would carry -- a bare "card" matches the page theme's own
+    # `.hold-card` class, which is how this assertion first failed.
+    for leak in ("declined", "Payment failed:", "expired", "insufficient",
+                 "suspended"):
+        assert leak not in html.lower(), leak
+
+
+def test_the_artist_refusal_is_dual_mode():
+    """The in-app banner reads JSON; the email link needs a page. Both, from
+    one branch."""
+    src = (ROOT / "backend" / "routes" / "gigs.py").read_text()
+    i = src.index('if ctx_row and suspension_reason(db, ctx_row["venue_id"]):')
+    block = src[i:i + 1400]
+    assert "if wants_json:" in block
+    assert "JSONResponse(" in block
+    assert "_hold_simple_page(" in block
+    assert 'color="#fbbf24"' in block
+
+
+# ══ 9. the venue page's own switchTab, and the deep link that needs it ═══
+
+def test_the_venue_switchtab_survives_being_called_without_a_button():
+    """The artist page was fixed for this on 2026-11-17 after a blank page
+    on a Stripe return; the venue page's own copy of the function never
+    got the fix. Called with no button it cleared `active` from every tab
+    and panel and THEN dereferenced `button`, so the page kept its header
+    and showed no content at all — and nothing was wrong on the server, so
+    nothing was in the logs.
+
+    Asserted on the source because the ORDER is the fix: resolve the panel
+    first, bail on an unknown name, find the button from the tab name, and
+    only then move `active`.
+    """
+    src = (ROOT / "app" / "static" / "js" / "venue-create-gigs-init.js").read_text()
+    i = src.index("function switchTab(tabName, button) {")
+    body = src[i:i + 700]
+    resolve = body.index("getElementById(tabName + '-tab')")
+    bail = body.index("if (!_content) return;")
+    clear = body.index("querySelectorAll('.tab')")
+    use = body.index("_btn.classList.add('active')")
+    assert resolve < bail < clear < use, "the order IS the fix"
+    assert "button ||" in body, "the button must be optional"
+    assert "if (_btn)" in body, "a missing button must not be dereferenced"
+    assert "button.classList.add" not in body, "the unguarded deref is back"
+
+
+def test_the_venue_page_honours_the_tab_deep_link():
+    """`?tab=payments` is what the emailed refusal promises. Without this
+    the venue lands on the Calendar and the link looks broken."""
+    src = (ROOT / "app" / "static" / "js" / "venue-create-gigs-init.js").read_text()
+    assert "params.get('tab')" in src
+    assert "switchTab(_tabParam)" in src
+    # And an explicit deep link must beat the unread-activity auto-switch,
+    # or Payments opens and is immediately yanked to Activity.
+    assert "window._activityAutoSwitchDone = Boolean(_tabParam);" in src
+    assert "window._activityAutoSwitchDone = false;" not in src
+
+
+def test_the_emailed_cta_target_is_a_link_the_page_can_follow():
+    """A `#payments` fragment would have been inert: the venue page has no
+    hash handling, only `?tab=`. Pin the pair together so a change to
+    either one fails here."""
+    gigs_src = (ROOT / "backend" / "routes" / "gigs.py").read_text()
+    # Just the cta_href expression. A wider slice picks up the comment that
+    # explains why `#payments` was rejected, which is how this first failed.
+    i = gigs_src.index("cta_href=(")
+    cta = gigs_src[i:gigs_src.index("cta_label=", i)]
+    assert "tab=payments" in cta
+    assert "#payments" not in cta
+    assert "venue_id=" in cta, "the page errors out without venue_id"
+    js = (ROOT / "app" / "static" / "js" / "venue-create-gigs-init.js").read_text()
+    assert "params.get('tab')" in js, "the CTA promises a feature the page lacks"
+
+
+def test_the_series_gate_is_on_accept_only_so_declining_stays_open():
+    """`post_series_hold_response` handles both actions, so the GATED /
+    UNGATED lists above cannot tell them apart — the gate has to be inside
+    the accept branch, and that is what this asserts.
+
+    Declining is never blocked anywhere in this codebase. An artist must
+    always be able to say no, and an offer they cannot answer either way
+    sits in the venue's queue forever.
+    """
+    src = (ROOT / "backend" / "routes" / "gigs.py").read_text()
+    fn = src.index("def post_series_hold_response(")
+    gate = src.index("block_if_suspended(db, _v", fn)
+    branch = src.index('if action == "accept":', fn)
+    responder = src.index("result = respond_to_series_hold_offer(", fn)
+    assert branch < gate < responder, (
+        "the gate must sit inside the accept branch, before the responder")
+    # Indented deeper than the branch, i.e. actually inside it.
+    line = src[src.rindex("\n", 0, gate) + 1:gate]
+    assert line == "        ", f"gate is not inside the branch: {line!r}"
+    # And it refuses as an artist: the venue's billing is not their business.
+    assert 'audience="artist"' in src[gate:gate + 120]
+
+
+def test_the_token_path_is_what_chooses_the_page_over_json():
+    """Two callers, two shapes, and `token` is the discriminator.
+
+    Mutation escape: with `if token:` forced false the whole suite still
+    passed, because the page tests call `_styled_page` directly and the
+    ordering test only checks where the gate sits. Nothing asserted that
+    the ENDPOINT picks the page when the caller arrived from an email.
+
+    A structural assertion rather than an HTTP one on purpose: there is no
+    HTTP-level harness in this suite that can be stood up without
+    `backend.main` running `ensure_database()` against the real database at
+    import, and a presentation detail is not worth that risk.
+    """
+    src = (ROOT / "backend" / "routes" / "gigs.py").read_text()
+    i = src.index("_sus_vid = venue_of_gig(db, gig_id)")
+    block = src[i:src.index("# Prefetch defense", i)]
+
+    # The emailed caller gets a page...
+    tok = block.index("if token:")
+    page = block.index("HTMLResponse(_styled_page(", tok)
+    # To the end of the branch, not a fixed window: the explanatory comment
+    # inside the call is longer than the window I first guessed at.
+    assert "status_code=403" in block[page:], "the page must still be a 403"
+
+    # ...and the in-app caller gets the JSON its `detail` reader expects,
+    # AFTER the token branch, so one cannot shadow the other.
+    raise_at = block.index("raise HTTPException(")
+    assert tok < page < raise_at, (
+        "the token branch must come first and return the page")
+    assert "403," in block[raise_at:raise_at + 60]
+
+
+def test_the_artist_page_title_comes_from_the_endpoint_not_just_the_helper():
+    """Mutation escape, same shape as the one above: the helper test passed
+    its own friendly title in, so swapping the endpoint's title back to the
+    blunt "Could not book" changed nothing that was asserted."""
+    src = (ROOT / "backend" / "routes" / "gigs.py").read_text()
+    i = src.index('if ctx_row and suspension_reason(db, ctx_row["venue_id"]):')
+    block = src[i:i + 1400]
+    assert '"This offer is on hold"' in block, (
+        "the endpoint must pass the paused-not-gone title")
+    assert '"Could not book"' not in block
+    # Paused, not lost -- the artist has done nothing wrong.
+    assert "not lost your place" in block
+    assert "Nothing you need to do" in block

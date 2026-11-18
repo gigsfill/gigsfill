@@ -1448,5 +1448,18 @@
   <script src="/app/static/js/venue-spec-drift.js?v=1"></script>
 <script src="/app/static/js/app-activity.js?v=5"></script>
 <script src="/app/static/js/affiliate-gate.js?v=1"></script>
+<!-- Venue payment guard, 2026-11-18, in NOTICE mode.
+     This page was one of four with no suspension notice at all, so a
+     suspended venue could sit here with no idea why the rest of the site
+     was refusing it. `notice` rather than the default `block` because
+     editing the venue profile is DELIBERATELY still permitted while
+     suspended (see backend/services/venue_suspension.py) -- a wall here
+     would block something the server allows. The other three pages do NOT
+     get this: venue-prospects.html is an admin tab, venue-discovery.html
+     is the artist-facing "Find Venues" page, and venue-email-center.html
+     is the stale copy the live UI never loads. None of them carry a
+     venue_id, so the guard would be inert on all three anyway. -->
+<script>window.VENUE_GUARD_MODE = 'notice';</script>
+<script src="/app/static/js/venue-payment-guard.js?v=5" defer></script>
 </body>
 </html>

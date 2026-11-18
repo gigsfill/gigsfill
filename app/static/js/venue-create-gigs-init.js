@@ -120,9 +120,22 @@ document.addEventListener('DOMContentLoaded', () => {
     return;
   }
 
+  // ?tab=<name> opens that tab, same convention as the artist page. The
+  // emailed "Venue Suspended" landing page sends the venue to
+  // `?tab=payments`, which is the only place they can resolve it; without
+  // this they would land on the Calendar and the link would look broken.
+  // Unknown names are inert -- switchTab resolves the panel first and bails.
+  const _tabParam = (params.get('tab') || '').trim();
+  if (_tabParam) {
+    setTimeout(function () { switchTab(_tabParam); }, 0);
+  }
+
   // Auto-switch to Activity tab on first load only if unread notifications exist
   // (NOT on every poll cycle — that would yank the user away from whatever tab they're on)
-  window._activityAutoSwitchDone = false;
+  // An explicit ?tab= beats it: the deep link has already opened its tab by
+  // the time the activity data lands, so without this a suspended venue
+  // would reach Payments and then be yanked to Activity.
+  window._activityAutoSwitchDone = Boolean(_tabParam);
   window.onActivityCenterLoaded = function(unreadCount, entityType) {
     if (window._activityAutoSwitchDone) return;  // only switch once on initial load
     if (unreadCount > 0) {
@@ -146,11 +159,27 @@ document.addEventListener('DOMContentLoaded', () => {
 })();
 
 // === Additional Block (Phase 5 pass 2) ===
+/* `button` is optional, and the order of the four lines below matters.
+   2026-11-18: this is the same blank-page bug the ARTIST page was fixed for
+   on 11-17, in the venue page's own copy of the function, which never got
+   it. Called with no button -- by anything reacting to a URL rather than to
+   a click -- it cleared `active` from every tab and every panel and THEN
+   dereferenced `button`. The TypeError landed after the clearing and before
+   the new panel was activated, so the page kept its header and its tab
+   strip and showed no content at all, with nothing in the server logs
+   because every request on that pageload returned 200.
+   So: resolve the panel FIRST and bail if there isn't one (an unknown tab
+   name must leave the page alone, not empty it), find the button from the
+   tab name when the caller has none, and only then move `active`. */
 function switchTab(tabName, button) {
+  const _content = document.getElementById(tabName + '-tab');
+  if (!_content) return;
+  const _btn = button ||
+    document.querySelector('.tab[onclick*="\'' + tabName + '\'"]');
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
   document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
-  button.classList.add('active');
-  document.getElementById(tabName + '-tab').classList.add('active');
+  if (_btn) _btn.classList.add('active');
+  _content.classList.add('active');
   
   // If switching to Calendar tab, always collapse Search Artists
   if (tabName === 'calendar') {

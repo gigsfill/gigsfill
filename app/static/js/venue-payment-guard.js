@@ -1,7 +1,27 @@
 /**
  * Venue Payment Guard
- * Checks venue payment status on page load.
- * If suspended, shows a blocking modal that only allows access to Payments tab.
+ * Checks venue payment status on page load and tells the venue it is
+ * suspended.
+ *
+ * TWO MODES, because the honest message differs by page (2026-11-18):
+ *
+ *   'block'  (default) — the non-dismissible wall. Correct on
+ *             venue-create-gigs.html, where posting, editing, booking,
+ *             approving and blasting really are refused by the server
+ *             (backend/services/venue_suspension.py).
+ *   'notice' — dismissible, same facts, same action button. For a page
+ *             where nothing is actually gated. venue-edit.html is the
+ *             case: editing the profile is DELIBERATELY still allowed
+ *             while suspended, so walling it off would block something
+ *             the server permits, which is worse than saying nothing.
+ *
+ * A page opts in with `window.VENUE_GUARD_MODE = 'notice'` before loading
+ * this script.
+ *
+ * The action button switches to the Payments tab when the page has one and
+ * NAVIGATES to it when it does not — `?tab=payments`, which both calendar
+ * pages understand. (`#payments` is an inert fragment; neither page has
+ * hash handling.)
  */
 
 (function() {
@@ -9,6 +29,7 @@
   const venueId = params.get("venue_id");
   if (!venueId) return;
 
+  const MODE = (window.VENUE_GUARD_MODE === 'notice') ? 'notice' : 'block';
   let suspensionActive = false;
 
   async function checkVenuePaymentStatus() {
@@ -93,25 +114,53 @@
       `<p>Your venue is suspended because: <strong style="color:#f87171;">${reasonText}</strong></p>` +
       `<div class="gf-bubble" style="margin-top:14px;text-align:left;">` +
         `<p style="margin:0 0 6px;color:var(--text);"><strong>While suspended:</strong></p>` +
+        // 2026-11-18: this list predated any enforcement — it claimed only
+        // "cannot create new gigs" when nothing on the server checked the
+        // flag at all. It now matches exactly what venue_suspension.py
+        // refuses, and says what stays available, because a venue that
+        // thinks it cannot cancel is a venue whose artists find out at the
+        // door.
         `<ul style="margin:0;padding-left:18px;line-height:1.9;">` +
           `<li>Your venue profile is <strong style="color:#f87171;">hidden</strong> from artists</li>` +
           `<li>Your gigs are <strong style="color:#f87171;">not visible</strong> in search results</li>` +
-          `<li>You <strong style="color:#f87171;">cannot create</strong> new gigs</li>` +
+          `<li>You <strong style="color:#f87171;">cannot</strong> post or edit gigs, book artists, approve bookings or send blasts</li>` +
         `</ul>` +
       `</div>` +
       bookedMsg +
-      `<p style="margin-top:14px;">Add a valid payment card to reactivate your venue immediately.</p>`;
+      `<div class="gf-bubble" style="margin-top:12px;text-align:left;">` +
+        `<p style="margin:0;color:var(--text);line-height:1.7;">` +
+          `<strong>Your booked gigs are not cancelled.</strong> Those artists ` +
+          `keep their dates and are still expected to play — and you still owe ` +
+          `them for any night already played. <strong>Cancelling and messaging ` +
+          `stay available</strong> to you throughout.` +
+        `</p>` +
+      `</div>` +
+      `<p style="margin-top:14px;">Add a valid payment method to reactivate immediately. ` +
+      `Any charge we could not collect is retried automatically, which pays the ` +
+      `artists who are waiting.</p>`;
 
     window.showStyledModal(
-      '🚫 Venue Suspended',
+      MODE === 'notice' ? '⚠️ Venue Suspended — Action Needed'
+                        : '🚫 Venue Suspended',
       bodyHtml,
       [
-        { text: '💳 Go to Payments Tab', style: 'danger',
+        { text: '💳 Go to Payments', style: 'danger',
           onClick: () => {
-            // Switch to the Payments tab on the underlying page
+            // Switch to the Payments tab on the underlying page...
             const paymentsBtn = document.querySelector('[data-tab="payments"]') ||
                                 document.querySelector('button[onclick*="payments"]');
-            if (paymentsBtn) paymentsBtn.click();
+            if (paymentsBtn) {
+              paymentsBtn.click();
+            } else {
+              // ...or go to the page that has one. `?tab=` is the deep-link
+              // convention on both calendar pages; `#payments` would be an
+              // inert fragment. Nothing below this point matters once we
+              // navigate, but the poll is harmless either way.
+              window.location.href =
+                '/app/venue-create-gigs.html?venue_id=' +
+                encodeURIComponent(venueId) + '&tab=payments';
+              return;
+            }
 
             // Poll for a fresh card every 3s; show reactivation toast when
             // one appears. Auto-stops after 5 min so we don't leak intervals.
@@ -133,7 +182,9 @@
           }
         },
       ],
-      { dismissible: false }
+      // 'notice' pages gate nothing, so the venue must be able to close
+      // this and carry on with what it IS allowed to do.
+      { dismissible: MODE === 'notice' }
     );
   }
 
