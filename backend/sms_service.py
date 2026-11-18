@@ -21,6 +21,32 @@ def _needs_pw():
 logger = logging.getLogger("gigsfill.sms_service")
 
 
+def texting_enabled(db):
+    """The admin master switch for SMS (Platform Settings -> Text Settings).
+
+    2026-11-18: this gated only the SETUP UI. `/api/public/texting-status`
+    hides the carrier picker in the profile when it is off, but nothing on
+    the SEND path read it -- so a user who had already stored a carrier and
+    ticked a Text toggle kept getting messages after the owner switched
+    texting off. The switch that turns the feature off has to turn the
+    sending off, and this is the single place every sender passes through
+    (`SmsService.enabled`).
+
+    Default and failure are both OFF, matching
+    `/api/public/texting-status`: SMS is an add-on to email, never the only
+    copy of anything, so silence is the safe answer.
+    """
+    try:
+        from sqlalchemy import text as sa_text
+        row = db.execute(sa_text(
+            "SELECT setting_value FROM platform_settings "
+            "WHERE setting_key = 'texting_enabled'"
+        )).fetchone()
+        return bool(row and str(row[0]).strip().lower() in ('true', '1', 'yes'))
+    except Exception:
+        return False
+
+
 # Gateways that no longer exist (2026-11-18).
 #
 # Verizon decommissioned email-to-text. A message to one now bounces:
@@ -160,6 +186,14 @@ class SmsService:
             # sweep for `if not ...pass` did not match.
             self.enabled = bool(self.smtp_server and self.smtp_username
                             and (self.smtp_password or not _needs_pw()))
+            # The admin master switch, checked HERE so every sender gets
+            # it: this is the one gate they all share. See
+            # texting_enabled() for why it was not enough to hide the UI.
+            if self.enabled and not texting_enabled(db):
+                logger.info("[SMS] platform texting is switched off "
+                            "(Platform Settings -> Text Settings); no "
+                            "messages will be sent")
+                self.enabled = False
         except Exception:
             pass
 
@@ -263,3 +297,71 @@ class SmsService:
         except Exception as e:
             logger.error(f"Error sending to {sms_email}: {e}")
             return False
+
+
+def notify_entity(db, entity_type, entity_id, notification_type, variables):
+    """Best-effort SMS to every user on a venue or artist.
+
+    The parallel of `EmailService._dispatch_sms`, for the senders that do
+    NOT go through EmailService. `payout_scheduler` is the one that
+    mattered: it sends the settlement emails over its own transport
+    (`_send_html_email`), and EmailService was the only place
+    `_dispatch_sms` was ever called from -- so `venue_payment_charged`
+    and `artist_payment_sent`, both offered with a Text toggle in the
+    profile UI since SMS shipped, had no sender at all. Ticking that box
+    bought a text that could never arrive (2026-11-18).
+
+    `variables` must be PLAIN text. The email paths pre-escape their
+    values with `html.escape()`, and an SMS is not HTML: a venue called
+    "Rock & Roll" would text as "Rock &amp; Roll".
+
+    Fans out to the owner AND secondary entity users, like
+    `_get_entity_emails` does -- a venue's team member who set up texting
+    asked to be told. Each user's own `sms_preferences` row still decides
+    (default off), inside `send_sms`.
+
+    Returns the number of messages accepted by the transport. Never
+    raises: the email has already gone out by the time this is called,
+    and SMS is strictly an add-on.
+    """
+    if notification_type not in SMS_TEMPLATES:
+        return 0
+    sent = 0
+    try:
+        from backend.utils import get_all_entity_users
+        svc = SmsService(db)
+        if not svc.enabled:
+            return 0
+        for u in get_all_entity_users(db, entity_type, entity_id):
+            if not u.get("phone") or not u.get("sms_carrier"):
+                continue
+            try:
+                if svc.send_sms(user_id=u["user_id"], phone=u["phone"],
+                                carrier=u["sms_carrier"],
+                                notification_type=notification_type,
+                                variables=variables):
+                    sent += 1
+            except Exception as e:
+                logger.error("[SMS] %s to user %s failed: %s",
+                             notification_type, u.get("user_id"), e)
+    except Exception as e:
+        logger.error("[SMS] fan-out for %s %s (%s) failed: %s",
+                     entity_type, entity_id, notification_type, e)
+    return sent
+
+
+def sms_short_date(date_val):
+    """'Nov 15' -- the date form for a 160-character message.
+
+    `format_email_date` gives "Saturday, November 15, 2026", which eats a
+    third of an SMS and then gets truncated mid-sentence.
+    """
+    try:
+        from datetime import datetime as _dt
+        if isinstance(date_val, str):
+            d = _dt.strptime(str(date_val)[:10], "%Y-%m-%d")
+        else:
+            d = _dt.combine(date_val, _dt.min.time())
+        return d.strftime("%b %-d")
+    except Exception:
+        return str(date_val or "")

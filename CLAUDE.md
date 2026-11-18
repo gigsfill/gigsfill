@@ -94,6 +94,11 @@ Cross-cutting helpers worth knowing:
   **who is on a gig, all of them.** Never read `gigs.artist_id` (NULL on a slot-booked gig)
   or a `venue_charge`'s `artist_id` (NULL on every such row) to find out who played.
 - `backend/services/gig_cleanup.py` — `cleanup_gig_records`, `delete_gig_completely`
+- `backend/sms_service.py` — `notify_entity`: the SMS fan-out for senders that do
+  **not** go through `EmailService`, which is otherwise the only place SMS is sent
+  from (so `payout_scheduler`'s own transport needs this). Pass **plain** values,
+  never the `html.escape()`'d ones an email body gets. `texting_enabled` is the
+  admin master switch and gates the sending, not just the setup UI.
 - `backend/utils.py` — `check_venue_access`, `check_artist_access`, `get_all_entity_users`, `US_STATE_TIMEZONES`
 
 When you change a backend route, the dispatch layer (`notification_service`, `email_dispatch`) almost always needs touching too — most actions have email/notification side effects.

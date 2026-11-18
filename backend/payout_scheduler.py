@@ -1975,6 +1975,35 @@ def _send_payout_email(conn, txn):
 
         logger.info(f"Payout email sent for txn {txn['id']}")
 
+        # The text message that goes with it (2026-11-18). "Payment
+        # Received" has had a Text toggle in the profile UI since SMS
+        # shipped, but this module sends over its own transport and never
+        # touches EmailService -- the only place `_dispatch_sms` is called
+        # from -- so the template had no sender at all. Plain values, not
+        # the `_esc`'d ones above: an SMS is not HTML.
+        #
+        # Gated on `_delivered`, i.e. on the EMAIL preference, which is how
+        # EmailService already behaves: it returns before its own SMS
+        # dispatch when the email type is switched off. Text is a companion
+        # to the email everywhere, not an alternative to it.
+        if _delivered:
+            try:
+                from backend.db import SessionLocal as _SLsms
+                from backend.sms_service import (notify_entity as _sms_notify,
+                                                 sms_short_date as _sms_date)
+                _sdb = _SLsms()
+                try:
+                    _sms_notify(_sdb, 'artist', gig_info["artist_id"],
+                                'artist_payment_sent', {
+                                    'payout_amount': f"{payout/100:.2f}",
+                                    'venue_name': gig_info["venue_name"] or '',
+                                    'date': _sms_date(gig_info["date"]),
+                                })
+                finally:
+                    _sdb.close()
+            except Exception as _se:
+                logger.warning(f"payout SMS dispatch failed for txn {txn['id']}: {_se}")
+
         if _delivered and _ra_pending and _v_row:
             try:
                 from backend.routes import review_links as _rl2
@@ -2224,6 +2253,11 @@ def _send_venue_charged_email(conn, txn, venue_id):
         # without escaping (it pre-escapes via _esc), so it passes through.
         _artists_block = ""
         _artists_notified = "The artist has been notified."
+        # "A and B", for the text message and the in-app notification
+        # below, where the email's comma-joined `artist_name` reads as a
+        # list and this reads as a sentence. Falls back to it if the slot
+        # lookup fails.
+        _act_names = artist_name
         try:
             from backend.services import gig_artists as _ga
             _paid_cents = {}
@@ -2243,6 +2277,7 @@ def _send_venue_charged_email(conn, txn, venue_id):
                     _vs["note_text"] = f"${_c / 100:,.2f}"
             _artists_block = _ga.artists_block(
                 _vpc_slots, heading="Who played, and what each was paid")
+            _act_names = _ga.name_list(_vpc_slots) or artist_name
             _n_acts = len([_s for _s in _vpc_slots if not _s.get("is_open")])
             if _n_acts == 2:
                 _artists_notified = "Both artists have been notified."
@@ -2315,6 +2350,60 @@ def _send_venue_charged_email(conn, txn, venue_id):
                             f"{txn['gig_id']} ({len(_rv_pending)} act(s))")
             except Exception as _rve2:
                 logger.warning(f"recording venue review ask failed: {_rve2}")
+
+        # The text message that goes with it (2026-11-18) -- same gap as
+        # the artist side in `_send_payout_email`: "Payment Charged" has
+        # had a Text toggle in the profile UI since SMS shipped, and this
+        # module never reaches EmailService, where SMS is dispatched from.
+        # Plain values, not the `_esc`'d ones above: an SMS is not HTML.
+        # Gated on `_delivered` (the email preference), which is how
+        # EmailService already behaves.
+        if _delivered:
+            try:
+                from backend.db import SessionLocal as _SLsms
+                from backend.sms_service import (notify_entity as _sms_notify,
+                                                 sms_short_date as _sms_date)
+                _sdb = _SLsms()
+                try:
+                    _sms_notify(_sdb, 'venue', venue_id,
+                                'venue_payment_charged', {
+                                    'total_charged': f"{total_charged:.2f}",
+                                    'artist_name': _act_names,
+                                    'date': _sms_date(gig_info["date"]),
+                                })
+                finally:
+                    _sdb.close()
+            except Exception as _se:
+                logger.warning(f"venue charge SMS dispatch failed for txn {txn['id']}: {_se}")
+
+        # The in-app notification (2026-11-18). The artist side has had
+        # one per payout since the May audit (`payout_paid`); the venue
+        # had only the email, so a venue whose card was charged had
+        # nothing in its Activity Center -- and nothing at all if it had
+        # switched the charge email off.
+        #
+        # Deliberately NOT gated on `_delivered`: that is the EMAIL
+        # preference, and the Activity Center is the record of what
+        # happened to this venue's money, not a message it subscribed to.
+        try:
+            from backend.db import SessionLocal as _SLvn
+            from backend.services.notification_service import create_notification as _cn
+            from backend.utils import get_all_entity_users as _gaeu
+            _ndb = _SLvn()
+            try:
+                _msg = (f"Your card was charged ${total_charged:,.2f} for the "
+                        f"{format_email_date(gig_info['date'])} gig.")
+                if _act_names:
+                    _msg += f" Payout to {_act_names} is on the way."
+                for _u in _gaeu(_ndb, "venue", venue_id):
+                    _cn(_ndb, _u["user_id"], "venue_payment_charged",
+                        "Payment Charged", _msg,
+                        gig_id=txn["gig_id"], venue_id=venue_id)
+                _ndb.commit()
+            finally:
+                _ndb.close()
+        except Exception as _vne:
+            logger.warning(f"venue charge notification failed for txn {txn['id']}: {_vne}")
     except Exception as e:
         logger.error(f"Venue charged email error: {e}")
 

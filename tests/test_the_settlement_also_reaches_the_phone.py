@@ -1,0 +1,582 @@
+"""The settlement emails had no text message and left no activity row.
+
+2026-11-18, after the review ask moved onto the settlement moment. Two
+gaps, both of the same shape as the ones that moved it:
+
+  * **SMS.** `EmailService._dispatch_sms` was the ONLY place SMS was ever
+    sent from, and `payout_scheduler` does not go through EmailService --
+    it renders and sends over its own transport (`_send_html_email`). So
+    `venue_payment_charged` and `artist_payment_sent`, which have had a
+    Text toggle in the profile UI since SMS shipped and short templates
+    waiting in `SMS_TEMPLATES`, had **no sender at all**. Ticking that box
+    bought a text that could never arrive.
+
+  * **The activity row.** The artist has had an in-app notification per
+    payout since the May audit (`payout_paid`). The venue had only the
+    email -- so a venue whose card was charged found nothing in its
+    Activity Center, and nothing *anywhere* if it had switched the charge
+    email off.
+
+And one more, found while wiring the first: `texting_enabled`, the admin
+master switch in Platform Settings -> Text Settings, gated only the SETUP
+FORM. `/api/public/texting-status` hides the carrier picker, but nothing
+on the send path read it, so a user who had already stored a carrier kept
+getting texts after the owner switched texting off. It is checked in
+`SmsService.__init__` now, which is the one gate every sender shares.
+"""
+import ast
+import datetime as _dt
+import os
+import pathlib
+import sqlite3
+
+import pytest
+
+from backend import sms_service as ss
+
+
+# ── a database built by production's own setup_database() ─────────────────
+#
+# In a SUBPROCESS, for the reason test_every_act_on_the_gig.py gives:
+# `backend/db.py` reads its path once at import. These paths open their own
+# sessions (`SessionLocal`) and touch `platform_settings`, `sms_preferences`,
+# `entity_users` and `notifications`, so the hand-maintained fixture schema
+# is not enough.
+
+@pytest.fixture(scope="module")
+def fresh():
+    import subprocess
+    import sys
+    import tempfile
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    root = pathlib.Path(__file__).resolve().parent.parent
+    tmp = tempfile.mkdtemp(prefix="gigsfill-sms-")
+    path = os.path.join(tmp, "sms.db")
+    r = subprocess.run(
+        [sys.executable, "-c",
+         "import os, sys; sys.path.insert(0, %r); os.environ['GIGSFILL_DB_PATH'] = %r;"
+         "from backend.db import setup_database; setup_database()" % (str(root), path)],
+        cwd=str(root), capture_output=True, text=True, timeout=600)
+    assert r.returncode == 0, r.stdout + r.stderr
+    engine = create_engine("sqlite:///" + path)
+    yield {"path": path, "Session": sessionmaker(bind=engine)}
+    engine.dispose()
+
+
+def _seed_cast(path):
+    """The settings, the venue and the two acts -- everything shared by the
+    whole module, so it is all `INSERT OR IGNORE` and safe to re-run."""
+    conn = sqlite3.connect(path, timeout=20)
+    conn.executescript("""
+        INSERT OR IGNORE INTO platform_settings (setting_key, setting_value) VALUES
+            ('platform_smtp_server', 'smtp.test'),
+            ('platform_smtp_port',   '587'),
+            ('platform_email',       'mail@gigsfill.test'),
+            ('platform_email_password', 'pw'),
+            ('texting_enabled',      'true'),
+            ('site_url',             'https://gigsfill.test');
+        INSERT OR IGNORE INTO users (id, first_name, last_name, email, password,
+                                     phone, sms_carrier)
+        VALUES (9601, 'Vee', 'Nue',  'venue@sms.test',  'h', '615-555-0101', 'att'),
+               (9602, 'Op',  'Ener', 'opener@sms.test', 'h', '615-555-0102', 'att'),
+               (9603, 'Head','Liner','head@sms.test',   'h', '615-555-0103', 'att');
+        INSERT OR IGNORE INTO venues (id, user_id, venue_name, city, state)
+        VALUES (9701, 9601, 'Rock & Roll Room', 'Nashville', 'TN');
+        INSERT OR IGNORE INTO artists (id, user_id, name, city, state)
+        VALUES (9801, 9602, 'Fifty Proof',  'Nashville', 'TN'),
+               (9802, 9603, 'Fridays Past', 'Nashville', 'TN');
+        INSERT OR IGNORE INTO sms_preferences (user_id, notification_type, enabled)
+        VALUES (9601, 'venue_payment_charged', 1),
+               (9602, 'artist_payment_sent',   1),
+               (9603, 'artist_payment_sent',   1);
+    """)
+    conn.commit()
+    return conn
+
+
+def _seed(path, gig_id, parent_id, days_ago=1):
+    """A charged two-act night, both sides reachable by phone.
+
+    One `venue_charge` parent with `artist_id` NULL and one `artist_payout`
+    child per act -- the real shape of a paid multi-act night.
+    """
+    d = (_dt.date.today() - _dt.timedelta(days=days_ago)).isoformat()
+    conn = _seed_cast(path)
+    conn.executescript(f"""
+        INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay, status,
+                          title, is_multi_slot)
+        VALUES ({gig_id}, 9701, '{d}', '19:00', '22:00', 0, 'booked',
+                'Live Music', 1);
+        INSERT INTO gig_slots (id, gig_id, slot_number, start_time, end_time,
+                               pay, status, artist_id)
+        VALUES ({gig_id * 10 + 1}, {gig_id}, 1, '19:00', '20:00', 10.00, 'booked', 9801),
+               ({gig_id * 10 + 2}, {gig_id}, 2, '20:00', '22:00', 15.00, 'booked', 9802);
+        INSERT INTO transactions
+            (id, gig_id, artist_id, transaction_type, status, amount_cents,
+             venue_charge_cents, artist_payout_cents, commission_cents)
+        VALUES ({parent_id}, {gig_id}, NULL, 'venue_charge', 'charged',
+                2500, 2750, 0, 250);
+        INSERT INTO transactions
+            (id, gig_id, artist_id, transaction_type, status, amount_cents,
+             venue_charge_cents, artist_payout_cents, commission_cents,
+             parent_transaction_id, to_user_id)
+        VALUES ({parent_id + 1}, {gig_id}, 9801, 'artist_payout', 'scheduled',
+                1000, 0, 1000, 0, {parent_id}, 9602),
+               ({parent_id + 2}, {gig_id}, 9802, 'artist_payout', 'scheduled',
+                1500, 0, 1500, 0, {parent_id}, 9603);
+    """)
+    conn.commit()
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+@pytest.fixture
+def night(fresh, monkeypatch):
+    """Seed a settled night, with every send intercepted.
+
+    Closed on teardown: one file is shared by the whole module, and a
+    connection left holding a transaction locks the next test out.
+    """
+    import backend.db as bdb
+    import backend.email_service as bes
+    import backend.payout_scheduler as ps
+
+    monkeypatch.setenv("GIGSFILL_SECRET_KEY", "k" * 64)
+    # Both the SMS fan-out and the venue notification open their own
+    # session; point it at this file. The imports are inside the functions,
+    # so patching the module attribute is enough.
+    monkeypatch.setattr(bdb, "SessionLocal", fresh["Session"])
+
+    texts, mails = [], []
+    monkeypatch.setattr(bes, "_smtp_send",
+                        lambda server, port, user, pw, msg, **kw: texts.append(
+                            {"to": msg["To"],
+                             "body": msg.get_payload(decode=True).decode()}))
+    monkeypatch.setattr(ps, "_get_smtp_settings", lambda conn: {"username": "x"})
+    monkeypatch.setattr(ps, "_send_html_email",
+                        lambda settings, to, subject, body: mails.append(
+                            {"to": to, "subject": subject, "body": body}))
+    monkeypatch.setattr(ps, "_pref_enabled", lambda *a, **k: True)
+
+    opened = []
+
+    def _go(gig_id, parent_id):
+        opened.append(_seed(fresh["path"], gig_id, parent_id))
+        return opened[-1]
+
+    _go.texts = texts
+    _go.mails = mails
+    yield _go
+    for c in opened:
+        c.close()
+
+
+def _session(fresh):
+    return fresh["Session"]()
+
+
+# ── the admin master switch ───────────────────────────────────────────────
+
+def test_the_master_switch_turns_the_sending_off_not_just_the_setup_form(fresh):
+    """It gated `/api/public/texting-status`, which only hides the carrier
+    picker. A user who had already stored a carrier kept getting texts."""
+    from sqlalchemy import text as sa_text
+    db = _session(fresh)
+    try:
+        db.execute(sa_text(
+            "INSERT OR REPLACE INTO platform_settings (setting_key, setting_value)"
+            " VALUES ('platform_smtp_server', 'smtp.test'),"
+            "        ('platform_email', 'mail@gigsfill.test'),"
+            "        ('platform_email_password', 'pw'),"
+            "        ('texting_enabled', 'false')"))
+        db.commit()
+        assert ss.texting_enabled(db) is False
+        assert ss.SmsService(db).enabled is False, "SMTP is configured, so this " \
+            "can only be the master switch"
+
+        db.execute(sa_text("UPDATE platform_settings SET setting_value = 'true' "
+                           "WHERE setting_key = 'texting_enabled'"))
+        db.commit()
+        assert ss.texting_enabled(db) is True
+        assert ss.SmsService(db).enabled is True
+    finally:
+        db.close()
+
+
+def test_a_missing_switch_reads_as_off(fresh):
+    """Matching `/api/public/texting-status`, which defaults to false. SMS is
+    an add-on to email, never the only copy of anything, so silence is the
+    safe default."""
+    from sqlalchemy import text as sa_text
+    db = _session(fresh)
+    try:
+        db.execute(sa_text("DELETE FROM platform_settings "
+                           "WHERE setting_key = 'texting_enabled'"))
+        db.commit()
+        assert ss.texting_enabled(db) is False
+        db.execute(sa_text(
+            "INSERT INTO platform_settings (setting_key, setting_value) "
+            "VALUES ('texting_enabled', 'true')"))
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_a_broken_settings_read_reads_as_off():
+    class Boom:
+        def execute(self, *a, **k):
+            raise RuntimeError("no such table")
+    assert ss.texting_enabled(Boom()) is False
+
+
+# ── the fan-out ──────────────────────────────────────────────────────────
+
+@pytest.fixture
+def fanout(fresh, monkeypatch):
+    """`notify_entity` against the real schema, with the transport spied."""
+    import backend.email_service as bes
+    _seed_cast(fresh["path"]).close()
+    sent = []
+    monkeypatch.setattr(bes, "_smtp_send",
+                        lambda server, port, user, pw, msg, **kw: sent.append(
+                            {"to": msg["To"],
+                             "body": msg.get_payload(decode=True).decode()}))
+    return sent
+
+
+def test_an_unknown_template_key_sends_nothing(fresh, fanout):
+    """Note what this does and does not prove. Deleting `notify_entity`'s
+    own early return does NOT fail this test -- `send_sms` looks the key up
+    again and refuses -- so that return is a short-circuit (it skips
+    building an `SmsService`, which reads `platform_settings`), not the
+    guard. The guard is inside `send_sms`, and this holds the OUTCOME
+    whichever of the two is doing the work. Recorded as an equivalent
+    mutant rather than chased."""
+    db = _session(fresh)
+    try:
+        assert ss.notify_entity(db, 'venue', 9701, 'no_such_type', {}) == 0
+        assert fanout == []
+    finally:
+        db.close()
+
+
+def test_the_fan_out_reaches_a_venues_team_not_just_its_owner(fresh, fanout):
+    """`_get_entity_emails` mails the whole team; a team member who set up
+    texting asked to be told too."""
+    from sqlalchemy import text as sa_text
+    db = _session(fresh)
+    try:
+        db.execute(sa_text(
+            "INSERT OR IGNORE INTO users (id, first_name, email, password, phone,"
+            " sms_carrier) VALUES (9604, 'Side', 'side@sms.test', 'h',"
+            " '615-555-0104', 'att')"))
+        db.execute(sa_text(
+            "INSERT OR IGNORE INTO entity_users (user_id, entity_type, entity_id)"
+            " VALUES (9604, 'venue', 9701)"))
+        db.execute(sa_text(
+            "INSERT OR IGNORE INTO sms_preferences (user_id, notification_type,"
+            " enabled) VALUES (9604, 'venue_payment_charged', 1)"))
+        db.commit()
+        n = ss.notify_entity(db, 'venue', 9701, 'venue_payment_charged',
+                             {'total_charged': '27.50', 'artist_name': 'Fifty Proof',
+                              'date': 'Nov 17'})
+        assert n == 2, fanout
+        assert sorted(m["to"] for m in fanout) == ["6155550101@txt.att.net",
+                                                   "6155550104@txt.att.net"]
+    finally:
+        db.execute(sa_text("DELETE FROM entity_users WHERE user_id = 9604"))
+        db.commit()
+        db.close()
+
+
+def test_a_user_with_no_carrier_is_skipped(fresh, fanout):
+    from sqlalchemy import text as sa_text
+    db = _session(fresh)
+    try:
+        db.execute(sa_text("UPDATE users SET sms_carrier = NULL WHERE id = 9601"))
+        db.commit()
+        assert ss.notify_entity(db, 'venue', 9701, 'venue_payment_charged',
+                                {'total_charged': '27.50'}) == 0
+        assert fanout == []
+    finally:
+        db.execute(sa_text("UPDATE users SET sms_carrier = 'att' WHERE id = 9601"))
+        db.commit()
+        db.close()
+
+
+def test_the_users_own_preference_still_decides(fresh, fanout):
+    """Opt-in, per type, per user — `send_sms` keeps that rule."""
+    from sqlalchemy import text as sa_text
+    db = _session(fresh)
+    try:
+        db.execute(sa_text("UPDATE sms_preferences SET enabled = 0 WHERE "
+                           "user_id = 9601 AND notification_type = "
+                           "'venue_payment_charged'"))
+        db.commit()
+        assert ss.notify_entity(db, 'venue', 9701, 'venue_payment_charged',
+                                {'total_charged': '27.50'}) == 0
+        assert fanout == []
+    finally:
+        db.execute(sa_text("UPDATE sms_preferences SET enabled = 1 WHERE "
+                           "user_id = 9601 AND notification_type = "
+                           "'venue_payment_charged'"))
+        db.commit()
+        db.close()
+
+
+def test_the_fan_out_never_raises_on_a_bad_entity(fresh, fanout):
+    """It is called after the email has already gone out."""
+    db = _session(fresh)
+    try:
+        assert ss.notify_entity(db, 'venue', None, 'venue_payment_charged',
+                                {'total_charged': '1.00'}) == 0
+    finally:
+        db.close()
+
+
+def test_the_short_date_fits_a_text_message():
+    """`format_email_date` gives "Saturday, November 15, 2026", a third of an
+    SMS, and then the 160-char truncation eats the end of the sentence."""
+    assert ss.sms_short_date("2026-11-15") == "Nov 15"
+    assert ss.sms_short_date("2026-01-02") == "Jan 2"
+    assert ss.sms_short_date(None) == ""
+    assert ss.sms_short_date("not a date") == "not a date"
+
+
+# ── the settlement emails, end to end ────────────────────────────────────
+
+def _text_to(texts, addr):
+    return [t["body"] for t in texts if t["to"] == addr]
+
+
+def test_the_charge_email_also_texts_the_venue(night):
+    """The gap: this module never reaches EmailService, where SMS is sent
+    from, so the template had no sender at all."""
+    import backend.payout_scheduler as ps
+    conn = night(9001, 96001)
+    txn = conn.execute("SELECT * FROM transactions WHERE id = 96001").fetchone()
+
+    ps._send_venue_charged_email(conn, txn, 9701)
+
+    assert night.mails, "the email itself still goes"
+    body = _text_to(night.texts, "6155550101@txt.att.net")
+    assert len(body) == 1, night.texts
+    assert "$27.50 charged" in body[0]
+    # Both acts, read as a sentence, and the short date.
+    assert "Fifty Proof and Fridays Past" in body[0]
+    assert ss.sms_short_date(_dt.date.today() - _dt.timedelta(days=1)) in body[0]
+
+
+def test_the_text_is_plain_not_the_emails_escaped_html(night):
+    """The email paths pre-escape with `html.escape()`. An SMS is not HTML:
+    the venue is called "Rock & Roll Room", not "Rock &amp; Roll Room"."""
+    import backend.payout_scheduler as ps
+    conn = night(9002, 96010)
+    child = conn.execute("SELECT * FROM transactions WHERE id = 96011").fetchone()
+
+    ps._send_payout_email(conn, child)
+
+    body = _text_to(night.texts, "6155550102@txt.att.net")
+    assert len(body) == 1, night.texts
+    assert "Rock & Roll Room" in body[0]
+    assert "&amp;" not in body[0]
+
+
+def test_an_ampersand_in_an_act_name_arrives_as_an_ampersand(night):
+    """The same point from the venue's side, where the act name is the only
+    thing in the template that a person chose. The email escapes it because
+    the email is HTML; the text message must not."""
+    import backend.payout_scheduler as ps
+    conn = night(9008, 96070)
+    conn.execute("UPDATE artists SET name = 'Salt & Pine' WHERE id = 9801")
+    conn.commit()
+    txn = conn.execute("SELECT * FROM transactions WHERE id = 96070").fetchone()
+    try:
+        ps._send_venue_charged_email(conn, txn, 9701)
+        body = _text_to(night.texts, "6155550101@txt.att.net")[0]
+        assert "Salt & Pine" in body
+        assert "&amp;" not in body
+        # ...and the email, which IS HTML, still escapes the same name.
+        assert "Salt &amp; Pine" in night.mails[0]["body"]
+    finally:
+        conn.execute("UPDATE artists SET name = 'Fifty Proof' WHERE id = 9801")
+        conn.commit()
+
+
+def test_the_payout_email_also_texts_that_one_artist(night):
+    """One text to the act being paid, not to the whole bill — each act gets
+    its own payout email on its own child row."""
+    import backend.payout_scheduler as ps
+    conn = night(9003, 96020)
+    child = conn.execute("SELECT * FROM transactions WHERE id = 96021").fetchone()
+
+    ps._send_payout_email(conn, child)
+
+    assert [t["to"] for t in night.texts] == ["6155550102@txt.att.net"]
+    assert "$10.00 payout sent" in night.texts[0]["body"]
+
+
+def test_a_venue_that_switched_the_charge_email_off_is_not_texted(night,
+                                                                  monkeypatch):
+    """Text is a companion to the email, not an alternative: EmailService
+    returns before its own SMS dispatch when the type is switched off, and
+    this path matches it."""
+    import backend.payout_scheduler as ps
+    monkeypatch.setattr(ps, "_pref_enabled", lambda *a, **k: False)
+    conn = night(9004, 96030)
+    txn = conn.execute("SELECT * FROM transactions WHERE id = 96030").fetchone()
+
+    ps._send_venue_charged_email(conn, txn, 9701)
+
+    assert night.mails == []
+    assert night.texts == []
+
+
+# ── the venue's activity row ──────────────────────────────────────────────
+
+def _rows(conn, gig_id):
+    return conn.execute(
+        "SELECT user_id, notification_type, title, message FROM notifications "
+        "WHERE gig_id = ? AND notification_type = 'venue_payment_charged' "
+        "ORDER BY user_id", (gig_id,)).fetchall()
+
+
+def test_the_venue_gets_an_activity_row_when_its_card_is_charged(night):
+    """The artist side has had one per payout since the May audit
+    (`payout_paid`); the venue had only the email."""
+    import backend.payout_scheduler as ps
+    conn = night(9005, 96040)
+    txn = conn.execute("SELECT * FROM transactions WHERE id = 96040").fetchone()
+
+    ps._send_venue_charged_email(conn, txn, 9701)
+
+    rows = _rows(conn, 9005)
+    assert [r["user_id"] for r in rows] == [9601]
+    assert rows[0]["title"] == "Payment Charged"
+    assert "$27.50" in rows[0]["message"]
+    assert "Fifty Proof and Fridays Past" in rows[0]["message"]
+
+
+def test_the_activity_row_is_written_even_with_the_charge_email_switched_off(
+        night, monkeypatch):
+    """`_pref_enabled` is the EMAIL preference. The Activity Center is the
+    record of what happened to this venue's money, not a message it
+    subscribed to — switching the email off must not hide the charge."""
+    import backend.payout_scheduler as ps
+    monkeypatch.setattr(ps, "_pref_enabled", lambda *a, **k: False)
+    conn = night(9006, 96050)
+    txn = conn.execute("SELECT * FROM transactions WHERE id = 96050").fetchone()
+
+    ps._send_venue_charged_email(conn, txn, 9701)
+
+    assert night.mails == []
+    assert len(_rows(conn, 9006)) == 1
+
+
+def test_the_activity_row_reaches_the_whole_venue_team(night, fresh):
+    import backend.payout_scheduler as ps
+    conn = night(9007, 96060)
+    conn.execute("INSERT OR IGNORE INTO users (id, first_name, email, password) "
+                 "VALUES (9605, 'Team', 'team@sms.test', 'h')")
+    conn.execute("INSERT OR IGNORE INTO entity_users (user_id, entity_type, "
+                 "entity_id) VALUES (9605, 'venue', 9701)")
+    conn.commit()
+    txn = conn.execute("SELECT * FROM transactions WHERE id = 96060").fetchone()
+    try:
+        ps._send_venue_charged_email(conn, txn, 9701)
+        assert [r["user_id"] for r in _rows(conn, 9007)] == [9601, 9605]
+    finally:
+        conn.execute("DELETE FROM entity_users WHERE user_id = 9605")
+        conn.commit()
+
+
+# ── the structural guard ─────────────────────────────────────────────────
+#
+# What went wrong was not a wrong value, it was a template with nobody
+# calling it. A key can only be reached through `send_notification_email`
+# (EmailService, which dispatches SMS after the email) or `notify_entity`
+# (the senders that bypass EmailService), so a new key with neither has no
+# sender.
+
+SENDERS = {
+    # EmailService, type named at the call site
+    'artist_gig_booked':         'EmailService',
+    'artist_gig_cancelled':      'EmailService',
+    'artist_preferred_approved': 'EmailService',
+    'artist_preferred_denied':   'EmailService',
+    'artist_preferred_revoked':  'EmailService',
+    'venue_gig_booked':          'EmailService',
+    'venue_gig_cancelled':       'EmailService',
+    'venue_preferred_approved':  'EmailService',
+    'venue_preferred_denied':    'EmailService',
+    'venue_preferred_revoked':   'EmailService',
+    # EmailService, type held in a loop variable over both sides
+    # (routes/preferred_artists.py `for _side, _tmpl in (...)`)
+    'artist_preferred_request':  'EmailService',
+    'venue_preferred_request':   'EmailService',
+    # payout_scheduler, which never touches EmailService
+    'venue_payment_charged':     'notify_entity',
+    'artist_payment_sent':       'notify_entity',
+}
+
+
+def test_every_sms_template_names_the_path_that_sends_it():
+    """A roster, so adding a template forces an answer to "who sends it?".
+    Both settlement keys sat here for months with nobody calling them."""
+    assert set(ss.SMS_TEMPLATES) == set(SENDERS)
+
+
+def _dispatch_calls(path):
+    """Every string literal passed to a dispatch call in one module, with
+    `from ... import notify_entity as _x` aliases resolved."""
+    tree = ast.parse(pathlib.Path(path).read_text())
+    names = {"send_notification_email", "notify_entity"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            for a in node.names:
+                if a.name in names and a.asname:
+                    names.add(a.asname)
+    out = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        fn = node.func
+        if (fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", None)) \
+                not in names:
+            continue
+        for a in list(node.args) + [k.value for k in node.keywords]:
+            if isinstance(a, ast.Constant) and isinstance(a.value, str):
+                out.add(a.value)
+    return out
+
+
+def test_the_two_settlement_keys_are_really_dispatched():
+    """Not "the string appears in the file" — it appeared there all along,
+    as the template_key in a SELECT. It has to be an argument to a call
+    that can reach `send_sms`."""
+    sent = _dispatch_calls("backend/payout_scheduler.py")
+    assert 'venue_payment_charged' in sent
+    assert 'artist_payment_sent' in sent
+
+
+def test_no_sms_key_is_left_without_a_dispatch_site():
+    """The twelve EmailService keys, proven the same way. The two whose type
+    is a loop variable have no literal at the call site, so they are
+    exempted by name rather than silently passing."""
+    LOOP_VAR = {'artist_preferred_request', 'venue_preferred_request'}
+    seen = set()
+    for f in pathlib.Path("backend").rglob("*.py"):
+        if f.name == "sms_service.py":
+            continue
+        seen |= _dispatch_calls(f)
+    missing = [k for k, who in SENDERS.items()
+               if k not in seen and k not in LOOP_VAR]
+    assert missing == [], missing
+    # And the exempted pair really is dispatched from that loop.
+    pa = pathlib.Path("backend/routes/preferred_artists.py").read_text()
+    for k in LOOP_VAR:
+        assert f'"{k}"' in pa or f"'{k}'" in pa
+    assert "notification_type=_tmpl" in pa
