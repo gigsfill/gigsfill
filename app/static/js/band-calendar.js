@@ -965,8 +965,20 @@
           }).join("") + "</div>"
         : "";
       if (!off.length) {
+        // 2026-11-17: a night you are PLAYING must not be headed "Available".
+        // The owner, after a booking was refused for a member conflict:
+        // *"go to availability, and it doesn't show John Carta as marked off,
+        // so not sure what's up. 'Available — nothing marked off.'"* The
+        // booking chip was there underneath, but the headline said the
+        // opposite of what the booking gate had just said, so the page read
+        // as a contradiction. Lead with the commitment; the fact that no day
+        // was MARKED off is the secondary half, and saying both is what
+        // explains the refusal.
         who = (bookedToday.length
-                ? '<div class="gfbc-free">Available \u2014 nothing marked off.</div>'
+                ? '<div class="gfbc-unavail">You are playing this day.</div>' +
+                  '<div style="color:var(--text-gray);font-size:0.76rem;' +
+                  'margin-top:2px;">Booked through GigsFill \u2014 you have not ' +
+                  'marked the day off, and you do not need to.</div>'
                 : '<div class="gfbc-free">You are available.</div>') + gigLine;
       } else {
         // A member in several bands used to see only "all bands" or an opaque

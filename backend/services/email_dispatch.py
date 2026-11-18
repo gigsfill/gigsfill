@@ -37,11 +37,17 @@ def _pays_vars(db, gig_id, venue_id, venue_name=None) -> dict:
 
 def _venue_on_free_trial(db, venue_id) -> bool:
     """Check if a venue is currently on Free Trial (payments suspended).
-    Used to inject `is_free_trial` into email template variables so the
-    booking / cancellation / edit / approval templates can render a
-    "This is a Free Trial venue — no card charge, arrange payment
-    directly" note. Silent-false on any error (defensive: emails should
-    never fail because the trial-check couldn't run).
+
+    Feeds `is_free_trial` to the VENUE templates only, as of 2026-11-17 --
+    the owner: *"this info is not for anyone to know but me and the venue"*.
+    The venue's block says their card will not be charged, which they need
+    before an artist books; the artist's copy was removed, because what the
+    artist needs is who pays them and `{{pays_artist}}` says exactly that
+    (services/billing_mode.disclosure) without naming an arrangement that is
+    between GigsFill and the venue.
+
+    Silent-false on any error (defensive: emails should never fail because
+    the trial-check couldn't run).
     """
     if not venue_id:
         return False

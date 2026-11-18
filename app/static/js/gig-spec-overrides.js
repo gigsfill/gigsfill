@@ -65,6 +65,73 @@
   var FIELDS = GROUPS.reduce(function (a, g) { return a.concat(g[1]); }, []);
   var venueRow = {};
 
+  // Which rows only make sense given another answer -- 2026-11-17, the
+  // owner: *"the pulldowns show/hide text boxes and info depending on if
+  // activated, like Stage?, it shouldn't show Width, Depth, Setup Location
+  // if No is selected. it currently does. same with Sound Equipment, Sound
+  // Engineer?, Lighting?, Load/In/Out."*
+  //
+  // The rules are copied from `applyToggles()` on the venue edit page, where
+  // this form came from, so the two surfaces hide the same things: a venue
+  // filling in one and then the other should not meet two different forms.
+  // That includes the two that are not obvious -- the engineer QUESTION
+  // belongs to sound equipment, and load-in details belong to a
+  // time-limited arrival.
+  var DEPENDS = {
+    stage_width_ft:                 ["has_stage", "true"],
+    stage_depth_ft:                 ["has_stage", "true"],
+    setup_location_description:     ["has_stage", "true"],
+    sound_equipment_description:    ["has_sound_equipment", "true"],
+    has_sound_engineer:             ["has_sound_equipment", "true"],
+    sound_engineer_details:         ["has_sound_engineer", "true"],
+    lighting_description:           ["has_lighting", "true"],
+    arrival_no_earlier_than_hour:   ["arrival_time_type", "no_earlier_than"],
+    arrival_no_earlier_than_period: ["arrival_time_type", "no_earlier_than"],
+    load_in_out_details:            ["arrival_time_type", "no_earlier_than"]
+  };
+
+  function ctrlFor(key) { return document.getElementById("ovr_" + key); }
+
+  // Visible only if its own condition holds AND its parent is visible --
+  // "engineer details" has no business showing when the engineer question
+  // itself is hidden for want of sound equipment.
+  function visible(key) {
+    var dep = DEPENDS[key];
+    if (!dep) return true;
+    var parent = ctrlFor(dep[0]);
+    if (!parent) return true;
+    return parent.value === dep[1] && visible(dep[0]);
+  }
+
+  // Everything that hangs off this key, directly or further down.
+  function descendants(key) {
+    return Object.keys(DEPENDS).filter(function (k) {
+      return DEPENDS[k][0] === key;
+    }).reduce(function (acc, k) {
+      return acc.concat([k], descendants(k));
+    }, []);
+  }
+
+  function syncDeps() {
+    FIELDS.forEach(function (f) {
+      var row = document.querySelector('.gf-spec-row[data-row="' + f[0] + '"]');
+      if (row) row.style.display = visible(f[0]) ? "" : "none";
+    });
+  }
+
+  // A row the venue has just switched off is also emptied, so the gig cannot
+  // carry a stage width with no stage -- artists read these details and
+  // filter searches on them. Only on a real change: doing it on mount or
+  // load would wipe what is already stored.
+  function clearDescendants(key) {
+    descendants(key).forEach(function (k) {
+      var el = ctrlFor(k);
+      if (!el) return;
+      if (el.dataset.t === "yesno") el.value = "false";
+      else if (el.dataset.t !== "ampm" && el.dataset.t !== "arrive") el.value = "";
+    });
+  }
+
   function esc(s) {
     return String(s == null ? "" : s)
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -116,7 +183,7 @@
     if (!host) return;
     host.innerHTML = GROUPS.map(function (grp) {
       var rows = grp[1].map(function (f) {
-        return '<div class="gf-spec-row">' +
+        return '<div class="gf-spec-row" data-row="' + f[0] + '">' +
                  '<label for="ovr_' + f[0] + '">' + esc(f[2]) + "</label>" +
                  '<div class="gf-spec-ctrl">' + control(f[0], f[1]) + "</div>" +
                "</div>";
@@ -125,6 +192,16 @@
     }).join("");
     injectStyles();
     host.addEventListener("input", function (e) { autoGrow(e.target); });
+    host.addEventListener("change", function (e) {
+      var k = e.target && e.target.dataset && e.target.dataset.k;
+      if (!k || !descendants(k).length) return;
+      // Switched off: empty what hung off it, then redraw what shows.
+      var dep = Object.keys(DEPENDS).filter(function (c) {
+        return DEPENDS[c][0] === k;
+      })[0];
+      if (dep && e.target.value !== DEPENDS[dep][1]) clearDescendants(k);
+      syncDeps();
+    });
     prefill();
   }
 
@@ -135,6 +212,7 @@
     els().forEach(function (el) {
       setVal(el, venueRow[el.dataset.k]);
     });
+    syncDeps();
   }
 
   // One place that knows how each control carries a value, so prefill, load
@@ -236,7 +314,7 @@
     // scrollHeight is 0 while the panel is display:none, so sizing done during
     // prefill was a no-op and every field stayed one line tall, clipping its
     // own content. Re-measure once it is actually on screen.
-    if (on) els().forEach(autoGrow);
+    if (on) { els().forEach(autoGrow); syncDeps(); }
     var badge = document.getElementById("gigSpecCount");
     if (badge) badge.textContent = on ? "" : "";
   }

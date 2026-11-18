@@ -1,0 +1,182 @@
+"""The gig-details modal, and the two surfaces that disagreed about a night.
+
+2026-11-17, the owner, looking at a $5–$10 gig as a full-band act:
+
+* *"Full Band has the dollar amount Green, not white like the others. Make all
+  the dollar amounts green, that's fine."*
+* *"then the text below 'Greyed Lineups are not on your profile...', make this
+  text italics and darker grey color and in parenthesis."*
+* *"then, down below on Slot 1, the pay shows $10.00, it should show the range
+  $5.00-$10.00, so the artist isn't confused on next screen on i thought this
+  was a $10 gig, why am I only getting $5."*
+
+And, on being refused a booking for a member conflict: *"i'm getting a member
+is unavailable popup, go to availability, and it doesn't show John Carta as
+marked off, so not sure what's up. 'Available — nothing marked off.'"*
+"""
+import pathlib
+import re
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+MODAL = ROOT / "app/static/js/gig-modal.js"
+BOOK = ROOT / "app/static/js/artist.book-gigs.js"
+CAL = ROOT / "app/static/js/band-calendar.js"
+AVAIL = ROOT / "backend/routes/availability.py"
+
+
+def _ladder_fn():
+    js = MODAL.read_text()
+    fn = js[js.index("function _payLadderHtml"):]
+    return fn[:fn.index("\nasync function renderGigModal")]
+
+
+def test_every_rung_prints_its_money_green():
+    fn = _ladder_fn()
+    cols = fn[fn.index("var cols = ladder.map"):]
+    cols = cols[:cols.index("var note")]
+    assert "font-weight:700;color:#22c55e;" in cols
+    assert "canTake ? '#22c55e' : 'var(--text-muted)'" not in cols, (
+        "the figure no longer depends on whether the viewer can take it")
+
+
+def test_a_lineup_off_the_profile_is_still_visibly_greyed():
+    """The note underneath calls them "greyed", so something has to be --
+    otherwise the sentence describes nothing and the artist cannot tell which
+    lineups are theirs."""
+    fn = _ladder_fn()
+    assert "canTake ? '' : 'opacity:0.45;'" in fn
+    assert 'title="Not on your profile"' in fn
+
+
+def test_the_note_is_parenthesised_and_quieter():
+    fn = _ladder_fn()
+    note = fn[fn.index("var note = ''"):fn.index("// Labelled")]
+    assert "font-style:italic" in note
+    assert "#64748b" in note, "a darker grey than --text-muted"
+    assert "'(Greyed lineups are not on your profile." in note
+    assert "book.)'" in note, "closing parenthesis"
+
+
+def test_an_open_slot_shows_the_whole_range():
+    """Not the viewer's own rung. One pill reading $10.00 over a Lineup row
+    reading $5 to $10 is the confusion, whichever figure is "right"."""
+    js = MODAL.read_text()
+    fn = js[js.index("function _ladderPayStr"):]
+    fn = fn[:fn.index("\n}")]
+    assert "_ladderRungsFor(slot, data, true)" in fn
+    assert "isVenue)" not in fn.split("{", 1)[1].split("var rungs")[1][:40]
+
+
+# ── the night that read two ways ──────────────────────────────────────────
+
+def test_a_booking_conflict_is_not_called_a_blackout():
+    """A `locked` row is DERIVED from a booking: there is nothing to clear,
+    so sending its owner to the availability page was a dead end."""
+    js = BOOK.read_text()
+    block = js[js.index("if (data.member_blackouts && data.member_blackouts.length)"):]
+    block = block[:block.index("const proceedMember")]
+    assert "selfBooked = selfRows.filter(b => b.locked)" in block
+    assert "isSelfBooked" in block
+    booked = block[block.index("if (isSelfBooked) {"):]
+    booked = booked[:booked.index("} else if (isSelf) {")]
+    assert "You already have a gig that day" in booked
+    assert "Cancel Blackout" not in booked, "there is nothing to cancel"
+    assert "Book Anyway" in booked, (
+        "and it stays soft, like every other member row -- two of your own "
+        "bands at 7pm and 8pm is a real night")
+    assert "Nothing is marked off on" in booked and "your availability" in booked, (
+        "which is the sentence that explains the empty availability page")
+
+
+def test_the_popup_names_the_band_only_when_it_is_yours():
+    js = BOOK.read_text()
+    block = js[js.index("const itemsHtml = rowsToShow.map"):]
+    block = block[:block.index("}).join('');")]
+    assert "b.with_artist" in block
+    assert "already booked that day" in block, (
+        "the fallback when the band is not named -- a band is never told who "
+        "its own members play with elsewhere")
+
+
+def test_the_server_only_tells_a_member_about_their_own_booking():
+    src = AVAIL.read_text()
+    fn = src[src.index("def _member_blackouts_for_gig"):]
+    fn = fn[:fn.index("\n# ═")]
+    assert '"with_artist": p["with_artist"] if _mine else None' in fn
+    assert "if _mine:" in fn, (
+        "the same fields are filled in when the member ALSO marked the day "
+        "off -- that row is theirs too")
+    # The privacy rule it rests on is still written down where it is enforced.
+    other = src[src.index("def _other_band_commitments"):]
+    other = other[:other.index("    rows = db.execute")]
+    assert "band A has no business being told" in other
+
+
+def test_a_night_you_are_playing_is_not_headed_available():
+    """The two surfaces disagreed: the booking gate refused on a commitment
+    and the availability page led with "Available"."""
+    js = CAL.read_text()
+    fn = js[js.index("Cal.prototype.showDetail"):]
+    fn = fn[:fn.index("Cal.prototype.", fn.index("showDetail") + 40)]
+    personal = fn[fn.index('if (this.o.mode !== "band")'):]
+    personal = personal[:personal.index("} else {")]
+    assert "You are playing this day." in personal
+    assert "Available \\u2014 nothing marked off." not in personal, (
+        "that headline said the opposite of what the booking gate had just "
+        "said about the same night")
+    assert "you have not " in personal and "marked the day off" in personal, (
+        "both halves: committed by a booking, and nothing marked off")
+
+
+def test_the_booked_chip_still_names_band_and_venue():
+    """It was there all along, under the misleading headline -- and it is the
+    thing that actually answers "what's up"."""
+    js = CAL.read_text()
+    assert "gfbc-gigchip" in js
+    chip = js[js.index("var gigLine = bookedToday.length"):]
+    chip = chip[:chip.index('        : "";')]
+    assert "g.artist_name" in chip and "g.venue_name" in chip
+
+
+def test_two_gigs_in_a_day_is_an_alert_not_a_gate():
+    """2026-11-17, the owner: *"i could play venue A at 12-3pm then another
+    venue B on the same day at 7-9pm, this shouldn't limit me to booking. If
+    anything, just alert me, hey you already have a gig today, are you sure
+    you can play this one too?"* Only the person reading it knows whether two
+    sets fit in one day, so it tells them what they already have and asks."""
+    js = BOOK.read_text()
+    block = js[js.index("if (isSelfBooked) {"):]
+    block = block[:block.index("} else if (isSelf) {")]
+    assert "You already have a gig that day" in block
+    assert "Are you sure you can play this one too?" in block
+    assert "Book Anyway" in block
+    assert "Never Mind" in block
+
+
+def test_the_alert_carries_enough_to_judge_by():
+    """A band name alone does not answer "do these fit" -- the time and the
+    venue do."""
+    js = BOOK.read_text()
+    items = js[js.index("const itemsHtml = rowsToShow.map"):]
+    items = items[:items.index("}).join('');")]
+    assert "b.with_venue" in items and "b.with_time" in items
+    assert "formatTime12Hour" in items, "12-hour, like every other time shown"
+    src = AVAIL.read_text()
+    fn = src[src.index("def _member_blackouts_for_gig"):]
+    fn = fn[:fn.index("\n# ═")]
+    for key in ('"with_venue": p.get("with_venue") if _mine else None',
+                '"with_time": p.get("with_time") if _mine else None'):
+        assert key in fn, key
+
+
+def test_nothing_server_side_blocks_a_second_gig_that_day():
+    """The member check has always been advisory; the only thing stopping the
+    booking was the popup offering no way through."""
+    gigs = (ROOT / "backend/routes/gigs.py").read_text()
+    pre = gigs[gigs.index('result["member_blackouts"] = _member_blackouts_for_gig'):]
+    pre = pre[:pre.index("return result")]
+    assert "raise HTTPException" not in pre
+    avail = AVAIL.read_text()
+    fn = avail[avail.index("def _member_blackouts_for_gig"):]
+    fn = fn[:fn.index("\n# ═")]
+    assert "raise" not in fn, "it only reports"

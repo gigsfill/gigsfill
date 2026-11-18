@@ -184,15 +184,31 @@ def test_a_cross_band_gig_still_only_warns():
 def test_the_reason_someone_is_away_is_never_shown():
     """2026-10-05: unavailable is unavailable. Whether a member has a day off
     or a gig with another band changes nothing for the band reading it, and
-    band A has no business being told its singer plays with band B."""
+    band A has no business being told its singer plays with band B.
+
+    2026-11-17 sharpened it rather than loosening it. The owner, refused a
+    booking: *"go to availability, and it doesn't show John Carta as marked
+    off, so not sure what's up"* -- he was playing that night with another of
+    his own bands, and the popup told him he had the date blocked and sent
+    him to a page with nothing on it. A person's own booking is not a secret
+    from them, so the band name IS fetched now and handed back **only on the
+    row about the person asking**. The rule the test protects is unchanged:
+    nothing a BAND is told names another band."""
     src = ROUTES.read_text()
     fn = _func(src, "_member_blackouts_for_gig")
     assert "_other_band_commitments" in fn, "cross-band conflicts no longer counted"
-    for leak in ("with_artist", "venue_name", "other_artist_name"):
-        assert leak not in fn, f"{leak} is still surfaced"
-    # Not even fetched, which is the surest way not to leak it.
-    q = _func(src, "_other_band_commitments")
-    assert "a2.name" not in q and "venue_name" not in q
+    # Gated on the row being the viewer's own, in both places a row is built.
+    assert '"with_artist": p["with_artist"] if _mine else None' in fn
+    assert "if _mine:" in fn
+    assert "other_artist_name" not in fn
+    # `_mine` is the identity test, not a looser one.
+    assert "_mine = (current_user_id is not None" in fn
+    assert 'p["user_id"] == current_user_id)' in fn
+    # Every other field a row carries stays band-safe: no venue, no time, no
+    # gig id -- only who, and that they cannot clear it.
+    rows = fn[fn.index("for p in _other_band_commitments"):]
+    for leak in ("gig_id", "start_time"):
+        assert leak not in rows, f"{leak} reaches the band"
     # The rule is about what BAND A is told, not what the member sees on their
     # own page: showing someone their own bookings is the point of that screen
     # (2026-10-09). So the check is on the band-calendar payload and panel.

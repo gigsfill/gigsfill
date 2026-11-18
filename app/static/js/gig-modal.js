@@ -92,7 +92,19 @@ function _ladderRungsFor(slot, data, isVenue) {
    exactly the "$200 reads as a solo rate" problem this feature exists to
    fix. Returns '' when there is no ladder, so a flat gig is untouched. */
 function _ladderPayStr(slot, data, isVenue) {
-  var rungs = _ladderRungsFor(slot, data, isVenue);
+  // The WHOLE range this slot can settle at, not just the rungs this viewer
+  // can play. 2026-11-17, the owner: *"the pay shows $10.00, it should show
+  // the range $5.00-$10.00, so the artist isn't confused on next screen on i
+  // thought this was a $10 gig, why am I only getting $5."* It reverses the
+  // 2026-11-16 narrowing, which showed a single-lineup act its own figure:
+  // that figure matched what they would be paid, but it disagreed with the
+  // Lineup row right above it, which now prints every rung in green -- and
+  // one pill saying $10.00 over a list reading $5 to $10 is the confusion,
+  // whichever number is "right". `isVenue: true` is passed deliberately: it
+  // is the flag that skips the per-viewer filter, while the slot's own
+  // accepted lineups still apply, because a slot that only takes a full band
+  // really can only pay that rung.
+  var rungs = _ladderRungsFor(slot, data, true);
   if (!rungs.length) return '';
   var cents = rungs.map(function (r) { return Number(r.pay_cents || 0); });
   var lo = Math.min.apply(null, cents);
@@ -147,18 +159,25 @@ function _payLadderHtml(data, isVenue) {
   var cols = ladder.map(function (r) {
     var canTake = isVenue || !mine || mine.indexOf(r.lineup) !== -1;
     var title = canTake ? '' : ' title="Not on your profile"';
+    // 2026-11-17, the owner: *"Full Band has the dollar amount Green, not
+    // white like the others. Make all the dollar amounts green, that's
+    // fine."* So the money is green on every rung -- it is the venue's fee
+    // either way. What marks a lineup the artist cannot take moved to the
+    // COLUMN, which is what the note underneath calls "greyed": dimming the
+    // pair keeps that sentence true now the figures no longer differ.
     return '<div' + title + ' style="display:flex;flex-direction:column;' +
-      'gap:1px;min-width:62px;">' +
+      'gap:1px;min-width:62px;' + (canTake ? '' : 'opacity:0.45;') + '">' +
       '<span style="color:var(--text-muted);font-size:0.72rem;' +
       'letter-spacing:0.03em;white-space:nowrap;">' + _esc(r.lineup) +
-      '</span><span style="white-space:nowrap;font-weight:700;color:' +
-      (canTake ? '#22c55e' : 'var(--text-muted)') + ';">' +
+      '</span><span style="white-space:nowrap;font-weight:700;color:#22c55e;">' +
       _money2(r.pay_cents) + '</span></div>';
   });
   var note = '';
   if (!isVenue && mine && mine.length && mine.length < ladder.length) {
-    note = '<div style="color:var(--text-muted);font-size:0.78rem;margin-top:4px;">' +
-      'Greyed lineups are not on your profile. You pick yours when you book.' +
+    // *"make this text italics and darker grey color and in parenthesis"*.
+    note = '<div style="color:#64748b;font-size:0.74rem;font-style:italic;' +
+      'margin-top:4px;">' +
+      '(Greyed lineups are not on your profile. You pick yours when you book.)' +
       '</div>';
   }
   // Labelled "Lineup:", not "Pay by lineup:" -- the venue's objection was
@@ -350,11 +369,21 @@ async function renderGigModal(data, callbacks = {}) {
   // venues as well — both set `payments_suspended` — so a self-pay gig
   // carried a banner reading "🎟 Free Trial Venue". Self-pay is covered by
   // the "Who pays the artist" row above instead.
-  if (data.is_free_trial && !isPast && !isInProgress) {
-    const _ftMsg = (vType === 'artist')
-      ? `<strong>${_esc(data.venue_name)}</strong> is on GigsFill Free Trial. If you book this gig, <strong>${_esc(data.venue_name)}</strong> will pay you directly &mdash; GigsFill won't process the payment or send anything to your Stripe account.`
-      : `You're on GigsFill Free Trial. If an artist books this gig, your card will not be charged &mdash; please arrange payment directly with them.`;
-    html += _banner('yellow', '🎟 Free Trial Venue', _ftMsg);
+  //
+  // 2026-11-17: the VENUE's copy only. The owner: *"we need to remove the
+  // banner that says 'Free Trial Venue', this info is not for anyone to know
+  // but me and the venue. we already tell the artist that Venue Demo pays
+  // you directly."* Which is true and is the whole of what an artist needs:
+  // the "Who pays the artist" row above says "<venue> pays you directly —
+  // GigsFill is not processing this payment" (services/billing_mode.
+  // disclosure), amber because the mode is not full service, and the artist
+  // calendar card carries a "Venue pays you direct" pill for the same
+  // reason. What is removed is only the commercial arrangement between
+  // GigsFill and that venue, which is nobody else's business. The venue
+  // keeps its own banner -- it is their card that will not be charged.
+  if (data.is_free_trial && _isVenueView && !isPast && !isInProgress) {
+    html += _banner('yellow', '🎟 Free Trial Venue',
+      `You're on GigsFill Free Trial. If an artist books this gig, your card will not be charged &mdash; please arrange payment directly with them.`);
   }
 
   // PAST GIG

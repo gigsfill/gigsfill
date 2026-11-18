@@ -1047,14 +1047,38 @@ def test_an_unbooked_slot_on_a_laddered_gig_shows_a_range_not_one_figure():
     assert any("200.00" in m and "400.00" in m
                for m in cases["venue_multi"]["money"]), (
         f"expected a range on the open slot: {cases['venue_multi']['money']}")
-    # A full-band-only artist has ONE rung, so they see their own figure and
-    # no range -- showing them $200.00-$400.00 would be the original bug.
+    # 2026-11-17: an artist sees the SAME range, even a single-lineup one.
+    #
+    # This reverses the rule written here the day before, which showed a
+    # full-band-only act its own figure. The owner, looking at a $5-$10 gig
+    # as a full-band act: *"the pay shows $10.00, it should show the range
+    # $5.00-$10.00, so the artist isn't confused on next screen on i thought
+    # this was a $10 gig, why am I only getting $5."* The narrowed figure was
+    # defensible on its own and wrong beside the Lineup row above it, which
+    # prints every rung -- one pill reading $10.00 over a list reading $5 to
+    # $10 is the confusion, whichever number is the "right" one.
     fb = cases["artist_fbonly"]["money"]
-    assert not [m for m in fb if "200.00" in m and "400.00" in m], (
-        f"a full-band-only artist must not be shown a range: {fb}")
+    assert [m for m in fb if "200.00" in m and "400.00" in m], (
+        f"a single-lineup artist sees the gig's whole range too: {fb}")
     assert "$400.00" in fb
     # A flat gig's slot pill is untouched.
     assert not [m for m in cases["flat_venue"]["money"] if "-" in m or "." == m]
+
+
+def test_the_range_still_respects_what_the_slot_itself_accepts():
+    """Dropping the per-viewer narrowing did not drop the slot's own: a slot
+    that only takes a full band really can only pay that rung, whoever is
+    looking."""
+    import pathlib
+    js = pathlib.Path("app/static/js/gig-modal.js").read_text()
+    fn = js[js.index("function _ladderPayStr"):]
+    fn = fn[:fn.index("\n}")]
+    assert "_ladderRungsFor(slot, data, true)" in fn, (
+        "`true` is the flag that skips the viewer filter, not the slot one")
+    rungs = js[js.index("function _ladderRungsFor"):]
+    rungs = rungs[:rungs.index("\n}")]
+    assert "fmts.indexOf(norm(r.lineup)) === -1) return false" in rungs, (
+        "the slot's own accepted lineups still filter the rungs")
 
 
 # ── the picker only appears when the answer changes the money ─────────────

@@ -3031,18 +3031,67 @@ async function runBookingPrecheck(gigId, artistId, slotId) {
       const _escTxt = s => String(s == null ? '' : s).replace(/[&<>"']/g, c =>
         ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
       const selfRows = data.member_blackouts.filter(b => b.is_self);
-      const isSelf = selfRows.length > 0;
-      const rowsToShow = isSelf ? selfRows : data.member_blackouts;
+      // 2026-11-17: a row can be a day somebody MARKED OFF, or one DERIVED
+      // from a booking (`locked`). The two need different words and
+      // different buttons. The owner, refused a booking: *"i'm getting a
+      // member is unavailable popup, go to availability, and it doesn't show
+      // John Carta as marked off, so not sure what's up."* He was playing
+      // that night with another of his own bands — nothing to clear, and the
+      // popup sent him to a page with nothing on it.
+      const selfMarked = selfRows.filter(b => !b.locked);
+      const selfBooked = selfRows.filter(b => b.locked);
+      const isSelf = selfMarked.length > 0;
+      const isSelfBooked = !isSelf && selfBooked.length > 0;
+      const rowsToShow = isSelf ? selfMarked
+                       : (isSelfBooked ? selfBooked : data.member_blackouts);
 
       const itemsHtml = rowsToShow.map(b => {
         const range = b.blackout_end && b.blackout_end !== b.blackout_start
           ? `${b.blackout_start} – ${b.blackout_end}` : `${b.blackout_start}`;
-        return `<li style="margin:4px 0;"><strong>${_escTxt(b.name || 'Member')}</strong>: ${_escTxt(range)}` +
-               (b.reason ? ` — <em>${_escTxt(b.reason)}</em>` : '') + '</li>';
+        // A booking says what it is; `with_artist` is filled in only for the
+        // person it is about, so this never tells a band who its own members
+        // play with elsewhere.
+        // A booking says what it is, with enough detail to judge whether
+        // both fit in one day -- the owner: *"i could play venue A at 12-3pm
+        // then another venue B on the same day at 7-9pm... just alert me,
+        // hey you already have a gig today, are you sure you can play this
+        // one too?"* `with_*` is filled in only for the person it is about,
+        // so this never tells a band where its own members play.
+        const when = b.with_time
+          ? ', ' + _escTxt(window.formatTime12Hour
+                             ? window.formatTime12Hour(b.with_time)
+                             : b.with_time)
+          : '';
+        const where = b.with_venue ? ' at ' + _escTxt(b.with_venue) : '';
+        const what = b.locked
+          ? (b.with_artist
+              ? `playing with <strong>${_escTxt(b.with_artist)}</strong>${where}${when}`
+              : 'already booked that day')
+          : _escTxt(range) + (b.reason ? ` — <em>${_escTxt(b.reason)}</em>` : '');
+        return `<li style="margin:4px 0;"><strong>${_escTxt(b.name || 'Member')}</strong>: ${what}</li>`;
       }).join('');
 
       let body, buttons;
-      if (isSelf) {
+      if (isSelfBooked) {
+        // Their own booking elsewhere. Nothing to cancel on the availability
+        // page, so it is not offered — and this stays SOFT, like every other
+        // member row: two of your own bands playing 7pm and 8pm at the same
+        // venue is a real night, and the band decides, not the gate.
+        // An alert, not a gate. Two gigs in a day is a normal day: a lunch
+        // set and an evening one, or two of your own bands back to back at
+        // the same venue. Only the person reading this knows whether they
+        // fit, so it tells them what they already have and asks.
+        body =
+          '<p style="margin:0 0 6px;">You already have a gig that day:</p>' +
+          `<ul style="margin:0;padding-left:20px;font-size:0.88rem;color:var(--text);">${itemsHtml}</ul>` +
+          '<p style="margin-top:10px;font-size:0.82rem;color:var(--text-gray);">' +
+          'Are you sure you can play this one too? Nothing is marked off on ' +
+          'your availability — this is just the booking you already have.</p>';
+        buttons = [
+          { text: 'Never Mind',  style: 'ghost',   onClick: null },
+          { text: 'Book Anyway', style: 'primary', onClick: 'proceed' },
+        ];
+      } else if (isSelf) {
         body =
           '<p style="margin:0 0 6px;">You have these dates blocked:</p>' +
           `<ul style="margin:0;padding-left:20px;font-size:0.88rem;color:var(--text);">${itemsHtml}</ul>` +

@@ -240,9 +240,9 @@ async function loadArtistEarningsHistory() {
       // than burying them under the same orange "Processing" pill. Failed
       // payouts need the artist to contact support; calling them "Processing"
       // hid real problems for days. Now failure rows render distinctly.
-      var statusMap = { paid:'Paid', transferred:'Processing', test:'Test', scheduled:'Upcoming', pending:'Upcoming', charged:'Processing', pending_transfer:'Processing', charge_retry:'Retrying', payment_failed:'Payment Issue', transfer_failed:'Transfer Issue', payment_cancelled:'Cancelled', free_trial:'🎟 Free Trial' };
+      var statusMap = { paid:'Paid', transferred:'Processing', test:'Test', scheduled:'Upcoming', pending:'Upcoming', charged:'Processing', pending_transfer:'Processing', charge_retry:'Retrying', payment_failed:'Payment Issue', transfer_failed:'Transfer Issue', payment_cancelled:'Cancelled', free_trial:'Venue pays you' };
       var colorMap = { paid:'#10b981', transferred:'#f59e0b', test:'#60a5fa', scheduled:'#8b5cf6', pending:'#8b5cf6', charged:'#f59e0b', pending_transfer:'#f59e0b', charge_retry:'#f97316', payment_failed:'#dc2626', transfer_failed:'#dc2626', payment_cancelled:'#f97316', free_trial:'#f59e0b' };
-      var statusTip = { transferred:'Transfer sent to your Stripe account — funds held while the venue payment settles, then released to your bank (typically 5–7 business days after the gig)', paid:'Deposited in your bank account', scheduled:'Scheduled for processing after the gig', pending:'Pending processing', charged:'Venue charged — transfer in progress (bank deposit typically 5–7 business days after the gig)', pending_transfer:'Payment processing — payout typically arrives within 5–7 business days of the gig', charge_retry:'Retrying — last attempt failed, scheduler will try again soon', payment_failed:'⚠ Venue charge failed — contact GigsFill support to resolve', transfer_failed:'⚠ Transfer to your Stripe account failed — your bank/account info may need updating. Contact GigsFill support.', upcoming:'Gig is upcoming — payout will process after the gig completes', free_trial:'Free Trial venue — GigsFill is comping platform fees. The venue pays you directly for this gig.' };
+      var statusTip = { transferred:'Transfer sent to your Stripe account — funds held while the venue payment settles, then released to your bank (typically 5–7 business days after the gig)', paid:'Deposited in your bank account', scheduled:'Scheduled for processing after the gig', pending:'Pending processing', charged:'Venue charged — transfer in progress (bank deposit typically 5–7 business days after the gig)', pending_transfer:'Payment processing — payout typically arrives within 5–7 business days of the gig', charge_retry:'Retrying — last attempt failed, scheduler will try again soon', payment_failed:'⚠ Venue charge failed — contact GigsFill support to resolve', transfer_failed:'⚠ Transfer to your Stripe account failed — your bank/account info may need updating. Contact GigsFill support.', upcoming:'Gig is upcoming — payout will process after the gig completes', free_trial:'The venue pays you directly for this gig — GigsFill is not processing this payment.' };
       window._artistEarnStatusTip = statusTip;
       // Jun 2026: split "transferred" into 3 sub-states using the
       // bank_settlement_status snapshot the payout poller writes hourly.
@@ -302,8 +302,9 @@ async function loadArtistEarningsHistory() {
       //   Past + non-terminal status: "Processing" orange (gig started, payout pending)
       //   Terminal: use status map (Paid green, Cancelled red)
       // free_trial is terminal — no money will ever move through GigsFill for
-      // this row. The Upcoming/Processing override doesn't apply; always
-      // display 🎟 Free Trial.
+      // this row. The Upcoming/Processing override doesn't apply; the label
+      // says who pays instead (and never that the venue is on a trial, which
+      // is between GigsFill and them).
       var TERMINAL = { paid:1, payment_cancelled:1, payment_failed:1, transfer_failed:1, free_trial:1, fee_accrued:1 };
       var displayStatus = statusMap[t.status] || 'Pending';
       var displayColor  = colorMap[t.status] || '#f59e0b';
@@ -487,9 +488,10 @@ function renderArtistEarningsTable() {
       // it opens the panel and the dropdown snaps back (2026-11-17, the
       // owner: *"have a small dropdown that says Pending (should be
       // default), Calculate Band Splits and Mark as Paid"*).
-      var _payerWord = t.payer === 'free_trial'
-        ? 'This venue is on a GigsFill free trial'
-        : 'This venue pays its artists directly';
+      // 2026-11-17: one sentence for both, naming neither arrangement. The
+      // owner: *"this info is not for anyone to know but me and the
+      // venue."* What the artist needs is who pays them, which this says.
+      var _payerWord = 'This venue pays its artists directly';
       html += '<td style="padding:10px;">'
         + '<select class="gf-dark-select" style="font-size:0.72rem;padding:5px 26px 5px 8px;"'
         + ' data-tooltip="' + _payerWord + ', so GigsFill never handles this money.&#10;'

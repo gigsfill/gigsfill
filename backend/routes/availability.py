@@ -44,14 +44,21 @@ def _other_band_commitments(db, artist_id: int, start: str, end: str):
     "unavailable" is worse than none, so this is computed on read and is
     always right.
 
-    Returns {day: [{user_id, name}]}. Deliberately nothing about WHICH band or
-    venue: unavailable is unavailable, and band A has no business being told
-    its singer is playing with band B.
+    Returns {day: [{user_id, name, with_artist}]}. `with_artist` is the band
+    they are playing with, and the CALLER must only ever reveal it to that
+    person about themselves: band A has no business being told its singer is
+    playing with band B. It is carried because the booker seeing their OWN
+    conflict was being told "you have this date blocked" and sent to an
+    availability page with nothing on it (2026-11-17) -- their own booking is
+    not a secret from them.
     """
     rows = db.execute(text(f"""
         SELECT date(g.date) AS day,
                eu.user_id AS user_id,
-               COALESCE(NULLIF(TRIM(u.first_name || ' ' || u.last_name), ''), u.email) AS name
+               COALESCE(NULLIF(TRIM(u.first_name || ' ' || u.last_name), ''), u.email) AS name,
+               a2.name AS with_artist,
+               v.venue_name AS with_venue,
+               COALESCE(gs.start_time, g.start_time) AS with_time
         FROM (
             SELECT user_id FROM artists WHERE id = :aid AND user_id IS NOT NULL
             UNION
@@ -69,6 +76,7 @@ def _other_band_commitments(db, artist_id: int, start: str, end: str):
         ) a2 ON a2.member_id = eu.user_id AND a2.id <> :aid
         JOIN gig_slots gs ON gs.artist_id = a2.id AND gs.status IN {_COMMITTED}
         JOIN gigs g ON g.id = gs.gig_id
+        LEFT JOIN venues v ON v.id = g.venue_id
         WHERE date(g.date) BETWEEN date(:s) AND date(:e)
 
         UNION
@@ -76,7 +84,10 @@ def _other_band_commitments(db, artist_id: int, start: str, end: str):
         -- Gigs booked outside GigsFill block the night just as firmly.
         SELECT date(x.date) AS day,
                eu.user_id AS user_id,
-               COALESCE(NULLIF(TRIM(u.first_name || ' ' || u.last_name), ''), u.email) AS name
+               COALESCE(NULLIF(TRIM(u.first_name || ' ' || u.last_name), ''), u.email) AS name,
+               NULL AS with_artist,
+               x.venue_name AS with_venue,
+               x.start_time AS with_time
         FROM (
             SELECT user_id FROM artists WHERE id = :aid AND user_id IS NOT NULL
             UNION
@@ -104,7 +115,10 @@ def _other_band_commitments(db, artist_id: int, start: str, end: str):
         # one unavailable person for this band; keep the first.
         if any(x["user_id"] == r["user_id"] for x in bucket):
             continue
-        bucket.append({"user_id": r["user_id"], "name": r["name"]})
+        bucket.append({"user_id": r["user_id"], "name": r["name"],
+                       "with_artist": r["with_artist"],
+                       "with_venue": r["with_venue"],
+                       "with_time": r["with_time"]})
     return out
 
 
@@ -117,10 +131,16 @@ def _member_blackouts_for_gig(db, artist_id: int, gig_date: str,
     when the drummer is out, so this never blocks; it only names who is away
     and lets the band decide.
 
-    Returns {user_id, name, scope, is_self, blackout_start, blackout_end,
-    reason}. The two blackout_* keys are the gig date repeated and reason is
-    always "": both are kept so the existing booking-precheck modal keeps
-    working without a rewrite.
+    Returns {user_id, name, scope, is_self, locked, with_artist,
+    blackout_start, blackout_end, reason}. The two blackout_* keys are the gig
+    date repeated and reason is always "": both are kept so the existing
+    booking-precheck modal keeps working without a rewrite.
+
+    `locked` marks a row DERIVED from a booking rather than a day somebody
+    marked off -- there is nothing to clear for one of those, which is why
+    the booking popup must not send its owner to the availability page
+    (2026-11-17). `with_artist` names the band, and is filled in only for the
+    person it is about.
 
     NOTE gigs.py imports this inside a try/except that falls back to an empty
     list, so if this function goes missing the warning silently stops
@@ -165,19 +185,33 @@ def _member_blackouts_for_gig(db, artist_id: int, gig_date: str,
     # whether or not they remembered to click the day — which is the point:
     # nobody has to maintain it.
     for p in _other_band_commitments(db, artist_id, gd, gd).get(gd, []):
+        _mine = (current_user_id is not None
+                 and p["user_id"] == current_user_id)
         prior = next((x for x in out if x["user_id"] == p["user_id"]), None)
         if prior:
             prior["locked"] = True
+            # Their own booking is not a secret from them -- see the privacy
+            # note on `_other_band_commitments`.
+            if _mine:
+                prior["with_artist"] = p.get("with_artist")
+                prior["with_venue"] = p.get("with_venue")
+                prior["with_time"] = p.get("with_time")
             continue
         out.append({
             "user_id": p["user_id"],
             "name": p["name"],
             "scope": "band",
             "locked": True,
+            # Only ever for the person themselves. Band A is told its singer
+            # is unavailable, never who with, where, or when -- what it needs
+            # is that the night is taken.
+            "with_artist": p["with_artist"] if _mine else None,
+            "with_venue": p.get("with_venue") if _mine else None,
+            "with_time": p.get("with_time") if _mine else None,
             "blackout_start": gd,
             "blackout_end": gd,
             "reason": "",
-            "is_self": (current_user_id is not None and p["user_id"] == current_user_id),
+            "is_self": _mine,
         })
     return out
 
