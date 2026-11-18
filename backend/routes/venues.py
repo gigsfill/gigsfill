@@ -81,16 +81,13 @@ def create_venue(data: dict, user=Depends(get_current_user), db=Depends(get_db))
         else:
             raise HTTPException(400, "This city is either misspelled or too small for our system. Please enter the closest big city to yours.")
     
-    # Check for duplicate venue name + city + state
-    if venue_name and city and state:
-        existing = db.execute(text("""
-            SELECT id FROM venues
-            WHERE LOWER(venue_name) = LOWER(:n) AND LOWER(city) = LOWER(:c) AND UPPER(state) = UPPER(:s)
-        """), {"n": venue_name, "c": city, "s": state}).first()
-        if existing:
-            raise HTTPException(409, f"A venue named '{venue_name}' already exists in {city}, {state}. If this is your venue, request access from your profile page.")
-
-    # Server-side duplicate guard: same name + city + state = duplicate
+    # Server-side duplicate guard: same name + city + state = duplicate.
+    #
+    # 2026-11-18 audit: there were two of these back to back, same query, two
+    # different closing sentences, and which one a user saw depended on
+    # whether they had filled in a city -- the first ran only when name, city
+    # AND state were all truthy. The identical pair was removed from `signup`
+    # in May 2026; this is the copy left behind. See routes/artists.py.
     dup_v = db.execute(text("""
         SELECT v.id, v.venue_name, v.city, v.state
         FROM venues v

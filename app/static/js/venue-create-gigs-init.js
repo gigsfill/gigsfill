@@ -879,11 +879,38 @@ window.showRecentMessages = function() {
 };
 
 
-// Check if venue already reviewed an artist — update button label if so
+// Every Rate Artist button on this page passes through here: gate it on a
+// night that actually happened, then label it for a review that already
+// exists.
+//
+// 2026-11-17, the owner: *"Only artists that have completed a gig should be
+// shown the Rate Venue button, and vice versa... Put a gate on it,
+// everywhere this button is shown."* Three of this page's four Rate Artist
+// surfaces had no gate of their own -- the gig-details slot row, the
+// edit-gig artist row, and `_injectVenueActionButtons` -- and each builds its
+// button from slot data that says nothing about whether the date has passed.
+// Rather than repeat a date comparison in three places and have them drift,
+// the gate lives on the one call all of them already make, and it asks the
+// server: `/api/reviews/eligibility` answers from `reviews.has_completed_gig`,
+// the same function the POST enforces, so the button and the endpoint cannot
+// disagree about one pair.
+//
+// A definite "no" hides the button. An unreadable answer (offline, 5xx)
+// leaves it as the caller built it: the POST refuses on its own, and making
+// a dropped request erase the Edit Review button for a night a venue really
+// did host would be the worse failure.
 window._checkAndMarkArtistReviewed = async function(btn, artistId) {
   try {
     const venueId = window.venueId || new URLSearchParams(window.location.search).get('venue_id');
     if (!venueId || !artistId) return;
+    try {
+      const elig = await fetch('/api/reviews/eligibility?venue_id=' + encodeURIComponent(venueId) +
+                               '&artist_id=' + encodeURIComponent(artistId), { credentials: 'include' });
+      if (elig.ok) {
+        const e = await elig.json();
+        if (e && e.eligible === false) { btn.style.display = 'none'; return; }
+      }
+    } catch(e) { /* unreadable: leave the button as built, the POST still refuses */ }
     const res = await fetch('/api/venues/' + venueId + '/artists/' + artistId + '/review', { credentials: 'include' });
     if (!res.ok) return;
     const data = await res.json();

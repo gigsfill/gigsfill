@@ -25,13 +25,40 @@ router = APIRouter()
 MAX_BROADCAST_RECIPIENTS = 100
 BROADCAST_RATE = "5/minute"
 
-def check_venue_access(venue_id: int, user_id: int, db) -> bool:
-    """Check if user has access to venue (owner OR via entity_users)"""
+def _venue_access_ok(db, venue_id: int, user_id: int) -> bool:
+    """Access to this venue (owner OR via entity_users), as a bool.
+
+    2026-11-18 audit. This was named `check_venue_access` and took
+    `(venue_id, user_id, db)` -- the same name as `backend.utils.
+    check_venue_access(db, venue_id, user_id)`, which RAISES instead of
+    answering. Three functions in the tree carried that name and two
+    different signatures, and the collision had already bitten: the Jul 2026
+    "audit fix" below rewrote one call site to the utils ARGUMENT ORDER while
+    the utils FUNCTION was not the one in scope, so `db` arrived where
+    `venue_id` was expected and `DELETE /api/venue-emails/history/{id}`
+    raised `AttributeError: 'int' object has no attribute 'execute'` on every
+    call. The Delete button in the Email Center's history list has been
+    answering "Could not delete: Internal Server Error" ever since.
+
+    So: renamed, because a different contract deserves a different name, and
+    `db` first, because every other access helper in the tree takes it first
+    and a uniform order is what makes the mistake impossible rather than
+    merely documented. The endpoints here keep their own refusal messages,
+    which is why this answers rather than raising.
+
+    `deleted_at IS NULL` matches utils: a tombstoned venue sends no mail and
+    changes no settings.
+    """
     access = db.execute(
         text("""
             SELECT 1 FROM venues v
-            LEFT JOIN entity_users eu ON eu.entity_type = 'venue' AND eu.entity_id = v.id AND eu.user_id = :uid
-            WHERE v.id = :vid AND (v.user_id = :uid OR eu.user_id = :uid)
+            WHERE v.id = :vid AND v.deleted_at IS NULL AND (
+                v.user_id = :uid
+                OR EXISTS (SELECT 1 FROM entity_users eu
+                            WHERE eu.entity_type = 'venue'
+                              AND eu.entity_id = v.id
+                              AND eu.user_id = :uid)
+            )
         """),
         {"vid": venue_id, "uid": user_id}
     ).scalar()
@@ -81,7 +108,7 @@ async def send_venue_email(
         raise HTTPException(400, "Message too long (max 5000 characters)")
 
     # Verify user has access to this venue (owner OR entity_users)
-    if not check_venue_access(venue_id, user.id, db):
+    if not _venue_access_ok(db, venue_id, user.id):
         raise HTTPException(403, "You don't have permission to send emails from this venue")
 
     # BUG FIX (Jul 2026 audit): scope the recipient list. Previously a venue
@@ -276,7 +303,7 @@ def get_venue_email_history(
     # Build query based on whether venue_id is provided
     if venue_id:
         # Verify user has access to this venue (owner OR entity_users)
-        if not check_venue_access(venue_id, user.id, db):
+        if not _venue_access_ok(db, venue_id, user.id):
             raise HTTPException(403, "You don't have permission to view this venue's email history")
         
         history = db.execute(
@@ -342,7 +369,7 @@ def delete_venue_email_history_item(
 
     FIX (May 2026): allow venues to clean up their email history list. Auth
     requirement: requester must have access to the venue this email was sent
-    from (owner OR entity_users). Verified via check_venue_access() against
+    from (owner OR entity_users), checked against
     the row's venue_id, not just user_id, so a venue's secondary users can
     also clean up shared history.
     """
@@ -353,12 +380,17 @@ def delete_venue_email_history_item(
     if not row:
         raise HTTPException(404, "Email history row not found")
 
-    # Audit fix (Jul 2026): args were in the wrong order (real signature:
-    # `check_venue_access(db, venue_id, user_id)`) AND the return value
-    # was treated as a bool but the helper raises on failure / returns
-    # None on success. Endpoint was previously broken — either 500 on
-    # arg mis-type or 403 for everyone.
-    check_venue_access(db, row["venue_id"], user.id)
+    # Jul 2026 rewrote this to `check_venue_access(db, venue_id, user_id)`,
+    # which is the signature of the helper in `backend.utils` -- and not the
+    # one this module had in scope, whose own `check_venue_access` took
+    # `(venue_id, user_id, db)`. So `db` landed in `venue_id`, `user.id`
+    # landed in `db`, and the next line called `.execute()` on an int: a 500
+    # on every delete, for every venue, from then until 2026-11-18. The
+    # local helper is `_venue_access_ok(db, ...)` now and this one raises,
+    # which is what the endpoint wants -- there is no message of its own
+    # here, and a refusal is a refusal.
+    from backend.utils import check_venue_access as _require_venue
+    _require_venue(db, row["venue_id"], user.id)
 
     db.execute(text("DELETE FROM venue_email_history WHERE id = :eid"), {"eid": email_id})
     db.commit()
@@ -470,7 +502,7 @@ def get_venue_email_notifications(
     db=Depends(get_db)
 ):
     """Get automated email notification settings for a venue"""
-    if not check_venue_access(venue_id, user.id, db):
+    if not _venue_access_ok(db, venue_id, user.id):
         raise HTTPException(403, "Access denied")
     
     rows = db.execute(
@@ -572,7 +604,7 @@ def save_venue_email_notifications(
     db=Depends(get_db)
 ):
     """Save automated email notification settings for a venue"""
-    if not check_venue_access(venue_id, user.id, db):
+    if not _venue_access_ok(db, venue_id, user.id):
         raise HTTPException(403, "Access denied")
     
     for key, val in data.items():

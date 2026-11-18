@@ -14,6 +14,23 @@ logger = logging.getLogger("gigsfill.artists")
 
 router = APIRouter()
 
+
+def _default_booking_contact(db, user_id: int) -> str:
+    """"First Last - email - phone", the string `signup` writes.
+
+    Spelled the same way here so an act created from the profile page's
+    "add another" modal reads identically to one created at signup -- the
+    venue-side UI prints this field verbatim.
+    """
+    row = db.execute(text(
+        "SELECT first_name, last_name, email, phone FROM users WHERE id = :uid"
+    ), {"uid": user_id}).mappings().first()
+    if not row:
+        return ""
+    name = f"{row['first_name'] or ''} {row['last_name'] or ''}".strip()
+    return f"{name} - {row['email'] or ''} - {row['phone'] or ''}"
+
+
 # -----------------------------
 # CREATE (WITH ARTIST TYPE)
 # -----------------------------
@@ -52,20 +69,16 @@ def create_artist(data: dict, user=Depends(get_current_user), db=Depends(get_db)
         else:
             raise HTTPException(400, "This city is either misspelled or too small for our system. Please enter the closest big city to yours.")
     
-    # Check for duplicate name + city + state
+    # Server-side duplicate guard: same name + city + state = duplicate.
+    #
+    # 2026-11-18 audit: there were TWO of these, back to back, with the same
+    # query and two different closing sentences -- "request access from your
+    # profile page" and "request access from the profile owner". The first
+    # only ran when name, city AND state were all truthy, so which wording a
+    # user saw depended on whether they had filled in a city. The same
+    # duplicated pair was removed from `signup` in May 2026 for the same
+    # reason; this is the copy that was left behind. One guard, one sentence.
     artist_name = (data.get("name") or "").strip()
-    if artist_name and city and state:
-        existing = db.execute(text("""
-            SELECT id FROM artists
-            WHERE LOWER(name) = LOWER(:n) AND LOWER(city) = LOWER(:c) AND UPPER(state) = UPPER(:s)
-        """), {"n": artist_name, "c": city, "s": state}).first()
-        if existing:
-            raise HTTPException(409, f"An artist named '{artist_name}' already exists in {city}, {state}. If this is your artist, request access from your profile page.")
-
-    # v81: Include city, state, bio, booking_contact
-    # v91: Include latitude, longitude
-    # Server-side duplicate guard: same name + city + state = duplicate
-    artist_name = data.get("name", "").strip()
     dup = db.execute(text("""
         SELECT a.id, a.name, a.city, a.state
         FROM artists a
@@ -87,7 +100,14 @@ def create_artist(data: dict, user=Depends(get_current_user), db=Depends(get_db)
         latitude=latitude,
         longitude=longitude,
         bio=data.get("bio"),
-        booking_contact=data.get("booking_contact")
+        # 2026-11-18 audit: fall back to the same string `signup` builds, so
+        # an act created from the profile page's "add another" modal cannot
+        # end up with no way for a venue to reach it. The modal does send
+        # one (the selected contact's full text), but a caller that omits it
+        # used to get NULL, and the artist profile then shows no contact at
+        # all -- on an act that is otherwise ready to be booked.
+        booking_contact=(data.get("booking_contact")
+                         or _default_booking_contact(db, user.id))
     )
     db.add(artist)
     db.commit()
@@ -238,9 +258,20 @@ def get_artist(artist_id: int, user=Depends(get_current_user), db=Depends(get_db
 # ACCESS CHECK (for frontend — returns 200 if caller owns this artist, 403 if not)
 # -----------------------------
 @router.get("/api/artists/{artist_id}/access-check")
-def check_artist_access(artist_id: int, user=Depends(get_current_user), db=Depends(get_db)):
+def artist_access_check(artist_id: int, user=Depends(get_current_user), db=Depends(get_db)):
     """Returns 200 if the logged-in user owns (or has entity_users access to) this artist.
-    Returns 403 otherwise. Used by the frontend to gate artist-specific pages."""
+    Returns 403 otherwise. Used by the frontend to gate artist-specific pages.
+
+    2026-11-18 audit: renamed off `check_artist_access`, which is also the
+    name of `backend.utils.check_artist_access(db, artist_id, user_id)` --
+    the raising gate three functions in this very module import, one at a
+    time, inside their own bodies. That function-local import was the only
+    thing keeping the two apart: a module-level `from backend.utils import
+    check_artist_access` would have been shadowed by this endpoint, and a
+    call written in the utils order would have passed a Session where this
+    one reads `artist_id`. The route path is unchanged -- it is what the
+    frontend calls; only the Python name moved.
+    """
     from sqlalchemy import text as _t
     row = db.execute(
         _t("""
@@ -1185,7 +1216,7 @@ def delete_artist_preview(artist_id: int, user=Depends(get_current_user), db=Dep
 
     # BUG FIX (Jul 2026 audit): access-gate BEFORE the tombstone short-circuit
     # so a random logged-in user can't confirm whether a given id is
-    # tombstoned via the response shape. Since check_artist_access itself now
+    # tombstoned via the response shape. Since utils.check_artist_access now
     # rejects tombstones, we bypass it and manually check ownership +
     # entity_users for the tombstone case.
     is_owner = (row["user_id"] == user.id)

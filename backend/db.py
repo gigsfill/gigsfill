@@ -456,6 +456,17 @@ def setup_database():
         # in addition to email. Sent via the carrier's email-to-SMS
         # gateway — no Twilio account required.
         "sms_notifications_enabled INTEGER DEFAULT 0",
+        # 2026-11-18 audit: the carrier itself was declared NOWHERE. It was
+        # created lazily by `routes/me.py` (on the SMS-preferences read) and
+        # by `routes/emails.py` (on save), so it existed on this database
+        # only because somebody had once opened that screen. But
+        # `email_service.py` reads `SELECT phone, sms_carrier FROM users` on
+        # EVERY notification email, so on a fresh install every single send
+        # logged an SMS dispatch error -- caught, so the email still went --
+        # and SMS could not work at all until someone happened to visit the
+        # preferences page. Declared here, where the schema lives, so no
+        # reader depends on a lazy ALTER having run first.
+        "sms_carrier VARCHAR",
     ])
 
     # ==========================================
@@ -922,78 +933,19 @@ def setup_database():
         "require_same_day_approval INTEGER DEFAULT 1",
     ])
 
-    # 2026-08-10: one-shot backfill for require_same_day_approval — copy
-    # each venue's owner email_preferences row into the new column so
-    # existing behavior is preserved on deploy. Guarded by a marker in
-    # platform_settings so it only runs once per install. New venues
-    # created after this migration inherit the DEFAULT (1 = require).
-    try:
-        _marker = cursor.execute(
-            "SELECT setting_value FROM platform_settings WHERE setting_key = 'backfill_require_same_day_approval_done'"
-        ).fetchone()
-        if not _marker:
-            # Owner's explicit opt-out (enabled=0) → 0. Anyone else (no row / enabled=1) → 1.
-            cursor.execute("""
-                UPDATE venues
-                SET require_same_day_approval = COALESCE(
-                    (SELECT ep.enabled FROM email_preferences ep
-                     WHERE ep.user_id = venues.user_id
-                       AND ep.notification_type = 'venue_booking_approval_request'
-                     LIMIT 1),
-                    1
-                )
-                WHERE deleted_at IS NULL
-            """)
-            _n = cursor.rowcount or 0
-            cursor.execute(
-                "INSERT INTO platform_settings (setting_key, setting_value) VALUES ('backfill_require_same_day_approval_done', 'true')"
-            )
-            # Commit here so the marker sticks even if a later step in
-            # setup_database raises. Without this the marker was rolled
-            # back on the first deploy and the backfill would rerun on
-            # every restart — idempotent for the UPDATE, but noisy.
-            conn.commit()
-            import logging as _lg
-            _lg.getLogger("gigsfill.db").info(
-                f"[MIGRATION] backfilled require_same_day_approval on {_n} venues from owner email prefs"
-            )
-    except Exception as _mig_err:
-        import logging as _lg
-        _lg.getLogger("gigsfill.db").warning(
-            f"[MIGRATION] require_same_day_approval backfill skipped: {_mig_err}"
-        )
+    # 2026-08-10: two one-shot data migrations for require_same_day_approval
+    # used to live here, ~1,000 lines above the CREATE TABLE for
+    # `platform_settings` they both read their "already done" marker from.
+    # On an existing install that was invisible. On a FRESH one, both raised
+    # "no such table: platform_settings", were swallowed by their own
+    # except-and-warn, and left no marker -- so the first boot of a new
+    # deploy printed two [MIGRATION] ... skipped warnings and the work only
+    # happened on the second restart. They are empty on a new database, so
+    # nothing was lost; the warnings were alarming for no reason and the
+    # order was wrong. Moved below the settings seeding (2026-11-18), which
+    # is where both tables they touch exist. Same family as the
+    # venue_email_notifications ALTER ordering, fixed the same day.
 
-    # 2026-08-10: retire the per-user opt-out for the approval-request
-    # email. It's now fully venue-scoped — the venue-level
-    # require_same_day_approval toggle is the only control. Stale
-    # email_preferences rows for this notification_type would otherwise
-    # silently suppress the email for users who had opted out under the
-    # old model, with no way to opt back in (since the UI row is gone).
-    # One-shot delete, guarded by its own marker so the DELETE runs
-    # exactly once.
-    try:
-        _marker2 = cursor.execute(
-            "SELECT setting_value FROM platform_settings WHERE setting_key = 'retire_venue_booking_approval_request_pref_done'"
-        ).fetchone()
-        if not _marker2:
-            cursor.execute(
-                "DELETE FROM email_preferences WHERE notification_type = 'venue_booking_approval_request'"
-            )
-            _dn = cursor.rowcount or 0
-            cursor.execute(
-                "INSERT INTO platform_settings (setting_key, setting_value) VALUES ('retire_venue_booking_approval_request_pref_done', 'true')"
-            )
-            conn.commit()
-            import logging as _lg
-            _lg.getLogger("gigsfill.db").info(
-                f"[MIGRATION] deleted {_dn} stale venue_booking_approval_request email prefs "
-                "(notification is now fully venue-scoped)"
-            )
-    except Exception as _mig2_err:
-        import logging as _lg
-        _lg.getLogger("gigsfill.db").warning(
-            f"[MIGRATION] retire_venue_booking_approval_request skipped: {_mig2_err}"
-        )
     
     # ==========================================
     # GIG_SLOTS — every gig has one or more slots
@@ -2112,6 +2064,79 @@ def setup_database():
             )
         except sqlite3.IntegrityError:
             pass  # Setting already exists
+
+    # 2026-08-10: one-shot backfill for require_same_day_approval — copy
+    # each venue's owner email_preferences row into the new column so
+    # existing behavior is preserved on deploy. Guarded by a marker in
+    # platform_settings so it only runs once per install. New venues
+    # created after this migration inherit the DEFAULT (1 = require).
+    try:
+        _marker = cursor.execute(
+            "SELECT setting_value FROM platform_settings WHERE setting_key = 'backfill_require_same_day_approval_done'"
+        ).fetchone()
+        if not _marker:
+            # Owner's explicit opt-out (enabled=0) → 0. Anyone else (no row / enabled=1) → 1.
+            cursor.execute("""
+                UPDATE venues
+                SET require_same_day_approval = COALESCE(
+                    (SELECT ep.enabled FROM email_preferences ep
+                     WHERE ep.user_id = venues.user_id
+                       AND ep.notification_type = 'venue_booking_approval_request'
+                     LIMIT 1),
+                    1
+                )
+                WHERE deleted_at IS NULL
+            """)
+            _n = cursor.rowcount or 0
+            cursor.execute(
+                "INSERT INTO platform_settings (setting_key, setting_value) VALUES ('backfill_require_same_day_approval_done', 'true')"
+            )
+            # Commit here so the marker sticks even if a later step in
+            # setup_database raises. Without this the marker was rolled
+            # back on the first deploy and the backfill would rerun on
+            # every restart — idempotent for the UPDATE, but noisy.
+            conn.commit()
+            import logging as _lg
+            _lg.getLogger("gigsfill.db").info(
+                f"[MIGRATION] backfilled require_same_day_approval on {_n} venues from owner email prefs"
+            )
+    except Exception as _mig_err:
+        import logging as _lg
+        _lg.getLogger("gigsfill.db").warning(
+            f"[MIGRATION] require_same_day_approval backfill skipped: {_mig_err}"
+        )
+
+    # 2026-08-10: retire the per-user opt-out for the approval-request
+    # email. It's now fully venue-scoped — the venue-level
+    # require_same_day_approval toggle is the only control. Stale
+    # email_preferences rows for this notification_type would otherwise
+    # silently suppress the email for users who had opted out under the
+    # old model, with no way to opt back in (since the UI row is gone).
+    # One-shot delete, guarded by its own marker so the DELETE runs
+    # exactly once.
+    try:
+        _marker2 = cursor.execute(
+            "SELECT setting_value FROM platform_settings WHERE setting_key = 'retire_venue_booking_approval_request_pref_done'"
+        ).fetchone()
+        if not _marker2:
+            cursor.execute(
+                "DELETE FROM email_preferences WHERE notification_type = 'venue_booking_approval_request'"
+            )
+            _dn = cursor.rowcount or 0
+            cursor.execute(
+                "INSERT INTO platform_settings (setting_key, setting_value) VALUES ('retire_venue_booking_approval_request_pref_done', 'true')"
+            )
+            conn.commit()
+            import logging as _lg
+            _lg.getLogger("gigsfill.db").info(
+                f"[MIGRATION] deleted {_dn} stale venue_booking_approval_request email prefs "
+                "(notification is now fully venue-scoped)"
+            )
+    except Exception as _mig2_err:
+        import logging as _lg
+        _lg.getLogger("gigsfill.db").warning(
+            f"[MIGRATION] retire_venue_booking_approval_request skipped: {_mig2_err}"
+        )
 
     # 2026-10-06: derive the two-sided fee from the legacy single percent +
     # split mode, once, for databases that predate them. Done here rather
@@ -3557,6 +3582,21 @@ def setup_database():
             FOREIGN KEY (sender_user_id) REFERENCES users(id)
         )
     """)
+    # 2026-11-18 audit: both of these were created only by
+    # `routes/messages.py:_ensure_gig_messages_table`, a lazy ALTER that runs
+    # on four of its own endpoints -- so on a fresh install they existed only
+    # once somebody had opened a message thread. `routes/gig_modal.py` reads
+    # `sender_entity_id` without triggering that ensure, inside a try/except,
+    # which on a new database quietly answered "no prior messages" for every
+    # artist. Declared here so the column exists before any reader asks.
+    #   sender_entity_id — the artist_id or venue_id that sent it, so a thread
+    #                      belongs to an ENTITY and not just a user login.
+    #   target_artist_id — for venue→artist messages, which artist it is for,
+    #                      which is what keeps a multi-slot gig's threads apart.
+    _add_columns(c4, "gig_messages", [
+        "sender_entity_id INTEGER",
+        "target_artist_id INTEGER",
+    ])
     # One-time backfill: which SIDE an old preferred-status notification
     # belongs to (2026-11-17).
     #

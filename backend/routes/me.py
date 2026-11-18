@@ -401,10 +401,27 @@ def get_my_artist(user=Depends(get_current_user), db=Depends(get_db)):
 
 @router.get("/api/my-venue")
 def get_my_venue(user=Depends(get_current_user), db=Depends(get_db)):
+    """The caller's first OWNED venue, in the shape this endpoint promised.
+
+    2026-11-18 audit. This read `venue.name` and
+    `venue.booking_frequency_days`, and the model has neither -- the columns
+    are `venue_name` and `artist_frequency_days` -- so it raised
+    AttributeError and returned 500 to every venue owner who asked, while
+    answering `null` to everyone else. Which is why it has no caller: a
+    caller would have seen the 500.
+
+    Kept, not deleted, because it is reachable and an endpoint that is
+    reachable should not crash. But it is the narrow one: owner rows only,
+    the first by id, and nothing about the other entities a multi-entity
+    account controls. `/api/my/venues` is the one the pages use, and the one
+    to reach for -- it honours `entity_users` and `display_order`.
+    """
     venue = db.query(Venue).filter(Venue.user_id == user.id).first()
     if not venue:
         return None
-    return {"id": venue.id, "name": venue.name, "description": venue.description, "booking_frequency_days": venue.booking_frequency_days}
+    return {"id": venue.id, "name": venue.venue_name,
+            "description": venue.description,
+            "booking_frequency_days": venue.artist_frequency_days}
 
 @router.get("/api/me/delete-preview")
 def delete_preview(user=Depends(get_current_user), db=Depends(get_db)):

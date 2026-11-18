@@ -176,7 +176,16 @@ def sync_w9_to_stripe_connect(db, artist_id: int) -> dict:
                     "creation via build_stripe_individual_from_w9()."}
 
 
-def _check_artist_access(artist_id, user_id, db):
+def _check_artist_access(db, artist_id, user_id):
+    """Access to this act, as a bool.
+
+    2026-11-18 audit: `db` moved to the front. It used to be last, which made
+    this module the second argument convention in the tree for a name one
+    character away from `backend.utils.check_artist_access(db, ...)`. The
+    first convention cost four months of 500s on the Email Center's delete
+    button (see venue_emails._venue_access_ok). Every access helper takes the
+    session first now, and tests/test_access_helper_signatures.py says so.
+    """
     return db.execute(
         text("""SELECT 1 FROM artists a WHERE a.id = :aid AND (a.user_id = :uid
             OR EXISTS (SELECT 1 FROM entity_users eu WHERE eu.entity_type = 'artist' AND eu.entity_id = a.id AND eu.user_id = :uid))"""),
@@ -184,7 +193,9 @@ def _check_artist_access(artist_id, user_id, db):
     ).first()
 
 
-def _check_venue_access(venue_id, user_id, db):
+def _check_venue_access(db, venue_id, user_id):
+    """Access to this venue, as a bool. See `_check_artist_access` for why
+    `db` comes first."""
     return db.execute(
         text("""SELECT 1 FROM venues v WHERE v.id = :vid AND (v.user_id = :uid
             OR EXISTS (SELECT 1 FROM entity_users eu WHERE eu.entity_type = 'venue' AND eu.entity_id = v.id AND eu.user_id = :uid))"""),
@@ -197,7 +208,7 @@ def _check_venue_access(venue_id, user_id, db):
 # ==========================================
 @router.get("/api/artists/{artist_id}/w9")
 def get_artist_w9(artist_id: int, user=Depends(get_current_user), db=Depends(get_db)):
-    if not _check_artist_access(artist_id, user.id, db):
+    if not _check_artist_access(db, artist_id, user.id):
         raise HTTPException(403, "Access denied")
 
     current_year = _current_tax_year(db)
@@ -240,7 +251,7 @@ def get_artist_w9(artist_id: int, user=Depends(get_current_user), db=Depends(get
 # ==========================================
 @router.put("/api/artists/{artist_id}/w9")
 def save_artist_w9(artist_id: int, data: dict, user=Depends(get_current_user), db=Depends(get_db)):
-    if not _check_artist_access(artist_id, user.id, db):
+    if not _check_artist_access(db, artist_id, user.id):
         raise HTTPException(403, "Access denied")
 
     # Required-on-create fields — tin is validated separately below since
@@ -323,7 +334,7 @@ def save_artist_w9(artist_id: int, data: dict, user=Depends(get_current_user), d
 # ==========================================
 @router.post("/api/artists/{artist_id}/w9/recertify")
 def recertify_artist_w9(artist_id: int, user=Depends(get_current_user), db=Depends(get_db)):
-    if not _check_artist_access(artist_id, user.id, db):
+    if not _check_artist_access(db, artist_id, user.id):
         raise HTTPException(403, "Access denied")
     
     current_year = _current_tax_year(db)
@@ -435,7 +446,7 @@ def get_artist_w9_status(artist_id: int, user=Depends(get_current_user), db=Depe
 # ==========================================
 @router.get("/api/venues/{venue_id}/tax-settings")
 def get_venue_tax_settings(venue_id: int, user=Depends(get_current_user), db=Depends(get_db)):
-    if not _check_venue_access(venue_id, user.id, db):
+    if not _check_venue_access(db, venue_id, user.id):
         raise HTTPException(403, "Access denied")
     settings = db.execute(text("SELECT * FROM venue_tax_settings WHERE venue_id = :vid"), {"vid": venue_id}).mappings().first()
     return dict(settings) if settings else {"venue_id": venue_id, "require_w9": 0}
@@ -446,7 +457,7 @@ def get_venue_tax_settings(venue_id: int, user=Depends(get_current_user), db=Dep
 # ==========================================
 @router.put("/api/venues/{venue_id}/tax-settings")
 def update_venue_tax_settings(venue_id: int, data: dict, user=Depends(get_current_user), db=Depends(get_db)):
-    if not _check_venue_access(venue_id, user.id, db):
+    if not _check_venue_access(db, venue_id, user.id):
         raise HTTPException(403, "Access denied")
     
     require_w9 = 1 if data.get("require_w9") else 0
@@ -476,7 +487,7 @@ def venue_requires_w9(venue_id: int, db=Depends(get_db)):
 # ==========================================
 @router.post("/api/venues/{venue_id}/generate-1099s")
 def generate_1099s(venue_id: int, data: dict, user=Depends(get_current_user), db=Depends(get_db)):
-    if not _check_venue_access(venue_id, user.id, db):
+    if not _check_venue_access(db, venue_id, user.id):
         raise HTTPException(403, "Access denied")
     
     tax_year = data.get("tax_year", _current_tax_year(db) - 1)
@@ -569,7 +580,7 @@ def generate_1099s(venue_id: int, data: dict, user=Depends(get_current_user), db
 # ==========================================
 @router.get("/api/venues/{venue_id}/1099s")
 def get_venue_1099s(venue_id: int, tax_year: int = None, user=Depends(get_current_user), db=Depends(get_db)):
-    if not _check_venue_access(venue_id, user.id, db):
+    if not _check_venue_access(db, venue_id, user.id):
         raise HTTPException(403, "Access denied")
     if not tax_year:
         tax_year = _current_tax_year(db) - 1
@@ -584,7 +595,7 @@ def get_venue_1099s(venue_id: int, tax_year: int = None, user=Depends(get_curren
 # ==========================================
 @router.get("/api/venues/{venue_id}/1099s/{record_id}")
 def get_1099_detail(venue_id: int, record_id: int, user=Depends(get_current_user), db=Depends(get_db)):
-    if not _check_venue_access(venue_id, user.id, db):
+    if not _check_venue_access(db, venue_id, user.id):
         raise HTTPException(403, "Access denied")
     record = db.execute(text("SELECT * FROM tax_1099s WHERE id = :rid AND venue_id = :vid"), {"rid": record_id, "vid": venue_id}).mappings().first()
     if not record:
@@ -597,7 +608,7 @@ def get_1099_detail(venue_id: int, record_id: int, user=Depends(get_current_user
 # ==========================================
 @router.post("/api/venues/{venue_id}/1099s/{record_id}/send")
 def send_1099(venue_id: int, record_id: int, user=Depends(get_current_user), db=Depends(get_db)):
-    if not _check_venue_access(venue_id, user.id, db):
+    if not _check_venue_access(db, venue_id, user.id):
         raise HTTPException(403, "Access denied")
     
     record = db.execute(text("SELECT * FROM tax_1099s WHERE id = :rid AND venue_id = :vid"), {"rid": record_id, "vid": venue_id}).mappings().first()
@@ -691,7 +702,7 @@ def send_1099(venue_id: int, record_id: int, user=Depends(get_current_user), db=
 # ==========================================
 @router.post("/api/venues/{venue_id}/1099s/send-all")
 def send_all_1099s(venue_id: int, data: dict, user=Depends(get_current_user), db=Depends(get_db)):
-    if not _check_venue_access(venue_id, user.id, db):
+    if not _check_venue_access(db, venue_id, user.id):
         raise HTTPException(403, "Access denied")
     
     tax_year = data.get("tax_year", _current_tax_year(db) - 1)
@@ -716,7 +727,7 @@ def send_all_1099s(venue_id: int, data: dict, user=Depends(get_current_user), db
 # ==========================================
 @router.get("/api/artists/{artist_id}/1099s")
 def get_artist_1099s(artist_id: int, user=Depends(get_current_user), db=Depends(get_db)):
-    if not _check_artist_access(artist_id, user.id, db):
+    if not _check_artist_access(db, artist_id, user.id):
         raise HTTPException(403, "Access denied")
     records = db.execute(text("""
         SELECT * FROM tax_1099s WHERE artist_id = :aid AND status = 'sent' ORDER BY tax_year DESC, venue_name

@@ -383,7 +383,10 @@ def test_payment_method_endpoint_does_not_hide_unknown_types():
     otherwise would prompt the venue to add a second one."""
     src = STRIPE_CONNECT.read_text()
     idx = src.index("def get_venue_payment_method")
-    block = src[idx:idx + 3000]
+    # To the next route, not a fixed 3,000 characters: a docstring added to
+    # this endpoint (2026-11-18, when it gained its access check) pushed the
+    # branch past that window and failed a test about a different thing.
+    block = src[idx:src.index("\n@router.", idx)]
     tail = block[block.index("unrendered payment method type"):]
     assert '"has_card": True' in tail
 

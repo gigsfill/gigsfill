@@ -137,11 +137,31 @@ def review_eligibility(venue_id: int, artist_id: int,
                        user=Depends(get_current_user), db=Depends(get_db)):
     """Whether this pair may review each other yet.
 
-    For a surface that holds neither list payload's flag. Readable by either
-    side of the pair -- it says nothing but yes or no about two ids the caller
-    already has -- and the answer is the same one the POSTs enforce, from the
-    same function.
+    For a surface whose payload carries no eligibility flag of its own. The
+    venue page's Rate Artist buttons are built from slot data in four places
+    and gated here, through `_checkAndMarkArtistReviewed`, so the one answer
+    is the one the POSTs enforce -- `has_completed_gig`, the same function --
+    and a button cannot disagree with its endpoint about one pair.
+
+    Readable by either SIDE of the pair, and by nobody else. It is one bit
+    about two ids, but the bit is "did this artist play this venue", and an
+    unreviewed past booking is not otherwise public: a logged-in stranger
+    could have walked the id space with it. Access to either entity is
+    enough, because either entity is entitled to know whether it may rate
+    the other.
     """
+    allowed = False
+    for _check, _eid in ((check_venue_access, venue_id),
+                         (check_artist_access, artist_id)):
+        try:
+            _check(db, int(_eid), user.id)
+            allowed = True
+            break
+        except HTTPException:
+            continue
+    if not allowed:
+        raise HTTPException(403, "Not authorized for either side of this pair")
+
     ok = has_completed_gig(db, venue_id, artist_id)
     return {"eligible": ok,
             "reason": None if ok else "no completed gig at this venue"}

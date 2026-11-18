@@ -560,9 +560,23 @@ def verify_ach_microdeposits(venue_id: int, data: dict,
 
 @router.get("/api/stripe/venue/{venue_id}/payment-method")
 def get_venue_payment_method(venue_id: int, user=Depends(get_current_user), db=Depends(get_db)):
-    """Get venue's saved card info"""
-    stripe, keys = init_stripe(db)
-    
+    """Get venue's saved card info.
+
+    2026-11-18 audit. This had NO access check: `venue_id` came off the path
+    and the only requirement was a session, so any logged-in account could
+    read any venue's card brand, last four, expiry and `pm_` id -- the same
+    hole that `connect-status` had on the artist side. `check_venue_access`
+    covers the owner and every `entity_users` row, which is who the Payments
+    tab is for.
+
+    `init_stripe` moved below the early return for the same reason it did on
+    the artist side: a venue with no payment method on file needs no Stripe
+    call to be told so, and on an install whose keys are not entered yet
+    (a fresh deploy) the eager call turned the Payments tab into a 500.
+    """
+    from backend.utils import check_venue_access
+    check_venue_access(db, venue_id, user.id)
+
     settings = db.execute(
         text("SELECT stripe_customer_id, stripe_payment_method_id FROM entity_payment_settings WHERE entity_type = 'venue' AND entity_id = :vid"),
         {"vid": venue_id}
@@ -570,7 +584,8 @@ def get_venue_payment_method(venue_id: int, user=Depends(get_current_user), db=D
     
     if not settings or not settings.get("stripe_payment_method_id"):
         return {"has_card": False}
-    
+
+    stripe, keys = init_stripe(db)
     try:
         pm = stripe.PaymentMethod.retrieve(settings["stripe_payment_method_id"])
     except Exception as e:
@@ -2660,7 +2675,28 @@ def get_gig_transaction_status(gig_id: int, user=Depends(get_current_user), db=D
       - Adds `cancellable_count`: how many artist_payout children are still
         in 'scheduled' state (i.e. cancel button has work to do).
         0 → frontend hides the button entirely.
+
+    2026-11-18 audit: gated. It took `gig_id` off the path and asked only for
+    a session, and what it answers is money -- the charge amount, the status,
+    the free-text cancel reason somebody typed, and the minute the sweep
+    fires. Every caller is a venue page (`venue.create-gigs.js`, three of
+    them) deciding whether to show Cancel Payment, so the gate is the
+    venue's: owner or staff, via `entity_users`. The artist's side of the
+    same money is `/api/stripe/artist/{id}/transactions`, which has always
+    been gated on the act.
+
+    A gig that does not exist answers the same "nothing scheduled" as a gig
+    with no transaction, rather than 404 -- it is the same answer the caller
+    already handles, and it tells a stranger nothing about which ids exist.
     """
+    _row = db.execute(
+        text("SELECT venue_id FROM gigs WHERE id = :gid"), {"gid": gig_id}
+    ).mappings().first()
+    if not _row:
+        return {"has_transaction": False, "cancellable_count": 0}
+    from backend.utils import check_venue_access
+    check_venue_access(db, int(_row["venue_id"]), user.id)
+
     # Parent venue_charge: drives the deadline + already-cancelled banner.
     parent = db.execute(
         text("""SELECT id, status, scheduled_process_at, amount_cents, cancel_reason

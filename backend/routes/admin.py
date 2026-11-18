@@ -1079,13 +1079,43 @@ if __name__ == "__main__":
         return (False, str(e))
 
 
-@router.get("/api/email-templates/export")
+@router.post("/api/email-templates/export")
 def export_email_templates(admin=Depends(check_admin), db=Depends(get_db)):
-    """Manual trigger for the file-export helper above."""
+    """Manual trigger for the file-export helper above.
+
+    POST, not GET (2026-11-18). This rewrites `backend/email_templates.py`
+    from the database -- it is the most destructive write in the admin API,
+    because the file is what `_populate_email_templates()` copies BACK into
+    the database on every restart. As a GET it would run on anything that
+    merely fetches the URL with an admin session: a browser prefetch, a
+    link preview, a bookmark sync, an open tab being restored, a script
+    walking the admin routes. One such fetch replaced 3,983 lines of this
+    file with the contents of an unrelated database, and only `git` made
+    that recoverable.
+
+    Nothing else about it changes. `admin-templates.js:exportAllTemplates`
+    sends POST; the GET below exists so a cached copy of that page says
+    something useful instead of silently doing nothing.
+    """
     ok, info = _export_email_templates_to_disk(db)
     if not ok:
         raise HTTPException(500, f"Operation failed: {info}")
     return {"status": "ok", "message": f"Exported {info} templates to backend/email_templates.py", "count": info}
+
+
+@router.get("/api/email-templates/export")
+def export_email_templates_get_is_refused(admin=Depends(check_admin)):
+    """A GET here used to do the write. It does nothing now, deliberately.
+
+    Kept as a route rather than left to 405 so that a stale admin page gets
+    a sentence a human can act on, and so the next person to wonder why the
+    method changed finds the reason next to the endpoint.
+    """
+    raise HTTPException(
+        405,
+        "Exporting templates to disk is a POST now — a GET could be fired by "
+        "a browser prefetch and overwrite backend/email_templates.py. "
+        "Reload the admin page and press Export again.")
 
 # ==========================================
 # PAYMENT SETTINGS

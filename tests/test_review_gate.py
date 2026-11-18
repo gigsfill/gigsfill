@@ -337,3 +337,103 @@ def test_a_review_token_is_itself_proof_of_a_completed_gig():
     callers = {l.split(":")[0] for l in out.splitlines()
                if "def generate_review_token" not in l}
     assert callers <= {"backend/scheduler.py"}, callers
+
+
+# ── the eligibility endpoint: who may ask, and who asks ───────────────────
+
+def test_either_side_of_the_pair_may_ask(seeded):
+    """The venue page's buttons ask as the venue; the same answer has to be
+    readable by the act, because either entity is entitled to know whether it
+    may rate the other."""
+    _gig(seeded, 986, "2026-11-01")
+    assert rv.review_eligibility(venue_id=98, artist_id=98,
+                                 user=VENUE_USER, db=seeded)["eligible"] is True
+    assert rv.review_eligibility(venue_id=98, artist_id=98,
+                                 user=ARTIST_USER, db=seeded)["eligible"] is True
+
+
+def test_a_stranger_cannot_walk_the_id_space(seeded):
+    """2026-11-18 audit. The endpoint took both ids from the query string and
+    asked only for a session: any logged-in account could have enumerated
+    "did this artist play this venue" across every pair. One bit, but an
+    unreviewed past booking is not otherwise public."""
+    _gig(seeded, 987, "2026-11-01")
+    stranger = type("U", (), {"id": 832, "is_admin": "false",
+                              "email": "nobody@example.com"})()
+    with pytest.raises(HTTPException) as e:
+        rv.review_eligibility(venue_id=98, artist_id=98,
+                              user=stranger, db=seeded)
+    assert e.value.status_code == 403
+
+
+def test_a_secondary_user_of_either_entity_may_ask(seeded):
+    """`entity_users` rows are the multi-user accounts; the helpers already
+    pass for them and this must not be narrower than the page it serves."""
+    _gig(seeded, 988, "2026-11-01")
+    seeded.execute(text("INSERT OR IGNORE INTO users (id, first_name, "
+                        "last_name, email, password_hash, is_admin) VALUES "
+                        "(833, 'S', 'Staff', 'staff@example.com', 'x', "
+                        "'false')"))
+    seeded.execute(text("INSERT INTO entity_users (entity_type, entity_id, "
+                        "user_id, role) VALUES ('venue', 98, 833, 'admin')"))
+    seeded.commit()
+    staff = type("U", (), {"id": 833, "is_admin": "false",
+                           "email": "staff@example.com"})()
+    assert rv.review_eligibility(venue_id=98, artist_id=98,
+                                 user=staff, db=seeded)["eligible"] is True
+
+
+def test_the_venue_pages_rate_buttons_all_run_through_the_gate():
+    """Every Rate Artist button on `venue-create-gigs.html` is built from slot
+    data that says nothing about whether the date has passed. Three of the
+    four surfaces had no gate of their own; what they share is one call, so
+    the gate lives there and this is what keeps a fifth surface from
+    skipping it."""
+    helper = pathlib.Path(ROOT, "app/static/js/venue-create-gigs-init.js").read_text()
+    fn = helper[helper.index("window._checkAndMarkArtistReviewed"):]
+    fn = fn[:fn.index("\n};")]
+    assert "/api/reviews/eligibility" in fn, (
+        "the shared gate must ask the server, not re-compare dates")
+    assert "e.eligible === false" in fn and "display = 'none'" in fn, (
+        "a definite no has to hide the button")
+    # Fails OPEN on an unreadable answer, deliberately: the POST refuses on
+    # its own, and a dropped request must not erase Edit Review for a night
+    # the venue really did host.
+    assert fn.index("eligibility") < fn.index("/artists/"), (
+        "ask about eligibility before spending a request on the label")
+
+    for rel in ("app/static/js/venue.create-gigs.js",
+                "app/static/js/my-artists.js"):
+        src = pathlib.Path(ROOT, rel).read_text()
+        built = src.count("_rateArtistBtn'")       # created as an element
+        built += src.count("class=\"_rateArtistBtn\"")  # built as HTML
+        if not built:
+            continue
+        assert "_checkAndMarkArtistReviewed" in src, rel
+
+
+def test_the_gate_is_not_only_the_button():
+    """The docstring is the reason the endpoint exists; if a later edit
+    deletes the POST-side check and keeps this one, the stars still move."""
+    src = pathlib.Path(ROOT, "backend/routes/reviews.py").read_text()
+    # Each of the four write paths calls the same function.
+    for fn_name in ("def submit_review", "def submit_general_review",
+                    "def submit_venue_review", "def submit_venue_review_general"):
+        i = src.index(fn_name)
+        body = src[i:i + 4000]
+        assert "has_completed_gig(" in body, fn_name
+
+
+def test_the_gate_runs_against_a_real_dom():
+    """tests/js/review_gate_dom.js drives the real helper: hidden on no,
+    kept on yes, relabelled when a review exists, and left alone when the
+    answer cannot be read."""
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        pytest.skip("node not available")
+    res = subprocess.run(["node", "tests/js/review_gate_dom.js"],
+                         capture_output=True, text=True, timeout=120,
+                         cwd=ROOT)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "FAIL" not in res.stdout, res.stdout

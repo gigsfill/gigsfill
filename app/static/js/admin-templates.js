@@ -358,7 +358,10 @@
   // ── Export all templates ──────────────────────────────────────────────────
   window.exportAllTemplates = async function () {
     try {
-      const r = await fetch('/api/email-templates/export', { credentials: 'include' });
+      // POST: this rewrites backend/email_templates.py from the DB, so it
+      // must not be reachable by anything that merely fetches a URL
+      // (prefetch, link preview, restored tab). See admin.py.
+      const r = await fetch('/api/email-templates/export', { method: 'POST', credentials: 'include' });
       if (!r.ok) throw new Error(await r.text());
       const data = await r.json();
       window._adminToast(data.message || '✓ Templates exported successfully', 'rgba(16,185,129,0.8)');
