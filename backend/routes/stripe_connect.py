@@ -4116,6 +4116,28 @@ async def stripe_webhook(request: Request, db=Depends(get_db)):
                     conn.commit()
                     logger.warning(f"Webhook payment_intent.payment_failed: txn {txn['id']} (PI {pi_id}) → charge_retry")
 
+                    # The venue's activity row (2026-11-18). An ACH return
+                    # arrives ONLY here -- days after the debit started,
+                    # asynchronously -- so without this call a bank payment
+                    # that bounced left no trace in the feed at all, and a
+                    # card decline caught asynchronously left none either.
+                    # `_notify_venue_charge_failed` claims an atomic
+                    # once-only key in `gig_email_log`, so this and the
+                    # scheduler's own retry cannot both write a copy.
+                    try:
+                        from backend.payout_scheduler import (
+                            _notify_venue_charge_failed as _wh_charge_failed)
+                        _full_f = conn.execute(
+                            "SELECT * FROM transactions WHERE id = ?",
+                            (txn["id"],)).fetchone()
+                        if _full_f and txn["venue_id"]:
+                            _wh_charge_failed(conn, _full_f, txn["venue_id"],
+                                              reason, final=False)
+                    except Exception as _nfe:
+                        logger.error(
+                            f"async charge-failure notice failed for txn "
+                            f"{txn['id']}: {_nfe}")
+
                     _wh_admin_alert(conn, f"Async Payment Failed — {txn['venue_name']}",
                         f"""<p>A card charge failed asynchronously (caught via webhook).</p>
                         <ul>

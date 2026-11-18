@@ -916,7 +916,16 @@ async function loadEmailPreferences() {
       // sent. No per-user opt-out.
       'venue_contract_sign_needed':    { title: 'Contract Signed',          desc: 'When an Artist signs a contract and needs your countersignature' },
       'venue_payment_charged':         { title: 'Payment Charged',          desc: 'When your card is charged for a gig booking' },
-      'transfer_failed_venue':         { title: 'Payment Failed',           desc: 'When a charge to your card fails' },
+      // 2026-11-18: relabelled. This key is `transfer_failed_venue`, and
+      // the template it governs reads "You were charged $X but the transfer
+      // to the artist failed" — it is the artist's PAYOUT bouncing, not
+      // your card being declined. It said "When a charge to your card
+      // fails", which is a different event entirely and the one event with
+      // no preference at all: the decline and suspension emails are
+      // hardcoded and deliberately ungated, because you do not opt out of
+      // "we could not take your money". So a venue switching this off was
+      // muting the artist-payout notice while still getting every decline.
+      'transfer_failed_venue':         { title: 'Artist Payout Issue',      desc: 'When you were charged but the payout to the artist failed' },
       'venue_preferred_request':       { title: 'Preferred Request',        desc: 'When an Artist requests preferred status' },
       'venue_preferred_approved':      { title: 'Preferred Approved',       desc: 'When you approve a preferred request' },
       'venue_preferred_denied':        { title: 'Preferred Denied',         desc: 'When you deny a preferred request' },

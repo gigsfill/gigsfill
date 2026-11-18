@@ -57,6 +57,15 @@ There is no JS build step or linter — frontend is vanilla JS served as static 
 
 All three need consistent transaction cleanup, flyer cleanup, and `last_cancelled_artist_id` handling. To verify which fired in production: `journalctl -u gigsfill --since "5 minutes ago" | grep -E "/api/gigs/.+/(cancel|with-slots)"`.
 
+**A raw `conn.execute` row is a `sqlite3.Row` — bracket-index it, never `.get`.**
+`row["col"]`, with `"col" in row.keys()` when the column may be absent. `.get`
+belongs to dicts and SQLAlchemy `.mappings()` rows. The last one to forget was a
+*logging* line in `_handle_charge_failure`'s final branch, sitting between the
+suspension commit and the emails — so a venue's third declined charge would have
+suspended them and then raised, telling neither the venue nor the artists, and
+aborting that hour's whole payout sweep. It had never run, because nothing had
+ever failed three times.
+
 **`is_admin` is TEXT (`'true'`/`'false'`), not boolean.** Canonical check: `str(user.is_admin).lower() in ('true', '1')`. Never `not user.is_admin` — the literal string `'false'` is truthy in Python and would pass an admin gate. (One such bug shipped to production; see Changelog 2026-05-04.)
 
 **A card charge is synchronous; an ACH debit is not.** A card settles inline off

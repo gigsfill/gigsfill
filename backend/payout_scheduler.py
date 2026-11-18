@@ -1399,6 +1399,108 @@ def _transfer_to_artists(conn, stripe, payout_rows, charge_id, venue_id, parent_
 
 
 
+def _claim_once(conn, gig_id, venue_id, key):
+    """True the first time this (gig, key) is claimed, False ever after.
+
+    `gig_email_log` has UNIQUE(gig_id, notification_key), so the claim is
+    ATOMIC -- which matters because the charge-failure paths are reached
+    from two processes: the scheduler's daily retry and the API's
+    `payment_intent.payment_failed` webhook. A SELECT over `notifications`
+    would race between them, and would also re-fire after the venue
+    deleted the row from their own feed.
+
+    `INSERT OR IGNORE` is translated to `ON CONFLICT DO NOTHING` on
+    Postgres (`db.py:182`), and `rowcount` is 0/1 on both engines.
+    """
+    if not gig_id or not venue_id:
+        return False
+    try:
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO gig_email_log "
+            "(gig_id, venue_id, notification_key, sent_at) "
+            "VALUES (?, ?, ?, datetime('now'))", (gig_id, venue_id, key))
+        getattr(conn, "connection", conn).commit()
+        return (cur.rowcount or 0) > 0
+    except Exception as e:
+        logger.warning(f"claim '{key}' for gig {gig_id} failed: {e}")
+        return False
+
+
+def _notify_venue_charge_failed(conn, txn, venue_id, reason, final=False):
+    """The venue's activity row when its charge fails (2026-11-18).
+
+    It had the emails and nothing else: a declined card left no trace in
+    the Activity Center, which is the one place a venue looks to find out
+    what happened to its money.
+
+    **Two rows per charge, maximum, on the state TRANSITIONS rather than
+    the attempts.** `MAX_CHARGE_ATTEMPTS` is 3 and retries fire daily, so a
+    row per attempt would be three near-identical entries for one event --
+    and attempt 2 is not news, nothing changed and the venue already knows.
+    What IS news is the first failure (fix your card, we retry tomorrow)
+    and giving up (we could not collect, you are suspended, the artists
+    have been told), which have different consequences.
+
+    Not gated on any email preference: these two emails are deliberately
+    ungated too, because "we could not take your money" and "your venue is
+    suspended" are not messages you opt out of.
+    """
+    try:
+        gig_id = txn["gig_id"] if "gig_id" in txn.keys() else None
+        key = ("venue_payment_suspended" if final else "venue_payment_failed")
+        if not _claim_once(conn, gig_id, venue_id, key):
+            return
+        _cents = (txn["venue_charge_cents"] if "venue_charge_cents" in txn.keys() else None) \
+            or (txn["amount_cents"] if "amount_cents" in txn.keys() else None) or 0
+        _amt = f"${_cents / 100:,.2f}"
+        try:
+            from backend.services import gig_artists as _ga
+            _acts = _ga.name_list(_ga.slots_on_raw(conn, gig_id)) or "the artist"
+            _plural = len(_ga.names(_ga.slots_on_raw(conn, gig_id))) > 1
+        except Exception:
+            _acts, _plural = "the artist", False
+        _when = ""
+        try:
+            _d = conn.execute("SELECT date FROM gigs WHERE id = ?", (gig_id,)).fetchone()
+            if _d and _d["date"]:
+                _when = f" for the {format_email_date(_d['date'])} gig"
+        except Exception:
+            pass
+        # A Stripe decline message is free text and can be long; the
+        # Activity Center row is one line.
+        _why = (str(reason or "").strip())[:120]
+
+        if final:
+            title = "Venue Suspended"
+            msg = (f"We could not collect {_amt}{_when} after "
+                   f"{MAX_CHARGE_ATTEMPTS} attempts, so this venue is suspended "
+                   f"and hidden from artists. {_acts} "
+                   f"{'have' if _plural else 'has'} been told. Add a valid card "
+                   f"in the Payments tab to reactivate.")
+        else:
+            title = "Payment Failed"
+            msg = (f"We could not charge {_amt}{_when}. We will try again "
+                   f"tomorrow — update your card in the Payments tab so "
+                   f"{_acts} {'get' if _plural else 'gets'} paid.")
+        if _why:
+            msg += f" ({_why})"
+
+        from backend.db import SessionLocal as _SLf
+        from backend.services.notification_service import create_notification as _cn
+        from backend.utils import get_all_entity_users as _gaeu
+        _ndb = _SLf()
+        try:
+            for _u in _gaeu(_ndb, "venue", venue_id):
+                _cn(_ndb, _u["user_id"], key, title, msg,
+                    gig_id=gig_id, venue_id=venue_id)
+            _ndb.commit()
+        finally:
+            _ndb.close()
+        logger.info(f"Venue {venue_id} notified in-app: {key} (gig {gig_id})")
+    except Exception as e:
+        logger.warning(f"venue charge-failure notification failed: {e}")
+
+
 def _handle_charge_failure(conn, txn, venue_id, attempts, reason, tz):
     """Handle a failed charge attempt — retry or suspend"""
     txn_id = txn["id"]
@@ -1423,49 +1525,80 @@ def _handle_charge_failure(conn, txn, venue_id, attempts, reason, tz):
         # is a $50 minor failure or a $5k high-stakes one — and which gig
         # and artist were affected.
         _amount_str = f"${(txn['amount_cents'] or 0)/100:.2f}"
+        # 2026-11-18: these two were `txn.get('gig_id')` / `txn.get('artist_id')`.
+        # `txn` is a sqlite3.Row, which has NO `.get` -- bracket indexing only,
+        # the trap this file warns about in four other places. So this line
+        # raised AttributeError, and it sits between the suspension commit and
+        # the notices: the venue was suspended and marked `payment_failed`,
+        # then nothing told the venue OR the artists, and the exception
+        # unwound the whole `for txn in pending` loop to the function-level
+        # handler -- aborting that hour's sweep for every other venue too.
+        # Latent, never executed: no row in this database has ever reached
+        # `payment_failed`, which is exactly why nobody hit it.
+        _g_id = txn["gig_id"] if "gig_id" in txn.keys() else None
+        _a_id = txn["artist_id"] if "artist_id" in txn.keys() else None
         logger.error(
             f"Txn {txn_id}: FAILED final ({new_attempts}/{MAX_CHARGE_ATTEMPTS}) "
-            f"amount={_amount_str} gig_id={txn.get('gig_id')} artist_id={txn.get('artist_id')} "
+            f"amount={_amount_str} gig_id={_g_id} artist_id={_a_id} "
             f"venue_id={venue_id} reason={reason} — venue suspended"
         )
         _send_charge_failed_email(conn, txn, reason)
         _send_venue_suspended_email(conn, venue_id, reason)
-        # Audit fix (May 2026 part 10): notify the artist if a fully_signed
-        # contract is now backed by a permanently-failed charge. Previously
-        # the contract was "legally executed" in our DB but money never
-        # moved — the artist would show up to perform with no warning that
-        # the venue's payment had bounced. This notification gives them a
-        # heads-up so they can chase the venue / contact support.
+        _notify_venue_charge_failed(conn, txn, venue_id, reason, final=True)
+        # Audit fix (May 2026 part 10): notify the artist when a
+        # permanently-failed charge sits under a gig they are booked on.
+        # The contract would otherwise be "legally executed" in our DB with
+        # no money behind it, and the artist would show up to perform with
+        # no warning that the venue's payment had bounced.
+        #
+        # 2026-11-18: this reached only acts with a `fully_signed` contract,
+        # while `_send_charge_failed_email` above emails EVERY act on the
+        # gig (fixed earlier the same day -- it used to email nobody). So
+        # the email and the activity row disagreed about who gets told: an
+        # act with a contract still pending got the mail saying the venue
+        # had been suspended and nothing in their feed. Every act gets a
+        # row now, and the ones holding a signed contract keep the stronger
+        # wording, because for them the obligation is already in force.
         try:
             _gig_id = txn["gig_id"] if "gig_id" in txn.keys() else None
             if _gig_id:
-                _signed = conn.execute("""
-                    SELECT gc.id, gc.artist_id FROM gig_contracts gc
-                    WHERE gc.gig_id = ? AND gc.status = 'fully_signed'
-                """, (_gig_id,)).fetchall()
-                if _signed:
+                from backend.services import gig_artists as _ga_f
+                _acts_f = _ga_f.taken(_ga_f.slots_on_raw(conn, _gig_id))
+                _signed_ids = {
+                    (r["artist_id"] if "artist_id" in r.keys() else r[0])
+                    for r in conn.execute(
+                        "SELECT artist_id FROM gig_contracts WHERE gig_id = ? "
+                        "AND status = 'fully_signed'", (_gig_id,)).fetchall()}
+                if _acts_f:
                     from backend.db import SessionLocal as _SLp
                     from backend.services.notification_service import create_notification as _cn
                     from backend.utils import get_all_entity_users as _gaeu
                     _ndb = _SLp()
                     try:
-                        for _sc in _signed:
-                            _aid = _sc["artist_id"] if "artist_id" in _sc.keys() else _sc[1]
+                        for _slot in _acts_f:
+                            _aid = _slot.get("artist_id")
                             if not _aid:
                                 continue
-                            for _u in _gaeu(_ndb, "artist", _aid):
-                                _cn(_ndb, _u["user_id"], "contract_charge_failed",
-                                    "Venue payment failed on your signed gig",
+                            if _aid in _signed_ids:
+                                _msg_f = (
                                     "We could not collect payment from the venue on a gig you have a "
                                     "fully signed contract for. Please reach out to the venue or contact "
                                     "GigsFill support before the gig date — the contract is still in force "
-                                    "but the venue's account is suspended.",
+                                    "but the venue's account is suspended.")
+                            else:
+                                _msg_f = (
+                                    "We could not collect payment from the venue on a gig you are booked "
+                                    "on, and their account is suspended. Please reach out to the venue or "
+                                    "contact GigsFill support before the gig date.")
+                            for _u in _gaeu(_ndb, "artist", _aid):
+                                _cn(_ndb, _u["user_id"], "contract_charge_failed",
+                                    "Venue payment failed on your gig", _msg_f,
                                     gig_id=_gig_id, artist_id=_aid)
                         _ndb.commit()
                     finally:
                         _ndb.close()
         except Exception as _ne:
-            logger.warning(f"contract-charge-fail notification fan-out failed for txn {txn_id}: {_ne}")
+            logger.warning(f"charge-fail notification fan-out failed for txn {txn_id}: {_ne}")
     else:
         # Audit fix (May 2026 part 8): write retry_at in NAIVE UTC to match the
         # scheduler's SELECT (line 134: `AND t.scheduled_process_at <= ?` with
@@ -1483,6 +1616,11 @@ def _handle_charge_failure(conn, txn, venue_id, attempts, reason, tz):
         conn.commit()
         logger.error(f"Txn {txn_id}: Charge failed, retry {new_attempts}/{MAX_CHARGE_ATTEMPTS} scheduled for {retry_at} UTC")
         _send_venue_payment_warning(conn, txn, venue_id, new_attempts)
+        # Once, on the first failure. Attempt 2 is not news -- nothing has
+        # changed and the venue was told yesterday -- and three rows for
+        # one declined card is the wall of near-duplicates the Activity
+        # Center groups other notifications to avoid.
+        _notify_venue_charge_failed(conn, txn, venue_id, reason, final=False)
 
 
 def scheduler_loop():
