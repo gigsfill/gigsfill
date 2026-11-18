@@ -331,17 +331,22 @@ def save_venue_payment_method(venue_id: int, data: dict, user=Depends(get_curren
         {"pmid": payment_method_id, "vid": venue_id, "now": utcnow_naive()}
     )
     
-    # Reactivate venue if it was suspended
-    db.execute(
-        text("""UPDATE venues SET payment_status = 'active', 
-                payment_suspended_at = NULL, payment_suspension_reason = NULL
-                WHERE id = :vid AND payment_status = 'suspended'"""),
-        {"vid": venue_id}
-    )
-    
+    # Reactivate the venue AND collect what it still owes.
+    #
+    # 2026-11-18: this lifted `payment_status` and stopped there. A
+    # `payment_failed` transaction is terminal -- the hourly sweep reads
+    # `('scheduled','charge_retry')` only -- so a venue could fail three
+    # charges, get suspended, add a working card, get its whole site back,
+    # and the artist who played was still never paid. Nobody was told to
+    # press the manual admin re-fire, because nobody was told at all.
+    from backend.services.venue_suspension import reinstate_for_payment_method
+    _re = reinstate_for_payment_method(db, venue_id, "card saved")
+
     db.commit()
-    
-    return {"ok": True, "reactivated": True}
+
+    return {"ok": True, "reactivated": True,
+            "suspension_lifted": _re["lifted"],
+            "charges_requeued": len(_re["requeued"])}
 
 
 @router.post("/api/stripe/venue/{venue_id}/ach-pending-verification")
@@ -3957,6 +3962,28 @@ async def stripe_webhook(request: Request, db=Depends(get_db)):
                         f"Webhook setup_intent.succeeded: venue {venue_id} bank account "
                         f"verified via microdeposits — {pm_id} is now the active method"
                     )
+
+                    # 2026-11-18: this path never lifted the suspension. The
+                    # only `payment_status = 'active'` write in this file was
+                    # in `save_venue_payment_method`, so a venue suspended for
+                    # a failed charge that then set up a bank account through
+                    # microdeposits had a working payment method and stayed
+                    # suspended forever. Same call as the card path, so both
+                    # also re-queue the charges the artists are waiting on.
+                    try:
+                        from backend.services.venue_suspension import (
+                            reinstate_for_payment_method)
+                        _rr = reinstate_for_payment_method(
+                            db, venue_id, "bank account verified")
+                        db.commit()
+                        if _rr["lifted"] or _rr["requeued"]:
+                            logger.info(
+                                f"Venue {venue_id}: ACH verify lifted="
+                                f"{_rr['lifted']} requeued={len(_rr['requeued'])}"
+                            )
+                    except Exception as _re:
+                        logger.error(
+                            f"Venue {venue_id}: reinstate after ACH verify failed: {_re}")
 
                     # Tell them they can book. Without this the venue is left
                     # watching a Stripe page with no word from us.

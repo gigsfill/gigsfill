@@ -2623,7 +2623,22 @@ document.addEventListener("DOMContentLoaded", async () => {
       headers: { "Content-Type": "application/json" },
       ...options
     });
-    if (!res.ok) throw new Error(await res.text());
+    if (!res.ok) {
+      // Read FastAPI's {"detail": "..."} rather than throwing the raw body.
+      // Every refusal from this file used to surface as the whole JSON
+      // envelope, braces and all; the suspension gate (2026-11-18) made
+      // that visible, since its message is a full sentence telling the
+      // venue what to do next. See the api-globals.js helpers CLAUDE.md
+      // points at — same contract, local copy.
+      const body = await res.text();
+      let msg = body;
+      try {
+        const j = JSON.parse(body);
+        if (j && j.detail) msg = typeof j.detail === "string"
+          ? j.detail : JSON.stringify(j.detail);
+      } catch (_) {}
+      throw new Error(msg || `Request failed (${res.status})`);
+    }
     return res.json();
   }
 

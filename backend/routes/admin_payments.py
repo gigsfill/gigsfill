@@ -529,7 +529,12 @@ def payment_stats(
             SUM(CASE WHEN t.status = 'payment_cancelled'   THEN 1 ELSE 0 END) as cancelled,
             SUM(CASE WHEN t.status = 'disputed'            THEN 1 ELSE 0 END) as disputed,
             SUM(CASE WHEN t.status = 'free_trial'          THEN 1 ELSE 0 END) as free_trial,
-            SUM(CASE WHEN t.status IN ('transfer_failed','charge_retry','pending_transfer') THEN 1 ELSE 0 END) as needs_attention
+            -- 2026-11-18: `payment_failed` was missing. It is the TERMINAL
+            -- charge state -- three attempts failed, the venue is
+            -- suspended and an artist is unpaid -- and it was the one
+            -- status the needs-attention counter did not count, so the
+            -- worst case was the invisible one.
+            SUM(CASE WHEN t.status IN ('payment_failed','transfer_failed','charge_retry','pending_transfer') THEN 1 ELSE 0 END) as needs_attention
         FROM transactions t
         JOIN gigs g ON t.gig_id = g.id
         WHERE COALESCE(t.transaction_type, 'single') IN ('venue_charge','single','free_trial','payment_cancelled')

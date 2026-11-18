@@ -66,6 +66,12 @@ suspended them and then raised, telling neither the venue nor the artists, and
 aborting that hour's whole payout sweep. It had never run, because nothing had
 ever failed three times.
 
+**A venue suspension is enforced in `services/venue_suspension.py`, not by the frontend.** `venues.payment_status = 'suspended'` used to be almost cosmetic: it hid the venue and dropped its gigs from the artist calendar, but no endpoint read it and the lockout was a modal on one page. 13 obligation-creating endpoints in `routes/gigs.py` now call `block_if_suspended` / `block_gig_if_suspended`; cancelling, denying, `booked_edit_gig`, contract signing and everything on Payments stay open **on purpose**, and `tests/test_a_suspension_that_actually_suspends.py` asserts both lists. Exemption is `billing_mode.card_required` — never a bespoke `is_test` check. The gate falls OPEN on a lookup error, deliberately. When adding an endpoint that commits a venue to paying, add the gate and add it to `GATED` in that test.
+
+**`payment_failed` is terminal — nothing retries it.** The sweep reads `status IN ('scheduled','charge_retry')` only. Anything that makes a venue able to pay again must call `venue_suspension.reinstate_for_payment_method`, which lifts the suspension *and* re-queues the charges; lifting the flag alone gives the venue its site back and leaves the artist unpaid forever. There are **two** payment-method paths and they are easy to half-fix: `save_venue_payment_method` (card) and the `setup_intent.succeeded` webhook (ACH microdeposits).
+
+**Never interleave `_claim_once` with an open ORM session.** `_claim_once` writes through the raw sqlite connection; `create_notification` writes through a `SessionLocal` that holds its transaction until the commit. Claiming inside a loop that is also writing notifications means the session blocks the next claim, SQLite returns "database is locked", and `_claim_once` answers False — so the work is silently skipped with only a WARNING. Claim everything first, then open the session. See `_warn_artists_on_upcoming_gigs`.
+
 **`is_admin` is TEXT (`'true'`/`'false'`), not boolean.** Canonical check: `str(user.is_admin).lower() in ('true', '1')`. Never `not user.is_admin` — the literal string `'false'` is truthy in Python and would pass an admin gate. (One such bug shipped to production; see Changelog 2026-05-04.)
 
 **A card charge is synchronous; an ACH debit is not.** A card settles inline off

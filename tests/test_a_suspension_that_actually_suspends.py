@@ -1,0 +1,910 @@
+"""The suspension was a modal on one page, and nobody was ever told.
+
+2026-11-18, the owner: *"what happens after the venue declines and they
+don't fix it? that third attempt, if it fails, we should automatically turn
+their site off... i think we alert the artist as well... And, Admin should
+be notified also."*
+
+Three separate holes, all of them here:
+
+**1. `payment_status = 'suspended'` enforced nothing.** It hid the venue
+from the public list and dropped its gigs out of the artist calendar, and
+`venue-payment-guard.js` put a modal over `venue-create-gigs.html` -- but
+no endpoint anywhere read the flag. A venue could close the modal, or open
+any other venue page, and keep posting gigs, blasting artists and approving
+bookings GigsFill had already proved it could not collect for. The gate now
+lives in `services/venue_suspension.py` and runs server side.
+
+**2. Admin was never told.** An artist *transfer* failing alerts admin; a
+zero-pay booking notifies every admin; a venue's card dying three times,
+the venue being suspended and an artist going unpaid alerted nobody. The
+Payments Console's `needs_attention` counter did not even count
+`payment_failed` -- the terminal state was the one it left out.
+
+**3. `payment_failed` was terminal.** The hourly sweep reads
+`('scheduled','charge_retry')`, so a venue could fix its card, get its
+whole site back, and the artist who played was *still* never paid. Adding a
+payment method now re-queues the charges, on both the card path and the ACH
+microdeposit path -- which never lifted the suspension at all.
+
+The shape of the enforcement is the owner's decision, 2026-11-18:
+**freeze, never cancel.** A signed contract stays in force and nobody loses
+a date they already agreed to over an expired card. What makes that safe is
+that every act holding a future date there is told, and told now, rather
+than the morning after they play.
+"""
+import ast
+import datetime as _dt
+import os
+import pathlib
+import sqlite3
+
+import pytest
+from fastapi import HTTPException
+
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture(scope="module")
+def fresh():
+    """Production's own schema, built in a subprocess."""
+    import subprocess
+    import sys
+    import tempfile
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    tmp = tempfile.mkdtemp(prefix="gigsfill-susp-")
+    path = os.path.join(tmp, "susp.db")
+    r = subprocess.run(
+        [sys.executable, "-c",
+         "import os, sys; sys.path.insert(0, %r); os.environ['GIGSFILL_DB_PATH'] = %r;"
+         "from backend.db import setup_database; setup_database()" % (str(ROOT), path)],
+        cwd=str(ROOT), capture_output=True, text=True, timeout=600)
+    assert r.returncode == 0, r.stdout + r.stderr
+    # WAL + a real busy timeout. Production runs WAL; without it here the
+    # SQLAlchemy session's read transaction blocks the raw connection the
+    # scheduler functions write through, and the failure surfaces as
+    # "database is locked" three tests later.
+    _w = sqlite3.connect(path, timeout=30)
+    _w.execute("PRAGMA journal_mode=WAL")
+    _w.commit()
+    _w.close()
+    engine = create_engine("sqlite:///" + path,
+                           connect_args={"timeout": 30})
+    yield {"path": path, "Session": sessionmaker(bind=engine)}
+    engine.dispose()
+
+
+def _seed_cast(path):
+    """Venues in every state the gate has to tell apart. Idempotent."""
+    conn = sqlite3.connect(path, timeout=20)
+    conn.executescript("""
+        INSERT OR IGNORE INTO users (id, first_name, last_name, email, password, is_admin)
+        VALUES (8801, 'Ac','Tive',  'active@susp.test',  'h', 'false'),
+               (8802, 'Sus','Pended','susp@susp.test',   'h', 'false'),
+               (8803, 'De', 'Mo',   'demo@susp.test',    'h', 'false'),
+               (8804, 'Tri','Al',   'trial@susp.test',   'h', 'false'),
+               (8805, 'Ar', 'Tist',  'artist@susp.test', 'h', 'false'),
+               (8806, 'Ar2','Tist',  'artist2@susp.test','h', 'false'),
+               (8807, 'Ad', 'Min',   'admin@susp.test',  'h', 'true');
+        INSERT OR IGNORE INTO venues (id, user_id, venue_name, city, state, payment_status)
+        VALUES (8901, 8801, 'Paying Room',  'Austin', 'TX', 'active');
+        INSERT OR IGNORE INTO venues
+            (id, user_id, venue_name, city, state, payment_status,
+             payment_suspension_reason, payment_suspended_at)
+        VALUES (8902, 8802, 'Bounced Room', 'Austin', 'TX', 'suspended',
+                'Payment failed: Your card was declined.', '2026-11-17 10:00:00');
+        INSERT OR IGNORE INTO venues
+            (id, user_id, venue_name, city, state, payment_status,
+             payment_suspension_reason, is_test)
+        VALUES (8903, 8803, 'Demo Room', 'Austin', 'TX', 'suspended',
+                'No payment card on file', 1);
+        INSERT OR IGNORE INTO venues
+            (id, user_id, venue_name, city, state, payment_status,
+             payment_suspension_reason)
+        VALUES (8904, 8804, 'Trial Room', 'Austin', 'TX', 'suspended',
+                'No payment card on file');
+        -- A free trial is payments_suspended with a NULL billing_mode.
+        INSERT OR IGNORE INTO venue_payment_overrides
+            (venue_id, payments_suspended, billing_mode, notes)
+        VALUES (8904, 1, NULL, 'free trial');
+        INSERT OR IGNORE INTO artists (id, user_id, name, city, state)
+        VALUES (8951, 8805, 'Dry County',  'Austin', 'TX'),
+               (8952, 8806, 'Low Ceiling', 'Austin', 'TX');
+    """)
+    conn.commit()
+    conn.close()
+
+
+@pytest.fixture
+def db(fresh):
+    _seed_cast(fresh["path"])
+    # The schema is built once per module, so every test shares the file. The
+    # notification feed and the dedup log are the two tables these tests
+    # assert emptiness on, so they start each test empty -- otherwise
+    # "nobody was told" passes or fails on what the last test left behind.
+    c = sqlite3.connect(fresh["path"], timeout=20)
+    c.executescript("DELETE FROM notifications; DELETE FROM gig_email_log;")
+    c.commit()
+    c.close()
+    s = fresh["Session"]()
+    yield s
+    s.rollback()
+    s.close()
+
+
+def _raw(path):
+    conn = sqlite3.connect(path, timeout=30)
+    conn.execute("PRAGMA busy_timeout=30000")
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+# ══ 1. the gate ═══════════════════════════════════════════════════════════
+
+def test_a_paying_venue_is_never_blocked(db):
+    from backend.services.venue_suspension import (block_if_suspended,
+                                                   suspension_reason)
+    assert suspension_reason(db, 8901) is None
+    block_if_suspended(db, 8901, "post new gigs")   # does not raise
+
+
+def test_a_bounced_venue_is_blocked_and_told_how_to_fix_it(db):
+    from backend.services.venue_suspension import block_if_suspended
+    with pytest.raises(HTTPException) as e:
+        block_if_suspended(db, 8902, "post new gigs")
+    assert e.value.status_code == 403
+    d = e.value.detail
+    assert "cannot post new gigs" in d
+    assert "Your card was declined." in d       # the actual reason, not a code
+    assert "Payments tab" in d
+    # The fix is self-service and it pays the artists -- say both.
+    assert "automatically" in d
+    assert "artist still owed" in d
+
+
+def test_the_artist_is_not_told_the_venues_billing_business(db):
+    """Same gate guards both sides of a booking. Whether a business is
+    behind on a card is not the artist's business, and leaking it into a
+    booking error would put it in front of every artist who clicks a
+    stale page."""
+    from backend.services.venue_suspension import block_if_suspended
+    with pytest.raises(HTTPException) as e:
+        block_if_suspended(db, 8902, audience="artist")
+    assert e.value.status_code == 409          # not 403: this is a conflict
+    d = e.value.detail
+    assert "no longer available" in d
+    assert "declined" not in d
+    assert "card" not in d.lower()
+    assert "Bounced Room" not in d
+
+
+def test_a_demo_venue_is_never_trouble(db):
+    """`is_test` exists to be shown to a real business. "A mockup that
+    opens on Venue Suspended is worse than no mockup" (2026-10-14), and
+    the gate asks the same question every other payment surface asks."""
+    from backend.services.venue_suspension import (block_if_suspended,
+                                                   suspension_reason)
+    assert suspension_reason(db, 8903) is None
+    block_if_suspended(db, 8903, "post new gigs")
+
+
+def test_a_free_trial_is_the_absence_of_billing_not_a_debt(db):
+    """A free trial carries a no-card suspension and owes nothing. Blocking
+    it would lock a venue out of the product it is trialling."""
+    from backend.services.venue_suspension import (block_if_suspended,
+                                                   suspension_reason)
+    assert suspension_reason(db, 8904) is None
+    block_if_suspended(db, 8904, "post new gigs")
+
+
+def test_the_gate_falls_open_rather_than_shut(db, monkeypatch):
+    """A lookup failure must not lock a paying venue out of its own
+    calendar. Refusing on an error would turn one bad query into an
+    outage for every venue."""
+    import backend.services.venue_suspension as vs
+
+    def boom(*a, **k):
+        raise RuntimeError("db gone")
+
+    monkeypatch.setattr(db, "execute", boom)
+    assert vs.suspension_reason(db, 8902) is None
+    vs.block_if_suspended(db, 8902, "post new gigs")
+
+
+def test_no_venue_id_is_not_a_suspension(db):
+    from backend.services.venue_suspension import suspension_reason
+    assert suspension_reason(db, None) is None
+    assert suspension_reason(db, 0) is None
+
+
+def test_an_unknown_venue_is_not_a_suspension(db):
+    from backend.services.venue_suspension import suspension_reason
+    assert suspension_reason(db, 99999999) is None
+
+
+# ══ 2. every obligation-creating endpoint is gated ════════════════════════
+
+GATED = {
+    "create_gig",                     # post a gig
+    "update_gig",                     # change pay / slots / dates
+    "update_recurring_gigs",
+    "update_recurring_series",
+    "restore_cancelled_gig",          # un-cancel is a fresh obligation
+    "book_gig",
+    "book_slot",
+    "hold_accept_slot",               # an offer sent before the suspension
+    "approve_booking",
+    "new_gig_blast",
+    "batch_blast",
+    "start_hold",
+    "start_series_hold_endpoint",
+}
+
+# Blocking these would strand the other side rather than protect them.
+UNGATED = {
+    "cancel_gig",                 # a venue that cannot cancel is a no-show
+    "cancel_slot",
+    "delete_gig_with_slots",      # the venue UI's own Cancel Gig button
+    "delete_recurring_gigs",
+    "deny_booking",               # must be able to clear the pending queue
+    "booked_edit_gig",            # an engagement in force; fix the set time
+}
+
+_GATE_NAMES = {"block_if_suspended", "block_gig_if_suspended",
+               "suspension_reason"}
+
+
+def _fn_calls_gate(tree, name):
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
+            for inner in ast.walk(node):
+                if isinstance(inner, ast.Call) and isinstance(inner.func, ast.Name):
+                    if inner.func.id in _GATE_NAMES:
+                        return True
+            return False
+    raise AssertionError(f"{name} is not in routes/gigs.py any more")
+
+
+@pytest.fixture(scope="module")
+def gigs_tree():
+    return ast.parse((ROOT / "backend" / "routes" / "gigs.py").read_text())
+
+
+@pytest.mark.parametrize("fn", sorted(GATED))
+def test_this_endpoint_checks_the_suspension(gigs_tree, fn):
+    assert _fn_calls_gate(gigs_tree, fn), (
+        f"{fn} creates a new financial obligation and must call the "
+        f"suspension gate — see services/venue_suspension.py")
+
+
+@pytest.mark.parametrize("fn", sorted(UNGATED))
+def test_this_endpoint_stays_open_on_purpose(gigs_tree, fn):
+    assert not _fn_calls_gate(gigs_tree, fn), (
+        f"{fn} must NOT be gated: blocking it strands the artist rather "
+        f"than protecting them. See the docstring in venue_suspension.py")
+
+
+def test_the_gate_is_defined_in_exactly_one_place():
+    """The lesson from `flyers.check_venue_access` (2026-11-18): a second
+    copy of an access rule drifts from the first and nothing notices."""
+    found = []
+    for p in (ROOT / "backend").rglob("*.py"):
+        tree = ast.parse(p.read_text())
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and \
+                    node.name in ("block_if_suspended", "suspension_reason"):
+                found.append((p.name, node.name))
+    assert sorted(found) == [("venue_suspension.py", "block_if_suspended"),
+                             ("venue_suspension.py", "suspension_reason")], found
+
+
+# ══ 3. the re-queue ══════════════════════════════════════════════════════
+
+def _seed_charges(path):
+    """One venue with every charge state, so the re-queue has to choose.
+
+    Plain INSERT, not INSERT OR IGNORE. `transactions` has five NOT NULL
+    columns (gig_id, amount_cents, venue_charge_cents, artist_payout_cents,
+    commission_cents) and `INSERT OR IGNORE` swallows the violation -- the
+    row just never appears and the test fails somewhere else entirely.
+    """
+    d = (_dt.date.today() - _dt.timedelta(days=3)).isoformat()
+    d2 = (_dt.date.today() - _dt.timedelta(days=2)).isoformat()
+    conn = sqlite3.connect(path, timeout=20)
+    conn.executescript(f"""
+        INSERT OR IGNORE INTO gigs (id, venue_id, date, start_time, end_time,
+                                    pay, status, title, is_multi_slot)
+        VALUES (8701, 8902, '{d}',  '19:00', '22:00', 0, 'booked', 'Night 1', 1),
+               (8702, 8902, '{d2}', '19:00', '22:00', 0, 'booked', 'Night 2', 1),
+               (8703, 8901, '{d}',  '19:00', '22:00', 0, 'booked', 'Other venue', 1),
+               (8704, 8902, '{d}',  '19:00', '22:00', 0, 'booked', 'Night 0 (paid)', 1);
+        INSERT OR IGNORE INTO gig_slots (id, gig_id, slot_number, start_time,
+                                         end_time, pay, status, artist_id)
+        VALUES (87011, 8701, 1, '19:00', '22:00', 200.00, 'booked', 8951),
+               (87021, 8702, 1, '19:00', '22:00', 150.00, 'booked', 8952),
+               (87031, 8703, 1, '19:00', '22:00', 100.00, 'booked', 8951);
+        DELETE FROM transactions WHERE id IN
+            (87101, 87102, 87103, 87104, 87105, 87106);
+        INSERT INTO transactions
+            (id, gig_id, artist_id, transaction_type, status, amount_cents,
+             venue_charge_cents, artist_payout_cents, commission_cents,
+             charge_attempts, scheduled_process_at, parent_transaction_id)
+        VALUES
+          -- the terminal one: three strikes, venue suspended
+          (87101, 8701, NULL, 'venue_charge', 'payment_failed',
+           20000, 22000, 20000, 2000, 3, '2026-11-15 09:00:00', NULL),
+          -- mid-retry
+          (87102, 8702, NULL, 'venue_charge', 'charge_retry',
+           15000, 16500, 15000, 1500, 1, '2026-11-19 09:00:00', NULL),
+          -- another venue entirely: must not be touched
+          (87103, 8703, NULL, 'venue_charge', 'payment_failed',
+           10000, 11000, 10000, 1000, 3, '2026-11-15 09:00:00', NULL),
+          -- a CHILD payout row: moves on the transfer path, never re-queued
+          (87104, 8701, 8951, 'artist_payout', 'scheduled',
+           20000, 0, 20000, 0, 0, NULL, 87101),
+          -- settled and cancelled: nothing left to collect. The settled one
+          -- needs its OWN gig: `uidx_transactions_venue_charge_per_gig` allows
+          -- exactly one non-cancelled venue_charge per gig, which is itself
+          -- the invariant that keeps a gig from being charged twice. The
+          -- cancelled row is excluded from that index, so it can share 8702.
+          (87105, 8704, NULL, 'venue_charge', 'paid',
+           20000, 22000, 20000, 2000, 1, NULL, NULL),
+          (87106, 8702, NULL, 'venue_charge', 'payment_cancelled',
+           15000, 16500, 15000, 1500, 0, NULL, NULL);
+    """)
+    conn.commit()
+    conn.close()
+
+
+@pytest.fixture
+def charges(fresh, db):
+    _seed_charges(fresh["path"])
+    return db
+
+
+def _status(db, tid):
+    from sqlalchemy import text
+    return db.execute(text("SELECT status, charge_attempts, scheduled_process_at "
+                           "FROM transactions WHERE id = :t"),
+                      {"t": tid}).mappings().first()
+
+
+def test_a_failed_charge_goes_back_in_front_of_the_scheduler(charges):
+    from backend.services.venue_suspension import requeue_failed_charges
+    ids = requeue_failed_charges(charges, 8902, "test")
+    charges.commit()
+    assert ids == [87101, 87102]          # oldest gig first
+    assert _status(charges, 87101)["status"] == "scheduled"
+    assert _status(charges, 87102)["status"] == "scheduled"
+
+
+def test_the_requeued_status_is_one_the_sweep_actually_selects():
+    """The whole bug was a status the sweep does not read. Assert against
+    the scheduler's own SQL, not a constant that could drift from it."""
+    src = (ROOT / "backend" / "payout_scheduler.py").read_text()
+    assert "t.status IN ('scheduled', 'charge_retry')" in src
+    vs = (ROOT / "backend" / "services" / "venue_suspension.py").read_text()
+    assert "SET status = 'scheduled'" in vs
+
+
+def test_the_attempt_count_is_left_alone(charges):
+    """The scheduler builds its Stripe idempotency key from the attempt
+    number, so a stale key can never be reused -- and a venue whose fresh
+    card also fails is suspended again on the first attempt instead of
+    getting three more tries at it."""
+    from backend.services.venue_suspension import requeue_failed_charges
+    requeue_failed_charges(charges, 8902, "test")
+    charges.commit()
+    assert _status(charges, 87101)["charge_attempts"] == 3
+
+
+def test_another_venues_money_is_not_touched(charges):
+    from backend.services.venue_suspension import requeue_failed_charges
+    requeue_failed_charges(charges, 8902, "test")
+    charges.commit()
+    assert _status(charges, 87103)["status"] == "payment_failed"
+
+
+def test_settled_and_cancelled_charges_are_left_where_they_are(charges):
+    from backend.services.venue_suspension import requeue_failed_charges
+    requeue_failed_charges(charges, 8902, "test")
+    charges.commit()
+    assert _status(charges, 87105)["status"] == "paid"
+    assert _status(charges, 87106)["status"] == "payment_cancelled"
+
+
+def test_a_payout_child_is_never_re_queued_as_a_charge(charges):
+    """`artist_payout` children move on the transfer path. Re-queuing one
+    as a charge would ask Stripe to debit the venue for the artist's own
+    payout row.
+
+    The child is put into a REQUEUEABLE status first, deliberately. With
+    the child left 'scheduled' this test passed with the
+    `transaction_type` filter deleted -- the status filter was doing all
+    the work and the assertion proved nothing. Mutation caught it.
+    """
+    from sqlalchemy import text
+
+    from backend.services.venue_suspension import requeue_failed_charges
+    charges.execute(text("UPDATE transactions SET status = 'payment_failed' "
+                         "WHERE id = 87104"))
+    charges.commit()
+    ids = requeue_failed_charges(charges, 8902, "test")
+    assert 87104 not in ids, "a payout child was re-queued as a venue charge"
+    assert ids == [87101, 87102]
+
+
+def test_a_venue_with_nothing_owed_requeues_nothing(charges):
+    from backend.services.venue_suspension import requeue_failed_charges
+    assert requeue_failed_charges(charges, 99999999, "test") == []
+
+
+def test_the_requeue_says_why_in_the_notes(charges):
+    from sqlalchemy import text
+
+    from backend.services.venue_suspension import requeue_failed_charges
+    requeue_failed_charges(charges, 8902, "Auto re-queue: payment method added (card saved)")
+    charges.commit()
+    notes = charges.execute(text("SELECT notes FROM transactions WHERE id = 87101"),
+                            ).scalar()
+    assert "payment method added" in (notes or "")
+
+
+def test_the_failure_reason_is_cleared_so_the_old_decline_does_not_stick(charges):
+    from sqlalchemy import text
+
+    from backend.services.venue_suspension import requeue_failed_charges
+    charges.execute(text("UPDATE transactions SET charge_failure_reason = 'old decline' "
+                         "WHERE id = 87101"))
+    requeue_failed_charges(charges, 8902, "test")
+    charges.commit()
+    assert charges.execute(
+        text("SELECT charge_failure_reason FROM transactions WHERE id = 87101")
+    ).scalar() is None
+
+
+# ══ 4. adding a payment method undoes the whole thing ════════════════════
+
+def test_a_payment_method_lifts_the_suspension_and_pays_the_artists(charges):
+    from sqlalchemy import text
+
+    from backend.services.venue_suspension import reinstate_for_payment_method
+    out = reinstate_for_payment_method(charges, 8902, "card saved")
+    charges.commit()
+    assert out["lifted"] is True
+    assert out["requeued"] == [87101, 87102]
+    v = charges.execute(text("SELECT payment_status, payment_suspended_at, "
+                             "payment_suspension_reason FROM venues WHERE id = 8902"),
+                        ).mappings().first()
+    assert v["payment_status"] == "active"
+    assert v["payment_suspended_at"] is None
+    assert v["payment_suspension_reason"] is None
+
+
+def test_admin_is_told_that_money_is_moving_again(charges):
+    from sqlalchemy import text
+
+    from backend.services.venue_suspension import reinstate_for_payment_method
+    reinstate_for_payment_method(charges, 8902, "bank account verified")
+    charges.commit()
+    rows = charges.execute(text(
+        "SELECT user_id, title, message FROM notifications "
+        "WHERE notification_type = 'admin_venue_reinstated'")).mappings().all()
+    assert [r["user_id"] for r in rows] == [8807]      # the admin, nobody else
+    assert "Bounced Room" in rows[0]["title"]
+    msg = rows[0]["message"]
+    assert "bank account verified" in msg
+    assert "2 failed charge(s)" in msg
+    assert "$385.00" in msg                            # 22000 + 16500 cents
+    assert "artists who were waiting" in msg
+
+
+def test_an_active_venue_adding_a_card_is_not_announced(charges):
+    """A venue that was never suspended and owes nothing produces no
+    notification at all -- adding a card is an everyday act."""
+    from sqlalchemy import text
+
+    from backend.services.venue_suspension import reinstate_for_payment_method
+    charges.execute(text("DELETE FROM transactions WHERE id = 87103"))
+    charges.commit()
+    out = reinstate_for_payment_method(charges, 8901, "card saved")
+    charges.commit()
+    assert out == {"lifted": False, "requeued": []}
+    assert charges.execute(text(
+        "SELECT COUNT(*) FROM notifications "
+        "WHERE notification_type = 'admin_venue_reinstated'")).scalar() == 0
+
+
+def test_both_payment_method_paths_reinstate():
+    """The card path lifted the suspension and left the artists unpaid.
+    The ACH microdeposit path -- `setup_intent.succeeded` -- never lifted
+    it at all: the only `payment_status = 'active'` write in the whole
+    file was in the card handler, so a venue that fixed its billing with
+    a bank account stayed suspended forever."""
+    src = (ROOT / "backend" / "routes" / "stripe_connect.py").read_text()
+
+    # The card path.
+    tree = ast.parse(src)
+    node = next(n for n in ast.walk(tree)
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and n.name == "save_venue_payment_method")
+    assert "reinstate_for_payment_method" in ast.dump(node)
+
+    # The ACH path. The webhook is one giant handler, so assert on its own
+    # branch rather than the function.
+    i = src.index('elif event_type == "setup_intent.succeeded":')
+    j = src.index('elif event_type == "payment_intent.succeeded":', i)
+    branch = src[i:j]
+    # The CALL, not the import. Asserting the bare name passed with the
+    # call replaced by a literal, because the `from ... import` line two
+    # lines above still carried the name. Mutation caught it.
+    assert "= reinstate_for_payment_method(" in branch
+    assert "db, venue_id," in branch
+
+
+# ══ 5. admin hears about the suspension ══════════════════════════════════
+
+def _seed_failing_gig(path, gig_id, parent_id, venue_id=8902):
+    """A two-act night whose venue charge is on its third strike."""
+    d = (_dt.date.today() - _dt.timedelta(days=1)).isoformat()
+    conn = sqlite3.connect(path, timeout=20)
+    conn.executescript(f"""
+        INSERT OR IGNORE INTO gigs (id, venue_id, date, start_time, end_time,
+                                    pay, status, title, is_multi_slot)
+        VALUES ({gig_id}, {venue_id}, '{d}', '19:00', '22:00', 0, 'booked', 'The Night', 1);
+        INSERT OR IGNORE INTO gig_slots (id, gig_id, slot_number, start_time,
+                                         end_time, pay, status, artist_id)
+        VALUES ({gig_id * 10 + 1}, {gig_id}, 1, '19:00', '20:30', 200.00, 'booked', 8951),
+               ({gig_id * 10 + 2}, {gig_id}, 2, '20:30', '22:00', 150.00, 'booked', 8952);
+        DELETE FROM transactions WHERE id = {parent_id};
+        INSERT INTO transactions
+            (id, gig_id, artist_id, transaction_type, status, amount_cents,
+             venue_charge_cents, artist_payout_cents, commission_cents,
+             charge_attempts)
+        VALUES ({parent_id}, {gig_id}, NULL, 'venue_charge', 'scheduled',
+                35000, 38500, 35000, 3500, 2);
+    """)
+    conn.commit()
+    conn.close()
+
+
+def _clear_venue_money(path, venue_id):
+    """Every test shares the module's db file, so one venue's running total
+    otherwise depends on which tests ran first."""
+    conn = sqlite3.connect(path, timeout=30)
+    conn.execute("""DELETE FROM transactions WHERE gig_id IN
+                    (SELECT id FROM gigs WHERE venue_id = ?)""", (venue_id,))
+    conn.commit()
+    conn.close()
+
+
+def _seed_other_owed_gig(path, gig_id, txn_id, cents, venue_id=8902):
+    """A second night this venue also owes for."""
+    d = (_dt.date.today() - _dt.timedelta(days=4)).isoformat()
+    conn = sqlite3.connect(path, timeout=30)
+    conn.executescript(f"""
+        INSERT OR IGNORE INTO gigs (id, venue_id, date, start_time, end_time,
+                                    pay, status, title, is_multi_slot)
+        VALUES ({gig_id}, {venue_id}, '{d}', '19:00', '22:00', 0, 'booked', 'Earlier', 1);
+        INSERT OR IGNORE INTO gig_slots (id, gig_id, slot_number, start_time,
+                                         end_time, pay, status, artist_id)
+        VALUES ({gig_id * 10 + 1}, {gig_id}, 1, '19:00', '22:00', 100.00, 'booked', 8951);
+        DELETE FROM transactions WHERE id = {txn_id};
+        INSERT INTO transactions
+            (id, gig_id, artist_id, transaction_type, status, amount_cents,
+             venue_charge_cents, artist_payout_cents, commission_cents,
+             charge_attempts)
+        VALUES ({txn_id}, {gig_id}, NULL, 'venue_charge', 'payment_failed',
+                {cents}, {cents}, {cents}, 0, 3);
+    """)
+    conn.commit()
+    conn.close()
+
+
+@pytest.fixture
+def suspending(fresh, db, monkeypatch):
+    """Drive a real final failure with every outbound call intercepted."""
+    import backend.db as bdb
+    import backend.payout_scheduler as ps
+
+    monkeypatch.setattr(bdb, "SessionLocal", fresh["Session"])
+    mails = []
+    monkeypatch.setattr(ps, "_get_smtp_settings", lambda conn: {"username": "x"})
+    monkeypatch.setattr(ps, "_send_html_email",
+                        lambda s, to, subj, body: mails.append(
+                            {"to": to, "subject": subj, "body": body}))
+    monkeypatch.setattr(ps, "_get_admin_emails", lambda conn: ["admin@susp.test"])
+    monkeypatch.setattr(ps, "_pref_enabled", lambda *a, **k: True)
+
+    opened = []
+
+    def go(gig_id, parent_id, attempts=2, reason="Your card was declined."):
+        # Let go of anything held before a second handle starts writing.
+        db.rollback()
+        for c in opened:
+            try:
+                c.close()
+            except Exception:
+                pass
+        opened.clear()
+        _seed_failing_gig(fresh["path"], gig_id, parent_id)
+        conn = _raw(fresh["path"])
+        opened.append(conn)
+        txn = conn.execute("SELECT * FROM transactions WHERE id = ?",
+                           (parent_id,)).fetchone()
+        ps._handle_charge_failure(conn, txn, 8902, attempts, reason, None)
+        return conn
+
+    go.mails = mails
+    yield go
+    for c in opened:
+        c.close()
+
+
+def _notes(conn, ntype):
+    return conn.execute(
+        "SELECT user_id, title, message FROM notifications "
+        "WHERE notification_type = ? ORDER BY user_id, id", (ntype,)).fetchall()
+
+
+def test_the_third_failure_reaches_admin(suspending):
+    conn = suspending(8601, 86001)
+    rows = _notes(conn, "admin_venue_payment_failed")
+    assert [r["user_id"] for r in rows] == [8807]
+    assert "Bounced Room" in rows[0]["title"]
+    assert "unpaid" in rows[0]["title"]
+    msg = rows[0]["message"]
+    assert "$385.00" in msg                       # this gig's charge
+    assert "Dry County and Low Ceiling" in msg    # both acts, named
+    assert "have been emailed" in msg             # plural, two acts
+    assert "Your card was declined." in msg
+    # Say the fix is self-service so nobody chases what resolves itself.
+    assert "no admin action needed" in msg
+
+
+def test_the_admin_email_shows_the_whole_exposure_not_one_gig(suspending, fresh):
+    """One expired card and a venue walking away look identical at one
+    gig. The venue's total is what tells them apart.
+
+    The second owed charge is the point: with only this gig owing, the
+    total EQUALS the gig amount and deleting the total from the message
+    still left a matching figure behind. Mutation caught that too.
+    """
+    _clear_venue_money(fresh["path"], 8902)
+    _seed_other_owed_gig(fresh["path"], 8680, 86800, cents=12345)
+    conn = suspending(8602, 86002)
+    msg = _notes(conn, "admin_venue_payment_failed")[0]["message"]
+    assert "$385.00" in msg            # this gig
+    assert "2 charge(s)" in msg
+    assert "$508.45" in msg            # 38500 + 12345 cents: the real exposure
+    alerts = [m for m in suspending.mails if "Venue Suspended" in m["subject"]]
+    assert alerts, [m["subject"] for m in suspending.mails]
+    body = alerts[-1]["body"]
+    assert "Bounced Room" in body
+    assert "Austin, TX" in body
+    assert "Dry County and Low Ceiling" in body
+    assert "Venue owes" in body
+    assert "re-queued automatically" in body
+    assert "Venue Flags" in body            # where to go look
+    # Freeze, never cancel -- state it so nobody "helpfully" cancels them.
+    assert "not</strong> cancelled" in body
+
+
+def test_admin_hears_once_per_unpaid_gig_not_once_per_attempt(suspending):
+    """Deduped through `gig_email_log`, which is atomic -- the scheduler's
+    retry and the `payment_intent.payment_failed` webhook both reach this
+    path, from two different processes."""
+    conn = suspending(8603, 86003)
+    txn = conn.execute("SELECT * FROM transactions WHERE id = 86003").fetchone()
+    import backend.payout_scheduler as ps
+    ps._handle_charge_failure(conn, txn, 8902, 2, "Your card was declined.", None)
+    rows = [r for r in _notes(conn, "admin_venue_payment_failed")]
+    per_gig = [r for r in rows if "Bounced Room" in r["title"]]
+    assert len(per_gig) == len({r["message"] for r in per_gig})
+
+
+def test_the_first_failure_does_not_wake_admin(suspending):
+    """Attempt 1 of 3 is not an incident -- it is a card that will very
+    likely work tomorrow. The retry state already shows in the Payments
+    Console's needs-attention counter."""
+    conn = suspending(8604, 86004, attempts=0)
+    assert _notes(conn, "admin_venue_payment_failed") == []
+    assert not [m for m in suspending.mails if "Venue Suspended" in m["subject"]]
+
+
+def test_the_terminal_state_is_counted_in_needs_attention():
+    """`payment_failed` was the one status the counter left out, so the
+    worst case -- three strikes, venue suspended, artist unpaid -- was
+    also the invisible one."""
+    src = (ROOT / "backend" / "routes" / "admin_payments.py").read_text()
+    i = src.index("as needs_attention")
+    line = src[src.rindex("\n", 0, i):i]
+    for s in ("payment_failed", "transfer_failed", "charge_retry", "pending_transfer"):
+        assert s in line, s
+
+
+# ══ 6. freeze, never cancel — so the acts have to be told ════════════════
+
+def _seed_future(path, gig_id, artist_id=8951, venue_id=8902, days=10,
+                 slot_status="booked"):
+    d = (_dt.date.today() + _dt.timedelta(days=days)).isoformat()
+    aid = "NULL" if artist_id is None else str(int(artist_id))
+    conn = sqlite3.connect(path, timeout=20)
+    conn.executescript(f"""
+        INSERT OR IGNORE INTO gigs (id, venue_id, date, start_time, end_time,
+                                    pay, status, title, is_multi_slot)
+        VALUES ({gig_id}, {venue_id}, '{d}', '20:00', '23:00', 0, 'open', 'Later', 1);
+        INSERT OR IGNORE INTO gig_slots (id, gig_id, slot_number, start_time,
+                                         end_time, pay, status, artist_id)
+        VALUES ({gig_id * 10 + 1}, {gig_id}, 1, '20:00', '23:00', 300.00,
+                '{slot_status}', {aid});
+    """)
+    conn.commit()
+    conn.close()
+    return d
+
+
+def test_an_act_holding_a_future_date_is_warned_now(suspending, fresh):
+    """Not the morning after they play, when their own gig's charge fails
+    and the per-gig notice finally goes out."""
+    when = _seed_future(fresh["path"], 8611, artist_id=8951)
+    conn = suspending(8605, 86005)
+    rows = _notes(conn, "venue_suspended_upcoming")
+    assert [r["user_id"] for r in rows] == [8805]
+    assert "Bounced Room" in rows[0]["title"]
+    msg = rows[0]["message"]
+    assert "NOT cancelled" in msg
+    assert "your agreement" in msg
+    assert "confirm directly with the venue" in msg
+    # And the email, which is the one they will actually see.
+    heads = [m for m in suspending.mails if "Heads up about your" in m["subject"]]
+    assert heads, [m["subject"] for m in suspending.mails]
+    assert "not been cancelled" in heads[-1]["body"]
+    assert "without penalty" in heads[-1]["body"]
+
+
+def test_the_gig_that_failed_is_not_warned_about_twice(suspending, fresh):
+    """Its own acts already got the stronger `_send_charge_failed_email`
+    plus a `contract_charge_failed` row. A second, softer notice about the
+    same night reads as a system that does not know what it just said.
+
+    Note which guard actually does this: a charge runs the day AFTER the
+    gig, so the failed gig is always in the past and the
+    `date(g.date) > date('now')` filter excludes it on its own.
+    `exclude_gig_id` is belt-and-braces, and deleting it changes nothing
+    on this path -- mutation says so. The parameter itself is pinned by
+    `test_the_excluded_gig_is_skipped_even_when_it_is_in_the_future`.
+    """
+    conn = suspending(8606, 86006)
+    gids = [g["gig_id"] for g in conn.execute(
+        "SELECT DISTINCT gig_id FROM notifications "
+        "WHERE notification_type = 'venue_suspended_upcoming'").fetchall()]
+    assert 8606 not in gids
+
+
+def test_the_excluded_gig_is_skipped_even_when_it_is_in_the_future(fresh, db,
+                                                                   monkeypatch):
+    """Call the warning directly with a FUTURE gig as `exclude_gig_id`,
+    which is the only arrangement where that argument is load-bearing. The
+    real caller can never produce it, so without this the parameter could
+    be deleted and no test would notice."""
+    import backend.db as bdb
+    import backend.payout_scheduler as ps
+
+    monkeypatch.setattr(bdb, "SessionLocal", fresh["Session"])
+    monkeypatch.setattr(ps, "_get_smtp_settings", lambda conn: {"username": "x"})
+    monkeypatch.setattr(ps, "_send_html_email", lambda *a, **k: None)
+
+    _seed_future(fresh["path"], 8690, artist_id=8951, days=9)
+    _seed_future(fresh["path"], 8691, artist_id=8952, days=11)
+    db.rollback()
+    conn = _raw(fresh["path"])
+    try:
+        ps._warn_artists_on_upcoming_gigs(conn, 8902, exclude_gig_id=8690)
+        gids = [g["gig_id"] for g in conn.execute(
+            "SELECT DISTINCT gig_id FROM notifications "
+            "WHERE notification_type = 'venue_suspended_upcoming'").fetchall()]
+    finally:
+        conn.close()
+    assert 8690 not in gids, "exclude_gig_id was ignored"
+    assert 8691 in gids, "the other future date should still be warned"
+
+
+def test_a_past_gig_is_not_a_future_date(suspending, fresh):
+    _seed_future(fresh["path"], 8612, artist_id=8952, days=-5)
+    conn = suspending(8607, 86007)
+    gids = [g["gig_id"] for g in conn.execute(
+        "SELECT DISTINCT gig_id FROM notifications "
+        "WHERE notification_type = 'venue_suspended_upcoming'").fetchall()]
+    assert 8612 not in gids
+
+
+def test_an_open_slot_has_nobody_to_warn_and_keeps_its_claim(suspending, fresh):
+    """Nobody to tell, so nothing is sent -- and, the part that matters,
+    the gig's claim is NOT consumed.
+
+    `_claim_once` is once per (gig, key) forever. Claiming a gig with only
+    open slots would burn it on nothing, so when an artist books that date
+    later and the venue's next charge fails, the warning would be silently
+    skipped. Dropping the `if not acts` guard produced exactly that and no
+    test noticed, because the empty-list check further down still stopped
+    the notification. Mutation caught it.
+    """
+    _seed_future(fresh["path"], 8613, artist_id=None, days=12,
+                 slot_status="open")
+    conn = suspending(8608, 86008)
+    gids = [g["gig_id"] for g in conn.execute(
+        "SELECT DISTINCT gig_id FROM notifications "
+        "WHERE notification_type = 'venue_suspended_upcoming'").fetchall()]
+    assert 8613 not in gids
+    claimed = conn.execute(
+        "SELECT COUNT(*) FROM gig_email_log WHERE gig_id = 8613 "
+        "AND notification_key = 'venue_suspended_upcoming'").fetchone()[0]
+    assert claimed == 0, "the claim was burnt on a gig with nobody on it"
+
+
+def test_the_warning_does_not_repeat_on_the_next_failed_charge(suspending, fresh):
+    """A venue with three unpaid nights fails three charges. The act with
+    a date in December must not hear about it three times."""
+    _seed_future(fresh["path"], 8614, artist_id=8951, days=20)
+    conn = suspending(8609, 86009)
+    before = len(_notes(conn, "venue_suspended_upcoming"))
+    conn2 = suspending(8610, 86010)
+    after = len(_notes(conn2, "venue_suspended_upcoming"))
+    assert after == before, "the per-gig claim should have held"
+
+
+def test_a_cancelled_future_gig_is_not_warned_about(suspending, fresh):
+    import sqlite3 as s3
+    _seed_future(fresh["path"], 8615, artist_id=8952, days=15)
+    c = s3.connect(fresh["path"], timeout=20)
+    c.execute("UPDATE gigs SET status = 'cancelled' WHERE id = 8615")
+    c.commit()
+    c.close()
+    conn = suspending(8616, 86016)
+    gids = [g["gig_id"] for g in conn.execute(
+        "SELECT DISTINCT gig_id FROM notifications "
+        "WHERE notification_type = 'venue_suspended_upcoming'").fetchall()]
+    assert 8615 not in gids
+
+
+# ══ 7. what the two sides are told ═══════════════════════════════════════
+
+def test_the_artist_is_told_the_amount_and_to_chase_the_venue(suspending, fresh):
+    """It never named a number, which is the first thing an unpaid
+    musician needs in order to chase it, and it never said to contact the
+    venue -- only the in-app row did."""
+    import sqlite3 as s3
+    _seed_failing_gig(fresh["path"], 8620, 86020)
+    c = s3.connect(fresh["path"], timeout=20)
+    c.execute("""INSERT INTO transactions
+                 (id, gig_id, artist_id, transaction_type, status,
+                  amount_cents, venue_charge_cents, artist_payout_cents,
+                  commission_cents, parent_transaction_id)
+                 VALUES (86991, 8620, 8951, 'artist_payout', 'scheduled',
+                         20000, 0, 20000, 0, 86020)""")
+    c.commit()
+    c.close()
+    suspending(8620, 86020)
+    issues = [m for m in suspending.mails if "Payment Issue" in m["subject"]]
+    assert issues
+    body = issues[0]["body"]
+    assert "$200.00" in body
+    assert "reach out to the venue directly" in body
+    assert "retried automatically" in body
+
+
+def test_the_venue_is_told_what_it_can_and_cannot_still_do(suspending):
+    suspending(8621, 86021)
+    sus = [m for m in suspending.mails if "Venue Suspended" in m["subject"]
+           and "Admin Alert" not in m["subject"]]
+    assert sus
+    body = sus[-1]["body"]
+    assert "cannot post new gigs" in body
+    assert "Cancelling and messaging stay available" in body
+    assert "not cancelled" in body
+    assert "retried automatically" in body

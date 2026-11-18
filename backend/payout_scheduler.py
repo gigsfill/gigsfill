@@ -1501,6 +1501,258 @@ def _notify_venue_charge_failed(conn, txn, venue_id, reason, final=False):
         logger.warning(f"venue charge-failure notification failed: {e}")
 
 
+def _notify_admins_of_suspension(conn, txn, venue_id, reason):
+    """Tell GigsFill that a venue just stopped being able to pay.
+
+    2026-11-18: nothing did. An artist *transfer* failing alerts admin
+    (`_send_admin_alert` further down this file), and a zero-pay booking
+    notifies every admin (routes/gigs.py:_flag_zero_pay_booking) -- but a
+    venue's card dying three times, the venue being suspended and an
+    artist going unpaid alerted nobody on our side. The only trace was one
+    `logger.error` line in a journal nobody tails, and the Payments
+    Console's `needs_attention` counter did not even count
+    `payment_failed` (fixed in routes/admin_payments.py the same day).
+
+    One alert per unpaid GIG, not per venue: each one is a different
+    artist who played and has not been paid, which is the thing an
+    operator has to act on. Deduped through `_claim_once`, so the webhook
+    and the scheduler cannot both fire it.
+
+    The email carries the venue's WHOLE exposure, not just this gig, so
+    the shape of the problem (one expired card vs. a venue walking away)
+    is visible without opening the console.
+    """
+    try:
+        gig_id = txn["gig_id"] if "gig_id" in txn.keys() else None
+        if not _claim_once(conn, gig_id, venue_id, "admin_payment_failed"):
+            return
+
+        v = conn.execute(
+            "SELECT venue_name, city, state FROM venues WHERE id = ?",
+            (venue_id,)).fetchone()
+        vname = (v["venue_name"] if v else None) or f"Venue #{venue_id}"
+        where = ""
+        if v and v["city"]:
+            where = f" ({v['city']}, {v['state'] or ''})".rstrip(" ,)") + ")"
+
+        _cents = (txn["venue_charge_cents"] if "venue_charge_cents" in txn.keys() else None) \
+            or (txn["amount_cents"] if "amount_cents" in txn.keys() else None) or 0
+        amt = f"${_cents / 100:,.2f}"
+
+        # Everything this venue still owes, across every gig. `transactions`
+        # has no venue_id; the venue comes from the gig, as in the sweep.
+        try:
+            tot = conn.execute(
+                """SELECT COUNT(*) AS n,
+                          COALESCE(SUM(COALESCE(t.venue_charge_cents, t.amount_cents)), 0) AS c
+                     FROM transactions t JOIN gigs g ON g.id = t.gig_id
+                    WHERE g.venue_id = ?
+                      AND t.status IN ('payment_failed', 'charge_retry')
+                      AND t.transaction_type IN ('venue_charge', 'single')""",
+                (venue_id,)).fetchone()
+            owed_n, owed_c = (tot["n"] or 0), (tot["c"] or 0)
+        except Exception:
+            owed_n, owed_c = 1, _cents
+
+        try:
+            from backend.services import gig_artists as _ga
+            _slots = _ga.slots_on_raw(conn, gig_id)
+            acts = _ga.name_list(_slots) or "the artist"
+            many = len(_ga.names(_slots)) > 1
+        except Exception:
+            acts, many = "the artist", False
+
+        gdate = ""
+        try:
+            d = conn.execute("SELECT date FROM gigs WHERE id = ?", (gig_id,)).fetchone()
+            if d and d["date"]:
+                gdate = format_email_date(d["date"])
+        except Exception:
+            pass
+
+        why = (str(reason or "").strip())[:200]
+        msg = (f"{vname} failed {MAX_CHARGE_ATTEMPTS} charge attempts for the "
+               f"{gdate or 'gig'} ({amt}) and is now suspended. {acts} "
+               f"{'have' if many else 'has'} been emailed and "
+               f"{'are' if many else 'is'} unpaid. This venue now owes {owed_n} "
+               f"charge(s), ${owed_c / 100:,.2f} in total. Adding a working "
+               f"card re-queues them automatically — no admin action needed "
+               f"unless they never do. Reason: {why or 'not given'}")
+
+        from backend.db import SessionLocal as _SLa
+        from backend.services.notification_service import create_notification as _cn
+        _adb = _SLa()
+        try:
+            from sqlalchemy import text as _sat
+            admins = _adb.execute(_sat(
+                "SELECT id FROM users WHERE "
+                "LOWER(COALESCE(CAST(is_admin AS TEXT), 'false')) IN ('true','1')"
+            )).mappings().all()
+            for au in admins:
+                _cn(_adb, au["id"], "admin_venue_payment_failed",
+                    f"🚫 {vname} suspended — {acts} unpaid", msg,
+                    gig_id=gig_id, venue_id=venue_id)
+            _adb.commit()
+        finally:
+            _adb.close()
+
+        _send_admin_alert(
+            conn,
+            f"Venue Suspended — {vname} ({amt} uncollected)",
+            f"""<p><strong>{_esc(vname)}</strong>{_esc(where)} failed
+            {MAX_CHARGE_ATTEMPTS} charge attempts and has been suspended.</p>
+            <table style="border-collapse:collapse;font-size:14px;">
+              <tr><td style="padding:3px 12px 3px 0;color:#6b7280;">Gig</td>
+                  <td style="padding:3px 0;"><strong>{_esc(gdate or '—')}</strong>
+                      (#{gig_id})</td></tr>
+              <tr><td style="padding:3px 12px 3px 0;color:#6b7280;">Uncollected</td>
+                  <td style="padding:3px 0;"><strong>{_esc(amt)}</strong></td></tr>
+              <tr><td style="padding:3px 12px 3px 0;color:#6b7280;">Unpaid act(s)</td>
+                  <td style="padding:3px 0;">{_esc(acts)}</td></tr>
+              <tr><td style="padding:3px 12px 3px 0;color:#6b7280;">Venue owes</td>
+                  <td style="padding:3px 0;">{owed_n} charge(s),
+                      <strong>${owed_c / 100:,.2f}</strong></td></tr>
+              <tr><td style="padding:3px 12px 3px 0;color:#6b7280;">Stripe said</td>
+                  <td style="padding:3px 0;">{_esc(why or 'not given')}</td></tr>
+            </table>
+            <p>The venue is hidden from artists and blocked from posting,
+            booking, blasting or approving. Their existing bookings are
+            <strong>not</strong> cancelled — the artists keep their dates and
+            have been told the payment is unresolved.</p>
+            <p>When they add a working payment method the suspension lifts and
+            every failed charge is re-queued automatically, which pays the
+            artists. Admin → Platform Settings → <strong>Venue Flags</strong>
+            lists everyone in this state.</p>"""
+        )
+        logger.error(
+            f"ADMIN ALERTED: venue {venue_id} ({vname}) suspended, {amt} "
+            f"uncollected on gig {gig_id}, {acts} unpaid"
+        )
+    except Exception as e:
+        logger.warning(f"admin suspension alert failed for venue {venue_id}: {e}")
+
+
+def _warn_artists_on_upcoming_gigs(conn, venue_id, exclude_gig_id=None):
+    """Warn every act holding a FUTURE date at a venue we just suspended.
+
+    The owner's decision (2026-11-18) is **freeze, never cancel**: nobody
+    loses a date they already agreed to because a venue's card expired. The
+    obligation on the other side of that decision is that the artist is
+    TOLD, and told now -- not the morning after they play, when their own
+    charge fails and the per-gig notice finally goes out. An act with three
+    Fridays booked at this venue was previously told about exactly none of
+    them.
+
+    One claim per gig, so this cannot repeat when the venue's next charge
+    also fails, or when the webhook and the scheduler both reach it.
+
+    **Claim every gig before opening the ORM session, not inside the loop.**
+    `_claim_once` writes through the raw `conn`; `create_notification`
+    writes through a `SessionLocal` that holds its transaction open until
+    the commit at the end. Interleaving them means the session's open write
+    transaction blocks the next `_claim_once`, SQLite returns "database is
+    locked", and `_claim_once` answers False -- so on a venue with several
+    upcoming dates the second act was silently never warned, and the only
+    trace was a WARNING line. Two phases, no interleaving.
+
+    Deliberately NOT an instruction to cancel. The gig may well go ahead
+    and get paid; the artist simply gets to decide knowing the truth.
+    """
+    try:
+        gigs = conn.execute(
+            """SELECT g.id, g.date FROM gigs g
+                WHERE g.venue_id = ?
+                  AND date(g.date) > date('now')
+                  AND COALESCE(g.status, '') NOT IN ('cancelled', 'completed')
+                ORDER BY g.date ASC""", (venue_id,)).fetchall()
+        if not gigs:
+            return 0
+
+        # ---- phase 1: claim, on the raw connection alone ----------------
+        work = []
+        for g in gigs:
+            gid = g["id"]
+            if exclude_gig_id and gid == exclude_gig_id:
+                continue
+            try:
+                from backend.services import gig_artists as _gaw
+                acts = _gaw.taken(_gaw.slots_on_raw(conn, gid))
+            except Exception as e:
+                logger.warning(f"could not read acts on gig {gid}: {e}")
+                continue
+            if not acts:
+                continue
+            if not _claim_once(conn, gid, venue_id, "venue_suspended_upcoming"):
+                continue
+            ids = [s.get("artist_id") for s in acts if s.get("artist_id")]
+            if ids:
+                work.append((gid, format_email_date(g["date"]), ids))
+        if not work:
+            return 0
+
+        v = conn.execute("SELECT venue_name FROM venues WHERE id = ?",
+                         (venue_id,)).fetchone()
+        vname = (v["venue_name"] if v else None) or "The venue"
+
+        # ---- phase 2: the activity rows, one session, one commit --------
+        from backend.db import SessionLocal as _SLw
+        from backend.services.notification_service import create_notification as _cnw
+        from backend.utils import get_all_entity_users as _gaeuw
+        _wdb = _SLw()
+        try:
+            for gid, when, ids in work:
+                for aid in ids:
+                    msg = (f"{vname} has an unresolved payment problem and their "
+                           f"account is suspended, and you have a booking there on "
+                           f"{when}. The gig is NOT cancelled and your agreement "
+                           f"stands — but please confirm directly with the venue, "
+                           f"and contact GigsFill support if you would rather not "
+                           f"play it.")
+                    for u in _gaeuw(_wdb, "artist", aid):
+                        _cnw(_wdb, u["user_id"], "venue_suspended_upcoming",
+                             f"Payment problem at {vname}", msg,
+                             gig_id=gid, artist_id=aid, venue_id=venue_id)
+            _wdb.commit()
+        finally:
+            _wdb.close()
+
+        # ---- phase 3: the emails, which is what they will actually see --
+        settings = _get_smtp_settings(conn)
+        warned = 0
+        for gid, when, ids in work:
+            for aid in ids:
+                for email in _get_entity_emails(conn, 'artist', aid):
+                    _send_html_email(
+                        settings, email,
+                        f"Heads up about your {when} gig at {vname}",
+                        f"""<p>Hi,</p>
+                        <p>We could not collect payment from
+                        <strong>{_esc(vname)}</strong> for a recent gig, and
+                        their account is now suspended. You have a booking
+                        with them on <strong>{_esc(when)}</strong>.</p>
+                        <p><strong>That gig has not been cancelled</strong> and
+                        your agreement still stands. We are telling you now
+                        rather than the morning after you play.</p>
+                        <p>What we would suggest: confirm the date directly with
+                        the venue, and get a word from them about payment. If
+                        you would rather not play it, contact GigsFill support
+                        and we will help you out of it without penalty.</p>
+                        <p>If the venue sorts their payment method out, the
+                        suspension lifts automatically and nothing about your
+                        booking changes.</p>
+                        <p>&mdash; The GigsFill Team</p>""")
+                warned += 1
+        if warned:
+            logger.warning(
+                f"Venue {venue_id} suspended: warned {warned} act(s) holding "
+                f"future dates there"
+            )
+        return warned
+    except Exception as e:
+        logger.warning(f"upcoming-gig warning failed for venue {venue_id}: {e}")
+        return 0
+
+
 def _handle_charge_failure(conn, txn, venue_id, attempts, reason, tz):
     """Handle a failed charge attempt — retry or suspend"""
     txn_id = txn["id"]
@@ -1545,6 +1797,12 @@ def _handle_charge_failure(conn, txn, venue_id, attempts, reason, tz):
         _send_charge_failed_email(conn, txn, reason)
         _send_venue_suspended_email(conn, venue_id, reason)
         _notify_venue_charge_failed(conn, txn, venue_id, reason, final=True)
+        _notify_admins_of_suspension(conn, txn, venue_id, reason)
+        # Freeze, never cancel -- which only works if the acts holding future
+        # dates here are told, and told now.
+        _warn_artists_on_upcoming_gigs(
+            conn, venue_id,
+            exclude_gig_id=(txn["gig_id"] if "gig_id" in txn.keys() else None))
         # Audit fix (May 2026 part 10): notify the artist when a
         # permanently-failed charge sits under a gig they are booked on.
         # The contract would otherwise be "legally executed" in our DB with
@@ -2686,16 +2944,39 @@ def _send_charge_failed_email(conn, txn, reason):
         _reason = _esc(reason)
         for _p in payees:
             _aname = _esc(_p["artist_name"] or 'there')
+            # What THIS act was owed, not the venue's whole charge. The payout
+            # child row is the artist's figure; the parent is the venue's.
+            # 2026-11-18: the email never named a number, which is the first
+            # thing an unpaid musician needs in order to chase it.
+            _owed = ""
+            try:
+                _oc = conn.execute(
+                    "SELECT artist_payout_cents, amount_cents FROM transactions "
+                    "WHERE parent_transaction_id = ? AND transaction_type = 'artist_payout' "
+                    "AND artist_id = ?", (txn["id"], _p["artist_id"])).fetchone()
+                _c = _oc and ((_oc["artist_payout_cents"] or 0) or (_oc["amount_cents"] or 0))
+                if _c:
+                    _owed = f" of <strong>${_c / 100:,.2f}</strong>"
+            except Exception:
+                pass
             for email in _get_entity_emails(conn, 'artist', _p["artist_id"]):
                 _send_html_email(settings, email,
                     f"Payment Issue - {gig_info['venue_name']} gig on {gig_info['date']}",
                     f"""<p>Hi {_aname},</p>
                     <p>We were unable to collect payment from <strong>{_vname}</strong>
-                    for your gig on <strong>{_gdate}</strong> after multiple attempts.</p>
+                    for your gig on <strong>{_gdate}</strong> after multiple attempts,
+                    so your payout{_owed} has not gone out.</p>
                     <p><strong>Reason:</strong> {_reason}</p>
-                    <p>We've notified the venue and suspended their account until payment is resolved.
-                    We'll continue working to get you paid.</p>
-                    <p>— The GigsFill Team</p>""")
+                    <p>We have suspended the venue&rsquo;s account: they are hidden from
+                    artists and cannot post, book or blast until this is resolved.
+                    The moment they add a working payment method, the charge is
+                    retried automatically and you are paid.</p>
+                    <p><strong>Please also reach out to the venue directly.</strong>
+                    You played the gig and they owe you for it &mdash; a message
+                    from you is often what gets the card updated. Your message
+                    thread for this gig is on the gig in your GigsFill calendar.
+                    If you get nowhere, reply to this email and we will step in.</p>
+                    <p>&mdash; The GigsFill Team</p>""")
             logger.info(f"Charge failed email sent to artist {_p['artist_id']} for txn {txn['id']}")
     except Exception as e:
         logger.error(f"Charge failed email error: {e}")
@@ -2751,10 +3032,19 @@ def _send_venue_suspended_email(conn, venue_id, reason):
                 <ul style="color:#991b1b;margin:8px 0;">
                 <li>Your venue profile is hidden from artists</li>
                 <li>Your gigs are not visible in search results</li>
+                <li>You cannot post new gigs, edit gigs, book artists,
+                    approve bookings or send blasts</li>
                 <li>Artists with booked gigs have been notified of the payment issue</li>
                 </ul>
                 </div>
-                <p>To reactivate, log in and add a valid payment card in your Payments tab.</p>
+                <p><strong>Your existing bookings are not cancelled.</strong> Those
+                artists keep their dates and are still expected to play &mdash; and
+                you still owe them for any night they have already played.
+                Cancelling and messaging stay available to you throughout.</p>
+                <p>To reactivate, log in and add a valid payment method in your
+                Payments tab. Everything is restored immediately, and any charge
+                we could not collect is retried automatically, which pays the
+                artists who are waiting.</p>
                 <p>— The GigsFill Team</p>""")
     except Exception as e:
         logger.error(f"Venue suspended email error: {e}")

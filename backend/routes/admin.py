@@ -3730,6 +3730,156 @@ def list_zero_pay_flagged_venues(admin=Depends(check_admin), db=Depends(get_db))
     return [dict(r) for r in rows]
 
 
+@router.get("/api/admin/payment-flagged-venues")
+def list_payment_flagged_venues(admin=Depends(check_admin), db=Depends(get_db)):
+    """Venues in payment trouble — the other half of the Venue Flags tab.
+
+    2026-11-18. Venue Flags was built for exactly this job ("venues that
+    are having troubles") and only ever held one of the two reasons: the
+    off-platform-pay / $0-listing flag. A venue whose card had failed
+    three times, whose account was suspended and whose artist was unpaid
+    appeared on no admin screen anywhere, and nothing emailed admin about
+    it either (fixed the same day in payout_scheduler).
+
+    A venue lands here if it is suspended for a payment problem OR has any
+    charge sitting in `payment_failed` / `charge_retry`. Venues that owe
+    GigsFill nothing are left out via the same `card_required` rule the
+    suspension gate itself uses, so a demo venue and a free trial never
+    show up as "trouble".
+
+    `exposure_cents` is the frozen risk: everything this venue still owes.
+    `upcoming_booked` is how many future dates are standing on it, because
+    the owner's rule is freeze-never-cancel and those artists are still
+    expected to play.
+    """
+    rows = db.execute(text("""
+        WITH fails AS (
+            SELECT g.venue_id AS vid,
+                   SUM(CASE WHEN t.status = 'payment_failed' THEN 1 ELSE 0 END)
+                       AS failed_count,
+                   SUM(CASE WHEN t.status = 'payment_failed'
+                            THEN COALESCE(t.venue_charge_cents, t.amount_cents)
+                            ELSE 0 END) AS failed_cents,
+                   SUM(CASE WHEN t.status = 'charge_retry' THEN 1 ELSE 0 END)
+                       AS retry_count,
+                   SUM(CASE WHEN t.status = 'charge_retry'
+                            THEN COALESCE(t.venue_charge_cents, t.amount_cents)
+                            ELSE 0 END) AS retry_cents,
+                   MAX(t.last_charge_attempt_at) AS last_attempt_at
+              FROM transactions t
+              JOIN gigs g ON g.id = t.gig_id
+             WHERE t.status IN ('payment_failed', 'charge_retry')
+               AND t.transaction_type IN ('venue_charge', 'single')
+             GROUP BY g.venue_id
+        )
+        SELECT v.id AS venue_id, v.venue_name, v.city, v.state,
+               COALESCE(v.is_test, 0) AS is_test,
+               COALESCE(v.payment_status, 'active') AS payment_status,
+               v.payment_suspended_at, v.payment_suspension_reason,
+               COALESCE(f.failed_count, 0) AS failed_count,
+               COALESCE(f.failed_cents, 0)  AS failed_cents,
+               COALESCE(f.retry_count, 0)   AS retry_count,
+               COALESCE(f.retry_cents, 0)   AS retry_cents,
+               f.last_attempt_at,
+               eps.stripe_payment_method_id
+          FROM venues v
+          LEFT JOIN fails f ON f.vid = v.id
+          LEFT JOIN entity_payment_settings eps
+                 ON eps.entity_type = 'venue' AND eps.entity_id = v.id
+         WHERE v.deleted_at IS NULL
+           AND (COALESCE(v.payment_status, 'active') = 'suspended'
+                OR f.vid IS NOT NULL)
+    """)).mappings().all()
+
+    from backend.services.billing_mode import card_required
+
+    out = []
+    for r in rows:
+        vid = r["venue_id"]
+        # The same question the gate asks. A demo venue or a free trial owes
+        # nothing, so "suspended" on it is not trouble.
+        if not card_required(db, vid):
+            continue
+
+        acts = db.execute(text("""
+            SELECT DISTINCT a.name
+              FROM transactions t
+              JOIN gigs g ON g.id = t.gig_id
+              LEFT JOIN gig_slots gs ON gs.gig_id = g.id
+                    AND gs.status IN ('booked', 'pending_contract')
+              JOIN artists a ON a.id = COALESCE(gs.artist_id, g.artist_id)
+             WHERE g.venue_id = :v
+               AND t.status IN ('payment_failed', 'charge_retry')
+               AND t.transaction_type IN ('venue_charge', 'single')
+               AND a.deleted_at IS NULL
+             ORDER BY a.name
+        """), {"v": vid}).scalars().all()
+
+        upcoming = db.execute(text("""
+            SELECT COUNT(DISTINCT g.id) FROM gigs g
+              JOIN gig_slots gs ON gs.gig_id = g.id
+             WHERE g.venue_id = :v
+               AND date(g.date) > date('now')
+               AND gs.status IN ('booked', 'pending_contract')
+               AND COALESCE(g.status, '') NOT IN ('cancelled', 'completed')
+        """), {"v": vid}).scalar() or 0
+
+        d = dict(r)
+        d["unpaid_acts"] = list(acts)
+        d["upcoming_booked"] = int(upcoming)
+        d["has_payment_method"] = bool(r["stripe_payment_method_id"])
+        d.pop("stripe_payment_method_id", None)
+        d["exposure_cents"] = int(r["failed_cents"] or 0) + int(r["retry_cents"] or 0)
+        out.append(d)
+
+    # Worst first: biggest money at risk, then most recently attempted.
+    out.sort(key=lambda x: (x["exposure_cents"], str(x["last_attempt_at"] or "")),
+             reverse=True)
+    return out
+
+
+@router.post("/api/admin/venues/{venue_id}/requeue-failed-charges")
+def requeue_venue_failed_charges(venue_id: int, request: Request,
+                                 admin=Depends(check_admin), db=Depends(get_db)):
+    """Put this venue's failed charges back in front of the scheduler.
+
+    The manual twin of what adding a payment method now does by itself
+    (services/venue_suspension.reinstate_for_payment_method). Use it when
+    a venue has sorted its card out through Stripe directly, or when a
+    decline was ours rather than theirs.
+
+    Does NOT call Stripe and does NOT lift the suspension: the scheduler
+    is the only thing that mints a charge, and if it succeeds the normal
+    settlement path pays the artists and the venue is reinstated by the
+    usual route. `POST /api/admin/payments/{txn_id}/refire` is the
+    single-row version.
+    """
+    from backend.services.venue_suspension import requeue_failed_charges
+    v = db.execute(text("SELECT venue_name FROM venues WHERE id = :v"),
+                   {"v": venue_id}).mappings().first()
+    if not v:
+        raise HTTPException(404, "Venue not found")
+
+    ids = requeue_failed_charges(
+        db, venue_id,
+        f"Admin re-queue ({getattr(admin, 'email', 'admin')})")
+    db.commit()
+
+    try:
+        from backend.utils import log_admin_action
+        log_admin_action(db, admin, "venue_requeue_failed_charges",
+                         target_table="venues", target_id=venue_id,
+                         metadata={"transaction_ids": ids,
+                                   "venue_name": v["venue_name"]},
+                         request=request)
+        db.commit()
+    except Exception as err:
+        logger.warning("re-queue audit log failed for venue %s: %s", venue_id, err)
+
+    return {"ok": True, "venue_id": venue_id, "requeued": len(ids),
+            "transaction_ids": ids}
+
+
 @router.put("/api/admin/venues/{venue_id}/fee-pct-override")
 def set_venue_fee_pct_override(venue_id: int, data: dict,
                                  admin=Depends(check_admin), db=Depends(get_db)):

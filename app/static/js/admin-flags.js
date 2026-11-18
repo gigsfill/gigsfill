@@ -1,4 +1,13 @@
-/* admin-flags.js — Off-Platform-Pay Flagged Venues admin tab.
+/* admin-flags.js — the Venue Flags admin tab: both halves of it.
+ *
+ * 1. PAYMENT TROUBLE (added 2026-11-18) — venues suspended for a payment
+ *    problem, or with a charge still in payment_failed / charge_retry.
+ *    Shows what each owes, who is unpaid, how many future dates are
+ *    standing on them, and a Re-queue action.
+ *      GET  /api/admin/payment-flagged-venues
+ *      POST /api/admin/venues/{vid}/requeue-failed-charges
+ *
+ * 2. OFF-PLATFORM PAY — the original half.
  *
  * Lists venues that have booked artists at $0 pay (flat-$0 or pure-
  * door no-guarantee). Each row shows the venue, running count of $0
@@ -49,7 +58,153 @@
     }[c]));
   }
 
+  function _money(cents) {
+    const n = Number(cents || 0) / 100;
+    return '$' + n.toLocaleString(undefined, { minimumFractionDigits: 2,
+                                               maximumFractionDigits: 2 });
+  }
+
+  // ── Payment trouble ─────────────────────────────────────────────────────
+  async function loadPaymentFlaggedVenues() {
+    const container = document.getElementById('payFlagsTable');
+    const empty = document.getElementById('payFlagsEmpty');
+    if (!container) return;
+    container.innerHTML = '<div style="padding:16px;color:var(--text-gray);font-size:0.8rem;">Loading…</div>';
+    empty && (empty.style.display = 'none');
+
+    let rows = [];
+    try {
+      const res = await fetch('/api/admin/payment-flagged-venues', { credentials: 'include' });
+      if (res.status === 401 || res.status === 403) {
+        container.innerHTML = '<div style="padding:16px;color:#f87171;font-size:0.8rem;">Not authorized.</div>';
+        return;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      rows = await res.json();
+    } catch (e) {
+      container.innerHTML = `<div style="padding:16px;color:#f87171;font-size:0.8rem;">Failed to load: ${_esc(e && e.message || 'unknown')}</div>`;
+      return;
+    }
+
+    if (!Array.isArray(rows) || rows.length === 0) {
+      container.innerHTML = '';
+      empty && (empty.style.display = 'block');
+      return;
+    }
+
+    const head = `
+      <thead>
+        <tr>
+          <th style="text-align:left;">Venue</th>
+          <th style="text-align:left;">State</th>
+          <th style="text-align:right;">Exposure</th>
+          <th style="text-align:left;">Unpaid acts</th>
+          <th style="text-align:right;">Future dates</th>
+          <th style="text-align:left;">Last attempt</th>
+          <th></th>
+        </tr>
+      </thead>`;
+
+    const body = rows.map(r => {
+      const venueId = parseInt(r.venue_id, 10) || 0;
+      const loc = [r.city, r.state].filter(Boolean).join(', ');
+      const suspended = String(r.payment_status || '') === 'suspended';
+      // A suspended venue with no payment method on file cannot recover on
+      // its own; that is the row worth chasing, so it is called out.
+      const stuck = suspended && !r.has_payment_method;
+      const badge = suspended
+        ? `<span style="display:inline-block;padding:1px 7px;border-radius:9px;font-size:0.63rem;font-weight:700;background:rgba(239,68,68,0.15);border:1px solid rgba(239,68,68,0.45);color:#f87171;">SUSPENDED</span>`
+        : `<span style="display:inline-block;padding:1px 7px;border-radius:9px;font-size:0.63rem;font-weight:700;background:rgba(245,158,11,0.15);border:1px solid rgba(245,158,11,0.45);color:#fbbf24;">RETRYING</span>`;
+      const counts = [];
+      if (parseInt(r.failed_count) > 0) counts.push(`${parseInt(r.failed_count)} failed`);
+      if (parseInt(r.retry_count) > 0) counts.push(`${parseInt(r.retry_count)} retrying`);
+      const acts = Array.isArray(r.unpaid_acts) ? r.unpaid_acts : [];
+      const upcoming = parseInt(r.upcoming_booked) || 0;
+      return `
+        <tr data-venue-id="${venueId}">
+          <td>
+            <a href="/app/venue-profile.html?venue_id=${venueId}" target="_blank"
+               style="color:var(--cyan);text-decoration:none;">${_esc(r.venue_name || ('Venue #' + venueId))}</a>
+            <div style="color:var(--text-gray);font-size:0.68rem;">${_esc(loc || '—')}</div>
+          </td>
+          <td style="font-size:0.72rem;">
+            ${badge}
+            <div style="color:var(--text-gray);font-size:0.68rem;margin-top:2px;max-width:220px;">
+              ${_esc(r.payment_suspension_reason || counts.join(', ') || '—')}
+            </div>
+            ${stuck ? '<div style="color:#f87171;font-size:0.66rem;font-weight:600;margin-top:2px;">no payment method on file</div>' : ''}
+          </td>
+          <td style="text-align:right;font-weight:700;color:${suspended ? '#f87171' : '#fbbf24'};">
+            ${_money(r.exposure_cents)}
+            <div style="color:var(--text-gray);font-size:0.66rem;font-weight:400;">${_esc(counts.join(' · ') || '—')}</div>
+          </td>
+          <td style="font-size:0.74rem;color:var(--text);max-width:200px;">
+            ${acts.length ? _esc(acts.join(', ')) : '<span style="color:var(--text-gray);">—</span>'}
+          </td>
+          <td style="text-align:right;font-size:0.78rem;color:${upcoming ? '#fbbf24' : 'var(--text-gray)'};"
+              title="Future booked dates at this venue. Freeze-never-cancel: these artists keep their dates and have been warned.">
+            ${upcoming || '—'}
+          </td>
+          <td style="color:var(--text-gray);font-size:0.72rem;">${_esc(_fmtTime(r.last_attempt_at))}</td>
+          <td>
+            <button class="payFlagsRequeueBtn" data-venue-id="${venueId}"
+              data-vname="${_esc(r.venue_name || ('Venue #' + venueId))}"
+              title="Reset this venue's failed charges to 'scheduled' so the next hourly sweep retries them. Does not call Stripe directly."
+              style="padding:4px 10px;background:rgba(6,182,212,0.12);border:1px solid rgba(6,182,212,0.4);border-radius:5px;color:var(--cyan);cursor:pointer;font-size:0.7rem;font-weight:600;white-space:nowrap;">
+              ↻ Re-queue
+            </button>
+            <span class="payFlagsStatus" style="display:block;font-size:0.66rem;color:var(--text-gray);margin-top:3px;"></span>
+          </td>
+        </tr>`;
+    }).join('');
+
+    container.innerHTML = `<table class="data-table" style="width:100%;">${head}<tbody>${body}</tbody></table>`;
+    _wireRequeue();
+  }
+
+  function _wireRequeue() {
+    document.querySelectorAll('.payFlagsRequeueBtn').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const vid = parseInt(btn.getAttribute('data-venue-id'), 10);
+        const vname = btn.getAttribute('data-vname') || ('Venue #' + vid);
+        const statusEl = btn.parentElement.querySelector('.payFlagsStatus');
+        if (!window.confirm(
+              'Re-queue every failed charge for ' + vname + '?\n\n' +
+              'The next hourly sweep will attempt them. If the card still ' +
+              'fails, the venue is suspended again on the first attempt.')) {
+          return;
+        }
+        btn.disabled = true;
+        if (statusEl) { statusEl.textContent = 'Re-queuing…'; statusEl.style.color = 'var(--text-gray)'; }
+        try {
+          const res = await fetch(`/api/admin/venues/${vid}/requeue-failed-charges`, {
+            method: 'POST', credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{}'
+          });
+          if (!res.ok) {
+            let msg = `HTTP ${res.status}`;
+            try { const j = await res.json(); if (j && j.detail) msg = j.detail; } catch (_) {}
+            throw new Error(msg);
+          }
+          const j = await res.json();
+          if (statusEl) {
+            statusEl.textContent = `✓ ${j.requeued} re-queued`;
+            statusEl.style.color = '#22c55e';
+          }
+          setTimeout(loadPaymentFlaggedVenues, 1200);
+        } catch (e) {
+          btn.disabled = false;
+          if (statusEl) { statusEl.textContent = String(e && e.message || 'Failed'); statusEl.style.color = '#f87171'; }
+          console.error('[flags] requeue failed:', e);
+        }
+      });
+    });
+  }
+
   async function loadFlaggedVenues() {
+    // One Refresh button and one tab activation; both halves of the tab load.
+    loadPaymentFlaggedVenues();
     _restoreBannerState();
     const container = document.getElementById('flagsTable');
     const empty = document.getElementById('flagsEmpty');
@@ -210,4 +365,5 @@
 
   // Expose so switchTab() can call it on tab activation.
   window.loadFlaggedVenues = loadFlaggedVenues;
+  window.loadPaymentFlaggedVenues = loadPaymentFlaggedVenues;
 })();

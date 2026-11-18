@@ -1540,6 +1540,43 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
       </div>
 
       <div class="ps-subtab-content" id="ps-flags">
+
+        <!-- ── Payment trouble — venues whose charges are failing ──────────
+             2026-11-18. This tab was built for "venues having troubles" and
+             only ever held the $0/off-platform half. A venue suspended for a
+             dead card, with an artist unpaid, appeared on no admin screen.
+             Data:   GET  /api/admin/payment-flagged-venues
+             Action: POST /api/admin/venues/{vid}/requeue-failed-charges ── -->
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+          <div>
+            <span style="font-size:0.78rem;font-weight:700;color:var(--text);">Payment Trouble</span>
+            <span style="font-size:0.7rem;color:var(--text-gray);margin-left:8px;">
+              Venues suspended for a payment problem, or with a charge still failing. Exposure is what they owe; bookings are the future dates standing on them.
+            </span>
+          </div>
+        </div>
+
+        <div id="payFlagsHelp" style="background:rgba(239,68,68,0.06);border:1px solid rgba(239,68,68,0.25);border-radius:6px;padding:10px 14px;margin-bottom:12px;font-size:0.74rem;color:#fca5a5;line-height:1.55;">
+          <strong>How this works:</strong> a venue charge retries once a day and
+          gives up after <strong>3</strong> attempts, at which point the venue is
+          suspended — hidden from artists and blocked from posting, editing,
+          booking, blasting and approving. Their <em>existing</em> bookings are
+          deliberately <strong>not</strong> cancelled; those artists keep their
+          dates and have been warned. When the venue adds a working payment
+          method the suspension lifts and every failed charge is re-queued
+          automatically, which pays the artists. <strong>Re-queue</strong> below
+          is the manual version — use it when a venue fixed their card outside
+          GigsFill, or when the decline was ours. It never calls Stripe itself;
+          the scheduler does, on its next hourly sweep.
+        </div>
+
+        <div id="payFlagsTable" style="overflow-x:auto;min-height:60px;"></div>
+        <div id="payFlagsEmpty" style="display:none;padding:22px;text-align:center;color:var(--text-gray);font-size:0.85rem;">
+          No venues in payment trouble. 🎉
+        </div>
+
+        <div style="margin:26px 0 0;padding-top:18px;border-top:1px solid var(--border);"></div>
+
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
           <div>
             <span style="font-size:0.78rem;font-weight:700;color:var(--text);">Off-Platform-Pay Flagged Venues</span>
@@ -2905,7 +2942,7 @@ function switchTemplatesSubTab(tab) {
 <script src="/app/static/js/email-template-shield.js?v=2"></script>
 <script src="/app/static/js/admin-templates.js?v=6"></script>
 <script src="/app/static/js/admin-affiliate.js?v=3"></script>
-<script src="/app/static/js/admin-flags.js?v=3"></script>
+<script src="/app/static/js/admin-flags.js?v=4"></script>
 <script src="/app/static/js/admin-digest.js?v=3"></script>
 <script src="/app/static/js/admin-alerts.js?v=1"></script>
 <script src="/app/static/js/admin-connect-health.js?v=3"></script>

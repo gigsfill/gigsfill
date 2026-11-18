@@ -1214,6 +1214,11 @@ def _validate_door_slots(slots: list) -> None:
 def create_gig(venue_id: int, data: dict, user=Depends(get_current_user), db=Depends(get_db)):
     from backend.utils import check_venue_access
     check_venue_access(db, venue_id, user.id)
+    from backend.services.venue_suspension import block_if_suspended
+    # The suspension is enforced server side, not just by the modal on
+    # venue-create-gigs.html. See services/venue_suspension.py for what
+    # is blocked and, more importantly, what deliberately is not.
+    block_if_suspended(db, venue_id, "post new gigs")
     # PDF + Hold + Recurring incompatibility (Jul 2026 Phase 5).
     # PDF contracts (pdf_upload / per_gig_pdf) can't be bulk-signed:
     # each gig is a separate document the artist must download + sign +
@@ -2951,6 +2956,12 @@ def book_gig(
     user=Depends(get_current_user),
     db=Depends(get_db)
 ):
+    # A suspended venue cannot take a new booking, from either side. The
+    # gig is already out of the artist calendar, so this fires on a stale
+    # page or a direct POST.
+    from backend.services.venue_suspension import block_gig_if_suspended
+    block_gig_if_suspended(db, gig_id, audience="artist")
+
     # CRITICAL FIX: Get artist_id from query params
     artist_id = request.query_params.get('artist_id')
     
@@ -4308,6 +4319,8 @@ def update_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=Depen
     if not gig:
         raise HTTPException(404, "Gig not found")
     check_venue_access(db, gig["venue_id"], user.id)
+    from backend.services.venue_suspension import block_if_suspended
+    block_if_suspended(db, gig["venue_id"], "edit gigs")
 
     # FIX (May 2026 audit #10): backend in-progress guard.
     # The frontend hides Save Changes when a gig is mid-window (Changelog
@@ -4515,6 +4528,8 @@ def restore_cancelled_gig(gig_id: int,
     if not gig:
         raise HTTPException(404, "Gig not found")
     check_venue_access(db, gig["venue_id"], user.id)
+    from backend.services.venue_suspension import block_if_suspended
+    block_if_suspended(db, gig["venue_id"], "restore a cancelled gig")
     if gig["status"] != 'cancelled':
         # Not an error state — the venue may have double-clicked or
         # opened a stale modal. Just report the current state.
@@ -4756,6 +4771,8 @@ def booked_edit_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=
 def update_recurring_gigs(venue_id: int, recurring_group_id: str, data: dict, request: Request, user=Depends(get_current_user), db=Depends(get_db)):
     from backend.utils import check_venue_access
     check_venue_access(db, venue_id, user.id)
+    from backend.services.venue_suspension import block_if_suspended
+    block_if_suspended(db, venue_id, "edit gigs")
     from_date = request.query_params.get('from_date')
 
     # Audit fix (Jul 2026 audit — B-H2): bulk time update was skipping
@@ -4894,6 +4911,8 @@ def update_recurring_series(venue_id: int, recurring_group_id: str, data: dict, 
     """
     from backend.utils import check_venue_access
     check_venue_access(db, venue_id, user.id)
+    from backend.services.venue_suspension import block_if_suspended
+    block_if_suspended(db, venue_id, "edit gigs")
     from_date = data.get('from_date')
     
     
@@ -5748,6 +5767,8 @@ def book_slot(
     db=Depends(get_db)
 ):
     """Book a specific slot within a multi-slot gig"""
+    from backend.services.venue_suspension import block_gig_if_suspended
+    block_gig_if_suspended(db, gig_id, audience="artist")
     artist_id = request.query_params.get('artist_id')
     
     if not artist_id:
@@ -6410,6 +6431,12 @@ def approve_booking(gig_id: int, request: Request, db=Depends(get_db), user=Depe
     ).mappings().first()
     if not gig:
         raise HTTPException(404, "Gig not found")
+
+    # Approving is where the obligation is created, so it is gated while
+    # DENYING stays open -- a suspended venue has to be able to clear its
+    # pending queue rather than leave artists waiting on an answer.
+    from backend.services.venue_suspension import block_if_suspended
+    block_if_suspended(db, gig["venue_id"], "approve a booking")
 
     # Verify token OR logged-in venue user
     if token:
@@ -8550,6 +8577,8 @@ def new_gig_blast(request: Request, gig_id: int, data: dict = None, user=Depends
     if not gig:
         raise HTTPException(404, "Gig not found")
     check_venue_access(db, gig["venue_id"], user.id)
+    from backend.services.venue_suspension import block_if_suspended
+    block_if_suspended(db, gig["venue_id"], "blast artists")
     if gig["status"] != "open":
         raise HTTPException(400, "Gig is not open")
     blast_token = _secrets.token_urlsafe(32)
@@ -8582,6 +8611,8 @@ def batch_blast(request: Request, venue_id: int, data: dict, background_tasks: B
     from backend.services.email_dispatch import _fetch_venue_detail_vars
 
     check_venue_access(db, venue_id, user.id)
+    from backend.services.venue_suspension import block_if_suspended
+    block_if_suspended(db, venue_id, "blast artists")
     gig_requests = data.get("gigs", [])
     if not gig_requests:
         logger.warning("[BATCH_BLAST] No gig_requests received")
@@ -10223,6 +10254,20 @@ def hold_accept_slot(token: str, request: Request,
                 LIMIT 1"""),
         {"tok": token}
     ).mappings().first()
+    # A hold offer sent before the venue was suspended must not turn into a
+    # booking afterwards. Mirrors the contract branch's dual-mode reply so
+    # an email-link click lands on a page, not raw JSON.
+    from backend.services.venue_suspension import suspension_reason
+    if ctx_row and suspension_reason(db, ctx_row["venue_id"]):
+        _sus_msg = ("This gig is on hold — the venue has an unresolved "
+                    "payment issue on their account. Nothing has been booked.")
+        if wants_json:
+            return JSONResponse(
+                content={"ok": False, "venue_suspended": True, "message": _sus_msg},
+                status_code=409,
+            )
+        return HTMLResponse(_hold_simple_page("Could not book", _sus_msg))
+
     if ctx_row and _venue_requires_contract_for_booking(db, ctx_row["venue_id"], ctx_row["artist_id"]):
         if wants_json:
             return JSONResponse(
@@ -10679,6 +10724,8 @@ def start_hold(gig_id: int, data: dict,
     if not gig:
         raise HTTPException(404, "Gig not found")
     check_venue_access(db, gig["venue_id"], user.id)
+    from backend.services.venue_suspension import block_if_suspended
+    block_if_suspended(db, gig["venue_id"], "offer gigs to artists")
     if gig["hold_status"]:
         raise HTTPException(400, "This gig already has a hold in progress.")
     if gig["status"] in ("booked", "cancelled"):
@@ -11034,6 +11081,8 @@ def start_series_hold_endpoint(recurring_group_id: str,
     if not row:
         raise HTTPException(404, "Series not found")
     check_venue_access(db, row["venue_id"], user.id)
+    from backend.services.venue_suspension import block_if_suspended
+    block_if_suspended(db, row["venue_id"], "offer gigs to artists")
     offered = start_series_hold(db, recurring_group_id) or []
     return {"ok": True, "offered_artist_ids": offered,
             "message": f"Series hold started — {len(offered)} bundled offer(s) sent."}
