@@ -59,6 +59,15 @@ All three need consistent transaction cleanup, flyer cleanup, and `last_cancelle
 
 **`is_admin` is TEXT (`'true'`/`'false'`), not boolean.** Canonical check: `str(user.is_admin).lower() in ('true', '1')`. Never `not user.is_admin` — the literal string `'false'` is truthy in Python and would pass an admin gate. (One such bug shipped to production; see Changelog 2026-05-04.)
 
+**A card charge is synchronous; an ACH debit is not.** A card settles inline off
+`PaymentIntent.create`; an ACH debit parks the parent in `charge_processing` and
+settles days later via the `payment_intent.succeeded` webhook in
+`routes/stripe_connect.py`. So **anything that should happen "when the money
+moves" needs a second call site in that webhook** — the venue's settlement
+email, its text, its activity row and the review ask it carries were all
+card-only until 2026-11-18. Don't assume the scheduler is the only settlement
+path.
+
 **Payment status invariants** (in `transactions` rows): artist_payout child rows are created with `status='scheduled'`. The scheduler transitions them `scheduled → paid` after the parent venue charge clears. `pending_transfer` is reserved for "transfer was attempted and is awaiting retry" — do **not** create child rows in that state at booking time, or the hourly retry sweep will fire transfers before venues are charged. Defense-in-depth guard in `payout_scheduler.py` requires parent status in `('charged','paid','transferred')` before transferring a child. See Changelog 2026-05-07 for the full incident.
 
 **Email Center UI lives in `app/venue-create-gigs.html`**, embedded as a tab — NOT in `app/venue-email-center.html` (which exists but isn't loaded by the live UI). Edit the former for Email Center bugs.
@@ -99,6 +108,9 @@ Cross-cutting helpers worth knowing:
   from (so `payout_scheduler`'s own transport needs this). Pass **plain** values,
   never the `html.escape()`'d ones an email body gets. `texting_enabled` is the
   admin master switch and gates the sending, not just the setup UI.
-- `backend/utils.py` — `check_venue_access`, `check_artist_access`, `get_all_entity_users`, `US_STATE_TIMEZONES`
+- `backend/utils.py` — `check_venue_access`, `check_artist_access`, `get_all_entity_users`, `US_STATE_TIMEZONES`.
+  **Import the two access gates, never restate them.** `flyers.py` kept its own copy
+  that was missing `deleted_at IS NULL`, so all 13 of its gates accepted a tombstoned
+  venue; a local copy of a gate is correct exactly until the real one is tightened.
 
 When you change a backend route, the dispatch layer (`notification_service`, `email_dispatch`) almost always needs touching too — most actions have email/notification side effects.

@@ -4044,6 +4044,41 @@ async def stripe_webhook(request: Request, db=Depends(get_db)):
                         f"next transfer sweep"
                     )
 
+                    # Tell the venue the bank payment cleared (2026-11-18).
+                    # Until now this settled silently: the status flipped,
+                    # the artists got paid by the transfer sweep, and the
+                    # venue heard NOTHING -- after `venue_ach_processing`
+                    # had promised "We'll email you again once it clears."
+                    #
+                    # It also swallowed the venue's review ask, which rides
+                    # this email. The sweep backstop only looks at gigs
+                    # inside their own 7 days, and an ACH debit over a
+                    # holiday weekend can clear after that, so on those
+                    # nights nobody was ever asked to rate anyone.
+                    #
+                    # Same function the card path uses, so the venue gets
+                    # the identical receipt, per-act breakdown, rate
+                    # buttons, text message and activity row -- only the
+                    # one sentence differs. Re-read in full: the SELECT
+                    # above projects a handful of columns and it needs the
+                    # money ones. Safe against Stripe's at-least-once
+                    # delivery because the UPDATE above matches only
+                    # `charge_processing`, so a redelivery finds no row and
+                    # never reaches this block.
+                    try:
+                        from backend.payout_scheduler import (
+                            _send_venue_charged_email as _ach_settled_email)
+                        _full = conn.execute(
+                            "SELECT * FROM transactions WHERE id = ?",
+                            (txn["id"],)).fetchone()
+                        if _full and txn["venue_id"]:
+                            _ach_settled_email(conn, _full, txn["venue_id"],
+                                               via_ach=True)
+                    except Exception as _se:
+                        logger.error(
+                            f"ACH settled: venue notice failed for txn "
+                            f"{txn['id']}: {_se}")
+
             except Exception as e:
                 logger.error(f"Webhook payment_intent.succeeded error: {e}")
 

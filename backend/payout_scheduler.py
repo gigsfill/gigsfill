@@ -2070,11 +2070,63 @@ def _send_venue_ach_processing_email(conn, txn, venue_id):
             f"<p>Your bank payment of ${variables['total_charged']} has started and "
             f"takes a few business days to clear. We'll email you when it does.</p>",
         )
+        _delivered = False
         if _pref_enabled(conn, 'venue', venue_id, 'venue_payment_charged'):
             settings = _get_smtp_settings(conn)
             for email in _get_entity_emails(conn, 'venue', venue_id):
                 _send_html_email(settings, email, subject, body)
+                _delivered = True
         logger.info(f"ACH processing email sent to venue {venue_id} for txn {txn['id']}")
+
+        # The text and the activity row, matching the card path (2026-11-18).
+        # The ACH notices had the email and nothing else, so a venue that
+        # pays by bank got none of what a venue that pays by card gets.
+        # Plain values, not the `_esc`'d ones above: an SMS is not HTML.
+        _ach_names = _ga.name_list(_ach_slots) or "the artist"
+        _ach_total = (txn['venue_charge_cents'] or 0) / 100
+        if _delivered:
+            try:
+                from backend.db import SessionLocal as _SLsms
+                from backend.sms_service import (notify_entity as _sms_notify,
+                                                 sms_short_date as _sms_date)
+                _sdb = _SLsms()
+                try:
+                    # `pref_type`: the venue's `venue_payment_charged`
+                    # toggle governs this, exactly as it governs the email
+                    # above. There is no separate switch for it in the UI.
+                    _sms_notify(_sdb, 'venue', venue_id,
+                                'venue_ach_processing', {
+                                    'total_charged': f"{_ach_total:.2f}",
+                                    'artist_name': _ach_names,
+                                    'date': _sms_date(info["date"]),
+                                },
+                                pref_type='venue_payment_charged')
+                finally:
+                    _sdb.close()
+            except Exception as _se:
+                logger.warning(f"ACH processing SMS failed for txn {txn['id']}: {_se}")
+
+        # Not gated on `_delivered`: an activity row is the record of what
+        # happened to this venue's money, not a message it subscribed to.
+        try:
+            from backend.db import SessionLocal as _SLvn
+            from backend.services.notification_service import create_notification as _cn
+            from backend.utils import get_all_entity_users as _gaeu
+            _ndb = _SLvn()
+            try:
+                _msg = (f"Your bank payment of ${_ach_total:,.2f} for the "
+                        f"{format_email_date(info['date'])} gig has started. "
+                        f"Bank payments take a few business days to clear, and "
+                        f"{_ach_names} is paid once it does.")
+                for _u in _gaeu(_ndb, "venue", venue_id):
+                    _cn(_ndb, _u["user_id"], "venue_payment_processing",
+                        "Payment Processing", _msg,
+                        gig_id=txn["gig_id"], venue_id=venue_id)
+                _ndb.commit()
+            finally:
+                _ndb.close()
+        except Exception as _vne:
+            logger.warning(f"ACH processing notification failed for txn {txn['id']}: {_vne}")
     except Exception as e:
         logger.error(f"ACH processing venue email error: {e}")
 
@@ -2160,8 +2212,19 @@ def _create_artist_payout_notification(conn, child):
         logger.warning(f"ACH pending-payout notification skipped: {e}")
 
 
-def _send_venue_charged_email(conn, txn, venue_id):
-    """Notify venue their card was charged — uses venue_payment_charged email template"""
+def _send_venue_charged_email(conn, txn, venue_id, via_ach=False):
+    """Notify venue the money moved — uses the venue_payment_charged template.
+
+    `via_ach=True` is the bank-debit settlement, called from the
+    `payment_intent.succeeded` webhook (2026-11-18). A card charge is
+    synchronous, so this used to be the only settlement path and could
+    assume "your card has been charged"; an ACH debit settles days later
+    and **nothing was sent at all** when it did — even though
+    `venue_ach_processing` had promised *"We'll email you again once it
+    clears."* That silence also swallowed the venue's review ask, because
+    the ask rides this email and the sweep's backstop window is the gig's
+    own 7 days: an ACH clearing on day 8 meant nobody was ever asked.
+    """
     try:
         # GO-LIVE AUDIT FIX (May 13 2026): see _send_payout_email for the
         # full incident write-up. Resolve artist by txn.artist_id (the
@@ -2313,6 +2376,14 @@ def _send_venue_charged_email(conn, txn, venue_id):
             "artists_block": _artists_block,
             "artists_notified": _artists_notified,
             "review_buttons": _rv_buttons,
+            # The one clause that cannot be the same for both. It is a
+            # template VARIABLE rather than two templates, so the receipt,
+            # the per-act breakdown and the review buttons stay in one
+            # place -- and it must be supplied on every send, because a
+            # `{{var}}` the sender omits reaches the inbox as literal text
+            # (see Changelog 2026-11-18g).
+            "payment_sentence": ("your bank payment has cleared" if via_ach
+                                 else "your card has been charged"),
             # Act type + lineup, like every other gig email (2026-11-15).
             # priced per lineup it is also WHY this figure is this figure.
             **_gp.email_lineup_vars(conn, txn["gig_id"], artist_id=txn["artist_id"]),
@@ -2391,13 +2462,17 @@ def _send_venue_charged_email(conn, txn, venue_id):
             from backend.utils import get_all_entity_users as _gaeu
             _ndb = _SLvn()
             try:
-                _msg = (f"Your card was charged ${total_charged:,.2f} for the "
-                        f"{format_email_date(gig_info['date'])} gig.")
+                _what = ("Your bank payment of" if via_ach
+                         else "Your card was charged")
+                _msg = (f"{_what} ${total_charged:,.2f} for the "
+                        f"{format_email_date(gig_info['date'])} gig"
+                        f"{' has cleared' if via_ach else ''}.")
                 if _act_names:
                     _msg += f" Payout to {_act_names} is on the way."
                 for _u in _gaeu(_ndb, "venue", venue_id):
                     _cn(_ndb, _u["user_id"], "venue_payment_charged",
-                        "Payment Charged", _msg,
+                        "Payment Cleared" if via_ach else "Payment Charged",
+                        _msg,
                         gig_id=txn["gig_id"], venue_id=venue_id)
                 _ndb.commit()
             finally:

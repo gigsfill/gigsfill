@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File
 import logging, json, os, re, uuid
 from sqlalchemy import text
 from datetime import datetime, timedelta
-from backend.utils import utcnow_naive
+from backend.utils import utcnow_naive, check_venue_access
 
 logger = logging.getLogger("gigsfill.flyers")
 from backend.db import get_db
@@ -20,16 +20,15 @@ UPLOAD_DIR = "app/static/uploads/flyers"
 APP_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
-def check_venue_access(db, venue_id: int, user_id: int):
-    row = db.execute(text("""
-        SELECT 1 FROM venues v WHERE v.id = :vid AND (
-            v.user_id = :uid OR EXISTS (
-                SELECT 1 FROM entity_users eu
-                WHERE eu.entity_type = 'venue' AND eu.entity_id = v.id AND eu.user_id = :uid
-            ))
-    """), {"vid": venue_id, "uid": user_id}).fetchone()
-    if not row:
-        raise HTTPException(status_code=403, detail="Access denied")
+# `check_venue_access` is imported from `backend.utils` (2026-11-18). This
+# module used to define its own copy, identical apart from the one clause
+# that matters: it had no `deleted_at IS NULL`, so every one of the 13
+# gates in this file accepted a **tombstoned** venue and let it upload
+# flyers, create templates and overwrite images. A tombstoned venue's row
+# survives on purpose, so historical joins can render "[Deleted] X" -- it
+# is exactly the case the canonical helper was given that clause for in
+# Jul 2026. A local copy of a security gate drifts the moment the real one
+# is tightened, and this one had.
 
 def cleanup_old_flyers(db):
     cutoff = (utcnow_naive() - timedelta(days=366)).isoformat()

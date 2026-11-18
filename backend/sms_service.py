@@ -145,6 +145,12 @@ SMS_TEMPLATES = {
     'venue_preferred_revoked':    'GigsFill: You revoked preferred status for {artist_name}.',
     'venue_payment_charged':     'GigsFill: ${total_charged} charged for {artist_name} gig on {date}.',
     'artist_payment_sent':       'GigsFill: ${payout_amount} payout sent for {venue_name} gig on {date}!',
+    # An ACH debit is not a charge yet -- it clears over a few business
+    # days, and the artist is paid at that point, so the wording cannot be
+    # the card one. It rides the `venue_payment_charged` PREFERENCE (see
+    # `pref_type` on send_sms): that is the toggle the ACH email already
+    # uses, and the profile UI offers no switch of its own for this.
+    'venue_ach_processing':      'GigsFill: ${total_charged} bank payment started for {artist_name} gig on {date}. Clears in a few business days.',
 }
 
 
@@ -225,13 +231,23 @@ class SmsService:
         return bool(result)
 
     def send_sms(self, user_id: int, phone: str, carrier: str,
-                 notification_type: str, variables: Dict[str, str]) -> bool:
-        """Send SMS to a user via carrier email gateway"""
+                 notification_type: str, variables: Dict[str, str],
+                 pref_type: Optional[str] = None) -> bool:
+        """Send SMS to a user via carrier email gateway.
+
+        `pref_type` separates *which template to render* from *which
+        preference governs it*, defaulting to the same key. The ACH emails
+        already work this way -- `venue_ach_processing` is gated on the
+        venue's `venue_payment_charged` preference -- because the profile
+        UI offers one toggle per concept, not one per template. Without
+        this a text could only ever reach a user who had an
+        `sms_preferences` row for a key the UI never shows, i.e. nobody.
+        """
         if not self.enabled:
             return False
 
         # Check user preference
-        if not self.user_has_sms_enabled(user_id, notification_type):
+        if not self.user_has_sms_enabled(user_id, pref_type or notification_type):
             return False
 
         # Validate phone
@@ -299,7 +315,8 @@ class SmsService:
             return False
 
 
-def notify_entity(db, entity_type, entity_id, notification_type, variables):
+def notify_entity(db, entity_type, entity_id, notification_type, variables,
+                  pref_type=None):
     """Best-effort SMS to every user on a venue or artist.
 
     The parallel of `EmailService._dispatch_sms`, for the senders that do
@@ -310,6 +327,9 @@ def notify_entity(db, entity_type, entity_id, notification_type, variables):
     and `artist_payment_sent`, both offered with a Text toggle in the
     profile UI since SMS shipped, had no sender at all. Ticking that box
     bought a text that could never arrive (2026-11-18).
+
+    `pref_type` names the preference that governs this send when it is not
+    the template's own key -- see `send_sms`.
 
     `variables` must be PLAIN text. The email paths pre-escape their
     values with `html.escape()`, and an SMS is not HTML: a venue called
@@ -339,7 +359,8 @@ def notify_entity(db, entity_type, entity_id, notification_type, variables):
                 if svc.send_sms(user_id=u["user_id"], phone=u["phone"],
                                 carrier=u["sms_carrier"],
                                 notification_type=notification_type,
-                                variables=variables):
+                                variables=variables,
+                                pref_type=pref_type):
                     sent += 1
             except Exception as e:
                 logger.error("[SMS] %s to user %s failed: %s",

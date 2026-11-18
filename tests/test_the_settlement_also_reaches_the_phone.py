@@ -520,6 +520,10 @@ SENDERS = {
     # payout_scheduler, which never touches EmailService
     'venue_payment_charged':     'notify_entity',
     'artist_payment_sent':       'notify_entity',
+    # Same, but gated on the venue_payment_charged PREFERENCE via
+    # `pref_type` -- the profile UI has no switch of its own for it, which
+    # is also true of the ACH email it accompanies.
+    'venue_ach_processing':      'notify_entity',
 }
 
 
@@ -580,3 +584,207 @@ def test_no_sms_key_is_left_without_a_dispatch_site():
     for k in LOOP_VAR:
         assert f'"{k}"' in pa or f"'{k}'" in pa
     assert "notification_type=_tmpl" in pa
+
+
+# ── the bank-debit half ───────────────────────────────────────────────────
+#
+# 2026-11-18, the owner: *"of course ACH needs to be handled the same way
+# credit cards do currently..."*
+#
+# A card charge is synchronous, so the card path WAS the only settlement
+# path and could assume "your card has been charged". An ACH debit parks the
+# parent in `charge_processing` and settles days later over the
+# `payment_intent.succeeded` webhook -- which flipped the status, released
+# the artists' payouts, and **told the venue nothing at all**, after
+# `venue_ach_processing` had promised "We'll email you again once it
+# clears". That silence also swallowed the venue's review ask, which rides
+# the settlement email: the sweep's backstop only looks at gigs inside their
+# own 7 days, and a debit over a holiday weekend can clear after that.
+
+def _notif(conn, gig_id, ntype):
+    return conn.execute(
+        "SELECT user_id, title, message FROM notifications WHERE gig_id = ? "
+        "AND notification_type = ? ORDER BY user_id", (gig_id, ntype)).fetchall()
+
+
+def test_an_ach_debit_that_clears_tells_the_venue(night):
+    """The promise `venue_ach_processing` makes, finally kept."""
+    import backend.payout_scheduler as ps
+    conn = night(9010, 96100)
+    txn = conn.execute("SELECT * FROM transactions WHERE id = 96100").fetchone()
+
+    ps._send_venue_charged_email(conn, txn, 9701, via_ach=True)
+
+    assert len(night.mails) == 1, night.mails
+    body = night.mails[0]["body"]
+    assert "your bank payment has cleared" in body
+    assert "your card has been charged" not in body
+    # The same receipt a card venue gets: the total and both acts.
+    assert "27.50" in body
+    assert "Fifty Proof" in body and "Fridays Past" in body
+
+
+def test_the_card_wording_is_untouched(night):
+    import backend.payout_scheduler as ps
+    conn = night(9011, 96110)
+    txn = conn.execute("SELECT * FROM transactions WHERE id = 96110").fetchone()
+
+    ps._send_venue_charged_email(conn, txn, 9701)
+
+    body = night.mails[0]["body"]
+    assert "your card has been charged" in body
+    assert "bank payment" not in body
+
+
+@pytest.mark.parametrize("via_ach", [False, True])
+def test_neither_path_leaves_a_template_tag_in_the_body(night, via_ach):
+    """The sentence became a `{{payment_sentence}}` variable, and a variable
+    the sender forgets reaches the inbox as literal text -- that is exactly
+    what four of these render paths did for months (Changelog 2026-11-18g).
+    So: no `{{` survives either path."""
+    import backend.payout_scheduler as ps
+    gid, pid = (9012, 96120) if via_ach else (9013, 96130)
+    conn = night(gid, pid)
+    txn = conn.execute("SELECT * FROM transactions WHERE id = ?", (pid,)).fetchone()
+
+    ps._send_venue_charged_email(conn, txn, 9701, via_ach=via_ach)
+
+    body = night.mails[0]["body"]
+    assert "{{" not in body and "}}" not in body, [
+        l for l in body.splitlines() if "{{" in l]
+
+
+def test_a_cleared_bank_payment_texts_and_logs_like_a_card(night):
+    import backend.payout_scheduler as ps
+    conn = night(9014, 96140)
+    txn = conn.execute("SELECT * FROM transactions WHERE id = 96140").fetchone()
+
+    ps._send_venue_charged_email(conn, txn, 9701, via_ach=True)
+
+    # The text: same template as a card charge, because by now it IS charged.
+    body = _text_to(night.texts, "6155550101@txt.att.net")
+    assert len(body) == 1, night.texts
+    assert "$27.50 charged" in body[0]
+    # The activity row, worded for a bank payment.
+    rows = _notif(conn, 9014, "venue_payment_charged")
+    assert [r["user_id"] for r in rows] == [9601]
+    assert rows[0]["title"] == "Payment Cleared"
+    assert "bank payment" in rows[0]["message"].lower()
+    assert "has cleared" in rows[0]["message"]
+
+
+def test_the_cleared_email_carries_the_review_ask(night):
+    """The ask rides this email. When ACH settled silently, a gig whose
+    debit cleared after the sweep's 7-day window was never asked about by
+    either side."""
+    import backend.payout_scheduler as ps
+    conn = night(9015, 96150)
+    txn = conn.execute("SELECT * FROM transactions WHERE id = 96150").fetchone()
+
+    ps._send_venue_charged_email(conn, txn, 9701, via_ach=True)
+
+    body = night.mails[0]["body"]
+    assert "Rate Fifty Proof" in body and "Rate Fridays Past" in body
+    assert body.count("/app/review.html?token=") == 2
+    # Recorded, so the backstop sweep does not ask a second time.
+    keys = sorted(r[0] for r in conn.execute(
+        "SELECT notification_key FROM gig_email_log WHERE gig_id = 9015 "
+        "AND notification_key LIKE 'venue_review_request%'"))
+    assert keys == ["venue_review_request:9801", "venue_review_request:9802"]
+
+
+# ── the debit STARTING ────────────────────────────────────────────────────
+
+def test_the_bank_payment_started_notice_also_texts_and_logs(night):
+    """It had the email and nothing else, so a venue that pays by bank got
+    none of what a venue that pays by card gets."""
+    import backend.payout_scheduler as ps
+    conn = night(9016, 96160)
+    txn = conn.execute("SELECT * FROM transactions WHERE id = 96160").fetchone()
+
+    ps._send_venue_ach_processing_email(conn, txn, 9701)
+
+    body = _text_to(night.texts, "6155550101@txt.att.net")
+    assert len(body) == 1, night.texts
+    assert "bank payment started" in body[0]
+    assert "Fifty Proof and Fridays Past" in body[0]
+    # NOT the card wording: nothing has been charged yet.
+    assert "charged" not in body[0]
+
+    rows = _notif(conn, 9016, "venue_payment_processing")
+    assert [r["user_id"] for r in rows] == [9601]
+    assert rows[0]["title"] == "Payment Processing"
+    assert "few business days" in rows[0]["message"]
+
+
+def test_the_started_text_rides_the_charge_preference_not_one_of_its_own(night):
+    """`venue_ach_processing` is not a switch in the profile UI — the ACH
+    EMAIL has always been gated on `venue_payment_charged`, so the text has
+    to be too. Without `pref_type` the lookup would want an
+    `sms_preferences` row for a key the UI never writes, i.e. nobody would
+    ever get one."""
+    import backend.payout_scheduler as ps
+    conn = night(9017, 96170)
+    assert conn.execute(
+        "SELECT COUNT(*) FROM sms_preferences WHERE notification_type = "
+        "'venue_ach_processing'").fetchone()[0] == 0, "no such row exists"
+    txn = conn.execute("SELECT * FROM transactions WHERE id = 96170").fetchone()
+
+    ps._send_venue_ach_processing_email(conn, txn, 9701)
+    assert len(_text_to(night.texts, "6155550101@txt.att.net")) == 1
+
+    # ...and switching THAT toggle off silences it.
+    night.texts.clear()
+    conn.execute("UPDATE sms_preferences SET enabled = 0 WHERE user_id = 9601 "
+                 "AND notification_type = 'venue_payment_charged'")
+    conn.commit()
+    try:
+        ps._send_venue_ach_processing_email(conn, txn, 9701)
+        assert night.texts == []
+    finally:
+        conn.execute("UPDATE sms_preferences SET enabled = 1 WHERE user_id = 9601 "
+                     "AND notification_type = 'venue_payment_charged'")
+        conn.commit()
+
+
+def test_pref_type_defaults_to_the_templates_own_key(fresh, fanout):
+    """So every existing caller keeps the behaviour it had."""
+    db = _session(fresh)
+    try:
+        svc = ss.SmsService(db)
+        assert svc.enabled
+        # 9601 has a `venue_payment_charged` row and no other.
+        assert svc.send_sms(user_id=9601, phone='615-555-0101', carrier='att',
+                            notification_type='venue_payment_charged',
+                            variables={'total_charged': '1.00'}) is True
+        assert svc.send_sms(user_id=9601, phone='615-555-0101', carrier='att',
+                            notification_type='venue_gig_booked',
+                            variables={'artist_name': 'X'}) is False
+        # ...and pref_type redirects which row decides, not which text is sent.
+        night_text = svc.send_sms(
+            user_id=9601, phone='615-555-0101', carrier='att',
+            notification_type='venue_ach_processing',
+            variables={'total_charged': '1.00', 'artist_name': 'X',
+                       'date': 'Nov 17'},
+            pref_type='venue_payment_charged')
+        assert night_text is True
+        assert "bank payment started" in fanout[-1]["body"]
+    finally:
+        db.close()
+
+
+# ── the webhook that settles it ──────────────────────────────────────────
+
+def test_the_ach_settlement_webhook_calls_the_venue_notice():
+    """Structural, because the webhook needs a signed Stripe event to drive
+    end to end. Three things had to be true and none of them were: the
+    handler calls the notice, passes `via_ach`, and re-reads the FULL
+    transaction row -- its own SELECT projects a handful of columns and the
+    notice needs the money ones."""
+    src = pathlib.Path("backend/routes/stripe_connect.py").read_text()
+    head, _, rest = src.partition('elif event_type == "payment_intent.succeeded":')
+    assert rest, "handler not found"
+    block = rest.partition('elif event_type == "payment_intent.payment_failed"')[0]
+    assert "_send_venue_charged_email" in block
+    assert "via_ach=True" in block
+    assert "SELECT * FROM transactions WHERE id = ?" in block
