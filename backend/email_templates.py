@@ -2088,6 +2088,7 @@ TEMPLATES = {
 </table>
 {{artists_block}}
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">{{artists_notified}} Funds typically reach their bank within 5&ndash;7 business days of the gig.</p>
+{{review_buttons}}
 <a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Calendar</a>
 </td>
 </tr>
@@ -2292,6 +2293,9 @@ TEMPLATES = {
 </tbody>
 </table>
 </td>
+</tr>
+<tr>
+<td style="padding: 0 40px;">{{review_buttons}}</td>
 </tr>
 <tr>
 <td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">

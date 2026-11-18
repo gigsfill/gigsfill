@@ -76,6 +76,30 @@ def _enrich_pay_summary(rows, viewer_formats=None, gig_row=None):
             low, high = _gp.published_range_cents(r)
             r['pay_low_cents'], r['pay_high_cents'] = low, high
             r['pay_lineups'] = _gp.accepted_lineups(r)
+            # 2026-11-18: a slot with somebody ON it has a SETTLED figure,
+            # and the range stopped being true of it at the moment it was
+            # booked. This branch quoted the range regardless, so gig 759 --
+            # two acts booked at $15.00 and $10.00 on a ladder of
+            # $5/$5/$10/$10 -- rendered "$5.00 - $10.00" in the gig details
+            # modal for BOTH of them: a range that does not even contain
+            # what either act is being paid, because the preferred-artist
+            # override had raised one of them above every rung.
+            #
+            # `gig-modal.js` already refuses to compute a client-side range
+            # over a booked slot, but `window.formatPaySummary` returns a
+            # backend `pay_summary` verbatim, so the string built here beat
+            # that guard on every surface at once.
+            #
+            # Booking writes the rung it settled on into `slot.pay`, the
+            # override included, so the slot's own figure is the answer --
+            # which is what `format_pay_summary_with_sign` renders, door
+            # terms and all. See gig_pay.row_says_booked for why this reads
+            # only what the row STATES: a partial row that mentions neither
+            # artist nor lineup keeps the answer it has always had.
+            if _gp.row_says_booked(r):
+                r['pay_summary'] = format_pay_summary_with_sign(r)
+                r['is_door_deal'] = slot_has_door_terms(r)
+                continue
             if viewer_formats is not None:
                 lineup, cents = _gp.best_for(r, {"band_formats": viewer_formats})
                 r['pay_lineup'] = lineup
@@ -2214,10 +2238,18 @@ def list_venue_gigs(venue_id: int, user=Depends(get_current_user), db=Depends(ge
             _lu = _gp.gig_display_lineups(gig, gig.get("slots"))
             gig["display_lineups"] = _lu
             gig["display_lineup_text"] = ", ".join(_lu)
+            # AFTER the enrichment, not before (2026-11-18). The ladder
+            # branch of `_enrich_pay_summary` assigns `pay_summary`
+            # unconditionally, so computing the settled figure first meant
+            # the range overwrote it and this call undid the 2026-11-15 fix
+            # for every laddered gig -- measured on gig 759: settled
+            # "$10.00 - $15.00" in, published "$5.00 - $10.00" out. The
+            # other two callers of `settled_pay_text` already run in this
+            # order, which is why only this one was wrong.
+            _enrich_pay_summary(gig)
             _st = _gp.settled_pay_text(gig, gig.get("slots"))
             if _st:
                 gig["pay_summary"] = _st
-            _enrich_pay_summary(gig)
             # EVERY act on this gig as one string (2026-11-18). `artist_name`
             # above is `gigs.artist_id` -- NULL on a gig booked slot by slot --
             # COALESCEd to whichever act signed a contract last. It is one
@@ -2282,6 +2314,14 @@ def get_gig_detail(gig_id: int, user=Depends(get_current_user), db=Depends(get_d
     # Gig-level pay_summary too (single-slot gigs don't have door deals yet
     # but this keeps the response shape consistent for the frontend).
     _enrich_pay_summary(result)
+    from backend.services import gig_pay as _gp
+    # ...and the settled figure on top, for the same reason the calendars
+    # need it: this endpoint is the deep-link fallback for a gig the
+    # artist's calendar does not hold, so it was the one place a booked
+    # laddered gig still answered with a range at the gig level.
+    _st = _gp.settled_pay_text(result, result.get("slots"))
+    if _st:
+        result["pay_summary"] = _st
     # See list_venue_gigs: `artist_name` names at most one act.
     result["artist_names"] = _ga.name_list(_ga.taken(result["slots"]))
     return result

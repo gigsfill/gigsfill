@@ -473,11 +473,14 @@ def get_gigs(admin=Depends(check_admin), db=Depends(get_db)):
     columns = _column_info(db, "gigs")
     has_split_pay = any(col[1] == 'pay_dollars' for col in columns)
     
-    # Multi-slot gigs have gigs.artist_id=NULL, so the LEFT JOIN to artists
-    # used to leave artist_name as '--' even when slots had booked artists.
-    # COALESCE with a GROUP_CONCAT subquery on gig_slots surfaces booked
-    # artist names (comma-joined) for multi-slot. Single-slot path
-    # (g.artist_id set) takes precedence.
+    # Every act on the gig, comma-joined from gig_slots.
+    #
+    # 2026-11-18: the GROUP_CONCAT was SECOND in the COALESCE, behind
+    # `a.name` from `gigs.artist_id` -- so it only ever ran when that
+    # legacy column was NULL. A multi-act gig that also has it set (half
+    # of them on this database: 524, 512, 539) showed ONE of its two acts.
+    # The slot list is the truthful source and goes first; `a.name` stays
+    # as the fallback for a legacy row with no slots at all.
     if has_split_pay:
         rows = db.execute(text("""
             SELECT
@@ -489,11 +492,11 @@ def get_gigs(admin=Depends(check_admin), db=Depends(get_db)):
                 g.pay_cents,
                 g.status,
                 COALESCE(
-                    a.name,
                     (SELECT GROUP_CONCAT(a2.name, ', ')
                      FROM gig_slots gs
                      JOIN artists a2 ON a2.id = gs.artist_id
-                     WHERE gs.gig_id = g.id AND gs.status = 'booked' AND gs.artist_id IS NOT NULL)
+                     WHERE gs.gig_id = g.id AND gs.status = 'booked' AND gs.artist_id IS NOT NULL),
+                    a.name
                 ) as artist_name,
                 v.venue_name,
                 v.city,
@@ -547,11 +550,11 @@ def get_gigs(admin=Depends(check_admin), db=Depends(get_db)):
                 g.pay,
                 g.status,
                 COALESCE(
-                    a.name,
                     (SELECT GROUP_CONCAT(a2.name, ', ')
                      FROM gig_slots gs
                      JOIN artists a2 ON a2.id = gs.artist_id
-                     WHERE gs.gig_id = g.id AND gs.status = 'booked' AND gs.artist_id IS NOT NULL)
+                     WHERE gs.gig_id = g.id AND gs.status = 'booked' AND gs.artist_id IS NOT NULL),
+                    a.name
                 ) as artist_name,
                 v.venue_name,
                 v.city,
@@ -4269,10 +4272,18 @@ def directory_users(admin=Depends(check_admin), db=Depends(get_db)):
             u.created_at, {login_col},
             (SELECT COUNT(*) FROM artists WHERE user_id = u.id AND deleted_at IS NULL) as artist_count,
             (SELECT COUNT(*) FROM venues  WHERE user_id = u.id AND deleted_at IS NULL) as venue_count,
-            -- Total gigs where this user's artists were booked
-            (SELECT COUNT(*)
+            -- Total gigs where this user's artists were booked.
+            -- 2026-11-18: this counted `gigs.artist_id`, the legacy
+            -- single-slot column, which is NULL on a gig booked slot by
+            -- slot. Measured on this database it showed the owner's
+            -- artists with 6 booked gigs against an actual 17 -- a 65%
+            -- undercount, and it would understate every artist on the
+            -- platform. COUNT(DISTINCT g.id) because one artist can hold
+            -- two slots on the same night.
+            (SELECT COUNT(DISTINCT g.id)
                FROM gigs g
-               JOIN artists a ON a.id = g.artist_id
+               JOIN gig_slots gs ON gs.gig_id = g.id AND gs.status = 'booked'
+               JOIN artists a ON a.id = gs.artist_id
               WHERE a.user_id = u.id AND g.status = 'booked') as gigs_booked_as_artist,
             -- Total gigs this user's venues posted
             (SELECT COUNT(*)

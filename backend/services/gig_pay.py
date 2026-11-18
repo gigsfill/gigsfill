@@ -346,7 +346,7 @@ def choices_for_artist(gig_row, artist_row, slot_row=None):
     return [l for l in accepted if l in declared]
 
 
-def _row_says_booked(slot_row):
+def row_says_booked(slot_row):
     """Does this slot row STATE that an artist is on it?
 
     Only what the row actually says, the same rule `lineups_apply` and
@@ -359,6 +359,12 @@ def _row_says_booked(slot_row):
     if s.get("artist_id"):
         return True
     return bool(str(s.get("booked_lineup") or "").strip())
+
+
+# The name it had while this was private. `routes/gigs.py` needs the test
+# too -- a booked slot must not be quoted a range -- so the public name is
+# the real one now.
+_row_says_booked = row_says_booked
 
 
 def base_pay_cents(gig_row, lineup, slot_row=None):
@@ -392,7 +398,7 @@ def base_pay_cents(gig_row, lineup, slot_row=None):
         return int(ladder[canon])
 
     flat = (slot_row or {}).get("pay")
-    if ladder and _row_says_booked(slot_row):
+    if ladder and row_says_booked(slot_row):
         _gig_flat = (gig_row or {}).get("pay")
         try:
             if _gig_flat is not None and float(_gig_flat) > 0:
@@ -699,8 +705,18 @@ def range_text(gig_row, slot_row=None):
     The venue-facing emails (a waitlist that ran out, say) and anything else
     addressed to no particular artist. Returns None on a gig with no ladder,
     so the caller keeps its own single figure.
+
+    **Also None once a slot says it is booked** (2026-11-18). A range is a
+    statement about what a slot COULD settle at; the moment an artist is on
+    it, it HAS settled and `slot.pay` is the figure. Every caller already
+    falls back to that figure when this returns None, so refusing here is
+    what makes the waitlist-exhausted notice stop printing "$5.00 - $10.00"
+    beside a slot booked at $15.00. Reads only what the row STATES, per
+    `row_says_booked`, so a partial row keeps the answer it always had.
     """
     if not has_ladder(gig_row or {}, slot_row):
+        return None
+    if slot_row is not None and row_says_booked(slot_row):
         return None
     lo, hi = published_range_cents(gig_row, slot_row=slot_row)
     if lo == hi:

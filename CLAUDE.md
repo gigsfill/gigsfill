@@ -63,6 +63,8 @@ All three need consistent transaction cleanup, flyer cleanup, and `last_cancelle
 
 **Email Center UI lives in `app/venue-create-gigs.html`**, embedded as a tab — NOT in `app/venue-email-center.html` (which exists but isn't loaded by the live UI). Edit the former for Email Center bugs.
 
+**Anything that rewrites a file in this tree as root steals it from `www-data`.** `git checkout --`, `git stash`, a script that copies a backup back (`shutil.move`), an editor under sudo — all replace the inode. `backend/email_templates.py` is the one the app writes back to, and its export swallows its own failure, so a root-owned copy means admin template edits appear to save and vanish on the next restart. `chown www-data:www-data` whatever you touched; `tests/test_app_written_files_stay_writable.py` fails if that file slips.
+
 **Email templates: file is canonical, DB is runtime.** `backend/email_templates.py` defines templates in code; `_populate_email_templates()` syncs file → DB on startup. Admin UI edits go DB → file via auto-export in the PUT endpoint, so admin edits survive restarts. After deploying changes via `sudo cp`, **always run `chown www-data:www-data`** on touched files — auto-export breaks silently if `email_templates.py` is root-owned. Same for any file the app writes to.
 
 **Frontend**: vanilla JS, no build step. Use the `window.apiGetSafe`/`apiPostSafe`/`apiPutSafe`/`apiDeleteSafe` helpers in `app/static/js/api-globals.js` (loaded on the 10 main app pages) — they read FastAPI's `{"detail": "..."}` body and surface real error messages. Raw `fetch()` patterns like `if (!res.ok) throw new Error('Failed')` discard backend messages; many older sites still do this and can be migrated incrementally as bugs surface.

@@ -1054,8 +1054,13 @@ def _send_waitlist_exhausted_email(db, gig_id: int, gig, hours_until: float,
         # Build slots_html for multi-slot gigs
         try:
             from sqlalchemy import text as _wt
+            # artist_id + booked_lineup so a BOOKED slot can say so: this
+            # list is every slot, not just the open ones, and `range_text`
+            # has to be able to tell. Without them the row says nothing and
+            # a slot booked at $15.00 printed the gig's "$5.00 - $10.00".
             _open_slots = db.execute(_wt("""
                 SELECT slot_number, start_time, end_time, pay, artist_type, band_formats, styles, status,
+                       artist_id, booked_lineup,
                        pay_solo, pay_duo, pay_trio, pay_full_band
                 FROM gig_slots WHERE gig_id=:gid ORDER BY slot_number
             """), {"gid": gig_id}).mappings().all()

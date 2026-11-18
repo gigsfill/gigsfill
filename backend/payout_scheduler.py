@@ -1574,6 +1574,47 @@ def _get_smtp_settings(conn):
         settings[row["setting_key"]] = row["setting_value"]
     return settings
 
+def _render_vars(subject, body, variables):
+    """Substitute `{{var}}` AND expand `{{#var}}...{{/var}}` sections.
+
+    2026-11-18. Five places in this module rendered a DB template and only
+    ONE of them expanded the section tags -- the rest did a bare
+    `str.replace` per variable. Every template this module sends contains
+    section tags (all nine of them), so the four other paths were mailing
+    the tags themselves:
+
+        {{#artist_type}}  Type  Live Band  {{/artist_type}}
+
+    reached the recipient as literal text, with the row always shown
+    whether the variable had a value or not. `artist_payment_sent` is one
+    of them: the email telling an artist their money is on its way, which
+    gained those two rows on 2026-11-15 and has carried the broken markup
+    since. `venue_ach_processing`, `artist_payout_pending_settlement` and
+    both halves of `transfer_failed_*` were the others.
+
+    A section renders when its variable is truthy and not the string
+    "None"; `str(None)` is what a missing DB column substitutes to, and it
+    is not a value.
+    """
+    import re as _re
+
+    for k, v in variables.items():
+        token = "{{" + k + "}}"
+        subject = subject.replace(token, str(v))
+        body = body.replace(token, str(v))
+
+    def _section(m):
+        key, inner = m.group(1), m.group(2)
+        val = variables.get(key, "")
+        return inner if val and str(val).strip() not in ("", "None") else ""
+
+    body = _re.sub(r'\{\{#(\w+)\}\}(.*?)\{\{/\1\}\}', _section, body,
+                   flags=_re.DOTALL)
+    subject = _re.sub(r'\{\{#(\w+)\}\}(.*?)\{\{/\1\}\}', _section, subject,
+                      flags=_re.DOTALL)
+    return subject, body
+
+
 def _send_html_email(settings, to_email, subject, html_body):
     import smtplib
     from email.mime.text import MIMEText
@@ -1894,18 +1935,55 @@ def _send_payout_email(conn, txn):
             # explicit fallback. Check keys() to tolerate either schema.
             'slot_times': _compute_slot_times_sqlite(conn, txn["gig_id"], artist_id=(gig_info["artist_id"] if "artist_id" in gig_info.keys() else None)),
         }
-        subject = tmpl["subject"]
-        body = tmpl["body"]
-        for k, v in variables.items():
-            subject = subject.replace("{{" + k + "}}", str(v))
-            body = body.replace("{{" + k + "}}", str(v))
+        # The artist's half of the ask, on the email that tells them the
+        # money is on its way (2026-11-18). Same reasoning as the venue
+        # side in _send_venue_charged_email: this is the moment the night
+        # is finished, and it used to be asked hours earlier in an email
+        # of its own.
+        # `_v_row` is initialised OUTSIDE the try: it is read again after
+        # the send, and if the lookup below raised it would be unbound
+        # there -- turning a failed review ask into a NameError logged
+        # after the payment email had already gone out.
+        _v_row = None
+        _ra_pending, _ra_buttons = [], ""
+        try:
+            from backend.routes import review_links as _rl
+            _v_row = conn.execute("SELECT venue_id FROM gigs WHERE id = ?",
+                                  (txn["gig_id"],)).fetchone()
+            _au_row = conn.execute("SELECT user_id FROM artists WHERE id = ?",
+                                   (gig_info["artist_id"],)).fetchone()
+            if _v_row:
+                _ra_pending = _rl.pending_artist_review(
+                    conn, txn["gig_id"], _v_row[0], gig_info["artist_id"],
+                    _au_row[0] if _au_row else None,
+                    venue_name=gig_info["venue_name"])
+                _ra_buttons = _rl.rate_buttons_html(
+                    [(n, u) for _k, n, u in _ra_pending],
+                    heading="How was the venue? Your review helps other artists.")
+        except Exception as _rae:
+            logger.warning(f"artist review ask failed for txn {txn['id']}: {_rae}")
+        variables["review_buttons"] = _ra_buttons
 
+        subject, body = _render_vars(tmpl["subject"], tmpl["body"], variables)
+
+        _delivered = False
         if _pref_enabled(conn, 'artist', gig_info["artist_id"], 'artist_payment_sent'):
             emails = _get_entity_emails(conn, 'artist', gig_info["artist_id"])
             for email in emails:
                 _send_html_email(settings, email, subject, body)
+                _delivered = True
 
         logger.info(f"Payout email sent for txn {txn['id']}")
+
+        if _delivered and _ra_pending and _v_row:
+            try:
+                from backend.routes import review_links as _rl2
+                _rl2.record_asked(conn, txn["gig_id"], _v_row[0],
+                                  [k for k, _n, _u in _ra_pending])
+                logger.info(f"Artist review ask carried by the payout email for gig "
+                            f"{txn['gig_id']} artist {gig_info['artist_id']}")
+            except Exception as _rae2:
+                logger.warning(f"recording artist review ask failed: {_rae2}")
     except Exception as e:
         logger.error(f"Payout email error: {e}")
 
@@ -1918,10 +1996,7 @@ def _render_template(conn, template_key, variables, fallback_subject, fallback_b
     ).fetchone()
     subject = row[0] if row else fallback_subject
     body = row[1] if row else fallback_body
-    for k, v in variables.items():
-        subject = subject.replace("{{" + k + "}}", str(v))
-        body = body.replace("{{" + k + "}}", str(v))
-    return subject, body
+    return _render_vars(subject, body, variables)
 
 
 def _send_venue_ach_processing_email(conn, txn, venue_id):
@@ -2176,12 +2251,33 @@ def _send_venue_charged_email(conn, txn, venue_id):
         except Exception as _abe:
             logger.warning(f"venue charge artists block failed for txn {txn['id']}: {_abe}")
 
+        # The review ask, on the email that says the money moved
+        # (2026-11-18). It used to be its own email on its own clock --
+        # 12h after the gig ended, which is ~7h BEFORE this charge fires.
+        # One rate button per act, each on its own signed token. The
+        # gig_email_log rows are written only AFTER a successful send
+        # (below), so a transport failure leaves the sweep free to retry.
+        _rv_pending, _rv_buttons = [], ""
+        try:
+            from backend.routes import review_links as _rl
+            _vu_row = conn.execute("SELECT user_id FROM venues WHERE id = ?",
+                                   (venue_id,)).fetchone()
+            _rv_pending = _rl.pending_venue_reviews(
+                conn, txn["gig_id"], venue_id,
+                _vu_row[0] if _vu_row else None)
+            _rv_buttons = _rl.rate_buttons_html(
+                [(n, u) for _k, n, u in _rv_pending],
+                heading="The night is settled — how did they do?")
+        except Exception as _rve:
+            logger.warning(f"venue review ask failed for txn {txn['id']}: {_rve}")
+
         # Audit fix (May 2026 part 5): HTML-escape venue_name/artist_name
         # before they're substituted into the email body — venue can set
         # their display name to anything including HTML chars.
         variables = {
             "artists_block": _artists_block,
             "artists_notified": _artists_notified,
+            "review_buttons": _rv_buttons,
             # Act type + lineup, like every other gig email (2026-11-15).
             # priced per lineup it is also WHY this figure is this figure.
             **_gp.email_lineup_vars(conn, txn["gig_id"], artist_id=txn["artist_id"]),
@@ -2196,28 +2292,29 @@ def _send_venue_charged_email(conn, txn, venue_id):
             "gig_id": str(gig_info["gig_id"] or ""),
         }
 
-        subject = tmpl["subject"]
-        body = tmpl["body"]
-        for k, v in variables.items():
-            subject = subject.replace("{{" + k + "}}", str(v))
-            body = body.replace("{{" + k + "}}", str(v))
+        # The one path that always expanded sections; now it is the shared
+        # `_render_vars` that every path in this module uses.
+        subject, body = _render_vars(tmpl["subject"], tmpl["body"], variables)
 
-        # Apply conditional block rendering (same as other email functions)
-        import re as _re
-        def _render_conditional(text, vars_dict):
-            def replacer(m):
-                key, inner = m.group(1), m.group(2)
-                val = vars_dict.get(key, "")
-                return inner if val and str(val).strip() not in ("", "None") else ""
-            return _re.sub(r'\{\{#(\w+)\}\}(.*?)\{\{/\1\}\}', replacer, text, flags=_re.DOTALL)
-        body = _render_conditional(body, variables)
-
+        _delivered = False
         if _pref_enabled(conn, 'venue', venue_id, 'venue_payment_charged'):
             emails = _get_entity_emails(conn, 'venue', venue_id)
             for email in emails:
                 _send_html_email(settings, email, subject, body)
+                _delivered = True
 
         logger.info(f"Venue charged email sent for txn {txn['id']}")
+
+        # Only now is the ask on its way, so only now does it count as made.
+        if _delivered and _rv_pending:
+            try:
+                from backend.routes import review_links as _rl2
+                _rl2.record_asked(conn, txn["gig_id"], venue_id,
+                                  [k for k, _n, _u in _rv_pending])
+                logger.info(f"Venue review ask carried by the charge email for gig "
+                            f"{txn['gig_id']} ({len(_rv_pending)} act(s))")
+            except Exception as _rve2:
+                logger.warning(f"recording venue review ask failed: {_rve2}")
     except Exception as e:
         logger.error(f"Venue charged email error: {e}")
 
@@ -2432,11 +2529,7 @@ def _send_transfer_failed_emails(conn, txn, venue_id):
         }
 
         if tmpl:
-            subject = tmpl["subject"]
-            body = tmpl["body"]
-            for k, v in variables.items():
-                subject = subject.replace("{{" + k + "}}", str(v))
-                body = body.replace("{{" + k + "}}", str(v))
+            subject, body = _render_vars(tmpl["subject"], tmpl["body"], variables)
         else:
             _vn = _esc(gig_info['venue_name'])
             _an = _esc(gig_info['artist_name'] or 'there')
@@ -2462,11 +2555,7 @@ def _send_transfer_failed_emails(conn, txn, venue_id):
         ).fetchone()
 
         if tmpl:
-            subject = tmpl["subject"]
-            body = tmpl["body"]
-            for k, v in variables.items():
-                subject = subject.replace("{{" + k + "}}", str(v))
-                body = body.replace("{{" + k + "}}", str(v))
+            subject, body = _render_vars(tmpl["subject"], tmpl["body"], variables)
         else:
             _an2 = _esc(gig_info['artist_name'] or 'Artist')
             _gd2 = _esc(gig_info['date'])

@@ -247,21 +247,29 @@ def test_a_rendered_block_survives_render_template_as_markup(db, seed_multi_slot
 
 
 def test_one_rate_button_per_act_each_to_its_own_link():
-    from backend.scheduler import _review_buttons_html
-    html = _review_buttons_html([(10, "Fifty Proof", "https://x/?token=A"),
-                                 (3, "Fridays Past", "https://x/?token=B")])
+    # One renderer, in review_links beside the tokens: the sweep and both
+    # settlement emails all call it (2026-11-18).
+    from backend.routes.review_links import rate_buttons_html
+    html = rate_buttons_html([("Fifty Proof", "https://x/?token=A"),
+                              ("Fridays Past", "https://x/?token=B")])
     assert html.count("<a href=") == 2
     assert "Rate Fifty Proof" in html and "Rate Fridays Past" in html
     assert "token=A" in html and "token=B" in html
 
 
 def test_a_rate_button_cannot_carry_markup_in_the_act_name():
-    from backend.scheduler import _review_buttons_html
-    html = _review_buttons_html([(1, '<b>x</b>', "https://x/?token=A")])
+    from backend.routes.review_links import rate_buttons_html
+    html = rate_buttons_html([('<b>x</b>', "https://x/?token=A")])
     assert "<b>" not in html and "&lt;b&gt;" in html
 
 
 # ── the review sweep, end to end on a real schema ─────────────────────────
+
+# Set by the `fresh` fixture, for the few tests that need a SECOND
+# connection to prove a write was committed rather than merely visible to
+# the connection that made it.
+_FRESH_PATH = []
+
 
 @pytest.fixture(scope="module")
 def fresh():
@@ -292,6 +300,7 @@ def fresh():
         cwd=str(root), capture_output=True, text=True, timeout=600)
     assert r.returncode == 0, r.stdout + r.stderr
     engine = create_engine("sqlite:///" + path)
+    _FRESH_PATH[:] = [path]
     yield {"path": path, "Session": sessionmaker(bind=engine)}
     engine.dispose()
 
@@ -339,6 +348,13 @@ def _seed_two_act_night(path, days_ago=3, gig_id=9001):
         VALUES ({gig_id * 10 + 1}, {gig_id}, 1, '19:00', '20:00', 10.00, 'booked', 9301),
                ({gig_id * 10 + 2}, {gig_id}, 2, '20:00', '22:00', 15.00, 'booked', 9302);
     """)
+    # One venue and two artists are shared by every test in this module,
+    # and `artist_reviews` is keyed on (venue, artist) -- NOT on the gig.
+    # So a rating left by an earlier test correctly suppresses the ask for
+    # that act on every later night, which is the rule working as intended
+    # and a silent precondition for anything that follows. Cleared at seed
+    # time so each test states its own starting point.
+    conn.execute("DELETE FROM artist_reviews WHERE venue_id = 9201")
     conn.commit()
     return conn
 
@@ -757,3 +773,673 @@ def test_a_cancellation_shows_the_venue_who_is_still_on_the_date(
     assert "Alice Band" in body.split("Still on this date")[0]
     # ...and is NOT on the remaining bill.
     assert "Alice Band" not in body.split("Still on this date")[1]
+
+
+# ── the review ask rides the settlement, not a clock ──────────────────────
+#
+# 2026-11-18, the owner: *"shouldn't it fire as soon as the gig is settled,
+# at 5pm the day after? this is when the venue is charged, and payments are
+# handled, it would make sense that the emails fire as soon as this process
+# is done."*
+#
+# They were right about the clock. The venue is charged the day AFTER the
+# gig at `payout_time` (platform default 17:00, per the venue's own zone),
+# and the sweep fired 12 hours after the gig ENDED -- 10:00 the next
+# morning for a 22:00 show. So the platform asked "how was the show?" about
+# SEVEN HOURS BEFORE it took the money for it, in an email of its own,
+# and then sent the payment emails separately later.
+#
+# What they were missing is that there is no settlement event on every
+# gig. A FREE-TRIAL venue's night produces `free_trial` rows and the payout
+# sweep skips it; a SELF-PAY venue's produces a `self_pay_fee` accrual for
+# the monthly invoice. Neither sends a payment email at all. So the ask
+# cannot hang off settlement alone -- the time sweep has to stay as the
+# only mechanism those nights have, which is also the mechanism that asked
+# about last night's free-trial gig.
+
+def _owes_review(conn, gig_id, artist_id, side="venue"):
+    return bool(conn.execute(
+        "SELECT 1 FROM gig_email_log WHERE gig_id = ? AND notification_key = ?",
+        (gig_id, f"{side}_review_request:{artist_id}")).fetchone())
+
+
+def test_a_full_service_gig_is_not_asked_before_its_charge_settles(
+        night, run_sweep):
+    """The seven-hour race. A venue_charge row still waiting to fire means
+    the money email is coming, and it carries the ask."""
+    conn = night(9201)
+    _seed_paid_night(conn, 9201, 96010)
+    conn.execute("UPDATE transactions SET status = 'scheduled' WHERE id = 96010")
+    conn.commit()
+
+    assert _venue_mails(run_sweep(conn), 9201) == []
+    assert not _owes_review(conn, 9201, 9301)
+
+
+@pytest.mark.parametrize("state", ["processing", "charge_retry", "charge_processing"])
+def test_nor_while_the_charge_is_mid_flight(night, run_sweep, state):
+    """`processing` is the atomic claim, `charge_retry` a card that bounced
+    and will be tried again, `charge_processing` an ACH debit still
+    clearing -- in all three the payment email has yet to go out."""
+    # Each case needs its own gig AND its own transaction ids: the first
+    # cut spaced the parents by 1 and three runs of (id, id+1, id+2)
+    # collided, so two of the three failed on a duplicate key rather than
+    # on the thing under test.
+    _i = ["processing", "charge_retry", "charge_processing"].index(state)
+    gid = 9210 + _i
+    parent = 96200 + _i * 10
+    conn = night(gid)
+    _seed_paid_night(conn, gid, parent)
+    conn.execute("UPDATE transactions SET status = ? WHERE id = ?", (state, parent))
+    conn.commit()
+    assert _venue_mails(run_sweep(conn), gid) == []
+
+
+def test_a_charge_that_failed_for_good_does_not_bury_the_ask(night, run_sweep):
+    """The night still happened. Once the charge can no longer succeed the
+    sweep is the only thing left to ask, so it must not hold forever."""
+    conn = night(9220)
+    _seed_paid_night(conn, 9220, 96030)
+    conn.execute("UPDATE transactions SET status = 'payment_failed' WHERE id = 96030")
+    conn.commit()
+    assert len(_venue_mails(run_sweep(conn), 9220)) == 1
+
+
+def test_a_free_trial_night_is_still_asked_on_the_clock(night, run_sweep):
+    """No venue_charge row exists, so nothing is ever going to settle and no
+    payment email will ever fire. This sweep is all these nights have --
+    and it is what asked about gig 759."""
+    conn = night(9230)
+    conn.executescript("""
+        INSERT INTO transactions
+            (id, gig_id, artist_id, transaction_type, status, amount_cents,
+             venue_charge_cents, artist_payout_cents, commission_cents)
+        VALUES (96040, 9230, 9301, 'free_trial', 'free_trial', 1000, 0, 1000, 0),
+               (96041, 9230, 9302, 'free_trial', 'free_trial', 1500, 0, 1500, 0);
+    """)
+    conn.commit()
+    mails = _venue_mails(run_sweep(conn), 9230)
+    assert len(mails) == 1
+    assert mails[0]["vars"]["artist_names"] == "Fifty Proof and Fridays Past"
+
+
+def test_a_self_pay_night_is_asked_on_the_clock_too(night, run_sweep):
+    conn = night(9240)
+    conn.execute("""INSERT INTO transactions
+        (id, gig_id, artist_id, transaction_type, status, amount_cents,
+         venue_charge_cents, artist_payout_cents, commission_cents)
+        VALUES (96050, 9240, 9301, 'self_pay_fee', 'fee_accrued', 500, 500, 0, 500)""")
+    conn.commit()
+    assert len(_venue_mails(run_sweep(conn), 9240)) == 1
+
+
+def test_the_charge_email_carries_the_ask_and_records_it(night, mail_spy):
+    """The venue's half: the email that says the money moved is the email
+    that asks, with a button per act."""
+    import backend.payout_scheduler as ps
+    conn = night(9250)
+    txn = _seed_paid_night(conn, 9250, 96060)
+
+    ps._send_venue_charged_email(conn, txn, 9201)
+
+    body = mail_spy[0]["body"]
+    assert "The night is settled" in body
+    assert "Rate Fifty Proof" in body and "Rate Fridays Past" in body
+    assert body.count("/app/review.html?token=") == 2     # a token each
+    # Recorded, so the sweep will not ask a second time.
+    assert _owes_review(conn, 9250, 9301) and _owes_review(conn, 9250, 9302)
+
+
+def test_the_payout_email_asks_the_artist_about_the_venue(night, mail_spy):
+    import backend.payout_scheduler as ps
+    conn = night(9260)
+    _seed_paid_night(conn, 9260, 96070)
+    conn.row_factory = sqlite3.Row
+    child = conn.execute("SELECT * FROM transactions WHERE id = 96071").fetchone()
+
+    ps._send_payout_email(conn, child)
+
+    assert [m["to"] for m in mail_spy] == ["opener@example.test"]
+    body = mail_spy[0]["body"]
+    assert "How was the venue?" in body
+    assert "Rate The Test Room" in body
+    assert "/app/review.html?token=" in body
+    assert _owes_review(conn, 9260, 9301, side="artist")
+    # Only this artist's row — the other act gets its own payout email.
+    assert not _owes_review(conn, 9260, 9302, side="artist")
+
+
+def test_once_the_charge_email_has_asked_the_sweep_stays_quiet(
+        night, mail_spy, run_sweep):
+    """The two mechanisms must not both fire. This is the case that made
+    the dedup key matter."""
+    import backend.payout_scheduler as ps
+    conn = night(9270)
+    txn = _seed_paid_night(conn, 9270, 96080)
+    conn.execute("UPDATE transactions SET status = 'charged' WHERE id = 96080")
+    conn.commit()
+
+    ps._send_venue_charged_email(conn, txn, 9201)
+    assert mail_spy                                    # it really went
+    assert _venue_mails(run_sweep(conn), 9270) == []   # and the sweep defers to it
+
+
+def test_an_ask_that_could_not_be_delivered_is_not_marked_as_made(
+        night, monkeypatch):
+    """The row is written only after a send. Writing it first would mean a
+    transport failure buried the ask for good: the sweep would see the key
+    and never retry."""
+    import backend.payout_scheduler as ps
+    conn = night(9280)
+    txn = _seed_paid_night(conn, 9280, 96090)
+    monkeypatch.setattr(ps, "_get_smtp_settings", lambda c: {"username": "x"})
+    monkeypatch.setattr(ps, "_send_html_email",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("smtp down")))
+    monkeypatch.setattr(ps, "_pref_enabled", lambda *a, **k: True)
+
+    ps._send_venue_charged_email(conn, txn, 9201)
+    assert not _owes_review(conn, 9280, 9301)
+    assert not _owes_review(conn, 9280, 9302)
+
+
+def test_a_venue_that_switched_off_payment_mail_is_not_marked_either(
+        night, mail_spy, monkeypatch):
+    """`_pref_enabled` False means nothing was sent, so nothing was asked —
+    and the sweep still owes them the ask."""
+    import backend.payout_scheduler as ps
+    conn = night(9290)
+    txn = _seed_paid_night(conn, 9290, 96100)
+    monkeypatch.setattr(ps, "_pref_enabled", lambda *a, **k: False)
+
+    ps._send_venue_charged_email(conn, txn, 9201)
+    assert mail_spy == []
+    assert not _owes_review(conn, 9290, 9301)
+
+
+@pytest.mark.parametrize("key", ["venue_payment_charged", "artist_payment_sent"])
+def test_both_settlement_templates_have_somewhere_to_put_the_ask(key):
+    assert "{{review_buttons}}" in _tpl(key)["body"], key
+
+
+def test_the_artist_template_takes_a_plain_placeholder_not_a_section():
+    """`_send_payout_email` substitutes with a plain `str.replace` and never
+    runs the `{{#var}}...{{/var}}` renderer, so a section tag there would
+    reach the artist as literal text. The heading is built into the HTML
+    instead, which is why an empty ask renders nothing."""
+    body = _tpl("artist_payment_sent")["body"]
+    assert "{{#review_buttons}}" not in body
+    from backend.routes.review_links import rate_buttons_html
+    assert rate_buttons_html([], heading="How was the venue?") == ""
+
+
+# ── what the first mutation round of this timing change did not cover ─────
+
+def test_the_artist_half_waits_for_the_charge_too(night, run_sweep):
+    """T2. The payout email carries the artist's ask and fires when the
+    transfer does, so the sweep must defer on that side as well. Removing
+    only this gate left every test passing."""
+    conn = night(9301 if False else 9310)
+    _seed_paid_night(conn, 9310, 96300)
+    conn.execute("UPDATE transactions SET status = 'scheduled' WHERE id = 96300")
+    conn.commit()
+    sent = run_sweep(conn)
+    assert [m for m in sent if m["type"] == "artist_review_request"
+            and m["vars"].get("gig_id") == "9310"] == []
+
+
+def test_the_sweeps_record_is_durable_not_just_visible_to_itself(
+        fresh, night, run_sweep):
+    """T6. `record_asked` has to commit, and the scheduler hands it a
+    CURSOR -- `cursor.commit()` does not exist, so the first cut raised on
+    every gig and wrote nothing.
+
+    It escaped mutation because the assertions read the log back through
+    the SAME connection that wrote it, which sees its own uncommitted rows.
+    A second connection is the honest check, and is what production
+    actually needs: the next sweep run is a different process.
+    """
+    conn = night(9320)
+    run_sweep(conn)
+    other = sqlite3.connect(fresh["path"], timeout=20)
+    try:
+        keys = [r[0] for r in other.execute(
+            "SELECT notification_key FROM gig_email_log WHERE gig_id = 9320 "
+            "AND notification_key LIKE 'venue_review_request%' ORDER BY 1")]
+    finally:
+        other.close()
+    assert keys == ["venue_review_request:9301", "venue_review_request:9302"]
+
+
+def test_the_payout_email_does_not_ask_the_same_artist_twice(night, mail_spy):
+    """T10. A retried transfer calls `_send_payout_email` again (there are
+    two call sites, one of them the stalled-transfer retry), and an artist
+    already asked must not be asked again."""
+    import backend.payout_scheduler as ps
+    conn = night(9330)
+    _seed_paid_night(conn, 9330, 96310)
+    conn.row_factory = sqlite3.Row
+    child = conn.execute("SELECT * FROM transactions WHERE id = 96311").fetchone()
+
+    ps._send_payout_email(conn, child)
+    assert "Rate The Test Room" in mail_spy[0]["body"]
+
+    mail_spy.clear()
+    ps._send_payout_email(conn, child)
+    assert mail_spy, "the payment email itself still sends"
+    assert "Rate The Test Room" not in mail_spy[0]["body"]
+
+
+def test_money_still_pending_reads_the_status_not_just_the_type(night):
+    """T4 is an EQUIVALENT mutant and this records why: widening the type
+    list to include `free_trial` / `self_pay_fee` changes nothing, because
+    those rows never carry one of the in-flight statuses. The status filter
+    is the load-bearing half, so it is the half pinned here.
+    """
+    from backend.routes import review_links as rl
+    conn = night(9340)
+    assert rl.money_still_pending(conn, 9340) is False   # no rows at all
+
+    _seed_paid_night(conn, 9340, 96320)
+    for state, expected in (("scheduled", True), ("processing", True),
+                            ("charge_retry", True), ("charge_processing", True),
+                            ("charged", False), ("paid", False),
+                            ("payment_failed", False), ("payment_cancelled", False)):
+        conn.execute("UPDATE transactions SET status = ? WHERE id = 96320", (state,))
+        conn.commit()
+        assert rl.money_still_pending(conn, 9340) is expected, state
+
+    # A free-trial night's rows are a different TYPE and a different
+    # STATUS, and must never hold the ask: nothing will ever settle.
+    conn.execute("DELETE FROM transactions WHERE gig_id = 9340")
+    conn.execute("""INSERT INTO transactions
+        (id, gig_id, artist_id, transaction_type, status, amount_cents,
+         venue_charge_cents, artist_payout_cents, commission_cents)
+        VALUES (96330, 9340, 9301, 'free_trial', 'free_trial', 1000, 0, 1000, 0)""")
+    conn.commit()
+    assert rl.money_still_pending(conn, 9340) is False
+
+
+def test_record_asked_accepts_a_cursor_as_well_as_a_connection(night):
+    """T6, pinned directly.
+
+    `scheduler.py` passes `cursor` through every one of these functions;
+    `payout_scheduler.py` holds a connection. The first cut called
+    `conn.commit()` outright and raised `'sqlite3.Cursor' object has no
+    attribute 'commit'` on every gig the sweep asked about.
+
+    It escaped mutation through the whole-function tests because
+    `process_review_requests` ends with its own `cursor.connection.commit()`,
+    which persisted rows the raise had left uncommitted -- the rows survived
+    and only a swallowed warning marked the failure. So the contract is
+    asserted here rather than inferred from its effects.
+    """
+    from backend.routes import review_links as rl
+    conn = night(9350)
+    rl.record_asked(conn.cursor(), 9350, 9201, ["venue_review_request:9301"])
+    rl.record_asked(conn, 9350, 9201, ["venue_review_request:9302"])
+    other = sqlite3.connect(_FRESH_PATH[0], timeout=20)
+    try:
+        keys = sorted(r[0] for r in other.execute(
+            "SELECT notification_key FROM gig_email_log WHERE gig_id = 9350"))
+    finally:
+        other.close()
+    assert keys == ["venue_review_request:9301", "venue_review_request:9302"]
+
+
+# ── the section tags four of five render paths were mailing out ───────────
+#
+# Found while rendering the settlement emails above. Every template this
+# module sends carries `{{#var}}...{{/var}}` section tags -- all nine of
+# them -- and only `_send_venue_charged_email` expanded them. The other
+# four paths did a bare `str.replace` per variable, so the tags reached
+# the recipient as literal text with the row always shown:
+#
+#     {{#artist_type}}  Type  Live Band  {{/artist_type}}
+#
+# `artist_payment_sent` is one of the four: the email telling an artist
+# their money is on its way. It gained those two rows on 2026-11-15 and
+# has carried the broken markup since.
+
+def test_render_vars_expands_a_section_when_the_value_is_real():
+    from backend.payout_scheduler import _render_vars
+    _s, body = _render_vars("x", "{{#a}}IN{{/a}}", {"a": "Live Band"})
+    assert body == "IN"
+
+
+@pytest.mark.parametrize("value", ["", None, "None", "   "])
+def test_render_vars_drops_a_section_with_nothing_in_it(value):
+    """`str(None)` is what a missing DB column substitutes to, and it is
+    not a value -- a "Type: None" row is worse than no row."""
+    from backend.payout_scheduler import _render_vars
+    _s, body = _render_vars("x", "A{{#a}}IN{{/a}}B", {"a": value})
+    assert body == "AB"
+
+
+def test_render_vars_still_substitutes_plain_placeholders():
+    from backend.payout_scheduler import _render_vars
+    subj, body = _render_vars("{{a}} here", "<p>{{b}}</p>", {"a": "X", "b": "Y"})
+    assert subj == "X here" and body == "<p>Y</p>"
+
+
+def test_no_render_path_in_the_payout_scheduler_substitutes_by_hand():
+    """The structural half. Five sites drifted apart once; this fails if a
+    sixth is added that skips the shared renderer."""
+    import pathlib
+    src = pathlib.Path("/opt/gigsfill/backend/payout_scheduler.py").read_text()
+    assert 'body.replace("{{"' not in src
+    assert 'subject.replace("{{"' not in src
+    assert src.count("_render_vars(") >= 5
+
+
+def test_the_artist_payment_email_carries_no_template_markup(night, mail_spy):
+    import backend.payout_scheduler as ps
+    conn = night(9360)
+    _seed_paid_night(conn, 9360, 96400)
+    conn.row_factory = sqlite3.Row
+    child = conn.execute("SELECT * FROM transactions WHERE id = 96401").fetchone()
+
+    ps._send_payout_email(conn, child)
+    body = mail_spy[0]["body"]
+    assert "{{" not in body and "}}" not in body
+    # This gig states no act type, so the guarded row is correctly absent --
+    # which is what the tags were FOR and what never worked here.
+    assert "Live Band" not in body
+
+    # Now a gig that does state one: the row appears, still with no markup.
+    mail_spy.clear()
+    conn.execute("UPDATE gigs SET artist_type = 'Live Band', "
+                 "band_formats = 'Full Band' WHERE id = 9360")
+    conn.commit()
+    ps._send_payout_email(conn, child)
+    body = mail_spy[0]["body"]
+    assert "{{" not in body
+    assert "Live Band" in body and "Full Band" in body
+
+
+def test_the_ach_email_carries_no_template_markup(night, mail_spy):
+    import backend.payout_scheduler as ps
+    conn = night(9370)
+    txn = _seed_paid_night(conn, 9370, 96410)
+    ps._send_venue_ach_processing_email(conn, txn, 9201)
+    assert "{{" not in mail_spy[0]["body"]
+
+
+def test_both_halves_of_a_failed_transfer_carry_no_template_markup(
+        night, mail_spy):
+    import backend.payout_scheduler as ps
+    conn = night(9380)
+    _seed_paid_night(conn, 9380, 96420)
+    conn.row_factory = sqlite3.Row
+    child = conn.execute("SELECT * FROM transactions WHERE id = 96421").fetchone()
+    ps._send_transfer_failed_emails(conn, child, 9201)
+    assert mail_spy, "a failed transfer tells both sides"
+    for m in mail_spy:
+        assert "{{" not in m["body"], m["to"]
+
+
+def test_a_token_lands_in_the_database_it_was_asked_about(night):
+    """`generate_review_token` used to open its OWN connection from the
+    process-global `DB_PATH`, whatever connection its caller was holding.
+
+    So a helper driven against a scratch database minted live tokens in the
+    PRODUCTION file -- ten of them while this change was being written,
+    naming a gig that does not exist there. A token is a credential: it has
+    to land in the same database as the gig it names, or it is useless
+    there and valid somewhere nobody meant.
+
+    The test is the invariant, not the incident: tokens for this gig exist
+    HERE, and the count in the process-global database does not move.
+    """
+    import sqlite3 as sq3
+
+    from backend.db import DB_PATH
+    from backend.routes import review_links as rl
+
+    def _global_count():
+        g = sq3.connect(str(DB_PATH), timeout=20)
+        try:
+            return g.execute("SELECT COUNT(*) FROM review_link_tokens").fetchone()[0]
+        except Exception:
+            return None
+        finally:
+            g.close()
+
+    conn = night(9390)
+    before = _global_count()
+    pending = rl.pending_venue_reviews(conn, 9390, 9201, 9101)
+    assert len(pending) == 2
+
+    here = [r[0] for r in conn.execute(
+        "SELECT token FROM review_link_tokens WHERE gig_id = 9390")]
+    assert len(here) == 2
+    for _k, _n, url in pending:
+        assert any(t in url for t in here), url
+
+    assert _global_count() == before, "a token leaked into another database"
+
+
+# ── a token is proof the gig happened, wherever it is minted ──────────────
+#
+# `submit_review_via_token` is deliberately NOT gated a second time: the
+# token IS the evidence. That only holds if nothing can mint one for a night
+# that has not been played. Until 2026-11-18 it held because only
+# `scheduler.py` minted, inside a query requiring a booked slot and a past
+# end time. Moving the minting into `review_links.py` so the settlement
+# emails could carry the ask would have left the guarantee resting on which
+# caller happened to call -- so it moved into the helpers themselves.
+
+def test_no_token_is_minted_for_a_gig_that_has_not_happened(night):
+    from backend.routes import review_links as rl
+    conn = night(9400, days_ago=-3)          # three days in the FUTURE
+    assert rl.pending_venue_reviews(conn, 9400, 9201, 9101) == []
+    assert rl.pending_artist_review(conn, 9400, 9201, 9301, 9102) == []
+    assert conn.execute("SELECT COUNT(*) FROM review_link_tokens "
+                        "WHERE gig_id = 9400").fetchone()[0] == 0
+
+
+def test_no_token_for_a_gig_that_ends_later_today(night):
+    """The boundary that matters: the gig is TODAY and its end time has not
+    passed. A date-only comparison would mint here."""
+    import datetime as _dt
+
+    from backend.routes import review_links as rl
+    conn = night(9401, days_ago=0)
+    conn.execute("UPDATE gigs SET start_time = '23:00', end_time = '23:59' "
+                 "WHERE id = 9401")
+    conn.commit()
+    assert rl.gig_has_ended(conn, 9401) is False
+    assert rl.pending_venue_reviews(conn, 9401, 9201, 9101) == []
+
+    # ...and the same gig an hour after it ended does mint.
+    conn.execute("UPDATE gigs SET start_time = '00:01', end_time = '00:02' "
+                 "WHERE id = 9401")
+    conn.commit()
+    assert rl.gig_has_ended(conn, 9401) is True
+    assert len(rl.pending_venue_reviews(conn, 9401, 9201, 9101)) == 2
+
+
+def test_a_gig_with_no_end_time_falls_back_to_start_plus_two_hours(night):
+    """Matching the sweep's own query, so the two cannot disagree about
+    whether a night is over."""
+    from backend.routes import review_links as rl
+    conn = night(9402, days_ago=0)
+    conn.execute("UPDATE gigs SET start_time = '23:30', end_time = NULL "
+                 "WHERE id = 9402")
+    conn.commit()
+    assert rl.gig_has_ended(conn, 9402) is False
+
+
+def test_an_artist_who_did_not_play_cannot_be_asked_to_review(night):
+    """The other half. The venue side only ever walks booked slots; this
+    side is handed an `artist_id` and has to check it."""
+    from backend.routes import review_links as rl
+    conn = night(9403)
+    # artist 9302 played; 9999 did not.
+    conn.execute("INSERT OR IGNORE INTO artists (id, user_id, name) "
+                 "VALUES (9999, 9103, 'Never Played')")
+    conn.commit()
+    assert len(rl.pending_artist_review(conn, 9403, 9201, 9302, 9103)) == 1
+    assert rl.pending_artist_review(conn, 9403, 9201, 9999, 9103) == []
+
+
+def test_a_cancelled_slot_does_not_earn_its_artist_a_review_token(night):
+    from backend.routes import review_links as rl
+    conn = night(9404)
+    conn.execute("UPDATE gig_slots SET status = 'open', artist_id = NULL "
+                 "WHERE gig_id = 9404 AND slot_number = 1")
+    conn.commit()
+    assert rl.pending_artist_review(conn, 9404, 9201, 9301, 9102) == []
+    # The act that did play is still asked.
+    assert len(rl.pending_artist_review(conn, 9404, 9201, 9302, 9103)) == 1
+
+
+def test_an_unreadable_gig_mints_nothing(night):
+    """A missing answer must not mint a credential."""
+    from backend.routes import review_links as rl
+    conn = night(9405)
+    assert rl.gig_has_ended(conn, 999999) is False
+
+
+def test_an_overnight_gig_is_not_asked_about_before_it_has_happened(night):
+    """The live instance of the clock bug. Seven gigs in production run past
+    midnight (23:00 -> 01:00), and the sweep builds a gig's end as
+    `date || ' ' || end_time` -- which for those reads as 01:00 on the
+    START date, up to twenty-three hours BEFORE the first act goes on. The
+    sweep's "ended at least 12 hours ago" test then passes on the afternoon
+    of the gig itself.
+    """
+    from backend.routes import review_links as rl
+    conn = night(9410, days_ago=0)
+    conn.execute("UPDATE gigs SET start_time = '23:00', end_time = '01:00' "
+                 "WHERE id = 9410")
+    conn.commit()
+
+    # Naive string arithmetic — what the SQL does — says it is long over.
+    naive = conn.execute(
+        "SELECT (date || ' ' || end_time) FROM gigs WHERE id = 9410").fetchone()[0]
+    assert naive[:16] < rl.platform_now(conn), "the premise of the bug"
+
+    # The guard rolls it onto the next day and refuses.
+    assert rl.gig_has_ended(conn, 9410) is False
+    assert rl.pending_venue_reviews(conn, 9410, 9201, 9101) == []
+    assert conn.execute("SELECT COUNT(*) FROM review_link_tokens "
+                        "WHERE gig_id = 9410").fetchone()[0] == 0
+
+
+def test_an_overnight_gig_IS_asked_about_once_it_really_has_ended(night):
+    from backend.routes import review_links as rl
+    conn = night(9411, days_ago=2)
+    conn.execute("UPDATE gigs SET start_time = '23:00', end_time = '01:00' "
+                 "WHERE id = 9411")
+    conn.commit()
+    assert rl.gig_has_ended(conn, 9411) is True
+    assert len(rl.pending_venue_reviews(conn, 9411, 9201, 9101)) == 2
+
+
+def test_the_sweep_does_not_ask_about_tonights_overnight_gig(night, run_sweep):
+    """End to end through the sweep, which is where it would have shipped."""
+    conn = night(9412, days_ago=0)
+    conn.execute("UPDATE gigs SET start_time = '23:00', end_time = '01:00' "
+                 "WHERE id = 9412")
+    conn.commit()
+    sent = run_sweep(conn)
+    assert [m for m in sent if m["vars"].get("gig_id") == "9412"] == []
+
+
+# ── exactly once, per side, per act, in every billing mode ────────────────
+#
+# Two mechanisms can ask now: the settlement emails and the time sweep.
+# Two mechanisms is how a venue gets asked twice, or not at all. This is
+# the table that says which one covers which night.
+
+def _asks(conn, gig_id):
+    return sorted(r[0] for r in conn.execute(
+        "SELECT notification_key FROM gig_email_log WHERE gig_id = ? "
+        "AND notification_key LIKE '%review_request%'", (gig_id,)))
+
+
+def test_full_service_is_asked_once_by_the_settlement_emails(
+        night, mail_spy, run_sweep):
+    """The sweep must not add a second ask, and must not be the one asking."""
+    import backend.payout_scheduler as ps
+    conn = night(9500)
+    txn = _seed_paid_night(conn, 9500, 96500)
+    # `_seed_paid_night` lands the parent already `charged`; wind it back to
+    # the state a gig is in between the show and the payout hour.
+    conn.execute("UPDATE transactions SET status = 'scheduled' WHERE id = 96500")
+    conn.commit()
+
+    # Before the charge: the sweep holds off and nobody has been asked.
+    assert _venue_mails(run_sweep(conn), 9500) == []
+    assert _asks(conn, 9500) == []
+
+    # The charge clears: venue email + both payout emails carry the ask.
+    conn.execute("UPDATE transactions SET status = 'charged' WHERE id = 96500")
+    conn.commit()
+    ps._send_venue_charged_email(conn, txn, 9201)
+    conn.row_factory = sqlite3.Row
+    for cid in (96501, 96502):
+        ps._send_payout_email(
+            conn, conn.execute("SELECT * FROM transactions WHERE id = ?",
+                               (cid,)).fetchone())
+
+    assert _asks(conn, 9500) == [
+        "artist_review_request:9301", "artist_review_request:9302",
+        "venue_review_request:9301", "venue_review_request:9302",
+    ]
+
+    # And the sweep adds nothing on top.
+    before = _asks(conn, 9500)
+    sent = run_sweep(conn)
+    assert [m for m in sent if m["vars"].get("gig_id") == "9500"] == []
+    assert _asks(conn, 9500) == before
+
+
+def test_a_free_trial_night_is_asked_once_by_the_sweep(night, run_sweep):
+    """No payment email exists for these, so the sweep is the only asker --
+    and it must still reach every act and both sides."""
+    conn = night(9510)
+    conn.executescript("""
+        INSERT INTO transactions
+            (id, gig_id, artist_id, transaction_type, status, amount_cents,
+             venue_charge_cents, artist_payout_cents, commission_cents)
+        VALUES (96510, 9510, 9301, 'free_trial', 'free_trial', 1000, 0, 1000, 0),
+               (96511, 9510, 9302, 'free_trial', 'free_trial', 1500, 0, 1500, 0);
+    """)
+    conn.commit()
+
+    run_sweep(conn)
+    assert _asks(conn, 9510) == [
+        "artist_review_request:9301", "artist_review_request:9302",
+        "venue_review_request:9301", "venue_review_request:9302",
+    ]
+    # Idempotent.
+    before = _asks(conn, 9510)
+    assert _venue_mails(run_sweep(conn), 9510) == []
+    assert _asks(conn, 9510) == before
+
+
+def test_a_self_pay_night_is_asked_once_by_the_sweep(night, run_sweep):
+    conn = night(9520)
+    conn.execute("""INSERT INTO transactions
+        (id, gig_id, artist_id, transaction_type, status, amount_cents,
+         venue_charge_cents, artist_payout_cents, commission_cents)
+        VALUES (96520, 9520, 9301, 'self_pay_fee', 'fee_accrued', 500, 500, 0, 500)""")
+    conn.commit()
+    run_sweep(conn)
+    assert _asks(conn, 9520) == [
+        "artist_review_request:9301", "artist_review_request:9302",
+        "venue_review_request:9301", "venue_review_request:9302",
+    ]
+
+
+def test_a_night_whose_charge_failed_for_good_is_still_asked_once(
+        night, run_sweep):
+    """The gig happened. The venue being suspended does not un-play it."""
+    conn = night(9530)
+    _seed_paid_night(conn, 9530, 96530)
+    conn.execute("UPDATE transactions SET status = 'payment_failed' WHERE id = 96530")
+    conn.commit()
+    run_sweep(conn)
+    assert "venue_review_request:9301" in _asks(conn, 9530)
+    assert "artist_review_request:9301" in _asks(conn, 9530)

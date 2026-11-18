@@ -445,7 +445,20 @@ async def get_detail_events(event_type: Optional[str] = None, period: Optional[s
                json_extract(pa.event_data, '$.artist_types') as artist_types,
                pa.user_agent, pa.referrer,
                json_extract(pa.event_data, '$.page') as page_name,
-               a.name as artist_name
+               -- Every act on the gig, not `gigs.artist_id` (2026-11-18):
+               -- that column is NULL on a gig booked slot by slot, so this
+               -- drill-down labelled such events with no artist at all, and
+               -- a multi-act gig with one of its acts. Slot list first,
+               -- legacy column as the fallback -- same order as the admin
+               -- Gigs list.
+               COALESCE(
+                   (SELECT GROUP_CONCAT(a2.name, ', ')
+                      FROM gig_slots gs
+                      JOIN artists a2 ON a2.id = gs.artist_id
+                     WHERE gs.gig_id = g.id AND gs.status = 'booked'
+                       AND gs.artist_id IS NOT NULL),
+                   a.name
+               ) as artist_name
         FROM public_activity pa
         LEFT JOIN gigs g ON g.id = pa.gig_id
         LEFT JOIN artists a ON a.id = g.artist_id

@@ -231,16 +231,32 @@ def test_every_review_write_goes_through_the_gate():
 
 
 def test_the_emailed_review_link_is_already_proof_of_a_played_gig():
-    """`review_links.submit_review_via_token` is deliberately NOT gated: the
-    scheduler only mints a token for a gig with a booked slot whose end time
-    has already passed, so the token itself is the proof. Gating it again
-    with a UTC date test could refuse the artist the email just invited."""
-    sched = pathlib.Path(ROOT, "backend/scheduler.py").read_text()
-    block = sched[sched.index("generate_review_token") - 4000:
-                  sched.index("generate_review_token")]
-    assert "gs.status = 'booked'" in block
-    assert "COALESCE(g.end_time" in block, (
-        "the token is minted off the gig's END time having passed")
+    """`review_links.submit_review_via_token` is deliberately NOT gated a
+    second time: a token is only minted for a booked slot on a gig that has
+    already ended, so the token itself is the proof. Gating the submit again
+    with a date test could refuse the artist the email just invited.
+
+    This test is the other side of that bargain -- it asserts the submit
+    path stays ungated AND that the thing standing in for the gate really
+    exists. The sibling test above owns the minting conditions in detail.
+    """
+    links = pathlib.Path(ROOT, "backend/routes/review_links.py").read_text()
+
+    # The submit path takes the token as its only evidence.
+    submit = links[links.index("def submit_review_via_token("):]
+    assert "has_completed_gig" not in submit, (
+        "the token IS the proof; re-gating it can refuse a real invite")
+    assert "used_at" in submit, "and it is spent on use"
+
+    # ...which is only sound because minting requires a played gig.
+    assert "def gig_has_ended" in links
+    ended = links[links.index("def gig_has_ended"):]
+    ended = ended[:ended.index("\ndef ")]
+    assert "platform_now(conn)" in ended, (
+        "compared against the platform's clock, not UTC -- gig times are "
+        "stored platform-local")
+    assert "timedelta(hours=2)" in ended, (
+        "a gig with no end time falls back to start + 2h, as the sweep does")
 
 
 # ── the buttons ───────────────────────────────────────────────────────────
@@ -308,38 +324,65 @@ def test_no_rate_button_is_rendered_unconditionally():
 def test_a_review_token_is_itself_proof_of_a_completed_gig():
     """2026-11-18 audit. `routes/review_links.py` writes both review tables
     WITHOUT calling `has_completed_gig`, which looks like a hole and is not:
-    a token is minted only by the scheduler, only for a slot that is
-    `booked`, and only once the gig's end time is at least 12 hours past. The
-    token is therefore stronger evidence than the gate -- it names the gig --
-    and it is single-use.
+    a token is only ever minted for a slot that is `booked` on a gig that has
+    already ENDED. The token is therefore stronger evidence than the gate --
+    it names the gig -- and it is single-use.
 
     This test exists because the cheap "fix" is to mint tokens earlier (at
     booking, say, so the email can be queued), and that would open the hole
-    the gate was added to close."""
-    import pathlib
-    sched = pathlib.Path("backend/scheduler.py").read_text()
-    q = sched[sched.index("from backend.routes.review_links import generate_review_token")]
-    # The query the minting loop runs over.
-    block = sched[:sched.index(
-        "from backend.routes.review_links import generate_review_token")]
-    query = block[block.rindex("SELECT DISTINCT"):]
-    assert "gs.status = 'booked'" in query, "a booked slot"
-    assert "COALESCE(g.end_time" in query and "<= ?" in query, (
-        "and the gig has to have ENDED, not merely been booked")
+    the gate was added to close.
 
-    links = pathlib.Path("backend/routes/review_links.py").read_text()
-    assert "used_at" in links, "single use"
-    assert "expires_at" in links
-    # And nothing else may mint one.
+    The guarantee used to be positional -- only `scheduler.py` called
+    `generate_review_token`, inside a query that carried both conditions.
+    Once the settlement emails had to carry the review ask, that stopped
+    scaling: a second and third caller would each have had to re-derive the
+    conditions. So `review_links.py` is the ONLY minter now, and the
+    conditions live in it. That is a tighter guarantee than before, and
+    this test holds it to it.
+    """
+    import pathlib
     import subprocess
-    out = subprocess.run(["grep", "-rn", "generate_review_token",
-                          "backend/"], capture_output=True, text=True).stdout
+
+    links = pathlib.Path(ROOT, "backend/routes/review_links.py").read_text()
+
+    # 1. Nothing outside review_links.py may reach the minter.
+    out = subprocess.run(["grep", "-rn", "generate_review_token", "backend/"],
+                         capture_output=True, text=True, cwd=ROOT).stdout
     callers = {l.split(":")[0] for l in out.splitlines()
                if "def generate_review_token" not in l}
-    assert callers <= {"backend/scheduler.py"}, callers
+    assert callers <= {"backend/routes/review_links.py"}, callers
 
+    # 2. Inside it, the only paths to the minter are the two pending_*
+    #    helpers, and each applies both conditions.
+    def _body(name):
+        b = links[links.index("def %s(" % name) + 1:]
+        return b[:b.index("\ndef ")]
 
-# ── the eligibility endpoint: who may ask, and who asks ───────────────────
+    for fn in ("pending_venue_reviews", "pending_artist_review"):
+        body = _body(fn)
+        assert "gig_has_ended(conn, gig_id)" in body, f"{fn}: the gig must have ENDED"
+    assert "status = 'booked'" in _body("pending_artist_review"), (
+        "the artist side is handed an artist_id and must prove the slot")
+    assert "gs.status = 'booked'" in _body("pending_venue_reviews"), (
+        "the venue side may only walk booked slots")
+
+    # 3. `_url` is the one place that calls the minter, and only those two
+    #    helpers call `_url`.
+    assert links.count("generate_review_token(") == 2, (
+        "the def plus exactly one call, inside _url")
+    assert _body("_url").count("generate_review_token(") == 1
+    # One def plus exactly two call sites: the two pending_* helpers.
+    assert links.count("_url(base_url,") == 3, "only the two pending_* helpers"
+
+    # 4. "Ended" accounts for an overnight gig. `date || ' ' || end_time`
+    #    makes a 23:00->01:00 night look like it finished the day before it
+    #    started; seven gigs in production have that shape.
+    ended = _body("gig_has_ended")
+    assert "timedelta(days=1)" in ended and "end <= start" in ended
+
+    # 5. Single use, and it expires.
+    assert "used_at" in links
+    assert "expires_at" in links
 
 def test_either_side_of_the_pair_may_ask(seeded):
     """The venue page's buttons ask as the venue; the same answer has to be

@@ -1630,34 +1630,6 @@ def process_radius_blast(cursor, smtp_config):
             cursor.connection.commit()
 
 
-def _review_buttons_html(pending):
-    """One "Rate <act>" button per act the venue still owes a review.
-
-    Each act has its own signed token, so a two-act night cannot be
-    collapsed into a single button that rates whoever the query returned
-    first. A single-act gig renders one button and reads the same as the
-    email always did.
-    """
-    import html as _h
-
-    btn = ("display:inline-block;background-color:#8b5cf6;"
-           "background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);"
-           "border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;"
-           "border-radius:6px;font-size:15px;font-weight:600;"
-           "text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,"
-           "'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;")
-    rows = []
-    for _aid, name, url in pending:
-        rows.append(
-            '<tr><td style="padding-bottom:12px;">'
-            f'<a href="{_h.escape(url, quote=True)}" style="{btn}">'
-            f'&#11088; Rate {_h.escape(name)}</a>'
-            '</td></tr>'
-        )
-    return ('<table role="presentation" cellspacing="0" cellpadding="0" border="0" '
-            'style="margin-bottom:8px;">' + "".join(rows) + '</table>')
-
-
 def process_review_requests(cursor, smtp_config):
     """
     12 hours after a gig's end_time: email BOTH the venue (rate the artists)
@@ -1740,6 +1712,7 @@ def process_review_requests(cursor, smtp_config):
                 _by_gig.setdefault(row[0], []).append(row)
 
             from backend.services import gig_artists as _ga
+            from backend.routes import review_links as _rl_mod
             for _gid, _grows in _by_gig.items():
                 try:
                     _first = _grows[0]
@@ -1748,49 +1721,29 @@ def process_review_requests(cursor, smtp_config):
                     _venue_user_id = _first[7]
                     _venue_email = _first[8]
 
-                    # A legacy unsuffixed row means this gig's venue email
-                    # already went out under the old one-per-gig scheme.
-                    # Honour it rather than re-asking: the per-artist keys
-                    # below would otherwise re-send for every act on gigs
-                    # that were already covered. (Same reasoning as the
-                    # artist side's legacy note further down.)
-                    if cursor.execute(
-                        "SELECT 1 FROM gig_email_log WHERE gig_id=? AND notification_key='venue_review_request'",
-                        (_gid,)
-                    ).fetchone():
+                    # Hold off while the money is still coming (2026-11-18).
+                    # The venue is charged the day AFTER the gig at
+                    # `payout_time` (default 17:00), and that charge email
+                    # now carries the rate buttons -- so this sweep, which
+                    # fires 12h after the gig ENDED, would otherwise beat
+                    # it by about seven hours with a second, emptier email.
+                    # A free-trial or self-pay gig has no venue_charge row
+                    # at all, is never held, and is asked here: no payment
+                    # email ever fires for those nights, so this sweep is
+                    # the only thing that asks them.
+                    if _rl_mod.money_still_pending(cursor, _gid):
+                        logger.info(f"Review ask for gig {_gid} deferred — "
+                                    f"the charge has not settled yet")
                         continue
 
-                    # One entry per act the venue has neither been asked
-                    # about nor already rated. Each gets its own signed
-                    # token, so the review page opens on the right artist.
-                    _pending = []
-                    for _r in _grows:
-                        _aid = _r[9]
-                        _aname = _r[10] or 'the artist'
-                        if cursor.execute(
-                            "SELECT 1 FROM gig_email_log WHERE gig_id=? AND notification_key=?",
-                            (_gid, f"venue_review_request:{_aid}")
-                        ).fetchone():
-                            continue
-                        if cursor.execute(
-                            "SELECT 1 FROM artist_reviews WHERE venue_id=? AND artist_id=?",
-                            (_venue_id, _aid)
-                        ).fetchone():
-                            continue
-                        try:
-                            from backend.routes.review_links import generate_review_token
-                            _tok = generate_review_token(
-                                direction="venue_rates_artist",
-                                gig_id=_gid, venue_id=_venue_id,
-                                artist_id=_aid, user_id=_venue_user_id
-                            )
-                            _url = f"{base_url}/app/review.html?token={_tok}"
-                        except Exception as _te:
-                            _url = (f"{base_url}/app/venue-create-gigs.html?venue_id={_venue_id}"
-                                    f"&tab=reviews&review_gig={_gid}")
-                            logger.warning(f"Failed to generate review token for gig {_gid} artist {_aid}: {_te}")
-                        _pending.append((_aid, _aname, _url))
-
+                    # Who still owes a review, resolved in review_links so
+                    # this sweep and the two settlement emails cannot drift
+                    # into asking different things. It honours a legacy
+                    # unsuffixed `venue_review_request` row as covering the
+                    # whole gig -- treating that as "not asked" would
+                    # re-mail every act on every gig still in the window.
+                    _pending = _rl_mod.pending_venue_reviews(
+                        cursor, _gid, _venue_id, _venue_user_id, base_url)
                     if not _pending:
                         continue
 
@@ -1809,8 +1762,9 @@ def process_review_requests(cursor, smtp_config):
                         "artist_name":  _pending[0][1],
                         "review_url":   _pending[0][2],
                         "artist_names": _ga.name_list(
-                            [{"artist_name": n} for _, n, _u in _pending]),
-                        "review_buttons": _review_buttons_html(_pending),
+                            [{"artist_name": n} for _k, n, _u in _pending]),
+                        "review_buttons": _rl_mod.rate_buttons_html(
+                            [(n, u) for _k, n, u in _pending]),
                     }
                     es.send_notification_email(
                         user_email=_venue_email,
@@ -1818,15 +1772,11 @@ def process_review_requests(cursor, smtp_config):
                         notification_type="venue_review_request",
                         variables=_vars
                     )
-                    for _aid, _aname, _u in _pending:
-                        cursor.execute(
-                            "INSERT OR IGNORE INTO gig_email_log (gig_id, venue_id, notification_key, sent_at) "
-                            "VALUES (?, ?, ?, datetime('now'))",
-                            (_gid, _venue_id, f"venue_review_request:{_aid}")
-                        )
-                    cursor.connection.commit()
+                    _rl_mod.record_asked(cursor, _gid, _venue_id,
+                                         [k for k, _n, _u in _pending])
                     logger.info(f"Venue review request sent to {_venue_email} for gig {_gid} "
-                                f"({len(_pending)} artist(s): {', '.join(n for _, n, _u in _pending)})")
+                                f"({len(_pending)} artist(s): "
+                                f"{', '.join(n for _k, n, _u in _pending)})")
                 except Exception as _ve:
                     logger.warning(f"Venue review request failed gig {_gid}: {_ve}")
 
@@ -1853,58 +1803,49 @@ def process_review_requests(cursor, smtp_config):
                 # artist key naturally ignores them — those past artists won't
                 # be re-emailed because the legacy row covered the first artist
                 # of each gig and we don't want to spam old gigs with re-sends.
-                _ar_key = f"artist_review_request:{artist_id}"
-                already_sent_a = cursor.execute(
-                    "SELECT 1 FROM gig_email_log WHERE gig_id=? AND notification_key=?",
-                    (gig_id, _ar_key)
-                ).fetchone()
-                if (gig_id, artist_id) in _artist_email_sent:
-                    already_sent_a = True
-                # Check venue_reviews table if it exists
-                already_reviewed_a = False
-                try:
-                    already_reviewed_a = cursor.execute(
-                        "SELECT 1 FROM venue_reviews WHERE venue_id=? AND artist_id=?",
-                        (venue_id, artist_id)
-                    ).fetchone()
-                except Exception:
-                    pass  # table may not exist yet
+                # Same hold as the venue half: the payout email carries
+                # this ask, and it fires when the transfer does.
+                if _rl_mod.money_still_pending(cursor, gig_id):
+                    continue
 
-                if not already_sent_a and not already_reviewed_a:
-                    try:
-                        from backend.routes.review_links import generate_review_token
-                        ra_token = generate_review_token(
-                            direction="artist_rates_venue",
-                            gig_id=gig_id, venue_id=venue_id,
-                            artist_id=artist_id, user_id=artist_user_id
-                        )
-                        review_url_a = f"{base_url}/app/review.html?token={ra_token}"
-                    except Exception as _te:
-                        review_url_a = f"{base_url}/app/artist-book-gigs.html?artist_id={artist_id}&tab=reviews&review_gig={gig_id}"
-                        logger.warning(f"Failed to generate artist review token for gig {gig_id}: {_te}")
-                    try:
-                        es.send_notification_email(
-                            user_email=artist_email,
-                            user_id=artist_user_id,
-                            notification_type="artist_review_request",
-                            variables={
-                                "artist_name":  artist_name,
-                                "venue_name":   venue_name,
-                                "gig_title":    gig_title,
-                                "gig_date":     gig_date,
-                                "gig_id":       str(gig_id),
-                                "review_url":   review_url_a,
-                            }
-                        )
-                        cursor.execute(
-                            "INSERT OR IGNORE INTO gig_email_log (gig_id, venue_id, notification_key, sent_at) VALUES (?, ?, ?, datetime('now'))",
-                            (gig_id, venue_id, _ar_key)
-                        )
-                        cursor.connection.commit()
-                        _artist_email_sent.add((gig_id, artist_id))
-                        logger.info(f"Artist review request sent to {artist_email} for gig {gig_id} (artist {artist_id})")
-                    except Exception as e:
-                        logger.warning(f"Artist review request failed gig {gig_id} artist {artist_id}: {e}")
+                # Resolved in review_links, same as the venue half: it owns
+                # the dedup key, the "already reviewed" test, the signed
+                # link, AND the two conditions a token must satisfy -- the
+                # gig has been played and this artist was on it. The query
+                # above is a coarse prefilter; it builds a gig's end as
+                # `date || ' ' || end_time`, which on an overnight gig
+                # (23:00 -> 01:00, seven of them here) reads as ending the
+                # day BEFORE it started, so on its own it would ask for a
+                # review hours before the first act went on.
+                if (gig_id, artist_id) in _artist_email_sent:
+                    continue
+                _pend_a = _rl_mod.pending_artist_review(
+                    cursor, gig_id, venue_id, artist_id, artist_user_id,
+                    venue_name=venue_name, base_url=base_url)
+                if not _pend_a:
+                    continue
+                _ar_key, _ar_vname, review_url_a = _pend_a[0]
+                try:
+                    es.send_notification_email(
+                        user_email=artist_email,
+                        user_id=artist_user_id,
+                        notification_type="artist_review_request",
+                        variables={
+                            "artist_name":  artist_name,
+                            "venue_name":   venue_name,
+                            "gig_title":    gig_title,
+                            "gig_date":     gig_date,
+                            "gig_id":       str(gig_id),
+                            "review_url":   review_url_a,
+                            "review_buttons": _rl_mod.rate_buttons_html(
+                                [(_ar_vname, review_url_a)]),
+                        }
+                    )
+                    _rl_mod.record_asked(cursor, gig_id, venue_id, [_ar_key])
+                    _artist_email_sent.add((gig_id, artist_id))
+                    logger.info(f"Artist review request sent to {artist_email} for gig {gig_id} (artist {artist_id})")
+                except Exception as e:
+                    logger.warning(f"Artist review request failed gig {gig_id} artist {artist_id}: {e}")
 
             cursor.connection.commit()
         finally:
