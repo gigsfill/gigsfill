@@ -216,6 +216,13 @@
          calendar exactly — same corner, same 4px/3px offsets, same 16px
          square — so one member is one mark across the whole app. Above the
          centred layer so the per-member hover titles stay reachable. */
+      /* The other-band chip. Outline, not a badge: this band is NOT booked
+         that day, one of the viewer\'s other bands is, and the two must not
+         look alike at a glance. */
+      ".gfbc-otherband { font-size:0.52rem; font-weight:700; letter-spacing:0.02em;",
+      "  color:#94a3b8; border:1px solid rgba(148,163,184,0.45); border-radius:3px;",
+      "  padding:0 3px; line-height:1.5; white-space:nowrap; max-width:86px;",
+      "  overflow:hidden; text-overflow:ellipsis; }",
       ".gfbc-marks { position:absolute; left:4px; bottom:3px; display:flex;",
       "  gap:2px; align-items:center; z-index:3; max-width:calc(100% - 8px); }",
       ".gfbc-dots-mid { position:absolute; inset:0; box-sizing:border-box; z-index:1;",
@@ -423,15 +430,45 @@
         // the BOOKED badge is centred like the member's own calendar. Sharing
         // one flex row meant centring the badge dragged the squares off the
         // corner with it.
-        marks = shown.map(function (m) {
+        // 2026-11-18, the owner, looking at Fifty Proof's calendar: *"i see
+        // red JC in lower left corner, which is there because Fridays Past
+        // has a gig booked, not that JC is unavailable, so this is
+        // confusing... it should show 'Fridays Past - Booked', since I know
+        // I'm in that band!"*
+        //
+        // So a square whose ONLY cause is a booking with a band the VIEWER
+        // controls is replaced, for that viewer, by the band's name. It is
+        // not a person being away; it is a band of theirs being busy, and
+        // they are entitled to the difference. `with_artist` arrives filled
+        // in only on their own row and only for their own bands -- every
+        // other member still gets the bare square with no cause, which is
+        // the rule this calendar is built on.
+        var mineBooked = off.filter(function (m) {
+          return m.is_self && m.locked && !m.marked && m.with_artist;
+        });
+        var squares = shown.filter(function (m) {
+          return mineBooked.indexOf(m) === -1;
+        });
+        marks = squares.map(function (m) {
           // One look for "cannot play". A day off and a gig with another band
           // are the same fact to this band, and the second is not ours to
           // broadcast.
           return '<span class="gfbc-dot" style="background:hsl(' + hueFor(m.user_id) +
-                 ',70%,62%)" title="' + esc(m.name) + '">' + esc(initials(m.name)) + "</span>";
+                 ',70%,62%)" title="' + esc(m.name) +
+                 (m.marked ? " \u2014 marked this day off"
+                           : " \u2014 unavailable this day") + '">' +
+                 esc(initials(m.name)) + "</span>";
         }).join("");
-        if (off.length > shown.length) {
-          marks += '<span class="gfbc-more">+' + (off.length - shown.length) + "</span>";
+        mineBooked.forEach(function (m) {
+          // Quieter than this band's own BOOKED badge on purpose: a solid
+          // badge here would read, at a glance, as THIS band being booked.
+          marks += '<span class="gfbc-otherband" title="' +
+            esc(m.with_artist + " is booked this day \u2014 you play in that band") +
+            '">' + esc(m.with_artist) + " \u2013 Booked</span>";
+        });
+        var hiddenCount = off.length - shown.length;
+        if (hiddenCount > 0) {
+          marks += '<span class="gfbc-more">+' + hiddenCount + "</span>";
         }
         // Only ever this band's — see the comment on the query that fills it.
         dots = gigTag((this.data.gigs || {})[day] || []);
@@ -1008,10 +1045,18 @@
       if (!meEntry) {
         who = '<div class="gfbc-free">You are available.</div>';
       } else if (meEntry.locked && mineScope === undefined) {
-        // Committed elsewhere that night. Derived from a booking, so there is
-        // no row to re-scope and nothing here can clear it — and naming the
-        // other band is exactly what this calendar does not tell this one.
-        who = '<div class="gfbc-free">You are committed elsewhere this day.</div>';
+        // Derived from a booking, so there is no row to re-scope and nothing
+        // here can clear it. Naming the band is what this calendar does not
+        // tell OTHER bands -- but this is the viewer's own row, and
+        // `with_artist` is filled in only for bands they play in, so for
+        // them the honest sentence is which band (2026-11-18).
+        who = meEntry.with_artist
+          ? '<div class="gfbc-unavail">' + esc(meEntry.with_artist) +
+            ' is booked this day.</div>' +
+            '<div style="color:var(--text-gray);font-size:0.76rem;margin-top:2px;">' +
+            'You play in that band, so this day is taken \u2014 you have not ' +
+            'marked it off, and you do not need to.</div>'
+          : '<div class="gfbc-free">You are committed elsewhere this day.</div>';
       } else {
         // State comes from my_scope, which carries the viewer's rows across
         // ALL their bands — this grid only ever loads this band's, so ticking

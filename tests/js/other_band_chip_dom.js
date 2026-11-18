@@ -1,0 +1,163 @@
+/**
+ * The band calendar's corner marks, driven in jsdom against the REAL
+ * app/static/js/band-calendar.js.
+ *
+ * 2026-11-18, the owner, on Fifty Proof's calendar: *"i see red JC in lower
+ * left corner, which is there because Fridays Past has a gig booked, not that
+ * JC is unavailable, so this is confusing... it should show 'Fridays Past -
+ * Booked', since I know I'm in that band!"* And: *"the JC is availability, and
+ * is only there when JC is unavailable."*
+ *
+ * So the member square means AVAILABILITY. A square whose only cause is a
+ * booking with a band the VIEWER controls is replaced, for that viewer, by
+ * that band's name. Everyone else still sees the bare square with no cause —
+ * the rule this calendar is built on, and the half this must not break.
+ */
+const fs = require('fs');
+const path = require('path');
+const { JSDOM } = require('jsdom');
+
+const ROOT = path.resolve(__dirname, '..', '..');
+const SRC = fs.readFileSync(
+  path.join(ROOT, 'app/static/js/band-calendar.js'), 'utf8');
+
+let failures = 0;
+function check(name, cond, extra) {
+  if (cond) { console.log('  ok   ' + name); }
+  else { failures++; console.log('  FAIL ' + name + (extra ? '  — ' + extra : '')); }
+}
+
+const DAY = '2026-11-17';
+
+// One member of Fifty Proof: John Carta, who also plays in Fridays Past.
+function payload(entry, extra) {
+  return Object.assign({
+    days: entry ? { [DAY]: [entry] } : {},
+    members: [{ user_id: 1, name: 'John Carta', is_self: true },
+              { user_id: 2, name: 'Scott Larson', is_self: false }],
+    my_bands: [{ id: 3, name: 'Fifty Proof' }, { id: 1, name: 'Fridays Past' }],
+    my_scope: {},
+    gigs: {},
+    artist_id: 3,
+  }, extra || {});
+}
+
+async function build(data) {
+  const dom = new JSDOM(
+    '<!doctype html><html><body><div id="cal"></div></body></html>',
+    { url: 'https://gigsfill.com/app/artist-book-gigs.html?artist_id=3',
+      runScripts: 'outside-only', pretendToBeVisual: true });
+  const w = dom.window;
+  w.fetch = async () => ({ ok: true, json: async () => data });
+  w.eval(SRC);
+  const cal = w.gfBandCalendar.mount({
+    el: w.document.getElementById('cal'), mode: 'band', artistId: 3,
+    month: '2026-11',
+  });
+  // mount() kicks off load(); give the microtasks a turn.
+  await new Promise(r => setTimeout(r, 0));
+  await new Promise(r => setTimeout(r, 0));
+  return { w, cal };
+}
+
+function cell(w, day) {
+  return w.document.querySelector('[data-day="' + day + '"]');
+}
+function marksOf(w, day) {
+  const c = cell(w, day);
+  const m = c && c.querySelector('.gfbc-marks');
+  return m ? m.innerHTML : '';
+}
+
+(async () => {
+  console.log('\n— a booking with one of my own bands —');
+  {
+    const { w } = await build(payload({
+      user_id: 1, name: 'John Carta', locked: true, marked: false,
+      with_artist: 'Fridays Past', is_self: true,
+    }));
+    const marks = marksOf(w, DAY);
+    check('the band is named', marks.indexOf('Fridays Past') > -1, marks);
+    check('and it says booked', marks.indexOf('Booked') > -1);
+    check('the JC square is gone', marks.indexOf('gfbc-dot') === -1,
+          'the owner: "the JC is availability, and is only there when JC is '
+          + 'unavailable"');
+    check('the chip is an outline, not this band’s BOOKED badge',
+          marks.indexOf('gfbc-otherband') > -1
+          && marks.indexOf('gfbc-gig-tag') === -1,
+          'a badge here would read as Fifty Proof being booked');
+  }
+
+  console.log('\n— the same day, also marked off —');
+  {
+    const { w } = await build(payload({
+      user_id: 1, name: 'John Carta', locked: true, marked: true,
+      scope: 'all', with_artist: 'Fridays Past', is_self: true,
+    }));
+    const marks = marksOf(w, DAY);
+    check('the square stays', marks.indexOf('gfbc-dot') > -1,
+          'they really are away: they clicked the day as well');
+    check('and the tooltip says so', marks.indexOf('marked this day off') > -1);
+  }
+
+  console.log('\n— somebody else, unavailable —');
+  {
+    const { w } = await build(payload({
+      user_id: 2, name: 'Scott Larson', locked: true, marked: false,
+      with_artist: null, is_self: false,
+    }));
+    const marks = marksOf(w, DAY);
+    check('their square is still shown', marks.indexOf('gfbc-dot') > -1);
+    check('with no cause attached', marks.indexOf('Booked') === -1
+          && marks.indexOf('gfbc-otherband') === -1,
+          'band A is never told who its members play with');
+    check('and the tooltip says unavailable, not marked off',
+          marks.indexOf('unavailable this day') > -1
+          && marks.indexOf('marked this day off') === -1,
+          'they did not click anything, and the band only needs the fact');
+  }
+
+  console.log('\n— a band I do NOT control —');
+  {
+    // `with_artist` arrives null from the server in this case; the chip must
+    // not appear from the client inventing one.
+    const { w } = await build(payload({
+      user_id: 1, name: 'John Carta', locked: true, marked: false,
+      with_artist: null, is_self: true,
+    }));
+    const marks = marksOf(w, DAY);
+    check('the square is kept', marks.indexOf('gfbc-dot') > -1);
+    check('and nothing is named', marks.indexOf('gfbc-otherband') === -1);
+  }
+
+  console.log('\n— this band’s own booking is unaffected —');
+  {
+    const { w } = await build(payload(null, {
+      gigs: { [DAY]: [{ venue_name: 'The Room' }] },
+    }));
+    const c = cell(w, DAY);
+    check('the BOOKED badge still shows',
+          c.innerHTML.indexOf('gfbc-gig-tag') > -1);
+    check('and no other-band chip', c.innerHTML.indexOf('gfbc-otherband') === -1);
+  }
+
+  console.log('\n— the day panel —');
+  {
+    const { w, cal } = await build(payload({
+      user_id: 1, name: 'John Carta', locked: true, marked: false,
+      with_artist: 'Fridays Past', is_self: true,
+    }));
+    cal.showDetail(DAY);
+    const panel = w.document.querySelector('.gfbc-detail');
+    const txt = panel ? panel.textContent : '';
+    check('it names the band', txt.indexOf('Fridays Past is booked this day') > -1,
+          txt.slice(0, 160));
+    check('and says why there is nothing to clear',
+          txt.indexOf('you have not marked it off') > -1, txt.slice(0, 220));
+    check('the old causeless line is gone',
+          txt.indexOf('committed elsewhere') === -1);
+  }
+
+  console.log(failures ? `\n${failures} FAILED` : '\nall ok');
+  process.exit(failures ? 1 : 0);
+})();

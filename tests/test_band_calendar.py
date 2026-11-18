@@ -371,8 +371,12 @@ def test_each_member_gets_their_own_square():
     rule = js[js.index('".gfbc-dot {'):][:260]
     assert "border-radius:4px" in rule, "still a circle"
     # One span per member in the day cell, not a single merged badge.
-    assert "shown.map(function (m)" in js
+    # `squares`, not `shown`, since 2026-11-18: a mark whose only cause is a
+    # booking with one of the VIEWER's own bands is replaced by that band's
+    # name, so the squares are what is left after those come out.
+    assert "squares.map(function (m)" in js
     assert "hueFor(m.user_id)" in js
+    assert "var squares = shown.filter(function (m)" in js
 
 
 def test_inspecting_a_day_does_not_mark_you_off():
@@ -1116,3 +1120,52 @@ def test_the_grid_refuses_a_past_cell_before_asking_the_server():
     assert "That day has passed." in blk
     # Still selectable — a past night's line-up is worth reading.
     assert "showDetail" in blk
+
+
+def test_a_square_means_availability_not_a_busy_band():
+    """2026-11-18, the owner: *"the JC is availability, and is only there when
+    JC is unavailable"* -- so a mark whose only cause is a booking with a band
+    the VIEWER controls is replaced, for that viewer, by that band's name.
+
+    The server's half: rows say where they came from (`marked`), and name the
+    band only on the viewer's own row and only for bands they play in."""
+    src = ROUTES.read_text()
+    fn = src[src.index("def get_artist_calendar"):] if "def get_artist_calendar" in src \
+        else src[src.index("# BAND CALENDAR (2026-10-04)"):]
+    fn = fn[:fn.index('return {\n        "days"')]
+    assert '"marked": True,' in fn, "a clicked day says so"
+    assert '"marked": False,' in fn, "and a derived one says so too"
+    assert "_my_band_names" in fn
+    assert 'p.get("with_artist") in _my_band_names' in fn, (
+        "a band the viewer does not play in is never named")
+    assert "_mine and p.get" in fn
+
+
+def test_the_chip_runs_against_a_real_dom():
+    """tests/js/other_band_chip_dom.js drives the real calendar: the chip
+    replacing the square, the square surviving when the day was ALSO marked
+    off, and another member's square keeping its silence."""
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        import pytest
+        pytest.skip("node not available")
+    res = subprocess.run(["node", "tests/js/other_band_chip_dom.js"],
+                         capture_output=True, text=True, timeout=120,
+                         cwd=str(ROUTES.parent.parent.parent))
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "FAIL" not in res.stdout, res.stdout
+
+
+def test_the_chip_cannot_be_mistaken_for_this_bands_booking():
+    """A solid badge on Fifty Proof's calendar would read, at a glance, as
+    Fifty Proof being booked. The chip is an outline."""
+    js = JS.read_text()
+    style = js[js.index(".gfbc-otherband {"):]
+    style = style[:style.index("}")]
+    assert "border:1px solid" in style
+    assert "background" not in style, "no fill: it is not a badge"
+    chip = js[js.index("mineBooked.forEach"):]
+    chip = chip[:chip.index("});")]
+    assert "gfbc-otherband" in chip
+    assert "gfbc-gig-tag" not in chip

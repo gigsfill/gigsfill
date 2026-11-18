@@ -300,8 +300,26 @@ def get_band_calendar(artist_id: int, start: str = None, end: str = None,
             "user_id": r["user_id"],
             "name": r["name"],
             "scope": "all" if not r["artist_id"] else "band",
+            # They clicked the day. `locked` rows below are DERIVED from a
+            # booking, and the two cannot be told apart without this -- which
+            # the grid needs, because one of them is a person being away and
+            # the other is a band being busy (2026-11-18).
+            "marked": True,
             "is_self": r["user_id"] == user.id,
         })
+
+    # The bands the VIEWER controls, by name. A commitment with one of these
+    # is not a secret from them -- it is their own booking, and naming it is
+    # the difference between "JC is away" (wrong) and "Fridays Past is
+    # booked" (what happened). Any other band stays nameless.
+    _my_band_names = {r[0] for r in db.execute(text("""
+        SELECT a.name FROM artists a
+        WHERE a.user_id = :u AND a.deleted_at IS NULL
+        UNION
+        SELECT a.name FROM artists a
+        JOIN entity_users e ON e.entity_id = a.id AND e.entity_type = 'artist'
+        WHERE e.user_id = :u AND a.deleted_at IS NULL
+    """), {"u": user.id}).fetchall()}
 
     # Members already playing with another band that night. Derived, so it is
     # merged in after the clicked days rather than stored alongside them.
@@ -314,13 +332,31 @@ def get_band_calendar(artist_id: int, start: str = None, end: str = None,
                 # entry cannot be cleared by un-clicking. Naming the cause in
                 # the payload would tell band B exactly what we decided not to
                 # show it, to anyone who opens the network tab.
+                #
+                # `marked` stays True here: this person clicked the day AS
+                # WELL, so they really are away and the square is the right
+                # mark -- it is not merely the other band being busy.
                 prior["locked"] = True
                 continue
+            _mine = p["user_id"] == user.id
             entry.append({
                 "user_id": p["user_id"],
                 "name": p["name"],
                 "locked": True,
-                "is_self": p["user_id"] == user.id,
+                "marked": False,
+                # The band it is, for the VIEWER's own row only, and only
+                # when the viewer controls that band -- which is the whole
+                # test of whether this is a secret. The owner, looking at
+                # Fifty Proof's calendar: *"i see red JC in lower left
+                # corner, which is there because Fridays Past has a gig
+                # booked, not that JC is unavailable, so this is confusing...
+                # it should show 'Fridays Past - Booked', since I know I'm in
+                # that band!"* Band B's members still get a bare `locked`
+                # with no cause, which is the rule above.
+                "with_artist": (p.get("with_artist")
+                                if (_mine and p.get("with_artist") in _my_band_names)
+                                else None),
+                "is_self": _mine,
             })
 
     # This band's own bookings, for the BOOKED badges on the grid. Scoped to

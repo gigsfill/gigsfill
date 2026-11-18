@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-18a (The JC square that meant a busy band):**
+
+  The owner, on Fifty Proof's calendar: *"i see red JC in lower left corner, which is there because Fridays Past has a gig booked, not that JC is unavailable, so this is confusing... maybe that's my issue, instead of JC showing because Fridays Past is also booked, it should show 'Fridays Past - Booked', since I know I'm in that band!"* And, settling what the mark means: *"the JC is availability, and is only there when JC is unavailable."*
+
+  **A member square is availability.** It was carrying two different facts: a day somebody clicked, and a day derived from a booking with another band. To the band those are the same thing — "can't play" — and the cause is deliberately withheld, which is right for *other* people's bands and nonsense for your own. So a square whose **only** cause is a booking with a band the **viewer** controls is replaced, for that viewer, by `Fridays Past – Booked`.
+
+  The privacy rule is untouched, and the implementation is what keeps it: rows now say where they came from (`marked` true when somebody clicked the day), and `with_artist` is filled in only on the viewer's **own** row and only when that band is in `_my_band_names` — the bands they own or are an `entity_users` member of. Another member's derived row still arrives as a bare `locked` with no cause, exactly as before; what changed for them is only the tooltip, which now says *"unavailable this day"* rather than leaving a bare name to be read as "they marked it off". A day that is both booked elsewhere **and** clicked keeps its square: they really are away.
+
+  **The chip is an outline, never a badge.** A solid `BOOKED` badge on Fifty Proof's calendar would read at a glance as Fifty Proof being booked, which is the opposite of what it means. Same reasoning in the day panel, which said "You are committed elsewhere this day" to the one person entitled to know where: it now names the band and adds that there is nothing to clear, because they never marked anything off.
+
+  This is the third surface in two days to be fixed for the same underlying confusion — the booking popup, the personal availability headline, and now the band grid — all of them cases where GigsFill knew why a night was taken and said something vaguer instead. 2150 passing, `band-calendar.js?v=41`, new `tests/js/other_band_chip_dom.js`.
+
 - **2026-11-17r (The spec panel's dependent fields, a trial nobody else's business, and the night that read two ways):**
 
   Five reports from one evening of booking a real gig.
