@@ -445,10 +445,8 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (!start || !end || !type || !hasMoney) return false;
       if (type === 'Live Band') {
         const hasFormat = row.querySelectorAll('.slot-lineup-cb:checked').length > 0;
-        const hasRep = !row.querySelector('.slot-rep-cb')
-                    || row.querySelectorAll('.slot-rep-cb:checked').length > 0;
         const hasStyle = row.querySelectorAll('.slot-style-cb:checked').length > 0;
-        if (!hasFormat || !hasStyle || !hasRep) return false;
+        if (!hasFormat || !hasStyle) return false;
       }
     }
     return true;
@@ -1809,9 +1807,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     const lineup = Array.from(row.querySelectorAll('.slot-lineup-cb:checked')).map(c => c.value).join(',');
     const styles = Array.from(row.querySelectorAll('.slot-style-cb:checked')).map(c => c.value).join(',');
     const repertoire = Array.from(row.querySelectorAll('.slot-rep-cb:checked')).map(c => c.value).join(',');
-    // `has_rep_pills` so a row rendered before gf-repertoire.js loaded --
-    // a stale cached page -- is not held hostage by a requirement whose
-    // pills are not on screen to satisfy.
+    // `has_rep_pills` is no longer read -- it existed to gate a
+    // requirement that is gone -- but the shape stays so callers reading
+    // `repertoire` keep working.
     return { artist_type: at, band_formats: lineup, styles, repertoire,
              has_rep_pills: !!row.querySelector('.slot-rep-cb') };
   }
@@ -1827,9 +1825,14 @@ document.addEventListener("DOMContentLoaded", async () => {
     let msg = '';
     if (s.artist_type === 'Live Band') {
       if (!s.band_formats) msg = 'Pick at least one lineup option (Solo / Duo / Trio / Full Band).';
-      else if (s.has_rep_pills && !s.repertoire)
-        msg = 'Pick at least one repertoire option (Covers / Originals / Tribute).';
       else if (!s.styles)  msg = 'Pick at least one style (Country, Pop, Rock, etc).';
+      // NOT repertoire (2026-11-19): on a GIG an empty repertoire means
+      // "no preference", which is a real answer and already how
+      // `gig_pay.repertoire_overlaps` reads it -- it matches everybody.
+      // Requiring it here fired on every gig created before the column
+      // existed, so clicking away from a slot raised an error on a gig
+      // nobody was editing, and Delete surfaced it. Required stays on the
+      // ARTIST editor, where "we don't know what you play" is useless.
     }
     if (!msg) {
       // Valid (or not Live Band) — always clear stale error.
@@ -5681,15 +5684,11 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
         return false;
       }
       if (type === 'Live Band') {
-        // 2026-11-19: Repertoire is required, same as Style and Lineup.
-        // Checked FIRST because it is now the top row of the three -- an
-        // alert about the bottom row while the top one is also empty
-        // sends the venue to the wrong pill.
-        const checkedRep = row.querySelectorAll('.slot-rep-cb:checked');
-        if (row.querySelector('.slot-rep-cb') && checkedRep.length === 0) {
-          showAlert(`Slot ${i+1}: Please select at least one Repertoire (Covers, Originals or Tribute).`);
-          return false;
-        }
+        // No repertoire check here (2026-11-19). See
+        // `_updateLiveBandSlotError` for why: blank means "no
+        // preference" on a gig, every pre-existing gig is blank, and
+        // requiring it blocked Save and Delete on gigs that predate the
+        // field.
         const checkedStyles = row.querySelectorAll('.slot-style-cb:checked');
         if (checkedStyles.length === 0) {
           showAlert(`Slot ${i+1}: Please select at least one Style.`);

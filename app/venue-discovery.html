@@ -44,9 +44,20 @@
       width: fit-content;
     }
 
-    /* Was .dusk-column (760px), which only gigsfill-modern.css defined.
-       Inlined here so the swap above cannot silently drop the width. */
-    .vd-column { width: 100%; max-width: 1000px; }
+    /* The page width.
+       2026-11-19, the owner: *"make this venue discovery page the same
+       width as all the other pages too, now it's narrower, keep it the
+       same as Calendar page."*
+
+       Two caps were making it narrow: this column (1000px, my own, a
+       replacement for `.dusk-column`'s 760px from the stylesheet that was
+       swapped out) and `.container` itself, which gigsfill.css pins at
+       1100px. The calendar page does not use `.container` -- it sets
+       `max-width: var(--container-max)`, which is min(1600px, 100vw-32px).
+       So both caps lift to that one token, and there is now a single
+       definition of "as wide as the other pages". */
+    main.container { max-width: var(--container-max); }
+    .vd-column { width: 100%; max-width: none; }
 
     .vd-card {
       background: var(--card);
@@ -65,54 +76,19 @@
       text-align: left;
     }
 
-    .search-bar {
-      display: flex;
-      gap: 10px;
-      margin-bottom: 12px;
-      flex-wrap: wrap;
-    }
+    /* The two rows above are the Search Gigs panel's own markup, which
+       carries its spacing inline -- so the `.search-bar` and
+       `.filter-chip` rules that used to live here are gone with the
+       hand-rolled bar they styled (2026-11-19). */
 
-    .search-bar input,
-    .search-bar select {
-      flex: 1;
-      min-width: 170px;
-      padding: 7px 10px;
-      font-size: 0.85rem;
-      background: rgba(255,255,255,0.05);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      color: var(--text);
-    }
-
-    .filters { display: flex; gap: 8px; flex-wrap: wrap; margin: 0; }
-
-    .filter-chip {
-      padding: 5px 11px;
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      cursor: pointer;
-      transition: all 0.2s;
-      font-size: 0.78rem;
-      font-weight: 500;
-      color: var(--text-gray);
-      user-select: none;
-    }
-    .filter-chip:hover { background: rgba(255, 255, 255, 0.08); color: var(--text); }
-    .filter-chip.active {
-      background: rgba(6, 182, 212, 0.18);
-      border-color: rgba(6, 182, 212, 0.5);
-      color: var(--cyan);
-      font-weight: 600;
-    }
 
     /* One venue. Was 20px padding / 1.25rem name / 16px gaps. */
     .venue-card {
       background: rgba(255, 255, 255, 0.03);
       border: 1px solid var(--border);
       border-radius: 8px;
-      padding: 12px 14px;
-      margin-bottom: 8px;
+      padding: 10px 12px;
+      margin-bottom: 6px;
       transition: background 0.15s ease, border-color 0.15s ease;
     }
     .venue-card:hover {
@@ -129,38 +105,69 @@
     }
 
     .venue-name {
-      font-size: 0.95rem;
+      font-size: 0.875rem;
       font-weight: 600;
       color: var(--text);
-      margin-bottom: 2px;
+      margin-bottom: 1px;
     }
 
-    .venue-location { color: var(--text-gray); font-size: 0.78rem; }
+    .venue-location { color: var(--text-gray); font-size: 0.72rem; }
 
     /* The section break inside a card: the same hairline the Availability
        and spec blocks use, not a heavy rule. */
+    /* The spec line. Three goes at this, and the third is the one that
+       works -- worth writing down why.
+
+       1. `auto-fit, minmax(150px, 1fr)` broke six facts into two or three
+          ROWS at any normal card width. *"put all of these on one line"*.
+       2. A flex row fixed that, but flex sizes each item to its own
+          content, so "Pay: $200.00" pushed everything after it sideways
+          and no two cards agreed. *"make these vertically align with each
+          other so everything is in line."*
+       3. A grid of SIX FIXED columns: one row, and every card's columns
+          land in the same place because the count is fixed rather than
+          derived from content.
+
+       The fixed count only works because every fact is now rendered on
+       every card -- Capacity included, as "Not set" when unknown. An
+       omitted fact would shift that card's remaining columns. */
     .venue-details {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-      gap: 6px 14px;
-      margin-top: 10px;
-      padding-top: 10px;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      align-items: baseline;
+      gap: 4px 12px;
+      margin-top: 8px;
+      padding-top: 8px;
       border-top: 1px solid var(--border);
     }
+    /* Two aligned rows of three beats six squeezed columns on a phone. */
+    @media (max-width: 680px) {
+      .venue-details { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
 
+    /* 2026-11-19: *"don't like the icons, just list them: Pay: $150.00
+       Stage: No etc..."* A dim label, the value in normal text. */
     .detail-item {
       display: flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 0.78rem;
-      color: var(--text-gray);
+      align-items: baseline;
+      gap: 5px;
+      font-size: 0.75rem;
+      color: var(--text);
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
-    .detail-icon { color: var(--cyan); flex: none; }
+    .detail-label {
+      color: var(--text-gray);
+      font-weight: 500;
+      flex: none;
+    }
 
     .status-badge {
       padding: 2px 9px;
       border-radius: 10px;
-      font-size: 0.65rem;
+      font-size: 0.62rem;
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.05em;
@@ -239,13 +246,23 @@
      "Find Venues" page, and the live Email Center is a tab inside
      venue-create-gigs.html for venue owners — not an artist feature.
      The stale /app/venue-email-center.html file linked here was never
-     loaded by the live UI (see the project reference doc). -->
-<a class="btn ghost" href="/app/user-profile.html">User Profile</a>
-<button class="btn ghost" onclick="logout()">Logout</button>
+     loaded by the live UI (see the project reference doc).
+
+     2026-11-19, the owner: *"venue-discovery page, add the header
+     options at the top like all the other pages, keep this all
+     consistent."* So: the same four actions as the artist calendar and
+     the artist editor, in the same order. The old "User Profile" and
+     "Logout" buttons are gone -- no other page carries either, because
+     both already live in the dropdown to their right. Hrefs are stamped
+     with this page's artist_id by venue-discovery-init.js. -->
+<a class="btn ghost" id="artistCalendarBtn">My Calendar</a>
+<a class="btn ghost" id="artistProfileBtn" target="_blank">Artist Profile</a>
+<a class="btn ghost" id="artistEditBtn">Edit Artist Profile</a>
+<a class="btn ghost" href="/app/artist-showcases.html">Showcases</a>
 </div>
 </div>
 </header>
-<script src="/app/static/js/user-dropdown.js?v=39"></script>
+<script src="/app/static/js/user-dropdown.js?v=40"></script>
 <main class="container">
 <div class="vd-column">
 <!-- Stats -->
@@ -271,21 +288,89 @@
   Every venue on GigsFill, including the ones with nothing posted yet.
   Open a profile to see the room, then ask for preferred status.
 </p>
-<div class="search-bar">
-<input id="searchInput" placeholder="Search by name..." type="text"/>
-<input id="cityInput" placeholder="City..." type="text"/>
-<!-- 2026-09-29: was a hard-coded 4-state list (CA/NY/TX/FL), which made
-     venues in the other 46 states unfilterable. Populated from the shared
-     us-states.js list instead. -->
-<select id="stateSelect">
-<option value="">All States</option>
-</select>
+<!-- 2026-11-19, the owner: *"just literally use the exact same two lines
+     as currently in 'Search Gigs' on calendar page. we already have
+     those, so use them again! it has minium pay too, which is useful for
+     artists..."*
+
+     So these are the Search Gigs rows, not an imitation of them: same
+     grid ratios, same label styles and min-widths, same `.amenity-toggle`
+     buttons with the same "Any" / "✓ Yes" states. That answers two
+     earlier asks by itself -- the labels line up because the row is a
+     grid, and the amenity buttons are INDEPENDENT toggles rather than the
+     one-of-N chips this page had, which is what *"make these multi
+     selectable"* meant.
+
+     Minimum Pay comes along with Row 2 and is genuinely useful here: a
+     venue's typical pay is one of the few numbers on these cards.
+
+     `stateSelect` stays a hidden input -- the shared
+     `initCityAutocomplete` writes the city's state into it, which is how
+     "same city, two states" is resolved now the dropdown is gone. -->
+
+<!-- Row 1: Venue, City, Mile Radius - Inline Labels -->
+<div style="display: grid; grid-template-columns: 2fr 1.5fr 1fr; gap: 12px; margin-bottom: 8px;">
+  <div style="display: flex; align-items: center; gap: 8px;">
+    <label style="font-size: 0.8rem; color: var(--text-muted); white-space: nowrap; min-width: 110px;">Search by Venue</label>
+    <input type="text" id="searchInput" placeholder="Venue name..." style="flex: 1;" autocomplete="off"/>
+  </div>
+  <div style="display: flex; align-items: center; gap: 8px;">
+    <label style="font-size: 0.8rem; color: var(--text-muted); white-space: nowrap; min-width: 110px;">City</label>
+    <input type="text" id="cityInput" placeholder="City..." style="flex: 1;" autocomplete="off"/>
+    <input type="hidden" id="stateSelect"/>
+  </div>
+  <div style="display: flex; align-items: center; gap: 8px;">
+    <label style="font-size: 0.8rem; color: var(--text-muted); white-space: nowrap; min-width: 75px;">Mile Radius</label>
+    <input type="number" id="radiusSelect" placeholder="20" value="20" min="0" max="100" step="1" title="Miles from that city: 0-100" style="flex: 1;"/>
+    <span style="font-size:0.7rem;color:var(--text-muted);white-space:nowrap;">0&ndash;100</span>
+  </div>
 </div>
-<div class="filters">
-<div class="filter-chip" data-filter="all">All Venues</div>
-<div class="filter-chip" data-filter="has_stage">Has Stage</div>
-<div class="filter-chip" data-filter="has_sound">Sound Equipment</div>
-<div class="filter-chip" data-filter="has_lighting">Lighting</div>
+
+<!-- Row 2: Min Pay, Amenities - Inline Labels -->
+<div style="display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 12px; margin-bottom: 8px;">
+  <div style="display: flex; align-items: center; gap: 8px;">
+    <label style="font-size: 0.8rem; color: var(--text-muted); white-space: nowrap; min-width: 110px;">Minimum Pay ($)</label>
+    <input type="number" id="minPay" placeholder="0" value="0" min="0" style="flex: 1;"/>
+  </div>
+  <div style="display: flex; align-items: center; gap: 8px;">
+    <label style="font-size: 0.8rem; color: var(--text-muted); white-space: nowrap; min-width: 70px;">Has Stage?</label>
+    <button id="hasStage" class="amenity-toggle" data-active="false" style="
+      flex: 1;
+      padding: 6px 12px;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.2);
+      color: var(--text-muted);
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 0.85rem;
+    ">Any</button>
+  </div>
+  <div style="display: flex; align-items: center; gap: 8px;">
+    <label style="font-size: 0.8rem; color: var(--text-muted); white-space: nowrap; min-width: 55px;">Sound?</label>
+    <button id="hasSoundEquipment" class="amenity-toggle" data-active="false" style="
+      flex: 1;
+      padding: 6px 12px;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.2);
+      color: var(--text-muted);
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 0.85rem;
+    ">Any</button>
+  </div>
+  <div style="display: flex; align-items: center; gap: 8px;">
+    <label style="font-size: 0.8rem; color: var(--text-muted); white-space: nowrap; min-width: 60px;">Lighting?</label>
+    <button id="hasLighting" class="amenity-toggle" data-active="false" style="
+      flex: 1;
+      padding: 6px 12px;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.2);
+      color: var(--text-muted);
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 0.85rem;
+    ">Any</button>
+  </div>
 </div>
 </section>
 <!-- Venues List -->
@@ -299,7 +384,7 @@
 <script src="/app/static/js/api-globals.js?v=13"></script>
 <script src="/app/static/js/us-states.js"></script>
 <script src="/app/static/js/city-autocomplete.js?v=3"></script>
-<script src="/app/static/js/venue.discovery.js?v=3" type="module"></script>
+<script src="/app/static/js/venue.discovery.js?v=8" type="module"></script>
 <script src="/app/static/js/gf-modals.js?v=14"></script>
 <script src="/app/static/js/preferred-note.js?v=2"></script>
 
@@ -307,7 +392,7 @@
   © 2026 GigsFill. Built for the music community. · <a href="/app/legal.html" style="color: var(--text-gray); text-decoration: none; border-bottom: 1px solid rgba(148,163,184,0.3);">Terms &amp; Legal</a>
 </footer>
 
-<script src="/app/static/js/venue-discovery-init.js"></script>
+<script src="/app/static/js/venue-discovery-init.js?v=3"></script>
 <script src="/app/static/js/maintenance-banner.js"></script>
 <script src="/app/static/js/sw-register.js"></script>
 <script src="/app/static/js/vanity-url-editor.js?v=4"></script>

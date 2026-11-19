@@ -86,6 +86,32 @@
     }
 
     /* Gradient section titles - matches brand palette */
+    /* 2026-11-19: the per-venue show/hide buttons under the calendar.
+       Same shape as the Type/Lineup/Style pills in the Search Gigs panel
+       so they read as the same kind of control. */
+    .venue-toggle {
+      padding: 4px 10px;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.2);
+      color: var(--text-muted);
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.15s;
+      font-size: 0.75rem;
+      font-weight: 500;
+      user-select: none;
+      max-width: 240px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .venue-toggle:hover { background: rgba(255,255,255,0.09); }
+    .venue-toggle[data-active="true"] {
+      background: rgba(34, 197, 94, 0.2);
+      border-color: rgba(34, 197, 94, 0.5);
+      color: #22c55e;
+    }
+
     .gradient-title {
       background: linear-gradient(135deg, var(--purple), var(--cyan));
       background-clip: text;
@@ -1465,7 +1491,7 @@
   })();
 </script>
     <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-    <script src="/app/static/js/artist.book-gigs.js?v=192" type="module"></script>
+    <script src="/app/static/js/artist.book-gigs.js?v=198" type="module"></script>
 <script src="/app/static/js/preferred-note.js?v=2"></script>
     <style>
       /* My Venues rows: on portrait phones, collapse the 3-col grid
@@ -1510,7 +1536,7 @@
 </div>
 </div>
 </header>
-<script src="/app/static/js/user-dropdown.js?v=39"></script>
+<script src="/app/static/js/user-dropdown.js?v=40"></script>
 
 <div class="book-gigs-container" style="max-width: var(--container-max); margin: 0 auto; padding: 40px 20px;">
 
@@ -1602,7 +1628,12 @@
   </div>
   <div style="display: flex; align-items: center; gap: 8px;">
     <label style="font-size: 0.8rem; color: var(--text-muted); white-space: nowrap; min-width: 75px;">Mile Radius</label>
-    <input type="number" id="mileRadius" placeholder="20" value="20" min="0" style="flex: 1;"/>
+    <!-- 2026-11-19: *"we should tell user 0-100 is acceptable everywhere
+         we use this field."* Was `min="0"` with no upper bound and no
+         stated range, so 500 looked allowed and quietly behaved like a
+         national search. -->
+    <input type="number" id="mileRadius" placeholder="20" value="20" min="0" max="100" step="1" title="Miles from that city: 0-100" style="flex: 1;"/>
+    <span style="font-size:0.7rem;color:var(--text-muted);white-space:nowrap;">0&ndash;100</span>
   </div>
 </div>
 
@@ -1809,6 +1840,8 @@
 <div style="margin-top: 10px;">
   <a class="btn primary" id="browseVenuesLink" href="/app/venue-discovery.html">Find Venues</a>
 </div>
+
+
   </div>
 </section>
 
@@ -1819,14 +1852,37 @@
 <h2 id="monthLabel">Month YYYY</h2>
 <button class="btn ghost" id="nextMonth">Next ▶</button>
 </div>
-<div style="text-align:right; padding: 0 0 8px 0; display:flex; justify-content:flex-end; gap:8px;">
+<!-- 2026-11-19: the row gained a LEFT-justified venue control, so it is
+     now space-between rather than flex-end. The three existing buttons
+     stay together on the right in their original order. -->
+<div style="padding: 0 0 8px 0; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+  <!-- "Show All Venues", on by default, with an arrow that opens the
+       per-venue list below. This is navigation, not a search filter --
+       which is why it lives here and not in the Search Gigs panel, and
+       why the filter it drives has to work whether that panel is open or
+       shut. -->
+  <div style="display:flex; align-items:center; gap:0;">
+    <button id="venueScopeAllBtn" type="button" data-active="true"
+      style="font-size:0.75rem; padding:4px 10px; border-radius:6px 0 0 6px; cursor:pointer; transition:all 0.2s; background:rgba(34,197,94,0.2); border:1px solid rgba(34,197,94,0.5); border-right:none; color:#22c55e;"
+      title="Showing every venue. Click to choose which ones.">◉ Show All Venues</button>
+    <button id="venueScopeArrow" type="button" aria-expanded="false"
+      style="font-size:0.7rem; padding:4px 8px; border-radius:0 6px 6px 0; cursor:pointer; transition:all 0.2s; background:rgba(34,197,94,0.2); border:1px solid rgba(34,197,94,0.5); color:#22c55e;"
+      title="Choose which venues to show">▶</button>
+  </div>
+  <div style="display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap;">
   <!-- Violet and dashed, matching the showcase bubbles on the calendar
        below it, so the button and the thing it is about look related
        without anyone having to be told. -->
   <a id="artistShowcasesBtn" href="/app/artist-showcases.html" style="font-size:0.75rem; color:var(--text-muted); background:transparent; text-decoration:none; padding:4px 10px; border:1px dashed rgba(168,85,247,0.45); border-radius:6px; transition:all 0.2s; cursor:pointer;" onmouseover="this.style.borderColor='rgba(240,171,252,0.9)';this.style.color='#f0abfc'" onmouseout="this.style.borderColor='rgba(168,85,247,0.45)';this.style.color='var(--text-muted)'" title="Your showcases: the replies so far, the people you email about them, and the link to send out.">◉ Showcase Gigs</a>
   <button id="artistShowAllBookedBtn" type="button" style="font-size:0.75rem; color:var(--text-muted); background:transparent; text-decoration:none; padding:4px 10px; border:1px solid rgba(255,255,255,0.1); border-radius:6px; transition:all 0.2s; cursor:pointer;" onmouseover="this.style.borderColor='rgba(34,197,94,0.4)';this.style.color='#22c55e'" onmouseout="this.style.borderColor='rgba(255,255,255,0.1)';this.style.color='var(--text-muted)'">📋 Show All Booked Gigs</button>
   <button id="artistSubscribeBtn" type="button" style="font-size:0.75rem; color:var(--text-muted); background:transparent; padding:4px 10px; border:1px solid rgba(255,255,255,0.1); border-radius:6px; transition:all 0.2s; cursor:pointer;" onmouseover="this.style.borderColor='rgba(168,85,247,0.4)';this.style.color='#a855f7'" onmouseout="this.style.borderColor='rgba(255,255,255,0.1)';this.style.color='var(--text-muted)'" title="Add this calendar to Google, Apple or Outlook so it stays up to date">🔗 Subscribe to Calendar Feed</button>
+  </div>
 </div>
+
+<!-- The per-venue list, opened by the arrow above. Built by
+     _renderVenueToggles() from the gigs currently in range, so it is
+     exactly "venues with gigs you can see". -->
+<div id="venueToggles" style="display:none;flex-wrap:wrap;gap:6px;padding:0 0 10px 0;"></div>
 <div class="calendar-header">
 <div>Sun</div><div>Mon</div><div>Tue</div>
 <div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
@@ -3193,8 +3249,8 @@
     document.head.appendChild(st);
   })();
 </script>
-<script src="/app/static/js/artist-external-gigs.js?v=39"></script>
-<script src="/app/static/js/artist-book-gigs-init.js?v=21"></script>
+<script src="/app/static/js/artist-external-gigs.js?v=40"></script>
+<script src="/app/static/js/artist-book-gigs-init.js?v=22"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=5"></script>
 <script src="/app/static/js/onboarding-checklist.js?v=13" defer></script>
 <script src="/app/static/js/maintenance-banner.js"></script>

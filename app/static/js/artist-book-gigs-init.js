@@ -747,6 +747,43 @@ window.searchVenueFromPreferred = function(venueName, venueCity) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 };
 
+// Deep link: ?venue_id=N opens the calendar showing only that venue.
+//
+// 2026-11-19, the owner, on the venue finder's View Gigs button: *"this
+// takes me to the calendar page, but is misleading since I would think it
+// would only show me this venues gigs, but it shows my full calendar.
+// This could be a useful feature though... if i'm an artist, maybe i only
+// want to see Venue Demo's gigs, not the rest. this is a way to simplify
+// the calendar view. If we do this, which we should, on the calendar page
+// itself we need to add this feature here so user can easily choose who's
+// gigs to display."*
+//
+// The chooser already existed: `#searchVenue` with its own autocomplete,
+// inside the Search Gigs panel. It was invisible because that panel is
+// collapsed by default -- and while collapsed `applyFilters` IGNORES the
+// panel entirely and matches on the artist's profile instead. So this
+// reuses `searchVenueFromPreferred`, which is the one function that
+// already expands the panel, fills the venue and re-filters; a second
+// copy of that sequence is how the two would drift.
+//
+// The name is fetched rather than taken from the loaded gigs, so the
+// filter still lands when the venue has nothing posted yet.
+(function _applyVenueDeepLink() {
+  var vid = new URLSearchParams(window.location.search).get('venue_id');
+  if (!vid) return;
+  fetch('/api/venues/' + encodeURIComponent(vid) + '/public', { credentials: 'include' })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (v) {
+      if (!v || !v.venue_name) return;
+      if (typeof window.searchVenueFromPreferred === 'function') {
+        window.searchVenueFromPreferred(v.venue_name, v.city || '');
+      }
+    })
+    .catch(function (e) {
+      console.warn('venue deep link: could not resolve venue', vid, e);
+    });
+})();
+
 // Toggle Search Gigs Section
 document.getElementById('toggleSearchGigs').addEventListener('click', function(e) {
   e.preventDefault();

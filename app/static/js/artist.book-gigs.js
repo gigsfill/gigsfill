@@ -35,6 +35,27 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Will be cleared below once access is confirmed.
   window._artistAccessDenied = true;
 
+  // Stamp the Find Venues link NOW, not after the artist loads.
+  //
+  // 2026-11-19, the owner: *"logged in as fridays past, Find Venues
+  // error: Choose which act is looking — pick one under Find Venues in
+  // the menu."* A race in this file: the stamp lived inside
+  // `loadArtistData()`, behind an `await apiGet(...)`, so between first
+  // paint and that round-trip finishing the button still carried its bare
+  // fallback href. Click it in that window and the destination sees no
+  // `artist_id` and -- for someone with more than one act -- refuses to
+  // guess, which is the message above.
+  //
+  // `artistId` comes straight off the URL two lines up, so it never
+  // needed the network at all. Coupling a URL-derived value to an
+  // unrelated fetch was the whole bug.
+  (function _stampFindVenuesLink() {
+    var _bv = document.getElementById('browseVenuesLink');
+    if (_bv) {
+      _bv.href = '/app/venue-discovery.html?artist_id=' + encodeURIComponent(artistId);
+    }
+  })();
+
   if (!calendarEl) {
     console.error("❌ calendar element not found");
     return;
@@ -190,6 +211,201 @@ document.addEventListener("DOMContentLoaded", async () => {
     const stylesEl = document.getElementById('styleBubblesArtist');
     if (lineupEl) lineupEl.style.display = lbActive ? 'block' : 'none';
     if (stylesEl) stylesEl.style.display = lbActive ? 'block' : 'none';
+  }
+
+  // Venues the artist has switched OFF, by id as a string. OFF rather
+  // than ON so that an empty set means "show everything", which is what
+  // a fresh page must do.
+  const _venueOff = new Set();
+
+  // Every venue currently in range, kept so the Show All Venues button
+  // can switch the whole set at once. Refreshed by _renderVenueToggles,
+  // which is the only thing that knows what "all" currently means.
+  let _venueIdsInView = [];
+
+  /** Drop gigs at venues switched off in the venue list.
+   *
+   *  2026-11-19, the owner: *"currently, clicking off a venue nothing
+   *  changes on calendar."*
+   *
+   *  `applyFilters` has TWO exits: when the Search Gigs panel is
+   *  collapsed -- the default -- it matches on the artist's profile,
+   *  renders and RETURNS, never reaching the filters below. The venue
+   *  filter started life down there, so it only ran in the one state
+   *  where the panel was open. Now it is a helper called on both exits,
+   *  because the control that drives it is navigation on the calendar
+   *  line and has nothing to do with that panel.
+   */
+  function _applyVenueScope(rows) {
+    if (!_venueOff.size) return rows;
+    return rows.filter(g => !_venueOff.has(String(g.venue_id)));
+  }
+
+  /** The Show All Venues button's own highlight. Called from both exits
+   *  of `applyFilters`.
+   *
+   *  2026-11-19, the owner: *"under Search Gigs section, i'm seeing
+   *  'Hiding 1 venue  Show all venues'...just remove this line here, we
+   *  now have this info on the calendar section, no need here."*
+   *
+   *  Right: the venue buttons show which venues are on at a glance, and
+   *  this button's highlight says whether any are off. A sentence saying
+   *  the same thing, in a panel the person may not even have open, was
+   *  the third place telling them. Clearing moved to the button itself --
+   *  clicking it while venues are hidden puts them all back.
+   */
+  function _renderVenueScopeButton() {
+    const allBtn = document.getElementById('venueScopeAllBtn');
+    const hidden = _venueOff.size;
+
+    // The button is ON only while nothing is excluded -- it is a
+    // statement of fact, not a mode. Unclicking it is what OPENS the
+    // list (see the handler below), which is the owner's asked-for
+    // behaviour: *"user clicks arrow, or unclicks the button 'Show All
+    // Venues', we should open another line below."*
+    // 2026-11-19, the owner: *"when unchecking a venue, just un highlight
+    // the 'Show All Venues' button, don't change it's text."* So the
+    // label is fixed and only the highlight moves. The count it used to
+    // announce is already on the line below, and a button whose words
+    // change under the pointer reads as a different button.
+    if (allBtn) {
+      const on = hidden === 0;
+      allBtn.setAttribute('data-active', on ? 'true' : 'false');
+      allBtn.style.background = on ? 'rgba(34,197,94,0.2)' : 'rgba(255,255,255,0.05)';
+      allBtn.style.borderColor = on ? 'rgba(34,197,94,0.5)' : 'rgba(255,255,255,0.2)';
+      allBtn.style.color = on ? '#22c55e' : 'var(--text-muted)';
+    }
+
+  }
+
+  /** Open or close the per-venue list. */
+  function _setVenueListOpen(open) {
+    const wrap = document.getElementById('venueToggles');
+    const arrow = document.getElementById('venueScopeArrow');
+    if (wrap) {
+      // `_renderVenueToggles` decides whether there is anything to show;
+      // this only governs whether the person asked to see it.
+      wrap.dataset.wanted = open ? '1' : '0';
+      wrap.style.display = (open && wrap.children.length) ? 'flex' : 'none';
+    }
+    if (arrow) {
+      arrow.textContent = open ? '\u25bc' : '\u25b6';
+      arrow.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+  }
+
+  // The arrow opens the list; the button does too, because unclicking
+  // "Show All Venues" has to lead somewhere -- on its own it would just
+  // be a switch that turns the calendar off.
+  (function _wireVenueScopeControls() {
+    const arrow = document.getElementById('venueScopeArrow');
+    const allBtn = document.getElementById('venueScopeAllBtn');
+    const wrap = document.getElementById('venueToggles');
+    if (arrow) {
+      arrow.addEventListener('click', () => {
+        _setVenueListOpen(!(wrap && wrap.dataset.wanted === '1'));
+      });
+    }
+    if (allBtn) {
+      allBtn.addEventListener('click', () => {
+        // A true on/off toggle, and it drives the list with it:
+        //
+        //   ON  -> OFF : every venue unchecked, list OPENED  (so they can
+        //                pick the ones they actually want)
+        //   OFF -> ON  : every venue checked,  list CLOSED   (nothing left
+        //                to choose, so the row collapses again)
+        //
+        // "All venues" also has to undo the venue BOX in Search Gigs,
+        // which is what a `?venue_id=` deep link fills in -- this button
+        // is the only way back from that since the banner with the clear
+        // link was removed.
+        const _vBox = document.getElementById('searchVenue');
+        const _isOn = _venueOff.size === 0 && !(_vBox && _vBox.value.trim());
+
+        if (_isOn) {
+          // Turn it off: nothing selected. If the list has never been
+          // rendered there is nothing to switch off, so open it and let
+          // the render populate -- better than a button that silently
+          // does nothing on the first click.
+          if (!_venueIdsInView.length) { _setVenueListOpen(true); applyFilters(); return; }
+          _venueIdsInView.forEach(id => _venueOff.add(id));
+          applyFilters();
+          _setVenueListOpen(true);
+        } else {
+          // Turn it on: everything selected, and the list is no longer
+          // needed.
+          _venueOff.clear();
+          if (_vBox) _vBox.value = '';
+          applyFilters();
+          _setVenueListOpen(false);
+        }
+      });
+    }
+  })();
+
+  /** The venue buttons under the calendar.
+   *
+   *  2026-11-19, the owner: *"it would be good if user can click all
+   *  venues that are in this area and have gigs...maybe this current line
+   *  is expandable, and all venues would be listed as buttons, user can
+   *  click on and off to show on calendar instantly."*
+   *
+   *  Built from the gigs that survived the city/radius narrowing -- so
+   *  the list is exactly "venues in this area with gigs", which is what
+   *  was asked for, and it shrinks as the search tightens. A venue with
+   *  nothing posted never appears here; that is what Find Venues is for.
+   *
+   *  `inRange` is passed in rather than read from `gigs`, because `gigs`
+   *  has already had the venue filter applied by the time this runs --
+   *  building from it would delete a venue's own button the moment you
+   *  switched it off, and there would be no way back.
+   */
+  function _renderVenueToggles(inRange) {
+    const wrap = document.getElementById('venueToggles');
+    if (!wrap) return;
+
+    const byId = new Map();
+    (inRange || []).forEach(g => {
+      if (!g.venue_id) return;
+      const k = String(g.venue_id);
+      if (!byId.has(k)) byId.set(k, { id: k, name: g.venue_name || 'Untitled', n: 0 });
+      byId.get(k).n += 1;
+    });
+    const venues = [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
+
+    // Recorded before the early return below, or a one-venue view would
+    // leave the Show All Venues button acting on a stale list.
+    _venueIdsInView = venues.map(v => v.id);
+
+    // One venue is not a choice.
+    if (venues.length < 2) {
+      wrap.innerHTML = '';
+      wrap.style.display = 'none';
+      return;
+    }
+    const _wanted = wrap.dataset.wanted === '1';
+
+    // Drop stale entries so a venue that left the area is not still off.
+    [..._venueOff].forEach(id => { if (!byId.has(id)) _venueOff.delete(id); });
+
+    wrap.innerHTML = venues.map(v => {
+      const on = !_venueOff.has(v.id);
+      return '<button type="button" class="venue-toggle" data-venue-id="' + v.id + '"'
+        + ' data-active="' + (on ? 'true' : 'false') + '"'
+        + ' title="' + (on ? 'Hide' : 'Show') + ' gigs at ' + esc(v.name) + '">'
+        + esc(v.name) + ' <span style="opacity:0.65;">(' + v.n + ')</span></button>';
+    }).join('');
+    // Only visible once the person has asked for it, via the arrow or by
+    // unclicking Show All Venues.
+    wrap.style.display = _wanted ? 'flex' : 'none';
+
+    wrap.querySelectorAll('.venue-toggle').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-venue-id');
+        if (_venueOff.has(id)) _venueOff.delete(id); else _venueOff.add(id);
+        applyFilters();          // instant, as asked
+      });
+    });
   }
 
   function _autoPopulatePillsFromGigs(gigList) {
@@ -977,14 +1193,9 @@ document.addEventListener("DOMContentLoaded", async () => {
       // Seed the search filters from this act, so the first screen shows
       // the gigs they can actually book (2026-11-19).
       _seedPillsFromArtist(artistData);
-      // venue-discovery.html hard-requires ?artist_id= and alerts "No
-      // artist selected" without it, so the link has to carry THIS act --
-      // every Request Preferred over there is sent as the artist in the
-      // URL. The href in the markup is the no-JS fallback only.
-      const _bv = document.getElementById('browseVenuesLink');
-      if (_bv && artistId) {
-        _bv.href = '/app/venue-discovery.html?artist_id=' + encodeURIComponent(artistId);
-      }
+      // (The Find Venues href is stamped at the top of this module, from
+      // the URL, before any fetch -- see _stampFindVenuesLink. It used to
+      // be here, which made it lose a race against first paint.)
     } catch (e) {
       console.error('v94: Failed to load artist data:', e);
       artistData = null;
@@ -2476,6 +2687,12 @@ document.addEventListener("DOMContentLoaded", async () => {
             return true;
           })
         : [...allGigs];
+      // The venue list is built from what is in range BEFORE the venue
+      // scope is applied, or switching a venue off would delete its own
+      // button and leave no way back.
+      _renderVenueToggles(gigs);
+      gigs = _applyVenueScope(gigs);
+      _renderVenueScopeButton();
       renderCalendar();
       const _resEl = document.getElementById('searchResults');
       if (_resEl) _resEl.textContent = '';
@@ -2509,9 +2726,17 @@ document.addEventListener("DOMContentLoaded", async () => {
     // v96: Venue narrows the set first (was: early return that bypassed all pill
     // filters). Pill filters still apply afterward so unchecking a Type/Lineup/
     // Style hides matching gigs at the typed venue too.
+    // Everything that survived the city/radius narrowing, kept aside for
+    // the venue buttons below -- see _renderVenueToggles for why it must
+    // be the pre-venue-filter set.
+    const _beforeVenueFilter = filtered.slice();
+
     if (filters.venue) {
       filtered = filtered.filter(g => g.venue_name && g.venue_name.toLowerCase().includes(filters.venue));
     }
+
+    // The venue scope, through the same helper the collapsed exit uses.
+    filtered = _applyVenueScope(filtered);
 
     // v96: City + radius narrows first as well (moved from later in the pipeline).
     if (filters.city && filters.cityCoords) {
@@ -2624,7 +2849,20 @@ document.addEventListener("DOMContentLoaded", async () => {
     renderCalendar();
     
     const resultsEl = document.getElementById('searchResults');
-    
+
+    // 2026-11-19: say so when the calendar is scoped to ONE venue, and
+    // give a one-click way out.
+    //
+    // The owner's point was that a venue-filtered calendar is useful --
+    // *"maybe i only want to see Venue Demo's gigs, not the rest. this is
+    // a way to simplify the calendar view"* -- but the filter that does it
+    // lives inside a panel that is collapsed by default. A calendar
+    // quietly showing one venue's nights, with no visible reason, reads as
+    // a calendar missing gigs. This banner is the visible half.
+    // Built from the set BEFORE the venue scope narrowed it.
+    _renderVenueToggles(_beforeVenueFilter);
+    _renderVenueScopeButton();
+
     if (filters.city) {
       // Capitalize city name for display (filters.city is lowercase for matching)
       const cityDisplay = filters.city.split(' ').map(word => 

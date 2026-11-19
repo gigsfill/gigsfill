@@ -41,7 +41,8 @@
   let _extGigs = [];              // cached: current artist's external gigs
   let _editingId = null;          // non-null when the modal is in edit mode
   let _initedChrome = false;      // one-shot: state dropdown + autocompletes
-  let _venuesCache = null;        // GigsFill venues, fetched lazily
+  // `_venuesCache` retired 2026-11-19: the whole venue list is no
+  // longer fetched. See _searchVenues, which asks the server per query.
   let _datePicker = null;         // GfDatePicker instance on extGigDate
   let _deadlinePicker = null;     // ...and on the showcase reply-by date
   let _scContacts = [];           // the artist's list, for the picker
@@ -895,16 +896,31 @@
   }
 
   // ── VENUE NAME AUTOCOMPLETE ─────────────────────────────────────────
-  async function _loadVenues() {
-    if (_venuesCache) return _venuesCache;
+  //
+  // 2026-11-19, the owner: *"i don't want anyone to see all venues no
+  // matter what."* This used to fetch the ENTIRE venue list once and
+  // match names in the browser -- the same exposure the Find Venues page
+  // had, through a different door, and the reason closing that one alone
+  // would not have been true.
+  //
+  // Now the server does the matching: `?q=` returns a capped set of
+  // name matches and nothing else, so no page ever holds the catalogue.
+  // Cached per query rather than globally, since each one is small.
+  const _venueQueryCache = new Map();
+
+  async function _searchVenues(q) {
+    const key = q.toLowerCase();
+    if (_venueQueryCache.has(key)) return _venueQueryCache.get(key);
+    let rows = [];
     try {
-      const r = await fetch('/api/venues/public', { credentials: 'include' });
-      if (!r.ok) { _venuesCache = []; return _venuesCache; }
-      _venuesCache = await r.json();
+      const r = await fetch('/api/venues/public?q=' + encodeURIComponent(q),
+                            { credentials: 'include' });
+      if (r.ok) rows = await r.json();
     } catch (e) {
-      _venuesCache = [];
+      rows = [];
     }
-    return _venuesCache;
+    _venueQueryCache.set(key, rows);
+    return rows;
   }
 
   function _wireVenueAutocomplete() {
@@ -955,10 +971,8 @@
     input.addEventListener('input', async () => {
       const q = input.value.trim().toLowerCase();
       if (q.length < 2) { matches = []; render(); return; }
-      const venues = await _loadVenues();
-      matches = venues
-        .filter(v => (v.venue_name || '').toLowerCase().includes(q))
-        .slice(0, 8);
+      // The server matched already; this only trims to the dropdown size.
+      matches = (await _searchVenues(q)).slice(0, 8);
       activeIdx = -1;
       render();
     });

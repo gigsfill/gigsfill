@@ -98,14 +98,13 @@ const V2 = [{ id: 7, venue_name: 'Wolfe Canyon', name: 'Wolfe Canyon' },
   {
     const w = await build({ artists: A2, venues: V2 });
     const carets = w.document.querySelectorAll('.gf-dd-caret');
-    // One per expandable section. With two acts and two venues that is
-    // My Artists, My Venues, and -- since 2026-11-19 -- Find Venues,
-    // which offers one entry per act because the venue finder acts AS
-    // whichever artist is in its URL.
-    check('one caret per expandable section', carets.length === 3,
+    // One per expandable section: My Artists and My Venues. Find Venues
+    // deliberately has none -- it follows the artist the page is already
+    // showing, so there is nothing to choose (2026-11-19).
+    check('one caret per expandable section', carets.length === 2,
           'got ' + carets.length);
-    check('and the Find Venues one is among them',
-          !!w.document.getElementById('gf-dd-sub-find-venues'));
+    check('Find Venues never expands',
+          !w.document.getElementById('gf-dd-sub-find-venues'));
     const sub = w.document.getElementById('gf-dd-sub-my-artists');
     check('the sub-list starts collapsed', sub && !sub.classList.contains('open'));
 
@@ -229,10 +228,9 @@ const V2 = [{ id: 7, venue_name: 'Wolfe Canyon', name: 'Wolfe Canyon' },
           group.contains(sub),
           'otherwise moving into it counts as leaving');
     check('the row is too', group.contains(row));
-    // Every expandable section gets its own group: My Artists, My
-    // Venues, Find Venues.
+    // One per entity section: My Artists, My Venues.
     check('one group per expandable section',
-          w.document.querySelectorAll('.gf-dd-group').length === 3,
+          w.document.querySelectorAll('.gf-dd-group').length === 2,
           'got ' + w.document.querySelectorAll('.gf-dd-group').length);
   }
 
@@ -271,44 +269,61 @@ const V2 = [{ id: 7, venue_name: 'Wolfe Canyon', name: 'Wolfe Canyon' },
           'there is no sub-list to open');
   }
 
-  console.log('\n— Find Venues carries the act that is asking —');
+  console.log('\n— Find Venues follows the page it is on —');
   {
-    // 2026-11-19, the owner: *"Find Venues link in dropdown and in search
-    // gigs brings up a blank page 'No artist selected'."*
-    // venue-discovery.html hard-requires ?artist_id=, and every Request
-    // Preferred over there is sent AS that artist -- so with several acts
-    // the menu must offer one entry each rather than pick one.
-    const w = await build({ artists: A2, venues: V2 });
-    const sub = w.document.getElementById('gf-dd-sub-find-venues');
-    check('several acts get their own sub-list', !!sub);
-    const links = [...sub.querySelectorAll('a')];
-    check('one entry per act', links.length === A2.length,
+    // 2026-11-19, the owner: *"Find Venues is a little confusing. It
+    // should never expand to show users' artists like it currently does
+    // ... Admin page AND user-profile page, don't show Find Venues
+    // button. After User chooses an artist to view, now we can show 'Find
+    // Venues', because we know which artist they are searching with."*
+    const findLinks = (w) => [...w.document.querySelectorAll('.user-dropdown-menu a')]
+      .filter(a => (a.getAttribute('href') || '').indexOf('venue-discovery') > -1);
+
+    // On a page that names one of the viewer's own acts.
+    let w = await build({ artists: A2, venues: V2,
+                          pathname: '/app/artist-book-gigs.html?artist_id=' + A2[1].id });
+    let links = findLinks(w);
+    check('an artist page gets exactly one link', links.length === 1,
           'got ' + links.length);
-    const ids = links.map(a => new URL(a.href, 'http://x').searchParams.get('artist_id'));
-    check('each carries a DIFFERENT artist_id',
-          new Set(ids).size === A2.length && !ids.includes(null),
-          ids.join(', '));
-    check('and they point at the venue finder',
-          links.every(a => a.getAttribute('href').indexOf('/app/venue-discovery.html?') === 0));
+    check('it reads "Find Venues"', links[0] && links[0].textContent.trim() === 'Find Venues');
+    check('and carries THAT page\'s artist, not the first one',
+          links[0] && new URL(links[0].href, 'http://x').searchParams.get('artist_id')
+            === String(A2[1].id),
+          links[0] && links[0].getAttribute('href'));
+    check('with no sub-list', !w.document.getElementById('gf-dd-sub-find-venues'));
+
+    // The user profile page: no artist chosen yet.
+    w = await build({ artists: A2, venues: V2, pathname: '/app/user-profile.html' });
+    check('the user profile shows none', findLinks(w).length === 0,
+          'no act chosen yet, so there is nothing to search with');
+
+    // The admin page.
+    w = await build({ artists: A2, venues: V2, pathname: '/app/admin.html',
+                      isAdmin: 'true' });
+    check('the admin page shows none', findLinks(w).length === 0);
+
+    // A venue page carries venue_id, not artist_id.
+    w = await build({ artists: A2, venues: V2,
+                      pathname: '/app/venue-create-gigs.html?venue_id=' + V2[0].id });
+    check('a venue page shows none', findLinks(w).length === 0);
   }
 
-  console.log('\n— one act: a plain Find Venues link —');
+  console.log('\n— a crafted artist_id earns nothing —');
   {
-    const w = await build({ artists: A1, venues: [] });
+    // The id is checked against the viewer's OWN acts, or a URL someone
+    // typed yields a link that asks for preferred status as another
+    // person's band.
+    const w = await build({ artists: A2, venues: V2,
+                            pathname: '/app/artist-book-gigs.html?artist_id=999999' });
     const links = [...w.document.querySelectorAll('.user-dropdown-menu a')]
       .filter(a => (a.getAttribute('href') || '').indexOf('venue-discovery') > -1);
-    check('exactly one', links.length === 1, 'got ' + links.length);
-    check('it names the act', links[0].textContent.trim() === 'Find Venues');
-    check('and still carries the id',
-          links[0].getAttribute('href').indexOf('artist_id=') > -1,
-          links[0].getAttribute('href'));
-    check('with no caret, because there is nothing to choose',
-          !w.document.getElementById('gf-dd-sub-find-venues'));
+    check('an id the viewer does not own produces no link', links.length === 0);
   }
 
   console.log('\n— a venue-only user —');
   {
-    const w = await build({ artists: [], venues: V2 });
+    const w = await build({ artists: [], venues: V2,
+                            pathname: '/app/venue-create-gigs.html?venue_id=' + V2[0].id });
     const links = [...w.document.querySelectorAll('.user-dropdown-menu a')]
       .filter(a => (a.getAttribute('href') || '').indexOf('venue-discovery') > -1);
     check('gets no Find Venues link at all', links.length === 0,

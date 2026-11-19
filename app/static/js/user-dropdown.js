@@ -312,36 +312,41 @@ async function initUserDropdown() {
     // existed. One entry here makes it reachable from all ten pages that
     // carry the header.
     //
-    // Only for someone who has an artist: it is the artist side of
-    // preferred status, and a venue-only user has nothing to ask with.
+    // ── Find Venues ────────────────────────────────────────────────────
     //
-    // 2026-11-19 followup, the owner: *"Find Venues link in dropdown and
-    // in search gigs brings up a blank page 'No artist selected'."*
-    // `venue-discovery.html` hard-requires `?artist_id=` -- the trap
-    // CLAUDE.md spells out for these pages ("Carry venue_id/artist_id
-    // through, or the page errors out") and that I walked straight into.
+    // 2026-11-19, the owner: *"Find Venues is a little confusing. It
+    // should never expand to show users' artists like it currently does,
+    // this is confusing. Admin page AND user-profile page, don't show
+    // Find Venues button. After User chooses an artist to view, now we
+    // can show 'Find Venues', because we know which artist they are
+    // searching with."*
     //
-    // With SEVERAL artists it is not a matter of picking one: every
-    // Request Preferred on that page is sent AS the artist in the URL, so
-    // an arbitrary default would let someone ask on behalf of the wrong
-    // band. Multiple acts therefore get the same caret + submenu the
-    // entity sections use, one entry each.
-    const _findVenuesHref = (it) =>
-      '/app/venue-discovery.html?artist_id=' + encodeURIComponent(it.id);
+    // That last sentence removes the problem rather than decorating it.
+    // `venue-discovery.html` acts AS one artist -- every Request
+    // Preferred there is sent with the `artist_id` from its URL -- so the
+    // earlier submenu existed only to ask "which of your acts?". But the
+    // page the person is already ON usually answers that: the artist
+    // calendar and the artist editor both carry `?artist_id=`. Where it
+    // is known, link straight to it. Where it is not -- the admin page,
+    // the user profile, any venue page -- show nothing, because the only
+    // honest version of this link is a question nobody asked for.
+    //
+    // The id is checked against the viewer's OWN acts. A crafted
+    // `?artist_id=` in the address bar must not produce a link that asks
+    // for preferred status as somebody else's band.
     let findVenuesLink = '';
-    if (userArtists.length === 1) {
-      findVenuesLink = `<a href="${_findVenuesHref(userArtists[0])}">Find Venues</a>\n        `;
-    } else if (userArtists.length > 1) {
-      findVenuesLink =
-        `<div class="gf-dd-group" onmouseenter="dropdownHoverOpen('find-venues')" onmouseleave="dropdownHoverClose('find-venues')">`
-        + `<div class="gf-dd-row"><a href="${_findVenuesHref(userArtists[0])}">Find Venues</a>`
-        + `<button class="gf-dd-caret" aria-expanded="false" title="Choose which act is asking"`
-        + ` onclick="toggleDropdownSection(event, 'find-venues')">\u25b6</button></div>`
-        + `<div class="gf-dd-sub" id="gf-dd-sub-find-venues">`
-        + userArtists.map(it =>
-            `<a href="${_findVenuesHref(it)}">${escapeHtml(it.name || 'Untitled')}</a>`
-          ).join('')
-        + `</div></div>\n        `;
+    try {
+      const _pageArtistId = new URLSearchParams(window.location.search).get('artist_id');
+      const _mine = _pageArtistId
+        ? userArtists.find(a => String(a.id) === String(_pageArtistId))
+        : null;
+      if (_mine) {
+        findVenuesLink =
+          `<a href="/app/venue-discovery.html?artist_id=${encodeURIComponent(_mine.id)}">Find Venues</a>\n        `;
+      }
+    } catch (e) {
+      // A link is not worth an exception on a menu everyone needs.
+      findVenuesLink = '';
     }
 
     const entityLinks =

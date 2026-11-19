@@ -32,6 +32,10 @@ was in the API the whole time.
 
 import pathlib
 import re
+import shutil
+import subprocess
+
+import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 BG_JS = ROOT / "app" / "static" / "js" / "artist.book-gigs.js"
@@ -139,15 +143,6 @@ def test_the_header_menu_links_to_it():
     assert "Find Venues" in src
 
 
-def test_only_someone_with_an_artist_gets_that_link():
-    """It is the artist side of preferred status; a venue-only user has
-    nothing to ask with."""
-    src = DD_JS.read_text()
-    i = src.index("let findVenuesLink = '';")
-    block = src[i:i + 900]
-    assert "userArtists.length === 1" in block
-    assert "userArtists.length > 1" in block
-
 
 def test_the_search_gigs_section_points_at_it_too():
     """Where the question actually comes up: you searched a city, saw
@@ -215,6 +210,13 @@ class _U:
         self.is_admin = is_admin
 
 
+# Austin, TX -- the city these fixtures search. Coordinates are seeded on
+# the venues so they fall inside the radius; since 2026-11-19 this
+# endpoint filters by distance and a venue with no coordinates is never
+# offered (it cannot be placed, so it cannot be said to be nearby).
+_AUSTIN = (30.2672, -97.7431)
+
+
 def _seed_venues(db):
     # `password_hash` is NOT NULL on this schema; `password` alone fails.
     db.execute(_sa_text(
@@ -224,14 +226,18 @@ def _seed_venues(db):
         "       (7702,'Demo','Owner','demo@t.test','h','h','false'), "
         "       (7703,'Some','Artist','art@t.test','h','h','false')"))
     db.execute(_sa_text(
-        "INSERT INTO venues (id, user_id, venue_name, city, state, is_test) "
-        "VALUES (7801, 7701, 'Real Room', 'Austin', 'TX', 0), "
-        "       (7802, 7702, 'Demo Room', 'Austin', 'TX', 1)"))
+        "INSERT INTO venues (id, user_id, venue_name, city, state, is_test, "
+        "                    latitude, longitude) "
+        "VALUES (7801, 7701, 'Real Room', 'Austin', 'TX', 0, :la, :lo), "
+        "       (7802, 7702, 'Demo Room', 'Austin', 'TX', 1, :la, :lo)"),
+        {"la": _AUSTIN[0], "lo": _AUSTIN[1]})
     db.commit()
 
 
-def _names(db, user):
-    rows = list_public_venues.__wrapped__(request=None, user=user, db=db)
+def _names(db, user, city="Austin", state="TX", radius=20, q=None):
+    rows = list_public_venues.__wrapped__(
+        request=None, city=city, state=state, radius=radius, q=q,
+        user=user, db=db)
     return {r["venue_name"] for r in rows}
 
 
@@ -288,7 +294,9 @@ def test_the_rule_is_copied_not_restated():
     `flyers.check_venue_access` lesson."""
     src = VENUES_PY.read_text()
     i = src.index("def list_public_venues")
-    block = src[i:i + 2600]
+    # The function grew when the city/radius scoping went in, so the
+    # window has to cover it.
+    block = src[i:i + 7000]
     assert ":show_test = 1" in block
     assert "COALESCE(is_test, 0) = 0" in block
     assert "entity_users" in block
@@ -321,29 +329,15 @@ def test_to_admin_bool_is_imported_at_module_level():
 DISC_JS = ROOT / "app" / "static" / "js" / "venue.discovery.js"
 
 
-def test_the_dropdown_link_carries_an_artist_id():
-    src = DD_JS.read_text()
-    assert "/app/venue-discovery.html?artist_id=" in src
-    i = src.index("const _findVenuesHref")
-    assert "encodeURIComponent" in src[i:i + 200]
 
 
-def test_one_artist_gets_a_plain_link():
-    src = DD_JS.read_text()
-    i = src.index("if (userArtists.length === 1)")
-    assert "_findVenuesHref(userArtists[0])" in src[i:i + 250]
 
-
-def test_several_artists_get_one_entry_each():
-    """Not an arbitrary default: the page acts AS whichever artist is in
-    the URL."""
-    src = DD_JS.read_text()
-    i = src.index("} else if (userArtists.length > 1)")
-    block = src[i:i + 1200]
-    assert "userArtists.map(" in block, "one submenu entry per act"
-    assert "_findVenuesHref(it)" in block, "each with its own id"
-    assert "gf-dd-sub" in block and "gf-dd-group" in block, \
-        "reuses the existing caret/submenu pattern"
+# Four tests lived here pinning the per-act SUBMENU on the Find Venues
+# entry. The owner removed that design on sight -- *"It should never
+# expand to show users' artists like it currently does, this is
+# confusing"* -- so they were asserting the wrong behaviour and are gone.
+# Section 7 below pins what replaced it: the link follows the artist the
+# page is already showing.
 
 
 def test_a_venue_only_user_still_gets_no_link():
@@ -501,3 +495,846 @@ def test_the_classes_the_markup_needs_are_in_the_new_stylesheet():
     for cls in (".app-header", ".header-inner", ".header-actions",
                 ".container", ".btn"):
         assert cls in css, f"{cls} is missing from gigsfill.css"
+
+
+# ── 7. Find Venues follows the page's own artist ──────────────────────
+#
+# 2026-11-19, the owner: *"Find Venues is a little confusing. It should
+# never expand to show users' artists like it currently does, this is
+# confusing. Admin page AND user-profile page, don't show Find Venues
+# button. After User chooses an artist to view, now we can show 'Find
+# Venues', because we know which artist they are searching with."*
+#
+# That last sentence removes the problem instead of decorating it. The
+# submenu existed only to ask "which of your acts?" -- but the page the
+# person is already on usually answers that, because the artist calendar
+# and editor both carry `?artist_id=`. Where it is known, link straight
+# to it; where it is not, show nothing.
+
+def test_the_submenu_is_gone():
+    src = DD_JS.read_text()
+    assert "gf-dd-sub-find-venues" not in src, "it must never expand"
+    assert "userArtists.map(" not in src.split("const entityLinks")[0], \
+        "no per-act list on the Find Venues entry"
+
+
+def test_the_link_comes_from_the_pages_own_artist_id():
+    src = DD_JS.read_text()
+    i = src.index("let findVenuesLink = '';")
+    block = src[i:i + 900]
+    assert "new URLSearchParams(window.location.search).get('artist_id')" in block
+    assert "/app/venue-discovery.html?artist_id=" in block
+
+
+def test_a_page_with_no_artist_shows_nothing():
+    """Admin and user-profile carry no artist_id, so they get no link --
+    which is the ask, and falls out of the rule rather than needing a
+    per-page exclusion list."""
+    src = DD_JS.read_text()
+    i = src.index("let findVenuesLink = '';")
+    block = src[i:i + 900]
+    assert "_pageArtistId" in block
+    assert "? userArtists.find" in block or "userArtists.find(" in block
+    # No page is named explicitly; the rule does the work.
+    assert "admin.html" not in block and "user-profile.html" not in block
+
+
+def test_a_crafted_artist_id_cannot_produce_a_link():
+    """The id is checked against the viewer's OWN acts. Otherwise a URL
+    someone typed yields a link that asks for preferred status as
+    somebody else's band."""
+    src = DD_JS.read_text()
+    i = src.index("let findVenuesLink = '';")
+    block = src[i:i + 900]
+    assert "userArtists.find(a => String(a.id) === String(_pageArtistId))" in block
+
+
+def test_the_menu_survives_a_failure_here():
+    """Sign Out matters more than this link."""
+    src = DD_JS.read_text()
+    i = src.index("let findVenuesLink = '';")
+    assert "catch" in src[i:i + 1100]
+
+
+# ── 8. the venue finder's header matches the other artist pages ───────
+
+def test_its_header_has_the_same_actions():
+    """*"add the header options at the top like all the other pages, keep
+    this all consistent."*"""
+    html = DISCOVERY.read_text()
+    for el in ('id="artistCalendarBtn"', 'id="artistProfileBtn"',
+               'id="artistEditBtn"', 'artist-showcases.html'):
+        assert el in html, el
+
+
+def test_the_odd_one_off_buttons_are_gone():
+    """No other page carries either; both already live in the dropdown."""
+    html = DISCOVERY.read_text()
+    assert 'href="/app/user-profile.html">User Profile</a>' not in html
+    assert 'onclick="logout()"' not in html
+
+
+def test_the_header_links_are_stamped_with_the_artist():
+    """Each button must get an href ASSIGNED, not merely be mentioned.
+    An earlier version of this test only checked the ids appeared in the
+    file, which a comment satisfies -- a mutant that deleted the
+    assignment went unnoticed."""
+    import re as _re
+
+    src = (ROOT / "app" / "static" / "js" / "venue-discovery-init.js").read_text()
+    code = "\n".join(l for l in src.split("\n")
+                     if not l.lstrip().startswith("//"))
+    for btn in ("cal", "edit"):
+        assert _re.search(rf"{btn}\.href\s*=", code), f"{btn} href is never set"
+    assert "artistCalendarBtn" in code and "artistEditBtn" in code
+    assert "artist-book-gigs.html?artist_id=" in code
+    assert "artist-edit.html?artist_id=" in code
+    assert "applyVanityToLinks" in code, "same vanity handling as the other pages"
+
+
+# ── 9. the cards say what they mean ───────────────────────────────────
+
+def test_approved_now_reads_preferred():
+    """*"What does button 'Approved' mean? artist is Preferred? if so, say
+    that."*"""
+    src = DISCOVERY_JS.read_text()
+    assert "Preferred</span>" in src
+    assert "Approved</span>" not in src
+    assert "Not Requested" not in src, "the negative said it too"
+
+
+def test_view_gigs_scopes_the_calendar_to_that_venue():
+    """*"this takes me to the calendar page, but is misleading since I
+    would think it would only show me this venues gigs."*"""
+    src = DISCOVERY_JS.read_text()
+    assert "artist_id=${artistId}&venue_id=${venue.id}" in src
+    assert "View Their Gigs" in src
+
+
+def test_the_description_line_is_gone():
+    """*"the Description for each venue is bright white, just remove this
+    all together."* It was coloured with --text-secondary, which nothing
+    defines, so it fell back to full brightness."""
+    import re as _re
+
+    src = DISCOVERY_JS.read_text()
+    # The comment explaining the removal names both things, so strip
+    # comment blocks (HTML and //) before comparing.
+    code = _re.sub(r"<!--.*?-->", "", src, flags=_re.S)
+    code = "\n".join(l for l in code.split("\n")
+                     if not l.lstrip().startswith("//"))
+    assert "venue.description" not in code
+    assert "--text-secondary" not in code
+
+
+def test_the_facts_are_labelled_and_stated_either_way():
+    """*"don't like the icons, just list them: Pay: $150.00  Stage: No"*.
+
+    The old row only pushed a feature when the venue HAD it, so "no
+    stage" and "never filled it in" looked identical.
+    """
+    src = DISCOVERY_JS.read_text()
+    assert "detail-icon" not in src, "the icons are gone"
+    assert 'fact("Pay"' in src
+    for label in ("Stage", "Sound", "Lighting", "Engineer"):
+        assert f'fact("{label}", yn(' in src, f"{label} must be stated either way"
+    assert 'yn = (v) => (v === 1 || v === true) ? "Yes" : "No"' in src
+    # Capacity too: "not said" is a different answer from a small room,
+    # and the old row simply omitted it.
+    assert 'fact("Capacity", venue.venue_size || "Not set")' in src
+
+
+def test_the_facts_are_ordered_money_size_then_the_yes_nos():
+    """2026-11-19: *"put Capacity right after Pay"*. The two numbers an
+    artist weighs first, then the four yes/nos."""
+    src = DISCOVERY_JS.read_text()
+    i = src.index("const features = [")
+    block = src[i:src.index("];", i)]
+    order = [m for m in ("Pay", "Capacity", "Stage", "Sound", "Lighting",
+                         "Engineer") if f'fact("{m}"' in block]
+    assert order == ["Pay", "Capacity", "Stage", "Sound", "Lighting",
+                     "Engineer"], order
+
+
+def test_the_facts_sit_on_one_aligned_row():
+    """Three goes at this one, and the reasoning is the test:
+
+      1. *"put all of these on one line now"* -- an `auto-fit,
+         minmax(150px, 1fr)` grid broke six facts into two or three ROWS.
+      2. A flex row fixed that, but flex sizes each item to its content,
+         so "Pay: $200.00" pushed everything after it sideways and no two
+         cards agreed.
+      3. *"make these vertically align with each other so everything is
+         in line."* -- six FIXED columns: one row, and every card's
+         columns land in the same place.
+    """
+    html = DISCOVERY.read_text()
+    css = html[html.index("<style>"):html.index("</style>")]
+    i = css.index(".venue-details {")
+    block = css[i:css.index("}", i)]
+    assert "display: grid" in block
+    assert "repeat(6, minmax(0, 1fr))" in block, \
+        "a fixed count is what makes cards agree; auto-fit does not"
+    assert "auto-fit" not in block, "auto-fit is what wrapped them into rows"
+
+
+def test_every_fact_is_rendered_so_the_columns_can_align():
+    """The fixed column count only works because no card ever omits a
+    fact -- an omitted one shifts that card's remaining columns out of
+    line with its neighbours. This is why Capacity renders "Not set"."""
+    src = DISCOVERY_JS.read_text()
+    i = src.index("const features = [")
+    block = src[i:src.index("];", i)]
+    # No conditional pushes: the array is a flat list of six.
+    assert "features.push" not in src[i:i + 1200], \
+        "a conditional fact breaks the alignment"
+    assert block.count("fact(") == 6, block.count("fact(")
+
+
+def test_a_long_value_cannot_push_its_neighbours():
+    html = DISCOVERY.read_text()
+    css = html[html.index("<style>"):html.index("</style>")]
+    i = css.index(".detail-item {")
+    block = css[i:css.index("}", i)]
+    assert "white-space: nowrap" in block
+    assert "text-overflow: ellipsis" in block
+
+
+def test_the_label_has_its_own_dim_style():
+    html = DISCOVERY.read_text()
+    css = html[html.index("<style>"):html.index("</style>")]
+    assert ".detail-label" in css
+    i = css.index(".detail-label")
+    assert "--text-gray" in css[i:i + 160], "the label is dim, the value is not"
+
+
+# ── 10. the calendar honours ?venue_id= ───────────────────────────────
+
+def test_the_deep_link_reuses_the_one_existing_helper():
+    """`searchVenueFromPreferred` already expands the panel, fills the
+    venue and re-filters. A second copy of that sequence is how the two
+    would drift -- and while the panel is COLLAPSED, applyFilters ignores
+    it entirely and matches on the artist's profile instead, so expanding
+    is not optional."""
+    src = (ROOT / "app" / "static" / "js" / "artist-book-gigs-init.js").read_text()
+    i = src.index("_applyVenueDeepLink")
+    block = src[i:i + 1400]
+    assert "get('venue_id')" in block
+    assert "searchVenueFromPreferred" in block
+
+
+def test_the_name_is_fetched_so_a_quiet_venue_still_filters():
+    """Taking the name from the loaded gigs would fail for exactly the
+    venues the finder exists to surface -- the ones with nothing posted."""
+    src = (ROOT / "app" / "static" / "js" / "artist-book-gigs-init.js").read_text()
+    i = src.index("_applyVenueDeepLink")
+    block = src[i:i + 1400]
+    assert "/api/venues/" in block and "/public" in block
+
+
+
+
+# ── 11. the venue buttons under the calendar ──────────────────────────
+#
+# 2026-11-19, the owner: *"love this new feature: Showing only gigs at
+# Enegren Brewing / Show all venues...however, let's expand this somehow.
+# Show All Venues goes back to basic state, but it would be good if user
+# can click all venues that are in this area and have gigs...maybe this
+# current line is expandable, and all venues would be listed as buttons,
+# user can click on and off to show on calendar instantly."*
+
+def test_the_buttons_exist_and_are_built_from_gigs_in_range():
+    html = BG_HTML.read_text()
+    js = BG_JS.read_text()
+    assert 'id="venueToggles"' in html
+    assert "function _renderVenueToggles(inRange)" in js
+    assert "_renderVenueToggles(_beforeVenueFilter)" in js
+
+
+def test_they_are_built_BEFORE_the_venue_filter_runs():
+    """The subtle one. Building from the post-filter set would delete a
+    venue's own button the moment you switched it off -- and then there
+    would be no way to switch it back on."""
+    js = BG_JS.read_text()
+    i = js.index("const _beforeVenueFilter = filtered.slice();")
+    j = js.index("if (filters.venue) {", i)
+    k = js.index("_applyVenueScope(filtered)", i)
+    assert i < j and i < k, "the snapshot must come first"
+    # And the collapsed exit does the same thing in the same order.
+    c = js.index("_renderVenueToggles(gigs);")
+    assert c < js.index("gigs = _applyVenueScope(gigs);")
+
+
+def test_off_is_what_is_recorded_not_on():
+    """The buttons all start ON, so "nothing excluded" and "nothing
+    chosen" must mean the same thing -- otherwise a fresh page renders an
+    empty calendar."""
+    js = BG_JS.read_text()
+    assert "const _venueOff = new Set();" in js
+    i = js.index("function _applyVenueScope(rows)")
+    block = js[i:i + 320]
+    assert "if (!_venueOff.size) return rows;" in block, \
+        "an empty set must mean show everything"
+    assert "!_venueOff.has(String(g.venue_id))" in block
+
+
+def test_a_click_refilters_immediately():
+    """*"click on and off to show on calendar instantly"*."""
+    js = BG_JS.read_text()
+    i = js.index("wrap.querySelectorAll('.venue-toggle')")
+    block = js[i:i + 420]
+    assert "_venueOff.delete(id)" in block and "_venueOff.add(id)" in block
+    assert "applyFilters();" in block
+
+
+
+
+# The four tests that lived here pinned a "Hiding 1 venue / Show all
+# venues" banner under the Search Gigs panel. The owner removed it:
+# *"just remove this line here, we now have this info on the calendar
+# section, no need here."* Right -- the venue buttons show which venues
+# are on at a glance and the Show All Venues highlight says whether any
+# are off, so the sentence was the third place saying it, in a panel the
+# person may not even have open. What replaced them:
+
+
+def test_nothing_restates_the_scope_under_search_gigs():
+    html = BG_HTML.read_text()
+    js = BG_JS.read_text()
+    assert "venueScopeNotice" not in html
+    assert "venueScopeNotice" not in js
+    # The owner's words are quoted in a comment where the banner used to
+    # be, so compare against the code with comments stripped.
+    code = "\n".join(l for l in js.split("\n")
+                     if not l.lstrip().startswith(("//", "*", "/**", "/*")))
+    assert "Hiding" not in code, "the banner's wording should be gone with it"
+    assert "Show all venues" not in code, "its clear-link too"
+
+
+def test_the_highlight_is_what_reports_the_scope_now():
+    js = BG_JS.read_text()
+    assert "function _renderVenueScopeButton()" in js
+    # Called on BOTH exits of applyFilters, like the filter itself.
+    assert js.count("_renderVenueScopeButton();") == 2, \
+        js.count("_renderVenueScopeButton();")
+
+
+
+
+def test_show_all_venues_is_a_true_toggle_that_drives_the_list():
+    """2026-11-19, the owner, in two messages:
+
+      *"if user clicks the button 'Show All Venues' instead of Arrow, turn
+       the button off, all venues should be unchecked, nothing is
+       selected, AND engage the arrow so all venues are shown but none are
+       highlighted."*
+
+      *"vice versa, if user then selects the Show All Venues again, when
+       it's off, un-engage the arrow button, hiding all venues again, but
+       all are clicked on or showing."*
+
+    So: ON -> OFF unchecks everything and OPENS the list; OFF -> ON checks
+    everything and CLOSES it.
+    """
+    js = BG_JS.read_text()
+    i = js.index("allBtn.addEventListener('click'")
+    block = js[i:i + 1800]
+
+    # The on/off question is asked once, from the real state.
+    assert "const _isOn = _venueOff.size === 0" in block
+
+    on_branch = block[block.index("if (_isOn) {"):block.index("} else {")]
+    off_branch = block[block.index("} else {"):]
+
+    # ON -> OFF: everything unchecked, list opened.
+    assert "_venueIdsInView.forEach(id => _venueOff.add(id))" in on_branch
+    assert "applyFilters()" in on_branch
+    # Asserted as the call AFTER the unchecking, not merely present in the
+    # branch: the first-click guard above it also opens the list, so a
+    # mutant that deleted this one went unnoticed.
+    after = on_branch[on_branch.index("_venueOff.add(id)"):]
+    assert "_setVenueListOpen(true)" in after, \
+        "unchecking everything must open the list to choose from"
+
+    # OFF -> ON: everything checked, list closed.
+    assert "_venueOff.clear()" in off_branch
+    assert "_setVenueListOpen(false)" in off_branch
+    assert "applyFilters()" in off_branch
+
+
+def test_turning_it_on_also_clears_the_venue_box():
+    """"All venues" has to mean all venues, and the venue box in Search
+    Gigs is the other thing that narrows them -- it is what a
+    `?venue_id=` deep link fills in, and this button is the only way back
+    from that since the banner with the clear link was removed."""
+    js = BG_JS.read_text()
+    i = js.index("allBtn.addEventListener('click'")
+    block = js[i:i + 1800]
+    off_branch = block[block.index("} else {"):]
+    assert "_vBox.value = ''" in off_branch
+    # And the box counts toward "is it on", or clicking would do nothing
+    # when only the box was narrowing.
+    assert "!(_vBox && _vBox.value.trim())" in block
+
+
+def test_all_means_every_venue_currently_in_range():
+    """`_venueIdsInView` is refreshed by the renderer, which is the only
+    thing that knows what "all" currently means -- and it is recorded
+    BEFORE the one-venue early return, or a single-venue view would leave
+    the button acting on a stale list."""
+    js = BG_JS.read_text()
+    assert "let _venueIdsInView = [];" in js
+    assert js.count("_venueIdsInView = venues.map(v => v.id);") == 1
+    i = js.index("_venueIdsInView = venues.map(v => v.id);")
+    j = js.index("if (venues.length < 2) {")
+    assert i < j, "it must be set before the early return"
+
+
+def test_the_first_click_cannot_silently_do_nothing():
+    """If the list has never rendered there is nothing to switch off, so
+    the click opens it instead of appearing broken."""
+    js = BG_JS.read_text()
+    i = js.index("allBtn.addEventListener('click'")
+    block = js[i:i + 1800]
+    assert "if (!_venueIdsInView.length)" in block
+
+
+def test_the_arrow_stays_independent_of_the_button():
+    """It opens the list without changing what is selected -- the whole
+    point of having both controls."""
+    js = BG_JS.read_text()
+    i = js.index("arrow.addEventListener('click'")
+    block = js[i:i + 400]
+    assert "_setVenueListOpen" in block
+    assert "_venueOff" not in block, "the arrow must not change selections"
+    assert "applyFilters" not in block
+
+
+def test_one_venue_is_not_a_choice():
+    """A single button that can only hide everything is a trap."""
+    js = BG_JS.read_text()
+    i = js.index("function _renderVenueToggles(inRange)")
+    block = js[i:i + 2400]
+    assert "venues.length < 2" in block
+    assert "display = 'none'" in block
+
+
+def test_a_venue_that_left_the_area_does_not_stay_hidden():
+    """Otherwise narrowing the city, then widening it again, silently
+    keeps gigs hidden at a venue whose button is no longer on screen."""
+    js = BG_JS.read_text()
+    i = js.index("function _renderVenueToggles(inRange)")
+    block = js[i:i + 2400]
+    assert "_venueOff.delete(id)" in block
+    assert "!byId.has(id)" in block
+
+
+def test_the_rows_really_carry_a_venue_id():
+    """The toggles key on `g.venue_id`. If the calendar's gig rows did not
+    carry it, every button would key on undefined and the filter would do
+    nothing -- the silent no-op this codebase keeps producing."""
+    js = BG_JS.read_text()
+    assert "g.venue_id" in js
+    # And something else on this page already relies on it, which is the
+    # evidence that it is really there.
+    assert "myGigs.filter(g => g.venue_id === gig.venue_id)" in js
+
+
+def test_the_buttons_look_like_the_other_pills():
+    html = BG_HTML.read_text()
+    assert ".venue-toggle" in html
+    i = html.index(".venue-toggle {")
+    block = html[i:html.index("}", i)]
+    assert "border-radius: 6px" in block
+    assert '.venue-toggle[data-active="true"]' in html, "an on state"
+
+
+def test_the_act_name_shows_beside_the_logo():
+    """2026-11-19, the owner: *"i don't see next to logo at the very top
+    'Fridays Past' like the other headers show."*
+
+    They were right, and I looked in the wrong place twice: it is in no
+    page's markup, `<title>` or heading. `artist-book-gigs-init.js`
+    REPLACES `.logo`'s innerHTML after fetching the artist, appending a
+    cyan `[Name]` span. The finder now does the same thing, in the same
+    shape, because the two headers have to look like one header.
+    """
+    src = (ROOT / "app" / "static" / "js" / "venue-discovery-init.js").read_text()
+    assert "querySelector('.logo')" in src
+    assert "logo.innerHTML" in src
+    assert "/api/artists/" in src
+    i = src.index("logo.innerHTML")
+    block = src[i:i + 700]
+    assert "var(--cyan)" in block, "the same cyan as the calendar page"
+    # Bracketed, as on the other pages: the name is appended between a
+    # literal "[" at the end of the span's opening tag and a "]" before
+    # the close.
+    assert ';">[' in block and "+ safe + ']</span>'" in block, \
+        "the name is bracketed, as on the other pages"
+
+
+def test_it_matches_the_calendar_pages_shape():
+    """Pinned against the original rather than described, so the two
+    cannot drift into looking like different headers."""
+    cal = (ROOT / "app" / "static" / "js" / "artist-book-gigs-init.js").read_text()
+    disc = (ROOT / "app" / "static" / "js" / "venue-discovery-init.js").read_text()
+    for marker in ("height:44px;width:auto;flex-shrink:0;",
+                   "font: 600 0.875rem",
+                   "-webkit-text-fill-color: var(--cyan)",
+                   "margin-left: 24px"):
+        assert marker in cal, f"the calendar page changed: {marker}"
+        assert marker in disc, f"the finder does not match on: {marker}"
+
+
+def test_the_name_is_escaped_before_it_reaches_innerHTML():
+    """It goes in via innerHTML, so an act called `<script>` must not."""
+    src = (ROOT / "app" / "static" / "js" / "venue-discovery-init.js").read_text()
+    i = src.index("logo.innerHTML")
+    pre = src[max(0, i - 500):i]
+    assert "replace(/[<>&\"']/g" in pre, "the name is not escaped"
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
+def test_the_header_suite_runs_against_a_real_dom():
+    """Source greps could not catch a mutant that put `if (true) return;`
+    above the logo injection -- the strings were all still there. This
+    suite EXECUTES the init script and reads the resulting DOM."""
+    r = subprocess.run(
+        [shutil.which("node"),
+         str(ROOT / "tests" / "js" / "venue_discovery_header.js")],
+        cwd=ROOT, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+# ── 12. nobody is handed the catalogue ────────────────────────────────
+#
+# 2026-11-19, the owner: *"i don't want anyone to see all venues no
+# matter what. they can search by city and that's it. if city is blank,
+# just return blank results."* Then: *"Yes, implement 'no one sees all
+# venues' like you suggested."*
+#
+# The UI alone could not deliver it: the page fetched every venue and
+# filtered locally, so the full list was one devtools tab away. These
+# tests are about the ENDPOINT, because that is where the promise either
+# holds or does not.
+
+def test_a_blank_search_returns_nothing_not_everything(db):
+    """The whole ask, in one assertion."""
+    _seed_venues(db)
+    assert _names(db, _U(7703), city=None, state=None) == set()
+
+
+def test_an_unplaceable_city_returns_nothing(db):
+    """A typo must not fall back to the catalogue -- which is exactly the
+    shape of bug that would make all of this pointless."""
+    _seed_venues(db)
+    assert _names(db, _U(7703), city="Zzzznotacity") == set()
+
+
+def test_a_city_returns_only_what_is_near_it(db):
+    _seed_venues(db)
+    assert "Real Room" in _names(db, _U(7703), city="Austin", state="TX")
+    # A different city, far away, with the same radius.
+    assert _names(db, _U(7703), city="Shawnee", state="KS") == set()
+
+
+def test_coordinates_never_reach_the_client(db):
+    """They are selected only to measure the radius here. A search result
+    has no business carrying a venue's exact position."""
+    _seed_venues(db)
+    rows = list_public_venues.__wrapped__(
+        request=None, city="Austin", state="TX", radius=20, q=None,
+        user=_U(7703), db=db)
+    assert rows, "expected at least one row to inspect"
+    for r in rows:
+        assert "latitude" not in r and "longitude" not in r
+
+
+def test_a_venue_with_no_coordinates_is_not_offered(db):
+    """It cannot be placed, so it cannot be said to be nearby. Offering it
+    anyway would be a hole straight back to "everything"."""
+    _seed_venues(db)
+    db.execute(_sa_text(
+        "INSERT INTO venues (id, user_id, venue_name, city, state, is_test) "
+        "VALUES (7803, 7701, 'Nowhere Room', 'Austin', 'TX', 0)"))
+    db.commit()
+    assert "Nowhere Room" not in _names(db, _U(7703), city="Austin", state="TX")
+
+
+def test_the_radius_is_clamped_on_the_server(db):
+    """`max="100"` in the markup is a hint a browser enforces and a curl
+    does not. The point of this endpoint is that no caller can widen its
+    way to the catalogue."""
+    _seed_venues(db)
+    src = VENUES_PY.read_text()
+    i = src.index("def list_public_venues")
+    block = src[i:i + 7000]
+    assert "min(100, max(0, int(radius or 20)))" in block
+    # And it really does not widen: Shawnee is ~700 miles from Austin.
+    assert _names(db, _U(7703), city="Shawnee", state="KS", radius=5000) == set()
+
+
+def test_a_name_search_is_capped(db):
+    """`q=a` must not be a way to walk the catalogue a letter at a time."""
+    _seed_venues(db)
+    src = VENUES_PY.read_text()
+    i = src.index("def list_public_venues")
+    assert "out[:25]" in src[i:i + 7000]
+
+
+def test_the_name_search_still_honours_the_test_gate(db):
+    """It is the same endpoint, so the is_test rule cannot be bypassed by
+    asking by name instead of by city."""
+    _seed_venues(db)
+    got = _names(db, _U(7703), city=None, state=None, q="Room")
+    assert "Real Room" in got
+    assert "Demo Room" not in got
+
+
+def test_the_external_gig_autocomplete_no_longer_pulls_the_list():
+    """The second door. It fetched every venue once and matched names in
+    the browser -- the same exposure, and the reason closing only the
+    Find Venues page would not have been true."""
+    src = (ROOT / "app" / "static" / "js" / "artist-external-gigs.js").read_text()
+    assert "_loadVenues" not in src, "the whole-list fetch is gone"
+    assert "fetch('/api/venues/public?q=" in src, "it asks the server to match"
+    i = src.index("async function _searchVenues(q)")
+    assert "encodeURIComponent(q)" in src[i:i + 500]
+
+
+# ── 13. the city is defaulted, required, and the radius is bounded ────
+
+def test_the_city_defaults_to_the_acts_own():
+    """*"make sure we default to the artist city for City, autofilled in
+    and sorted."* A blank box returns nothing now, so an empty first
+    screen would read as a broken page."""
+    src = DISCOVERY_JS.read_text()
+    assert "async function seedCityFromArtist()" in src
+    i = src.index("async function seedCityFromArtist()")
+    block = src[i:i + 800]
+    assert "a.city" in block
+    assert "cityEl.value.trim()" in block, "it must never overwrite typing"
+    assert "await seedCityFromArtist();" in src, "and it has to be called"
+
+
+def test_the_page_says_why_it_is_empty():
+    """Two different empty states. "No venues found" on a page nobody has
+    given a city reads as "there are none"."""
+    src = DISCOVERY_JS.read_text()
+    assert "Enter a city to find venues" in src
+    assert "No venues within that radius" in src
+
+
+def test_a_blank_city_skips_the_request_entirely():
+    src = DISCOVERY_JS.read_text()
+    i = src.index("if (!city.trim())")
+    block = src[i:i + 320]
+    assert "allVenues = []" in block
+    assert "return;" in block
+
+
+def test_the_state_dropdown_is_gone_but_the_pair_still_travels():
+    """*"remove 'States' dropdown, as they type a city, we autopopulate
+    with city/state, so if multiple states for same city, they can choose
+    which one."* The hidden field is what `initCityAutocomplete` writes
+    the chosen state into, so it has to stay in the DOM."""
+    html = DISCOVERY.read_text()
+    assert '<option value="">All States</option>' not in html
+    # Attribute order follows the Search Gigs markup now that the rows
+    # were taken from it, so match on both parts rather than one string.
+    i = html.index('id="stateSelect"')
+    assert 'type="hidden"' in html[max(0, i - 60):i + 60]
+    src = DISCOVERY_JS.read_text()
+    assert "&state=" in src, "the state still reaches the server"
+
+
+def test_the_radius_is_a_bounded_number_input_in_both_places():
+    """*"mile radius on find venue, make it text entered like Search Gigs
+    is, default to 20. limiting to 100 is fine, but we should tell user
+    0-100 is acceptable everywhere we use this field."*"""
+    for page, el in ((DISCOVERY, "radiusSelect"), (BG_HTML, "mileRadius")):
+        html = page.read_text()
+        i = html.index(f'id="{el}"')
+        block = html[max(0, i - 200):i + 260]
+        assert 'type="number"' in block, f"{el} is not a number input"
+        assert 'value="20"' in block, f"{el} does not default to 20"
+        assert 'min="0"' in block and 'max="100"' in block, f"{el} is unbounded"
+        assert "0" in block and ("0&ndash;100" in html or "0-100" in html), \
+            f"{el}'s range is not stated to the user"
+    assert "<select id=\"radiusSelect\"" not in DISCOVERY.read_text()
+
+
+def test_the_show_all_venues_label_never_changes():
+    """2026-11-19, the owner: *"when unchecking a venue, just un highlight
+    the 'Show All Venues' button, don't change it's text."*
+
+    The count it used to announce is already on the line below, and a
+    button whose words change under the pointer reads as a different
+    button.
+    """
+    js = BG_JS.read_text()
+    i = js.index("const allBtn = document.getElementById('venueScopeAllBtn');")
+    block = js[i:i + 1400]
+    assert "allBtn.textContent" not in block, "the label must stay put"
+    # Only the highlight moves, and it still moves.
+    for prop in ("style.background", "style.borderColor", "style.color"):
+        assert f"allBtn.{prop}" in block, prop
+    assert "data-active" in block, "and the state is still recorded"
+
+
+def test_the_label_lives_in_the_markup_only():
+    """One definition of the words, so nothing can rewrite them.
+
+    Scoped to the BUTTON: the banner below it carries its own "Show all
+    venues" clear-link, which is a different element and legitimately
+    says so. An earlier version of this test banned the phrase from the
+    whole file and tripped on that link.
+    """
+    import re as _re
+
+    html = BG_HTML.read_text()
+    i = html.index('id="venueScopeAllBtn"')
+    assert "Show All Venues" in html[i:i + 600]
+
+    js = BG_JS.read_text()
+    code = "\n".join(l for l in js.split("\n")
+                     if not l.lstrip().startswith(("//", "*", "/**", "/*")))
+    # Nothing may write the button's label or contents.
+    assert not _re.search(r"allBtn\.(textContent|innerHTML|innerText)\s*=", code), \
+        "the button's words belong to the markup, not the script"
+
+
+# ── 14. the finder's search bar reads like Search Gigs ────────────────
+#
+# 2026-11-19, the owner: *"venue discovery page, radius, let's add the
+# text 'Mile Radius' before the text box, so user knows what it is. Do
+# this for Venue and City too, exactly the same as the Search Gigs
+# section. make this venue discovery page the same width as all the other
+# pages too, now it's narrower, keep it the same as Calendar page."*
+
+def test_each_input_has_a_label_in_front_of_it():
+    """Three bare placeholders before this, and a number box with "20" in
+    it says nothing about what 20 means."""
+    html = DISCOVERY.read_text()
+    for label, el in (("Search by Venue", "searchInput"),
+                      ("City", "cityInput"),
+                      ("Mile Radius", "radiusSelect")):
+        i = html.index(f'id="{el}"')
+        before = html[max(0, i - 400):i]
+        assert f">{label}</label>" in before, f"{el} has no label before it"
+
+
+def test_the_labels_match_the_search_gigs_panel_exactly():
+    """*"exactly the same as the Search Gigs section."* Pinned against the
+    original, so the two searches cannot drift into looking different."""
+    gigs = BG_HTML.read_text()
+    disc = DISCOVERY.read_text()
+    wide = ("font-size: 0.8rem; color: var(--text-muted); "
+            "white-space: nowrap; min-width: 110px;")
+    narrow = ("font-size: 0.8rem; color: var(--text-muted); "
+              "white-space: nowrap; min-width: 75px;")
+    for style in (wide, narrow):
+        assert style in gigs, "the Search Gigs panel changed"
+
+    # Checked PER LABEL, not just "the string appears somewhere in the
+    # file": an earlier version passed a mutant that narrowed one label,
+    # because another label's copy of the style still matched.
+    def _style_of(html, text):
+        i = html.index(f">{text}</label>")
+        start = html.rindex('<label style="', 0, i) + len('<label style="')
+        return html[start:html.index('"', start)]
+
+    assert _style_of(disc, "Search by Venue") == wide
+    assert _style_of(disc, "City") == wide
+    assert _style_of(disc, "Mile Radius") == narrow
+    # And the same wording as Search Gigs, not a variant.
+    assert _style_of(gigs, "Mile Radius") == narrow
+    assert _style_of(gigs, "Search by Venue") == wide
+
+
+def test_the_rows_ARE_the_search_gigs_rows():
+    """2026-11-19, the owner: *"just literally use the exact same two
+    lines as currently in 'Search Gigs' on calendar page. we already have
+    those, so use them again!"*
+
+    So this compares the finder's two rows against the calendar's rather
+    than describing them -- the grid ratios, the label widths and the
+    amenity buttons all have to be the same markup, not a likeness of it.
+    """
+    disc = DISCOVERY.read_text()
+    gigs = BG_HTML.read_text()
+
+    # Row 1 and Row 2 grid ratios, straight from the Search Gigs panel.
+    for ratio in ("grid-template-columns: 2fr 1.5fr 1fr",
+                  "grid-template-columns: 1fr 1fr 1fr 1fr"):
+        assert ratio in gigs, f"the Search Gigs panel changed: {ratio}"
+        assert ratio in disc, f"the finder does not match on: {ratio}"
+
+    # The hand-rolled bar and its one-of-N chips are gone with it.
+    css = disc[disc.index("<style>"):disc.index("</style>")]
+    assert ".search-bar {" not in css
+    assert ".filter-chip {" not in css
+    assert 'class="filter-chip"' not in disc
+
+
+def test_the_amenities_are_independent_toggles_now():
+    """*"The buttons 'Has Stage', sound equipment, lighting, make these
+    multi selectable, not just one as currently."* The chips were
+    one-of-N: picking Lighting silently dropped Has Stage. Row 2's
+    `.amenity-toggle` buttons have always been independent, which is why
+    reusing it answered this by itself."""
+    disc = DISCOVERY.read_text()
+    js = DISCOVERY_JS.read_text()
+    for el in ("hasStage", "hasSoundEquipment", "hasLighting"):
+        assert f'id="{el}" class="amenity-toggle"' in disc, el
+        assert f'_on("{el}")' in js, f"{el} is not read independently"
+    # Each is its own `if`, not an if/else chain.
+    i = js.index('if (_on("hasStage"))')
+    block = js[i:i + 420]
+    assert "else if" not in block, "an else-if chain is one-of-N again"
+    # And they share the calendar's two states.
+    assert '"✓ Yes"' in js and '"Any"' in js
+
+
+def test_minimum_pay_came_along_and_is_filtered():
+    """*"it has minium pay too, which is useful for artists..."*"""
+    disc = DISCOVERY.read_text()
+    js = DISCOVERY_JS.read_text()
+    assert 'id="minPay"' in disc
+    assert "Minimum Pay ($)" in disc
+    assert "_minPay" in js
+    i = js.index("const _minPay")
+    block = js[i:i + 700]
+    assert "default_pay_dollars" in block
+    assert "default_pay_cents" in block
+
+
+def test_a_venue_with_no_stated_pay_is_not_hidden_by_a_minimum():
+    """"Unknown" is not "too low". Dropping them would hide most of the
+    list on any value above zero, which is the opposite of useful."""
+    js = DISCOVERY_JS.read_text()
+    i = js.index("const _minPay")
+    block = js[i:i + 700]
+    assert "return true;        // never stated" in block
+    assert "pay === 0 ? true" in block
+
+
+def test_the_page_is_as_wide_as_the_calendar():
+    """Two caps were making it narrow: this page's own column, and
+    `.container`, which gigsfill.css pins at 1100px. The calendar does not
+    use `.container` at all -- it sets `var(--container-max)`."""
+    html = DISCOVERY.read_text()
+    css = html[html.index("<style>"):html.index("</style>")]
+    assert "main.container { max-width: var(--container-max); }" in css
+    assert "max-width: none" in css, "the inner column must not re-cap it"
+    assert "max-width: 1000px" not in css and "max-width: 760px" not in css
+    # The same token the calendar page uses.
+    assert "var(--container-max)" in BG_HTML.read_text()
+
+
+def test_the_standalone_range_hint_is_gone():
+    """It moved onto the radius row itself, where the field is."""
+    html = DISCOVERY.read_text()
+    assert "Mile radius: 0&ndash;100." not in html
+    i = html.index('id="radiusSelect"')
+    assert "0&ndash;100" in html[i:i + 400], "the range still shows, on the row"

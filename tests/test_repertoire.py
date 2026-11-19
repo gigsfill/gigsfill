@@ -416,10 +416,42 @@ def test_signup_collects_it_too():
     assert "payload.repertoire" in src
 
 
-def test_the_gig_modal_requires_it_per_slot():
+def test_a_gigs_repertoire_is_OPTIONAL():
+    """2026-11-19, the owner: *"trying to delete a test gig on wolfe
+    canyon...brings up 'Pick at least one repertoire option (Covers /
+    Originals / Tribute).'...i'm deleting gig, shouldn't need this, just
+    delete it!"*
+
+    My regression, from collapsing a distinction. "Required" was asked for
+    on the ARTIST editor, where repertoire is a fact about the act and
+    "we don't know what you play" is useless. On a GIG it is what the
+    venue is ASKING FOR, and "no preference" is a real answer -- already
+    exactly how `repertoire_overlaps` reads an empty value.
+
+    And every gig created before the column existed has it blank, so the
+    requirement fired on gigs nobody was editing: gig 763 was in a
+    recurring series, so Delete opened the series modal, whose handler
+    calls `validateSlots()`, which refused. The modal then stayed open
+    over the calendar, which is why the same session also could not click
+    anything underneath it.
+    """
     src = (ROOT / "app" / "static" / "js" / "venue.create-gigs.js").read_text()
-    assert ".slot-rep-cb:checked" in src
-    assert "at least one Repertoire" in src
+    # The pills stay -- a venue can still say what it wants.
+    assert ".slot-rep-cb" in src
+    # But nothing refuses on their account.
+    assert "at least one Repertoire" not in src
+    assert "at least one repertoire option" not in src
+    # Including the hold-readiness check, which had its own copy.
+    i = src.index("function _gigReadyForHold()")
+    assert "slot-rep-cb" not in src[i:i + 900]
+
+
+def test_the_artist_editor_still_requires_it():
+    """The distinction, pinned from the other side: optional on a gig,
+    required on an act."""
+    src = (ROOT / "app" / "static" / "js" / "artist.edit.js").read_text()
+    i = src.index("function isValid()")
+    assert "getSelectedRepertoire().length > 0" in src[i:i + 400]
 
 
 def test_the_server_stays_permissive_on_create():
