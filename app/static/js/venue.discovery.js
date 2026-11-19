@@ -12,8 +12,33 @@ function esc(s) {
 
 document.addEventListener("DOMContentLoaded", async () => {
   const params = new URLSearchParams(window.location.search);
-  const artistId = params.get("artist_id");
-  
+  let artistId = params.get("artist_id");
+
+  // 2026-11-19: this page used to alert "No artist selected" and bounce to
+  // the profile whenever `?artist_id=` was absent -- which is every
+  // bookmark of it, and was every link to it until today.
+  //
+  // So resolve the caller's own act when the parameter is missing, but
+  // ONLY when there is exactly one: every Request Preferred on this page
+  // is sent AS the artist id, so defaulting between several would let
+  // someone ask on behalf of the wrong band. The dropdown offers one
+  // entry per act for that reason.
+  if (!artistId) {
+    try {
+      const me = await apiGet("/api/me");
+      const mine = (me && me.artists) || [];
+      if (mine.length === 1) {
+        artistId = String(mine[0].id);
+      } else if (mine.length > 1) {
+        alert("Choose which act is looking — pick one under Find Venues in the menu.");
+        window.location.href = "/app/user-profile.html";
+        return;
+      }
+    } catch (e) {
+      console.error("venue discovery: could not resolve the viewer's artist", e);
+    }
+  }
+
   if (!artistId) {
     alert("No artist selected");
     window.location.href = "/app/user-profile.html";

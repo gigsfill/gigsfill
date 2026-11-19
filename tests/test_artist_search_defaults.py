@@ -143,21 +143,32 @@ def test_only_someone_with_an_artist_gets_that_link():
     """It is the artist side of preferred status; a venue-only user has
     nothing to ask with."""
     src = DD_JS.read_text()
-    i = src.index("const findVenuesLink")
-    assert "userArtists.length" in src[i:i + 200]
+    i = src.index("let findVenuesLink = '';")
+    block = src[i:i + 900]
+    assert "userArtists.length === 1" in block
+    assert "userArtists.length > 1" in block
 
 
 def test_the_search_gigs_section_points_at_it_too():
     """Where the question actually comes up: you searched a city, saw
-    three gigs, and want to know who else is in town."""
+    three gigs, and want to know who else is in town.
+
+    2026-11-19 followup, the owner: *"change this ... to just a 'Find
+    Venues' button, make the button like other buttons on the site."* So
+    the explaining sentence is gone and this is the site's own
+    `.btn.primary` -- the destination's own heading says what it is for.
+    """
     html = BG_HTML.read_text()
     assert "/app/venue-discovery.html" in html
-    i = html.index("/app/venue-discovery.html")
+    i = html.index('<a class="btn primary" id="browseVenuesLink"')
     # It belongs with the search results, not somewhere unrelated.
-    assert 'id="searchResults"' in html
     assert html.index('id="searchResults"') < i
-    assert "preferred" in html[i - 700:i + 400].lower(), \
-        "say what the link is FOR, or it reads as a stray nav item"
+    # The site's button, not a bespoke one.
+    assert 'class="btn primary"' in html[i:i + 120]
+    assert ">Find Venues</a>" in html[i:i + 220]
+    # And the prose it replaced is really gone.
+    assert "Browse all venues" not in html
+    assert "Looking for a venue that" not in html
 
 
 def test_the_discovery_page_is_not_orphaned_again():
@@ -291,3 +302,202 @@ def test_to_admin_bool_is_imported_at_module_level():
     import backend.routes.venues as mod
 
     assert hasattr(mod, "to_admin_bool")
+
+
+# ── 4. the links have to carry the artist ─────────────────────────────
+#
+# 2026-11-19 followup, the owner: *"Find Venues link in dropdown and in
+# search gigs brings up a blank page 'No artist selected'."*
+#
+# `venue-discovery.html` hard-requires `?artist_id=`. CLAUDE.md spells
+# this trap out for exactly these pages -- *"Carry venue_id/artist_id
+# through, or the page errors out"* -- and both links I added omitted it,
+# so the feature I had just made reachable was unusable.
+#
+# The multi-artist case is not a detail: every Request Preferred on that
+# page is sent AS the artist id in the URL, so defaulting between several
+# acts would let someone ask on behalf of the wrong band.
+
+DISC_JS = ROOT / "app" / "static" / "js" / "venue.discovery.js"
+
+
+def test_the_dropdown_link_carries_an_artist_id():
+    src = DD_JS.read_text()
+    assert "/app/venue-discovery.html?artist_id=" in src
+    i = src.index("const _findVenuesHref")
+    assert "encodeURIComponent" in src[i:i + 200]
+
+
+def test_one_artist_gets_a_plain_link():
+    src = DD_JS.read_text()
+    i = src.index("if (userArtists.length === 1)")
+    assert "_findVenuesHref(userArtists[0])" in src[i:i + 250]
+
+
+def test_several_artists_get_one_entry_each():
+    """Not an arbitrary default: the page acts AS whichever artist is in
+    the URL."""
+    src = DD_JS.read_text()
+    i = src.index("} else if (userArtists.length > 1)")
+    block = src[i:i + 1200]
+    assert "userArtists.map(" in block, "one submenu entry per act"
+    assert "_findVenuesHref(it)" in block, "each with its own id"
+    assert "gf-dd-sub" in block and "gf-dd-group" in block, \
+        "reuses the existing caret/submenu pattern"
+
+
+def test_a_venue_only_user_still_gets_no_link():
+    src = DD_JS.read_text()
+    assert "let findVenuesLink = '';" in src
+
+
+def test_the_search_gigs_link_is_stamped_with_that_page_s_artist():
+    html = BG_HTML.read_text()
+    js = BG_JS.read_text()
+    assert 'id="browseVenuesLink"' in html, "the anchor needs a handle"
+    assert "browseVenuesLink" in js
+    i = js.index("getElementById('browseVenuesLink')")
+    block = js[i:i + 320]
+    assert "venue-discovery.html?artist_id=" in block
+    assert "encodeURIComponent(artistId)" in block
+
+
+def test_the_markup_href_is_only_the_no_js_fallback():
+    """It must still be a real link if the script never runs, but the
+    stamped one is what a browser follows."""
+    html = BG_HTML.read_text()
+    assert 'href="/app/venue-discovery.html"' in html
+
+
+# ── 5. the page is not a dead end on its own ──────────────────────────
+
+def test_the_page_resolves_a_single_artist_itself():
+    """Every bookmark of this page -- and every link to it until today --
+    arrived with no parameter and got an alert plus a redirect."""
+    src = DISC_JS.read_text()
+    assert 'apiGet("/api/me")' in src
+    i = src.index('apiGet("/api/me")')
+    block = src[i:i + 500]
+    assert "mine.length === 1" in block
+    assert "artistId = String(mine[0].id)" in block
+
+
+def test_it_refuses_to_guess_between_several_acts():
+    """The important half. Picking one would send preferred requests as
+    the wrong band."""
+    src = DISC_JS.read_text()
+    i = src.index("mine.length > 1")
+    block = src[i:i + 400]
+    assert "user-profile.html" in block, "it bails rather than guessing"
+    assert "which act" in block.lower(), "and says why"
+
+
+def test_an_explicit_artist_id_still_wins():
+    """Someone with several acts reaches this page through a per-act link,
+    so the parameter must take precedence over any fallback."""
+    src = DISC_JS.read_text()
+    assert 'let artistId = params.get("artist_id");' in src
+    assert src.index('params.get("artist_id")') < src.index('apiGet("/api/me")')
+
+
+def test_a_user_with_no_artist_is_still_turned_away():
+    src = DISC_JS.read_text()
+    assert 'alert("No artist selected")' in src
+
+
+def test_the_lookup_failure_does_not_strand_the_page():
+    """A dead /api/me must not throw past the guard -- it should fall
+    through to the same honest refusal."""
+    src = DISC_JS.read_text()
+    i = src.index('apiGet("/api/me")')
+    assert "catch" in src[i:i + 700]
+
+
+# ── 6. the venue finder looks like the rest of the site ───────────────
+#
+# 2026-11-19, the owner: *"the venue-discovery page, let's tighten this
+# page up...everything is too big, make it look Availability page, font
+# size/colors, section breaks, colors, etc."*
+#
+# It was not a matter of taste. This page was the ONLY app page loading
+# `gigsfill-modern.css`, whose `:root` defines `--color-*` names, while
+# every other page loads `gigsfill.css` with `--card` / `--border` /
+# `--cyan` / `--text` / `--text-gray`. And the page's own CSS referenced
+# a THIRD set -- `--text-primary`, `--accent-cyan`, `--glass-border`,
+# `--text-muted` -- defined in neither, so most of its colours fell back
+# to browser defaults.
+
+DISCOVERY_CSS_TOKENS = ("--card", "--border", "--cyan", "--text", "--text-gray")
+GIGSFILL_CSS = ROOT / "app" / "static" / "css" / "gigsfill.css"
+MODERN_CSS = ROOT / "app" / "static" / "css" / "gigsfill-modern.css"
+
+
+def test_it_loads_the_same_stylesheet_as_the_rest_of_the_app():
+    html = DISCOVERY.read_text()
+    assert "css/gigsfill.css" in html, "the token set its CSS actually uses"
+    assert "css/gigsfill-modern.css" not in html, (
+        "that stylesheet defines --color-* names, not the --card/--cyan "
+        "tokens this page and every other page style against")
+
+
+def test_no_rule_references_a_token_that_does_not_exist():
+    """The real defect. A CSS var that resolves to nothing fails silently
+    -- the text just renders in whatever it inherited."""
+    import re as _re
+
+    html = DISCOVERY.read_text()
+    css = html[html.index("<style>"):html.index("</style>")]
+    used = set(_re.findall(r"var\((--[a-z0-9-]+)", css))
+    defined = set(_re.findall(r"(--[a-z0-9-]+):", GIGSFILL_CSS.read_text()))
+    # Tokens defined inline on this page count too.
+    defined |= set(_re.findall(r"(--[a-z0-9-]+):", css))
+    missing = sorted(used - defined)
+    assert not missing, f"these resolve to nothing: {missing}"
+
+
+def test_the_dead_tokens_are_really_gone():
+    html = DISCOVERY.read_text()
+    css = html[html.index("<style>"):html.index("</style>")]
+    for dead in ("--text-primary", "--accent-cyan", "--glass-border",
+                 "--text-muted"):
+        assert f"var({dead}" not in css, dead
+
+
+def test_it_uses_the_availability_tabs_scale():
+    """Matched to the Availability tab: a 1rem uppercase gradient head at
+    0.08em, 0.85rem body copy, and the venue name down from 1.25rem."""
+    html = DISCOVERY.read_text()
+    css = html[html.index("<style>"):html.index("</style>")]
+    assert "font-size: 1rem" in css and "letter-spacing: 0.08em" in css
+    assert "text-transform: uppercase" in css
+    assert "gradient-title" in css, "the same gradient head the tabs use"
+    # The three things the owner called too big.
+    assert "font-size: 1.25rem" not in css, "the venue name was 1.25rem"
+    assert "font-size: 2rem" not in css, "the stat value was 2rem"
+    assert "padding: 60px 20px" not in css, "the empty state was 60px"
+
+
+def test_the_section_heads_are_real_headings_not_bare_h2s():
+    html = DISCOVERY.read_text()
+    assert 'class="vd-head gradient-title"' in html
+    assert "<h2>Find Venues</h2>" not in html, "the bare h2 was the biggest thing on the page"
+
+
+def test_the_column_width_survived_the_stylesheet_swap():
+    """`.dusk-column` was defined ONLY in gigsfill-modern.css, so swapping
+    stylesheets would have silently removed the page's max-width."""
+    html = DISCOVERY.read_text()
+    assert "dusk-column" not in html.split("<style>")[1].split("</style>")[0] \
+        or ".vd-column" in html
+    assert 'class="vd-column"' in html
+    css = html[html.index("<style>"):html.index("</style>")]
+    assert ".vd-column" in css and "max-width" in css
+
+
+def test_the_classes_the_markup_needs_are_in_the_new_stylesheet():
+    """The swap keeps the header, container and buttons only if
+    gigsfill.css defines them."""
+    css = GIGSFILL_CSS.read_text()
+    for cls in (".app-header", ".header-inner", ".header-actions",
+                ".container", ".btn"):
+        assert cls in css, f"{cls} is missing from gigsfill.css"

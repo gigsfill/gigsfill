@@ -25,159 +25,187 @@
 <meta name="twitter:description" content="Discover live music venues near you on GigsFill.">
 
 <style>
+    /* 2026-11-19, the owner: *"the venue-discovery page, let's tighten
+       this page up...everything is too big, make it look Availability
+       page, font size/colors, section breaks, colors, etc."*
+
+       Matched to the Availability tab on artist-book-gigs.html: a
+       content-card at 1px/12px/var(--card), an uppercase gradient
+       section header at 1rem/0.08em, 0.85rem body copy in
+       --text-gray, and 0.875rem/0.7rem for sub-heads and labels.
+       Every colour below is a token that actually exists. */
+
+    .gradient-title {
+      background: linear-gradient(135deg, var(--purple), var(--cyan));
+      background-clip: text;
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      display: inline-block;
+      width: fit-content;
+    }
+
+    /* Was .dusk-column (760px), which only gigsfill-modern.css defined.
+       Inlined here so the swap above cannot silently drop the width. */
+    .vd-column { width: 100%; max-width: 1000px; }
+
+    .vd-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+      margin-bottom: 14px;
+    }
+
+    .vd-head {
+      margin: 0 0 12px 0;
+      font-size: 1rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      text-align: left;
+    }
+
     .search-bar {
       display: flex;
-      gap: 12px;
-      margin-bottom: 24px;
+      gap: 10px;
+      margin-bottom: 12px;
       flex-wrap: wrap;
     }
 
     .search-bar input,
     .search-bar select {
       flex: 1;
-      min-width: 200px;
+      min-width: 170px;
+      padding: 7px 10px;
+      font-size: 0.85rem;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      color: var(--text);
     }
 
-    .filters {
-      display: flex;
-      gap: 12px;
-      margin-bottom: 24px;
-      flex-wrap: wrap;
-    }
+    .filters { display: flex; gap: 8px; flex-wrap: wrap; margin: 0; }
 
     .filter-chip {
-      padding: 8px 16px;
+      padding: 5px 11px;
       background: rgba(255, 255, 255, 0.05);
-      border: 1px solid var(--glass-border);
-      border-radius: 20px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
       cursor: pointer;
       transition: all 0.2s;
-      font-size: 0.875rem;
+      font-size: 0.78rem;
+      font-weight: 500;
+      color: var(--text-gray);
+      user-select: none;
     }
-
-    .filter-chip:hover {
-      background: rgba(255, 255, 255, 0.08);
-    }
-
+    .filter-chip:hover { background: rgba(255, 255, 255, 0.08); color: var(--text); }
     .filter-chip.active {
-      background: var(--accent-cyan);
-      border-color: var(--accent-cyan);
-      color: #000000 !important;  /* Black text on cyan */
-      font-weight: 700;
+      background: rgba(6, 182, 212, 0.18);
+      border-color: rgba(6, 182, 212, 0.5);
+      color: var(--cyan);
+      font-weight: 600;
     }
 
+    /* One venue. Was 20px padding / 1.25rem name / 16px gaps. */
     .venue-card {
       background: rgba(255, 255, 255, 0.03);
-      border: 1px solid var(--glass-border);
-      border-radius: 12px;
-      padding: 20px;
-      margin-bottom: 16px;
-      transition: all 0.2s;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      margin-bottom: 8px;
+      transition: background 0.15s ease, border-color 0.15s ease;
     }
-
     .venue-card:hover {
       background: rgba(255, 255, 255, 0.05);
-      border-color: var(--accent-cyan);
-      transform: translateY(-2px);
+      border-color: rgba(6, 182, 212, 0.35);
     }
 
     .venue-header {
       display: flex;
       justify-content: space-between;
       align-items: start;
-      margin-bottom: 12px;
+      gap: 12px;
+      margin-bottom: 8px;
     }
 
     .venue-name {
-      font-size: 1.25rem;
+      font-size: 0.95rem;
       font-weight: 600;
-      color: var(--text-primary);
-      margin-bottom: 4px;
+      color: var(--text);
+      margin-bottom: 2px;
     }
 
-    .venue-location {
-      color: var(--text-muted);
-      font-size: 0.875rem;
-    }
+    .venue-location { color: var(--text-gray); font-size: 0.78rem; }
 
+    /* The section break inside a card: the same hairline the Availability
+       and spec blocks use, not a heavy rule. */
     .venue-details {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-      gap: 12px;
-      margin-top: 16px;
-      padding-top: 16px;
-      border-top: 1px solid var(--glass-border);
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 6px 14px;
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
     }
 
     .detail-item {
       display: flex;
       align-items: center;
-      gap: 8px;
-      font-size: 0.875rem;
-      color: var(--text-secondary);
+      gap: 6px;
+      font-size: 0.78rem;
+      color: var(--text-gray);
     }
-
-    .detail-icon {
-      color: var(--accent-cyan);
-    }
+    .detail-icon { color: var(--cyan); flex: none; }
 
     .status-badge {
-      padding: 4px 12px;
-      border-radius: 12px;
-      font-size: 0.75rem;
-      font-weight: 600;
+      padding: 2px 9px;
+      border-radius: 10px;
+      font-size: 0.65rem;
+      font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.05em;
+      white-space: nowrap;
+      flex: none;
     }
-
-    .status-approved {
-      background: rgba(16, 185, 129, 0.2);
-      color: #10b981;
-    }
-
-    .status-pending {
-      background: rgba(245, 158, 11, 0.2);
-      color: #f59e0b;
-    }
-
-    .status-none {
-      background: rgba(255, 255, 255, 0.1);
-      color: var(--text-muted);
-    }
+    .status-approved { background: rgba(16, 185, 129, 0.18); color: #10b981; }
+    .status-pending  { background: rgba(245, 158, 11, 0.18); color: #f59e0b; }
+    .status-none     { background: rgba(255, 255, 255, 0.08); color: var(--text-gray); }
 
     .no-results {
       text-align: center;
-      padding: 60px 20px;
-      color: var(--text-muted);
+      padding: 28px 16px;
+      color: var(--text-gray);
+      font-size: 0.85rem;
     }
 
+    /* The three counters. Was a 2rem value in a 20px card with 24px gaps;
+       this is the Analytics bubble treatment, scaled down. */
     .stats-row {
-      display: flex;
-      gap: 24px;
-      margin-bottom: 24px;
-      flex-wrap: wrap;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
     }
 
     .stat-card {
-      flex: 1;
-      min-width: 200px;
-      background: rgba(255, 255, 255, 0.03);
-      border: 1px solid var(--glass-border);
-      border-radius: 12px;
-      padding: 20px;
+      background: rgba(139, 92, 246, 0.10);
+      border: 1px solid rgba(139, 92, 246, 0.20);
+      border-radius: 8px;
+      padding: 11px;
       text-align: center;
     }
 
     .stat-value {
-      font-size: 2rem;
+      font-size: 1.4rem;
       font-weight: 700;
-      color: var(--accent-cyan);
-      margin-bottom: 8px;
+      color: var(--cyan);
+      line-height: 1.1;
+      margin-bottom: 3px;
     }
 
     .stat-label {
-      font-size: 0.875rem;
-      color: var(--text-muted);
+      font-size: 0.68rem;
+      color: var(--text-gray);
       text-transform: uppercase;
       letter-spacing: 0.05em;
     }
@@ -187,7 +215,15 @@
 <script src="/app/static/js/event-delegate.js"></script>
 <script src="/app/static/js/time-format.js"></script>
 
-<link href="/app/static/css/gigsfill-modern.css" rel="stylesheet"/>
+<!-- 2026-11-19: was gigsfill-modern.css, which this page alone loaded.
+     Its :root defines --color-* names; every other app page loads
+     gigsfill.css, whose tokens are --card/--border/--cyan/--text/
+     --text-gray. This page's own CSS referenced a THIRD set
+     (--text-primary, --accent-cyan, --glass-border, --text-muted)
+     that neither stylesheet defines, so most of its colours were
+     falling back to browser defaults. That, not taste, is why it
+     did not look like the rest of the site. -->
+<link href="/app/static/css/gigsfill.css?v=14" rel="stylesheet"/>
 <link href="/app/static/css/mobile.css" rel="stylesheet"/>
 <!-- 2026-10-08: the preferred-request note dialog is a gf-modal, and this
      page fires that request too. Without these it degrades to sending with
@@ -209,9 +245,9 @@
 </div>
 </div>
 </header>
-<script src="/app/static/js/user-dropdown.js?v=38"></script>
+<script src="/app/static/js/user-dropdown.js?v=39"></script>
 <main class="container">
-<div class="dusk-column">
+<div class="vd-column">
 <!-- Stats -->
 <div class="stats-row">
 <div class="stat-card">
@@ -227,9 +263,14 @@
 <div class="stat-label">Pending</div>
 </div>
 </div>
-<!-- Search Bar -->
-<section class="panel">
-<h2>Find Venues</h2>
+<!-- Search. One card, one uppercase gradient head, matching the
+     Availability tab. The bare <h2> was the page's largest element. -->
+<section class="vd-card">
+<h2 class="vd-head gradient-title">Find Venues</h2>
+<p style="color:var(--text-gray);font-size:0.85rem;margin:0 0 12px;line-height:1.55;">
+  Every venue on GigsFill, including the ones with nothing posted yet.
+  Open a profile to see the room, then ask for preferred status.
+</p>
 <div class="search-bar">
 <input id="searchInput" placeholder="Search by name..." type="text"/>
 <input id="cityInput" placeholder="City..." type="text"/>
@@ -248,7 +289,8 @@
 </div>
 </section>
 <!-- Venues List -->
-<section class="panel">
+<section class="vd-card">
+<h2 class="vd-head gradient-title" id="venuesListHead">Venues</h2>
 <div id="venuesList"></div>
 </section>
 </div>
@@ -257,7 +299,7 @@
 <script src="/app/static/js/api-globals.js?v=13"></script>
 <script src="/app/static/js/us-states.js"></script>
 <script src="/app/static/js/city-autocomplete.js?v=3"></script>
-<script src="/app/static/js/venue.discovery.js?v=2" type="module"></script>
+<script src="/app/static/js/venue.discovery.js?v=3" type="module"></script>
 <script src="/app/static/js/gf-modals.js?v=14"></script>
 <script src="/app/static/js/preferred-note.js?v=2"></script>
 

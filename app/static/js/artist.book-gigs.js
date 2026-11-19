@@ -977,6 +977,14 @@ document.addEventListener("DOMContentLoaded", async () => {
       // Seed the search filters from this act, so the first screen shows
       // the gigs they can actually book (2026-11-19).
       _seedPillsFromArtist(artistData);
+      // venue-discovery.html hard-requires ?artist_id= and alerts "No
+      // artist selected" without it, so the link has to carry THIS act --
+      // every Request Preferred over there is sent as the artist in the
+      // URL. The href in the markup is the no-JS fallback only.
+      const _bv = document.getElementById('browseVenuesLink');
+      if (_bv && artistId) {
+        _bv.href = '/app/venue-discovery.html?artist_id=' + encodeURIComponent(artistId);
+      }
     } catch (e) {
       console.error('v94: Failed to load artist data:', e);
       artistData = null;

@@ -26,7 +26,23 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   **A NameError caught before it shipped:** `to_admin_bool` was used in the new clause and never imported, which would have 500'd the very page this change exists to make reachable. Found by checking the import rather than assuming it — the module had `from backend.utils import utcnow_naive` twice (once at module level, once inside a function), so the first patch attempt silently matched neither.
 
-  20 new pytest, 14 mutants, all caught.
+  **4. And then the links did not work.** The owner, immediately: *"Find Venues link in dropdown and in search gigs brings up a blank page 'No artist selected'."*
+
+  `venue-discovery.html` hard-requires `?artist_id=` and bounces to the profile without it. CLAUDE.md spells this trap out for exactly these pages — *"Carry `venue_id`/`artist_id` through, or the page errors out"* — and both links I had just added omitted it, so the feature I made reachable was unusable on arrival. Worth noting what the verification missed: I checked that the links were *served*, not that the destination *worked*.
+
+  The multi-artist case is not a detail. Every Request Preferred on that page is sent **as** the artist id in the URL, so defaulting between several acts would let someone ask on behalf of the wrong band — and the owner has three. So: one act gets a plain link; several get the same caret + submenu the entity sections use, one entry per act, each with its own id. The Search Gigs link is stamped at runtime from that page's own `artistId`, with the markup href left as the no-JS fallback. And the page now resolves the viewer's own act when the parameter is missing — **only when there is exactly one**, refusing to guess otherwise, which also fixes every bookmark of it.
+
+  **5. The link became a button, and the venue finder was styled against a theme it never loaded.** The owner: *"change this ... to just a 'Find Venues' button, make the button like other buttons on the site... And, the venue-discovery page, let's tighten this page up...everything is too big, make it look Availability page, font size/colors, section breaks, colors, etc."*
+
+  The explaining sentence is gone — the destination's own heading says what it is for — replaced by the site's `.btn.primary`, with the `artist_id` still stamped at runtime.
+
+  The page itself was not a matter of taste. **It was the only app page loading `gigsfill-modern.css`**, whose `:root` defines `--color-*` names, while every other page loads `gigsfill.css` with `--card` / `--border` / `--cyan` / `--text` / `--text-gray`. And its own CSS referenced a **third** set — `--text-primary`, `--accent-cyan`, `--glass-border`, `--text-muted` — defined in **neither**. A CSS variable that resolves to nothing fails silently, so most of the page's colours were whatever they happened to inherit. That is why it did not look like the rest of the site, and why shrinking numbers alone would not have fixed it.
+
+  Now on `gigsfill.css` with the Availability tab's scale: a `var(--card)` card at 1px/12px, a 1rem uppercase gradient head at 0.08em letter-spacing, 0.85rem body copy in `--text-gray`, hairline `--border` section breaks, and the three things called out as too big brought down — venue name 1.25rem → 0.95rem, stat value 2rem → 1.4rem, empty state 60px → 28px padding. `.dusk-column` existed **only** in the stylesheet being removed, so its 760px max-width was inlined as `.vd-column` rather than silently lost.
+
+  A test now walks every `var(--token)` in the page's CSS and fails on any that nothing defines — the check that would have caught this years ago.
+
+  38 pytest in the new file plus 11 node checks. 31 mutants, all caught — including one giving every submenu entry the *same* artist id, which looks right in a screenshot and sends every preferred request as one band.
 
 - **2026-11-19m (The dropdown's width locks to its longest name; venues get YouTube and TikTok):**
 

@@ -98,8 +98,14 @@ const V2 = [{ id: 7, venue_name: 'Wolfe Canyon', name: 'Wolfe Canyon' },
   {
     const w = await build({ artists: A2, venues: V2 });
     const carets = w.document.querySelectorAll('.gf-dd-caret');
-    check('one caret per section', carets.length === 2,
+    // One per expandable section. With two acts and two venues that is
+    // My Artists, My Venues, and -- since 2026-11-19 -- Find Venues,
+    // which offers one entry per act because the venue finder acts AS
+    // whichever artist is in its URL.
+    check('one caret per expandable section', carets.length === 3,
           'got ' + carets.length);
+    check('and the Find Venues one is among them',
+          !!w.document.getElementById('gf-dd-sub-find-venues'));
     const sub = w.document.getElementById('gf-dd-sub-my-artists');
     check('the sub-list starts collapsed', sub && !sub.classList.contains('open'));
 
@@ -223,9 +229,11 @@ const V2 = [{ id: 7, venue_name: 'Wolfe Canyon', name: 'Wolfe Canyon' },
           group.contains(sub),
           'otherwise moving into it counts as leaving');
     check('the row is too', group.contains(row));
-    // Both sections get their own group.
-    check('one group per multi-item section',
-          w.document.querySelectorAll('.gf-dd-group').length === 2);
+    // Every expandable section gets its own group: My Artists, My
+    // Venues, Find Venues.
+    check('one group per expandable section',
+          w.document.querySelectorAll('.gf-dd-group').length === 3,
+          'got ' + w.document.querySelectorAll('.gf-dd-group').length);
   }
 
   console.log('\n— a click still decides, for touch —');
@@ -261,6 +269,50 @@ const V2 = [{ id: 7, venue_name: 'Wolfe Canyon', name: 'Wolfe Canyon' },
           'a single act has nothing to expand into');
     check('and no hover handler', !row.getAttribute('onmouseenter'),
           'there is no sub-list to open');
+  }
+
+  console.log('\n— Find Venues carries the act that is asking —');
+  {
+    // 2026-11-19, the owner: *"Find Venues link in dropdown and in search
+    // gigs brings up a blank page 'No artist selected'."*
+    // venue-discovery.html hard-requires ?artist_id=, and every Request
+    // Preferred over there is sent AS that artist -- so with several acts
+    // the menu must offer one entry each rather than pick one.
+    const w = await build({ artists: A2, venues: V2 });
+    const sub = w.document.getElementById('gf-dd-sub-find-venues');
+    check('several acts get their own sub-list', !!sub);
+    const links = [...sub.querySelectorAll('a')];
+    check('one entry per act', links.length === A2.length,
+          'got ' + links.length);
+    const ids = links.map(a => new URL(a.href, 'http://x').searchParams.get('artist_id'));
+    check('each carries a DIFFERENT artist_id',
+          new Set(ids).size === A2.length && !ids.includes(null),
+          ids.join(', '));
+    check('and they point at the venue finder',
+          links.every(a => a.getAttribute('href').indexOf('/app/venue-discovery.html?') === 0));
+  }
+
+  console.log('\n— one act: a plain Find Venues link —');
+  {
+    const w = await build({ artists: A1, venues: [] });
+    const links = [...w.document.querySelectorAll('.user-dropdown-menu a')]
+      .filter(a => (a.getAttribute('href') || '').indexOf('venue-discovery') > -1);
+    check('exactly one', links.length === 1, 'got ' + links.length);
+    check('it names the act', links[0].textContent.trim() === 'Find Venues');
+    check('and still carries the id',
+          links[0].getAttribute('href').indexOf('artist_id=') > -1,
+          links[0].getAttribute('href'));
+    check('with no caret, because there is nothing to choose',
+          !w.document.getElementById('gf-dd-sub-find-venues'));
+  }
+
+  console.log('\n— a venue-only user —');
+  {
+    const w = await build({ artists: [], venues: V2 });
+    const links = [...w.document.querySelectorAll('.user-dropdown-menu a')]
+      .filter(a => (a.getAttribute('href') || '').indexOf('venue-discovery') > -1);
+    check('gets no Find Venues link at all', links.length === 0,
+          'it is the artist side of preferred status');
   }
 
   console.log('\n— the Admin link —');

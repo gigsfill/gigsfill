@@ -314,9 +314,35 @@ async function initUserDropdown() {
     //
     // Only for someone who has an artist: it is the artist side of
     // preferred status, and a venue-only user has nothing to ask with.
-    const findVenuesLink = userArtists.length
-      ? `<a href="/app/venue-discovery.html">Find Venues</a>\n        `
-      : '';
+    //
+    // 2026-11-19 followup, the owner: *"Find Venues link in dropdown and
+    // in search gigs brings up a blank page 'No artist selected'."*
+    // `venue-discovery.html` hard-requires `?artist_id=` -- the trap
+    // CLAUDE.md spells out for these pages ("Carry venue_id/artist_id
+    // through, or the page errors out") and that I walked straight into.
+    //
+    // With SEVERAL artists it is not a matter of picking one: every
+    // Request Preferred on that page is sent AS the artist in the URL, so
+    // an arbitrary default would let someone ask on behalf of the wrong
+    // band. Multiple acts therefore get the same caret + submenu the
+    // entity sections use, one entry each.
+    const _findVenuesHref = (it) =>
+      '/app/venue-discovery.html?artist_id=' + encodeURIComponent(it.id);
+    let findVenuesLink = '';
+    if (userArtists.length === 1) {
+      findVenuesLink = `<a href="${_findVenuesHref(userArtists[0])}">Find Venues</a>\n        `;
+    } else if (userArtists.length > 1) {
+      findVenuesLink =
+        `<div class="gf-dd-group" onmouseenter="dropdownHoverOpen('find-venues')" onmouseleave="dropdownHoverClose('find-venues')">`
+        + `<div class="gf-dd-row"><a href="${_findVenuesHref(userArtists[0])}">Find Venues</a>`
+        + `<button class="gf-dd-caret" aria-expanded="false" title="Choose which act is asking"`
+        + ` onclick="toggleDropdownSection(event, 'find-venues')">\u25b6</button></div>`
+        + `<div class="gf-dd-sub" id="gf-dd-sub-find-venues">`
+        + userArtists.map(it =>
+            `<a href="${_findVenuesHref(it)}">${escapeHtml(it.name || 'Untitled')}</a>`
+          ).join('')
+        + `</div></div>\n        `;
+    }
 
     const entityLinks =
       entitySection('My Artists', userArtists, 'my-artists',
