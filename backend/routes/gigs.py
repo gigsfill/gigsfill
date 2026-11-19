@@ -7938,7 +7938,11 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
 
     # Fetch venue detail vars using shared helper
     from backend.services.email_dispatch import _fetch_venue_detail_vars, format_email_date
-    _venue_vars = _fetch_venue_detail_vars(db, venue_id, gig_notes=gig.get("notes"))
+    # This call site already resolved the spec by hand into `gig` above;
+    # without gig_id the helper then re-read the venue and quietly undid
+    # it for every var the email actually renders.
+    _venue_vars = _fetch_venue_detail_vars(
+        db, venue_id, gig_notes=gig.get("notes"), gig_id=gig_id)
     _venue_address      = _venue_vars.get('venue_address', 'Not provided')
     _venue_address_link = _venue_vars.get('venue_address_link', _venue_address)
     _venue_capacity     = _venue_vars.get('venue_capacity', 'Not specified')
@@ -8716,6 +8720,26 @@ def batch_blast(request: Request, venue_id: int, data: dict, background_tasks: B
     venue_vars = _fetch_venue_detail_vars(db, venue_id)
     booking_url = f"{base_url}/app/artist-book-gigs.html"
 
+    # A blast email lists SEVERAL dates under one venue-detail block, so
+    # there is no single gig to resolve the room spec against -- the block
+    # describes the room, and `venue_vars` above is right for that. But a
+    # venue blasting ONE new gig is the common case, and there the gig's own
+    # "this gig differs from my usual setup" answers are the truthful ones.
+    # Memoised per gig: a blast fans out to every artist in the radius and
+    # must not re-query the spec for each of them.
+    _spec_cache = {}
+
+    def _venue_vars_for(gig_subset):
+        if not gig_subset or len(gig_subset) != 1:
+            return venue_vars
+        _gid = (gig_subset[0] or {}).get("id")
+        if not _gid:
+            return venue_vars
+        if _gid not in _spec_cache:
+            _spec_cache[_gid] = _fetch_venue_detail_vars(
+                db, venue_id, gig_id=_gid) or venue_vars
+        return _spec_cache[_gid]
+
     # Build per-gig info and set blast tokens
     # Venue-local today, for the past-date guard below. Venue rather than
     # platform for the same reason the cancellation blast uses it: a venue
@@ -8923,7 +8947,7 @@ def batch_blast(request: Request, venue_id: int, data: dict, background_tasks: B
             "venue_id": str(venue_id),
             "gigs_list_html": gigs_html,
             "booking_url": artist_booking_url,
-            **venue_vars,
+            **_venue_vars_for(gig_subset),
         }
         subject = _render(tpl["subject"], variables)
         body    = _render(tpl["body"], variables)

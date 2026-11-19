@@ -424,9 +424,11 @@ Phone: {artist_owner_phone or '{{artist_phone}}'}</p>""")
         stage_info = "Stage provided"
         dims = []
         if venue.get("stage_width_ft"):
-            dims.append(f"{venue['stage_width_ft']}ft wide")
+            from backend.services.gig_spec import feet as _feet
+            dims.append(f"{_feet(venue['stage_width_ft'])}ft wide")
         if venue.get("stage_depth_ft"):
-            dims.append(f"{venue['stage_depth_ft']}ft deep")
+            from backend.services.gig_spec import feet as _feet
+            dims.append(f"{_feet(venue['stage_depth_ft'])}ft deep")
         if dims:
             stage_info += f" ({', '.join(dims)})"
         amenities_parts.append(stage_info)
@@ -2377,9 +2379,11 @@ Compensation: {{gig_pay}}
         stage_info = "- Stage provided"
         dims = []
         if venue.get("stage_width_ft"):
-            dims.append(f"{venue['stage_width_ft']}ft wide")
+            from backend.services.gig_spec import feet as _feet
+            dims.append(f"{_feet(venue['stage_width_ft'])}ft wide")
         if venue.get("stage_depth_ft"):
-            dims.append(f"{venue['stage_depth_ft']}ft deep")
+            from backend.services.gig_spec import feet as _feet
+            dims.append(f"{_feet(venue['stage_depth_ft'])}ft deep")
         if dims:
             stage_info += f" ({', '.join(dims)})"
         amenities_lines.append(stage_info)

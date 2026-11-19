@@ -56,6 +56,39 @@ function build(venue) {
   return w;
 }
 
+// The REAL page starts with the checkbox UNCHECKED and the panel hidden, and
+// `syncPanel()` only calls `syncDeps()` when the box is on. So the sequence a
+// venue actually performs -- open the modal, tick the box, then answer No --
+// went through a different path than `build()` above exercises. 2026-11-19,
+// the owner: *"on the venue Create Gig modal, if they use that option, the
+// options should behave like they do on venue edit page."* They already did;
+// this is the proof, on the path the page takes.
+function buildUnticked(venue) {
+  const dom = new JSDOM(
+    '<!doctype html><html><body>'
+    + '<input type="checkbox" id="gigSpecOn">'
+    + '<div id="gigSpecPanel" style="display:none"><div id="gigSpecFields"></div></div>'
+    + '</body></html>',
+    { url: 'https://gigsfill.com/app/venue-create-gigs.html',
+      runScripts: 'outside-only', pretendToBeVisual: true });
+  const w = dom.window;
+  w.eval(SRC);
+  w.gfGigSpec.mount({ venue: venue || LOADED_VENUE });
+  return w;
+}
+
+function tick(w) {
+  const c = w.document.getElementById('gigSpecOn');
+  c.checked = true;
+  c.dispatchEvent(new w.Event('change', { bubbles: true }));
+}
+
+function setField(w, key, value) {
+  const el = w.document.getElementById('ovr_' + key);
+  el.value = value;
+  el.dispatchEvent(new w.Event('change', { bubbles: true }));
+}
+
 function shown(w, key) {
   const row = w.document.querySelector('.gf-spec-row[data-row="' + key + '"]');
   if (!row) return null;
@@ -205,6 +238,70 @@ const STAGE_KIDS = ['stage_width_ft', 'stage_depth_ft',
     check('as the cleared value', out.ovr_stage_width_ft === null,
           JSON.stringify(out.ovr_stage_width_ft));
     check('and the answer that hid them', out.ovr_has_stage === 0);
+  }
+
+  // ── the path the page actually takes ──────────────────────────────────────
+  console.log('\nfrom an unticked box, as the modal opens it:');
+  {
+    const w = buildUnticked();
+    tick(w);
+    check('ticking shows the dependent rows a full-kit venue has',
+          shown(w, 'stage_width_ft') && shown(w, 'sound_equipment_description'));
+
+    setField(w, 'has_stage', 'false');
+    check('Stage? = No hides Width, Depth and Setup location',
+          !shown(w, 'stage_width_ft') && !shown(w, 'stage_depth_ft')
+          && !shown(w, 'setup_location_description'));
+
+    setField(w, 'has_sound_equipment', 'false');
+    check('Sound equipment? = No hides its details AND the engineer question',
+          !shown(w, 'sound_equipment_description')
+          && !shown(w, 'has_sound_engineer')
+          && !shown(w, 'sound_engineer_details'),
+          'the engineer question belongs to sound equipment, as on venue edit');
+
+    setField(w, 'arrival_time_type', 'flexible');
+    check('Arrival = Flexible hides the hour, the AM/PM and Load in / out',
+          !shown(w, 'arrival_no_earlier_than_hour')
+          && !shown(w, 'arrival_no_earlier_than_period')
+          && !shown(w, 'load_in_out_details'));
+
+    setField(w, 'has_stage', 'true');
+    check('switching back to Yes brings the rows back',
+          shown(w, 'stage_width_ft') && shown(w, 'setup_location_description'));
+  }
+
+  console.log('\na venue whose own defaults are already No:');
+  {
+    const w = buildUnticked({ has_stage: 0, has_sound_equipment: 0,
+                              has_lighting: 0, arrival_time_type: 'flexible' });
+    tick(w);
+    check('nothing dependent is shown on the first tick',
+          !shown(w, 'stage_width_ft') && !shown(w, 'sound_equipment_description')
+          && !shown(w, 'has_sound_engineer') && !shown(w, 'load_in_out_details'),
+          'the venue should not be asked for a stage width it has no stage for');
+  }
+
+  console.log('\nre-opening a gig that already carries its own copy:');
+  {
+    const w = buildUnticked({ has_stage: 1, stage_width_ft: 16,
+                              has_sound_equipment: 1,
+                              arrival_time_type: 'no_earlier_than' });
+    w.gfGigSpec.load({ ovr_enabled: 1, ovr_has_stage: 0,
+                       ovr_has_sound_equipment: 0,
+                       ovr_arrival_time_type: 'flexible' });
+    check('a saved override of No hides its rows on load, without a click',
+          !shown(w, 'stage_width_ft') && !shown(w, 'sound_equipment_description')
+          && !shown(w, 'load_in_out_details'));
+
+    const w2 = buildUnticked({ has_stage: 0, has_sound_equipment: 0,
+                               arrival_time_type: 'flexible' });
+    w2.gfGigSpec.load({ ovr_enabled: 1, ovr_has_stage: 1, ovr_stage_width_ft: 20,
+                        ovr_has_sound_equipment: 1,
+                        ovr_arrival_time_type: 'no_earlier_than' });
+    check('a saved override of Yes shows its rows on load',
+          shown(w2, 'stage_width_ft') && shown(w2, 'sound_equipment_description')
+          && shown(w2, 'load_in_out_details'));
   }
 
   console.log(failures ? `\n${failures} FAILED` : '\nall ok');

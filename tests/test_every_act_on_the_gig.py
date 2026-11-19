@@ -727,8 +727,14 @@ def dispatch_spy(monkeypatch):
                         lambda host, port, user, pw, msg: sent_msgs.append(msg))
     monkeypatch.setattr(bes, "smtp_pooling_supported", lambda: False)
     monkeypatch.setattr(ed, "smtp_pooling_supported", lambda: False, raising=False)
+    # `**k` rather than a copy of the signature. 2026-11-19: this stub
+    # pinned the old three-argument shape, so adding `gig_id` made the real
+    # caller raise TypeError -- and `send_booking_emails` catches and logs,
+    # so the symptom was a booking email that silently never sent. A stub
+    # that mirrors a signature has to be updated with it; one that accepts
+    # anything cannot drift.
     monkeypatch.setattr(ed, "_fetch_venue_detail_vars",
-                        lambda db, venue_id, gig_notes=None: {})
+                        lambda db, venue_id, **k: {})
     monkeypatch.setattr(ed, "_pays_vars", lambda *a, **k: {})
     _Recorder.sent = []
     return {"calls": _Recorder.sent, "msgs": sent_msgs}

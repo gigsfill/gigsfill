@@ -1288,7 +1288,8 @@ def _send_hold_offer_email(db, gig_id: int, artist_id: int, token: str, is_remin
     try:
         from backend.services.email_dispatch import _fetch_venue_detail_vars
         _venue_vars = _fetch_venue_detail_vars(
-            db, gig["venue_id"], gig_notes=gig.get("notes") or ""
+            db, gig["venue_id"], gig_notes=gig.get("notes") or "",
+            gig_id=gig.get("id")
         )
         if _venue_vars:
             vars_dict.update(_venue_vars)
@@ -2672,7 +2673,9 @@ def _send_series_hold_offer_email(db, recurring_group_id: str, artist_id: int,
         _vid = (venue_row or {}).get("id")
         if _vid:
             _series_notes = (any_gig or {}).get("notes") or ""
-            _vv = _fetch_venue_detail_vars(db, _vid, gig_notes=_series_notes)
+            _vv = _fetch_venue_detail_vars(
+                db, _vid, gig_notes=_series_notes,
+                gig_id=(any_gig or {}).get('id'))
             if _vv:
                 vars_dict.update(_vv)
     except Exception as _sve:

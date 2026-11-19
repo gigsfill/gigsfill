@@ -137,6 +137,29 @@ def clean_payload(data: dict) -> dict:
     return out
 
 
+def feet(value) -> str:
+    """A stage dimension as a venue would write it: "20", not "20.0".
+
+    2026-11-19. `venues.stage_width_ft` is INTEGER and
+    `gigs.ovr_stage_width_ft` is REAL, so the moment an override actually
+    reached a renderer the same stage read "20ft x 16ft" from the venue and
+    "20.0ft x 16.0ft" from the gig. REAL is the better type -- a 16.5ft
+    stage is a real stage -- so the fix belongs in the rendering, and in one
+    place, because three separate call sites render these dimensions (the
+    email detail bag and two contract builders).
+
+    Returns "" for absent or unparseable, so callers can keep using a plain
+    truthiness check.
+    """
+    if value is None or str(value).strip() == "":
+        return ""
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        return str(value).strip()
+    return str(int(n)) if n == int(n) else (f"{n:g}")
+
+
 def apply_to_venue(db, gig_id, venue: dict) -> dict:
     """Overlay a gig's overrides onto a venue row fetched with `SELECT v.*`.
 
@@ -150,7 +173,18 @@ def apply_to_venue(db, gig_id, venue: dict) -> dict:
     from sqlalchemy import text as _text
     if not gig_id or venue is None:
         return dict(venue or {})
-    cols = ", ".join(OVR_PREFIX + f for f in FIELDS)
+    # `ovr_enabled` MUST be in this SELECT. `resolve()` keys the whole
+    # all-or-nothing decision off it, and a row that does not carry the
+    # column reads as `None` -> off -> every override silently ignored.
+    # 2026-11-19: it was missing, so this function returned the venue's
+    # defaults for every gig, always. That is the exact bug the module
+    # docstring warns about, inside the module itself -- and the path it
+    # broke is contract generation, where the rendered terms say either
+    # "Sound equipment provided" or "Performer shall provide their own",
+    # so a venue providing a PA for one night signed a contract saying it
+    # did not. `select_sql()` was correct throughout; only this twin was
+    # wrong, which is why nothing in artist search ever misbehaved.
+    cols = ", ".join([ENABLED_COL] + [OVR_PREFIX + f for f in FIELDS])
     try:
         row = db.execute(_text(f"SELECT {cols} FROM gigs WHERE id = :gid"),
                          {"gid": gig_id}).mappings().first()

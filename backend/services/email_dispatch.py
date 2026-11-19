@@ -233,8 +233,29 @@ def _maps_url(address: str) -> str:
     return f"https://www.google.com/maps/search/?api=1&query={quote(address)}"
 
 
-def _fetch_venue_detail_vars(db, venue_id, gig_notes=None):
-    """Fetch venue details and return human-readable template variables."""
+def _fetch_venue_detail_vars(db, venue_id, gig_notes=None, gig_id=None):
+    """Venue details as human-readable template variables.
+
+    **Pass `gig_id` whenever the email is about one gig.** Without it this
+    returns the venue's standing defaults, which is right for a venue-level
+    message (a radius blast advertising the room) and wrong for anything
+    describing a specific night.
+
+    2026-11-19, the owner: *"make sure email templates, like artist booked a
+    gig, venue notice that artist booked gig, etc... that we are using the
+    venue details from the gig modal if Venue user clicked the option 'This
+    gig differs from my usual venue setup'. i don't think we are currently."*
+    They were right. This read `FROM venues` alone, and it only ever took a
+    `venue_id`, so it had no way to see a per-gig override even in
+    principle. A venue providing a PA for one big night emailed the artist
+    "No — bring your own", and a venue NOT providing one on a night it
+    usually does emailed "Provided" — the worse direction, since the artist
+    turns up with nothing.
+
+    `services/gig_spec` is the one resolver for these sixteen fields, and
+    its docstring says so: *"Everything that reads a spec field must come
+    through here."* This is now one of those callers.
+    """
     try:
         v = db.execute(text("""
             SELECT venue_size,
@@ -249,6 +270,12 @@ def _fetch_venue_detail_vars(db, venue_id, gig_notes=None):
         """), {"vid": venue_id}).mappings().first()
         if not v:
             return {}
+        # The override, when this email is about one gig. Address and
+        # capacity are properties of the building and are not overridable,
+        # so they pass straight through.
+        if gig_id:
+            from backend.services.gig_spec import apply_to_venue
+            v = apply_to_venue(db, gig_id, dict(v))
 
         # Address — build multi-line string
         parts = []
@@ -282,7 +309,11 @@ def _fetch_venue_detail_vars(db, venue_id, gig_notes=None):
         # setup notes are irrelevant.
         if v.get('has_stage'):
             _parts = ['Yes']
-            _w, _d = v.get('stage_width_ft'), v.get('stage_depth_ft')
+            # `feet()` because the gig's override column is REAL where the
+            # venue's is INTEGER -- without it an overridden stage reads
+            # "20.0ft x 16.0ft" and the venue's own reads "20ft x 16ft".
+            from backend.services.gig_spec import feet as _feet
+            _w, _d = _feet(v.get('stage_width_ft')), _feet(v.get('stage_depth_ft'))
             if _w and _d:
                 _parts.append(f'{_w}ft x {_d}ft')
             _desc = (v.get('setup_location_description') or '').strip()
@@ -403,7 +434,8 @@ def send_booking_emails(db, gig_id_or_details, slot_id: int = None, skip_artist:
             return
 
         email_service = EmailService(db)
-        venue_vars = _fetch_venue_detail_vars(db, gig["venue_id"], gig_notes=gig.get("notes", ""))
+        venue_vars = _fetch_venue_detail_vars(
+            db, gig["venue_id"], gig_notes=gig.get("notes", ""), gig_id=gig_id)
         # 2026-08-21: pass Free Trial status through so booking-confirmation
         # templates can render a "no card charge — arrange payment directly"
         # note. Empty string when NOT on trial so {{#is_free_trial}} blocks
@@ -1121,7 +1153,8 @@ def send_gig_edited_emails(db, gig_id: int):
             return
 
         date_display = format_email_date(gig["date"])
-        venue_vars = _fetch_venue_detail_vars(db, gig["venue_id"], gig_notes=gig.get("notes", ""))
+        venue_vars = _fetch_venue_detail_vars(
+            db, gig["venue_id"], gig_notes=gig.get("notes", ""), gig_id=gig_id)
 
         base_vars = {
             "venue_name":   gig["venue_name"],
@@ -1524,7 +1557,9 @@ def send_approval_decision_emails(db, gig_details: dict, artist_id: int,
                         'styles':       ", ".join(x.strip() for x in (_g.get('styles') or '').split(',') if x.strip()),
                     }
                     if venue_id:
-                        _venue_extras = _fetch_venue_detail_vars(db, venue_id, gig_notes=_g.get('gig_notes') or '')
+                        _venue_extras = _fetch_venue_detail_vars(
+                            db, venue_id, gig_notes=_g.get('gig_notes') or '',
+                            gig_id=gig_id)
             except Exception as _xe:
                 logger.warning(f"[APPROVAL_DECISION_EMAIL] enrichment fetch failed: {_xe}")
 
