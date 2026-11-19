@@ -286,7 +286,7 @@ async function renderGigModal(data, callbacks = {}) {
                <a href="/app/venue-profile.html?venue_id=${data.venue_id}" target="_blank"
                   style="color:var(--accent-cyan,#06b6d4);text-decoration:none;"
                   onmouseover="this.style.textDecoration='underline'"
-                  onmouseout="this.style.textDecoration='none'">${_esc(data.venue_name)}</a><span class="vgd-link-slot" data-vgd-vid="${parseInt(data.venue_id,10)||0}" data-vgd-name="${_esc(data.venue_name||'')}"></span>
+                  onmouseout="this.style.textDecoration='none'">${_esc(data.venue_name)}</a><span class="vgd-link-slot" data-vgd-vid="${parseInt(data.venue_id,10)||0}" data-vgd-name="${_esc(data.venue_name||'')}" data-vgd-gid="${parseInt(data.id,10)||0}"></span>
              </div>`;
     if (data.address_line_1 || data.city) {
       html += `<div style="font-weight:600;color:var(--text-primary);">Location:</div>

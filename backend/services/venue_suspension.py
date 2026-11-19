@@ -171,20 +171,43 @@ def requeue_failed_charges(db, venue_id, note):
     return ids
 
 
-def reinstate_for_payment_method(db, venue_id, source):
-    """A usable payment method arrived. Undo the suspension completely.
+def lift_suspension(db, venue_id, source, note=None):
+    """Undo a suspension COMPLETELY: the flag *and* the money.
 
-    "Completely" is the part that was missing. Lifting `payment_status`
-    gave the venue its site back and left the artists unpaid, which is the
-    half of the problem the venue cannot see.
+    "Completely" is the part that kept being missed. Lifting
+    `payment_status` gave the venue its site back and left the artists
+    unpaid, because a `payment_failed` row is terminal and the sweep never
+    looks at it again. So every caller that decides a venue may trade
+    again comes through here, and nothing anywhere sets
+    `payment_status = 'active'` on its own.
 
-    Returns {"lifted": bool, "requeued": [txn ids]}. The caller commits.
+    Lifting is idempotent and safe on an already-active venue: the UPDATE
+    is guarded on `payment_status = 'suspended'`, and the re-queue is
+    worth running regardless — an admin may be clearing charges for a
+    venue that was never suspended at all.
+
+    `charge_attempts` is deliberately NOT reset. A venue coming back with
+    the same dead card is suspended again on the first failure instead of
+    getting three more tries at it, and the scheduler builds its
+    idempotency key from the attempt number, so a stale key is never
+    reused. An admin who genuinely wants to give a venue a clean run says
+    so explicitly through the refire endpoint.
+
+    The artists are NOT told here. They were warned that a night might not
+    be paid, and the honest moment to tell them otherwise is when the
+    money actually moves — the re-queued charge has not cleared yet, and
+    "all sorted" ahead of the charge is a promise this function cannot
+    keep. The settlement email is the one that closes that loop.
+
+    Returns {"lifted": bool, "requeued": [txn ids], "was_reason": str|None}.
+    The caller commits.
     """
     was = db.execute(
         text("SELECT payment_status, payment_suspension_reason "
              "FROM venues WHERE id = :v"),
         {"v": venue_id},
     ).mappings().first()
+    was_reason = was and was["payment_suspension_reason"] or None
     lifted = False
     if was and (was["payment_status"] or "active") == "suspended":
         db.execute(
@@ -196,13 +219,27 @@ def reinstate_for_payment_method(db, venue_id, source):
         )
         lifted = True
         logger.info("venue %s: suspension lifted (%s) — was: %s",
-                    venue_id, source, was["payment_suspension_reason"])
+                    venue_id, source, was_reason)
 
     requeued = requeue_failed_charges(
-        db, venue_id, f"Auto re-queue: payment method added ({source})")
+        db, venue_id, note or f"Auto re-queue: {source}")
     if requeued:
         _notify_admins_of_requeue(db, venue_id, requeued, source)
-    return {"lifted": lifted, "requeued": requeued}
+    return {"lifted": lifted, "requeued": requeued, "was_reason": was_reason}
+
+
+def reinstate_for_payment_method(db, venue_id, source):
+    """A usable payment method arrived. Undo the suspension completely.
+
+    The payment-method-shaped door into `lift_suspension`; both Stripe
+    paths (`save_venue_payment_method` for a card, the
+    `setup_intent.succeeded` webhook for ACH microdeposits) come through
+    here, and the wording of the re-queue note is what shows up in the
+    transaction's `notes`.
+    """
+    return lift_suspension(
+        db, venue_id, source,
+        note=f"Auto re-queue: payment method added ({source})")
 
 
 def _notify_admins_of_requeue(db, venue_id, txn_ids, source):

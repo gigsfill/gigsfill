@@ -474,7 +474,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         ${_titleStr ? `<div><span style="${labelStyle}">Event:</span> ${esc(_titleStr)}</div>` : ''}
         <div><span style="${labelStyle}">Date:</span> ${esc(gig.date)}</div>
         ${!isMultiSlot ? `<div><span style="${labelStyle}">Time:</span> ${formatTime12Hour(gig.start_time)} – ${formatTime12Hour(gig.end_time)}</div>` : ''}
-        <div><span style="${labelStyle}">Venue:</span> <a href="/app/venue-profile.html?venue_id=${gig.venue_id}" target="_blank" rel="noopener" style="color: var(--cyan); text-decoration: none;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">${esc(gig.venue_name)}</a><span class="vgd-link-slot" data-vgd-vid="${parseInt(gig.venue_id,10)||0}" data-vgd-name="${esc(gig.venue_name||'').replace(/"/g,'&quot;')}"></span></div>
+        <div><span style="${labelStyle}">Venue:</span> <a href="/app/venue-profile.html?venue_id=${gig.venue_id}" target="_blank" rel="noopener" style="color: var(--cyan); text-decoration: none;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">${esc(gig.venue_name)}</a><span class="vgd-link-slot" data-vgd-vid="${parseInt(gig.venue_id,10)||0}" data-vgd-name="${esc(gig.venue_name||'').replace(/"/g,'&quot;')}" data-vgd-gid="${parseInt(gig.id,10)||0}"></span></div>
         <div><span style="${labelStyle}">Location:</span> <span style="display:inline-block; line-height:1.5;">${locationHtml || 'N/A'}</span></div>
       </div>
     `;

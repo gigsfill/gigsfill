@@ -146,20 +146,91 @@
             ${upcoming || '—'}
           </td>
           <td style="color:var(--text-gray);font-size:0.72rem;">${_esc(_fmtTime(r.last_attempt_at))}</td>
-          <td>
+          <td style="white-space:nowrap;">
             <button class="payFlagsRequeueBtn" data-venue-id="${venueId}"
               data-vname="${_esc(r.venue_name || ('Venue #' + venueId))}"
               title="Reset this venue's failed charges to 'scheduled' so the next hourly sweep retries them. Does not call Stripe directly."
               style="padding:4px 10px;background:rgba(6,182,212,0.12);border:1px solid rgba(6,182,212,0.4);border-radius:5px;color:var(--cyan);cursor:pointer;font-size:0.7rem;font-weight:600;white-space:nowrap;">
               ↻ Re-queue
             </button>
-            <span class="payFlagsStatus" style="display:block;font-size:0.66rem;color:var(--text-gray);margin-top:3px;"></span>
+            ${suspended ? `
+            <button class="payFlagsLiftBtn" data-venue-id="${venueId}"
+              data-vname="${_esc(r.venue_name || ('Venue #' + venueId))}"
+              data-haspm="${r.has_payment_method ? '1' : '0'}"
+              title="Reactivate this venue AND re-queue what it owes. Lifting the flag on its own would hand the venue its site back and leave the artists unpaid, so this always does both. Does not call Stripe."
+              style="padding:4px 10px;margin-left:4px;background:rgba(34,197,94,0.12);border:1px solid rgba(34,197,94,0.45);border-radius:5px;color:#22c55e;cursor:pointer;font-size:0.7rem;font-weight:600;white-space:nowrap;">
+              ⬆ Lift
+            </button>` : ''}
+            <span class="payFlagsStatus" style="display:block;font-size:0.66rem;color:var(--text-gray);margin-top:3px;white-space:normal;max-width:190px;"></span>
           </td>
         </tr>`;
     }).join('');
 
     container.innerHTML = `<table class="data-table" style="width:100%;">${head}<tbody>${body}</tbody></table>`;
     _wireRequeue();
+    _wireLift();
+  }
+
+  // Lift a suspension by hand. Only rendered on a row that IS suspended --
+  // a RETRYING venue has nothing to lift, and offering the button there
+  // would imply the retry is a punishment rather than the normal path.
+  function _wireLift() {
+    document.querySelectorAll('.payFlagsLiftBtn').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const vid = parseInt(btn.getAttribute('data-venue-id'), 10);
+        const vname = btn.getAttribute('data-vname') || ('Venue #' + vid);
+        const hasPm = btn.getAttribute('data-haspm') === '1';
+        const statusEl = btn.parentElement.querySelector('.payFlagsStatus');
+
+        // One dialog, not two: it explains the consequence, carries the
+        // no-card warning where that applies, and doubles as the optional
+        // note. `null` is Cancel; an empty string is a deliberate "no note".
+        const warn = hasPm ? '' :
+          '\n\n⚠️  THIS VENUE HAS NO PAYMENT METHOD ON FILE. Lifting is ' +
+          'allowed, but it will be able to book artists it cannot be ' +
+          'charged for, and the next charge will fail.';
+        const note = window.prompt(
+          'Reactivate ' + vname + '?\n\n' +
+          'This lifts the suspension AND re-queues every charge it still ' +
+          'owes, so the artists waiting get paid when those clear. It does ' +
+          'not call Stripe, and it does not reset the attempt counter — the ' +
+          'same dead card suspends them again on the first failure.' + warn +
+          '\n\nOptional note (shown to the venue, recorded in the admin log):',
+          '');
+        if (note === null) return;
+
+        btn.disabled = true;
+        if (statusEl) { statusEl.textContent = 'Lifting…'; statusEl.style.color = 'var(--text-gray)'; }
+        try {
+          const res = await fetch(`/api/admin/venues/${vid}/lift-suspension`, {
+            method: 'POST', credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ reason: note })
+          });
+          if (!res.ok) {
+            let msg = `HTTP ${res.status}`;
+            try { const j = await res.json(); if (j && j.detail) msg = j.detail; } catch (_) {}
+            throw new Error(msg);
+          }
+          const j = await res.json();
+          if (statusEl) {
+            const bits = [j.lifted ? '✓ reactivated' : 'was already active'];
+            if (j.requeued) bits.push(`${j.requeued} re-queued`);
+            if (!j.payment_method_on_file) bits.push('still no card on file');
+            statusEl.textContent = bits.join(' · ');
+            statusEl.style.color = j.payment_method_on_file ? '#22c55e' : '#fbbf24';
+          }
+          // The row usually DISAPPEARS on refresh: this list holds venues
+          // that are suspended or carrying failed/retry charges, and a
+          // successful lift clears both. That is the correct feedback.
+          setTimeout(loadPaymentFlaggedVenues, 1600);
+        } catch (e) {
+          btn.disabled = false;
+          if (statusEl) { statusEl.textContent = String(e && e.message || 'Failed'); statusEl.style.color = '#f87171'; }
+          console.error('[flags] lift failed:', e);
+        }
+      });
+    });
   }
 
   function _wireRequeue() {

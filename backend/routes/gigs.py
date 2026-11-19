@@ -6348,7 +6348,6 @@ def _styled_page(icon: str, color: str, title: str, body: str,
     thing that resolves it -- a suspended venue sent to its calendar can
     only read the same no again.
     """
-    border = color.replace('#', '')
     return f'''<html>
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{title} — GigsFill</title>

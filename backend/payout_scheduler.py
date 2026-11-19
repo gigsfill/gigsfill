@@ -125,8 +125,10 @@ def venue_today(conn, venue_id, tz=None):
     helper `utils.get_venue_timezone_str` persists the derived zone back to
     the row and commits, and opening a `SessionLocal` inside this failure
     path is what caused the "database is locked" interleaving that silently
-    swallowed the second artist's warning. Resolution order matches that
-    helper minus the write-back; the platform zone is the last resort.
+    swallowed the second artist's warning. The resolution ORDER is shared
+    with that helper through `utils.venue_zone_name`, so the two readers
+    cannot drift; only the write-back is skipped. The platform zone is the
+    last resort.
     """
     name = None
     try:
@@ -134,10 +136,10 @@ def venue_today(conn, venue_id, tz=None):
                            (venue_id,)).fetchone()
         if row:
             keys = row.keys()
-            name = (row["timezone"] if "timezone" in keys else None) or None
-            if not name and "state" in keys and row["state"]:
-                from backend.utils import US_STATE_TIMEZONES
-                name = US_STATE_TIMEZONES.get(str(row["state"]).strip().upper())
+            from backend.utils import venue_zone_name
+            name = venue_zone_name(
+                row["timezone"] if "timezone" in keys else None,
+                row["state"] if "state" in keys else None)
     except Exception as err:
         logger.warning("venue %s timezone lookup failed: %s", venue_id, err)
     zone = None

@@ -3773,6 +3773,8 @@ def list_payment_flagged_venues(admin=Depends(check_admin), db=Depends(get_db)):
              GROUP BY g.venue_id
         )
         SELECT v.id AS venue_id, v.venue_name, v.city, v.state,
+               -- for the per-venue clock the upcoming-dates count uses
+               v.timezone,
                COALESCE(v.is_test, 0) AS is_test,
                COALESCE(v.payment_status, 'active') AS payment_status,
                v.payment_suspended_at, v.payment_suspension_reason,
@@ -3791,7 +3793,11 @@ def list_payment_flagged_venues(admin=Depends(check_admin), db=Depends(get_db)):
                 OR f.vid IS NOT NULL)
     """)).mappings().all()
 
+    from datetime import datetime as _dtm
+    from zoneinfo import ZoneInfo as _ZoneInfo
+
     from backend.services.billing_mode import card_required
+    from backend.utils import venue_zone_name
 
     out = []
     for r in rows:
@@ -3815,14 +3821,24 @@ def list_payment_flagged_venues(admin=Depends(check_admin), db=Depends(get_db)):
              ORDER BY a.name
         """), {"v": vid}).scalars().all()
 
+        # The venue's own clock, not SQLite's UTC one. `date('now')` is 5-8
+        # hours ahead of every US venue, so from about 4pm local this count
+        # dropped the gigs dated TOMORROW local -- and it sits next to the
+        # freeze-never-cancel tooltip claiming those artists have been
+        # warned. Same defect as the warning itself carried until
+        # 2026-11-19; see the "three clocks" note in CLAUDE.md.
+        _vz = venue_zone_name(r["timezone"] if "timezone" in r.keys() else None,
+                              r["state"])
+        _vtoday = _dtm.now(_ZoneInfo(_vz) if _vz
+                           else _ZoneInfo("America/Los_Angeles")).strftime("%Y-%m-%d")
         upcoming = db.execute(text("""
             SELECT COUNT(DISTINCT g.id) FROM gigs g
               JOIN gig_slots gs ON gs.gig_id = g.id
              WHERE g.venue_id = :v
-               AND date(g.date) > date('now')
+               AND date(g.date) > date(:today)
                AND gs.status IN ('booked', 'pending_contract')
                AND COALESCE(g.status, '') NOT IN ('cancelled', 'completed')
-        """), {"v": vid}).scalar() or 0
+        """), {"v": vid, "today": _vtoday}).scalar() or 0
 
         d = dict(r)
         d["unpaid_acts"] = list(acts)
@@ -3878,6 +3894,112 @@ def requeue_venue_failed_charges(venue_id: int, request: Request,
 
     return {"ok": True, "venue_id": venue_id, "requeued": len(ids),
             "transaction_ids": ids}
+
+
+@router.post("/api/admin/venues/{venue_id}/lift-suspension")
+def lift_venue_suspension(venue_id: int, request: Request, data: dict = None,
+                          admin=Depends(check_admin), db=Depends(get_db)):
+    """Lift a venue's payment suspension by hand, and collect what it owes.
+
+    2026-11-19, on the owner's instruction. Until now the only way out of
+    a suspension was for the venue to add a payment method: there was no
+    admin override at all, so a venue suspended by a decline that turned
+    out to be ours stayed locked out until it re-entered a card it had
+    already entered.
+
+    **Lifting is lift + re-queue, never lift alone.** That is the rule in
+    CLAUDE.md and the reason this goes through
+    `venue_suspension.lift_suspension` rather than issuing its own UPDATE:
+    a `payment_failed` row is terminal, so clearing the flag on its own
+    hands the venue its site back and leaves the artist unpaid for good.
+
+    Does NOT call Stripe and does NOT reset `charge_attempts`. The
+    scheduler is the only thing that mints a charge, so this cannot
+    double-charge, and a venue returning with the same dead card is
+    suspended again on the first failure rather than getting three fresh
+    attempts at it.
+
+    `payment_method_on_file` comes back so the caller can say plainly
+    whether this venue can actually pay now. Lifting without one is
+    allowed — an admin may be unblocking a venue that is about to add a
+    card, or clearing a suspension this platform caused — but it is the
+    case worth being loud about, because the venue walks away able to book
+    artists it still cannot be charged for.
+    """
+    data = data or {}
+    reason = (str(data.get("reason") or "").strip())[:300]
+
+    v = db.execute(text(
+        "SELECT venue_name, COALESCE(payment_status, 'active') AS payment_status, "
+        "payment_suspension_reason FROM venues "
+        "WHERE id = :v AND deleted_at IS NULL"
+    ), {"v": venue_id}).mappings().first()
+    if not v:
+        raise HTTPException(404, "Venue not found")
+
+    who = getattr(admin, "email", "admin")
+    from backend.services.venue_suspension import lift_suspension
+    result = lift_suspension(
+        db, venue_id, f"admin lift ({who})",
+        note=(f"Admin lift ({who})" + (f" \u2014 {reason}" if reason else "")))
+    db.commit()
+
+    pm = db.execute(text(
+        "SELECT stripe_payment_method_id FROM entity_payment_settings "
+        "WHERE entity_type = 'venue' AND entity_id = :v"
+    ), {"v": venue_id}).scalar()
+
+    # The venue's own feed, so the reactivation is not something only the
+    # admin can see. Deliberately not an artist notification -- see the
+    # note in `lift_suspension` about why "all sorted" before the charge
+    # clears is a promise we cannot keep.
+    if result["lifted"]:
+        try:
+            from backend.services.notification_service import create_notification
+            from backend.utils import get_all_entity_users
+            msg = ("A GigsFill admin has reactivated your venue"
+                   + (f": {reason}" if reason else ".")
+                   + " Your profile and gigs are visible again and you can "
+                     "post, book and approve as normal.")
+            if result["requeued"]:
+                msg += (f" {len(result['requeued'])} outstanding charge(s) "
+                        f"have been re-queued, so the artists waiting on "
+                        f"them will be paid once they clear.")
+            if not pm:
+                msg += (" You still have no payment method on file \u2014 add "
+                        "one in the Payments tab or the next charge will "
+                        "fail.")
+            for u in get_all_entity_users(db, "venue", venue_id):
+                create_notification(
+                    db, u["user_id"], "venue_payment_reactivated",
+                    "\u2705 Venue Reactivated", msg, venue_id=venue_id)
+            db.commit()
+        except Exception as err:
+            logger.warning("reactivation notice skipped for venue %s: %s",
+                           venue_id, err)
+
+    try:
+        from backend.utils import log_admin_action
+        log_admin_action(db, admin, "venue_lift_suspension",
+                         target_table="venues", target_id=venue_id,
+                         metadata={"venue_name": v["venue_name"],
+                                   "was_status": v["payment_status"],
+                                   "was_reason": result["was_reason"],
+                                   "reason": reason or None,
+                                   "requeued": result["requeued"],
+                                   "payment_method_on_file": bool(pm)},
+                         request=request)
+        db.commit()
+    except Exception as err:
+        logger.warning("lift audit log failed for venue %s: %s", venue_id, err)
+
+    return {"ok": True, "venue_id": venue_id,
+            "lifted": result["lifted"],
+            "already_active": not result["lifted"],
+            "was_reason": result["was_reason"],
+            "requeued": len(result["requeued"]),
+            "transaction_ids": result["requeued"],
+            "payment_method_on_file": bool(pm)}
 
 
 @router.put("/api/admin/venues/{venue_id}/fee-pct-override")

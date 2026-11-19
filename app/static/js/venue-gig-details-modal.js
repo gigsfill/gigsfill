@@ -14,7 +14,12 @@
  * that would 401 for them.
  *
  * Public API (window.venueGigDetails):
- *   showModal(venueId, venueName?) - opens the modal for a venue.
+ *   showModal(venueId, venueName?, gigId?) - opens the modal for a venue.
+ *                                    Pass gigId when the viewer is looking
+ *                                    at one gig: a gig can override the
+ *                                    venue's rig / arrival / tabs for that
+ *                                    night, and without it the artist reads
+ *                                    the venue's standing answers instead.
  *   mountLinks(root?)              - scans root (defaults to document)
  *                                    for .vgd-link-slot placeholders
  *                                    and fills them with the "(Venue
@@ -32,7 +37,10 @@
  * The link placeholder markup callers should emit inline after the
  * venue name:
  *   <span class="vgd-link-slot" data-vgd-vid="${vid}"
- *         data-vgd-name="${esc(vname)}"></span>
+ *         data-vgd-name="${esc(vname)}"
+ *         data-vgd-gid="${gid}"></span>
+ * `data-vgd-gid` is optional and should be set by any caller that has a
+ * gig in hand; omit it only on venue-level surfaces.
  * mountLinks() replaces the slot content in place.
  */
 (function () {
@@ -179,9 +187,25 @@
       rows.push(line('PRO Certified', '<span style="color:#22c55e;font-weight:600;">✓ Yes — venue holds public performance license(s)</span>'));
     }
 
-    return rows.length
-      ? rows.join('')
-      : `<div style="color:var(--text-muted);font-style:italic;padding:12px 0;">This venue hasn't filled in gig details yet.</div>`;
+    if (!rows.length) {
+      return `<div style="color:var(--text-muted);font-style:italic;padding:12px 0;">This venue hasn't filled in gig details yet.</div>`;
+    }
+    // Say so when these answers are THIS NIGHT's rather than the venue's
+    // usual ones. Without the caption an artist has no way to tell the two
+    // apart, and the difference is the whole reason a venue ticks the box:
+    // a PA laid on for one night, or not provided on a night it usually is.
+    // Keyed on the server's `gig_spec_applied`, which is true only when a
+    // field actually differs -- the form prefills from the venue, so a gig
+    // can carry a complete copy that matches, and captioning that as
+    // "differs" teaches artists to ignore the caption.
+    const banner = v.gig_spec_applied
+      ? `<div style="margin:0 0 12px;padding:8px 11px;background:rgba(251,191,36,0.08);border:1px solid rgba(251,191,36,0.3);border-radius:6px;font-size:0.75rem;color:#fbbf24;line-height:1.5;">
+           <strong>For this gig specifically.</strong> The venue has set this
+           night up differently from its usual arrangement, and the details
+           below are this night's.
+         </div>`
+      : '';
+    return banner + rows.join('');
   }
 
   // Every close goes through here, so the Escape handler is always unbound.
@@ -198,9 +222,15 @@
     }
   }
 
-  async function showModal(venueId, venueName) {
+  async function showModal(venueId, venueName, gigId) {
     const vid = parseInt(venueId, 10);
     if (!vid) return;
+    // A gig may override the venue's rig / arrival / tabs for one night
+    // ("This gig differs from my usual venue setup"). When we know which
+    // gig this was opened from, ask about THAT gig -- otherwise the artist
+    // reads the venue's standing answers, which is the wrong direction in
+    // the case that matters: "PA provided" on a night it is not.
+    const gid = parseInt(gigId, 10) || 0;
     _closeModal();
 
     const overlay = document.createElement('div');
@@ -243,12 +273,19 @@
     // Fetch + render. Cached per venue for the session so re-opening
     // the same modal is instant.
     try {
-      let v = CACHE.venue[vid];
+      // Keyed per (venue, gig), NOT per venue. A single key would serve
+      // one gig's overridden spec as the venue's own answers the next time
+      // the modal opened from anywhere else -- which would spread the very
+      // bug the gig id was added to fix.
+      const ckey = vid + ':' + gid;
+      let v = CACHE.venue[ckey];
       if (!v) {
-        const res = await fetch(`/api/venues/${vid}/public`, { credentials: 'include' });
+        const res = await fetch(
+          `/api/venues/${vid}/public` + (gid ? `?gig_id=${gid}` : ''),
+          { credentials: 'include' });
         if (!res.ok) throw new Error('venue lookup failed');
         v = await res.json();
-        CACHE.venue[vid] = v;
+        CACHE.venue[ckey] = v;
       }
       if (v.venue_name) shell.querySelector('#vgdTitle').textContent = v.venue_name;
       if (!v.viewer_is_artist) {
@@ -278,6 +315,11 @@
       if (!artist) return;  // leave empty — no link for venue-only viewers
       const vid = parseInt(slot.dataset.vgdVid, 10);
       const vname = slot.dataset.vgdName || '';
+      // Optional: emitters that know which gig the link sits on set this,
+      // so the modal can describe THIS night rather than the venue's usual
+      // setup. Absent on venue-level surfaces, where the venue's standing
+      // answers are the correct thing to show.
+      const gid = parseInt(slot.dataset.vgdGid, 10) || 0;
       if (!vid) return;
       const a = document.createElement('a');
       a.href = 'javascript:void(0)';
@@ -285,7 +327,7 @@
       a.style.cssText = 'margin-left:8px;font-size:0.78rem;color:var(--cyan);text-decoration:none;font-style:italic;cursor:pointer;';
       a.addEventListener('mouseenter', () => a.style.textDecoration = 'underline');
       a.addEventListener('mouseleave', () => a.style.textDecoration = 'none');
-      a.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); showModal(vid, vname); });
+      a.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); showModal(vid, vname, gid); });
       slot.appendChild(a);
     });
   }

@@ -356,6 +356,18 @@ def _seed_charges(path):
            20000, 22000, 20000, 2000, 1, NULL, NULL),
           (87106, 8702, NULL, 'venue_charge', 'payment_cancelled',
            15000, 16500, 15000, 1500, 0, NULL, NULL);
+        -- And put 8902 BACK to suspended. Without this the fixture reseeds
+        -- the transactions but not the venue, so the first test to lift the
+        -- suspension silently changed the starting state for every test
+        -- after it -- the suite passed only in the order it happened to be
+        -- written in. Found 2026-11-19 while adding the admin lift, whose
+        -- tests ran last and so inherited an already-active venue.
+        UPDATE venues
+           SET payment_status = 'suspended',
+               payment_suspended_at = '2026-11-17 10:00:00',
+               payment_suspension_reason =
+                   'Payment failed: Your card was declined.'
+         WHERE id = 8902;
     """)
     conn.commit()
     conn.close()
@@ -514,7 +526,13 @@ def test_an_active_venue_adding_a_card_is_not_announced(charges):
     charges.commit()
     out = reinstate_for_payment_method(charges, 8901, "card saved")
     charges.commit()
-    assert out == {"lifted": False, "requeued": []}
+    # `was_reason` joined the contract on 2026-11-19 so the admin lift can
+    # report what it cleared. Asserted key by key rather than as a whole
+    # dict: a new informational key should not fail this test, but a change
+    # to either of the two that callers branch on must.
+    assert out["lifted"] is False
+    assert out["requeued"] == []
+    assert out["was_reason"] is None
     assert charges.execute(text(
         "SELECT COUNT(*) FROM notifications "
         "WHERE notification_type = 'admin_venue_reinstated'")).scalar() == 0
@@ -1155,6 +1173,7 @@ def _code_of(fn_name, module="payout_scheduler"):
     """
     import ast as _a
 
+    # `module` may be a nested path like "routes/admin".
     tree = _a.parse((ROOT / "backend" / f"{module}.py").read_text())
     fn = next(n for n in _a.walk(tree)
               if isinstance(n, _a.FunctionDef) and n.name == fn_name)
@@ -1341,3 +1360,419 @@ def test_the_venue_clock_never_writes_to_the_database():
     assert "get_venue_timezone_str" not in _ast.dump(_code_of("venue_today")), (
         "the ORM helper commits; this path must stay read-only")
     assert "SessionLocal" not in _ast.dump(_code_of("venue_today"))
+
+
+# ══ 11. the admin lift ═══════════════════════════════════════════════════
+#
+# 2026-11-19, the owner: *"yes add the admin button"*. Until now the only
+# exit from a suspension was the venue adding a payment method, so a venue
+# suspended by a decline that turned out to be ours stayed locked out until
+# it re-entered a card it had already entered.
+#
+# The rule the endpoint exists to respect is the one in CLAUDE.md: lifting
+# is lift AND re-queue, never lift alone, because `payment_failed` is
+# terminal and clearing the flag by itself hands the venue its site back
+# and leaves the artist unpaid for good.
+
+
+def test_the_admin_lift_lifts_and_requeues_together(charges):
+    from sqlalchemy import text
+
+    from backend.services.venue_suspension import lift_suspension
+    out = lift_suspension(charges, 8902, "admin lift (a@b.c)")
+    charges.commit()
+    assert out["lifted"] is True
+    # A superset, not an exact list: other tests in this module seed their
+    # own failing charges on 8902, so pinning the exact set would just be
+    # pinning the order this file is written in. What matters is that BOTH
+    # owed rows came back and the other venue's did not.
+    assert {87101, 87102} <= set(out["requeued"]), (
+        "lifting without re-queuing is the bug this is built to avoid")
+    assert 87103 not in out["requeued"], "that is a different venue's charge"
+    assert _status(charges, 87101)["status"] == "scheduled"
+    assert _status(charges, 87102)["status"] == "scheduled"
+    assert _status(charges, 87103)["status"] == "payment_failed"
+    # Terminal -> scheduled, but the attempt counter rides along untouched.
+    assert _status(charges, 87101)["charge_attempts"] == 3
+    assert out["was_reason"], "the old reason should be reported back"
+    v = charges.execute(text(
+        "SELECT payment_status, payment_suspended_at, payment_suspension_reason "
+        "FROM venues WHERE id = 8902")).mappings().first()
+    assert v["payment_status"] == "active"
+    assert v["payment_suspended_at"] is None
+    assert v["payment_suspension_reason"] is None
+
+
+def test_the_lift_does_not_reset_the_attempt_counter(charges):
+    """A venue coming back with the same dead card is suspended again on the
+    first failure, not given three fresh tries at it. The scheduler also
+    builds its idempotency key from the attempt number, so a stale key is
+    never reused."""
+    from sqlalchemy import text
+
+    from backend.services.venue_suspension import lift_suspension
+    before = charges.execute(text(
+        "SELECT charge_attempts FROM transactions WHERE id = 87101")).scalar()
+    lift_suspension(charges, 8902, "admin lift")
+    charges.commit()
+    after = charges.execute(text(
+        "SELECT charge_attempts FROM transactions WHERE id = 87101")).scalar()
+    assert after == before, "charge_attempts must survive a lift untouched"
+
+
+def test_the_lift_is_idempotent_on_an_already_active_venue(charges):
+    """Pressing it twice, or on a venue that recovered by itself a moment
+    earlier, must not raise and must not invent a second notification."""
+    from sqlalchemy import text
+
+    from backend.services.venue_suspension import lift_suspension
+    first = lift_suspension(charges, 8902, "admin lift")
+    charges.commit()
+    second = lift_suspension(charges, 8902, "admin lift")
+    charges.commit()
+    assert first["lifted"] is True
+    assert second["lifted"] is False, "the second press lifted nothing"
+    assert second["requeued"] == [], "and had nothing left to re-queue"
+    assert charges.execute(text(
+        "SELECT payment_status FROM venues WHERE id = 8902")).scalar() == "active"
+
+
+def test_the_note_reaches_the_transaction_notes(charges):
+    """So the reason a charge was put back is readable on the row itself,
+    months later, next to the decline that preceded it."""
+    from sqlalchemy import text
+
+    from backend.services.venue_suspension import lift_suspension
+    lift_suspension(charges, 8902, "admin lift (boss@gigsfill.com)",
+                    note="Admin lift (boss@gigsfill.com) — our bug, not theirs")
+    charges.commit()
+    notes = charges.execute(text(
+        "SELECT notes FROM transactions WHERE id = 87101")).scalar() or ""
+    assert "boss@gigsfill.com" in notes
+    assert "our bug, not theirs" in notes
+
+
+def test_reinstate_for_payment_method_still_routes_through_the_lift():
+    """The card and ACH paths must not grow their own copy of "lifting".
+    A second implementation is how one of them ends up lifting the flag
+    without re-queuing -- the exact half-fix this module exists to stop."""
+    import ast as _ast
+
+    tree = _ast.parse((ROOT / "backend" / "services"
+                       / "venue_suspension.py").read_text())
+    fn = next(n for n in _ast.walk(tree)
+              if isinstance(n, _ast.FunctionDef)
+              and n.name == "reinstate_for_payment_method")
+    body = [n for n in fn.body
+            if not (isinstance(n, _ast.Expr)
+                    and isinstance(getattr(n, "value", None), _ast.Constant))]
+    assert len(body) == 1 and isinstance(body[0], _ast.Return), (
+        "it should do nothing but delegate")
+    assert any(isinstance(n, _ast.Call)
+               and getattr(n.func, "id", "") == "lift_suspension"
+               for n in _ast.walk(body[0]))
+
+
+# The two places outside `lift_suspension` that set a venue active, and the
+# reason each is safe. Both are scoped by `payment_suspension_reason` so
+# neither can clear a suspension caused by a FAILED CHARGE -- which is the
+# only kind with an unpaid artist behind it:
+#
+#   billing_mode.clear_no_card_suspension  -- whitelisted to the three
+#       card-ABSENCE reasons. A venue that never had a card was never
+#       charged, so there is nothing to re-queue, and it only runs when
+#       `card_required` has become false anyway (demo / free trial).
+#   self_pay_billing                       -- `LIKE 'Self-pay%'`, so only a
+#       suspension its own monthly invoice caused.
+#
+# `_handle_charge_failure` stores its reason as `"Payment failed: {reason}"`,
+# and that prefix is what keeps it outside both filters -- including for the
+# no-card charge failure, whose bare text would otherwise match the
+# whitelist exactly.
+_REASON_SCOPED_REACTIVATORS = {
+    "services/billing_mode.py",
+    "services/self_pay_billing.py",
+}
+
+
+def test_nothing_new_reactivates_a_venue_without_scoping_the_reason():
+    """Setting `payment_status = 'active'` outside `lift_suspension` hands a
+    venue its site back with its charges still terminal. The two existing
+    sites are allowed because each restricts `payment_suspension_reason`;
+    a third site, or either of these losing its filter, fails here."""
+    found = {}
+    for path in sorted((ROOT / "backend").rglob("*.py")):
+        if path.name == "venue_suspension.py":
+            continue
+        rel = str(path.relative_to(ROOT / "backend"))
+        src = path.read_text()
+        for i, line in enumerate(src.splitlines(), start=1):
+            # Strip comments: a line EXPLAINING that this is the only
+            # reactivation site is not a reactivation site. Six separate
+            # assertions in this session have been fooled by exactly that.
+            bare = line.split("#")[0]
+            if "payment_status = 'active'" in bare or \
+               'payment_status = "active"' in bare:
+                found.setdefault(rel, []).append(i)
+
+    assert set(found) == _REASON_SCOPED_REACTIVATORS, (
+        f"unexpected reactivation site(s): {sorted(set(found) - _REASON_SCOPED_REACTIVATORS)}; "
+        f"missing: {sorted(_REASON_SCOPED_REACTIVATORS - set(found))}")
+
+    # ...and each must still constrain which suspension it may clear.
+    for rel in found:
+        src = (ROOT / "backend" / rel).read_text()
+        i = src.index("payment_status = 'active'")
+        stmt = src[i:i + 700]
+        assert "payment_suspension_reason" in stmt, (
+            f"{rel} reactivates a venue without scoping the reason, so it "
+            f"can now clear a failed-charge suspension and leave the artist "
+            f"unpaid")
+        assert ("LIKE" in stmt or "IN (" in stmt), (
+            f"{rel} mentions the reason but does not restrict on it")
+
+
+def test_the_failed_charge_reason_cannot_match_the_no_card_whitelist():
+    """The behavioural half of the test above, and the part that is easy to
+    get wrong: the scheduler calls `_handle_charge_failure` with the literal
+    reason "No payment card on file", which IS in
+    `NO_CARD_SUSPENSION_REASONS`. It is only the stored `"Payment failed: "`
+    prefix that keeps a real charge failure out of the no-card filter. Drop
+    the prefix and `clear_no_card_suspension` starts lifting suspensions
+    that have unpaid artists behind them."""
+    from backend.services.billing_mode import NO_CARD_SUSPENSION_REASONS
+
+    src = (ROOT / "backend" / "payout_scheduler.py").read_text()
+    assert 'f"Payment failed: {reason}"' in src, (
+        "the stored reason must stay prefixed")
+    for bare in NO_CARD_SUSPENSION_REASONS:
+        assert f"Payment failed: {bare}" not in NO_CARD_SUSPENSION_REASONS
+
+
+# ── the endpoint around it ───────────────────────────────────────────────
+
+def test_the_lift_endpoint_is_admin_gated():
+    """The whole point of the button is that only an admin may press it.
+    A venue that could lift its own suspension would make the gate
+    decorative again."""
+    from backend.routes.admin import check_admin, router
+    route = next(r for r in router.routes
+                 if getattr(r, "path", "")
+                 == "/api/admin/venues/{venue_id}/lift-suspension")
+    assert "POST" in route.methods, "lifting is a state change, not a GET"
+    assert any(d.call is check_admin for d in route.dependant.dependencies), (
+        "not admin-gated")
+
+
+def test_the_requeue_endpoint_is_admin_gated_too():
+    """Its sibling, asserted here because the two are easy to add in a
+    pair and gate only one."""
+    from backend.routes.admin import check_admin, router
+    route = next(r for r in router.routes
+                 if getattr(r, "path", "")
+                 == "/api/admin/venues/{venue_id}/requeue-failed-charges")
+    assert "POST" in route.methods
+    assert any(d.call is check_admin for d in route.dependant.dependencies)
+
+
+class _FakeRequest:
+    client = None
+    headers = {}
+
+
+def test_the_endpoint_reports_whether_the_venue_can_actually_pay(charges):
+    """`payment_method_on_file` is the one thing the admin cannot see from
+    the row they just cleared, and the case that matters: a lifted venue
+    with no card walks away able to book artists it cannot be charged for.
+    """
+    from types import SimpleNamespace
+
+    from backend.routes.admin import lift_venue_suspension
+    out = lift_venue_suspension(
+        8902, _FakeRequest(), {"reason": "our bug"},
+        admin=SimpleNamespace(id=8807, email="boss@gigsfill.com"), db=charges)
+    assert out["ok"] is True
+    assert out["lifted"] is True
+    assert out["already_active"] is False
+    assert out["requeued"] >= 2
+    assert out["payment_method_on_file"] is False, (
+        "this seeded venue has no payment method, and the endpoint must say so")
+    assert "declined" in (out["was_reason"] or "")
+
+
+def test_the_endpoint_404s_on_a_venue_that_is_not_there(charges):
+    from types import SimpleNamespace
+
+    import pytest as _pt
+    from fastapi import HTTPException
+
+    from backend.routes.admin import lift_venue_suspension
+    with _pt.raises(HTTPException) as e:
+        lift_venue_suspension(
+            999777, _FakeRequest(), {},
+            admin=SimpleNamespace(id=8807, email="a@b.c"), db=charges)
+    assert e.value.status_code == 404
+
+
+def test_the_endpoint_tells_the_venue_and_warns_about_the_missing_card(charges):
+    """The venue's own feed, because a reactivation only the admin can see
+    leaves the venue staring at a site that silently started working."""
+    from types import SimpleNamespace
+
+    from sqlalchemy import text
+
+    from backend.routes.admin import lift_venue_suspension
+    lift_venue_suspension(
+        8902, _FakeRequest(), {"reason": "our bug, not yours"},
+        admin=SimpleNamespace(id=8807, email="boss@gigsfill.com"), db=charges)
+    rows = charges.execute(text(
+        "SELECT user_id, title, message FROM notifications "
+        "WHERE notification_type = 'venue_payment_reactivated'")).mappings().all()
+    assert [r["user_id"] for r in rows] == [8802], "the venue's owner, nobody else"
+    msg = rows[0]["message"]
+    assert "our bug, not yours" in msg
+    assert "re-queued" in msg
+    assert "no payment method on file" in msg, (
+        "the one warning that must survive a lift without a card")
+
+
+def test_an_already_active_venue_is_reported_not_announced(charges):
+    """Pressing Lift on a venue that recovered a moment earlier must say so
+    plainly and must NOT tell the venue it was just reactivated."""
+    from types import SimpleNamespace
+
+    from sqlalchemy import text
+
+    from backend.routes.admin import lift_venue_suspension
+    admin = SimpleNamespace(id=8807, email="boss@gigsfill.com")
+    lift_venue_suspension(8902, _FakeRequest(), {}, admin=admin, db=charges)
+    before = charges.execute(text(
+        "SELECT COUNT(*) FROM notifications "
+        "WHERE notification_type = 'venue_payment_reactivated'")).scalar()
+    out = lift_venue_suspension(8902, _FakeRequest(), {}, admin=admin, db=charges)
+    after = charges.execute(text(
+        "SELECT COUNT(*) FROM notifications "
+        "WHERE notification_type = 'venue_payment_reactivated'")).scalar()
+    assert out["lifted"] is False
+    assert out["already_active"] is True
+    assert after == before, "the second press announced a reactivation twice"
+
+
+# ── the button ───────────────────────────────────────────────────────────
+
+def _flags_js():
+    return (ROOT / "app" / "static" / "js" / "admin-flags.js").read_text()
+
+
+def _flags_code():
+    """admin-flags.js with comments stripped. The seventh time in this
+    session that a negative assertion would otherwise have matched the
+    comment explaining the choice."""
+    import re as _re
+    src = _flags_js()
+    src = _re.sub(r"/\*.*?\*/", "", src, flags=_re.S)
+    return "\n".join(l.split("//")[0] for l in src.splitlines())
+
+
+def test_the_lift_button_exists_and_calls_the_right_endpoint():
+    code = _flags_code()
+    assert "payFlagsLiftBtn" in code
+    assert "/lift-suspension" in code
+    assert "method: 'POST'" in code
+
+
+def test_the_lift_button_is_only_offered_on_a_suspended_row():
+    """A RETRYING venue has nothing to lift, and offering the button there
+    would imply the retry is a punishment rather than the normal path."""
+    code = _flags_code()
+    i = code.index("payFlagsLiftBtn")
+    # The button is inside a `${suspended ? ... : ''}` arm.
+    before = code[max(0, i - 400):i]
+    assert "${suspended ?" in before, (
+        "the Lift button must be conditional on the row being suspended")
+
+
+def test_the_button_warns_when_there_is_no_card_on_file():
+    """The case where lifting hands a venue the ability to book artists it
+    cannot be charged for. The admin has to be told before they press it,
+    not after."""
+    code = _flags_code()
+    assert "data-haspm" in code, "the row must carry whether a card exists"
+    assert "NO PAYMENT METHOD ON FILE" in code
+    # And the server's answer is what the result line reports, not the
+    # stale value the row was rendered with.
+    assert "j.payment_method_on_file" in code
+
+
+def test_the_button_says_it_requeues_as_well_as_lifts():
+    """An admin who believes this only un-hides the venue will not realise
+    it also puts money back in front of the scheduler."""
+    code = _flags_code()
+    i = code.index("payFlagsLiftBtn")
+    block = code[i:i + 2600]
+    assert "re-queues" in block or "re-queue" in block
+    assert "does not reset" in block, (
+        "the attempt counter behaviour is the surprising part and belongs "
+        "in the confirmation")
+
+
+def test_the_cancel_path_does_nothing():
+    """`window.prompt` returns null on Cancel and '' on an empty OK. Testing
+    truthiness instead of `=== null` would make Cancel-with-no-note fire
+    the lift anyway."""
+    code = _flags_code()
+    i = code.index("payFlagsLiftBtn")
+    block = code[i:i + 2600]
+    assert "=== null" in block, (
+        "Cancel must be distinguished from an empty note")
+
+
+def test_admin_flags_js_is_cache_busted_past_the_build_without_the_button():
+    import re as _re
+    html = (ROOT / "app" / "admin.html").read_text()
+    m = _re.search(r"admin-flags\.js\?v=(\d+)", html)
+    assert m, "admin-flags.js must carry a cache-buster"
+    assert int(m.group(1)) >= 5, (
+        f"v={m.group(1)} is the build without the Lift button; a fix nobody "
+        f"receives is not a fix")
+
+
+# ── the Venue Flags count is on the venue's clock too ────────────────────
+
+def test_the_upcoming_dates_count_is_not_on_the_utc_clock():
+    """The count sits directly beneath a tooltip saying freeze-never-cancel
+    and that those artists have been warned. It was reading
+    `date(g.date) > date('now')` -- the same UTC comparison that made the
+    warning itself miss tomorrow's gig -- so the number and the claim could
+    disagree in exactly the window where it mattered."""
+    sql = _strings_in("list_payment_flagged_venues", module="routes/admin")
+    assert "COUNT(DISTINCT g.id)" in sql, "scanned the wrong function"
+    assert "date('now')" not in sql, "back on the UTC clock"
+    assert "date(:today)" in sql, "the cutoff must be a bound parameter"
+
+
+def test_the_flags_query_selects_what_the_clock_needs():
+    """`venue_zone_name` reads `timezone` then falls back to `state`. The
+    SELECT has to carry both, or every venue silently lands on the
+    platform default and the fix above does nothing."""
+    sql = _strings_in("list_payment_flagged_venues", module="routes/admin")
+    assert "v.timezone" in sql
+    assert "v.state" in sql
+
+
+def test_the_zone_resolution_rule_lives_in_exactly_one_place():
+    """Two readers -- a SQLAlchemy session and a raw sqlite connection --
+    but one rule. A local copy of a resolution order is correct exactly
+    until the real one is tightened, which is the lesson from
+    `flyers.check_venue_access`."""
+    import ast as _ast
+
+    for module, fn in (("payout_scheduler", "venue_today"),
+                       ("routes/admin", "list_payment_flagged_venues")):
+        code = _code_of(fn, module=module)
+        assert any(isinstance(n, _ast.Call)
+                   and getattr(n.func, "id", "") == "venue_zone_name"
+                   for n in _ast.walk(code)), f"{module}.{fn} rolls its own"
+        # And neither reimplements the state lookup inline.
+        assert "US_STATE_TIMEZONES" not in _ast.dump(code), (
+            f"{module}.{fn} has its own copy of the state map")

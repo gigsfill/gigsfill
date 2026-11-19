@@ -231,7 +231,7 @@ def list_public_venues(request: Request, db=Depends(get_db)):
 # v97: Public single venue endpoint for profile viewing
 @router.get("/api/venues/{venue_id}/public")
 @limiter.limit("60/minute")
-def get_venue_public(venue_id: int, request: Request,
+def get_venue_public(venue_id: int, request: Request, gig_id: int = None,
                      user=Depends(get_optional_user), db=Depends(get_db)):
     """Public endpoint to view any venue profile.
 
@@ -249,6 +249,21 @@ def get_venue_public(venue_id: int, request: Request,
     visitors see the current lean public view. Uses `get_optional_user`
     (returns None for anonymous) + a one-shot query that returns true
     when the caller owns or is an entity_user of at least one artist.
+
+    2026-11-19: **pass `gig_id` whenever the caller is looking at one
+    gig.** The sixteen spec fields are read `FROM venues` here, which is
+    exactly what `services/gig_spec` exists to prevent: a venue that ticks
+    "this gig differs from my usual venue setup" was still described to the
+    artist by its standing answers. An artist opening "Venue Gig Details"
+    from a gig with a PA laid on for the night read "bring your own", and
+    worse in the other direction -- "PA provided" on a night it was not,
+    so they arrive with nothing. Same bug as the booking emails carried
+    until earlier today; this was the surface left over, flagged then
+    because it is reached from six places and needed the gig threading
+    through rather than a patch.
+
+    The gig must belong to THIS venue. Without that check a crafted
+    `gig_id` would paint another venue's overrides onto this one's profile.
     """
     row = db.execute(
         text("""
@@ -338,6 +353,31 @@ def get_venue_public(venue_id: int, request: Request,
 
     out = dict(row)
     out["viewer_is_artist"] = viewer_is_artist
+    # The gig's own spec, when the caller named a gig and may see the spec
+    # at all. Applied BEFORE the non-artist strip below, so this adds no
+    # field a non-artist did not already have stripped.
+    out["gig_spec_applied"] = False
+    if gig_id and viewer_is_artist:
+        try:
+            _owns = db.execute(
+                text("SELECT 1 FROM gigs WHERE id = :g AND venue_id = :v"),
+                {"g": int(gig_id), "v": venue_id},
+            ).first()
+            if _owns:
+                from backend.services.gig_spec import FIELDS as _SPEC_FIELDS
+                from backend.services.gig_spec import apply_to_venue
+                _before = dict(out)
+                out = apply_to_venue(db, int(gig_id), out)
+                # Whether anything actually DIFFERS, not merely whether the
+                # venue ticked the box: the form prefills from the venue, so
+                # a gig can carry a complete copy that happens to match. The
+                # UI uses this to caption the panel, and captioning an
+                # identical spec as "differs" teaches artists to ignore it.
+                out["gig_spec_applied"] = any(
+                    out.get(f) != _before.get(f) for f in _SPEC_FIELDS)
+        except Exception as _spec_err:
+            logger.warning("gig spec overlay skipped for venue %s gig %s: %s",
+                           venue_id, gig_id, _spec_err)
     # 2026-08-21: expose Free Trial state so the gig modal can render a
     # "GigsFill isn't processing payment — arrange directly with venue"
     # banner BEFORE the artist books, not just in Payments history after.

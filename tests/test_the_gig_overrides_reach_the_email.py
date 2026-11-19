@@ -369,3 +369,163 @@ def test_the_formatter_handles_what_the_columns_can_hold():
     assert feet("") == ""
     # Garbage passes through rather than raising: this renders an email.
     assert feet("abc") == "abc"
+
+
+# ══ the artist-facing modal ══════════════════════════════════════════════
+#
+# Flagged on 2026-11-19a and fixed on the owner's instruction the same day:
+# *"fix anything else you found."* The shared "Venue Gig Details" modal is
+# reached from the gig modal on both calendars and from the public gig list,
+# and it read `/api/venues/{id}/public` with no gig context at all. So the
+# fix that got the overrides into the booking emails stopped exactly at the
+# surface an artist looks at BEFORE booking.
+#
+# The endpoint selects the sixteen spec fields `FROM venues`, which is the
+# pattern `gig_spec`'s own docstring exists to forbid.
+
+
+def _public(db, user, gig_id=None):
+    from types import SimpleNamespace
+
+    from backend.routes.venues import get_venue_public
+    fn = getattr(get_venue_public, "__wrapped__", get_venue_public)
+    return fn(VENUE, SimpleNamespace(client=None, headers={}),
+              gig_id=gig_id, user=user, db=db)
+
+
+@pytest.fixture
+def artist_user(db):
+    """An artist viewer, because the spec fields are stripped for anybody
+    else — that gate predates this and must keep working."""
+    from types import SimpleNamespace
+    db.execute(text("""INSERT OR IGNORE INTO users
+                       (id, first_name, last_name, email, password)
+                       VALUES (7301, 'Ari', 'Player', 'a@ovr.test', 'h')"""))
+    db.execute(text("""INSERT OR IGNORE INTO artists (id, user_id, name, city, state)
+                       VALUES (7302, 7301, 'The Openers', 'Austin', 'TX')"""))
+    db.commit()
+    return SimpleNamespace(id=7301)
+
+
+def test_the_modal_payload_describes_the_night_when_given_a_gig(db, artist_user):
+    out = _public(db, artist_user, gig_id=GIG_OVR)
+    assert out["viewer_is_artist"] is True
+    assert out["gig_spec_applied"] is True
+    # The venue says no PA; this night has one. The old behaviour told the
+    # artist to bring their own.
+    assert out["has_sound_equipment"] in (1, True)
+    assert out["sound_equipment_description"] == "Full PA + 4 monitors"
+    assert out["has_stage"] in (1, True)
+    assert out["arrival_time_type"] == "no_earlier_than"
+    assert str(out["arrival_no_earlier_than_hour"]) == "5"
+
+
+def test_the_worse_direction_is_covered_here_too(db, artist_user):
+    """A venue that normally provides a PA and is NOT providing one for a
+    particular night. This is the direction that strands the artist: they
+    read "provided", turn up with nothing, and there is nothing."""
+    db.execute(text("""UPDATE venues SET has_sound_equipment = 1,
+                         sound_equipment_description = 'House PA provided'
+                       WHERE id = :v"""), {"v": VENUE})
+    db.execute(text("""INSERT OR IGNORE INTO gigs
+            (id, venue_id, date, start_time, end_time, pay, status,
+             ovr_enabled, ovr_has_sound_equipment,
+             ovr_sound_equipment_description)
+            VALUES (7399, :v, '2026-12-22', '20:00', '23:00', 300, 'booked',
+                    1, 0, 'Bring your own — house PA is out for repair')"""),
+              {"v": VENUE})
+    db.commit()
+    try:
+        out = _public(db, artist_user, gig_id=7399)
+        assert out["has_sound_equipment"] in (0, False)
+        assert "repair" in (out["sound_equipment_description"] or "")
+        assert out["gig_spec_applied"] is True
+    finally:
+        db.execute(text("""UPDATE venues SET has_sound_equipment = 0,
+                             sound_equipment_description = 'Bring your own PA'
+                           WHERE id = :v"""), {"v": VENUE})
+        db.commit()
+
+
+def test_without_a_gig_it_is_still_the_venues_standing_answers(db, artist_user):
+    """The venue profile's own Gig Details tab has no gig and must not
+    acquire one. Its answers describe the room."""
+    out = _public(db, artist_user)
+    assert out["gig_spec_applied"] is False
+    assert out["has_sound_equipment"] in (0, False)
+    assert out["sound_equipment_description"] == "Bring your own PA"
+
+
+def test_a_plain_gig_reports_no_override_so_the_caption_stays_off(db, artist_user):
+    out = _public(db, artist_user, gig_id=GIG_PLAIN)
+    assert out["gig_spec_applied"] is False
+    assert out["has_sound_equipment"] in (0, False)
+
+
+def test_another_venues_gig_cannot_repaint_this_venue(db, artist_user):
+    """Without the ownership check a crafted `gig_id` would paint any gig's
+    overrides onto any venue's public profile."""
+    db.execute(text("""INSERT OR IGNORE INTO users
+                       (id, first_name, last_name, email, password)
+                       VALUES (7401, 'Other', 'Owner', 'o@ovr.test', 'h')"""))
+    db.execute(text("""INSERT OR IGNORE INTO venues (id, user_id, venue_name, city, state)
+                       VALUES (7402, 7401, 'Elsewhere', 'Austin', 'TX')"""))
+    db.execute(text("""INSERT OR IGNORE INTO gigs
+            (id, venue_id, date, start_time, end_time, pay, status,
+             ovr_enabled, ovr_has_sound_equipment,
+             ovr_sound_equipment_description)
+            VALUES (7403, 7402, '2026-12-23', '20:00', '23:00', 300, 'booked',
+                    1, 1, 'Somebody else PA')"""))
+    db.commit()
+    out = _public(db, artist_user, gig_id=7403)
+    assert out["gig_spec_applied"] is False, "a foreign gig must be ignored"
+    assert out["sound_equipment_description"] == "Bring your own PA"
+
+
+def test_a_non_artist_gets_nothing_extra_from_passing_a_gig(db):
+    """The spec fields are stripped for non-artists, and threading a gig
+    through must not become a way around that gate."""
+    out = _public(db, None, gig_id=GIG_OVR)
+    assert out["viewer_is_artist"] is False
+    assert out["gig_spec_applied"] is False
+    for f in ("has_stage", "has_sound_equipment", "sound_equipment_description",
+              "arrival_time_type", "bar_tab_details"):
+        assert f not in out, f"{f} leaked to a non-artist"
+
+
+def test_the_modal_asks_about_the_gig_and_caches_per_gig():
+    """Source-level, because the cache is the subtle half: a per-VENUE key
+    would serve one gig's overridden spec as the venue's own answers the
+    next time the modal opened from anywhere else — spreading the exact bug
+    the gig id was added to fix."""
+    js = (ROOT / "app" / "static" / "js" / "venue-gig-details-modal.js").read_text()
+    code = "\n".join(l.split("//")[0] for l in js.splitlines())
+    assert "gig_id=${gid}" in code, "the request must carry the gig"
+    assert "const ckey = vid + ':' + gid" in code, "cache must be keyed per gig"
+    assert "CACHE.venue[ckey]" in code
+    assert "CACHE.venue[vid]" not in code, "the per-venue key must be gone"
+    assert "v.gig_spec_applied" in code, "the caption must be driven by the server"
+
+
+def test_both_link_emitters_pass_the_gig_they_are_sitting_on():
+    """A slot without `data-vgd-gid` silently falls back to the venue's
+    standing answers, which looks exactly like working software."""
+    for rel, idfield in (("app/static/js/gig-modal.js", "data.id"),
+                         ("app/static/js/public-gigs.js", "gig.id")):
+        src = (ROOT / rel).read_text()
+        i = src.index("vgd-link-slot")
+        slot = src[i:i + 400]
+        assert "data-vgd-gid=" in slot, f"{rel} does not pass a gig id"
+        assert idfield in slot, f"{rel} should pass its own gig id ({idfield})"
+
+
+def test_every_page_gets_the_new_modal():
+    """Three pages load this modal and all three must be cache-busted, or
+    the artist keeps reading the venue's standing answers from cache."""
+    import re as _re
+    for page in ("app/artist-book-gigs.html", "app/venue-create-gigs.html",
+                 "app/public-gigs.html"):
+        html = (ROOT / page).read_text()
+        m = _re.search(r"venue-gig-details-modal\.js\?v=(\d+)", html)
+        assert m, f"{page} has no cache-buster on the modal"
+        assert int(m.group(1)) >= 7, f"{page} still serves v={m.group(1)}"

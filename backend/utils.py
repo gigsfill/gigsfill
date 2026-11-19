@@ -228,6 +228,27 @@ def get_platform_timezone(db) -> str:
     return row or 'America/Los_Angeles'
 
 
+def venue_zone_name(timezone_value, state_value):
+    """The IANA zone for a venue, from its two columns. Pure, no I/O.
+
+    The *rule* lives here once; each caller reads the row whichever way it
+    can. `get_venue_timezone_str` below resolves through a SQLAlchemy
+    session and persists what it derives; `payout_scheduler.venue_today`
+    has only a raw sqlite connection and must not write at all (a
+    `SessionLocal` opened in that path caused the "database is locked"
+    interleaving that silently swallowed an artist's warning). Two readers,
+    one rule -- which is the point, because a second copy of a resolution
+    order is correct exactly until the first one is tightened.
+
+    Returns None when the venue gives us nothing to go on; the caller then
+    decides its own fallback.
+    """
+    if timezone_value:
+        return str(timezone_value)
+    state = (str(state_value or "")).strip().upper()
+    return US_STATE_TIMEZONES.get(state) or None
+
+
 def get_venue_timezone_str(db, venue_id: int) -> str:
     """Return the IANA timezone string for a venue.
 
