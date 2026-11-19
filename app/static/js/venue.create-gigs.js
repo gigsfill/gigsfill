@@ -6524,9 +6524,23 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
         keepOpenRadio = `
           <table style="border-collapse:collapse; margin-bottom:8px;"><tr><td style="padding:0; vertical-align:middle; padding-right:8px;"><input type="radio" name="cancelMode" value="keep_open" checked style="width:16px;height:16px;cursor:pointer;margin:0;display:block;"></td><td style="padding:0; vertical-align:middle; color:#d1d5db; font-size:14px;">Keep Gig Open? <span style="color:#22c55e;font-weight:600;">(re-list as available to book)</span></td></tr></table>`;
       }
-      // Default check goes on keep_cancelled when there's no keep_open
-      // option (unbooked gig) so the middle radio is pre-selected.
-      const keepCancelledChecked = bookedCount > 0 ? '' : 'checked';
+      // 2026-11-19, the owner: *"i just deleted the gig and it shows up as
+      // gig bubble 'Cancelled'...i deleted it, it should be removed
+      // completely!!!"*
+      //
+      // This used to pre-select "Show as Cancelled" for an unbooked gig,
+      // so pressing Delete and confirming left the gig on the calendar
+      // with a CANCELLED stamp. It is also where the earlier "weird gig
+      // bubble I can't click" came from: a deleted gig that had not been
+      // deleted.
+      //
+      // The default now follows what is at stake. UNBOOKED: nobody is
+      // relying on the date, so Delete means delete. BOOKED: an artist is
+      // holding it and will be notified, so the default stays
+      // non-destructive (keep_open, set above) and deletion has to be
+      // chosen deliberately. Every option is still offered either way.
+      const keepCancelledChecked = '';
+      const deleteGigChecked = bookedCount > 0 ? '' : 'checked';
 
       const cancellationHTML = `
         <div id="cancellationSection" style="margin-top: 24px; padding: 16px; background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 8px;">
@@ -6535,12 +6549,14 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
           <div style="margin-bottom: 8px; font-weight: 500; color: #ffffff;">After cancelling:</div>
           ${keepOpenRadio}
           <table style="border-collapse:collapse; margin-bottom:8px;"><tr><td style="padding:0; vertical-align:middle; padding-right:8px;"><input type="radio" name="cancelMode" value="keep_cancelled" ${keepCancelledChecked} style="width:16px;height:16px;cursor:pointer;margin:0;display:block;"></td><td style="padding:0; vertical-align:middle; color:#d1d5db; font-size:14px;">Show as Cancelled on Calendar? <span style="color:#f59e0b;font-weight:600;">(keep visible with CANCELLED badge — not bookable)</span></td></tr></table>
-          <table style="border-collapse:collapse;"><tr><td style="padding:0; vertical-align:middle; padding-right:8px;"><input type="radio" name="cancelMode" value="delete_gig" style="width:16px;height:16px;cursor:pointer;margin:0;display:block;"></td><td style="padding:0; vertical-align:middle; color:#d1d5db; font-size:14px;">Delete Gig Entirely? <span style="color:#ef4444;font-weight:600;">(remove from calendar)</span></td></tr></table>
+          <table style="border-collapse:collapse;"><tr><td style="padding:0; vertical-align:middle; padding-right:8px;"><input type="radio" name="cancelMode" value="delete_gig" ${deleteGigChecked} style="width:16px;height:16px;cursor:pointer;margin:0;display:block;"></td><td style="padding:0; vertical-align:middle; color:#d1d5db; font-size:14px;">Delete Gig Entirely? <span style="color:#ef4444;font-weight:600;">(remove from calendar)</span></td></tr></table>
         </div>
       `;
 
       gigArtistInfo.insertAdjacentHTML('beforeend', cancellationHTML);
-      deleteBtn.textContent = bookedCount > 0 ? "Confirm Cancel Gig" : "Confirm";
+      // Name the outcome. "Confirm" on a dialog whose default is now
+      // destructive says nothing about what is being confirmed.
+      deleteBtn.textContent = bookedCount > 0 ? "Confirm Cancel Gig" : "Delete Gig";
       deleteBtn.style.background = "#dc3545";
       if (cancelGigBtn) cancelGigBtn.textContent = "Close";
       return;

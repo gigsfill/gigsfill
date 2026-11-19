@@ -2139,6 +2139,51 @@ def setup_database():
             f"[MIGRATION] Indie style migration skipped: {_indie_err}"
         )
 
+    # 2026-11-19: the same default for GIGS. The owner: *"if you need to,
+    # make all gigs have 'Covers' as default for repertoire."*
+    #
+    # Applied to `gig_slots` as well as `gigs`: the venue modal reads the
+    # SLOT, so filling only the gig row would still show empty pills and
+    # look like the field had not saved -- which is exactly the report
+    # that prompted this.
+    #
+    # The consequence, stated rather than discovered later: a gig WITH a
+    # repertoire filters on it in the blast, where a blank one matched
+    # everybody. That is tolerable only because every existing artist was
+    # defaulted to "Covers" in the same session, so they still match; an
+    # originals-only act would no longer hear about these gigs.
+    #
+    # Note this is a DEFAULT, not a requirement -- the gig modal stopped
+    # demanding a repertoire the same day, because on a gig an empty value
+    # legitimately means "no preference".
+    try:
+        _grep_marker = cursor.execute(
+            "SELECT setting_value FROM platform_settings WHERE setting_key = 'backfill_gig_repertoire_done'"
+        ).fetchone()
+        if not _grep_marker:
+            _gn = 0
+            for _tbl in ("gigs", "gig_slots"):
+                cursor.execute(f"""
+                    UPDATE {_tbl}
+                    SET repertoire = 'Covers'
+                    WHERE COALESCE(artist_type, '') = 'Live Band'
+                      AND COALESCE(TRIM(repertoire), '') = ''
+                """)
+                _gn += cursor.rowcount or 0
+            cursor.execute(
+                "INSERT INTO platform_settings (setting_key, setting_value) VALUES ('backfill_gig_repertoire_done', 'true')"
+            )
+            conn.commit()
+            import logging as _lg
+            _lg.getLogger("gigsfill.db").info(
+                f"[MIGRATION] backfilled repertoire='Covers' on {_gn} gig/slot row(s)"
+            )
+    except Exception as _grep_err:
+        import logging as _lg
+        _lg.getLogger("gigsfill.db").warning(
+            f"[MIGRATION] gig repertoire backfill skipped: {_grep_err}"
+        )
+
     # 2026-11-19: one-shot backfill for `artists.repertoire`. The owner:
     # *"for all existing bands that are signed up, you can auto-select
     # 'Covers' so we don't have any bands that are without a required

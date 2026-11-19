@@ -3990,9 +3990,17 @@
            invite fiddling with settings that should rarely move.
       ──────────────────────────────────────────────────────────────────── -->
       <div class="modal-row">
-        <label>This Gig&rsquo;s Setup</label>
+        <!-- 2026-11-19: hover text, because the first real venue on the site
+             filled this whole panel in without needing to. The checkbox says
+             what ticking it MEANS but not that leaving it alone is the normal
+             answer, and sixteen pre-filled controls look like a form waiting
+             to be completed. On both labels: the left column is the heading,
+             the inline one is what the cursor crosses on the way to the box.
+             `data-tooltip` is the page's convention (gf-tooltip.js). -->
+        <label data-tooltip="Only select this if this gig has different specifications from the default values set on your Venue Edit page. Most gigs don't — leave it unticked and artists see your venue's standard setup." style="cursor:help;">This Gig&rsquo;s Setup</label>
         <div class="modal-control" style="flex:1;">
-          <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;
+          <label data-tooltip="Only select this if this gig has different specifications from the default values set on your Venue Edit page. Most gigs don't — leave it unticked and artists see your venue's standard setup."
+                 style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;
                         font-size:0.82rem;color:var(--text);">
             <input type="checkbox" id="gigSpecOn" style="accent-color:var(--cyan);">
             This gig differs from my usual venue setup
@@ -4251,7 +4259,7 @@
      artist page deliberately does not load it. -->
 <script src="/app/static/js/venue-relineup.js?v=2"></script>
 <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-<script src="/app/static/js/venue.create-gigs.js?v=282"></script>
+<script src="/app/static/js/venue.create-gigs.js?v=283"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/venue.contracts.js?v=4" defer></script>
 <script src="/app/static/js/flyer-editor.js?v=42" defer></script>

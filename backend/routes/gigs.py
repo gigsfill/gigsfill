@@ -1754,7 +1754,7 @@ def list_gigs(request: Request, user=Depends(get_current_user), db=Depends(get_d
                 text("""
                     SELECT gs.id as slot_id, gs.slot_number, gs.start_time, gs.end_time,
                            gs.pay, gs.status, gs.artist_id, gs.booked_lineup, gs.pay_solo, gs.pay_duo, gs.pay_trio, gs.pay_full_band,
-                           gs.artist_type, gs.band_formats, gs.styles,
+                           gs.artist_type, gs.band_formats, gs.styles, gs.repertoire,
                            gs.deal_type, gs.door_pct, gs.guarantee_cents, COALESCE(gs.apply_override,0) as apply_override, gs.requires_equipment,
                            a.name as artist_name,
                            -- Booked artist's actual profile attributes — used
@@ -1854,7 +1854,7 @@ def list_artist_gigs_public(artist_id: int, request: Request, db=Depends(get_db)
                 text(f"""
                     SELECT gs.id, gs.gig_id, gs.slot_number, gs.start_time, gs.end_time,
                            gs.artist_id, gs.status,
-                           gs.artist_type, gs.band_formats, gs.styles,
+                           gs.artist_type, gs.band_formats, gs.styles, gs.repertoire,
                            gs.booked_lineup, gs.pay_solo, gs.pay_duo, gs.pay_trio, gs.pay_full_band,
                            gs.deal_type, gs.requires_equipment,
                            a.name as artist_name,
@@ -2091,7 +2091,7 @@ def list_public_gigs(request: Request, db=Depends(get_db),
                 text(f"""
                     SELECT gs.id, gs.gig_id, gs.slot_number, gs.start_time, gs.end_time,
                            gs.artist_id, gs.status,
-                           gs.artist_type, gs.band_formats, gs.styles,
+                           gs.artist_type, gs.band_formats, gs.styles, gs.repertoire,
                            gs.booked_lineup, gs.pay_solo, gs.pay_duo, gs.pay_trio, gs.pay_full_band,
                            gs.deal_type, gs.requires_equipment,
                            a.name as artist_name,
@@ -2244,7 +2244,7 @@ def list_venue_gigs(venue_id: int, user=Depends(get_current_user), db=Depends(ge
             slot_rows = db.execute(
                 text("""
                     SELECT gs.gig_id, gs.id as slot_id, gs.slot_number, gs.start_time, gs.end_time, gs.pay, gs.status, gs.artist_id,
-                           gs.artist_type, gs.band_formats, gs.styles, gs.booked_lineup, gs.pay_solo, gs.pay_duo, gs.pay_trio, gs.pay_full_band,
+                           gs.artist_type, gs.band_formats, gs.styles, gs.repertoire, gs.booked_lineup, gs.pay_solo, gs.pay_duo, gs.pay_trio, gs.pay_full_band,
                            gs.deal_type, gs.door_pct, gs.guarantee_cents, COALESCE(gs.apply_override,0) as apply_override, gs.requires_equipment,
                            gs.door_receipts_cents, gs.settled_pay_cents, gs.settled_at,
                            a.name as artist_name,
@@ -2304,7 +2304,7 @@ def get_gig_detail(gig_id: int, user=Depends(get_current_user), db=Depends(get_d
     """Return full gig detail for deep-link fallback when gig isn't in artist's calendar view."""
     row = db.execute(text("""
         SELECT g.id, g.date, g.start_time, g.end_time, g.pay, g.notes,
-               g.title, g.artist_type, g.band_formats, g.styles,
+               g.title, g.artist_type, g.band_formats, g.styles, g.repertoire,
                g.status, g.artist_id, g.venue_id,
                COALESCE(g.is_multi_slot, 0) as is_multi_slot,
                CASE WHEN g.radius_blast_token IS NOT NULL AND g.status = 'open' THEN 1 ELSE 0 END as is_blast_open,
@@ -2337,7 +2337,7 @@ def get_gig_detail(gig_id: int, user=Depends(get_current_user), db=Depends(get_d
     slots = db.execute(text("""
         SELECT gs.id as slot_id, gs.slot_number, gs.start_time, gs.end_time, gs.pay,
                gs.artist_id, a.name as artist_name, gs.status,
-               gs.artist_type, gs.band_formats, gs.styles,
+               gs.artist_type, gs.band_formats, gs.styles, gs.repertoire,
                gs.booked_lineup, gs.pay_solo, gs.pay_duo, gs.pay_trio, gs.pay_full_band,
                gs.deal_type, gs.door_pct, gs.guarantee_cents, COALESCE(gs.apply_override,0) as apply_override,
                gs.requires_equipment
@@ -5662,7 +5662,7 @@ def my_gigs(
             SELECT DISTINCT
                 g.id, g.venue_id, g.date, g.start_time, g.end_time,
                 g.status, g.artist_id, g.title, g.pay, g.notes,
-                g.artist_type, g.band_formats, g.styles,
+                g.artist_type, g.band_formats, g.styles, g.repertoire,
                 g.recurring_group_id, g.is_recurring,
                 COALESCE(g.is_multi_slot, 0) as is_multi_slot,
                 v.venue_name,
@@ -5694,7 +5694,7 @@ def my_gigs(
             text("""
                 SELECT gs.gig_id, gs.id as slot_id, gs.slot_number, gs.start_time, gs.end_time,
                        gs.pay, gs.status, gs.artist_id, gs.booked_lineup, gs.pay_solo, gs.pay_duo, gs.pay_trio, gs.pay_full_band,
-                       gs.artist_type, gs.band_formats, gs.styles,
+                       gs.artist_type, gs.band_formats, gs.styles, gs.repertoire,
                        gs.deal_type, gs.door_pct, gs.guarantee_cents, COALESCE(gs.apply_override,0) as apply_override, gs.requires_equipment,
                        a.name as artist_name
                 FROM gig_slots gs
@@ -5736,7 +5736,7 @@ def get_gig_slots_public(gig_id: int, request: Request, db=Depends(get_db)):
             text("""
                 SELECT gs.id, gs.gig_id, gs.slot_number, gs.start_time, gs.end_time,
                        gs.artist_id, gs.status,
-                       gs.artist_type, gs.band_formats, gs.styles,
+                       gs.artist_type, gs.band_formats, gs.styles, gs.repertoire,
                        gs.booked_lineup, gs.pay_solo, gs.pay_duo, gs.pay_trio, gs.pay_full_band,
                        gs.deal_type, gs.requires_equipment,
                            a.name as artist_name,
@@ -5780,7 +5780,7 @@ def get_gig_slots(gig_id: int, user=Depends(get_current_user), db=Depends(get_db
             text("""
                 SELECT gs.id, gs.gig_id, gs.slot_number, gs.start_time, gs.end_time,
                        gs.pay, gs.artist_id, gs.status,
-                       gs.artist_type, gs.band_formats, gs.styles,
+                       gs.artist_type, gs.band_formats, gs.styles, gs.repertoire,
                        gs.booked_lineup, gs.pay_solo, gs.pay_duo, gs.pay_trio, gs.pay_full_band,
                        gs.deal_type, gs.door_pct, gs.guarantee_cents, COALESCE(gs.apply_override,0) as apply_override, gs.requires_equipment,
                        gs.door_receipts_cents, gs.settled_pay_cents, gs.settled_at,
@@ -6311,7 +6311,7 @@ def book_slot(
     # Create notifications
     gig_details = db.execute(
         text("""
-            SELECT g.date, g.title, g.artist_type, g.band_formats, g.styles, v.venue_name, v.user_id as venue_user_id,
+            SELECT g.date, g.title, g.artist_type, g.band_formats, g.styles, g.repertoire, v.venue_name, v.user_id as venue_user_id,
                    a.name as artist_name, a.user_id as artist_user_id
             FROM gigs g
             JOIN venues v ON g.venue_id = v.id

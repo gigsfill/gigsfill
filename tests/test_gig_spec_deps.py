@@ -128,3 +128,97 @@ def test_the_create_gig_page_serves_the_new_copy():
     m = re.search(r"gig-spec-overrides\.js\?v=(\d+)", page)
     assert m, "the module is cache-busted on the page that loads it"
     assert int(m.group(1)) >= 5, m.group(0)
+
+
+# ── the hover text (2026-11-19) ──────────────────────────────────────────
+#
+# The owner: *"Edit Gig, 'This Gig's Setup', let's add hover text because
+# Brittney filled this out and didn't need to."* The first real venue on the
+# site completed all sixteen controls for a gig that matched its defaults.
+# The checkbox label says what ticking it MEANS; it never said that leaving
+# it alone is the normal answer.
+
+def _gig_spec_row_labels():
+    """The <label> elements of the `This Gig's Setup` row, parsed.
+
+    A real parse, not a substring search: the point of the test is WHICH
+    element carries the tooltip, and a grep for the sentence passes just as
+    happily when it is sitting on the wrong row.
+    """
+    from html.parser import HTMLParser
+
+    class P(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.labels, self._depth, self._cur = [], None, None
+
+        def handle_starttag(self, tag, attrs):
+            d = dict(attrs)
+            if tag == "input" and d.get("id") == "gigSpecOn":
+                self.found_checkbox = True
+            if tag == "label":
+                self._cur = {"attrs": d, "text": ""}
+                self.labels.append(self._cur)
+
+        def handle_data(self, data):
+            if self._cur is not None:
+                self._cur["text"] += data
+
+        def handle_endtag(self, tag):
+            if tag == "label":
+                self._cur = None
+
+    p = P()
+    p.found_checkbox = False
+    p.feed((ROOT / "app/venue-create-gigs.html").read_text())
+    assert p.found_checkbox, "#gigSpecOn is gone -- this test is stale"
+
+    # The heading label, and the one wrapping the checkbox.
+    heading = [l for l in p.labels if "This Gig" in l["text"]]
+    inline = [l for l in p.labels
+              if "differs from my usual venue setup" in l["text"]]
+    assert len(heading) == 1 and len(inline) == 1, (
+        f"expected one of each label, got {len(heading)}/{len(inline)}")
+    return heading[0], inline[0]
+
+
+def test_the_gig_setup_toggle_explains_itself_on_hover():
+    heading, inline = _gig_spec_row_labels()
+    for which, lab in (("heading", heading), ("checkbox label", inline)):
+        tip = lab["attrs"].get("data-tooltip", "")
+        assert tip, f"no hover text on the {which}"
+        low = tip.lower()
+        # It has to point at where the defaults actually live -- "this is
+        # optional" alone does not tell the venue what it is departing from.
+        assert "venue edit" in low, f"{which}: does not name the Venue Edit page"
+        # And it has to say that ticking is the exception, not the step.
+        assert "only" in low, f"{which}: does not say 'only'"
+        assert "differ" in low or "different" in low, (
+            f"{which}: does not say the gig has to DIFFER")
+
+
+def test_the_hover_text_is_not_inert():
+    """`data-tooltip` shows nothing by itself.
+
+    `gf-tooltip.js` is the delegated listener that reads it, and there is no
+    `title` on these labels to fall back on, so the attribute without the
+    script is the familiar silent no-op: the markup looks right, nothing
+    appears on hover, and no error is raised anywhere.
+    """
+    page = (ROOT / "app/venue-create-gigs.html").read_text()
+    assert re.search(r"gf-tooltip\.js", page), (
+        "data-tooltip is read by gf-tooltip.js; without it nothing shows")
+    heading, inline = _gig_spec_row_labels()
+    for lab in (heading, inline):
+        assert "title" not in lab["attrs"], (
+            "a `title` here makes the browser draw its own box alongside "
+            "ours -- gf-tooltip.js stashes and strips it for that reason, "
+            "so use data-tooltip only")
+
+
+def test_the_heading_shows_a_help_cursor():
+    """Hover text nobody knows is there is hover text nobody reads."""
+    heading, _ = _gig_spec_row_labels()
+    assert "help" in heading["attrs"].get("style", ""), (
+        "the heading needs cursor:help; the checkbox label keeps "
+        "cursor:pointer because clicking it does something")

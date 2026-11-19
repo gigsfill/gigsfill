@@ -466,3 +466,107 @@ def test_the_server_stays_permissive_on_create():
     window = src[i:i + 2000]
     assert "At least one style is required" in window      # the styles gate
     assert "repertoire is required" not in window.lower()
+
+
+# ── 8. Delete means delete ─────────────────────────────────────────────
+
+def test_deleting_an_unbooked_gig_defaults_to_deleting_it():
+    """2026-11-19, the owner: *"ok, so i just deleted the gig and it shows
+    up as gig bubble 'Cancelled' like i said earlier...i deleted it, it
+    should be removed completely!!!"*
+
+    The dialog behind Delete offers three outcomes -- Keep Open / Show as
+    Cancelled / Delete Entirely -- and for an unbooked gig it
+    pre-selected "Show as Cancelled". So pressing Delete and confirming
+    left the gig on the calendar with a CANCELLED stamp, which is also
+    where the earlier "weird gig bubble I can't click" came from: a
+    deleted gig that had not been deleted.
+    """
+    src = (ROOT / "app" / "static" / "js" / "venue.create-gigs.js").read_text()
+    assert "const deleteGigChecked = bookedCount > 0 ? '' : 'checked';" in src
+    assert 'value="delete_gig" ${deleteGigChecked}' in src
+    # And the middle option is no longer the default for anybody.
+    assert "const keepCancelledChecked = '';" in src
+
+
+def test_deleting_a_BOOKED_gig_still_defaults_to_non_destructive():
+    """An artist is holding that date and gets notified, so deletion has
+    to be chosen deliberately. The default by what is at stake, not one
+    rule for both."""
+    src = (ROOT / "app" / "static" / "js" / "venue.create-gigs.js").read_text()
+    i = src.index("keepOpenRadio = `")
+    assert 'value="keep_open" checked' in src[i:i + 700], \
+        "a booked gig must still default to keeping it open"
+    # The destructive default is gated on there being no bookings.
+    assert "bookedCount > 0 ? '' : 'checked'" in src
+
+
+def test_all_three_outcomes_are_still_offered():
+    """The fix is a default, not a removal: a venue that wants a cancelled
+    gig left visible can still say so."""
+    src = (ROOT / "app" / "static" / "js" / "venue.create-gigs.js").read_text()
+    for value in ("keep_open", "keep_cancelled", "delete_gig"):
+        assert f'value="{value}"' in src, value
+
+
+def test_the_confirm_button_names_the_outcome():
+    """"Confirm" on a dialog whose default is now destructive says nothing
+    about what is being confirmed."""
+    src = (ROOT / "app" / "static" / "js" / "venue.create-gigs.js").read_text()
+    assert 'bookedCount > 0 ? "Confirm Cancel Gig" : "Delete Gig"' in src
+
+
+def test_existing_gigs_were_defaulted_to_covers():
+    """2026-11-19, the owner: *"if you need to, make all gigs have
+    'Covers' as default for repertoire."* Applied to `gig_slots` as well
+    as `gigs`, because the venue modal reads the SLOT -- filling only the
+    gig row would still show empty pills and look like the field had not
+    saved, which is the report that prompted it."""
+    src = (ROOT / "backend" / "db.py").read_text()
+    i = src.index("backfill_gig_repertoire_done")
+    block = src[max(0, i - 2000):i + 1500]
+    assert 'for _tbl in ("gigs", "gig_slots")' in block
+    assert "SET repertoire = 'Covers'" in block
+    assert "COALESCE(artist_type, '') = 'Live Band'" in block
+    assert "COALESCE(TRIM(repertoire), '') = ''" in block, \
+        "it must not overwrite an answer the venue already gave"
+
+
+# ── 9. the read side, which is where this actually broke ──────────────
+
+def test_every_projection_that_reads_styles_also_reads_repertoire():
+    """2026-11-19, the owner: *"Nov 30 gig is not saving Covers!!! the
+    Edit Gig does not store it"* then *"Edit Gig modals are not showing
+    'Covers' selected"*.
+
+    The symptom was right; my first diagnosis was half wrong. Both the
+    gig row and the slot row held 'Covers', so the save worked -- but
+    **no read projection selected the column**, so the modal was handed
+    `undefined` and rendered the pills unchecked. Saving then sent that
+    blank state back, which is how it could also look like the value was
+    being lost.
+
+    Eight slot projections and three gig-level ones. The blast's queries
+    had been fixed when the filter went in, which is exactly why the
+    filter looked correct while the UI did not -- and why this guard is
+    about READS, the half that had no test.
+    """
+    src = GIGS.read_text()
+    missing = []
+    for pat, col in ((r"gs\.artist_type, gs\.band_formats, gs\.styles[^\n]*", "gs.repertoire"),
+                     (r"g\.artist_type, g\.band_formats, g\.styles[^\n]*", "g.repertoire")):
+        for m in re.finditer(pat, src):
+            if col not in src[m.start():m.start() + 700]:
+                missing.append((src[:m.start()].count("\n") + 1, col))
+    assert not missing, (
+        "these projections read styles but not repertoire, so whatever "
+        f"consumes them gets undefined: {missing}")
+
+
+def test_the_slots_endpoint_the_modal_calls_returns_it():
+    """The specific one behind the report: the venue gig modal builds its
+    slot rows from `/api/gigs/{id}/slots`."""
+    src = GIGS.read_text()
+    i = src.index('@router.get("/api/gigs/{gig_id}/slots")')
+    block = src[i:i + 1400]
+    assert "gs.repertoire" in block
