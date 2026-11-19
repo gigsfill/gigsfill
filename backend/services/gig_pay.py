@@ -61,6 +61,69 @@ MULTI_LINEUP_TYPE = "Live Band"
 ARTIST_TYPES = ("Live Band", "DJ", "Comedian", "Trivia Host",
                 "Open Mic MC", "Karaoke MC")
 
+# 2026-11-19. Whose songs they play, which is a different question from
+# the genre (`styles`) and from how many of them there are (`band_formats`).
+# The owner asked for it after noticing there was nowhere to say "Original",
+# "Cover" or "Tribute".
+#
+# It is NOT a value in `styles`, deliberately. `styles` drives a real
+# overlap filter in the gig blast (routes/gigs.py `_cb_slot_matches`), and
+# mixing a repertoire value into a genre list breaks the overlap both ways:
+# a cover band tagged only "Covers" stops matching a "Rock" gig it should
+# get, and a gig tagged "Covers,Rock" starts matching any act with either,
+# so a cover-only polka act gets blasted about a rock night.
+#
+# Multi-select, because most working bands play originals AND covers.
+# `Tribute` carries a companion free-text (`artists.tribute_to`): a venue
+# cannot book "a tribute act", only a tribute to somebody.
+# Covers first: it is the most common answer, so it is the one most
+# acts reach for (the owner, 2026-11-19: "Move Covers to the left of
+# Originals"). The order is the display order on every surface, and
+# `repertoire_list` sorts to it, so two acts who picked the same pair
+# always read the same.
+REPERTOIRE_OPTIONS = ("Covers", "Originals", "Tribute")
+
+# The one value that unlocks the companion text box.
+REPERTOIRE_TRIBUTE = "Tribute"
+
+
+def repertoire_list(value):
+    """A stored repertoire string as a clean, canonically-ordered list.
+
+    Unknown values are dropped rather than carried: this is a closed set
+    of three, and a stray value would silently never match anything on
+    the other side of the filter. Order follows REPERTOIRE_OPTIONS so two
+    artists who picked the same pair read the same on the page.
+    """
+    if not value:
+        return []
+    picked = {v.strip().lower() for v in str(value).split(",") if v.strip()}
+    return [o for o in REPERTOIRE_OPTIONS if o.lower() in picked]
+
+
+def repertoire_text(value):
+    """`"Originals,Covers"` -> `"Originals, Covers"`, for display."""
+    return ", ".join(repertoire_list(value))
+
+
+def repertoire_overlaps(gig_value, artist_value):
+    """Does this act's repertoire satisfy what the gig asked for?
+
+    Unasked is unfiltered: a gig with no repertoire set matches everybody,
+    which is how `styles` and `band_formats` already behave and the only
+    safe default for the ~every gig that predates this field. An act that
+    has not said yet also matches, for the same reason -- silently
+    excluding existing artists from blasts over a field they have never
+    seen is the worse failure.
+    """
+    wanted = repertoire_list(gig_value)
+    if not wanted:
+        return True
+    have = repertoire_list(artist_value)
+    if not have:
+        return True
+    return bool(set(wanted) & set(have))
+
 # gigs.<col>, in LINEUPS order.
 LADDER_COLUMNS = ("pay_solo", "pay_duo", "pay_trio", "pay_full_band")
 
@@ -852,6 +915,36 @@ def gig_display_lineups(gig_row, slots=None, mine_artist_id=None):
     return accepted
 
 
+def _repertoire_for_email(_q, gig_id, gig_d, slot_d, artist_id):
+    """What the Repertoire row says, which depends on who is reading.
+
+    2026-11-19. Two different facts share one row, and the distinction is
+    the same one `display_lineup` already makes:
+
+      * A BOOKING email names an artist, so the honest answer is what that
+        act actually plays -- `artists.repertoire`. The gig's own column
+        holds what the venue *asked for*, which is a filter, not a fact
+        about the night that was booked.
+      * A BLAST about an open gig has no artist, so the answer is what the
+        venue is asking for, from the slot or the gig.
+
+    Never raises: an email must not fail over a lineup lookup.
+    """
+    try:
+        if artist_id:
+            row = _q("SELECT repertoire FROM artists WHERE id = ?",
+                     (int(artist_id),), ("repertoire",))
+            picked = repertoire_text((row or {}).get("repertoire"))
+            if picked:
+                return picked
+            # Fall through: an act that has not answered yet still gets a
+            # row if the venue asked for something.
+        asked = (slot_d or {}).get("repertoire") or gig_d.get("repertoire")
+        return repertoire_text(asked)
+    except Exception:
+        return ""
+
+
 def email_lineup_vars(db, gig_id, artist_id=None, slot_id=None):
     """`{"artist_type": ..., "band_formats": ...}` for any gig email.
 
@@ -871,23 +964,27 @@ def email_lineup_vars(db, gig_id, artist_id=None, slot_id=None):
     """
     try:
         _q = _reader(db)
-        gig = _q("SELECT artist_type, band_formats FROM gigs WHERE id = ?",
-                 (int(gig_id),), ("artist_type", "band_formats"))
+        # `repertoire` is selected on both sides or the blast-side
+        # fallback in `_repertoire_for_email` is a silent no-op: `.get()`
+        # on a row that never fetched the column returns None, and None
+        # reads as "nothing asked for".
+        gig = _q("SELECT artist_type, band_formats, repertoire FROM gigs WHERE id = ?",
+                 (int(gig_id),), ("artist_type", "band_formats", "repertoire"))
         if not gig:
             return {}
         slot = None
         # artist_id + status so `display_lineup` can tell a held slot from
         # one that was released and kept a stale lineup.
         _cols = ("artist_type", "band_formats", "booked_lineup",
-                 "artist_id", "status")
+                 "artist_id", "status", "repertoire")
         if slot_id:
             slot = _q("""SELECT artist_type, band_formats, booked_lineup,
-                                artist_id, status
+                                artist_id, status, repertoire
                            FROM gig_slots WHERE id = ?""",
                       (int(slot_id),), _cols)
         elif artist_id:
             slot = _q("""SELECT artist_type, band_formats, booked_lineup,
-                                artist_id, status
+                                artist_id, status, repertoire
                            FROM gig_slots
                           WHERE gig_id = ? AND artist_id = ?
                           ORDER BY slot_number ASC LIMIT 1""",
@@ -898,11 +995,16 @@ def email_lineup_vars(db, gig_id, artist_id=None, slot_id=None):
             "artist_type": ((slot_d or {}).get("artist_type")
                             or gig_d.get("artist_type") or ""),
             "band_formats": display_lineup(slot_d, gig_d),
+            "repertoire": _repertoire_for_email(_q, gig_id, gig_d, slot_d,
+                                                artist_id),
         }
         # The Lineup row belongs to Live Band. A DJ has no lineup, and
-        # repeating the act type on both rows reads like a bug.
+        # repeating the act type on both rows reads like a bug. Repertoire
+        # goes with it for the same reason -- "Covers" is meaningless on a
+        # trivia host.
         if _norm(out["artist_type"]) != _norm(MULTI_LINEUP_TYPE):
             out["band_formats"] = ""
+            out["repertoire"] = ""
         return out
     except Exception:
         return {}

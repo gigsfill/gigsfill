@@ -49,6 +49,12 @@ let artistId = params.get("artist_id");
     if (artist.band_formats) {
       rows += `<div style="${rowStyle}"><span style="${labelStyle}">Lineup(s):</span> <span style="${valueStyle}">${esc(artist.band_formats.replace(/,/g, ', '))}</span></div>`;
     }
+    if (artist.repertoire) {
+      rows += `<div style="${rowStyle}"><span style="${labelStyle}">Repertoire:</span> <span style="${valueStyle}">${esc(artist.repertoire.replace(/,/g, ', '))}</span></div>`;
+    }
+    if (artist.tribute_to && String(artist.tribute_to).trim()) {
+      rows += `<div style="${rowStyle}"><span style="${labelStyle}">Tribute to:</span> <span style="${valueStyle}">${esc(String(artist.tribute_to).trim())}</span></div>`;
+    }
     if (artist.styles) {
       rows += `<div style="${rowStyle}"><span style="${labelStyle}">Styles:</span> <span style="${valueStyle}">${esc(artist.styles.replace(/,/g, ', '))}</span></div>`;
     }

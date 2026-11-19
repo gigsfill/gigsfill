@@ -64,6 +64,10 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 <tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Amount due</td>
 <td style="padding: 6px 0; font-size: 16px; color: #dc2626; font-weight: bold;">${{amount}}</td>
@@ -205,6 +209,10 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 {{#owed_amount}}<tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Your Payout</td>
 <td style="padding: 6px 0; font-size: 16px; color: #dc2626; font-weight: bold;">{{owed_amount}}</td>
@@ -278,6 +286,10 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 </tbody>
 </table>
 </td>
@@ -567,6 +579,10 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 {{#styles}}<tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Styles</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{styles}}</td>
@@ -676,6 +692,10 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 <tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Reason</td>
 <td style="padding: 6px 0; font-size: 14px; color: #dc2626;">{{cancellation_reason}}</td>
@@ -933,6 +953,10 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 </table>
 </td></tr>
 </table>
@@ -997,6 +1021,10 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 </table>
 </td></tr>
 </table>
@@ -1072,6 +1100,10 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 </table>
 </td></tr>
 </table>
@@ -1140,6 +1172,10 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 {{#styles}}<tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Styles</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{styles}}</td>
@@ -1245,6 +1281,10 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 </table>
 </td></tr>
 </table>
@@ -1304,6 +1344,10 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 <tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Reason</td>
 <td style="padding: 6px 0; font-size: 14px; color: #dc2626;">{{cancellation_reason}}</td>
@@ -1367,6 +1411,10 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 <tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Hours Away</td>
 <td style="padding: 6px 0; font-size: 14px; color: #dc2626; font-weight: 600;">{{hours_until}} hours</td>
@@ -1817,6 +1865,10 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 {{#styles}}<tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Styles</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{styles}}</td>
@@ -1929,6 +1981,10 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 {{slots_html}}
 <tr>
 <td colspan="2" style="padding: 0; border-top: 1px solid #e5e7eb;"></td>
@@ -2038,6 +2094,10 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 {{slots_html}}
 <tr>
 <td colspan="2" style="padding: 0; border-top: 1px solid #e5e7eb;"></td>
@@ -2258,6 +2318,10 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 {{slots_html}}
 <tr>
 <td colspan="2" style="padding: 0; border-top: 1px solid #e5e7eb;"></td>
@@ -2340,7 +2404,7 @@ TEMPLATES = {
 {{#title}}<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Title</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{title}}</td></tr>{{/title}}
 <tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Date</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{date}}</td></tr>
 {{#artist_type}}<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Type</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{artist_type}}</td></tr>{{/artist_type}}
-{{#band_formats}}<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td></tr>{{/band_formats}}
+{{#band_formats}}<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td></tr>{{/band_formats}}{{#repertoire}}<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td></tr>{{/repertoire}}
 {{slots_html}}
 <tr><td colspan="2" style="padding: 4px 0; border-top: 1px solid #e5e7eb;"></td></tr>
 <tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Capacity</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{venue_capacity}}</td></tr>
@@ -2407,6 +2471,10 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 <tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Performance Fee</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">${{pay}}</td>
@@ -2484,6 +2552,10 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 <tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280; font-weight: 600;">Total</td>
 <td style="padding: 6px 0; font-size: 16px; color: #111827; font-weight: bold;">${{total_charged}}</td>
@@ -2549,6 +2621,10 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 <tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280; font-weight: 600;">Your Payout</td>
 <td style="padding: 6px 0; font-size: 16px; color: #059669; font-weight: bold;">${{payout}}</td>
@@ -2617,6 +2693,10 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 <tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Gig Pay</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">${{pay}}</td>
@@ -2697,6 +2777,10 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 <tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Original charge</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">${{original_charge}}</td>
@@ -2781,6 +2865,10 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 <tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Original payout</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">${{original_payout}}</td>
@@ -2835,7 +2923,7 @@ TEMPLATES = {
 <td style="padding: 32px 24px;">
 <h2 style="margin: 0 0 16px 0; font-size: 18px; color: #dc2626;">&#9888;&#65039; Payment Issue</h2>
 <p style="margin: 0 0 16px 0; font-size: 14px; color: #374151; line-height: 1.6;">Hi {{artist_name}},</p>
-{{#artist_type}}<p style="margin: 0 0 16px 0; font-size: 14px; color: #6b7280; line-height: 1.6;">{{artist_type}}{{#band_formats}} &middot; {{band_formats}}{{/band_formats}}</p>{{/artist_type}}
+{{#artist_type}}<p style="margin: 0 0 16px 0; font-size: 14px; color: #6b7280; line-height: 1.6;">{{artist_type}}{{#band_formats}} &middot; {{band_formats}}{{/band_formats}}{{#repertoire}} &middot; {{repertoire}}{{/repertoire}}</p>{{/artist_type}}
 <p style="margin: 0 0 16px 0; font-size: 14px; color: #374151; line-height: 1.6;">We&#39;re reaching out because <strong>{{venue_name}}</strong> no longer has a valid payment method on file with GigsFill. Your booked gig on <strong>{{date}}</strong> ({{slot_times}}) may be affected.</p>
 <div style="background: #fef2f2; border: 1px solid #fca5a5; border-radius: 8px; padding: 16px; margin: 16px 0;">
 <p style="margin: 0; color: #991b1b; font-size: 14px; line-height: 1.6;">We&#39;ve notified the venue and are working to resolve this. Your gig is still on the calendar. If the venue does not resolve the payment issue, we will notify you of any changes.</p>
@@ -2875,7 +2963,7 @@ TEMPLATES = {
 <tbody>
 <tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 130px;">Date</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{date}}</td></tr>
 {{#artist_type}}<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 130px;">Type</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{artist_type}}</td></tr>{{/artist_type}}
-{{#band_formats}}<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 130px;">Lineup</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td></tr>{{/band_formats}}
+{{#band_formats}}<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 130px;">Lineup</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td></tr>{{/band_formats}}{{#repertoire}}<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 130px;">Repertoire</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td></tr>{{/repertoire}}
 {{slots_html}}
 </tbody>
 </table>
@@ -3132,6 +3220,10 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 <tr>
 <td colspan="2" style="padding: 8px 0 0 0; border-top: 1px solid #e5e7eb;"></td>
 </tr>
@@ -3211,6 +3303,10 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 <tr>
 <td colspan="2" style="padding: 8px 0 0 0; border-top: 1px solid #e5e7eb;"></td>
 </tr>
@@ -3290,6 +3386,10 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 {{slots_html}}
 <tr>
 <td colspan="2" style="padding: 0; border-top: 1px solid #e5e7eb;"></td>
@@ -3399,6 +3499,10 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 {{#styles}}<tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Styles</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{styles}}</td>
@@ -3512,6 +3616,10 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 {{#styles}}<tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Styles</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{styles}}</td>
@@ -3598,7 +3706,7 @@ TEMPLATES = {
 <tr><td style="padding:6px 0;font-size:14px;color:#6b7280;">Time</td><td style="padding:6px 0;font-size:14px;color:#111827;font-weight:500;">{{start_time}}{{end_time}}</td></tr>
 <tr><td style="padding:6px 0;font-size:14px;color:#6b7280;">Pay</td><td style="padding:6px 0;font-size:14px;color:#059669;font-weight:600;">${{pay}}</td></tr>
 <tr><td style="padding:6px 0;font-size:14px;color:#6b7280;">Type</td><td style="padding:6px 0;font-size:14px;color:#111827;font-weight:500;">{{artist_type}}</td></tr>
-{{#band_formats}}<tr><td style="padding:6px 0;font-size:14px;color:#6b7280;">Lineup</td><td style="padding:6px 0;font-size:14px;color:#111827;font-weight:500;">{{band_formats}}</td></tr>{{/band_formats}}
+{{#band_formats}}<tr><td style="padding:6px 0;font-size:14px;color:#6b7280;">Lineup</td><td style="padding:6px 0;font-size:14px;color:#111827;font-weight:500;">{{band_formats}}</td></tr>{{/band_formats}}{{#repertoire}}<tr><td style="padding:6px 0;font-size:14px;color:#6b7280;">Repertoire</td><td style="padding:6px 0;font-size:14px;color:#111827;font-weight:500;">{{repertoire}}</td></tr>{{/repertoire}}
 </tbody></table>
 </td></tr></tbody></table>
 <div style="margin:24px 0;">
@@ -3631,7 +3739,7 @@ TEMPLATES = {
 <tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 130px;">Venue</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{venue_name}}</td></tr>
 <tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 130px;">Date</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{date}}</td></tr>
 {{#artist_type}}<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 130px;">Type</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{artist_type}}</td></tr>{{/artist_type}}
-{{#band_formats}}<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 130px;">Lineup</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td></tr>{{/band_formats}}
+{{#band_formats}}<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 130px;">Lineup</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td></tr>{{/band_formats}}{{#repertoire}}<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 130px;">Repertoire</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td></tr>{{/repertoire}}
 {{slots_html}}
 </table>
 </td></tr>
@@ -3939,6 +4047,10 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 {{slots_table_rows}}
 {{#notes_to_artist}}<tr>
 <td colspan="2" style="padding: 4px 0; border-top: 1px solid #e5e7eb;"></td>
@@ -4049,6 +4161,10 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 {{slots_table_rows}}
 {{#notes_to_artist}}<tr>
 <td colspan="2" style="padding: 4px 0; border-top: 1px solid #e5e7eb;"></td>
@@ -4154,6 +4270,10 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 </table>
 </td></tr>
 </table>
@@ -4233,7 +4353,7 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 <tr><td style="padding: 32px 40px;">
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #6b7280;">Offer Declined</h1>
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;"><strong>{{artist_name}}</strong> {{decline_reason_phrase}} the private offer for the gig on <strong>{{date}}</strong>.</p>
-{{#artist_type}}<p style="margin: 0 0 16px 0; font-size: 14px; color: #6b7280; line-height: 1.6;">{{artist_type}}{{#band_formats}} &middot; {{band_formats}}{{/band_formats}}</p>{{/artist_type}}
+{{#artist_type}}<p style="margin: 0 0 16px 0; font-size: 14px; color: #6b7280; line-height: 1.6;">{{artist_type}}{{#band_formats}} &middot; {{band_formats}}{{/band_formats}}{{#repertoire}} &middot; {{repertoire}}{{/repertoire}}</p>{{/artist_type}}
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">{{next_step_note}}</p>
 <a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Calendar</a>
 </td></tr>
@@ -4291,6 +4411,10 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 <td style="padding: 8px 0 0 0; font-size: 13px; color: #6b7280; border-top: 1px solid rgba(212,148,6,0.25); width: 130px;">Lineup</td>
 <td style="padding: 8px 0 0 0; font-size: 13px; color: #6b7280; border-top: 1px solid rgba(212,148,6,0.25);">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 8px 0 0 0; font-size: 13px; color: #6b7280; border-top: 1px solid rgba(212,148,6,0.25); width: 130px;">Repertoire</td>
+<td style="padding: 8px 0 0 0; font-size: 13px; color: #6b7280; border-top: 1px solid rgba(212,148,6,0.25);">{{repertoire}}</td>
+</tr>{{/repertoire}}
 </table>
 </td></tr>
 </table>
@@ -4345,6 +4469,10 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 45%;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 45%;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 <tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Your door share ({{door_pct}}%)</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">${{door_share_dollars}}</td>
@@ -4406,6 +4534,10 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 45%;">Lineup</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
 </tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 45%;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
 <tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Artist door share ({{door_pct}}%)</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">${{door_share_dollars}}</td>

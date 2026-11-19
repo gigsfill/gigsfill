@@ -315,9 +315,51 @@ textarea { min-height: 60px !important; max-height: 80px; }
 <option value="Karaoke MC">Karaoke MC</option>
 </select>
 </div>
+<!-- 2026-11-19: Repertoire — whose songs they play. Required for Live
+     Band, same as Styles and Lineup, and ABOVE Styles on every surface.
+     It is collected here because the artist editor locks the page until
+     it is set: an artist who signed up without it would land on a locked
+     profile. The three values mirror gig_pay.REPERTOIRE_OPTIONS; the
+     shared gf-repertoire.js is not loaded on this page (which is plain
+     server-rendered markup), so a test pins these literals against the
+     canonical list instead. -->
+<div class="field" id="repertoireField" style="display: none;">
+<label class="required">Repertoire (select at least one)</label>
+<div style="display: flex; gap: 16px; flex-wrap: wrap; margin-top: 8px;">
+<label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+<input name="artist_repertoire" type="checkbox" value="Covers"/>
+<span>Covers</span>
+</label>
+<label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+<input name="artist_repertoire" type="checkbox" value="Originals"/>
+<span>Originals</span>
+</label>
+<label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+<input name="artist_repertoire" type="checkbox" value="Tribute"/>
+<span>Tribute</span>
+</label>
+</div>
+<div id="tributeToFieldWrap" style="display: none; margin-top: 10px;">
+<label for="tribute_to">Tribute to</label>
+<input id="tribute_to" name="tribute_to" type="text" maxlength="120"
+       placeholder="e.g. Tom Petty, Fleetwood Mac"/>
+</div>
+</div>
+<!-- Styles. Order and values mirror gf-taxonomy.js GF_STYLES, which is
+     the single definition; this page is plain server-rendered markup and
+     does not load that file, so tests/js/taxonomy_one_list.js pins these
+     literals against it. "Indie" was replaced by "Rap" on 2026-11-19. -->
 <div class="field" id="bandFormatsField" style="display: none;">
 <label class="required">Styles (select at least one)</label>
 <div style="display: flex; gap: 16px; flex-wrap: wrap; margin-top: 8px;">
+<label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+<input name="artist_style" type="checkbox" value="Rock"/>
+<span>Rock</span>
+</label>
+<label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+<input name="artist_style" type="checkbox" value="Pop"/>
+<span>Pop</span>
+</label>
 <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
 <input name="artist_style" type="checkbox" value="Country"/>
 <span>Country</span>
@@ -325,10 +367,6 @@ textarea { min-height: 60px !important; max-height: 80px; }
 <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
 <input name="artist_style" type="checkbox" value="Hip-Hop"/>
 <span>Hip-Hop</span>
-</label>
-<label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
-<input name="artist_style" type="checkbox" value="Indie"/>
-<span>Indie</span>
 </label>
 <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
 <input name="artist_style" type="checkbox" value="Jazz"/>
@@ -339,16 +377,12 @@ textarea { min-height: 60px !important; max-height: 80px; }
 <span>Latin</span>
 </label>
 <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
-<input name="artist_style" type="checkbox" value="Pop"/>
-<span>Pop</span>
+<input name="artist_style" type="checkbox" value="Rap"/>
+<span>Rap</span>
 </label>
 <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
 <input name="artist_style" type="checkbox" value="Reggae"/>
 <span>Reggae</span>
-</label>
-<label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
-<input name="artist_style" type="checkbox" value="Rock"/>
-<span>Rock</span>
 </label>
 </div>
 </div>
@@ -590,7 +624,7 @@ Venues can require this. When they do, you'll only be matched with the gig if th
 </footer>
 
 <script src="/app/static/js/gf-modals.js?v=14"></script>
-<script src="/app/static/js/signup-new-init.js?v=9"></script>
+<script src="/app/static/js/signup-new-init.js?v=10"></script>
 <script src="/app/static/js/maintenance-banner.js"></script>
 <script src="/app/static/js/sw-register.js"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>

@@ -52,6 +52,11 @@ class Artist(Base):
     artist_type = Column(String)
     band_formats = Column(String)
     styles = Column(String)
+    # 2026-11-19: whose songs they play, comma-separated from
+    # gig_pay.REPERTOIRE_OPTIONS. `tribute_to` is free text and only
+    # meaningful when repertoire contains "Tribute".
+    repertoire = Column(String)
+    tribute_to = Column(String)
     booking_contact = Column(String)
 
     spotify_url = Column(Text)
@@ -156,6 +161,9 @@ class Venue(Base):
     facebook_url = Column(Text)
     instagram_url = Column(Text)
     twitter_url = Column(Text)
+    # 2026-11-19: venues get the same two as artists.
+    youtube_url = Column(Text)
+    tiktok_url = Column(Text)
     yelp_url = Column(Text)
     google_maps_url = Column(Text)
     social_order = Column(Text)
@@ -209,6 +217,8 @@ class Gig(Base):
     pay_full_band = Column(Integer)
     notes = Column(Text)
     styles = Column(String)
+    # 2026-11-19: what the venue wants on this night; NULL = no preference.
+    repertoire = Column(String)
 
     status = Column(String, default="open")
 
@@ -251,6 +261,7 @@ class GigSlot(Base):
     artist_type = Column(String)
     band_formats = Column(String)
     styles = Column(String)
+    repertoire = Column(String)
     # 2026-11-15: the lineup the artist locked in, one of gig_pay.LINEUPS.
     # Picks the rung of the gig's pay ladder that applies, and is the figure
     # the contract states. NULL on a flat gig and on pre-existing bookings.

@@ -539,7 +539,7 @@
   <script src="/app/static/js/time-format.js"></script>
   <script src="/app/static/js/city-autocomplete.js?v=3"></script>
   <script src="/app/static/js/gf-modals.js?v=14"></script>
-  <script defer src="/app/static/js/venue.edit.js?v=27"></script>
+  <script defer src="/app/static/js/venue.edit.js?v=28"></script>
   
 <style>
     .hero-btn {
@@ -761,7 +761,7 @@
       </div>
     </div>
   </header>
-  <script src="/app/static/js/user-dropdown.js?v=33"></script>
+  <script src="/app/static/js/user-dropdown.js?v=34"></script>
 
   <div class="profile-container">
 
@@ -1219,10 +1219,25 @@
           <label>Instagram</label>
           <input id="instagram_url" type="text" placeholder="https://www.instagram.com/..." />
         </div>
+        <!-- 2026-11-19: YouTube and TikTok, to match the artist edit page.
+             Venues were missing the COLUMNS as well as the inputs, which
+             is probably why these were never here. Placed in the artist
+             page's relative order so someone who runs both finds them
+             where they expect. -->
+        <div class="social-row" data-brand="youtube">
+          <span class="drag-handle" draggable="true">☰</span>
+          <label>YouTube</label>
+          <input id="youtube_url" type="text" placeholder="https://www.youtube.com/..." />
+        </div>
         <div class="social-row" data-brand="twitter">
           <span class="drag-handle" draggable="true">☰</span>
           <label>X</label>
           <input id="twitter_url" type="text" placeholder="https://twitter.com/..." />
+        </div>
+        <div class="social-row" data-brand="tiktok">
+          <span class="drag-handle" draggable="true">☰</span>
+          <label>TikTok</label>
+          <input id="tiktok_url" type="text" placeholder="https://www.tiktok.com/@..." />
         </div>
         <div class="social-row" data-brand="yelp">
           <span class="drag-handle" draggable="true">☰</span>

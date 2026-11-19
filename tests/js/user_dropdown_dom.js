@@ -157,79 +157,84 @@ const V2 = [{ id: 7, venue_name: 'Wolfe Canyon', name: 'Wolfe Canyon' },
     check('with no entity rows', !labels(w).includes('My Artists'));
   }
 
-  console.log('\n— hovering a section opens it —');
+  console.log('\n— hovering a section opens it at once —');
   {
+    // 2026-11-19, the owner: *"we have a delay when hovering over My
+    // Artists and My Venues. Get rid of the delay, just expand
+    // immediately when hovering over it. then, make it go away when you
+    // stop hovering, so auto expand/collapse, but keep showing arrow."*
     const w = await build({ artists: A2, venues: V2 });
-    const row = w.document.querySelector('.gf-dd-row');
+    const group = w.document.querySelector('.gf-dd-group');
     const sub = w.document.getElementById('gf-dd-sub-my-artists');
-    check('it is wired on the row, not only the caret',
-          (row.getAttribute('onmouseenter') || '').indexOf('dropdownDwell') > -1,
-          'a mouse heading for "My Artists" lands on the label');
     check('closed to start with', !sub.classList.contains('open'));
+    check('no dwell timer survives anywhere',
+          typeof w.dropdownDwell === 'undefined'
+          && typeof w.dropdownDwellOff === 'undefined');
 
-    // jsdom has no real hover, so :hover never matches -- the guard that
-    // re-checks it is the thing under test here, so it is stubbed to say
-    // the pointer is still there.
-    row.matches = () => true;
-    w.dropdownDwell(row, 'my-artists');
-    check('nothing happens immediately', !sub.classList.contains('open'),
-          'brushing past must not make the menu jump about');
-    await new Promise(r => setTimeout(r, 1100));
-    check('and it opens after a second', sub.classList.contains('open'));
-    const caret = row.querySelector('.gf-dd-caret');
-    check('with the caret turned', caret.classList.contains('open')
+    w.dropdownHoverOpen('my-artists');
+    check('it opens immediately — no wait', sub.classList.contains('open'));
+    const caret = group.querySelector('.gf-dd-caret');
+    check('the arrow stays and turns', !!caret && caret.classList.contains('open')
           && caret.getAttribute('aria-expanded') === 'true');
+
+    w.dropdownHoverClose('my-artists');
+    check('and it collapses when you leave', !sub.classList.contains('open'));
+    check('the arrow turns back', !caret.classList.contains('open')
+          && caret.getAttribute('aria-expanded') === 'false');
   }
 
-  console.log('\n— leaving before the second is up —');
+  console.log('\n— the submenu is INSIDE the hover target —');
   {
+    // The trap. The submenu is a sibling of the row, so a leave handler on
+    // the ROW fires the instant the pointer moves down into the list it
+    // just opened: the list vanishes under the mouse on its way to the
+    // name it came for. Both handlers must sit on the group that wraps
+    // the row AND the submenu.
     const w = await build({ artists: A2, venues: V2 });
-    const row = w.document.querySelector('.gf-dd-row');
+    const group = w.document.querySelector('.gf-dd-group');
+    const row = group.querySelector('.gf-dd-row');
     const sub = w.document.getElementById('gf-dd-sub-my-artists');
-    row.matches = () => true;
-    w.dropdownDwell(row, 'my-artists');
-    w.dropdownDwellOff();
-    await new Promise(r => setTimeout(r, 1100));
-    check('it stays closed', !sub.classList.contains('open'));
+
+    check('a group wrapper exists', !!group);
+    check('the hover handlers are on the group',
+          (group.getAttribute('onmouseenter') || '').indexOf('dropdownHoverOpen') > -1
+          && (group.getAttribute('onmouseleave') || '').indexOf('dropdownHoverClose') > -1);
+    check('and NOT on the row',
+          !row.getAttribute('onmouseenter') && !row.getAttribute('onmouseleave'),
+          'a leave on the row closes the submenu as you reach for it');
+    check('the submenu is a descendant of the group',
+          group.contains(sub),
+          'otherwise moving into it counts as leaving');
+    check('the row is too', group.contains(row));
+    // Both sections get their own group.
+    check('one group per multi-item section',
+          w.document.querySelectorAll('.gf-dd-group').length === 2);
   }
 
-  console.log('\n— the mouse moved on, but the timer fired —');
+  console.log('\n— a click still decides, for touch —');
   {
+    // There is no hover on a phone, so the caret click is the only way
+    // into the list at all.
     const w = await build({ artists: A2, venues: V2 });
-    const row = w.document.querySelector('.gf-dd-row');
-    const sub = w.document.getElementById('gf-dd-sub-my-artists');
-    row.matches = () => false;          // no longer hovered when it fires
-    w.dropdownDwell(row, 'my-artists');
-    await new Promise(r => setTimeout(r, 1100));
-    check('it does not open behind the pointer',
-          !sub.classList.contains('open'));
-  }
-
-  console.log('\n— a click still decides —');
-  {
-    const w = await build({ artists: A2, venues: V2 });
-    const row = w.document.querySelector('.gf-dd-row');
+    const group = w.document.querySelector('.gf-dd-group');
     const sub = w.document.getElementById('gf-dd-sub-my-artists');
     const ev = new w.Event('click', { bubbles: true, cancelable: true });
     Object.defineProperty(ev, 'currentTarget',
-                          { value: row.querySelector('.gf-dd-caret') });
-    row.matches = () => true;
-    w.dropdownDwell(row, 'my-artists');     // dwell pending
+                          { value: group.querySelector('.gf-dd-caret') });
     w.toggleDropdownSection(ev, 'my-artists');
-    check('the click opens it at once', sub.classList.contains('open'));
+    check('the click opens it', sub.classList.contains('open'));
     w.toggleDropdownSection(ev, 'my-artists');
     check('and closes it again', !sub.classList.contains('open'));
-    await new Promise(r => setTimeout(r, 1100));
-    check('the cancelled dwell does not re-open it',
-          !sub.classList.contains('open'),
-          'a pending timer must not fight the click that just closed it');
   }
 
-  console.log('\n— one act: nothing to dwell on —');
+  console.log('\n— one act: nothing to expand —');
   {
     const w = await build({ artists: A1, venues: [] });
     const row = w.document.querySelector('.gf-dd-row');
-    check('no dwell handler', !row.getAttribute('onmouseenter'),
+    check('no group wrapper at all',
+          w.document.querySelectorAll('.gf-dd-group').length === 0,
+          'a single act has nothing to expand into');
+    check('and no hover handler', !row.getAttribute('onmouseenter'),
           'there is no sub-list to open');
   }
 

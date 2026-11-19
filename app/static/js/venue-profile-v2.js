@@ -498,6 +498,8 @@
     ["instagram",   "instagram_url",   "Instagram"],
     ["facebook",    "facebook_url",    "Facebook"],
     ["twitter",     "twitter_url",     "X"],
+    ["youtube",     "youtube_url",     "YouTube"],
+    ["tiktok",      "tiktok_url",      "TikTok"],
     ["yelp",        "yelp_url",        "Yelp"],
     ["google_maps", "google_maps_url", "Directions"]
   ];

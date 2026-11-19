@@ -67,10 +67,10 @@
     // Payment trouble (2026-11-19). These were hardcoded f-strings in
     // payout_scheduler.py until the owner asked for every user-facing
     // email to be readable here.
-    venue_charge_failed_retry:         '{{venue_name}}, {{date}}, {{amount}}, {{attempt}}, {{max_attempts}}, {{artist_type}}, {{band_formats}}',
+    venue_charge_failed_retry:         '{{venue_name}}, {{date}}, {{amount}}, {{attempt}}, {{max_attempts}}, {{artist_type}}, {{band_formats}}, {{repertoire}}',
     venue_suspended_payment:           '{{venue_name}}, {{reason}}, {{max_attempts}}',
-    artist_venue_charge_failed:        '{{artist_name}}, {{venue_name}}, {{date}}, {{reason}}, {{owed_amount}}, {{artist_type}}, {{band_formats}}',
-    artist_venue_suspended_upcoming:   '{{venue_name}}, {{date}}, {{artist_type}}, {{band_formats}}',
+    artist_venue_charge_failed:        '{{artist_name}}, {{venue_name}}, {{date}}, {{reason}}, {{owed_amount}}, {{artist_type}}, {{band_formats}}, {{repertoire}}',
+    artist_venue_suspended_upcoming:   '{{venue_name}}, {{date}}, {{artist_type}}, {{band_formats}}, {{repertoire}}',
     artist_payout_onboarding_required: '{{artist_name}}',
   };
 

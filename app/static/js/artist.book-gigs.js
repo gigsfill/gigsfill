@@ -2740,7 +2740,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   // v96: Populate + wire Styles pills (parallel to Lineup)
-  const _STYLE_OPTIONS_SG = ['Country','Hip-Hop','Indie','Jazz','Latin','Pop','Reggae','Rock'];
+  const _STYLE_OPTIONS_SG = (window.GF_STYLES || ['Rock','Pop','Country','Hip-Hop','Jazz','Latin','Rap','Reggae']);
   const _styleListEl = document.getElementById('styleBubblesArtistList');
   if (_styleListEl) {
     _styleListEl.innerHTML = _STYLE_OPTIONS_SG.map(s =>

@@ -175,7 +175,7 @@ function bindAutosave(el, field, venueId, transform = v => v, headerEl = null, h
       // (`open.spotify.com`, `maps.google.com`, `music.apple.com` etc.).
       // Prepending `www.` in front of an existing subdomain breaks the
       // URL. Jul 25 2026 bug fix — mirrors artist.edit.js.
-      const urlFields = ['website_url','facebook_url','instagram_url','twitter_url','yelp_url','google_maps_url'];
+      const urlFields = ['website_url','facebook_url','instagram_url','twitter_url','youtube_url','tiktok_url','yelp_url','google_maps_url'];
       if (urlFields.includes(field) && valueToSave.trim()) {
         let url = valueToSave.trim();
         if (!/^https?:\/\//i.test(url)) {
@@ -437,6 +437,8 @@ async function loadVenue() {
     { id: "facebook_url", field: "facebook_url" },
     { id: "instagram_url", field: "instagram_url" },
     { id: "twitter_url", field: "twitter_url" },
+    { id: "youtube_url", field: "youtube_url" },
+    { id: "tiktok_url", field: "tiktok_url" },
     { id: "yelp_url", field: "yelp_url" },
     { id: "google_maps_url", field: "google_maps_url" },
   ];
@@ -701,6 +703,8 @@ async function bindAllFields(venueId) {
     "facebook_url",
     "instagram_url",
     "twitter_url",
+    "youtube_url",
+    "tiktok_url",
     "yelp_url",
     "google_maps_url"
   ];

@@ -50,33 +50,62 @@ def test_the_admin_link_left_the_header():
     assert "user.is_admin === '1'" in menu
 
 
-def test_hovering_a_section_opens_it_after_a_beat():
-    """2026-11-18, the owner: *"After one second or so of user hovering over
-    either, auto expand them."* The caret stays for a deliberate click; a
-    dwell on the ROW opens it too, because that is where a mouse heading for
-    "My Artists" actually lands."""
+def test_hovering_a_section_opens_it_immediately():
+    """2026-11-19, the owner: *"we have a delay when hovering over My
+    Artists and My Venues. Get rid of the delay, just expand immediately
+    when hovering over it. then, make it go away when you stop hovering,
+    so auto expand/collapse, but keep showing arrow, that tells user
+    there's stuff under it."*
+
+    That reverses the one-second dwell asked for the day before, so the
+    timer is gone entirely rather than shortened.
+    """
     js = pathlib.Path(ROOT, "app/static/js/user-dropdown.js").read_text()
-    assert 'onmouseenter="dropdownDwell(this,' in js
-    assert 'onmouseleave="dropdownDwellOff()"' in js
-    fn = js[js.index("function dropdownDwell(row, key)"):]
-    fn = fn[:fn.index("\nfunction dropdownDwellOff")]
-    assert ", 1000);" in fn, "one second"
-    assert "row.matches(':hover')" in fn, (
-        "re-checked when the timer fires: the pointer may have moved on, and "
-        "a menu that opens behind it is worse than one that needs a click")
-    assert "classList.contains('open')) return" in fn, "never re-opens"
-    # It must not close on its own.
-    assert "remove('open')" not in fn, (
-        "a list that vanished while you were reading it would be worse")
-    # A click cancels a pending dwell, or the timer fights the toggle.
-    toggle = js[js.index("function toggleDropdownSection"):]
-    toggle = toggle[:toggle.index("\nwindow.toggleDropdownSection")]
-    assert "dropdownDwellOff();" in toggle
+    assert 'onmouseenter="dropdownHoverOpen(' in js
+    assert 'onmouseleave="dropdownHoverClose(' in js
+    # No timer anywhere in the hover path.
+    assert "dropdownDwell" not in js, "the dwell must be gone, not shortened"
+    fn = js[js.index("function _gfSetSection(key, open)"):]
+    fn = fn[:fn.index("\nwindow.dropdownHoverOpen")]
+    assert "setTimeout" not in fn, "no delay"
+    # It closes again, which the dwell deliberately never did.
+    assert "toggle('open', open)" in fn
+    # And the arrow follows, both ways.
+    assert "caret.classList.toggle('open', open)" in fn
+    assert "aria-expanded" in fn
 
 
-def test_the_dwell_is_only_offered_where_there_is_a_list():
+def test_the_submenu_sits_inside_the_hover_target():
+    """The trap. The submenu is a SIBLING of the row, so a `mouseleave`
+    on the row fires the instant the pointer moves down into the list it
+    just opened -- the list would vanish under the mouse on its way to
+    the name it came for. Both handlers belong on a wrapper that contains
+    the row AND the submenu.
+    """
     js = pathlib.Path(ROOT, "app/static/js/user-dropdown.js").read_text()
-    block = js[js.index("const dwell = items.length > 1"):]
+    i = js.index("const hover = items.length > 1")
+    block = js[i:js.index("return `<div class=\"gf-dd-group\"", i) + 400]
+    assert 'class="gf-dd-group"' in block
+    # The handlers are on the group, and the group wraps both.
+    assert '<div class="gf-dd-group"${hover}>' in js
+    assert '${label}</a>${caret}</div>${sub}</div>' in js, (
+        "the submenu must be inside the group, not after it")
+    # The row itself carries no hover handler any more.
+    assert '<div class="gf-dd-row"${hover}' not in js
+
+
+def test_the_arrow_stays_because_touch_has_no_hover():
+    """The caret is the only affordance that says there is more under the
+    row, and on a phone it is the only way in at all."""
+    js = pathlib.Path(ROOT, "app/static/js/user-dropdown.js").read_text()
+    assert 'class="gf-dd-caret"' in js
+    assert 'onclick="toggleDropdownSection(' in js
+    assert ".gf-dd-caret.open {\n      transform: rotate(90deg);" in js
+
+
+def test_hover_is_only_offered_where_there_is_a_list():
+    js = pathlib.Path(ROOT, "app/static/js/user-dropdown.js").read_text()
+    block = js[js.index("const hover = items.length > 1"):]
     block = block[:block.index("\n      const sub")]
     assert "items.length > 1" in block, (
         "one act has no sub-list, so nothing to open")

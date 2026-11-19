@@ -64,7 +64,12 @@ def remove_flyer_files(artist_id: int, ext_id: int) -> None:
 # Gig modal (venue.create-gigs.js _VCG_STYLE_OPTIONS).
 _ARTIST_TYPES = {"Live Band", "DJ", "Comedian", "Trivia Host", "Open Mic MC", "Karaoke MC"}
 _LINEUPS      = {"Solo", "Duo", "Trio", "Full Band"}
-_STYLES       = {"Country", "Hip-Hop", "Indie", "Jazz", "Latin", "Pop", "Reggae", "Rock"}
+# "Indie" stays accepted: 4 artists and 8 slots still carry it from
+# before it was replaced by "Rap" (2026-11-19), and this set is what
+# decides whether an inbound value is stored at all. Rejecting a
+# legacy value here would silently drop it on the next save.
+_STYLES       = {"Rock", "Pop", "Country", "Hip-Hop", "Jazz", "Latin",
+                 "Rap", "Reggae", "Indie"}
 
 
 def _clean_tag_list(v, allowed: set) -> str | None:

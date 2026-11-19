@@ -8,6 +8,36 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-19k (The dropdown's submenus open on hover, with no delay):**
+
+  The owner: *"dropdown menu, upper right corner, we have a delay when hovering over My Artists and My Venues. Get rid of the delay, just expand immediately when hovering over it. then, make it go away when you stop hovering, so auto expand/collapse, but keep showing arrow, that tells user there's stuff under it."*
+
+  This reverses the one-second dwell asked for on 11-18, so the timer is **gone** rather than shortened. The thing the dwell protected against — the menu jumping about as a mouse brushes past on its way to Sign Out — is handled instead by collapsing on the way out, so nothing is left expanded behind the pointer.
+
+  **The trap, and the reason this is not a two-line change.** The submenu is a *sibling* of its row, so putting `mouseleave` on the row fires the instant the pointer moves down into the list it just opened: the list would vanish under the mouse on its way to the name it came for. Both handlers now sit on a `.gf-dd-group` wrapper containing the row **and** the submenu, so "still inside the group" covers reading the list. A pytest and a jsdom assertion each pin that the submenu is a descendant of the hover target and that the row carries no handler of its own.
+
+  The caret stays and still turns, for two reasons: it is the only affordance saying there is anything under the row, and **a touch screen has no hover at all**, so its click is the only way in there. `user-dropdown.js?v=34` on all 10 pages. 5 mutants, all caught — including the one that puts the handlers back on the row.
+
+- **2026-11-19j (Repertoire: whose songs the act plays):**
+
+  The owner: *"i need to add for Artist categories of Type of Music like 'Original', 'Cover', 'Tribute'. not sure if it should be a new category that goes with Styles and Lineup, or just add these three options to Styles. Thinking it should be a separate category, not sure what to call it though."* Then, after seeing it: *"move Repertoire above Styles. And, it should be required, (select at least one). Move Covers to the left of Originals."* and *"for all existing bands that are signed up, you can auto-select 'Covers'."*
+
+  **It is its own axis, and the deciding reason is not tidiness.** `styles` drives a real overlap filter in the gig blast (`_cb_slot_matches`), so a repertoire value inside a genre list breaks the overlap in both directions: a cover band tagged only `Covers` stops matching a `Rock` gig it should get, and a gig tagged `Covers,Rock` starts matching any act with *either*, so a cover-only polka act gets blasted about a rock night.
+
+  `artists.repertoire` + `artists.tribute_to`, `gigs.repertoire`, `gig_slots.repertoire`; ORM mirrored; **Covers, Originals, Tribute** in that order (Covers is the most common answer). Collected on the artist editor, the signup form and per-slot in the gig modal, required on all three; shown on the artist's public profile, in the blast filter, and as a detail row in all 39 templates that name a lineup — above Styles, as asked.
+
+  **Its overlap rule is deliberately more lenient than Styles'.** `repertoire_overlaps` passes an artist who has *not* answered, where the styles filter excludes one with no styles. This field is new and every existing artist had it NULL; silently cutting them out of blasts over a box they have never seen is the worse failure, and a venue asking for covers would rather hear from an act that has not said than from nobody.
+
+  **Required had a consequence worth stating.** The editor locks the page until Repertoire is set, so all 36 existing Live Band artists would have met a locked profile. The owner's answer was to auto-select Covers, which is now a guarded one-shot migration in `setup_database` — scoped to Live Band, skipping any row that already has an answer, verified against a copy of the live database (36 rows set, 0 non-Live-Band touched, the owner's own `Originals,Covers` left alone). Signup collects it too, because required-in-the-editor-but-not-at-signup hands every new artist a locked profile on their first visit. The **server stays permissive on create** on purpose: `styles` is required server-side because it always has been, but every cached signup page in a browser right now omits repertoire, and signups are the scarcest thing GigsFill has.
+
+  **`Tribute` carries a companion free text**, `artists.tribute_to` — a venue cannot book "a tribute act", only a tribute to somebody. Untick Tribute and the name is cleared on both sides, so a profile cannot keep advertising a show the act has stopped doing.
+
+  **Styles changed in the same pass**: *"change 'Indie' to 'Rap'. Move 'Rock' to the far left, listed first, than, Pop, Country."* That one-line request had to be made in **six** places — the list had been pasted into four JS files (`artist.edit.js`, `artist.book-gigs.js`, `venue.create-gigs.js` **twice**, `artist-external-gigs.js`), the signup page's hand-written checkboxes, and `artist_external_gigs._STYLES`. Both lists now live in `app/static/js/gf-taxonomy.js` + `backend/services/gig_pay.py` and nowhere else, and `tests/js/taxonomy_one_list.js` fails if a copy returns or the two definitions drift. `_STYLES` stays a validation **superset** that still accepts `Indie`, because rejecting a value a row carries drops it on the next save. The 4 artists holding `Indie` had it **dropped, not converted** — the owner's call, since Indie and Rap are unrelated genres and relabelling three real artists as Rap was worse than the loss; also a guarded migration, with the CSV surgery written for all four positions the value can sit in, because the naive `REPLACE` leaves a dangling comma that reads back as an empty style.
+
+  **The failure mode this feature's tests exist for is the silent no-op.** A filter reading a column its query never selected looks perfectly correct and filters nothing: `.get("repertoire")` returns None, and None means "has not answered", which matches everything. That was the real state of the blast matcher — three queries (preferred candidates, radius candidates, open slots) plus the blast's own gig row, and `email_lineup_vars` had the same hole. Four of the seventeen mutants target exactly that.
+
+  48 new pytest + 2 node suites. 17 mutants, all caught. **One honest mess along the way:** inserting the template row with a regex, the `.*?` backtracked past its intended boundary, spanned other templates and rewrote their `{{band_formats}}` — 33 templates lost their Lineup label and 28 got duplicate rows. Reverted (`git checkout` + `chown www-data`, per the ownership rule) and redone with literal string matching, which cannot span anything. The seven distinct Lineup-row shapes each got their twin generated from their own row, so every template kept its own column widths.
+
 - **2026-11-19i ("See Open Gigs" on a venue's profile went to the artist's own account):**
 
   The owner: *"venue public profile page, the 'See Open Gigs' button, takes user to the user account."*

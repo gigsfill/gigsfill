@@ -194,7 +194,14 @@
         return '<span class="v2-chip ' + cls + '">' + esc(x) + "</span>";
       }).join("") + "</div>";
     }
-    $("v2Chips").innerHTML = chipRow(a.styles, "accent") + chipRow(a.band_formats, "");
+    // 2026-11-19: Repertoire first — above Styles on every surface, which
+    // is the order the owner asked for in the editors. It answers the
+    // question a venue asks before genre: whose songs are these.
+    // `GF_REPERTOIRE` is not loaded on this page, so the raw CSV is
+    // chipped as-is; the server stores only canonical values.
+    $("v2Chips").innerHTML = chipRow(a.repertoire, "accent")
+                           + chipRow(a.styles, "accent")
+                           + chipRow(a.band_formats, "");
 
     // Rating only when it exists. "0 reviews" reads as a negative signal
     // for a new artist who simply hasn't been reviewed yet.
@@ -421,6 +428,12 @@
     var facts = [];
     if (a.artist_type) facts.push(["Type", a.artist_type]);
     if (a.band_formats) facts.push(["Lineups", a.band_formats.split(",").join(", ")]);
+    if (a.repertoire) facts.push(["Repertoire", a.repertoire.split(",").join(", ")]);
+    // Only when they actually are one. A blank "Tribute to" row on an
+    // originals act is an unanswered question, not information.
+    if (a.tribute_to && String(a.tribute_to).trim()) {
+      facts.push(["Tribute to", String(a.tribute_to).trim()]);
+    }
     if (a.styles) facts.push(["Styles", a.styles.split(",").join(", ")]);
     if (a.city || a.state) facts.push(["Based in", [a.city, a.state].filter(Boolean).join(", ")]);
     // Only state equipment when it's a yes — "No" invents an objection the

@@ -33,7 +33,7 @@
 (function () {
   'use strict';
 
-  const STYLE_OPTIONS = ['Country','Hip-Hop','Indie','Jazz','Latin','Pop','Reggae','Rock'];
+  const STYLE_OPTIONS = (window.GF_STYLES || ['Rock','Pop','Country','Hip-Hop','Jazz','Latin','Rap','Reggae']);
 
   let _artistId = null;
   let _artistName = null;

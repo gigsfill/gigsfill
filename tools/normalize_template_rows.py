@@ -37,6 +37,9 @@ ORDER = [
     ("Pay",),
     ("Type",),
     ("Lineup",),
+    # 2026-11-19: above Styles, the order the owner asked for in the
+    # editors ("move Repertoire above Styles").
+    ("Repertoire",),
     ("Styles",),
     ("<<slots_html>>",),
     ("Notes",),

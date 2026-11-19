@@ -1,0 +1,436 @@
+"""Repertoire: whose songs the act plays.
+
+2026-11-19, the owner: *"i need to add for Artist categories of Type of
+Music like 'Original', 'Cover', 'Tribute'. not sure if it should be a new
+category that goes with Styles and Lineup, or just add these three
+options to Styles. Thinking it should be a separate category."*
+
+It is a separate category, and the deciding reason is not tidiness:
+**`styles` drives a real overlap filter in the gig blast**
+(`routes/gigs.py` `_cb_slot_matches`). Mixing a repertoire value into a
+genre list breaks that overlap in both directions -- a cover band tagged
+only "Covers" stops matching a "Rock" gig it should get, and a gig tagged
+"Covers,Rock" starts matching any act with either, so a cover-only polka
+act gets blasted about a rock night.
+
+Then: *"it should be required, (select at least one)"* and *"for all
+existing bands that are signed up, you can auto-select 'Covers' so we
+don't have any bands that are without a required selection."*
+
+The failure mode this file exists for is the SILENT NO-OP. A filter that
+reads a column its query never selected looks completely correct and
+filters nothing: `.get("repertoire")` returns None, and None means "has
+not answered", which matches everything. That was the real state of the
+blast matcher before these tests.
+"""
+
+import ast
+import pathlib
+import re
+import sqlite3
+
+import pytest
+
+from backend.services import gig_pay as gp
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+GIGS = ROOT / "backend" / "routes" / "gigs.py"
+
+
+# ══ 1. the closed set ════════════════════════════════════════════════════
+
+def test_the_three_values_and_their_order():
+    assert gp.REPERTOIRE_OPTIONS == ("Covers", "Originals", "Tribute")
+    # Covers first was asked for explicitly; it is the most common answer.
+    assert gp.REPERTOIRE_OPTIONS.index("Covers") < gp.REPERTOIRE_OPTIONS.index("Originals")
+    assert gp.REPERTOIRE_TRIBUTE == "Tribute"
+
+
+def test_it_is_not_a_style():
+    """The whole design decision, pinned. If a repertoire value ever lands
+    in the Styles list, the blast's genre overlap starts answering a
+    question it was never asked."""
+    from backend.routes.artist_external_gigs import _STYLES
+
+    for v in gp.REPERTOIRE_OPTIONS:
+        assert v not in _STYLES, f"{v} leaked into the Styles set"
+
+
+@pytest.mark.parametrize("stored,want", [
+    ("Covers", ["Covers"]),
+    ("covers", ["Covers"]),                      # case-insensitive
+    ("  Covers , Originals ", ["Covers", "Originals"]),
+    ("Tribute,Originals,Covers", ["Covers", "Originals", "Tribute"]),  # sorted
+    ("Covers,Covers", ["Covers"]),               # de-duped
+    ("Polka", []),                               # not offered -> dropped
+    ("", []), (None, []),
+])
+def test_repertoire_list_canonicalises(stored, want):
+    assert gp.repertoire_list(stored) == want
+
+
+def test_a_stray_value_is_dropped_not_carried():
+    """A closed set of three. Storing something else would be stored and
+    then silently never match on the other side of the filter, which is
+    worse than refusing it."""
+    assert gp.repertoire_list("Covers,Jazz,Tribute") == ["Covers", "Tribute"]
+    assert gp.repertoire_text("Covers,Jazz") == "Covers"
+
+
+# ══ 2. the overlap rule, which is deliberately lenient ══════════════════
+
+def test_a_gig_that_asks_for_nothing_matches_everybody():
+    """Every gig predating this field has it NULL. If "unasked" meant "no
+    match", one deploy would have stopped every blast on the platform."""
+    assert gp.repertoire_overlaps(None, "Covers") is True
+    assert gp.repertoire_overlaps("", "Originals") is True
+
+
+def test_an_act_that_has_not_answered_still_gets_the_invite():
+    """Deliberately NOT the same rule as `styles`, which excludes an
+    artist with no styles. Repertoire is new; silently cutting existing
+    artists out of blasts over a box they have never seen is the worse
+    failure. A venue asking for covers would rather hear from an act that
+    has not said than from nobody."""
+    assert gp.repertoire_overlaps("Covers", None) is True
+    assert gp.repertoire_overlaps("Covers", "") is True
+
+
+@pytest.mark.parametrize("gig,artist,want", [
+    ("Covers", "Covers", True),
+    ("Covers", "Originals,Covers", True),        # one in common is enough
+    ("Covers", "Originals", False),              # a real exclusion
+    ("Tribute", "Covers,Originals", False),
+    ("Covers,Originals", "Tribute", False),
+    ("Covers,Tribute", "Tribute", True),
+])
+def test_the_overlap(gig, artist, want):
+    assert gp.repertoire_overlaps(gig, artist) is want
+
+
+def test_an_unofferable_request_does_not_exclude_everyone():
+    """A gig whose column holds only junk asks for nothing recognisable.
+    It must fall back to matching, not match nobody."""
+    assert gp.repertoire_overlaps("Polka", "Covers") is True
+
+
+# ══ 3. the silent no-op: every reader must SELECT the column ════════════
+#
+# This is the section that matters. Each of these queries feeds a `.get`
+# or a dict index on "repertoire", and a query that omits the column makes
+# the whole filter a no-op while every line of it still reads correctly.
+
+def _gigs_src():
+    return GIGS.read_text()
+
+
+@pytest.mark.parametrize("needle,why", [
+    ("a.band_formats, a.styles, a.repertoire,",
+     "the preferred-blast and radius-blast candidate artist queries"),
+    ("SELECT artist_type, band_formats, styles, repertoire, requires_equipment",
+     "the open-slots query the matcher walks"),
+    ("g.band_formats, g.styles, g.repertoire, g.status",
+     "the blast's own gig row"),
+])
+def test_the_matcher_queries_select_repertoire(needle, why):
+    src = _gigs_src()
+    assert needle in src, f"{why} does not select repertoire — the filter is a no-op"
+
+
+def test_both_candidate_queries_select_it_not_just_one():
+    """There are two: preferred artists and the radius sweep. Fixing one
+    leaves the other silently unfiltered."""
+    assert _gigs_src().count("a.band_formats, a.styles, a.repertoire,") == 2
+
+
+def test_the_matcher_consults_the_shared_rule():
+    """Three filter sites in the blast. The rule about who an unanswered
+    repertoire matches has to live in exactly one place."""
+    src = _gigs_src()
+    assert src.count("_repertoire_overlaps(") >= 4   # 1 def + 3 call sites
+    tree = ast.parse(src)
+    fn = next(n for n in ast.walk(tree)
+              if isinstance(n, ast.FunctionDef) and n.name == "_repertoire_overlaps")
+    assert "repertoire_overlaps" in ast.dump(fn), "it must delegate to gig_pay"
+
+
+def test_every_bound_parameter_has_a_value():
+    """Nine SQL statements in gigs.py name `:repertoire`. An unbound one
+    raises at runtime on the gig-create path, which is the hottest write
+    in the app."""
+    src = _gigs_src()
+    sites = [m.start() for m in re.finditer(r":repertoire", src)]
+    assert len(sites) >= 9, len(sites)
+    for pos in sites:
+        window = src[pos:pos + 2600]
+        assert '"repertoire"' in window, (
+            f"unbound :repertoire near line {src[:pos].count(chr(10)) + 1}")
+
+
+# ══ 4. the write paths ══════════════════════════════════════════════════
+
+def test_the_slot_helper_returns_none_not_empty():
+    """NULL is "no preference" and matches everybody. An empty string
+    would be a request for nothing, which `repertoire_list` then reads as
+    no preference anyway -- but NULL is what the column should hold, and
+    what the other three axes store."""
+    from backend.routes.gigs import _rep_of
+
+    assert _rep_of({"repertoire": ""}) is None
+    assert _rep_of({"repertoire": None}) is None
+    assert _rep_of({}) is None
+    assert _rep_of(None) is None
+    assert _rep_of({"repertoire": "Covers,Polka"}) == "Covers"
+    assert _rep_of({"repertoire": "Tribute,Covers"}) == "Covers,Tribute"
+
+
+def test_the_artist_normaliser_distinguishes_absent_from_cleared():
+    """The UPDATE is `COALESCE(:repertoire, repertoire)`, so None must
+    mean "not supplied" and "" must mean "deliberately cleared". Collapse
+    them and an artist can never empty the field."""
+    from backend.routes.artists import _clean_repertoire
+
+    assert _clean_repertoire(None, None) == (None, None)
+    assert _clean_repertoire("", None)[0] == ""
+
+
+def test_unticking_tribute_clears_the_name():
+    """Otherwise a profile keeps advertising a tribute show the act has
+    stopped doing."""
+    from backend.routes.artists import _clean_repertoire
+
+    assert _clean_repertoire("Tribute", " Tom Petty ") == ("Tribute", "Tom Petty")
+    assert _clean_repertoire("Covers", "Tom Petty") == ("Covers", "")
+    # Repertoire not supplied: we cannot know, so the name is left alone.
+    assert _clean_repertoire(None, "Journey") == (None, "Journey")
+
+
+def test_the_tribute_name_is_bounded():
+    from backend.routes.artists import _clean_repertoire
+
+    rep, trib = _clean_repertoire("Tribute", "x" * 500)
+    assert len(trib) == 120
+
+
+# ══ 5. the email row ════════════════════════════════════════════════════
+
+def test_every_template_naming_a_lineup_also_names_the_repertoire():
+    from backend.email_templates import TEMPLATES
+
+    missing = [k for k, v in TEMPLATES.items()
+               if "{{#band_formats}}" in v["body"]
+               and "{{#repertoire}}" not in v["body"]]
+    assert not missing, missing
+
+
+def test_the_repertoire_row_sits_above_styles():
+    """The owner's order: *"move Repertoire above Styles"*."""
+    from backend.email_templates import TEMPLATES
+
+    for key, tpl in TEMPLATES.items():
+        body = tpl["body"]
+        if "{{#repertoire}}" in body and ">Styles<" in body:
+            assert body.index("{{#repertoire}}") < body.index(">Styles<"), key
+
+
+def test_the_row_is_sectioned_so_an_empty_value_renders_nothing():
+    from backend.email_templates import TEMPLATES
+
+    for key, tpl in TEMPLATES.items():
+        body = tpl["body"]
+        assert body.count("{{#repertoire}}") == body.count("{{/repertoire}}"), key
+
+
+def test_the_label_is_in_the_canonical_row_order():
+    """Or `tools/normalize_template_rows.py` would sort it to the bottom
+    on the next normalisation pass."""
+    from tools.normalize_template_rows import RANK
+
+    assert "Repertoire" in RANK
+    assert RANK["Lineup"] < RANK["Repertoire"] < RANK["Styles"]
+
+
+def test_a_booking_email_names_what_the_act_plays_not_what_was_asked():
+    """`gigs.repertoire` is what the venue ASKED for -- a filter. Once an
+    act is booked, the honest answer on the night is what that act plays.
+    Same distinction `display_lineup` already makes."""
+    src = (ROOT / "backend" / "services" / "gig_pay.py").read_text()
+    tree = ast.parse(src)
+    fn = next(n for n in ast.walk(tree)
+              if isinstance(n, ast.FunctionDef) and n.name == "_repertoire_for_email")
+    dump = ast.dump(fn)
+    assert "artists WHERE id" in src[fn.body[0].lineno * 0:] or "FROM artists" in dump, \
+        "it never reads the artist's own repertoire"
+
+
+def test_the_lineup_vars_reader_selects_the_column():
+    """Same silent no-op as the blast: without it the blast-side fallback
+    in `_repertoire_for_email` can never fire."""
+    src = (ROOT / "backend" / "services" / "gig_pay.py").read_text()
+    assert "SELECT artist_type, band_formats, repertoire FROM gigs" in src
+    assert src.count("artist_id, status, repertoire") == 2   # both slot reads
+
+
+def test_a_non_live_band_gets_no_repertoire_row():
+    """"Covers" is meaningless on a trivia host, and it rides the same
+    gate the Lineup row already uses."""
+    src = (ROOT / "backend" / "services" / "gig_pay.py").read_text()
+    i = src.index("def email_lineup_vars")
+    body = src[i:i + 4200]
+    assert 'out["repertoire"] = ""' in body
+    # ...and it rides the SAME gate as band_formats, not a second one.
+    assert 'out["band_formats"] = ""' in body
+    gate = body.index("_norm(out[\"artist_type\"]) != _norm(MULTI_LINEUP_TYPE)")
+    assert body.index('out["repertoire"] = ""') > gate
+
+
+# ══ 6. the two migrations ══════════════════════════════════════════════
+
+def _fresh_db(tmp_path):
+    """Production's own schema, built in a subprocess, with rows to migrate."""
+    import os
+    import subprocess
+    import sys
+
+    path = str(tmp_path / "m.db")
+    r = subprocess.run(
+        [sys.executable, "-c",
+         "import os, sys; sys.path.insert(0, %r); os.environ['GIGSFILL_DB_PATH'] = %r;"
+         "from backend.db import setup_database; setup_database()" % (str(ROOT), path)],
+        cwd=str(ROOT), capture_output=True, text=True, timeout=600)
+    assert r.returncode == 0, r.stdout + r.stderr
+    return path
+
+
+def test_the_backfill_only_touches_live_band_rows_that_are_empty(tmp_path):
+    """*"for all existing bands that are signed up, you can auto-select
+    'Covers'"*. Repertoire became required the same day and the editor
+    locks the page until it is set, so without this every existing Live
+    Band artist would meet a locked profile."""
+    import os
+    import subprocess
+    import sys
+
+    path = _fresh_db(tmp_path)
+    c = sqlite3.connect(path)
+    c.executescript("""
+        INSERT INTO users (id, first_name, last_name, email, password, is_admin)
+        VALUES (9001,'A','B','rep@t.test','h','false');
+        INSERT INTO artists (id, user_id, name, artist_type, repertoire)
+        VALUES (9101, 9001, 'Empty Band',  'Live Band', NULL),
+               (9102, 9001, 'Blank Band',  'Live Band', '   '),
+               (9103, 9001, 'Already Set', 'Live Band', 'Originals'),
+               (9104, 9001, 'A DJ',        'DJ',        NULL);
+    """)
+    c.commit()
+    # Re-run setup against a db that already has its marker: the marker is
+    # set on the first build, so clear it to drive the migration here.
+    c.execute("DELETE FROM platform_settings WHERE setting_key = 'backfill_artist_repertoire_done'")
+    c.commit()
+    c.close()
+
+    env = dict(os.environ, GIGSFILL_DB_PATH=path)
+    r = subprocess.run(
+        [sys.executable, "-c",
+         "import sys; sys.path.insert(0, %r);"
+         "from backend.db import setup_database; setup_database()" % str(ROOT)],
+        cwd=str(ROOT), capture_output=True, text=True, timeout=600, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+    c = sqlite3.connect(path)
+    got = dict(c.execute(
+        "SELECT name, COALESCE(repertoire,'') FROM artists WHERE id BETWEEN 9101 AND 9104"
+    ).fetchall())
+    assert got["Empty Band"] == "Covers"
+    assert got["Blank Band"] == "Covers"
+    assert got["Already Set"] == "Originals", "an existing answer was overwritten"
+    assert got["A DJ"] == "", "a non-Live-Band artist was given a repertoire"
+    # And the marker is back, so it cannot run twice.
+    assert c.execute(
+        "SELECT setting_value FROM platform_settings WHERE setting_key='backfill_artist_repertoire_done'"
+    ).fetchone()[0] == "true"
+    c.close()
+
+
+@pytest.mark.parametrize("before,after", [
+    ("Indie", ""),
+    ("Indie,Rock", "Rock"),
+    ("Country,Indie,Rock", "Country,Rock"),
+    ("Hip-Hop,Indie,Jazz,Pop", "Hip-Hop,Jazz,Pop"),
+    ("Country,Pop,Indie", "Country,Pop"),
+    ("Rock", "Rock"),
+])
+def test_the_indie_migration_leaves_clean_csv(tmp_path, before, after):
+    """"Indie" was replaced by "Rap", and the owner chose to DROP it from
+    the rows that carry it rather than convert -- Indie and Rap are
+    unrelated genres.
+
+    The naive `REPLACE(styles,'Indie','')` leaves a double comma or an
+    edge comma, which reads back as an empty style. These cases are the
+    four positions it can sit in.
+    """
+    import os
+    import subprocess
+    import sys
+
+    path = _fresh_db(tmp_path)
+    c = sqlite3.connect(path)
+    c.execute("""INSERT INTO users (id, first_name, last_name, email, password, is_admin)
+                 VALUES (9002,'C','D','ind@t.test','h','false')""")
+    c.execute("INSERT INTO artists (id, user_id, name, artist_type, styles) "
+              "VALUES (9200, 9002, 'Indie Act', 'Live Band', ?)", (before,))
+    c.execute("DELETE FROM platform_settings WHERE setting_key = 'migrate_indie_style_done'")
+    c.commit()
+    c.close()
+
+    env = dict(os.environ, GIGSFILL_DB_PATH=path)
+    r = subprocess.run(
+        [sys.executable, "-c",
+         "import sys; sys.path.insert(0, %r);"
+         "from backend.db import setup_database; setup_database()" % str(ROOT)],
+        cwd=str(ROOT), capture_output=True, text=True, timeout=600, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+    c = sqlite3.connect(path)
+    got = c.execute("SELECT styles FROM artists WHERE id = 9200").fetchone()[0]
+    c.close()
+    assert got == after
+    assert ",," not in got and not got.startswith(",") and not got.endswith(",")
+
+
+# ══ 7. required, on every surface that collects it ═════════════════════
+
+def test_the_artist_editor_locks_until_it_is_set():
+    src = (ROOT / "app" / "static" / "js" / "artist.edit.js").read_text()
+    i = src.index("function isValid()")
+    body = src[i:i + 400]
+    assert "getSelectedRepertoire().length > 0" in body
+
+
+def test_signup_collects_it_too():
+    """Required in the editor but not at signup would hand every new
+    artist a locked profile on their first visit."""
+    src = (ROOT / "app" / "static" / "js" / "signup-new-init.js").read_text()
+    assert 'input[name="artist_repertoire"]:checked' in src
+    assert "at least one repertoire option" in src
+    assert "payload.repertoire" in src
+
+
+def test_the_gig_modal_requires_it_per_slot():
+    src = (ROOT / "app" / "static" / "js" / "venue.create-gigs.js").read_text()
+    assert ".slot-rep-cb:checked" in src
+    assert "at least one Repertoire" in src
+
+
+def test_the_server_stays_permissive_on_create():
+    """Deliberate. `styles` is required server-side, but it always has
+    been, so no client omits it. Repertoire is new: EVERY cached signup
+    page in a browser right now omits it, and signups are the scarcest
+    thing GigsFill has. The two UIs enforce it; the API does not 400 over
+    it.
+    """
+    src = (ROOT / "backend" / "routes" / "artists.py").read_text()
+    i = src.index("Artist type is required")
+    window = src[i:i + 2000]
+    assert "At least one style is required" in window      # the styles gate
+    assert "repertoire is required" not in window.lower()

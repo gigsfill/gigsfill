@@ -231,21 +231,39 @@ async function initUserDropdown() {
         ? `<button class="gf-dd-caret" aria-expanded="false"
              title="Show each one" onclick="toggleDropdownSection(event, '${key}')">\u25b6</button>`
         : '';
-      // 2026-11-18, the owner: *"After one second or so of user hovering
-      // over either, auto expand them."* So the caret stays for a
-      // deliberate click, and a dwell opens it too -- on the ROW, so
-      // hovering the label counts, which is where a mouse heading for "My
-      // Artists" actually lands.
-      const dwell = items.length > 1
-        ? ` onmouseenter="dropdownDwell(this, '${key}')" onmouseleave="dropdownDwellOff()"`
+      // 2026-11-19, the owner: *"we have a delay when hovering over My
+      // Artists and My Venues. Get rid of the delay, just expand
+      // immediately when hovering over it. then, make it go away when you
+      // stop hovering, so auto expand/collapse, but keep showing arrow,
+      // that tells user there's stuff under it."*
+      //
+      // That replaces the one-second dwell asked for on 2026-11-18.
+      //
+      // The hover handlers go on a GROUP that wraps the row AND the
+      // submenu, not on the row alone. The submenu is a sibling of the
+      // row, so a leave handler on the row fires the moment the pointer
+      // moves down into the list it just opened -- the list would vanish
+      // under the mouse on its way to the thing it came for. Wrapping
+      // both means "still inside the group" covers reading the submenu.
+      //
+      // The caret stays, because it is the only affordance that says
+      // there is anything under the row -- and on a touch screen there is
+      // no hover at all, so its click is the only way in.
+      const hover = items.length > 1
+        ? ` onmouseenter="dropdownHoverOpen('${key}')" onmouseleave="dropdownHoverClose('${key}')"`
         : '';
       const sub = items.length > 1
         ? `<div class="gf-dd-sub" id="gf-dd-sub-${key}">` + items.map(it =>
             `<a href="${href(it)}">${escapeHtml(it.name || it.venue_name || 'Untitled')}</a>`
           ).join('') + '</div>'
         : '';
-      return `<div class="gf-dd-row"${dwell}><a href="/app/user-profile.html?tab=${key}">`
-           + `${label}</a>${caret}</div>${sub}`;
+      if (items.length < 2) {
+        return `<div class="gf-dd-row"><a href="/app/user-profile.html?tab=${key}">`
+             + `${label}</a></div>`;
+      }
+      return `<div class="gf-dd-group"${hover}>`
+           + `<div class="gf-dd-row"><a href="/app/user-profile.html?tab=${key}">`
+           + `${label}</a>${caret}</div>${sub}</div>`;
     };
     const entityLinks =
       entitySection('My Artists', userArtists, 'my-artists',
@@ -320,35 +338,37 @@ function toggleUserDropdown(event) {
 }
 
 /**
- * Hovering a section opens it after a beat. One second, so brushing past on
- * the way to Sign Out does not make the menu jump about, and it never
- * CLOSES on its own: a list that vanished while you were reading it would be
- * worse than one that needed a click.
+ * Hovering a section opens it immediately; leaving closes it again.
+ *
+ * 2026-11-19, replacing the one-second dwell added the day before. There
+ * is no timer at all now: a delay on a menu this small reads as the menu
+ * being broken, and the thing the dwell was protecting against -- the
+ * list jumping about as you brush past on the way to Sign Out -- is
+ * handled instead by closing on the way out, so nothing is left expanded
+ * behind the pointer.
+ *
+ * Both handlers sit on `.gf-dd-group`, which wraps the row AND the
+ * submenu. On the row alone, `mouseleave` fires as soon as the pointer
+ * moves down into the list it just opened, and the list disappears under
+ * the mouse. The caret is left in place and keeps turning, because it is
+ * the only thing that says there is more under the row -- and a touch
+ * screen has no hover, so the caret's click is the only way in there.
  */
-var _gfDwellTimer = null;
-function dropdownDwell(row, key) {
-  clearTimeout(_gfDwellTimer);
+function _gfSetSection(key, open) {
   var sub = document.getElementById('gf-dd-sub-' + key);
-  if (!sub || sub.classList.contains('open')) return;
-  _gfDwellTimer = setTimeout(function () {
-    // Re-checked on fire, not only on enter: the mouse may have left, the
-    // menu may have closed, or a click may have opened it in the meantime.
-    var el = document.getElementById('gf-dd-sub-' + key);
-    if (!el || el.classList.contains('open')) return;
-    if (row && row.matches && !row.matches(':hover')) return;
-    el.classList.add('open');
-    var caret = row && row.querySelector ? row.querySelector('.gf-dd-caret') : null;
-    if (caret) {
-      caret.classList.add('open');
-      caret.setAttribute('aria-expanded', 'true');
-    }
-  }, 1000);
+  if (!sub) return;
+  sub.classList.toggle('open', open);
+  var group = sub.closest ? sub.closest('.gf-dd-group') : null;
+  var caret = group && group.querySelector ? group.querySelector('.gf-dd-caret') : null;
+  if (caret) {
+    caret.classList.toggle('open', open);
+    caret.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
 }
-function dropdownDwellOff() {
-  clearTimeout(_gfDwellTimer);
-}
-window.dropdownDwell = dropdownDwell;
-window.dropdownDwellOff = dropdownDwellOff;
+function dropdownHoverOpen(key) { _gfSetSection(key, true); }
+function dropdownHoverClose(key) { _gfSetSection(key, false); }
+window.dropdownHoverOpen = dropdownHoverOpen;
+window.dropdownHoverClose = dropdownHoverClose;
 
 /**
  * Expand/collapse one of the entity sections. Stops the click from reaching
@@ -358,9 +378,8 @@ window.dropdownDwellOff = dropdownDwellOff;
 function toggleDropdownSection(event, key) {
   event.preventDefault();
   event.stopPropagation();
-  // A click decides it; a pending dwell must not re-open what was just
-  // closed a moment later.
-  dropdownDwellOff();
+  // No dwell timer to cancel any more (2026-11-19). The caret is still
+  // here for touch, where there is no hover to open the section at all.
   const sub = document.getElementById('gf-dd-sub-' + key);
   const caret = event.currentTarget;
   if (!sub) return;

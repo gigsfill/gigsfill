@@ -668,7 +668,7 @@ async function loadArtist() {
     // natively, and a change listener syncs the pill's visual state
     // via a data-active flag.
     const formatsContainer = formatsBlock.querySelector('.band-formats') || formatsBlock;
-    const _STYLE_OPTIONS = ['Country','Hip-Hop','Indie','Jazz','Latin','Pop','Reggae','Rock'];
+    const _STYLE_OPTIONS = (window.GF_STYLES || ['Rock','Pop','Country','Hip-Hop','Jazz','Latin','Rap','Reggae']);
     const _LINEUP_OPTIONS = ['Solo','Duo','Trio','Full Band'];
     const _pillCss = 'padding:4px 8px; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.2); color:var(--text-muted); border-radius:6px; cursor:pointer; transition:all 0.2s; font-size:0.75rem; font-weight:500; user-select:none; display:inline-block;';
     const _sectionLabelCss = 'font-weight:600; font-size:0.85rem; color:var(--text-gray,#94a3b8); display:block; margin-bottom:8px;';
@@ -678,7 +678,27 @@ async function loadArtist() {
            + `<input type="checkbox" name="${name}" value="${val}" style="position:absolute; opacity:0; width:0; height:0; pointer-events:none;">`
            + `<span>${val}</span></label>`;
     }
+    // 2026-11-19: Repertoire — whose songs they play. The option list is
+    // NOT copied here; it comes from gf-repertoire.js, the single
+    // definition shared with the server. See that file for why this is
+    // its own axis and not a Style.
+    const _REP = window.GF_REPERTOIRE;
+    const _repRow = _REP ? `
+      <div style="margin-bottom:14px;">
+        <label style="${_sectionLabelCss}">Repertoire (select at least one)</label>
+        <div style="${_pillsRowCss}" id="repertoireChecks">
+          ${_REP.OPTIONS.map(v => _pillHtml('artist_repertoire', v)).join('')}
+        </div>
+        <div id="tributeToWrap" style="display:none; margin-top:10px;">
+          <label style="${_sectionLabelCss}" for="tribute_to">${_REP.TRIBUTE_LABEL}</label>
+          <input type="text" id="tribute_to" maxlength="${_REP.TRIBUTE_MAXLEN}"
+                 placeholder="${_REP.TRIBUTE_PLACEHOLDER}"
+                 style="width:100%; max-width:360px; padding:8px 10px; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.2); border-radius:6px; color:var(--text-white,#fff); font-size:0.85rem;">
+        </div>
+      </div>` : '';
+
     formatsContainer.innerHTML = `
+      ${_repRow}
       <div style="margin-bottom:14px;">
         <label style="${_sectionLabelCss}">Styles (select at least one)</label>
         <div style="${_pillsRowCss}" id="stylesChecks">
@@ -729,8 +749,37 @@ async function loadArtist() {
     function getSelectedStyles() {
       return [...styleChecks].filter(c => c.checked).map(c => c.value);
     }
+    const repChecks = formatsBlock.querySelectorAll('input[name="artist_repertoire"]');
+    function getSelectedRepertoire() {
+      return [...repChecks].filter(c => c.checked).map(c => c.value);
+    }
+    // The companion box only exists while Tribute is actually selected.
+    // Untick Tribute and the name goes with it -- the server clears it
+    // too, so a profile cannot keep advertising a tribute show the act
+    // has stopped doing.
+    const tributeWrap = document.getElementById('tributeToWrap');
+    const tributeInput = document.getElementById('tribute_to');
+    function syncTributeBox() {
+      if (!tributeWrap || !_REP) return;
+      const on = getSelectedRepertoire().indexOf(_REP.TRIBUTE) !== -1;
+      tributeWrap.style.display = on ? 'block' : 'none';
+      if (!on && tributeInput) tributeInput.value = '';
+    }
+    // 2026-11-19, the owner: *"it should be required, (select at least
+    // one)"*. So the page locks until Repertoire is set, exactly as it
+    // does for Styles and Lineup.
+    //
+    // The consequence, accepted deliberately: the 22 existing Live Band
+    // artists have this column NULL, so each will find the block blinking
+    // and the page locked on their next visit until they answer. That is
+    // the forcing function. It does NOT cut them off from anything else
+    // -- `lockPage` only toggles a class on this page's body, and
+    // `repertoire_overlaps` still sends blasts to an act that has not
+    // answered, so nobody drops out of a gig invite over a blank field.
     function isValid() {
-      return getSelectedFormats().length > 0 && getSelectedStyles().length > 0;
+      return getSelectedFormats().length > 0
+          && getSelectedStyles().length > 0
+          && getSelectedRepertoire().length > 0;
     }
 
     // Set current value
@@ -779,6 +828,14 @@ async function loadArtist() {
           if (cb) { cb.checked = true; _syncPillFromCb(cb); }
         });
       }
+      if (_REP) {
+        _REP.list(artist.repertoire).forEach(v => {
+          const cb = [...repChecks].find(c => c.value === v);
+          if (cb) { cb.checked = true; _syncPillFromCb(cb); }
+        });
+        if (tributeInput) tributeInput.value = artist.tribute_to || '';
+        syncTributeBox();
+      }
       if (isValid()) {
         stopBlink();
         lockPage(false);
@@ -809,13 +866,34 @@ async function loadArtist() {
       stopBlink();
       lockPage(false);
 
+      // Leaving Live Band clears the whole Live-Band block, repertoire
+      // and the tribute credit with it -- a DJ is not a tribute act.
+      if (tributeInput) tributeInput.value = '';
+      syncTributeBox();
       await saveArtistType(artistId, {
         artist_type: type,
         band_formats: null,
-        styles: null
+        styles: null,
+        repertoire: "",
+        tribute_to: ""
       });
     });
   
+    if (tributeInput) {
+      // Saves on blur rather than per keystroke: the pill handler already
+      // sends it, this is for the artist who only edits the name.
+      tributeInput.addEventListener("change", async () => {
+        if (!isValid()) return;
+        await saveArtistType(artistId, {
+          artist_type: "Live Band",
+          band_formats: getSelectedFormats().join(","),
+          styles: getSelectedStyles().join(","),
+          repertoire: getSelectedRepertoire().join(","),
+          tribute_to: tributeInput.value.trim()
+        });
+      });
+    }
+
     allChecks.forEach(cb => {
       cb.addEventListener("change", async () => {
         if (!isValid()) {
@@ -827,10 +905,13 @@ async function loadArtist() {
         stopBlink();
         lockPage(false);
   
+        syncTributeBox();
         await saveArtistType(artistId, {
           artist_type: "Live Band",
           band_formats: getSelectedFormats().join(","),
-          styles: getSelectedStyles().join(",")
+          styles: getSelectedStyles().join(","),
+          repertoire: getSelectedRepertoire().join(","),
+          tribute_to: (tributeInput && tributeInput.value.trim()) || ""
         });
       });
     });

@@ -2023,7 +2023,12 @@ def test_email_lineup_vars_works_with_either_db_handle(db):
                     "booked_lineup = 'Full Band' WHERE id = 1310"))
     db.commit()
     out = gp.email_lineup_vars(db, 1310, artist_id=1310)
-    assert out == {"artist_type": "Live Band", "band_formats": "Full Band"}, out
+    # `repertoire` joined the return shape on 2026-11-19. Empty here
+    # because this fixture's artist has not set one and the gig asks for
+    # nothing -- the template's Repertoire row is sectioned, so an empty
+    # string renders no row rather than an empty one.
+    assert out == {"artist_type": "Live Band", "band_formats": "Full Band",
+                   "repertoire": ""}, out
     # No artist: the lineups still on offer.
     out = gp.email_lineup_vars(db, 1310)
     assert out["band_formats"] == "Solo, Duo, Trio, Full Band", out

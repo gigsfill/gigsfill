@@ -132,6 +132,19 @@ function toggleBandFormats() {
   document.getElementById('bandFormatsField').style.display = isLiveBand ? 'block' : 'none';
   const lineupField = document.getElementById('lineupField');
   if (lineupField) lineupField.style.display = isLiveBand ? 'block' : 'none';
+  // 2026-11-19: Repertoire, required for Live Band like the two above.
+  const repertoireField = document.getElementById('repertoireField');
+  if (repertoireField) {
+    repertoireField.style.display = isLiveBand ? 'block' : 'none';
+    if (!isLiveBand) {
+      document.querySelectorAll('input[name="artist_repertoire"]')
+        .forEach(cb => { cb.checked = false; });
+      const _tw = document.getElementById('tributeToFieldWrap');
+      const _ti = document.getElementById('tribute_to');
+      if (_tw) _tw.style.display = 'none';
+      if (_ti) _ti.value = '';
+    }
+  }
   // Jul 1 2026: MC-type equipment opt-in on signup.
   const mcField = document.getElementById('mcEquipmentField');
   if (mcField) {
@@ -437,6 +450,20 @@ async function completeSignup() {
           return;
         }
         payload.band_formats = checkedFormats.map(cb => cb.value).join(',');
+
+        // Repertoire. Required here because the artist editor locks the
+        // page until it is set -- signing somebody up without it would
+        // hand them a locked profile on their first visit.
+        const checkedRep = Array.from(document.querySelectorAll('input[name="artist_repertoire"]:checked'));
+        if (checkedRep.length === 0) {
+          showError('Please select at least one repertoire option (Covers, Originals or Tribute)');
+          return;
+        }
+        payload.repertoire = checkedRep.map(cb => cb.value).join(',');
+        if (checkedRep.some(cb => cb.value === 'Tribute')) {
+          const _ti = document.getElementById('tribute_to');
+          payload.tribute_to = _ti ? _ti.value.trim() : '';
+        }
       }
       // Jul 1 2026: MC-type equipment opt-in on signup.
       if (payload.artist_type === 'Open Mic MC' || payload.artist_type === 'Karaoke MC') {
@@ -848,3 +875,17 @@ function toggleArrivalDetails() {
   const show = document.getElementById('venueArrivalType').value === 'no_earlier_than';
   document.getElementById('arrivalDetails').style.display = show ? 'inline-flex' : 'none';
 }
+
+// 2026-11-19: the Tribute companion box. Only on screen while Tribute is
+// actually ticked -- a venue cannot book "a tribute act", only a tribute
+// to somebody, and an act that unticks it should not keep the credit.
+document.addEventListener('change', function (e) {
+  if (!e.target || e.target.name !== 'artist_repertoire') return;
+  const wrap = document.getElementById('tributeToFieldWrap');
+  const input = document.getElementById('tribute_to');
+  if (!wrap) return;
+  const on = Array.from(document.querySelectorAll('input[name="artist_repertoire"]:checked'))
+    .some(cb => cb.value === 'Tribute');
+  wrap.style.display = on ? 'block' : 'none';
+  if (!on && input) input.value = '';
+});

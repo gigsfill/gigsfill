@@ -2060,7 +2060,11 @@ def test_a_missing_payout_row_hides_the_money_line(_outbox, fresh):
 # `**` is invisible to a literal-key scan, and a template variable that
 # arrives that way is still supplied -- so the scan has to know.
 _SPREAD_KEYS = {
-    "email_lineup_vars": {"artist_type", "band_formats"},
+    # `repertoire` joined it on 2026-11-19, when the Repertoire row was
+    # added to every template that names a lineup. This list is what
+    # tells the placeholder guard below that a `**`-spread supplies the
+    # variable, so it has to follow the function.
+    "email_lineup_vars": {"artist_type", "band_formats", "repertoire"},
 }
 
 

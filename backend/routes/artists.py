@@ -34,6 +34,41 @@ def _default_booking_contact(db, user_id: int) -> str:
 # -----------------------------
 # CREATE (WITH ARTIST TYPE)
 # -----------------------------
+def _clean_repertoire(repertoire, tribute_to):
+    """Normalise a repertoire payload to `(repertoire, tribute_to)`.
+
+    Three jobs. It canonicalises against `gig_pay.REPERTOIRE_OPTIONS`, so
+    a stray value cannot be stored and then silently fail to match on the
+    other side of the blast filter. It returns `None` for "not supplied"
+    and `""` for "deliberately cleared", because the UPDATE uses
+    `COALESCE(:x, x)` and those two have to stay distinguishable. And it
+    drops `tribute_to` unless `Tribute` is actually selected -- otherwise
+    an act that ticks Tribute, names somebody, then unticks it keeps a
+    tribute credit on their public profile for a show they do not do.
+    """
+    from backend.services.gig_pay import REPERTOIRE_TRIBUTE, repertoire_list
+
+    if repertoire is None:
+        # Not supplied. A tribute name on its own is still worth honouring
+        # for the artist who is only editing that box.
+        rep_out = None
+        picked = None
+    else:
+        picked = repertoire_list(repertoire)
+        rep_out = ",".join(picked)
+
+    if tribute_to is None:
+        trib_out = None
+    else:
+        trib_out = (str(tribute_to).strip() or "")[:120]
+
+    # Only clear the name when we were told the repertoire and Tribute is
+    # not in it. If repertoire was not supplied we cannot know.
+    if picked is not None and REPERTOIRE_TRIBUTE not in picked:
+        trib_out = ""
+    return rep_out, trib_out
+
+
 @router.post("/api/artists")
 def create_artist(data: dict, user=Depends(get_current_user), db=Depends(get_db)):
     # Validate artist_type is provided
@@ -88,12 +123,20 @@ def create_artist(data: dict, user=Depends(get_current_user), db=Depends(get_db)
     if dup:
         raise HTTPException(409, f"An artist named '{dup['name']}' already exists in {dup['city']}, {dup['state']}. If this is your artist, request access from the profile owner.")
 
+    # 2026-11-19: repertoire is OPTIONAL, deliberately. The editor locks
+    # the page until `styles` and `band_formats` are set; adding a third
+    # requirement would lock every artist who already has a profile out of
+    # it until they filled in a field they have never seen.
+    _rep, _trib = _clean_repertoire(data.get("repertoire"), data.get("tribute_to"))
+
     artist = Artist(
         user_id=user.id,
         name=artist_name,
         artist_type=artist_type,
         band_formats=band_formats,
         styles=styles,
+        repertoire=_rep,
+        tribute_to=_trib,
         has_own_equipment=has_own_equipment,
         city=city,
         state=state,
@@ -166,7 +209,9 @@ def search_artists(user=Depends(get_current_user), db=Depends(get_db)):
                     longitude,
                     COALESCE(artist_type, '') as artist_type,
                     COALESCE(band_formats, '') as band_formats,
-                    COALESCE(styles, '') as styles
+                    COALESCE(styles, '') as styles,
+                    COALESCE(repertoire, '') as repertoire,
+                    COALESCE(tribute_to, '') as tribute_to
                 FROM artists
                 WHERE deleted_at IS NULL
                   -- Placeholder bands on a demo venue's calendar are real rows
@@ -199,6 +244,8 @@ def get_artist(artist_id: int, user=Depends(get_current_user), db=Depends(get_db
                 a.artist_type,
                 a.band_formats,
                 a.styles,
+                a.repertoire,
+                a.tribute_to,
                 a.booking_contact,
                 a.spotify_url,
                 a.instagram_url,
@@ -317,6 +364,8 @@ def get_artist_public(artist_id: int, db=Depends(get_db)):
                 artist_type,
                 band_formats,
                 styles,
+                repertoire,
+                tribute_to,
                 booking_contact,
                 spotify_url,
                 instagram_url,
@@ -679,6 +728,9 @@ def update_artist(artist_id: int, data: dict, user=Depends(get_current_user), db
             raise HTTPException(400, str(e))
         _tips[_key] = "" if _norm is None else _norm
 
+    _rep_upd, _trib_upd = _clean_repertoire(data.get("repertoire"),
+                                           data.get("tribute_to"))
+
     db.execute(
         text("""
             UPDATE artists SET
@@ -689,6 +741,8 @@ def update_artist(artist_id: int, data: dict, user=Depends(get_current_user), db
                 artist_type = COALESCE(:artist_type, artist_type),
                 band_formats = COALESCE(:band_formats, band_formats),
                 styles = COALESCE(:styles, styles),
+                repertoire = COALESCE(:repertoire, repertoire),
+                tribute_to = COALESCE(:tribute_to, tribute_to),
                 has_own_equipment = COALESCE(:has_own_equipment, has_own_equipment),
                 hero_media_id = COALESCE(:hero_media_id, hero_media_id),
                 hero_focal_x = COALESCE(:hero_focal_x, hero_focal_x),
@@ -726,6 +780,8 @@ def update_artist(artist_id: int, data: dict, user=Depends(get_current_user), db
             "artist_type": data.get("artist_type"),
             "band_formats": data.get("band_formats"),
             "styles": data.get("styles"),
+            "repertoire": _rep_upd,
+            "tribute_to": _trib_upd,
             "has_own_equipment": _hoe,
             "hero_media_id": _hero_media_id,
             "hero_focal_x": _focal_x,

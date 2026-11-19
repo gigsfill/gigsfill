@@ -445,8 +445,10 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (!start || !end || !type || !hasMoney) return false;
       if (type === 'Live Band') {
         const hasFormat = row.querySelectorAll('.slot-lineup-cb:checked').length > 0;
+        const hasRep = !row.querySelector('.slot-rep-cb')
+                    || row.querySelectorAll('.slot-rep-cb:checked').length > 0;
         const hasStyle = row.querySelectorAll('.slot-style-cb:checked').length > 0;
-        if (!hasFormat || !hasStyle) return false;
+        if (!hasFormat || !hasStyle || !hasRep) return false;
       }
     }
     return true;
@@ -1134,7 +1136,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   function addSlotRow(startTime = '', endTime = '', payDollars = '', payCents = '', slotArtistType = '', slotBandFormats = '', slotStyles = '',
                       dealType = 'flat', doorPct = 0, guaranteeCents = 0, applyOverride = 0,
-                      slotRequiresEquipment = null) {
+                      slotRequiresEquipment = null, slotRepertoire = '') {
     // Jul 1 2026: MC-type equipment gate. `null` = unspecified (new slot);
     // for MC types the checkbox defaults to checked (venue picks equipment
     // burden), for non-MC types the field is unused. Existing gigs pass
@@ -1165,11 +1167,19 @@ document.addEventListener("DOMContentLoaded", async () => {
     // the dollars/cents pair the caller passed in.
     const useAmount = _formatPayAmount(useDollars, useCents);
 
-    const allStyles = ['Country','Hip-Hop','Indie','Jazz','Latin','Pop','Reggae','Rock'];
+    const allStyles = (window.GF_STYLES || ['Rock','Pop','Country','Hip-Hop','Jazz','Latin','Rap','Reggae']);
     const allLineup = ['Solo','Duo','Trio','Full Band'];
     const selStyles = slotStyles ? slotStyles.split(',').map(s => s.trim()) : [];
     const selFormats = slotBandFormats ? slotBandFormats.split(',').map(f => f.trim()) : [];
     const isLiveBand = slotArtistType === 'Live Band';
+    // 2026-11-19: Repertoire — what the venue wants on THIS slot. The
+    // option list is not copied here; it comes from gf-repertoire.js, the
+    // single definition shared with the server. Optional on purpose: an
+    // empty row means "no preference" and matches every act, which is
+    // what every gig predating this field is.
+    const _REP = window.GF_REPERTOIRE;
+    const allRepertoire = _REP ? _REP.OPTIONS : [];
+    const selRepertoire = _REP ? _REP.list(slotRepertoire) : [];
     
     const row = document.createElement('div');
     row.className = 'slot-row';
@@ -1281,6 +1291,9 @@ document.addEventListener("DOMContentLoaded", async () => {
           <div class="slot-lineup-row" style="display:${isLiveBand ? 'flex' : 'none'};">
             ${allLineup.map(f => `<label class="slot-pill"><input type="checkbox" class="slot-lineup-cb" value="${f}" ${selFormats.includes(f) ? 'checked' : ''} hidden><span>${f}</span></label>`).join('')}
           </div>
+          <div class="slot-repertoire-row" style="display:${isLiveBand && allRepertoire.length ? 'flex' : 'none'};">
+            ${allRepertoire.map(r => `<label class="slot-pill"><input type="checkbox" class="slot-rep-cb" value="${r}" ${selRepertoire.includes(r) ? 'checked' : ''} hidden><span>${r}</span></label>`).join('')}
+          </div>
           <div class="slot-styles-row" style="display:${isLiveBand ? 'flex' : 'none'};">
             ${allStyles.map(s => `<label class="slot-pill"><input type="checkbox" class="slot-style-cb" value="${s}" ${selStyles.includes(s) ? 'checked' : ''} hidden><span>${s}</span></label>`).join('')}
           </div>
@@ -1296,6 +1309,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const typeSelect = row.querySelector('.slot-artist-type');
     const stylesRow = row.querySelector('.slot-styles-row');
     const lineupRow = row.querySelector('.slot-lineup-row');
+    const repertoireRow = row.querySelector('.slot-repertoire-row');
 
     // Door Split bubble → grey out the pay pill + reveal the inputs row
     // (which sits BELOW the header). Clicking the toggle button flips the
@@ -1407,6 +1421,13 @@ document.addEventListener("DOMContentLoaded", async () => {
       const isLB = typeSelect.value === 'Live Band';
       stylesRow.style.display = isLB ? 'flex' : 'none';
       lineupRow.style.display = isLB ? 'flex' : 'none';
+      if (repertoireRow) {
+        repertoireRow.style.display = (isLB && allRepertoire.length) ? 'flex' : 'none';
+        // Leaving Live Band drops the request with the row; a DJ slot
+        // asking for "Originals" would filter acts on a question that
+        // does not apply to them.
+        if (!isLB) row.querySelectorAll('.slot-rep-cb').forEach(cb => { cb.checked = false; });
+      }
       // Jul 1 2026: MC-type equipment gate toggle. Show/hide the
       // "requires equipment" checkbox based on whether the type is
       // Open Mic MC or Karaoke MC. First time it becomes visible in a
@@ -1624,7 +1645,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     // On every pill toggle: silently CLEAR the Live-Band error if the
     // slot is now valid, and update the lock highlight. We do NOT raise
     // a new error here — that's reserved for click-away and save.
-    row.querySelectorAll('.slot-lineup-cb, .slot-style-cb').forEach(cb => {
+    row.querySelectorAll('.slot-lineup-cb, .slot-style-cb, .slot-rep-cb').forEach(cb => {
       cb.addEventListener('change', () => {
         _updateLiveBandSlotError(row, false);
         _refreshSlotLockHighlight();
@@ -1702,11 +1723,16 @@ document.addEventListener("DOMContentLoaded", async () => {
       const artistType = row.querySelector('.slot-artist-type')?.value || null;
       let bandFormats = null;
       let styles = null;
+      // null, never '' — the server reads NULL as "no preference", which
+      // matches every act. An empty string would be a request for nothing.
+      let repertoire = null;
       if (artistType === 'Live Band') {
         const checkedStyles = row.querySelectorAll('.slot-style-cb:checked');
         styles = Array.from(checkedStyles).map(cb => cb.value).join(',') || null;
         const checkedLineup = row.querySelectorAll('.slot-lineup-cb:checked');
         bandFormats = Array.from(checkedLineup).map(cb => cb.value).join(',') || null;
+        const checkedRep = row.querySelectorAll('.slot-rep-cb:checked');
+        repertoire = Array.from(checkedRep).map(cb => cb.value).join(',') || null;
       }
       // Per-slot deal terms (Jun 2026). dealType='flat' → the pay pill is
       // the final amount. dealType='door' → the guarantee is the floor pay,
@@ -1740,6 +1766,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                     guarantee_cents: guaranteeCents,
                     apply_override: applyOverrideOn ? 1 : 0,
                     artist_type: artistType, band_formats: bandFormats, styles: styles,
+                    repertoire: repertoire,
                     requires_equipment: requiresEquipment,
                     ...(rowLadder ? { pay_ladder: rowLadder } : {}) });
     });
@@ -1762,6 +1789,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       start_time: s.start_time, end_time: s.end_time, pay: s.pay,
       artist_type: s.artist_type, band_formats: s.band_formats,
       styles: s.styles,
+      repertoire: s.repertoire,
       deal_type: s.deal_type || 'flat',
       door_pct: s.door_pct || 0,
       guarantee_cents: s.guarantee_cents || 0,
@@ -1774,10 +1802,18 @@ document.addEventListener("DOMContentLoaded", async () => {
   // (which walks the whole list) on every pill toggle.
   function _readSlotLiveBand(row) {
     const at = row.querySelector('.slot-artist-type')?.value || null;
-    if (at !== 'Live Band') return { artist_type: at, band_formats: '', styles: '' };
+    if (at !== 'Live Band') {
+      return { artist_type: at, band_formats: '', styles: '', repertoire: '',
+               has_rep_pills: false };
+    }
     const lineup = Array.from(row.querySelectorAll('.slot-lineup-cb:checked')).map(c => c.value).join(',');
     const styles = Array.from(row.querySelectorAll('.slot-style-cb:checked')).map(c => c.value).join(',');
-    return { artist_type: at, band_formats: lineup, styles };
+    const repertoire = Array.from(row.querySelectorAll('.slot-rep-cb:checked')).map(c => c.value).join(',');
+    // `has_rep_pills` so a row rendered before gf-repertoire.js loaded --
+    // a stale cached page -- is not held hostage by a requirement whose
+    // pills are not on screen to satisfy.
+    return { artist_type: at, band_formats: lineup, styles, repertoire,
+             has_rep_pills: !!row.querySelector('.slot-rep-cb') };
   }
   // Show / hide the inline Live-Band error on a single slot row.
   //   allowShow = true  → if the slot is invalid, render the error message
@@ -1791,6 +1827,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     let msg = '';
     if (s.artist_type === 'Live Band') {
       if (!s.band_formats) msg = 'Pick at least one lineup option (Solo / Duo / Trio / Full Band).';
+      else if (s.has_rep_pills && !s.repertoire)
+        msg = 'Pick at least one repertoire option (Covers / Originals / Tribute).';
       else if (!s.styles)  msg = 'Pick at least one style (Country, Pop, Rock, etc).';
     }
     if (!msg) {
@@ -1982,7 +2020,12 @@ document.addEventListener("DOMContentLoaded", async () => {
                  s.artist_type || '', s.band_formats || '', s.styles || '',
                  s.deal_type || 'flat',
                  parseInt(s.door_pct, 10) || 0,
-                 parseInt(s.guarantee_cents, 10) || 0);
+                 parseInt(s.guarantee_cents, 10) || 0,
+                 // These two are the function's own defaults; a saved
+                 // template does not carry them. Passed explicitly only
+                 // so repertoire can follow in the 13th position.
+                 0, null,
+                 s.repertoire || '');
     });
     // addSlotRow cannot carry the rungs — the fee boxes do not exist until
     // the ladder editor builds them under the lineup pills — so the stored
@@ -4451,7 +4494,8 @@ async function renderCalendar() {
                            slot.door_pct || 0,
                            slot.guarantee_cents || 0,
                            slot.apply_override ? 1 : 0,
-                           (slot.requires_equipment === 1 || slot.requires_equipment === true) ? true : (slot.requires_equipment === 0 || slot.requires_equipment === false ? false : null));
+                           (slot.requires_equipment === 1 || slot.requires_equipment === true) ? true : (slot.requires_equipment === 0 || slot.requires_equipment === false ? false : null),
+                           slot.repertoire || gig.repertoire || '');
               }
             }
           } catch(e) {
@@ -4461,7 +4505,8 @@ async function renderCalendar() {
         } else if (slotBuilder) {
           // Even non-multi-slot gigs get the slot builder now
           slotBuilder.style.display = 'block';
-          addSlotRow('', '', '', '', gig.artist_type || '', gig.band_formats || '', gig.styles || '');
+          addSlotRow('', '', '', '', gig.artist_type || '', gig.band_formats || '', gig.styles || '',
+                     'flat', 0, 0, 0, null, gig.repertoire || '');
         }
 
         // Styles/lineup now handled per-slot (populated in addSlotRow above)
@@ -4698,7 +4743,8 @@ async function renderCalendar() {
         slot.door_pct || 0,
         slot.guarantee_cents || 0,
         slot.apply_override ? 1 : 0,
-                           (slot.requires_equipment === 1 || slot.requires_equipment === true) ? true : (slot.requires_equipment === 0 || slot.requires_equipment === false ? false : null));
+                           (slot.requires_equipment === 1 || slot.requires_equipment === true) ? true : (slot.requires_equipment === 0 || slot.requires_equipment === false ? false : null),
+                           slot.repertoire || gig.repertoire || '');
       // Lock: hide artist type / styles / lineup rows on the last-added slot row
       const slotList = document.getElementById('slotList');
       const lastRow = slotList ? slotList.lastElementChild : null;
@@ -4709,6 +4755,7 @@ async function renderCalendar() {
         // Hide styles row
         const stylesRow = lastRow.querySelector('.slot-styles-row');
         if (stylesRow) stylesRow.style.display = 'none';
+        if (repertoireRow) repertoireRow.style.display = 'none';
         // Hide lineup row
         const lineupRow = lastRow.querySelector('.slot-lineup-row');
         if (lineupRow) lineupRow.style.display = 'none';
@@ -4772,14 +4819,16 @@ async function renderCalendar() {
             slot.door_pct || 0,
             slot.guarantee_cents || 0,
             slot.apply_override ? 1 : 0,
-            (slot.requires_equipment === 1 || slot.requires_equipment === true) ? true : (slot.requires_equipment === 0 || slot.requires_equipment === false ? false : null));
+            (slot.requires_equipment === 1 || slot.requires_equipment === true) ? true : (slot.requires_equipment === 0 || slot.requires_equipment === false ? false : null),
+                           slot.repertoire || gig.repertoire || '');
         }
       });
     } else {
       const pay = parseFloat(gig.pay) || 0;
       const payD = Math.floor(pay).toString();
       const payC = Math.round((pay - Math.floor(pay)) * 100).toString().padStart(2, '0');
-      addSlotRow(gig.start_time, gig.end_time, payD, payC, gig.artist_type || '', gig.band_formats || '', gig.styles || '');
+      addSlotRow(gig.start_time, gig.end_time, payD, payC, gig.artist_type || '', gig.band_formats || '', gig.styles || '',
+                 'flat', 0, 0, 0, null, gig.repertoire || '');
     }
 
     // Refill the rungs now that the rows exist. The modal-open path calls
@@ -5632,6 +5681,15 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
         return false;
       }
       if (type === 'Live Band') {
+        // 2026-11-19: Repertoire is required, same as Style and Lineup.
+        // Checked FIRST because it is now the top row of the three -- an
+        // alert about the bottom row while the top one is also empty
+        // sends the venue to the wrong pill.
+        const checkedRep = row.querySelectorAll('.slot-rep-cb:checked');
+        if (row.querySelector('.slot-rep-cb') && checkedRep.length === 0) {
+          showAlert(`Slot ${i+1}: Please select at least one Repertoire (Covers, Originals or Tribute).`);
+          return false;
+        }
         const checkedStyles = row.querySelectorAll('.slot-style-cb:checked');
         if (checkedStyles.length === 0) {
           showAlert(`Slot ${i+1}: Please select at least one Style.`);
@@ -5665,6 +5723,7 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
     const artistType = slots[0].artist_type || null;
     const bandFormats = slots[0].band_formats || null;
     const gigStyles = slots[0].styles || null;
+    const gigRepertoire = slots[0].repertoire || null;
 
     // ── Frontend overlap check ─────────────────────────────────────────────
     const overlapMsg = await checkNewGigOverlap(selectedDate, slots, null);
@@ -5699,6 +5758,7 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
         artist_type: artistType,
         band_formats: bandFormats,
         styles: gigStyles,
+        repertoire: gigRepertoire,
         is_recurring: 0,
         slots: slots,
         hold_artist_ids: holdArtistIds,
@@ -5775,6 +5835,7 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
     const artistType = slots[0].artist_type || null;
     const bandFormats = slots[0].band_formats || null;
     const gigStyles = slots[0].styles || null;
+    const gigRepertoire = slots[0].repertoire || null;
 
     // Generate recurring dates
     let dates = generateRecurringDates();
@@ -5850,6 +5911,7 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
       artist_type: artistType,
       band_formats: bandFormats,
         styles: gigStyles,
+        repertoire: gigRepertoire,
       slots: slots,
       is_recurring: 1,
       recurring_group_id: recurringGroupId,
@@ -5975,6 +6037,7 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
     const artistType = slots.length > 0 ? (slots[0].artist_type || null) : null;
     const bandFormats = slots.length > 0 ? (slots[0].band_formats || null) : null;
     const gigStyles = slots.length > 0 ? (slots[0].styles || null) : null;
+    const gigRepertoire = slots.length > 0 ? (slots[0].repertoire || null) : null;
     
     // Derive parent start/end from slots
     const startTime = slots.length > 0 ? slots[0].start_time : '';
@@ -6028,6 +6091,8 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
           artist_type: artistType,
           band_formats: bandFormats,
           styles: gigStyles,
+          repertoire: gigRepertoire,
+        repertoire: gigRepertoire,
           slots: slots
         })
       });
@@ -6090,6 +6155,7 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
     const artistType = slots.length > 0 ? (slots[0].artist_type || null) : null;
     const bandFormats = slots.length > 0 ? (slots[0].band_formats || null) : null;
     const gigStyles = slots.length > 0 ? (slots[0].styles || null) : null;
+    const gigRepertoire = slots.length > 0 ? (slots[0].repertoire || null) : null;
 
     // Read recurring settings from the UI form fields (user may have changed them)
     // Fall back to selectedGig cache only if the form field is empty
@@ -6204,6 +6270,7 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
         artist_type: artistType,
         band_formats: bandFormats,
         styles: gigStyles,
+        repertoire: gigRepertoire,
         slots: slots,
         // Preserve existing recurring settings
         recurring_interval_weeks: everyWeeks,
@@ -7088,7 +7155,7 @@ function initializeArtistSearch(venueId, venueData) {
   const styleBubbles = document.getElementById('styleBubbles');
 
   // v96: Populate Styles pills row (parallel to Lineup)
-  const _VCG_STYLE_OPTIONS = ['Country','Hip-Hop','Indie','Jazz','Latin','Pop','Reggae','Rock'];
+  const _VCG_STYLE_OPTIONS = (window.GF_STYLES || ['Rock','Pop','Country','Hip-Hop','Jazz','Latin','Rap','Reggae']);
   const _vcgStyleListEl = document.getElementById('styleBubblesList');
   if (_vcgStyleListEl) {
     _vcgStyleListEl.innerHTML = _VCG_STYLE_OPTIONS.map(s =>

@@ -270,14 +270,21 @@ def test_the_lineup_row_always_follows_the_type_row():
 
 def test_styles_sits_with_type_and_lineup_not_after_the_slot_table():
     """The ask that started this: removing the duplicate Lineup row left
-    Styles stranded after {{slots_html}} in two templates."""
+    Styles stranded after {{slots_html}} in two templates.
+
+    2026-11-19: Repertoire now sits between Lineup and Styles -- the
+    owner's order, *"move Repertoire above Styles"*. So the invariant is
+    that Styles still follows the act-description group immediately,
+    whichever row ends that group.
+    """
     bad = {}
     for key, seq in _detail_sequences().items():
         if "Styles" not in seq:
             continue
-        if seq.index("Lineup") + 1 != seq.index("Styles"):
+        prev = "Repertoire" if "Repertoire" in seq else "Lineup"
+        if seq.index(prev) + 1 != seq.index("Styles"):
             bad[key] = seq
-    assert not bad, f"Styles is detached from Lineup in {list(bad)}"
+    assert not bad, f"Styles is detached from the act group in {list(bad)}"
 
 
 def test_the_detail_rows_never_run_backwards():

@@ -518,6 +518,14 @@ def setup_database():
         "website_public INTEGER DEFAULT 0",
         "display_order INTEGER DEFAULT 0",
         "styles VARCHAR",
+        # 2026-11-19: whose songs they play -- "Originals,Covers,Tribute",
+        # comma-separated like `styles`. A separate axis from genre on
+        # purpose; see services/gig_pay.REPERTOIRE_OPTIONS for why it is
+        # not a style. `tribute_to` is the companion free text, meaningful
+        # only when repertoire contains "Tribute" -- a venue cannot book
+        # "a tribute act", only a tribute to somebody.
+        "repertoire VARCHAR",
+        "tribute_to VARCHAR",
         "avg_rating REAL DEFAULT NULL",
         "review_count INTEGER DEFAULT 0",
         # Jul 1 2026: gates MC-type artists (Open Mic MC / Karaoke MC)
@@ -704,6 +712,13 @@ def setup_database():
         "facebook_url TEXT",
         "instagram_url TEXT",
         "twitter_url TEXT",
+        # 2026-11-19, the owner: *"venue edit page, need to add YouTube
+        # option under Social Media. we have this under Artist edit page,
+        # venue needs it too. Should also add TikTok, same as Artist
+        # page."* Venues were missing the columns, not just the inputs --
+        # which is probably why nobody had added the fields.
+        "youtube_url TEXT",
+        "tiktok_url TEXT",
         "yelp_url TEXT",
         "google_maps_url TEXT",
         "display_order INTEGER DEFAULT 0",
@@ -856,6 +871,10 @@ def setup_database():
         "contract_hold_artist_id INTEGER",
         "contract_hold_expires_at TEXT",
         "styles VARCHAR",
+        # 2026-11-19: what the venue is asking for on this night. NULL or
+        # empty means "no preference", which matches every act -- the
+        # default every gig predating this field has.
+        "repertoire VARCHAR",
         "radius_blast_token VARCHAR",
         "last_cancelled_artist_id INTEGER",
         # Jun 2026: Hold feature. When venue holds a gig at creation
@@ -979,6 +998,10 @@ def setup_database():
         "artist_type VARCHAR",
         "band_formats VARCHAR",
         "styles VARCHAR",
+        # 2026-11-19: per-slot, same shape as the gig-level column. A
+        # multi-slot night can want an originals act early and a covers
+        # band late, which is the whole reason the other three live here.
+        "repertoire VARCHAR",
         # Jul 1 2026: gates candidates by artist.has_own_equipment. NULL
         # = venue didn't specify (no filter fires); TRUE = artist must
         # have equipment; FALSE = venue provides. Exposed on the venue
@@ -2064,6 +2087,100 @@ def setup_database():
             )
         except sqlite3.IntegrityError:
             pass  # Setting already exists
+
+    # 2026-11-19: "Indie" was replaced by "Rap" in the Styles list. The
+    # owner chose to DROP it from the rows that carry it rather than
+    # convert it -- Indie and Rap are unrelated genres, and relabelling
+    # three real artists as Rap would have been worse than the loss.
+    #
+    # Doing it here rather than leaving it: the editor can no longer tick
+    # a style it does not offer, so each artist would have lost Indie
+    # silently on their next save. Better to make the change once, now,
+    # than to have it happen to them later with no warning.
+    #
+    # The CSV surgery is deliberately in SQL and deliberately verbose: the
+    # value can sit at the start, the middle, the end, or be the whole
+    # string, and the naive `REPLACE(styles, 'Indie', '')` leaves a
+    # double comma or a leading one, which then reads back as an empty
+    # style. Ordered longest-pattern-first for that reason.
+    try:
+        _indie_marker = cursor.execute(
+            "SELECT setting_value FROM platform_settings WHERE setting_key = 'migrate_indie_style_done'"
+        ).fetchone()
+        if not _indie_marker:
+            _indie_total = 0
+            for _tbl in ("artists", "gigs", "gig_slots"):
+                cursor.execute(f"""
+                    UPDATE {_tbl}
+                    SET styles = TRIM(
+                        CASE
+                          WHEN styles = 'Indie' THEN ''
+                          WHEN styles LIKE 'Indie,%' THEN SUBSTR(styles, 7)
+                          WHEN styles LIKE '%,Indie' THEN SUBSTR(styles, 1, LENGTH(styles) - 6)
+                          WHEN styles LIKE '%,Indie,%' THEN
+                               REPLACE(styles, ',Indie,', ',')
+                          ELSE styles
+                        END)
+                    WHERE styles LIKE '%Indie%'
+                """)
+                _n = cursor.rowcount or 0
+                _indie_total += _n
+            cursor.execute(
+                "INSERT INTO platform_settings (setting_key, setting_value) VALUES ('migrate_indie_style_done', 'true')"
+            )
+            conn.commit()
+            import logging as _lg
+            _lg.getLogger("gigsfill.db").info(
+                f"[MIGRATION] dropped the retired 'Indie' style from {_indie_total} row(s)"
+            )
+    except Exception as _indie_err:
+        import logging as _lg
+        _lg.getLogger("gigsfill.db").warning(
+            f"[MIGRATION] Indie style migration skipped: {_indie_err}"
+        )
+
+    # 2026-11-19: one-shot backfill for `artists.repertoire`. The owner:
+    # *"for all existing bands that are signed up, you can auto-select
+    # 'Covers' so we don't have any bands that are without a required
+    # selection."*
+    #
+    # Repertoire became REQUIRED for Live Band on the same day, and the
+    # artist editor locks the page until it is set. Without this every
+    # existing Live Band artist would meet a locked profile on their next
+    # visit. "Covers" is the owner's chosen default and the most common
+    # answer; an act that plays its own songs edits it.
+    #
+    # Scoped to Live Band because the other five artist types have no
+    # repertoire (a DJ plays recordings), and left alone wherever a value
+    # already exists. Deleted rows are included deliberately: a restored
+    # artist should come back valid rather than locked.
+    try:
+        _rep_marker = cursor.execute(
+            "SELECT setting_value FROM platform_settings WHERE setting_key = 'backfill_artist_repertoire_done'"
+        ).fetchone()
+        if not _rep_marker:
+            cursor.execute("""
+                UPDATE artists
+                SET repertoire = 'Covers'
+                WHERE artist_type = 'Live Band'
+                  AND COALESCE(TRIM(repertoire), '') = ''
+            """)
+            _rn = cursor.rowcount or 0
+            cursor.execute(
+                "INSERT INTO platform_settings (setting_key, setting_value) VALUES ('backfill_artist_repertoire_done', 'true')"
+            )
+            # Commit so the marker sticks even if a later step raises --
+            # the same reason the backfill below this one commits here.
+            conn.commit()
+            import logging as _lg
+            _lg.getLogger("gigsfill.db").info(
+                f"[MIGRATION] backfilled repertoire='Covers' on {_rn} Live Band artist(s)"
+            )
+    except Exception as _rep_mig_err:
+        import logging as _lg
+        _lg.getLogger("gigsfill.db").warning(
+            f"[MIGRATION] artist repertoire backfill skipped: {_rep_mig_err}"
+        )
 
     # 2026-08-10: one-shot backfill for require_same_day_approval — copy
     # each venue's owner email_preferences row into the new column so

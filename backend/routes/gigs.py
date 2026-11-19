@@ -1210,6 +1210,33 @@ def _validate_door_slots(slots: list) -> None:
                 f"Slot {i + 1}: Door Split needs BOTH a Guarantee Pay and a % of door. Enter both, or switch back to flat pay.")
 
 
+def _repertoire_overlaps(gig_value, artist_value):
+    """`gig_pay.repertoire_overlaps`, imported lazily like its siblings.
+
+    Named here rather than called inline so the blast's three filter
+    sites cannot drift: the rule about who an unanswered repertoire
+    matches lives in exactly one place.
+    """
+    from backend.services.gig_pay import repertoire_overlaps
+
+    return repertoire_overlaps(gig_value, artist_value)
+
+
+def _rep_of(slot):
+    """This slot's requested repertoire, canonicalised, or None.
+
+    2026-11-19. `None` rather than `""` when the venue did not ask, so the
+    column stays NULL and `gig_pay.repertoire_overlaps` reads it as "no
+    preference" -- which is what every gig predating this field is.
+    """
+    from backend.services.gig_pay import repertoire_list
+
+    if slot is None:
+        return None
+    picked = repertoire_list(slot.get("repertoire"))
+    return ",".join(picked) or None
+
+
 @router.post("/venues/{venue_id}/gigs")
 def create_gig(venue_id: int, data: dict, user=Depends(get_current_user), db=Depends(get_db)):
     from backend.utils import check_venue_access
@@ -1325,11 +1352,11 @@ def create_gig(venue_id: int, data: dict, user=Depends(get_current_user), db=Dep
         gig_id = db.execute(
             text("""
                 INSERT INTO gigs
-                    (venue_id, artist_id, date, start_time, end_time, title, pay, notes, status, artist_type, band_formats, styles,
+                    (venue_id, artist_id, date, start_time, end_time, title, pay, notes, status, artist_type, band_formats, styles, repertoire,
                      is_recurring, recurring_group_id, recurring_interval_weeks, recurring_days_of_week,
                      recurring_end_type, recurring_end_after, recurring_end_by_date, is_multi_slot)
                 VALUES
-                    (:venue_id, NULL, :date, :start_time, :end_time, :title, :pay, :notes, 'open', :artist_type, :band_formats, :styles,
+                    (:venue_id, NULL, :date, :start_time, :end_time, :title, :pay, :notes, 'open', :artist_type, :band_formats, :styles, :repertoire,
                      :is_recurring, :recurring_group_id, :recurring_interval_weeks, :recurring_days_of_week,
                      :recurring_end_type, :recurring_end_after, :recurring_end_by_date, 1) RETURNING id
             """),
@@ -1344,6 +1371,7 @@ def create_gig(venue_id: int, data: dict, user=Depends(get_current_user), db=Dep
                 "artist_type": data.get("artist_type"),
                 "band_formats": data.get("band_formats"),
                 "styles": data.get("styles"),
+                "repertoire": _rep_of(data),
                 "is_recurring": data.get("is_recurring", 0),
                 "recurring_group_id": data.get("recurring_group_id"),
                 "recurring_interval_weeks": data.get("recurring_interval_weeks"),
@@ -1376,9 +1404,9 @@ def create_gig(venue_id: int, data: dict, user=Depends(get_current_user), db=Dep
                 db.execute(
                     text("""
                         INSERT INTO gig_slots (gig_id, slot_number, start_time, end_time, pay, status,
-                                               artist_type, band_formats, styles, deal_type, door_pct, guarantee_cents, apply_override, requires_equipment)
+                                               artist_type, band_formats, styles, repertoire, deal_type, door_pct, guarantee_cents, apply_override, requires_equipment)
                         VALUES (:gig_id, :slot_number, :start_time, :end_time, :pay, 'open',
-                                :artist_type, :band_formats, :styles, COALESCE(:deal_type, 'flat'), COALESCE(:door_pct, 0), COALESCE(:guarantee_cents, 0), COALESCE(:apply_override, 0), :requires_equipment)
+                                :artist_type, :band_formats, :styles, :repertoire, COALESCE(:deal_type, 'flat'), COALESCE(:door_pct, 0), COALESCE(:guarantee_cents, 0), COALESCE(:apply_override, 0), :requires_equipment)
                     """),
                     {
                         "gig_id": gig_id,
@@ -1389,6 +1417,7 @@ def create_gig(venue_id: int, data: dict, user=Depends(get_current_user), db=Dep
                         "artist_type": slot.get("artist_type"),
                         "band_formats": slot.get("band_formats"),
                         "styles": slot.get("styles"),
+                        "repertoire": _rep_of(slot),
                     "deal_type": slot.get("deal_type"),
                     "door_pct": slot.get("door_pct"),
                     "guarantee_cents": slot.get("guarantee_cents"),
@@ -4395,7 +4424,8 @@ def update_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=Depen
               notes = :notes,
               artist_type = :artist_type,
               band_formats = :band_formats,
-              styles = :styles
+              styles = :styles,
+              repertoire = :repertoire
             WHERE id = :gid AND status NOT IN ('cancelled', 'deleted')
         """),
         {
@@ -4408,6 +4438,7 @@ def update_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=Depen
             "artist_type": data.get("artist_type"),
             "band_formats": data.get("band_formats"),
             "styles": data.get("styles"),
+            "repertoire": _rep_of(data),
         }
     )
     
@@ -4433,9 +4464,9 @@ def update_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=Depen
             db.execute(
                 text("""
                     INSERT INTO gig_slots (gig_id, slot_number, start_time, end_time, pay, status,
-                                           artist_type, band_formats, styles, deal_type, door_pct, guarantee_cents, apply_override, requires_equipment)
+                                           artist_type, band_formats, styles, repertoire, deal_type, door_pct, guarantee_cents, apply_override, requires_equipment)
                     VALUES (:gig_id, :slot_number, :start_time, :end_time, :pay, 'open',
-                            :artist_type, :band_formats, :styles, COALESCE(:deal_type, 'flat'), COALESCE(:door_pct, 0), COALESCE(:guarantee_cents, 0), COALESCE(:apply_override, 0), :requires_equipment)
+                            :artist_type, :band_formats, :styles, :repertoire, COALESCE(:deal_type, 'flat'), COALESCE(:door_pct, 0), COALESCE(:guarantee_cents, 0), COALESCE(:apply_override, 0), :requires_equipment)
                 """),
                 {
                     "gig_id": gig_id,
@@ -4446,6 +4477,7 @@ def update_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=Depen
                     "artist_type": s.get("artist_type"),
                     "band_formats": s.get("band_formats"),
                     "styles": s.get("styles"),
+                    "repertoire": _rep_of(s),
                     "deal_type": s.get("deal_type"),
                     "door_pct": s.get("door_pct"),
                     "guarantee_cents": s.get("guarantee_cents"),
@@ -4652,9 +4684,9 @@ def booked_edit_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=
             db.execute(
                 text("""
                     INSERT INTO gig_slots (gig_id, slot_number, start_time, end_time, pay, status,
-                                           artist_type, band_formats, styles, deal_type, door_pct, guarantee_cents, apply_override, requires_equipment)
+                                           artist_type, band_formats, styles, repertoire, deal_type, door_pct, guarantee_cents, apply_override, requires_equipment)
                     VALUES (:gig_id, :slot_number, :start_time, :end_time, :pay, 'open',
-                            :artist_type, :band_formats, :styles, COALESCE(:deal_type, 'flat'), COALESCE(:door_pct, 0), COALESCE(:guarantee_cents, 0), COALESCE(:apply_override, 0), :requires_equipment)
+                            :artist_type, :band_formats, :styles, :repertoire, COALESCE(:deal_type, 'flat'), COALESCE(:door_pct, 0), COALESCE(:guarantee_cents, 0), COALESCE(:apply_override, 0), :requires_equipment)
                 """),
                 {
                     "gig_id":      gig_id,
@@ -4665,6 +4697,7 @@ def booked_edit_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=
                     "artist_type": s.get("artist_type"),
                     "band_formats":s.get("band_formats"),
                     "styles":      s.get("styles"),
+                    "repertoire":  _rep_of(s),
                     "deal_type": s.get("deal_type"),
                     "door_pct": s.get("door_pct"),
                     "guarantee_cents": s.get("guarantee_cents"),
@@ -4836,7 +4869,8 @@ def update_recurring_gigs(venue_id: int, recurring_group_id: str, data: dict, re
               notes = :notes,
               artist_type = :artist_type,
               band_formats = :band_formats,
-              styles = :styles
+              styles = :styles,
+              repertoire = :repertoire
             WHERE recurring_group_id = :group_id
               AND venue_id = :venue_id
               AND date >= :from_date
@@ -4853,7 +4887,8 @@ def update_recurring_gigs(venue_id: int, recurring_group_id: str, data: dict, re
             "notes": data.get("notes"),
             "artist_type": data.get("artist_type"),
             "band_formats": data.get("band_formats"),
-            "styles": data.get("styles")
+            "styles": data.get("styles"),
+            "repertoire": _rep_of(data)
         }
     )
     # Audit fix #16 (May 2026): also propagate the new times/pay to gig_slots
@@ -5026,7 +5061,7 @@ def update_recurring_series(venue_id: int, recurring_group_id: str, data: dict, 
       # existing weekdays kept their fields, so the mixed-type state
       # was silently created.
       _series_defaults = db.execute(
-          text("""SELECT artist_type, band_formats, styles
+          text("""SELECT artist_type, band_formats, styles, repertoire
                   FROM gigs
                   WHERE recurring_group_id = :rgid
                     AND (artist_type IS NOT NULL AND artist_type != '')
@@ -5080,13 +5115,13 @@ def update_recurring_series(venue_id: int, recurring_group_id: str, data: dict, 
             text("""
                     INSERT INTO gigs
                         (venue_id, date, start_time, end_time, title, pay, notes, status,
-                         artist_type, band_formats, styles, is_recurring, is_multi_slot,
+                         artist_type, band_formats, styles, repertoire, is_recurring, is_multi_slot,
                          recurring_group_id,
                          recurring_interval_weeks, recurring_days_of_week,
                          recurring_end_type, recurring_end_after, recurring_end_by_date)
                     VALUES
                         (:venue_id, :date, :start_time, :end_time, :title, :pay, :notes, 'open',
-                         :artist_type, :band_formats, :styles, 1, 1,
+                         :artist_type, :band_formats, :styles, :repertoire, 1, 1,
                          :recurring_group_id,
                          :recurring_interval_weeks, :recurring_days_of_week,
                          :recurring_end_type, :recurring_end_after, :recurring_end_by_date) RETURNING id
@@ -5102,6 +5137,7 @@ def update_recurring_series(venue_id: int, recurring_group_id: str, data: dict, 
                 "artist_type": _fld("artist_type"),
                 "band_formats": _fld("band_formats"),
                 "styles": _fld("styles"),
+                "repertoire": _fld("repertoire"),
                 "recurring_group_id": recurring_group_id,
                 "recurring_interval_weeks": data.get("recurring_interval_weeks"),
                 "recurring_days_of_week": data.get("recurring_days_of_week"),
@@ -5134,6 +5170,7 @@ def update_recurring_series(venue_id: int, recurring_group_id: str, data: dict, 
                 "atype": _fld("artist_type"),
                 "bf":    _fld("band_formats"),
                 "styles": _fld("styles"),
+                "repertoire": _fld("repertoire"),
             })
             # The new instance's gig ladder is copied from the series
             # template above, so slot 1 matching it stores nothing -- but
@@ -5260,6 +5297,7 @@ def update_recurring_series(venue_id: int, recurring_group_id: str, data: dict, 
               artist_type = :artist_type,
               band_formats = :band_formats,
               styles = :styles,
+              repertoire = :repertoire,
               recurring_interval_weeks = :recurring_interval_weeks,
               recurring_days_of_week = :recurring_days_of_week,
               recurring_end_type = :recurring_end_type,
@@ -5282,6 +5320,7 @@ def update_recurring_series(venue_id: int, recurring_group_id: str, data: dict, 
             "artist_type": data.get("artist_type"),
             "band_formats": data.get("band_formats"),
             "styles": data.get("styles"),
+            "repertoire": _rep_of(data),
             "recurring_interval_weeks": data.get("recurring_interval_weeks"),
             "recurring_days_of_week": data.get("recurring_days_of_week"),
             "recurring_end_type": data.get("recurring_end_type"),
@@ -5335,15 +5374,16 @@ def update_recurring_series(venue_id: int, recurring_group_id: str, data: dict, 
                 db.execute(
                     text("""
                         INSERT INTO gig_slots (gig_id, slot_number, start_time, end_time, pay, status,
-                                               artist_type, band_formats, styles, deal_type, door_pct, guarantee_cents, apply_override, requires_equipment)
+                                               artist_type, band_formats, styles, repertoire, deal_type, door_pct, guarantee_cents, apply_override, requires_equipment)
                         VALUES (:gig_id, :slot_number, :start_time, :end_time, :pay, 'open',
-                                :artist_type, :band_formats, :styles, COALESCE(:deal_type, 'flat'), COALESCE(:door_pct, 0), COALESCE(:guarantee_cents, 0), COALESCE(:apply_override, 0), :requires_equipment)
+                                :artist_type, :band_formats, :styles, :repertoire, COALESCE(:deal_type, 'flat'), COALESCE(:door_pct, 0), COALESCE(:guarantee_cents, 0), COALESCE(:apply_override, 0), :requires_equipment)
                     """),
                     {
                         "gig_id": og_id, "slot_number": i,
                         "start_time": s.get("start_time"), "end_time": s.get("end_time"),
                         "pay": s.get("pay", 0), "artist_type": s.get("artist_type"),
                         "band_formats": s.get("band_formats"), "styles": s.get("styles"),
+                    "repertoire": _rep_of(s),
                     "deal_type": s.get("deal_type"),
                     "door_pct": s.get("door_pct"),
                     "guarantee_cents": s.get("guarantee_cents"),
@@ -7817,7 +7857,7 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
     # Load gig details (venue name / city / state used downstream in template)
     gig = db.execute(text("""
         SELECT g.id, g.date, g.start_time, g.end_time, g.pay, g.notes, g.artist_type,
-               g.title, g.band_formats, g.styles, g.status,
+               g.title, g.band_formats, g.styles, g.repertoire, g.status,
                v.venue_name, v.city, v.state
         FROM gigs g JOIN venues v ON v.id = g.venue_id
         WHERE g.id = :gid AND g.status = 'open'
@@ -8061,7 +8101,7 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
     # FIX (May 2026): also exclude artists with a blackout date covering this gig.
     artists = db.execute(text("""
         SELECT a.id, a.name, a.artist_type, u.email, u.id as user_id,
-               a.band_formats, a.styles,
+               a.band_formats, a.styles, a.repertoire,
                COALESCE(a.has_own_equipment, 0) as has_own_equipment
         FROM preferred_artists pa
         JOIN artists a ON a.id = pa.artist_id AND a.deleted_at IS NULL
@@ -8182,7 +8222,7 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
     # so we can require the artist to overlap on at least one open slot
     # they can actually book. Mirrors `_artist_matches_slot` semantics.
     _cb_open_slots = db.execute(text("""
-        SELECT artist_type, band_formats, styles, requires_equipment
+        SELECT artist_type, band_formats, styles, repertoire, requires_equipment
         FROM gig_slots WHERE gig_id = :gid AND status = 'open'
     """), {"gid": gig_id}).mappings().all()
     _CB_MC = {"open mic mc", "karaoke mc"}
@@ -8192,7 +8232,8 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
             return set()
         return {t.strip().lower() for t in str(_s).replace(";", ",").split(",") if t.strip()}
 
-    def _cb_slot_matches(_a_type, _a_fmts, _a_styles, _a_has_equip, _slot):
+    def _cb_slot_matches(_a_type, _a_fmts, _a_styles, _a_has_equip, _slot,
+                         _a_rep=None):
         _st = (_slot.get("artist_type") or "").strip().lower() or (gig["artist_type"] or "").strip().lower()
         if _a_type and _st and _st != _a_type.strip().lower():
             return False
@@ -8202,6 +8243,16 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
                 return False
             _ss = _cb_csv_set(_slot.get("styles")) or _cb_csv_set(gig.get("styles"))
             if _ss and not (_ss & _cb_csv_set(_a_styles)):
+                return False
+            # 2026-11-19: whose songs they play. Deliberately NOT the same
+            # rule as styles above: `repertoire_overlaps` also passes an
+            # artist who has not answered yet, because this field is new
+            # and every existing artist has it NULL. Excluding them from
+            # blasts over a box they have never seen is the worse failure
+            # -- a venue asking for covers would rather hear from an act
+            # that has not said than from nobody at all.
+            _sr = _slot.get("repertoire") or gig.get("repertoire")
+            if not _repertoire_overlaps(_sr, _a_rep):
                 return False
         _req = _slot.get("requires_equipment")
         if _req in (1, True, "1", "true", "True") and not _a_has_equip:
@@ -8271,9 +8322,10 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
         if _cb_open_slots:
             if not any(_cb_slot_matches(artist["artist_type"], artist.get("band_formats"),
                                           artist.get("styles"),
-                                          bool(artist.get("has_own_equipment")), s)
+                                          bool(artist.get("has_own_equipment")), s,
+                                          artist.get("repertoire"))
                         for s in _cb_open_slots):
-                logger.info(f"[BLAST] Skipping {artist['name']}: no open slot matches band_formats/styles/equipment")
+                logger.info(f"[BLAST] Skipping {artist['name']}: no open slot matches band_formats/styles/repertoire/equipment")
                 continue
         else:
             _sf = _cb_csv_set(gig.get("band_formats"))
@@ -8283,6 +8335,10 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
             _ss = _cb_csv_set(gig.get("styles"))
             if _ss and not (_ss & _cb_csv_set(artist.get("styles"))):
                 logger.info(f"[BLAST] Skipping {artist['name']}: styles mismatch (gig-level)")
+                continue
+            if not _repertoire_overlaps(gig.get("repertoire"),
+                                        artist.get("repertoire")):
+                logger.info(f"[BLAST] Skipping {artist['name']}: repertoire mismatch (gig-level)")
                 continue
 
         # 2026-08-10: skip preferred artists who couldn't book anyway.
@@ -8415,7 +8471,7 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
 
     candidate_artists = db.execute(text("""
         SELECT a.id, a.name, a.artist_type, a.latitude, a.longitude, u.email, u.id as user_id,
-               a.band_formats, a.styles,
+               a.band_formats, a.styles, a.repertoire,
                COALESCE(a.has_own_equipment, 0) as has_own_equipment
         FROM artists a
         JOIN users u ON u.id = a.user_id
@@ -8506,7 +8562,8 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
         if _cb_open_slots:
             if not any(_cb_slot_matches(ra["artist_type"], ra.get("band_formats"),
                                           ra.get("styles"),
-                                          bool(ra.get("has_own_equipment")), s)
+                                          bool(ra.get("has_own_equipment")), s,
+                                          ra.get("repertoire"))
                         for s in _cb_open_slots):
                 continue
         else:
@@ -8515,6 +8572,9 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
                 continue
             _ss = _cb_csv_set(gig.get("styles"))
             if _ss and not (_ss & _cb_csv_set(ra.get("styles"))):
+                continue
+            if not _repertoire_overlaps(gig.get("repertoire"),
+                                        ra.get("repertoire")):
                 continue
 
         # Precise haversine check on the small candidate set
@@ -8755,7 +8815,8 @@ def batch_blast(request: Request, venue_id: int, data: dict, background_tasks: B
         gig_id = gr.get("id")
         gig = db.execute(text("""
             SELECT g.id, g.date, g.start_time, g.end_time, g.pay, g.title,
-                   g.artist_type, g.band_formats, g.styles, g.notes, g.status
+                   g.artist_type, g.band_formats, g.styles, g.repertoire,
+                   g.notes, g.status
             FROM gigs g WHERE g.id = :gid AND g.venue_id = :vid
         """), {"gid": gig_id, "vid": venue_id}).mappings().first()
         # `status='open'` alone does not mean "still fillable": a gig
