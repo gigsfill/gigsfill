@@ -8,6 +8,28 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-19c (Payment Settings opens first, and a default that would have opened empty):**
+
+  The owner: *"admin page, under Platform Settings, move the tab Payment Settings to the far left, and have it be the default tab to open."*
+
+  Done, and the trap worth recording: **every Platform Settings sub-tab loads its data lazily, from `switchPsTab`.** A panel marked `active` in the markup is never switched *to*, so making one the default by moving a CSS class gives a highlighted tab over an empty panel. The tab-entry hook calls `switchPsTab('payment')` instead of a loader directly — it selects the button, shows the panel and fires both `loadPaymentSettings` and `loadVenuePaymentOverrides`, and it is the single place that knows which loaders each sub-tab needs. The Stats/DB/Logs tab already re-selects its own default sub-tab for exactly this reason, which is where the pattern came from.
+
+  Checked while reordering: `switchPsTab` finds its button with `.ps-subtab[onclick*="<tab>"]`, and `.ps-subtab` is shared with four other tabs' strips. `payment` is unique across all 21 buttons, and `email` still resolves to the right one only because `switchPsTab('email')` precedes `switchTemplatesSubTab('email')` and `switchDbLogsTab('emaillog')` in document order. Pre-existing and unchanged, but order-sensitive.
+
+  `tests/js/admin_platform_default_subtab.js` (14) drives the REAL `switchPsTab` extracted from the page against a mirror DOM, so "it loads when opened" is asserted rather than assumed. 22 node suites now.
+
+- **2026-11-19d (The free trial was the reason no money moved, and flipping it rebuilt the night):**
+
+  The owner, having booked a real multi-slot night: *"i booked a multislot gig for tonight, so real payments are being made...should be good to go?"*
+
+  **No, and the reason was the free trial.** Gig 760's rows were `free_trial` type and status with `venue_charge_cents = 0` and `scheduled_process_at` NULL: no card charge, no transfer, and the scheduler's own free-trial branch would have skipped them anyway. Venue Demo carried `payments_suspended = 1` with `billing_mode` NULL, which is exactly the signature `is_free_trial_row` tests.
+
+  **A wrong prediction, corrected.** I said flipping the trial off would not reach a gig already booked, because the sweep selects `transaction_type IN ('venue_charge','single')` and those rows were `free_trial`. In fact the toggle **rebuilt** the gig's transactions: the `free_trial` pair was replaced by a real `venue_charge` parent (`$25.00` = `$15` pay + the `$10` floor fee) and two `artist_payout` children at `$5` and `$10`, all `scheduled` for 17:00 venue-local the day after the gig. No re-booking needed. Reading the sweep's WHERE clause was not the same as knowing what the toggle does.
+
+  Verified before saying go: exactly one `venue_charge` per gig (the unique index requires it), both children parented to it, children summing to the slot pays, children in `scheduled` and **not** `pending_transfer` (the invariant that stops a transfer preceding the charge), both artists' Connect accounts complete with real `acct_` ids, and `sk_live_` keys.
+
+  **The shape worth watching:** both artists on that gig are owned by user 1, so both payout rows carry `to_user_id = 1` while pointing at two different Connect accounts. That is precisely the topology of the May 2026 bug where a join on `artists.user_id` fanned out to every artist on an account and paid whichever had the lowest id. `_transfer_to_artists` resolves by the transaction's own `artist_id`, so it should route correctly — and this booking is the first live exercise of that fix.
+
 - **2026-11-19b (The gig said No stage; the email said Yes, 8ft x 5ft):**
 
   The owner: *"make sure email templates, like artist booked a gig, venue notice that artist booked gig, etc...that we are using the venue details from the gig modal if Venue user clicked the option 'This gig differs from my usual venue setup'. i don't think we are currently. this should override what is sent out for this gig."* And then, after testing it: *"the booked gig email didnt fucking work! i changed it on the gig when creating it. Fridays Past booked it, venue edit info came through!"*

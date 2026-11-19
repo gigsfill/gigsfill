@@ -876,17 +876,23 @@
       </div>
 
       <!-- Sub-tabs -->
+      <!-- Payment Settings first and default, 2026-11-19 on the owner's
+           instruction. The loaders are lazy and fire from switchPsTab, so
+           the tab-entry hook below calls switchPsTab('payment') rather than
+           relying on this `active` class -- a panel marked active in the
+           markup is never switched TO, so nothing would populate it. Same
+           reason the dblogs tab explicitly re-selects its default sub-tab. -->
       <div class="ps-subtabs">
-        <button class="ps-subtab active" onclick="switchPsTab('email')">Email Settings</button>
+        <button class="ps-subtab active" onclick="switchPsTab('payment')">Payment Settings</button>
+        <button class="ps-subtab" onclick="switchPsTab('email')">Email Settings</button>
         <button class="ps-subtab" onclick="switchPsTab('text')">Text Settings</button>
-        <button class="ps-subtab" onclick="switchPsTab('payment')">Payment Settings</button>
         <button class="ps-subtab" onclick="switchPsTab('flags')">Venue Flags</button>
         <button class="ps-subtab" onclick="switchPsTab('digest')">Digest Queue</button>
         <button class="ps-subtab" onclick="switchPsTab('connect-health')">Account Health</button>
       </div>
 
       <!-- ── Sub-tab: Email Settings ── -->
-      <div class="ps-subtab-content active" id="ps-email">
+      <div class="ps-subtab-content" id="ps-email">
 
         <!-- How mail actually leaves this server. Without this panel the SMTP
              fields below read as live config when production ignores them. -->
@@ -1113,7 +1119,7 @@ ZOHO_ACCOUNT_REGION=com</pre>
       </div>
 
       <!-- ── Sub-tab: Payment Settings ── -->
-      <div class="ps-subtab-content" id="ps-payment">
+      <div class="ps-subtab-content active" id="ps-payment">
         <!-- 2026-08-24: removed the "Live Payments switch moved to the
              Site Status strip at the top of this page" banner. It was
              doubly stale: (a) the switch it referenced was removed when
@@ -2998,7 +3004,11 @@ document.addEventListener('DOMContentLoaded', function() {
       typeof switchDbLogsTab === 'function' && switchDbLogsTab('analytics');
     }
     if (tab === 'affiliates')    { typeof loadAffiliatesTab === 'function'      && loadAffiliatesTab(); }
-    if (tab === 'platform')      { typeof loadEmailSettings === 'function'      && loadEmailSettings(); }
+    // Payment Settings is the default sub-tab (2026-11-19). Going through
+    // switchPsTab rather than calling the loaders directly means the button
+    // highlight, the visible panel and the data can't disagree -- and it is
+    // the one place that knows which loaders each sub-tab needs.
+    if (tab === 'platform')      { typeof switchPsTab === 'function'           && switchPsTab('payment'); }
     // Payments had no tab-entry loader — the KPI strip + hero row +
     // table + pagination all only rendered on user action (Refresh
     // click or filter change). Firing apReload on entry paints the
