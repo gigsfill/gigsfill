@@ -50,29 +50,64 @@ def test_the_admin_link_left_the_header():
     assert "user.is_admin === '1'" in menu
 
 
-def test_hovering_a_section_opens_it_immediately():
-    """2026-11-19, the owner: *"we have a delay when hovering over My
-    Artists and My Venues. Get rid of the delay, just expand immediately
-    when hovering over it. then, make it go away when you stop hovering,
-    so auto expand/collapse, but keep showing arrow, that tells user
-    there's stuff under it."*
+def test_hovering_a_section_opens_it_after_half_a_second():
+    """This setting has now been wrong in both directions, so the history
+    is the test's reason for existing:
 
-    That reverses the one-second dwell asked for the day before, so the
-    timer is gone entirely rather than shortened.
+      * 2026-11-18 — *"After one second or so of user hovering over
+        either, auto expand them."*
+      * 2026-11-19 — *"Get rid of the delay, just expand immediately."*
+      * 2026-11-19, after trying it — *"add a slight delay, now it's too
+        jumpy, not sure what it was before. but .5 seconds maybe?"*
+
+    What "jumpy" was: dragging the pointer down the menu toward Sign Out
+    crosses both section rows, and an instant open/close snapped each
+    submenu out and back, shoving every row below it around.
     """
     js = pathlib.Path(ROOT, "app/static/js/user-dropdown.js").read_text()
     assert 'onmouseenter="dropdownHoverOpen(' in js
     assert 'onmouseleave="dropdownHoverClose(' in js
-    # No timer anywhere in the hover path.
-    assert "dropdownDwell" not in js, "the dwell must be gone, not shortened"
-    fn = js[js.index("function _gfSetSection(key, open)"):]
+    # The number lives in exactly one named place, because it has moved
+    # three times and a literal in two handlers would drift.
+    assert re.search(r"var GF_DD_HOVER_DELAY_MS = 500;", js), "500ms, named"
+    assert js.count("GF_DD_HOVER_DELAY_MS") == 2, (
+        "one definition, one use — a second literal is how this drifts")
+    assert ", 1000)" not in js, "the one-second dwell must not come back"
+
+    fn = js[js.index("function dropdownHoverOpen(key)"):]
+    fn = fn[:fn.index("\nfunction dropdownHoverClose")]
+    assert "setTimeout" in fn
+    assert "GF_DD_HOVER_DELAY_MS" in fn
+    # Re-checked when it fires, or a section opens behind a pointer that
+    # has already moved on — which is the jump this delay prevents.
+    assert "matches(':hover')" in fn
+
+
+def test_leaving_cancels_a_pending_open():
+    """Otherwise brushing past still expands the section half a second
+    later, with the pointer somewhere else entirely."""
+    js = pathlib.Path(ROOT, "app/static/js/user-dropdown.js").read_text()
+    fn = js[js.index("function dropdownHoverClose(key)"):]
     fn = fn[:fn.index("\nwindow.dropdownHoverOpen")]
-    assert "setTimeout" not in fn, "no delay"
-    # It closes again, which the dwell deliberately never did.
-    assert "toggle('open', open)" in fn
-    # And the arrow follows, both ways.
-    assert "caret.classList.toggle('open', open)" in fn
-    assert "aria-expanded" in fn
+    assert "clearTimeout(_gfHoverTimer)" in fn
+    assert "_gfSetSection(key, false)" in fn, "and it closes immediately"
+
+
+def test_closing_is_immediate_not_delayed():
+    """There is nothing to protect against on the way out, and a section
+    left open is what makes the menu look stuck."""
+    js = pathlib.Path(ROOT, "app/static/js/user-dropdown.js").read_text()
+    fn = js[js.index("function dropdownHoverClose(key)"):]
+    fn = fn[:fn.index("\nwindow.dropdownHoverOpen")]
+    assert "setTimeout" not in fn
+
+
+def test_a_click_cancels_a_pending_open():
+    """A deliberate close must not be undone half a second later."""
+    js = pathlib.Path(ROOT, "app/static/js/user-dropdown.js").read_text()
+    fn = js[js.index("function toggleDropdownSection"):]
+    fn = fn[:fn.index("\nwindow.toggleDropdownSection")]
+    assert "clearTimeout(_gfHoverTimer)" in fn
 
 
 def test_the_submenu_sits_inside_the_hover_target():
@@ -109,3 +144,70 @@ def test_hover_is_only_offered_where_there_is_a_list():
     block = block[:block.index("\n      const sub")]
     assert "items.length > 1" in block, (
         "one act has no sub-list, so nothing to open")
+
+
+def test_the_menu_width_does_not_jump_when_a_section_opens():
+    """2026-11-19, the owner: *"make it wide enough to show the longest
+    name in artists/venues, so it doesn't auto expand when a longer name
+    is shown. now it is jumpy this way, nicer if it just locks into that
+    width no matter what is shown."*
+
+    The menu is shrink-to-fit between a min and max width, so its width
+    came from whatever was VISIBLE. A collapsed submenu was
+    `display: none`, which takes it out of layout entirely -- so opening
+    one with a long band name widened the whole menu under the pointer.
+
+    Collapsed is now zero HEIGHT instead, which keeps the names in the
+    width calculation while hiding them. There is no layout engine here
+    to measure, so what is pinned is the mechanism: the collapsed
+    submenu must not be removed from flow.
+    """
+    js = pathlib.Path(ROOT, "app/static/js/user-dropdown.js").read_text()
+    i = js.index(".user-dropdown-menu .gf-dd-sub {")
+    block = js[i:js.index("}", i)]
+    assert "display: none" not in block, (
+        "a display:none submenu contributes no width, so the menu grows "
+        "when it opens -- which is the jump being fixed")
+    assert "max-height: 0" in block, "collapsed by height, so it stays in flow"
+    assert "overflow: hidden" in block, "or the collapsed names would show"
+
+    # And the open state must actually reveal it.
+    j = js.index(".user-dropdown-menu .gf-dd-sub.open {")
+    open_block = js[j:js.index("}", j)]
+    assert "max-height: none" in open_block
+
+    # The menu sizes to its content, with room for a real band name.
+    k = js.index(".user-dropdown-menu {")
+    menu = js[k:js.index("}", k)]
+    assert "width: max-content" in menu
+    assert "min-width" in menu and "max-width" in menu
+    m = re.search(r"max-width: min\((\d+)px", menu)
+    assert m and int(m.group(1)) >= 320, (
+        "280px ellipsised real band names; the ask was to fit the longest")
+
+
+def test_the_collapsed_submenu_is_not_reachable_by_keyboard_or_mouse():
+    """Zero height with overflow hidden hides it visually, but the links
+    are still in the document. The clip is what stops a stray click, so
+    the overflow must be on the collapsed state and released on open."""
+    js = pathlib.Path(ROOT, "app/static/js/user-dropdown.js").read_text()
+    i = js.index(".user-dropdown-menu .gf-dd-sub {")
+    assert "overflow: hidden" in js[i:js.index("}", i)]
+
+
+def test_the_menu_can_scroll_to_what_max_height_cuts_off():
+    """A blanket `overflow: hidden` silently overrode the `overflow-y:
+    auto` declared above it, so `max-height: 78vh` clipped the menu with
+    no way to reach what was cut off. Latent until expanding a section
+    started adding height to it -- on a short window that is Sign Out
+    behind a clip.
+    """
+    js = pathlib.Path(ROOT, "app/static/js/user-dropdown.js").read_text()
+    i = js.index(".user-dropdown-menu {")
+    menu = js[i:js.index("}", i)]
+    assert "max-height:" in menu, "there is a cap, so scrolling must work"
+    assert "overflow-y: auto" in menu
+    # The killer: a later blanket rule beats the axis-specific one.
+    assert not re.search(r"^\s*overflow: hidden;", menu, re.M), (
+        "a blanket overflow overrides overflow-y and the menu cannot scroll")
+    assert "overflow-x: hidden" in menu, "still clipped to the border radius"

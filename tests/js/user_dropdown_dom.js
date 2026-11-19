@@ -157,7 +157,7 @@ const V2 = [{ id: 7, venue_name: 'Wolfe Canyon', name: 'Wolfe Canyon' },
     check('with no entity rows', !labels(w).includes('My Artists'));
   }
 
-  console.log('\n— hovering a section opens it at once —');
+  console.log('\n— hovering a section opens it after a beat —');
   {
     // 2026-11-19, the owner: *"we have a delay when hovering over My
     // Artists and My Venues. Get rid of the delay, just expand
@@ -171,16 +171,33 @@ const V2 = [{ id: 7, venue_name: 'Wolfe Canyon', name: 'Wolfe Canyon' },
           typeof w.dropdownDwell === 'undefined'
           && typeof w.dropdownDwellOff === 'undefined');
 
-    w.dropdownHoverOpen('my-artists');
-    check('it opens immediately — no wait', sub.classList.contains('open'));
+    // jsdom has no real hover, so :hover never matches -- and the timer
+    // re-checks it before opening. Stub it to say the pointer is still
+    // on the group, which is the case under test.
+    group.matches = () => true;
     const caret = group.querySelector('.gf-dd-caret');
+
+    w.dropdownHoverOpen('my-artists');
+    check('nothing happens on the way past', !sub.classList.contains('open'),
+          'dragging toward Sign Out crosses both rows');
+    await new Promise(r => setTimeout(r, 620));
+    check('and it opens after about half a second',
+          sub.classList.contains('open'));
     check('the arrow stays and turns', !!caret && caret.classList.contains('open')
           && caret.getAttribute('aria-expanded') === 'true');
 
     w.dropdownHoverClose('my-artists');
-    check('and it collapses when you leave', !sub.classList.contains('open'));
+    check('it collapses the moment you leave — no delay out',
+          !sub.classList.contains('open'));
     check('the arrow turns back', !caret.classList.contains('open')
           && caret.getAttribute('aria-expanded') === 'false');
+
+    // A pending open must not fire after the pointer has gone.
+    w.dropdownHoverOpen('my-artists');
+    w.dropdownHoverClose('my-artists');
+    await new Promise(r => setTimeout(r, 620));
+    check('a cancelled open never lands', !sub.classList.contains('open'),
+          'it would expand with the pointer somewhere else entirely');
   }
 
   console.log('\n— the submenu is INSIDE the hover target —');
@@ -222,9 +239,17 @@ const V2 = [{ id: 7, venue_name: 'Wolfe Canyon', name: 'Wolfe Canyon' },
     Object.defineProperty(ev, 'currentTarget',
                           { value: group.querySelector('.gf-dd-caret') });
     w.toggleDropdownSection(ev, 'my-artists');
-    check('the click opens it', sub.classList.contains('open'));
+    check('the click opens it at once', sub.classList.contains('open'));
     w.toggleDropdownSection(ev, 'my-artists');
     check('and closes it again', !sub.classList.contains('open'));
+    // A pending hover open must not undo a deliberate close.
+    group.matches = () => true;
+    w.dropdownHoverOpen('my-artists');
+    w.toggleDropdownSection(ev, 'my-artists');   // opens
+    w.toggleDropdownSection(ev, 'my-artists');   // closes
+    await new Promise(r => setTimeout(r, 620));
+    check('and a pending hover does not re-open it',
+          !sub.classList.contains('open'));
   }
 
   console.log('\n— one act: nothing to expand —');

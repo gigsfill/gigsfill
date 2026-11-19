@@ -48,12 +48,31 @@
       transform: rotate(180deg);
     }
     
+    /* 2026-11-19, the owner: *"make it wide enough to show the longest
+       name in artists/venues, so it doesn't auto expand when a longer
+       name is shown. now it is jumpy this way, nicer if it just locks
+       into that width no matter what is shown. this can vary for each
+       user depending on what is shown under these headings."*
+
+       The menu is shrink-to-fit between these two bounds, so its width
+       came from whatever was VISIBLE -- and a collapsed submenu was
+       "display: none", contributing nothing. Opening one with a long band
+       name then widened the whole menu under the pointer.
+
+       The fix is in .gf-dd-sub below: collapsed is now zero HEIGHT
+       rather than no display, so the names still take part in the width
+       calculation while hidden. The menu therefore opens already sized
+       for the longest name it contains, per user, and never changes
+       width again. max-width is raised from 280px so a real band name
+       fits rather than being ellipsised; the ellipsis stays as the cap
+       for something unreasonable. */
     .user-dropdown-menu {
       position: absolute;
       top: calc(100% + 4px);
       right: 0;
-      min-width: 180px;
-      max-width: 280px;
+      width: max-content;
+      min-width: 200px;
+      max-width: min(360px, 92vw);
       max-height: 78vh;
       overflow-y: auto;
       background: linear-gradient(135deg, #1a1f2e 0%, #0f1419 100%);
@@ -65,7 +84,15 @@
       transform: translateY(-8px);
       transition: all 0.2s ease;
       z-index: 9999;
-      overflow: hidden;
+      /* 2026-11-19: was a blanket "overflow: hidden", which silently
+         overrode the "overflow-y: auto" above it -- so the "max-height:
+         78vh" clipped the menu with no way to scroll to what was cut off.
+         Latent until now; expanding a section adds height, which makes
+         reaching Sign Out on a short window a real possibility. Split so
+         the vertical axis scrolls and the horizontal one still clips to
+         the border radius. */
+      overflow-x: hidden;
+      overflow-y: auto;
     }
     
     .user-dropdown.open .user-dropdown-menu {
@@ -125,13 +152,21 @@
     .user-dropdown-menu .gf-dd-caret.open {
       transform: rotate(90deg);
     }
+    /* Collapsed by HEIGHT, not by display, so the names inside still
+       set the menu's width while hidden -- that is what stops the menu
+       jumping when a section opens. "display: none" would take them out
+       of layout entirely and the width would grow on expand.
+       No transition: the owner asked for it to expand immediately. */
     .user-dropdown-menu .gf-dd-sub {
-      display: none;
+      max-height: 0;
+      overflow: hidden;
       border-left: 2px solid rgba(124, 107, 255, 0.35);
-      margin: 0 0 4px 16px;
+      margin: 0 0 0 16px;
     }
     .user-dropdown-menu .gf-dd-sub.open {
-      display: block;
+      max-height: none;
+      overflow: visible;
+      margin-bottom: 4px;
     }
     .user-dropdown-menu .gf-dd-sub a {
       padding: 7px 16px 7px 12px;
@@ -338,22 +373,31 @@ function toggleUserDropdown(event) {
 }
 
 /**
- * Hovering a section opens it immediately; leaving closes it again.
+ * Hovering a section opens it after a short beat; leaving closes it.
  *
- * 2026-11-19, replacing the one-second dwell added the day before. There
- * is no timer at all now: a delay on a menu this small reads as the menu
- * being broken, and the thing the dwell was protecting against -- the
- * list jumping about as you brush past on the way to Sign Out -- is
- * handled instead by closing on the way out, so nothing is left expanded
- * behind the pointer.
+ * The history matters, because this setting has now been wrong in both
+ * directions. 2026-11-18 it was one second, which read as broken.
+ * 2026-11-19 it became instant, and the owner: *"add a slight delay, now
+ * it's too jumpy, not sure what it was before. but .5 seconds maybe?"*
+ * So: 500ms, and the number lives in one named constant.
  *
- * Both handlers sit on `.gf-dd-group`, which wraps the row AND the
- * submenu. On the row alone, `mouseleave` fires as soon as the pointer
+ * What "jumpy" was: dragging the pointer down the menu toward Sign Out
+ * crosses both section rows, and an instant open/close snapped each
+ * submenu out and back, shoving every row below it up and down. The
+ * delay means passing through costs nothing. CLOSING stays immediate --
+ * there is nothing to protect against on the way out, and a lingering
+ * open section is what leaves the menu looking stuck.
+ *
+ * Both handlers sit on ".gf-dd-group", which wraps the row AND the
+ * submenu. On the row alone, "mouseleave" fires as soon as the pointer
  * moves down into the list it just opened, and the list disappears under
  * the mouse. The caret is left in place and keeps turning, because it is
  * the only thing that says there is more under the row -- and a touch
  * screen has no hover, so the caret's click is the only way in there.
  */
+var GF_DD_HOVER_DELAY_MS = 500;
+var _gfHoverTimer = null;
+
 function _gfSetSection(key, open) {
   var sub = document.getElementById('gf-dd-sub-' + key);
   if (!sub) return;
@@ -365,8 +409,24 @@ function _gfSetSection(key, open) {
     caret.setAttribute('aria-expanded', open ? 'true' : 'false');
   }
 }
-function dropdownHoverOpen(key) { _gfSetSection(key, true); }
-function dropdownHoverClose(key) { _gfSetSection(key, false); }
+function dropdownHoverOpen(key) {
+  clearTimeout(_gfHoverTimer);
+  _gfHoverTimer = setTimeout(function () {
+    // Re-checked on fire, not only on enter: the pointer may have left
+    // the group in the meantime, and a section that opens behind it is
+    // the jump this delay exists to prevent.
+    var sub = document.getElementById('gf-dd-sub-' + key);
+    var group = sub && sub.closest ? sub.closest('.gf-dd-group') : null;
+    if (group && group.matches && !group.matches(':hover')) return;
+    _gfSetSection(key, true);
+  }, GF_DD_HOVER_DELAY_MS);
+}
+function dropdownHoverClose(key) {
+  // Cancel a pending open as well as closing an open one, or a section
+  // the pointer has already left still expands half a second later.
+  clearTimeout(_gfHoverTimer);
+  _gfSetSection(key, false);
+}
 window.dropdownHoverOpen = dropdownHoverOpen;
 window.dropdownHoverClose = dropdownHoverClose;
 
@@ -378,8 +438,10 @@ window.dropdownHoverClose = dropdownHoverClose;
 function toggleDropdownSection(event, key) {
   event.preventDefault();
   event.stopPropagation();
-  // No dwell timer to cancel any more (2026-11-19). The caret is still
-  // here for touch, where there is no hover to open the section at all.
+  // A click decides it, so cancel any pending hover open -- otherwise a
+  // deliberate close is re-opened half a second later. The caret is also
+  // the only way in on touch, where there is no hover at all.
+  clearTimeout(_gfHoverTimer);
   const sub = document.getElementById('gf-dd-sub-' + key);
   const caret = event.currentTarget;
   if (!sub) return;
