@@ -2018,6 +2018,9 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
                 <option value="artist_payment_sent">Payment Sent (to Artist)</option>
                 <option value="artist_venue_payment_issue">Venue Payment Issue (to Artist)</option>
                 <option value="transfer_failed_artist">Transfer Failed (to Artist)</option>
+                <option value="artist_venue_charge_failed">Venue Charge Failed — Artist Unpaid</option>
+                <option value="artist_venue_suspended_upcoming">Venue Suspended — Upcoming Gig (to Artist)</option>
+                <option value="artist_payout_onboarding_required">Payout Held — Stripe Setup Needed</option>
               </optgroup>
               <optgroup label="Venue Emails">
                 <option value="venue_gig_booked">Gig Booked (to Venue)</option>
@@ -2030,6 +2033,8 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
                 <option value="venue_preferred_revoked">Preferred Artist Revoked</option>
                 <option value="venue_payment_charged">Payment Charged (to Venue)</option>
                 <option value="transfer_failed_venue">Transfer Failed (to Venue)</option>
+                <option value="venue_charge_failed_retry">Payment Failed — Retry Coming (to Venue)</option>
+                <option value="venue_suspended_payment">Venue Suspended — Payment Issue</option>
               </optgroup>
               <optgroup label="Waitlist Emails">
                 <option value="waitlist_offer">Waitlist Offer (Gig Just Opened)</option>
@@ -2946,7 +2951,7 @@ function switchTemplatesSubTab(tab) {
 <script src="/app/static/js/admin-platform.js?v=40"></script>
 <script src="/app/static/js/admin-payments.js?v=39"></script>
 <script src="/app/static/js/email-template-shield.js?v=2"></script>
-<script src="/app/static/js/admin-templates.js?v=6"></script>
+<script src="/app/static/js/admin-templates.js?v=7"></script>
 <script src="/app/static/js/admin-affiliate.js?v=3"></script>
 <script src="/app/static/js/admin-flags.js?v=5"></script>
 <script src="/app/static/js/admin-digest.js?v=3"></script>

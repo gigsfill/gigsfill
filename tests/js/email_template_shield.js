@@ -9,8 +9,8 @@
  * the table. TinyMCE sets content with innerHTML and reads it back with
  * getContent(), so opening such a template and pressing Save rewrote it as
  * `{{#band_formats}}{{/band_formats}}` above the table with the row left
- * unconditional. Measured against the real 69 templates: 36 collapse at
- * least one conditional this way. None had been saved through the editor
+ * unconditional. Measured against the real templates when this was
+ * written (69 of them): 36 collapse at least one conditional this way. None had been saved through the editor
  * yet, so nothing needed repairing -- this is the guard, not a cleanup.
  *
  * Driven against the REAL templates, through a spec-compliant parser, so

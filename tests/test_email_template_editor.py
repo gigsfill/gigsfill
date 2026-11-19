@@ -10,7 +10,7 @@ a template ... Make sure no templates have two duplicate lines of LIneup
 Four asks, and one thing found while answering them that mattered more: the
 editor had no `table` plugin at all, and loading a template through TinyMCE
 destroyed its conditional blocks. See `tests/js/email_template_shield.js` for
-that proof, which runs against all 69 shipped templates.
+that proof, which runs against every shipped template (69 then, 74 now).
 """
 
 import json
@@ -41,6 +41,25 @@ if NODE:
 def test_the_shield_carries_every_real_template_through_the_editor():
     r = subprocess.run([NODE, str(ROOT / "tests" / "js" / "email_template_shield.js")],
                        cwd=ROOT, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.skipif(not NODE, reason="node not installed")
+@pytest.mark.skipif(not _HAS_JSDOM, reason="jsdom not installed (npm install jsdom)")
+def test_no_template_is_missing_from_the_dropdown():
+    """2026-11-19, the owner: *"all communications to users should be in
+    email templates so I can always see what is going out to all the users
+    of gigsfill."*
+
+    A template that exists but is not in this hand-written `<option>` list
+    is exactly as invisible as one that was never a template. 74 shipped
+    and 45 were listed. `_syncSelectorWithApi` closes the gap and this
+    runs it for real against the real key list.
+    """
+    r = subprocess.run(
+        [NODE, str(ROOT / "tests" / "js"
+                   / "email_template_dropdown_completeness.js")],
+        cwd=ROOT, capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
 
 
@@ -337,6 +356,10 @@ UNRANKED = {
     "Platform Fee", "Reason", "Refunded", "Reversed", "Stripe refund ID",
     "Stripe reversal ID", "Subject", "Ticket #", "To", "Total",
     "Total Charged", "You Were Charged", "Your Payout",
+    # 2026-11-19: what a venue owes on a charge that FAILED. "You Were
+    # Charged" and "Total Charged" both say the money moved, and on
+    # `venue_charge_failed_retry` it did not.
+    "Amount due",
 }
 
 

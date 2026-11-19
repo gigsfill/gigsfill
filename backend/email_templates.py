@@ -11,6 +11,348 @@ logger = logging.getLogger("gigsfill.admin")
 
 TEMPLATES = {
 
+    # ── Payment trouble ──────────────────────────────────────────────
+    # 2026-11-19. These five were hardcoded f-strings inside
+    # payout_scheduler.py, which meant the whole payment-failure
+    # conversation -- the one that decides whether an artist gets paid
+    # and whether a venue keeps trading -- was the only user-facing mail
+    # on GigsFill that admin could not read or edit. The owner's rule is
+    # that EVERY communication to a user is a template here.
+    #
+    # The scheduler renders these through its own `_render_vars`, so
+    # `{{#var}}...{{/var}}` sections work and every value is passed
+    # already `html.escape()`'d by the caller. Money arrives as a plain
+    # formatted string ("25.00"), never pre-wrapped in markup.
+    #
+    # Admin alerts are deliberately NOT here: `_send_admin_alert` and
+    # `_notify_admins_of_suspension` mail the operator, who is the person
+    # reading this file.
+    "venue_charge_failed_retry": {
+        "subject": '⚠️ Payment failed for your {{date}} gig — action required',
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">⚠️ Payment failed</h1>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi there, we tried to charge your card for the gig below and it was declined. Nothing is cancelled, and we will try again — but it needs a working card on file before the last attempt.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f9fafb; border-radius: 6px; margin: 0 0 24px 0;">
+<tbody>
+<tr>
+<td style="padding: 16px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%">
+<tbody>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;" width="130">Venue</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{venue_name}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Gig date</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{date}}</td>
+</tr>
+{{#artist_type}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Type</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{artist_type}}</td>
+</tr>{{/artist_type}}
+{{#band_formats}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
+</tr>{{/band_formats}}
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Amount due</td>
+<td style="padding: 6px 0; font-size: 16px; color: #dc2626; font-weight: bold;">${{amount}}</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #fffbeb; border: 1px solid #fcd34d; border-radius: 6px; margin: 0 0 24px 0;">
+<tbody>
+<tr>
+<td style="padding: 18px 20px;">
+<p style="margin: 0 0 8px 0; font-size: 15px; line-height: 1.55; color: #92400e; font-weight: 600;">Attempt {{attempt}} of {{max_attempts}}. We will retry tomorrow.</p>
+<p style="margin: 0 0 0px 0; font-size: 14px; line-height: 1.55; color: #92400e; font-weight: 400;">If the last attempt also fails, your venue is suspended: hidden from artists, and blocked from posting, editing, booking, blasting and approving until it is resolved.</p>
+</td>
+</tr>
+</tbody>
+</table>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Please update your payment card now. Log in and open your <strong>Payments</strong> tab.</p>
+<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">The artists you have already booked are expecting to be paid for the nights they played. Fixing the card is what pays them — as soon as a working card is on file, every charge we could not collect is retried automatically.</p>
+<p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">— The GigsFill Team</p>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>''',
+    },
+    "venue_suspended_payment": {
+        "subject": '🚫 {{venue_name}} is suspended — payment issue',
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">🚫 Your venue is suspended</h1>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi there, we were not able to collect payment for <strong>{{venue_name}}</strong> after {{max_attempts}} attempts, so the account is now <span style="color:#dc2626;font-weight:700;">suspended</span>.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f9fafb; border-radius: 6px; margin: 0 0 24px 0;">
+<tbody>
+<tr>
+<td style="padding: 16px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%">
+<tbody>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;" width="130">Venue</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{venue_name}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Reason</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{reason}}</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #fef2f2; border: 1px solid #fca5a5; border-radius: 6px; margin: 0 0 24px 0;">
+<tbody>
+<tr>
+<td style="padding: 18px 20px;">
+<p style="margin: 0 0 8px 0; font-size: 15px; line-height: 1.55; color: #991b1b; font-weight: 600;">While suspended:</p>
+<ul style="margin: 0; padding: 0 0 0 20px; color: #991b1b; font-size: 14px; line-height: 1.7;">
+<li>Your venue profile is hidden from artists</li>
+<li>Your gigs are not visible in search results</li>
+<li>You cannot post new gigs, edit gigs, book artists, approve bookings or send blasts</li>
+<li>Artists with booked gigs have been notified of the payment issue</li>
+</ul>
+</td>
+</tr>
+</tbody>
+</table>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;"><strong>Your existing bookings are not cancelled.</strong> Those artists keep their dates and are still expected to play &mdash; and you still owe them for any night they have already played. Cancelling and messaging stay available to you throughout, as does your profile and your Payments tab.</p>
+<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">To reactivate, log in and add a valid payment method in your <strong>Payments</strong> tab. Everything is restored immediately, and any charge we could not collect is retried automatically, which pays the artists who are waiting.</p>
+<p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">— The GigsFill Team</p>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>''',
+    },
+    "artist_venue_charge_failed": {
+        "subject": 'Payment issue — {{venue_name}} gig on {{date}}',
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">⚠️ Payment issue</h1>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}}, we were unable to collect payment from <strong>{{venue_name}}</strong> for your gig after multiple attempts, so your payout has not gone out yet.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f9fafb; border-radius: 6px; margin: 0 0 24px 0;">
+<tbody>
+<tr>
+<td style="padding: 16px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%">
+<tbody>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;" width="130">Venue</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{venue_name}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Gig date</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{date}}</td>
+</tr>
+{{#artist_type}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Type</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{artist_type}}</td>
+</tr>{{/artist_type}}
+{{#band_formats}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
+</tr>{{/band_formats}}
+{{#owed_amount}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Your Payout</td>
+<td style="padding: 6px 0; font-size: 16px; color: #dc2626; font-weight: bold;">{{owed_amount}}</td>
+</tr>{{/owed_amount}}
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #fef2f2; border: 1px solid #fca5a5; border-radius: 6px; margin: 0 0 24px 0;">
+<tbody>
+<tr>
+<td style="padding: 18px 20px;">
+<p style="margin: 0 0 0px 0; font-size: 14px; line-height: 1.55; color: #991b1b; font-weight: 400;">Reason: {{reason}}</p>
+</td>
+</tr>
+</tbody>
+</table>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">We have suspended the venue&rsquo;s account: they are hidden from artists and cannot post, book or blast until this is resolved. The moment they add a working payment method, the charge is retried automatically and you are paid.</p>
+<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;"><strong>Please also reach out to the venue directly.</strong> You played the gig and they owe you for it &mdash; a message from you is often what gets the card updated. Your message thread for this gig is on the gig in your GigsFill calendar. If you get nowhere, reply to this email and we will step in.</p>
+<p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">— The GigsFill Team</p>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>''',
+    },
+    "artist_venue_suspended_upcoming": {
+        "subject": 'Heads up about your {{date}} gig at {{venue_name}}',
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Heads up about your {{date}} gig</h1>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi, we could not collect payment from <strong>{{venue_name}}</strong> for a recent gig, and their account is now suspended. You have a booking with them on <strong>{{date}}</strong>.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f9fafb; border-radius: 6px; margin: 0 0 24px 0;">
+<tbody>
+<tr>
+<td style="padding: 16px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%">
+<tbody>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;" width="130">Venue</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{venue_name}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Gig date</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{date}}</td>
+</tr>
+{{#artist_type}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Type</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{artist_type}}</td>
+</tr>{{/artist_type}}
+{{#band_formats}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
+</tr>{{/band_formats}}
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f0f9ff; border: 1px solid #7dd3fc; border-radius: 6px; margin: 0 0 24px 0;">
+<tbody>
+<tr>
+<td style="padding: 18px 20px;">
+<p style="margin: 0 0 6px 0; font-size: 15px; line-height: 1.55; color: #075985; font-weight: 600;">That gig has not been cancelled and your agreement still stands.</p>
+<p style="margin: 0 0 0px 0; font-size: 14px; line-height: 1.55; color: #075985; font-weight: 400;">We are telling you now rather than the morning after you play.</p>
+</td>
+</tr>
+</tbody>
+</table>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">What we would suggest: confirm the date directly with the venue, and get a word from them about payment. If you would rather not play it, contact GigsFill support and we will help you out of it without penalty.</p>
+<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">If the venue sorts their payment method out, the suspension lifts automatically and nothing about your booking changes.</p>
+<p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">— The GigsFill Team</p>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>''',
+    },
+    "artist_payout_onboarding_required": {
+        "subject": 'Action required: finish your payment setup to get paid',
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Finish your payment setup</h1>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}}, payment for your gig has been collected from the venue, but we cannot send your payout yet &mdash; your Stripe payout account is not fully set up.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #fffbeb; border: 1px solid #fcd34d; border-radius: 6px; margin: 0 0 24px 0;">
+<tbody>
+<tr>
+<td style="padding: 18px 20px;">
+<p style="margin: 0 0 6px 0; font-size: 15px; line-height: 1.55; color: #92400e; font-weight: 600;">Your money is not lost. It is held and waiting.</p>
+<p style="margin: 0 0 0px 0; font-size: 14px; line-height: 1.55; color: #92400e; font-weight: 400;">Log in, open your Payments tab, and complete Stripe Connect onboarding. The payout is sent automatically once you do.</p>
+</td>
+</tr>
+</tbody>
+</table>
+<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Stripe needs this to send money to your bank, and GigsFill never sees your bank details. It usually takes a couple of minutes.</p>
+<p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">— The GigsFill Team</p>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>''',
+    },
+
     # ── Self-pay billing ──────────────────────────────────────────
     # A self-pay venue pays its artists directly, so the ONLY money
     # GigsFill takes from them is the monthly platform fee. TWO emails,

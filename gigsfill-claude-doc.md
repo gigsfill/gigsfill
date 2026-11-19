@@ -2,11 +2,35 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** November 18, 2026.
+**Last updated:** November 19, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-11-19h (The payment-failure emails were the only ones admin could not read):**
+
+  The owner: *"suspension emails, yeah, i should have them listed in email templates, all communications to users should be in email templates so I can always see what is going out to all the users of gigsfill."*
+
+  **1. Five hardcoded emails became templates.** The whole payment-failure conversation lived as f-strings inside `payout_scheduler.py` — the one conversation that decides whether an artist gets paid and whether a venue keeps trading, and the only user-facing mail on GigsFill that admin could neither read nor edit. Now `venue_charge_failed_retry`, `venue_suspended_payment`, `artist_venue_charge_failed`, `artist_venue_suspended_upcoming` and `artist_payout_onboarding_required`, each in the file's own branded shell. Scope grew from the two the owner named to five on purpose: `_send_charge_failed_email`, `_warn_artists_on_upcoming_gigs` and the Connect-onboarding notice fire in the *same* incident, and templating two of five would have left one suspension sending a mix of readable and invisible mail.
+
+  **2. A second helper I had no business writing.** My first pass added `_tmpl_or`, which was `_render_template` — already in the file, same signature, same job. Consolidated onto the existing one, which also meant the hardening reached the four senders that already used it: it took `row[0] if row else fallback`, so **a template an admin had cleared mailed a blank page**. It now falls back on a blank subject *or* body, and logs which it was.
+
+  **3. The branded shell was being applied twice.** Every template in `email_templates.py` opens with the full `<table role="presentation">` — logo, white card, footer — and `EmailService` attaches it with no wrapper. `_send_html_email` wrapped everything in a second dark-header shell, so the five templates this module already rendered (`transfer_failed_artist`/`_venue`, `artist_payment_sent`, `venue_ach_processing`, `artist_payout_pending_settlement`) have been going out with **two headers and two cards stacked**. `_carries_its_own_shell()` is the branch; the `<p>`-shaped fallbacks still get wrapped, and a test asserts both directions.
+
+  **4. 29 templates existed that the admin UI could not select.** Templating an email only half-answers the ask: the `<option>` list in `app/admin.html` is hand-written and had drifted to 45 of 74, so self-pay invoices, the ACH settlement pair, hold offers, door settlements and password resets were being sent to real users with no way to read them. `admin-templates.js:_syncSelectorWithApi` folds everything `GET /api/email-templates` returns into the dropdown — grouped by prefix, labelled, idempotent across the re-fetch that happens on every tab entry — so adding a key to the file is now enough. The five new ones also get hand-written labels, because "Venue Charge Failed Retry" is not a name anyone would look for.
+
+  **Two project conventions the new templates had to meet, both caught by existing tests rather than by me.** Detail-row labels must be ranked in `tools/normalize_template_rows.py` or listed in `UNRANKED`: the artist figure became **"Your Payout"** (the label the rest of the templates already use) and only **"Amount due"** is new — "You Were Charged" and "Total Charged" both say the money moved, and on a failed charge it did not. And any template naming a gig must carry the `{{artist_type}}` / `{{band_formats}}` rows, so all three gig-shaped ones now do, supplied by `gig_pay.email_lineup_vars`. That turned `_warn_artists_on_upcoming_gigs` into a **per-artist** render: the lineup is per booking, so one render for a multi-slot night would have named one act's lineup to every act on it.
+
+  **Also improved while in there:** the venue's retry warning now names the amount (it never did) and the gig date is formatted rather than raw; the artist's unpaid notice names the act's own lineup; the upcoming-gig warning now says *which* booking it means, which matters when an act holds several dates at one venue; the onboarding notice escapes the artist name, the last unescaped value in this module's mail. And the retry warning lost its dead half — the hardcoded body carried "This was the final attempt" and "Your venue has been suspended" behind a `remaining > 0` conditional that could never be false, since the final attempt sends the suspension email instead. Two wordings an admin could edit and never send are worse than one that is true.
+
+  **Deliberately left as code:** `_send_admin_alert` and `_notify_admins_of_suspension`. They mail the operator — the person reading `email_templates.py` — so they are not communications to users, and the test allowlists exactly those.
+
+  2594 pytest (+27), 23 node suites (+1). Fourteen mutants: a sender abandoning its template, a variable silently dropped (literal *and* `**`-spread), a blanked template, the double shell, the money figure reverting to markup, the conditional row losing its condition, a new untemplated sender, a session passed where a raw connection is required, a hand-written option deleted, a variables hint naming a variable the template does not have, and three on the dropdown's wiring.
+
+  **One of them survived the first pass, and it mattered.** Disabling `_syncSelectorWithApi()` outright changed nothing: the node test extracted the function and called it directly, so it proved the sync *works* while never checking it is *called*. The dropdown would have silently stopped completing itself with every assertion still green. The test now reads `fetchAllTemplates`'s body with line comments stripped, asserts the call is there and lands after `_templates` is populated, and asserts the tab-entry hook still fetches — and two further mutants (reordering the call before the data loads, breaking the hook's tab name) are caught.
+
+  **One process note worth recording:** a mutation run was SIGKILLed mid-mutant when the previous session ended, and `finally` does not run on SIGKILL — so a mutant was left applied in the working tree (`_syncSelectorWithApi()` commented out). Found by grepping every mutant signature rather than trusting the harness. Mutation runs now snapshot the files they touch to disk first and re-verify the tree against that snapshot at the end.
 
 - **2026-11-19g (The admin Lift button, and the audit's leftovers closed):**
 

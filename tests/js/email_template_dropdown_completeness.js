@@ -1,0 +1,221 @@
+/* Nothing GigsFill emails a user may be missing from the Email Templates
+ * dropdown.
+ *
+ * 2026-11-19, the owner: *"suspension emails, yeah, i should have them
+ * listed in email templates, all communications to users should be in
+ * email templates so I can always see what is going out to all the users
+ * of gigsfill."*
+ *
+ * Two different ways an email can be invisible, and this repo had both:
+ *
+ *   1. It is not a template at all -- an f-string in a sender. That was
+ *      the five payment-trouble emails, and
+ *      tests/test_a_suspension_that_actually_suspends.py section 12
+ *      guards against it coming back.
+ *   2. It IS a template, but the hand-written <option> list in admin.html
+ *      does not mention it, so it cannot be selected and cannot be read.
+ *      74 templates shipped and 45 were listed: self-pay invoices, the
+ *      ACH settlement pair, hold offers, door settlements and password
+ *      resets were all being sent with no way to see them here.
+ *
+ * This is (2). `_syncSelectorWithApi` folds everything `GET
+ * /api/email-templates` returns into the dropdown, so the list cannot
+ * fall behind the file again. The hand-written options stay because they
+ * carry the readable labels and the grouping.
+ *
+ *   node tests/js/email_template_dropdown_completeness.js
+ */
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+
+let JSDOM;
+try { ({ JSDOM } = require('jsdom')); }
+catch (e) {
+  console.log('SKIP: jsdom not installed (npm install jsdom)');
+  process.exit(0);
+}
+
+const ROOT = path.resolve(__dirname, '..', '..');
+const HTML = fs.readFileSync(path.join(ROOT, 'app/admin.html'), 'utf8');
+const JS = fs.readFileSync(path.join(ROOT, 'app/static/js/admin-templates.js'), 'utf8');
+
+let failures = 0;
+function check(name, cond, extra) {
+  if (cond) console.log('  ok   ' + name);
+  else { failures++; console.log('  FAIL ' + name + (extra ? '  — ' + extra : '')); }
+}
+
+// Every template key the backend would serve.
+const KEYS = JSON.parse(execFileSync(
+  path.join(ROOT, 'venv/bin/python'),
+  ['-c', 'import json,sys; sys.path.insert(0,"."); '
+       + 'from backend.email_templates import TEMPLATES; '
+       + 'print(json.dumps(sorted(TEMPLATES)))'],
+  { cwd: ROOT, encoding: 'utf8' }));
+
+console.log('— the five the owner asked for are selectable by name —');
+{
+  // These five carry hand-written labels on purpose: they are the ones
+  // being read, and "Venue Charge Failed Retry" is not a name anybody
+  // would look for.
+  const wanted = {
+    venue_charge_failed_retry: 'Payment Failed',
+    venue_suspended_payment: 'Venue Suspended',
+    artist_venue_charge_failed: 'Artist Unpaid',
+    artist_venue_suspended_upcoming: 'Upcoming Gig',
+    artist_payout_onboarding_required: 'Stripe Setup',
+  };
+  Object.keys(wanted).forEach(key => {
+    const m = HTML.match(new RegExp('<option value="' + key + '">([^<]+)<'));
+    check(key + ' has a hand-written label', !!m, 'not in admin.html');
+    if (m) {
+      check('  ...and it reads as "' + wanted[key] + '"',
+            m[1].indexOf(wanted[key]) !== -1, m[1]);
+    }
+  });
+  check('each is in TEMPLATES too',
+        Object.keys(wanted).every(k => KEYS.indexOf(k) !== -1));
+}
+
+console.log('\n— and nothing else is left out, whoever adds it —');
+{
+  // Drive the real sync against the real markup and the real key list.
+  const selectHtml = HTML.slice(HTML.indexOf('<select id="templateSelector"'));
+  const dom = new JSDOM('<body>'
+    + selectHtml.slice(0, selectHtml.indexOf('</select>') + 9) + '</body>');
+  const { document } = dom.window;
+
+  const listed = new Set([...document.querySelectorAll('option')]
+    .map(o => o.value).filter(Boolean));
+  const missing = KEYS.filter(k => !listed.has(k));
+  // Not a failure -- it is the condition the sync exists for. If this ever
+  // reaches zero the sync is still correct, just idle.
+  console.log('  info the hand-written list covers ' + listed.size + ' of '
+              + KEYS.length + ' templates; ' + missing.length + ' need the sync');
+
+  // Extract the two functions under test and run them for real.
+  const src = JS.slice(JS.indexOf('function _humanize('),
+                       JS.indexOf('// ── Called when dropdown changes'));
+  const _templates = {};
+  KEYS.forEach(k => { _templates[k] = { template_type: k }; });
+  const fn = new Function('document', '_templates', 'console',
+    src + '\n_syncSelectorWithApi(); return true;');
+  fn(document, _templates, { info: () => {} });
+
+  const after = new Set([...document.querySelectorAll('option')]
+    .map(o => o.value).filter(Boolean));
+  const still = KEYS.filter(k => !after.has(k));
+  check('every template is selectable after the sync', still.length === 0,
+        still.join(', '));
+
+  check('the hand-written options are untouched',
+        [...listed].every(k => after.has(k)));
+  check('the added ones are marked as auto',
+        missing.length === 0 || missing.every(k => {
+          const o = document.querySelector('option[value="' + k + '"]');
+          return o && o.dataset.gfAuto === '1';
+        }));
+  check('no option is duplicated',
+        [...document.querySelectorAll('option')].map(o => o.value)
+          .filter(Boolean).length === after.size);
+
+  // A second run must be a no-op, because fetchAllTemplates runs on every
+  // entry to the tab.
+  fn(document, _templates, { info: () => {} });
+  check('running it twice does not double the list',
+        [...document.querySelectorAll('option')].map(o => o.value)
+          .filter(Boolean).length === after.size);
+
+  // Grouping: an added key lands with its siblings, not in a second
+  // optgroup of the same name.
+  const labels = [...document.querySelectorAll('optgroup')].map(g => g.label);
+  check('no optgroup label appears twice',
+        new Set(labels).size === labels.length, labels.join(' | '));
+  if (missing.indexOf('self_pay_invoice_paid') !== -1) {
+    const o = document.querySelector('option[value="self_pay_invoice_paid"]');
+    check('a self-pay invoice is grouped with the venue emails',
+          o && o.parentNode.label === 'Venue Emails',
+          o ? o.parentNode.label : 'absent');
+  }
+  check('a readable label is generated for an unlabelled key',
+        missing.length === 0 || missing.every(k => {
+          const o = document.querySelector('option[value="' + k + '"]');
+          return o && o.textContent && o.textContent.indexOf('_') === -1;
+        }));
+}
+
+console.log('\n— and it is actually wired to the fetch —');
+{
+  // Mutation found this gap: the block above extracts `_syncSelectorWithApi`
+  // and calls it directly, so commenting out the ONE call site left every
+  // assertion passing while the dropdown silently stopped completing
+  // itself. Test the wiring, not just the function.
+  const i = JS.indexOf('async function fetchAllTemplates()');
+  check('fetchAllTemplates exists', i !== -1);
+  // Its body, up to the next top-level function.
+  const body = JS.slice(i, JS.indexOf('\n  }', i) + 4)
+    // strip line comments, so a commented-out call does not count
+    .split('\n').map(l => l.replace(/\/\/.*$/, '')).join('\n');
+  check('it calls _syncSelectorWithApi after loading the templates',
+        /_syncSelectorWithApi\s*\(\s*\)\s*;/.test(body),
+        'the dropdown would stop completing itself');
+  check('...and only after _templates is populated',
+        body.indexOf('_templates[t.template_type]')
+          < body.indexOf('_syncSelectorWithApi'));
+  // It runs on every entry to the Templates tab, which is why the sync
+  // has to be idempotent (asserted above).
+  check('fetchAllTemplates runs when the Templates tab is opened',
+        /if \(tab === 'templates'\) fetchAllTemplates\(\)/.test(JS));
+}
+
+console.log('\n— the variables guide knows the new five —');
+{
+  const i = JS.indexOf('const TEMPLATE_VARS');
+  const vars = JS.slice(i, JS.indexOf('};', i));
+  ['venue_charge_failed_retry', 'venue_suspended_payment',
+   'artist_venue_charge_failed', 'artist_venue_suspended_upcoming',
+   'artist_payout_onboarding_required'].forEach(k => {
+    check(k + ' has a variables hint', vars.indexOf(k + ':') !== -1);
+  });
+  // The hint has to match what the template really declares, or admin is
+  // told to use a variable that renders as literal text.
+  // Regex-free on purpose: the escaping needed to pass a mustache pattern
+  // through JS -> shell -> python is its own bug factory.
+  const PY = [
+    'import json, sys; sys.path.insert(0, ".")',
+    'from backend.email_templates import TEMPLATES as T',
+    'def vs(s):',
+    '    out, i = set(), 0',
+    '    while True:',
+    '        a = s.find("{{", i)',
+    '        if a < 0: break',
+    '        b = s.find("}}", a)',
+    '        if b < 0: break',
+    '        tok = s[a+2:b].lstrip("#/")',
+    '        if tok and tok.replace("_", "").isalnum(): out.add(tok)',
+    '        i = b + 2',
+    '    return sorted(out)',
+    'print(json.dumps({k: vs(t["subject"] + t["body"]) for k, t in T.items()}))',
+  ].join('\n');
+  const declared = JSON.parse(execFileSync(
+    path.join(ROOT, 'venv/bin/python'), ['-c', PY],
+    { cwd: ROOT, encoding: 'utf8' }));
+  ['venue_charge_failed_retry', 'venue_suspended_payment',
+   'artist_venue_charge_failed', 'artist_venue_suspended_upcoming',
+   'artist_payout_onboarding_required'].forEach(k => {
+    const line = vars.split('\n').find(l => l.trim().startsWith(k + ':')) || '';
+    const hinted = (line.match(/\{\{(\w+)\}\}/g) || [])
+      .map(s => s.slice(2, -2)).sort();
+    const real = declared[k] || [];
+    const bogus = hinted.filter(v => real.indexOf(v) === -1);
+    check(k + ' hints no variable the template does not have',
+          bogus.length === 0, bogus.join(', '));
+    const unhinted = real.filter(v => hinted.indexOf(v) === -1);
+    check(k + ' hints every variable it does have',
+          unhinted.length === 0, unhinted.join(', '));
+  });
+}
+
+console.log(failures ? `\n${failures} FAILED` : '\nall ok');
+process.exit(failures ? 1 : 0);

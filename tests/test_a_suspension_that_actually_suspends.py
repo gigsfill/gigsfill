@@ -913,6 +913,33 @@ def test_a_cancelled_future_gig_is_not_warned_about(suspending, fresh):
 
 
 # ══ 7. what the two sides are told ═══════════════════════════════════════
+#
+# These used to pick their email out of the outbox by a hardcoded subject
+# string. Since 2026-11-19 every one of these subjects is an
+# admin-editable template, so a literal match here would mean "the test
+# passes until someone edits the wording in the admin UI" -- which is the
+# wording a test about *what we tell people* has no business freezing.
+# `_mails_for` derives the match from the template's own subject instead,
+# so editing `email_templates.py` moves the test with it, while the
+# assertions below still pin the sentences that carry a promise.
+
+def _mails_for(mails, key):
+    """The mails a sender produced from template `key`.
+
+    Matched on the longest literal run in that template's own subject --
+    the part between the `{{vars}}` -- which is stable under a rename of
+    the venue or a change of date, and follows the file if the subject is
+    rewritten.
+    """
+    import re
+
+    from backend.email_templates import TEMPLATES
+    parts = [p.strip() for p in
+             re.split(r"\{\{[^}]*\}\}", TEMPLATES[key]["subject"])]
+    head = max(parts, key=len)
+    assert len(head) >= 8, f"{key}: subject has no literal run to match on"
+    return [m for m in mails if head in m["subject"]]
+
 
 def test_the_artist_is_told_the_amount_and_to_chase_the_venue(suspending, fresh):
     """It never named a number, which is the first thing an unpaid
@@ -930,7 +957,7 @@ def test_the_artist_is_told_the_amount_and_to_chase_the_venue(suspending, fresh)
     c.commit()
     c.close()
     suspending(8620, 86020)
-    issues = [m for m in suspending.mails if "Payment Issue" in m["subject"]]
+    issues = _mails_for(suspending.mails, "artist_venue_charge_failed")
     assert issues
     body = issues[0]["body"]
     assert "$200.00" in body
@@ -940,8 +967,8 @@ def test_the_artist_is_told_the_amount_and_to_chase_the_venue(suspending, fresh)
 
 def test_the_venue_is_told_what_it_can_and_cannot_still_do(suspending):
     suspending(8621, 86021)
-    sus = [m for m in suspending.mails if "Venue Suspended" in m["subject"]
-           and "Admin Alert" not in m["subject"]]
+    sus = [m for m in _mails_for(suspending.mails, "venue_suspended_payment")
+           if "Admin Alert" not in m["subject"]]
     assert sus
     body = sus[-1]["body"]
     assert "cannot post new gigs" in body
@@ -1776,3 +1803,445 @@ def test_the_zone_resolution_rule_lives_in_exactly_one_place():
         # And neither reimplements the state lookup inline.
         assert "US_STATE_TIMEZONES" not in _ast.dump(code), (
             f"{module}.{fn} has its own copy of the state map")
+
+
+# ══ 12. every word of this goes out of a template ════════════════════════
+#
+# 2026-11-19, the owner: *"all communications to users should be in email
+# templates so I can always see what is going out to all the users of
+# gigsfill."*
+#
+# The payment-failure conversation was the exception, and the worst one to
+# have: five f-strings buried in a scheduler, deciding whether an artist
+# gets paid and whether a venue keeps trading, and admin could read none of
+# them. They are templates now. These tests hold that open two ways --
+# every sender renders a template, and no sender may go back to an inline
+# body.
+
+_PAYMENT_TROUBLE_TEMPLATES = (
+    "venue_charge_failed_retry",
+    "venue_suspended_payment",
+    "artist_venue_charge_failed",
+    "artist_venue_suspended_upcoming",
+    "artist_payout_onboarding_required",
+)
+
+# `_send_admin_alert` mails the operator -- the person reading
+# email_templates.py -- so it is deliberately not templated, and it is the
+# one sender allowed an inline body.
+_INLINE_BODY_ALLOWED = {"_send_admin_alert"}
+
+
+@pytest.fixture
+def _outbox(fresh, db, monkeypatch):
+    """A raw connection on the seeded db, with the transport intercepted."""
+    import backend.payout_scheduler as ps
+
+    mails = []
+    monkeypatch.setattr(ps, "_get_smtp_settings", lambda conn: {"username": "x"})
+    monkeypatch.setattr(ps, "_send_html_email",
+                        lambda s, to, subj, body: mails.append(
+                            {"to": to, "subject": subj, "body": body}))
+    monkeypatch.setattr(ps, "_pref_enabled", lambda *a, **k: True)
+    db.rollback()
+    conn = _raw(fresh["path"])
+    yield {"conn": conn, "mails": mails, "ps": ps, "path": fresh["path"]}
+    conn.close()
+
+
+def test_all_five_are_in_the_file_admin_reads():
+    from backend.email_templates import TEMPLATES
+    missing = [k for k in _PAYMENT_TROUBLE_TEMPLATES if k not in TEMPLATES]
+    assert not missing, f"not editable in the admin UI: {missing}"
+
+
+def test_the_admin_ui_would_list_them(db):
+    """`GET /api/email-templates` merges the file over the DB rows, so a
+    key that exists in neither is a template admin cannot see."""
+    from sqlalchemy import text as _t
+    rows = {r[0] for r in db.execute(
+        _t("SELECT template_key FROM email_templates")).fetchall()}
+    for key in _PAYMENT_TROUBLE_TEMPLATES:
+        assert key in rows, f"{key} never reached the email_templates table"
+
+
+def test_no_email_in_this_module_is_invisible_to_admin():
+    """The regression that matters: someone adds a sixth email next year,
+    writes it as an f-string, and it is unreadable in the admin UI again.
+
+    The invariant is not "no inline body" -- a fallback for a missing or
+    blanked template is legitimately inline, and `_render_template` and
+    `_send_payout_email` both carry one. It is that every function which
+    mails a USER must consult `email_templates` for what it says. A
+    sender that never looks up a template has no admin-editable copy at
+    all, and that is the invisible email.
+    """
+    import ast as _ast
+
+    tree = _ast.parse((ROOT / "backend" / "payout_scheduler.py").read_text())
+    offenders = []
+    for fn in _ast.walk(tree):
+        if not isinstance(fn, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+            continue
+        if fn.name in _INLINE_BODY_ALLOWED:
+            continue
+        sends = [n for n in _ast.walk(fn)
+                 if isinstance(n, _ast.Call)
+                 and getattr(n.func, "id", "") == "_send_html_email"]
+        if not sends:
+            continue
+        body = _ast.dump(fn)
+        templated = ("email_templates" in body) or ("_render_template" in body)
+        if not templated:
+            offenders.append(f"{fn.name} (line {fn.lineno})")
+    assert not offenders, (
+        "these senders mail users copy admin cannot read or edit:\n  "
+        + "\n  ".join(offenders))
+
+
+def test_the_senders_that_mail_a_user_are_a_known_set():
+    """Pins the list, so a new sender is a deliberate decision rather
+    than something that slips in behind the guard above. A new entry here
+    needs a template in `email_templates.py` -- or, if it really mails the
+    operator rather than a user, a place in `_INLINE_BODY_ALLOWED`."""
+    import ast as _ast
+
+    expected = {
+        # the payment-trouble five, templated 2026-11-19
+        "_send_venue_payment_warning",
+        "_send_venue_suspended_email",
+        "_send_charge_failed_email",
+        "_warn_artists_on_upcoming_gigs",
+        "_transfer_to_artists",
+        # templated before that, each with an inline fallback
+        "_send_payout_email",
+        "_send_transfer_failed_emails",
+        "_send_venue_ach_processing_email",
+        "_notify_artists_payout_pending",
+        "_send_venue_charged_email",
+        # mails the operator, not a user
+        "_send_admin_alert",
+    }
+    found = set()
+    for fn in _ast.walk(_ast.parse(
+            (ROOT / "backend" / "payout_scheduler.py").read_text())):
+        if isinstance(fn, (_ast.FunctionDef, _ast.AsyncFunctionDef)) and any(
+                isinstance(n, _ast.Call)
+                and getattr(n.func, "id", "") == "_send_html_email"
+                for n in _ast.walk(fn)):
+            found.add(fn.name)
+    assert found == expected, (
+        f"new senders: {sorted(found - expected)}; "
+        f"gone: {sorted(expected - found)}")
+
+
+def test_every_sender_names_the_template_it_uses():
+    """Each templated sender must call `_render_template` with a literal key, so
+    the key can be grepped from the sender and read in the admin UI."""
+    import ast as _ast
+
+    tree = _ast.parse((ROOT / "backend" / "payout_scheduler.py").read_text())
+    keys = set()
+    for node in _ast.walk(tree):
+        if (isinstance(node, _ast.Call)
+                and getattr(node.func, "id", "") == "_render_template"):
+            assert isinstance(node.args[1], _ast.Constant), (
+                f"line {node.lineno}: template key is not a literal")
+            keys.add(node.args[1].value)
+    for key in _PAYMENT_TROUBLE_TEMPLATES:
+        assert key in keys, f"{key} is defined but nothing sends it"
+
+
+def test_the_venue_retry_warning_renders_from_the_template(_outbox, fresh):
+    _seed_failing_gig(fresh["path"], 8660, 86600)
+    conn, ps = _outbox["conn"], _outbox["ps"]
+    txn = conn.execute("SELECT * FROM transactions WHERE id = 86600").fetchone()
+    ps._send_venue_payment_warning(conn, txn, 8902, 1)
+    sent = _mails_for(_outbox["mails"], "venue_charge_failed_retry")
+    assert sent, "the venue was told nothing"
+    m = sent[0]
+    assert m["to"] == "susp@susp.test"
+    # The figure the old hardcoded body never named.
+    assert "385.00" in m["body"]
+    assert "Attempt 1 of 3" in m["body"]
+    assert "retry tomorrow" in m["body"]
+    assert "Bounced Room" in m["body"]
+
+
+def test_the_retry_warning_never_claims_to_be_the_last_one(_outbox, fresh):
+    """It is only ever sent from the non-final branch. The hardcoded body
+    carried "This was the final attempt" and "Your venue has been
+    suspended" behind a `remaining > 0` conditional that could not be
+    false -- two wordings admin could edit and never send."""
+    from backend.email_templates import TEMPLATES
+
+    t = TEMPLATES["venue_charge_failed_retry"]
+    whole = t["subject"] + t["body"]
+    assert "final attempt" not in whole.lower()
+    assert "has been suspended" not in whole.lower()
+    # But it must still say what happens if the retries run out.
+    assert "suspended" in whole.lower()
+
+
+def test_the_venue_suspension_email_renders_from_the_template(_outbox):
+    conn, ps = _outbox["conn"], _outbox["ps"]
+    ps._send_venue_suspended_email(conn, 8902, "Your card was declined.")
+    sent = _mails_for(_outbox["mails"], "venue_suspended_payment")
+    assert sent
+    body = sent[0]["body"]
+    assert "Bounced Room" in body
+    assert "Your card was declined." in body
+    # freeze-never-cancel, stated to the venue
+    assert "not cancelled" in body
+    assert "cannot post new gigs" in body
+    assert "Cancelling and messaging stay available" in body
+
+
+def test_the_artist_emails_render_from_their_templates(suspending, fresh):
+    """Both artist-facing halves of one suspension, through the real
+    `_handle_charge_failure`."""
+    _seed_failing_gig(fresh["path"], 8661, 86601)
+    _seed_future(fresh["path"], 8662)
+    import sqlite3 as s3
+    c = s3.connect(fresh["path"], timeout=20)
+    c.execute("""INSERT OR REPLACE INTO transactions
+                 (id, gig_id, artist_id, transaction_type, status,
+                  amount_cents, venue_charge_cents, artist_payout_cents,
+                  commission_cents, parent_transaction_id)
+                 VALUES (86992, 8661, 8951, 'artist_payout', 'scheduled',
+                         20000, 0, 20000, 0, 86601)""")
+    c.commit()
+    c.close()
+    suspending(8661, 86601)
+
+    owed = _mails_for(suspending.mails, "artist_venue_charge_failed")
+    assert owed, "the act that played was told nothing"
+    assert "$200.00" in owed[0]["body"]
+    assert "reach out to the venue directly" in owed[0]["body"]
+
+    ahead = _mails_for(suspending.mails, "artist_venue_suspended_upcoming")
+    assert ahead, "the act holding a future date was told nothing"
+    assert "has not been cancelled" in ahead[0]["body"]
+    assert "without penalty" in ahead[0]["body"]
+
+
+def test_the_owed_figure_is_a_number_not_markup(suspending, fresh):
+    """`_owed` used to be built as " of <strong>$25.00</strong>" and
+    spliced into a sentence. The template puts it in its own money row, so
+    the sender must hand over a plain figure -- markup there would be
+    escaped into view or would break the row."""
+    import ast as _ast
+
+    code = _code_of("_send_charge_failed_email")
+    for node in _ast.walk(code):
+        if isinstance(node, _ast.JoinedStr):
+            txt = "".join(v.value for v in node.values
+                          if isinstance(v, _ast.Constant))
+            if "strong" in txt:
+                raise AssertionError(
+                    "_send_charge_failed_email still builds markup into a "
+                    "value it passes to a template")
+
+
+def test_a_missing_payout_row_hides_the_money_line(_outbox, fresh):
+    """A legacy transaction with no `artist_payout` child leaves
+    `owed_amount` blank. The row must disappear, not print a bare "$"."""
+    from backend.email_templates import TEMPLATES
+
+    body = TEMPLATES["artist_venue_charge_failed"]["body"]
+    assert "{{#owed_amount}}" in body and "{{/owed_amount}}" in body
+    # And the section really does wrap the row, not just sit near it.
+    inner = body.split("{{#owed_amount}}", 1)[1].split("{{/owed_amount}}", 1)[0]
+    assert "Your Payout" in inner
+    assert inner.count("<tr") == inner.count("</tr>") == 1
+
+
+# What each helper a sender spreads into its variables dict contributes.
+# `**` is invisible to a literal-key scan, and a template variable that
+# arrives that way is still supplied -- so the scan has to know.
+_SPREAD_KEYS = {
+    "email_lineup_vars": {"artist_type", "band_formats"},
+}
+
+
+def _keys_of(dict_node):
+    """The variable names a dict literal supplies, `**spreads` included."""
+    import ast as _ast
+
+    out = set()
+    for k, v in zip(dict_node.keys, dict_node.values):
+        if isinstance(k, _ast.Constant):
+            out.add(k.value)
+        elif k is None:                       # a ** spread
+            fn = v.func if isinstance(v, _ast.Call) else None
+            name = getattr(fn, "attr", None) or getattr(fn, "id", None)
+            assert name in _SPREAD_KEYS, (
+                f"unknown ** spread of {name!r} in a template variables "
+                f"dict -- add what it supplies to _SPREAD_KEYS")
+            out |= _SPREAD_KEYS[name]
+    return out
+
+
+@pytest.mark.parametrize("key", _PAYMENT_TROUBLE_TEMPLATES)
+def test_nothing_renders_a_leftover_placeholder(key, fresh):
+    """A variable the template declares and the sender does not pass goes
+    out to the recipient as the literal text `{{venue_name}}`. So every
+    variable each template declares must be in the dict its sender
+    builds."""
+    import ast as _ast
+    import re
+
+    from backend.email_templates import TEMPLATES
+
+    declared = set(re.findall(r"\{\{#?/?(\w+)\}\}",
+                              TEMPLATES[key]["subject"] + TEMPLATES[key]["body"]))
+    # The dict literal passed to `_render_template` alongside this key.
+    tree = _ast.parse((ROOT / "backend" / "payout_scheduler.py").read_text())
+    supplied = None
+    for node in _ast.walk(tree):
+        if (isinstance(node, _ast.Call)
+                and getattr(node.func, "id", "") == "_render_template"
+                and isinstance(node.args[1], _ast.Constant)
+                and node.args[1].value == key):
+            var_node = node.args[2]
+            if isinstance(var_node, _ast.Dict):
+                supplied = _keys_of(var_node)
+            else:
+                # A name: resolve the nearest assignment of that dict.
+                target = var_node.id
+                fn = next(f for f in _ast.walk(tree)
+                          if isinstance(f, (_ast.FunctionDef, _ast.AsyncFunctionDef))
+                          and any(n is node for n in _ast.walk(f)))
+                for a in _ast.walk(fn):
+                    if (isinstance(a, _ast.Assign)
+                            and any(getattr(t, "id", "") == target for t in a.targets)
+                            and isinstance(a.value, _ast.Dict)):
+                        supplied = _keys_of(a.value)
+            break
+    assert supplied is not None, f"no _render_template call found for {key}"
+    assert not (declared - supplied), (
+        f"{key} would mail these as literal text: "
+        f"{sorted(declared - supplied)}")
+
+
+@pytest.mark.parametrize("key", _PAYMENT_TROUBLE_TEMPLATES)
+def test_the_fallback_declares_the_same_variables(key):
+    """The fallback renders through `_render_vars` with the same dict, so
+    a variable it uses and the template does not is fine -- but one the
+    template supplies and the fallback spells differently mails a
+    placeholder on a fresh database, before the templates are populated.
+    """
+    import ast as _ast
+    import re
+
+    tree = _ast.parse((ROOT / "backend" / "payout_scheduler.py").read_text())
+    for node in _ast.walk(tree):
+        if (isinstance(node, _ast.Call)
+                and getattr(node.func, "id", "") == "_render_template"
+                and isinstance(node.args[1], _ast.Constant)
+                and node.args[1].value == key):
+            fb = "".join(a.value for a in node.args[3:5]
+                         if isinstance(a, _ast.Constant))
+            used = set(re.findall(r"\{\{#?/?(\w+)\}\}", fb))
+            # Whatever the fallback mentions must be a real variable name,
+            # which is what a typo'd `{{venue}}` would fail on.
+            tmpl_vars = set()
+            var_node = node.args[2]
+            if isinstance(var_node, _ast.Dict):
+                tmpl_vars = _keys_of(var_node)
+            if tmpl_vars:
+                assert not (used - tmpl_vars), (
+                    f"{key} fallback mails literal "
+                    f"{sorted(used - tmpl_vars)}")
+            return
+    raise AssertionError(f"no _render_template call for {key}")
+
+
+def test_a_blank_template_falls_back_instead_of_mailing_an_empty_page(_outbox, fresh):
+    """An admin who clears a template's body must not silently turn the
+    email into a blank page."""
+    conn, ps = _outbox["conn"], _outbox["ps"]
+    conn.execute("UPDATE email_templates SET body = '' "
+                 "WHERE template_key = 'venue_suspended_payment'")
+    conn.commit()
+    try:
+        ps._send_venue_suspended_email(conn, 8902, "Your card was declined.")
+        sent = [m for m in _outbox["mails"] if m["to"] == "susp@susp.test"]
+        assert sent
+        body = sent[0]["body"]
+        assert "Bounced Room" in body
+        assert "cannot post new gigs" in body          # the fallback's own copy
+        assert "{{" not in body
+    finally:
+        from backend.email_templates import TEMPLATES
+        conn.execute("UPDATE email_templates SET body = ? "
+                     "WHERE template_key = 'venue_suspended_payment'",
+                     (TEMPLATES["venue_suspended_payment"]["body"],))
+        conn.commit()
+
+
+def test_no_rendered_email_leaks_a_placeholder(suspending, fresh):
+    """The end-to-end version of the two source checks above: drive a real
+    suspension and read every byte that would have been sent."""
+    _seed_failing_gig(fresh["path"], 8663, 86603)
+    _seed_future(fresh["path"], 8664)
+    suspending(8663, 86603)
+    assert suspending.mails
+    for m in suspending.mails:
+        for field in ("subject", "body"):
+            assert "{{" not in m[field], f"{m['subject']}: {field} has {{{{"
+            assert "}}" not in m[field], f"{m['subject']}: {field} has }}}}"
+
+
+# ── the shell, which was being applied twice ─────────────────────────────
+#
+# Every template in email_templates.py opens with the full branded
+# `<table role="presentation">`: logo, white card, footer. `EmailService`,
+# which sends the other ~80, attaches that body with no wrapper. This
+# module wrapped everything it sent in a second shell, so the five
+# templates it already rendered -- transfer_failed_artist/venue,
+# artist_payment_sent, venue_ach_processing,
+# artist_payout_pending_settlement -- went out with two headers and two
+# cards stacked on each other.
+
+def test_every_template_in_the_file_carries_its_own_shell():
+    from backend.email_templates import TEMPLATES
+    from backend.payout_scheduler import _carries_its_own_shell
+
+    bare = [k for k, t in TEMPLATES.items()
+            if not _carries_its_own_shell(t["body"])]
+    assert not bare, f"these would be sent unwrapped: {bare}"
+
+
+def test_a_template_is_not_wrapped_a_second_time():
+    """The branch in `_send_html_email` is pure, so test it as such: a
+    template body is passed through, a fragment is wrapped. The
+    double-wrap signature was two logos and two footers in one email."""
+    import backend.payout_scheduler as ps
+    from backend.email_templates import TEMPLATES
+
+    body = TEMPLATES["venue_suspended_payment"]["body"]
+    assert ps._carries_its_own_shell(body) is True
+    assert ps._carries_its_own_shell("<p>Hi there,</p>") is False
+    assert body.count("gigsfill-logo") == 1
+    assert body.count("&copy; 2026 GigsFill") == 1
+
+
+def test_the_fragment_fallbacks_still_get_the_shell():
+    """The fallbacks are `<p>` fragments. If the branch above ever treats
+    them as complete, they go out as unstyled bare paragraphs."""
+    import ast as _ast
+
+    from backend.payout_scheduler import _carries_its_own_shell
+
+    tree = _ast.parse((ROOT / "backend" / "payout_scheduler.py").read_text())
+    checked = 0
+    for node in _ast.walk(tree):
+        if (isinstance(node, _ast.Call)
+                and getattr(node.func, "id", "") == "_render_template"
+                and len(node.args) >= 5
+                and isinstance(node.args[4], _ast.Constant)):
+            assert not _carries_its_own_shell(node.args[4].value), (
+                f"line {node.lineno}: fallback looks like a full template")
+            checked += 1
+    assert checked == len(_PAYMENT_TROUBLE_TEMPLATES)

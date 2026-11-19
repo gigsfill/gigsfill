@@ -2049,7 +2049,15 @@ def test_the_payout_senders_pass_a_connection_not_a_session():
     src = pathlib.Path("backend/payout_scheduler.py").read_text()
     assert "email_lineup_vars(db," not in src, (
         "payout_scheduler has no `db` in scope -- this raises NameError")
-    assert src.count("email_lineup_vars(conn,") == 5
+    # Derived, not pinned: the invariant is that EVERY call site in this
+    # module passes `conn`, which stays true as senders are added. It was
+    # a hardcoded 5 until 2026-11-19, when templating the payment-trouble
+    # emails made it 8 and the count was the only thing that failed.
+    total = src.count("email_lineup_vars(")
+    assert total >= 5, "the payout emails stopped naming the lineup"
+    assert src.count("email_lineup_vars(conn,") == total, (
+        f"{total - src.count('email_lineup_vars(conn,')} call site(s) pass "
+        f"something other than `conn`")
 
 
 def test_no_mail_path_still_demands_a_blank_password():

@@ -64,6 +64,14 @@
     welcome:                           '{{user_name}}, {{login_url}}',
     entity_invitation:                 '{{inviter_name}}, {{entity_name}}, {{invite_link}}',
     recommend_gigsfill:                '{{sender_name}}, {{signup_url}}',
+    // Payment trouble (2026-11-19). These were hardcoded f-strings in
+    // payout_scheduler.py until the owner asked for every user-facing
+    // email to be readable here.
+    venue_charge_failed_retry:         '{{venue_name}}, {{date}}, {{amount}}, {{attempt}}, {{max_attempts}}, {{artist_type}}, {{band_formats}}',
+    venue_suspended_payment:           '{{venue_name}}, {{reason}}, {{max_attempts}}',
+    artist_venue_charge_failed:        '{{artist_name}}, {{venue_name}}, {{date}}, {{reason}}, {{owed_amount}}, {{artist_type}}, {{band_formats}}',
+    artist_venue_suspended_upcoming:   '{{venue_name}}, {{date}}, {{artist_type}}, {{band_formats}}',
+    artist_payout_onboarding_required: '{{artist_name}}',
   };
 
   // ── Init TinyMCE ──────────────────────────────────────────────────────────
@@ -194,9 +202,75 @@
       const list = await r.json();
       _templates = {};
       list.forEach(t => { _templates[t.template_type] = t; });
+      _syncSelectorWithApi();
     } catch (e) {
       console.error('fetchAllTemplates error:', e);
     }
+  }
+
+  // ── Nothing GigsFill sends may be missing from this dropdown ──────────
+  //
+  // 2026-11-19, the owner: "all communications to users should be in email
+  // templates so I can always see what is going out to all the users of
+  // gigsfill."  The <option> list in admin.html is hand-written, and it had
+  // drifted: 74 templates existed and 45 were listed, so 29 of them --
+  // self-pay invoices, the ACH settlement pair, hold offers, door
+  // settlements, password resets -- were being sent to real users with no
+  // way to read them here. A template that is not in this list is as
+  // invisible as one that was never a template at all.
+  //
+  // So the hand-written options stay (they carry the good labels and the
+  // grouping), and anything the API returns that is NOT among them is
+  // appended. Adding a template to email_templates.py is now enough to
+  // make it editable; this list can no longer fall behind.
+  function _humanize(key) {
+    return key.replace(/_/g, ' ')
+              .replace(/\b([a-z])/g, (m, c) => c.toUpperCase())
+              .replace(/\bAch\b/, 'ACH')
+              .replace(/\bSms\b/, 'SMS');
+  }
+
+  function _groupFor(key) {
+    if (key.startsWith('artist_')) return 'Artist Emails';
+    if (key.startsWith('venue_') || key.startsWith('self_pay_')) return 'Venue Emails';
+    if (key.startsWith('waitlist_')) return 'Waitlist Emails';
+    if (key.startsWith('hold_')) return 'Automated Gig Emails';
+    if (key.startsWith('support_')) return 'Support Emails';
+    if (key.indexOf('review') !== -1) return 'Review Emails';
+    return 'Other Emails';
+  }
+
+  function _syncSelectorWithApi() {
+    const sel = document.getElementById('templateSelector');
+    if (!sel) return;
+    const known = new Set(
+      Array.from(sel.querySelectorAll('option')).map(o => o.value).filter(Boolean));
+    const missing = Object.keys(_templates).filter(k => k && !known.has(k)).sort();
+    if (!missing.length) return;
+
+    // Reuse an existing optgroup when the label matches, so an added
+    // template lands with its siblings instead of in a second group of
+    // the same name.
+    const groups = {};
+    sel.querySelectorAll('optgroup').forEach(g => { groups[g.label] = g; });
+
+    missing.forEach(key => {
+      const label = _groupFor(key);
+      let g = groups[label];
+      if (!g) {
+        g = document.createElement('optgroup');
+        g.label = label;
+        sel.appendChild(g);
+        groups[label] = g;
+      }
+      const opt = document.createElement('option');
+      opt.value = key;
+      opt.textContent = _humanize(key);
+      opt.dataset.gfAuto = '1';   // added from the API, not hand-written
+      g.appendChild(opt);
+    });
+    console.info('[templates] added %d template(s) the dropdown was missing: %s',
+                 missing.length, missing.join(', '));
   }
 
   // ── Called when dropdown changes ──────────────────────────────────────────

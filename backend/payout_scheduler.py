@@ -1412,15 +1412,22 @@ def _transfer_to_artists(conn, stripe, payout_rows, charge_id, venue_id, parent_
                 else:
                     a_info = conn.execute("SELECT a.id, a.name FROM artists a WHERE a.user_id = ?", (to_user_id,)).fetchone()
                 if a_info:
-                    for email in _get_entity_emails(conn, 'artist', a_info["id"]):
-                        _send_html_email(smtp_settings, email,
-                            "Action Required: Complete Payment Setup to Receive Your Pay",
-                            f"""<p>Hi {a_info['name'] or 'there'},</p>
-                            <p>Payment for your gig has been processed but we can't send your payout yet —
-                            your Stripe account is not fully set up.</p>
-                            <p>Log into GigsFill, go to your Payments tab, and complete Stripe Connect onboarding.
-                            Your payout will be sent automatically once done.</p>
+                    # Template: `artist_payout_onboarding_required`. The name
+                    # was the one unescaped value left in this module's mail.
+                    _ob_vars = {'artist_name': _esc(a_info['name'] or 'there')}
+                    _ob_subject, _ob_body = _render_template(
+                        conn, 'artist_payout_onboarding_required', _ob_vars,
+                        'Action required: finish your payment setup to get paid',
+                        """<p>Hi {{artist_name}},</p>
+                            <p>Payment for your gig has been collected from the venue, but we
+                            can't send your payout yet — your Stripe account is not fully
+                            set up.</p>
+                            <p>Log into GigsFill, go to your Payments tab, and complete Stripe
+                            Connect onboarding. Your payout will be sent automatically once
+                            done.</p>
                             <p>— The GigsFill Team</p>""")
+                    for email in _get_entity_emails(conn, 'artist', a_info["id"]):
+                        _send_html_email(smtp_settings, email, _ob_subject, _ob_body)
             except Exception as e:
                 logger.error(f"Artist onboarding notification error: {e}")
             _send_admin_alert(conn, f"Artist Not Onboarded — Transfer Blocked (Payout #{payout_id})",
@@ -1913,28 +1920,38 @@ def _warn_artists_on_upcoming_gigs(conn, venue_id, exclude_gig_id=None, tz=None)
         # ---- phase 3: the emails, which is what they will actually see --
         settings = _get_smtp_settings(conn)
         warned = 0
+        # Template: `artist_venue_suspended_upcoming`, rendered per ARTIST
+        # rather than per gig. The type and lineup rows are what THAT act's
+        # own booking locked in, so on a multi-slot night one render for
+        # the whole gig would name one act's lineup to all of them.
         for gid, when, ids in work:
             for aid in ids:
+                variables = {
+                    **_gp.email_lineup_vars(conn, gid, artist_id=aid),
+                    'venue_name': _esc(vname),
+                    'date': _esc(when),
+                }
+                subject, body = _render_template(
+                    conn, 'artist_venue_suspended_upcoming', variables,
+                    'Heads up about your {{date}} gig at {{venue_name}}',
+                    """<p>Hi,</p>
+                    <p>We could not collect payment from
+                    <strong>{{venue_name}}</strong> for a recent gig, and
+                    their account is now suspended. You have a booking
+                    with them on <strong>{{date}}</strong>.</p>
+                    <p><strong>That gig has not been cancelled</strong> and
+                    your agreement still stands. We are telling you now
+                    rather than the morning after you play.</p>
+                    <p>What we would suggest: confirm the date directly with
+                    the venue, and get a word from them about payment. If
+                    you would rather not play it, contact GigsFill support
+                    and we will help you out of it without penalty.</p>
+                    <p>If the venue sorts their payment method out, the
+                    suspension lifts automatically and nothing about your
+                    booking changes.</p>
+                    <p>&mdash; The GigsFill Team</p>""")
                 for email in _get_entity_emails(conn, 'artist', aid):
-                    _send_html_email(
-                        settings, email,
-                        f"Heads up about your {when} gig at {vname}",
-                        f"""<p>Hi,</p>
-                        <p>We could not collect payment from
-                        <strong>{_esc(vname)}</strong> for a recent gig, and
-                        their account is now suspended. You have a booking
-                        with them on <strong>{_esc(when)}</strong>.</p>
-                        <p><strong>That gig has not been cancelled</strong> and
-                        your agreement still stands. We are telling you now
-                        rather than the morning after you play.</p>
-                        <p>What we would suggest: confirm the date directly with
-                        the venue, and get a word from them about payment. If
-                        you would rather not play it, contact GigsFill support
-                        and we will help you out of it without penalty.</p>
-                        <p>If the venue sorts their payment method out, the
-                        suspension lifts automatically and nothing about your
-                        booking changes.</p>
-                        <p>&mdash; The GigsFill Team</p>""")
+                    _send_html_email(settings, email, subject, body)
                 warned += 1
         if warned:
             logger.warning(
@@ -2206,6 +2223,26 @@ def _render_vars(subject, body, variables):
     return subject, body
 
 
+def _carries_its_own_shell(html_body):
+    """True when this body is already a complete branded email.
+
+    Every template in `email_templates.py` opens with the full
+    `<table role="presentation">` layout: logo, white card, footer. The
+    fallbacks in this module are `<p>` fragments that NEED the shell
+    `_send_html_email` adds.
+
+    Getting this wrong is visible: stacking the shell on a template gives
+    the recipient two headers and two cards. That is what the five
+    templates this module already sent were doing -- `transfer_failed_artist`,
+    `transfer_failed_venue`, `artist_payment_sent`, `venue_ach_processing`
+    and `artist_payout_pending_settlement`. `EmailService`, which sends
+    the other ~80 templates, attaches the body with no wrapper at all;
+    this is how this module agrees with it.
+    """
+    return (html_body or "").lstrip()[:200].lower().startswith(
+        ("<!doctype", "<html", "<table"))
+
+
 def _send_html_email(settings, to_email, subject, html_body):
     import smtplib
     from email.mime.text import MIMEText
@@ -2227,7 +2264,12 @@ def _send_html_email(settings, to_email, subject, html_body):
     if not from_email or (_needs_pw() and not email_pass):
         return
 
-    styled = f"""<!DOCTYPE html><html><body style="margin:0;padding:0;background:#f8f9fa;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+    if _carries_its_own_shell(html_body):
+        # A rendered template. It has its own logo, card and footer, so
+        # wrapping it below would give the recipient two of each.
+        styled = html_body
+    else:
+        styled = f"""<!DOCTYPE html><html><body style="margin:0;padding:0;background:#f8f9fa;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
     <div style="max-width:600px;margin:20px auto;background:#ffffff;border-radius:8px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,0.1);">
     <div style="background:#1a1f2e;padding:24px;text-align:center;"><span style="color:#fff;font-size:20px;font-weight:700;letter-spacing:4px;">GIGSFILL</span></div>
     <div style="padding:32px 24px;font-size:14px;color:#333;line-height:1.6;">{html_body}</div>
@@ -2609,14 +2651,38 @@ def _send_payout_email(conn, txn):
 
 
 def _render_template(conn, template_key, variables, fallback_subject, fallback_body):
-    """Load a DB email template and substitute {{vars}}. Falls back inline."""
-    row = conn.execute(
-        "SELECT subject, body FROM email_templates WHERE template_key = ? LIMIT 1",
-        (template_key,)
-    ).fetchone()
-    subject = row[0] if row else fallback_subject
-    body = row[1] if row else fallback_body
-    return _render_vars(subject, body, variables)
+    """Render the admin-editable template `template_key`, or the fallback.
+
+    The owner's rule (2026-11-19) is that every communication to a user is
+    a template in `email_templates.py`, so admin can read what GigsFill
+    actually says to people. Every user-facing sender in this module goes
+    through here; `_send_admin_alert` does not, because it mails the
+    operator, who is the person reading that file.
+
+    The fallback is NOT dead code. `email_templates` is empty until
+    `_populate_email_templates` has run on a fresh database, so a
+    first-boot send lands here. It renders through `_render_vars` too, so
+    one variable dict serves the template and its fallback.
+
+    2026-11-19: a row whose subject or body an admin has CLEARED now falls
+    back as well. It used to take `row[0] if row else fallback`, so an
+    emptied template mailed a blank page -- the one editing mistake an
+    admin is most likely to make, on emails nobody would notice were
+    empty until an artist asked why they got nothing.
+    """
+    try:
+        row = conn.execute(
+            "SELECT subject, body FROM email_templates WHERE template_key = ? LIMIT 1",
+            (template_key,)
+        ).fetchone()
+        if row and (row[0] or "").strip() and (row[1] or "").strip():
+            return _render_vars(row[0], row[1], variables)
+        logger.info("email template '%s' is missing or blank — using fallback",
+                    template_key)
+    except Exception as err:
+        logger.warning("email template '%s' unreadable (%s) — using fallback",
+                       template_key, err)
+    return _render_vars(fallback_subject, fallback_body, variables)
 
 
 def _send_venue_ach_processing_email(conn, txn, venue_id):
@@ -3143,6 +3209,9 @@ def _send_charge_failed_email(conn, txn, reason):
             # child row is the artist's figure; the parent is the venue's.
             # 2026-11-18: the email never named a number, which is the first
             # thing an unpaid musician needs in order to chase it.
+            # A plain money string, not markup: the template puts it in its
+            # own highlighted row. Blank when there is no payout child row,
+            # which hides that row instead of printing "$".
             _owed = ""
             try:
                 _oc = conn.execute(
@@ -3151,17 +3220,32 @@ def _send_charge_failed_email(conn, txn, reason):
                     "AND artist_id = ?", (txn["id"], _p["artist_id"])).fetchone()
                 _c = _oc and ((_oc["artist_payout_cents"] or 0) or (_oc["amount_cents"] or 0))
                 if _c:
-                    _owed = f" of <strong>${_c / 100:,.2f}</strong>"
+                    _owed = f"${_c / 100:,.2f}"
             except Exception:
                 pass
-            for email in _get_entity_emails(conn, 'artist', _p["artist_id"]):
-                _send_html_email(settings, email,
-                    f"Payment Issue - {gig_info['venue_name']} gig on {gig_info['date']}",
-                    f"""<p>Hi {_aname},</p>
-                    <p>We were unable to collect payment from <strong>{_vname}</strong>
-                    for your gig on <strong>{_gdate}</strong> after multiple attempts,
-                    so your payout{_owed} has not gone out.</p>
-                    <p><strong>Reason:</strong> {_reason}</p>
+            variables = {
+                # This act's own lineup, not the gig's advertised list --
+                # `email_lineup_vars` with an artist_id answers what THAT
+                # booking locked in.
+                **_gp.email_lineup_vars(conn, txn["gig_id"],
+                                        artist_id=_p["artist_id"]),
+                'artist_name': _aname,
+                'venue_name': _vname,
+                'date': _esc(format_email_date(gig_info['date'])),
+                'reason': _reason,
+                # Sectioned in the template: a legacy transaction with no
+                # payout child row leaves this blank, and the "You are owed"
+                # row disappears rather than printing an empty figure.
+                'owed_amount': _owed,
+            }
+            subject, body = _render_template(
+                conn, 'artist_venue_charge_failed', variables,
+                'Payment issue \u2014 {{venue_name}} gig on {{date}}',
+                """<p>Hi {{artist_name}},</p>
+                    <p>We were unable to collect payment from <strong>{{venue_name}}</strong>
+                    for your gig on <strong>{{date}}</strong> after multiple attempts,
+                    so your payout{{#owed_amount}} of <strong>{{owed_amount}}</strong>{{/owed_amount}} has not gone out.</p>
+                    <p><strong>Reason:</strong> {{reason}}</p>
                     <p>We have suspended the venue&rsquo;s account: they are hidden from
                     artists and cannot post, book or blast until this is resolved.
                     The moment they add a working payment method, the charge is
@@ -3172,56 +3256,96 @@ def _send_charge_failed_email(conn, txn, reason):
                     thread for this gig is on the gig in your GigsFill calendar.
                     If you get nowhere, reply to this email and we will step in.</p>
                     <p>&mdash; The GigsFill Team</p>""")
+            for email in _get_entity_emails(conn, 'artist', _p["artist_id"]):
+                _send_html_email(settings, email, subject, body)
             logger.info(f"Charge failed email sent to artist {_p['artist_id']} for txn {txn['id']}")
     except Exception as e:
         logger.error(f"Charge failed email error: {e}")
 
 
 def _send_venue_payment_warning(conn, txn, venue_id, attempt):
-    """Warn venue that their card charge failed - retry coming"""
+    """Warn the venue that their card was declined — a retry is still coming.
+
+    Template: `venue_charge_failed_retry`.
+
+    Only ever called on a NON-final attempt: `_handle_charge_failure`
+    sends this from the `else` branch of `new_attempts >=
+    MAX_CHARGE_ATTEMPTS`, and the final attempt sends
+    `_send_venue_suspended_email` instead. The hardcoded body this
+    replaced carried "This was the final attempt" and "Your venue has
+    been suspended" behind a `remaining > 0` conditional that could never
+    be false, so the template has no such branch — two wordings an admin
+    could edit and never send are worse than one that is true.
+    """
     try:
         venue_info = conn.execute("SELECT venue_name FROM venues WHERE id = ?", (venue_id,)).fetchone()
         gig_info = conn.execute("SELECT date FROM gigs WHERE id = ?", (txn["gig_id"],)).fetchone()
         if not venue_info:
             return
-        remaining = MAX_CHARGE_ATTEMPTS - attempt
         settings = _get_smtp_settings(conn)
         emails = _get_entity_emails(conn, 'venue', venue_id)
-        _gdate = _esc(gig_info['date'] if gig_info else 'N/A')
-        _vname = _esc(venue_info['venue_name'])
-        for email in emails:
-            _send_html_email(settings, email,
-                f"⚠️ Payment Failed - Action Required",
-                f"""<p>Hi there,</p>
-                <p>We attempted to charge your card for the gig on <strong>{_gdate}</strong>
-                at <strong>{_vname}</strong>, but the charge was declined.</p>
-                <div style="background:#fef3c7;border:1px solid #f59e0b;border-radius:8px;padding:16px;margin:16px 0;">
-                <p style="margin:0;color:#92400e;font-weight:600;">Attempt {attempt} of {MAX_CHARGE_ATTEMPTS}.
-                {'We will retry tomorrow.' if remaining > 0 else 'This was the final attempt.'}</p>
-                </div>
-                <p>{'Please update your payment card immediately to avoid service interruption and venue suspension.' if remaining > 0 else 'Your venue has been suspended. Please update your payment card to reactivate.'}</p>
+        # What the venue is being charged, which the old body never named.
+        _cents = ((txn["venue_charge_cents"] if "venue_charge_cents" in txn.keys() else None)
+                  or (txn["amount_cents"] if "amount_cents" in txn.keys() else None) or 0)
+        variables = {
+            # Act type + lineup, like every other gig email (2026-11-15,
+            # the venue: "just make sure all emails contain artist type and
+            # lineup for gig"). The rows are gated on these two, so a
+            # sender that leaves them out just drops the rows.
+            **_gp.email_lineup_vars(conn, txn["gig_id"]),
+            'venue_name': _esc(venue_info['venue_name']),
+            'date': _esc(format_email_date(gig_info['date']) if gig_info else 'N/A'),
+            'amount': f"{_cents / 100:,.2f}",
+            'attempt': attempt,
+            'max_attempts': MAX_CHARGE_ATTEMPTS,
+        }
+        subject, body = _render_template(
+            conn, 'venue_charge_failed_retry', variables,
+            '⚠️ Payment failed for your {{date}} gig — action required',
+            """<p>Hi there,</p>
+                <p>We attempted to charge your card for the gig on <strong>{{date}}</strong>
+                at <strong>{{venue_name}}</strong>, but the charge was declined.</p>
+                <p><strong>Attempt {{attempt}} of {{max_attempts}}.</strong> We will retry tomorrow.</p>
+                <p>Please update your payment card immediately to avoid service
+                interruption and venue suspension.</p>
                 <p>— The GigsFill Team</p>""")
+        for email in emails:
+            _send_html_email(settings, email, subject, body)
     except Exception as e:
         logger.error(f"Venue warning email error: {e}")
 
 
 def _send_venue_suspended_email(conn, venue_id, reason):
-    """Notify venue they've been suspended"""
+    """Notify the venue that they have been suspended.
+
+    Template: `venue_suspended_payment`.
+
+    The bullets and the "not cancelled" paragraph are the owner's
+    freeze-never-cancel decision (2026-11-18) said out loud to the venue;
+    what actually enforces them is `services/venue_suspension.py`. If that
+    list of what is blocked changes, this template is one of the three
+    places that has to change with it — the others are the artist-facing
+    `artist_venue_charge_failed` and the `GATED` list in
+    tests/test_a_suspension_that_actually_suspends.py.
+    """
     try:
         venue_info = conn.execute("SELECT venue_name FROM venues WHERE id = ?", (venue_id,)).fetchone()
         if not venue_info:
             return
         settings = _get_smtp_settings(conn)
         emails = _get_entity_emails(conn, 'venue', venue_id)
-        _vname  = _esc(venue_info['venue_name'])
-        _reason = _esc(reason)
-        for email in emails:
-            _send_html_email(settings, email,
-                f"🚫 Venue Suspended - {venue_info['venue_name']}",
-                f"""<p>Hi there,</p>
-                <p>Your venue <strong>{_vname}</strong> has been
+        variables = {
+            'venue_name': _esc(venue_info['venue_name']),
+            'reason': _esc(reason),
+            'max_attempts': MAX_CHARGE_ATTEMPTS,
+        }
+        subject, body = _render_template(
+            conn, 'venue_suspended_payment', variables,
+            '🚫 {{venue_name}} is suspended — payment issue',
+            """<p>Hi there,</p>
+                <p>Your venue <strong>{{venue_name}}</strong> has been
                 <span style="color:#dc2626;font-weight:700;">suspended</span> due to payment issues.</p>
-                <p><strong>Reason:</strong> {_reason}</p>
+                <p><strong>Reason:</strong> {{reason}}</p>
                 <div style="background:#fef2f2;border:1px solid #fca5a5;border-radius:8px;padding:16px;margin:16px 0;">
                 <p style="margin:0;color:#991b1b;font-weight:600;">While suspended:</p>
                 <ul style="color:#991b1b;margin:8px 0;">
@@ -3241,6 +3365,8 @@ def _send_venue_suspended_email(conn, venue_id, reason):
                 we could not collect is retried automatically, which pays the
                 artists who are waiting.</p>
                 <p>— The GigsFill Team</p>""")
+        for email in emails:
+            _send_html_email(settings, email, subject, body)
     except Exception as e:
         logger.error(f"Venue suspended email error: {e}")
 
