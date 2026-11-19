@@ -1465,7 +1465,7 @@
   })();
 </script>
     <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-    <script src="/app/static/js/artist.book-gigs.js?v=189" type="module"></script>
+    <script src="/app/static/js/artist.book-gigs.js?v=190" type="module"></script>
 <script src="/app/static/js/preferred-note.js?v=2"></script>
     <style>
       /* My Venues rows: on portrait phones, collapse the 3-col grid
@@ -1510,7 +1510,7 @@
 </div>
 </div>
 </header>
-<script src="/app/static/js/user-dropdown.js?v=37"></script>
+<script src="/app/static/js/user-dropdown.js?v=38"></script>
 
 <div class="book-gigs-container" style="max-width: var(--container-max); margin: 0 auto; padding: 40px 20px;">
 
@@ -1793,6 +1793,22 @@
 <button class="btn ghost" id="clearFilters">Clear Filters</button>
 </div>
 <div id="searchResults" style="margin-top: 4px; padding-top: 4px; padding-bottom: 0px; font-size: 0.85rem; color: var(--text-muted); font-style: italic;"></div>
+
+<!-- 2026-11-19, the owner: *"The Search Gigs section is showing any
+     venues that have gigs posted, but what about those that don't?"*
+     Exactly right, and by design: this searches GIGS, so a venue with
+     nothing posted is invisible here no matter how much an artist wants
+     to approach it.
+     `venue-discovery.html` already answers that -- every venue, searchable
+     by city, linked to its public profile, with the request-preferred
+     dialog -- and was linked from nowhere. The link sits here because
+     this is where the question comes up: you searched a city, saw three
+     gigs, and want to know who else is in town. -->
+<div style="margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(148,163,184,0.15); font-size: 0.82rem; color: var(--text-gray, #94a3b8);">
+  Looking for a venue that hasn&rsquo;t posted a gig yet?
+  <a href="/app/venue-discovery.html" style="color: var(--cyan, #06b6d4); font-weight: 600; text-decoration: none;">Browse all venues &rarr;</a>
+  <span style="opacity: 0.75;">&mdash; search by city, see their room, and ask for preferred status.</span>
+</div>
   </div>
 </section>
 

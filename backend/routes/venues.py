@@ -4,7 +4,7 @@ from backend.db import get_db
 from backend.routes.auth import get_current_user, get_optional_user
 from datetime import datetime
 import logging
-from backend.utils import utcnow_naive
+from backend.utils import to_admin_bool, utcnow_naive
 from backend.rate_limiter import limiter
 
 logger = logging.getLogger("gigsfill.venues")
@@ -198,11 +198,26 @@ def create_venue(data: dict, user=Depends(get_current_user), db=Depends(get_db))
 # ✅ NEW: Public venue listing for artists
 @router.get("/api/venues/public")
 @limiter.limit("30/minute")
-def list_public_venues(request: Request, db=Depends(get_db)):
+def list_public_venues(request: Request, user=Depends(get_optional_user),
+                       db=Depends(get_db)):
     """Public endpoint for artists to discover venues.
+
     Rate-limited (Jul 1 2026 audit fix): 30/min per IP prevents catalog
     scraping via anonymous traffic. Legitimate browsers hit this once
-    per navigation."""
+    per navigation.
+
+    2026-11-19, the owner: *"hide Test venues from this venues search.
+    they should not be found anywhere except for me."* This was the last
+    artist-facing venue list with no `is_test` gate -- and it had gone
+    unnoticed because nothing linked to the page that calls it, so
+    "Venue Demo" and "Venue Demo 2" were about to appear beside real
+    venues the moment the Find Venues link shipped.
+
+    The rule is not new; it is copied from
+    `/api/artists/{id}/venues/played` and `/api/gigs/artist/{id}/public`
+    rather than restated: admins see everything, a demo venue's own
+    people see their own venue, and nobody else sees it at all.
+    """
     rows = db.execute(
         text("""
             SELECT
@@ -222,8 +237,18 @@ def list_public_venues(request: Request, db=Depends(get_db)):
             FROM venues
             WHERE COALESCE(payment_status, 'active') != 'suspended'
               AND deleted_at IS NULL
+              AND (:show_test = 1
+                   OR COALESCE(is_test, 0) = 0
+                   OR (:uid IS NOT NULL AND (
+                         user_id = :uid
+                         OR EXISTS (SELECT 1 FROM entity_users eu
+                                     WHERE eu.entity_type = 'venue'
+                                       AND eu.entity_id = venues.id
+                                       AND eu.user_id = :uid))))
             ORDER BY venue_name ASC
-        """)
+        """),
+        {"show_test": 1 if to_admin_bool(getattr(user, "is_admin", None)) else 0,
+         "uid": getattr(user, "id", None)},
     ).mappings().all()
 
     return rows

@@ -135,6 +135,63 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Type/Lineup/Style pills that appear in ANY of those gigs and deactivate
   // the rest. Also toggle the Lineup + Styles bubble containers based on
   // whether Live Band ends up active.
+  /** Pre-select the Type / Lineup / Style pills from the logged-in
+   *  artist's own profile.
+   *
+   *  2026-11-19, the owner: *"we have defaulted unchecked all options for
+   *  artist type, lineup, styles. I feel like we did this on purpose, but
+   *  I'm thinking it should be the opposite. I think we should auto-select
+   *  these options based on the artist that is logged in and searching.
+   *  so, i'm a Live Band, Trio and Full Band selected, Rock and Pop band,
+   *  these should be pre-selected, since these are the gigs I can
+   *  actually book."*
+   *
+   *  There was no recorded reason for starting unchecked, and the state it
+   *  produced was worse than "no filter": the filters BLOCK, so an empty
+   *  Type set renders an empty calendar reading "Select an Artist Type to
+   *  see gigs". A first-time artist met a blank page.
+   *
+   *  Only ever widens nothing: it selects exactly what this act is, so
+   *  the first screen answers "what can I play" rather than "what
+   *  exists". Runs ONCE, before any search, and `_autoPopulatePillsFromGigs`
+   *  still takes over when a venue or city narrows the set -- which is
+   *  what stops an act with Rock+Pop from seeing a permanently empty
+   *  calendar in a country town.
+   */
+  let _pillsSeededFromProfile = false;
+  function _seedPillsFromArtist(a) {
+    if (_pillsSeededFromProfile || !a) return;
+    const type = (a.artist_type || '').trim();
+    if (!type) return;                 // nothing to seed from
+    _pillsSeededFromProfile = true;
+
+    const lineups = String(a.band_formats || '').split(',')
+      .map(x => x.trim()).filter(Boolean);
+    const styles = String(a.styles || '').split(',')
+      .map(x => x.trim()).filter(Boolean);
+
+    document.querySelectorAll('.artist-type-filter-toggle').forEach(btn => {
+      _setPillActive(btn, btn.getAttribute('data-type') === type);
+    });
+    // A non-Live-Band act has no lineup or style of its own, so leave
+    // those pills ON rather than off -- all-off would block its own
+    // results through `_liveBandBlocked`-style emptiness downstream.
+    document.querySelectorAll('.band-format-filter-toggle').forEach(btn => {
+      _setPillActive(btn, lineups.length
+        ? lineups.includes(btn.getAttribute('data-format')) : true);
+    });
+    document.querySelectorAll('.style-filter-toggle').forEach(btn => {
+      _setPillActive(btn, styles.length
+        ? styles.includes(btn.getAttribute('data-style')) : true);
+    });
+
+    const lbActive = type === 'Live Band';
+    const lineupEl = document.getElementById('bandFormatBubblesArtist');
+    const stylesEl = document.getElementById('styleBubblesArtist');
+    if (lineupEl) lineupEl.style.display = lbActive ? 'block' : 'none';
+    if (stylesEl) stylesEl.style.display = lbActive ? 'block' : 'none';
+  }
+
   function _autoPopulatePillsFromGigs(gigList) {
     const foundTypes = new Set();
     const foundLineups = new Set();
@@ -912,10 +969,14 @@ document.addEventListener("DOMContentLoaded", async () => {
   async function loadArtistData() {
     try {
       artistData = await apiGet(`/api/artists/${artistId}`);
+      window._artistData = artistData;
       // Set timezone from artist's state
       if (artistData && artistData.state && typeof setTimezoneFromState === 'function') {
         setTimezoneFromState(artistData.state);
       }
+      // Seed the search filters from this act, so the first screen shows
+      // the gigs they can actually book (2026-11-19).
+      _seedPillsFromArtist(artistData);
     } catch (e) {
       console.error('v94: Failed to load artist data:', e);
       artistData = null;

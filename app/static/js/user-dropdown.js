@@ -300,6 +300,24 @@ async function initUserDropdown() {
            + `<div class="gf-dd-row"><a href="/app/user-profile.html?tab=${key}">`
            + `${label}</a>${caret}</div>${sub}</div>`;
     };
+    // 2026-11-19, the owner: *"we don't have a way for artists to find
+    // Venues? I've created a new venue Aztec Shawnee, and want to ask for
+    // preferred status, but i can't find the venue anywhere on this
+    // page."*
+    //
+    // The page existed and worked -- `venue-discovery.html` ("Find
+    // Venues"): every venue from /api/venues/public, name/city/state
+    // search, links to each public profile, and the request-preferred
+    // dialog. It was linked from NOWHERE, so it may as well not have
+    // existed. One entry here makes it reachable from all ten pages that
+    // carry the header.
+    //
+    // Only for someone who has an artist: it is the artist side of
+    // preferred status, and a venue-only user has nothing to ask with.
+    const findVenuesLink = userArtists.length
+      ? `<a href="/app/venue-discovery.html">Find Venues</a>\n        `
+      : '';
+
     const entityLinks =
       entitySection('My Artists', userArtists, 'my-artists',
                     it => '/app/artist-book-gigs.html?artist_id=' + encodeURIComponent(it.id))
@@ -330,7 +348,7 @@ async function initUserDropdown() {
       </button>
       <div class="user-dropdown-menu">
         ${adminLink}<a href="/app/user-profile.html">My Profile</a>
-        ${entityLinks}        <div class="divider"></div>
+        ${entityLinks}${findVenuesLink}        <div class="divider"></div>
         <a href="#" onclick="openHelpModal(event)">Help</a>
         <a href="#" onclick="openFeedbackModal(event)">Feedback</a>
         <a href="#" onclick="openRecommendModal(event)">Recommend GigsFill</a>

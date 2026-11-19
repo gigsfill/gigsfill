@@ -8,6 +8,26 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-19n (Search Gigs starts as the act searching; the venue finder was already built and linked from nowhere):**
+
+  **1. The filters now pre-select from the logged-in artist.** The owner: *"we have defaulted unchecked all options for artist type, lineup, styles. I feel like we did this on purpose, but I'm thinking it should be the opposite... so, i'm a Live Band, Trio and Full Band selected, Rock and Pop band, these should be pre-selected, since these are the gigs I can actually book."*
+
+  Checked before changing it, since the owner suspected it was deliberate: **nothing recorded a reason**, and the state it produced was worse than "no filter applied". These filters **block** — `applyFilters` renders an empty calendar reading *"Select an Artist Type to see gigs"* when no type is active, so a first-time artist met a blank page. `_seedPillsFromArtist` now sets all three axes from the act's own record, once, as soon as `/api/artists/{id}` lands (it cannot run earlier — there is nothing to seed from).
+
+  Three deliberate edges. It runs **once**, or it would undo the artist's own deselections on the next search. A **non-Live-Band** act has no lineup or style of its own, so those pills are left ON rather than off — all-off would reproduce the blank calendar being fixed. And the existing venue/city auto-populate **still takes over**, which is what stops a Rock+Pop act searching a country town from staring at a permanently empty calendar with no explanation.
+
+  **2. The venue finder existed.** The owner: *"we don't have a way for artists to find Venues? I've created a new venue Aztec Shawnee, and want to ask for preferred status, but i can't find the venue anywhere on this page. The Search Gigs section is showing any venues that have gigs posted, but what about those that don't?"*
+
+  The diagnosis was exactly right — Search Gigs searches **gigs**, so a venue with nothing posted is invisible there no matter what. But the answer was not to build a section: `app/venue-discovery.html` ("Find Venues") already reads `/api/venues/public`, searches by name/city/state, links every card to that venue's public profile and carries the request-preferred dialog. It was **linked from nowhere**, so it may as well not have existed; The Aztec Shawnee Theater was in the API the whole time (active, not deleted, returned by the endpoint). Two links added: one in the header dropdown, which reaches all ten pages carrying the header and is shown only to someone who actually has an artist, and one under the Search Gigs results, which is where the question comes up. A test now fails if the page is ever orphaned again.
+
+  **3. And test venues are out of it.** The owner: *"yes, hide Test venues from this venues search. they should not be found anywhere except for me."* `/api/venues/public` was the **last artist-facing venue list with no `is_test` gate**, and it had gone unnoticed for exactly the reason above — nothing linked to the page that calls it, so shipping the Find Venues link would have put "Venue Demo" beside real venues on the same screen. The rule is **copied** from `/api/artists/{id}/venues/played`, not restated: admins see everything, a demo venue's own people see their own venue, nobody else sees it at all. Verified live — an anonymous caller now gets 2 venues (The Aztec Shawnee Theater, Wolfe Canyon Taphouse) where it previously returned 4, and the two hidden ones stay visible to the owner because one is his and he is an admin.
+
+  Worth keeping straight: this hides them from the **list**. The per-venue endpoints (`/api/venues/{id}/public` and friends) are still reachable with a direct link, which is deliberate — it is how the demo flow shows a prospect their own venue, and the same reasoning `list_public_gigs` already carries.
+
+  **A NameError caught before it shipped:** `to_admin_bool` was used in the new clause and never imported, which would have 500'd the very page this change exists to make reachable. Found by checking the import rather than assuming it — the module had `from backend.utils import utcnow_naive` twice (once at module level, once inside a function), so the first patch attempt silently matched neither.
+
+  20 new pytest, 14 mutants, all caught.
+
 - **2026-11-19m (The dropdown's width locks to its longest name; venues get YouTube and TikTok):**
 
   **1. The width stopped jumping.** The owner: *"make it wide enough to show the longest name in artists/venues, so it doesn't auto expand when a longer name is shown. now it is jumpy this way, nicer if it just locks into that width no matter what is shown. this can vary for each user depending on what is shown under these headings."*
