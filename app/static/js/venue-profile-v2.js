@@ -236,23 +236,23 @@
     if (v.has_stage) {
       var dims = (v.stage_width_ft && v.stage_depth_ft)
         ? v.stage_width_ft + " ft × " + v.stage_depth_ft + " ft"
-        : "Stage available";
+        : "Stage Available";
       rows.push(["Stage", dims, v.setup_location_description]);
     } else {
-      rows.push(["Stage", '<span class="no">No stage</span>',
+      rows.push(["Stage", '<span class="no">No Stage</span>',
                  v.setup_location_description]);
     }
 
     rows.push(["Sound",
-      v.has_sound_equipment ? "PA provided" : '<span class="no">Bring your own PA</span>',
+      v.has_sound_equipment ? "Sound Equipment Provided" : '<span class="no">Bring Your Own Sound Equipment</span>',
       v.sound_equipment_description]);
 
     if (v.has_sound_engineer) {
-      rows.push(["Engineer", "Sound engineer on site", v.sound_engineer_details]);
+      rows.push(["Engineer", "Sound Engineer On Site", v.sound_engineer_details]);
     }
 
     rows.push(["Lighting",
-      v.has_lighting ? "Stage lighting" : '<span class="no">No stage lighting</span>',
+      v.has_lighting ? "Stage Lighting" : '<span class="no">No Stage Lighting</span>',
       v.lighting_description]);
 
     if (v.load_in_out_details) rows.push(["Load in / out", "", v.load_in_out_details]);
@@ -291,17 +291,39 @@
   }
 
   function formatArrival(v) {
-    var t = (v.arrival_time_type || "").trim();
+    // 2026-11-19, the owner: *"Arrival block isn't showing properly.
+    // Arrival no_earlier_than...should show No Earlier Than 2 PM."*
+    //
+    // The stored value is the snake_case enum `no_earlier_than`. This
+    // tested `indexOf("no earlier")` -- with a SPACE -- so it never
+    // matched, fell through to `return t`, and printed the raw column
+    // value onto the page. `flexible` printed raw for the same reason.
+    // Every venue in the database stores one of those two, so the row
+    // has never once rendered correctly.
+    //
+    // Underscores are normalised rather than compared exactly, so a
+    // legacy row holding "No earlier than" reads the same.
+    var t = (v.arrival_time_type || "").trim().toLowerCase().replace(/_/g, " ");
     if (!t) return "";
-    if (t.toLowerCase().indexOf("no earlier") === -1) return t;
+    if (t === "flexible") return "Flexible";
+    if (t !== "no earlier than") return titleCase(t);
     var h = v.arrival_no_earlier_than_hour, p = v.arrival_no_earlier_than_period;
-    return h ? "No earlier than " + h + (p ? " " + p : "") : t;
+    if (!h) return "No Earlier Than (Unspecified)";
+    return "No Earlier Than " + h + (p ? " " + String(p).toUpperCase() : "");
+  }
+
+  /** Title Case for a value shown in the spec block. Used for the enum
+   *  fallback only; the fixed strings above are written out in full. */
+  function titleCase(s) {
+    return String(s).replace(/\b([a-z])/g, function (m, c) {
+      return c.toUpperCase();
+    });
   }
 
   function payLine(v) {
     var d = Number(v.default_pay_dollars || 0), c = Number(v.default_pay_cents || 0);
     if (!d && !c) return "";
-    return "$" + d + (c ? "." + String(c).padStart(2, "0") : "") + " typical";
+    return "$" + d + (c ? "." + String(c).padStart(2, "0") : "") + " Typical";
   }
 
   // ── media ───────────────────────────────────────────────────────────

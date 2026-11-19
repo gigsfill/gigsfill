@@ -232,3 +232,20 @@ def test_the_open_gigs_cta_suite():
         [_NODE, str(ROOT / "tests" / "js" / "venue_profile_open_gigs_cta.js")],
         cwd=ROOT, capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.skipif(not _NODE, reason="node not installed")
+def test_the_spec_block_never_prints_a_raw_enum():
+    """2026-11-19: `arrival_time_type` stores `no_earlier_than`, and the
+    formatter matched on `"no earlier"` -- with a space. It never matched,
+    so the raw column value was printed onto the public page. Every venue
+    stores that value or `flexible`, so the row had never rendered right.
+
+    The node suite EXECUTES the formatter; a source grep would have passed
+    on the broken version, which contained every expected word in a string
+    it never reached.
+    """
+    r = subprocess.run(
+        [_NODE, str(ROOT / "tests" / "js" / "venue_profile_spec_block.js")],
+        cwd=ROOT, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
