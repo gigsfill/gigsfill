@@ -181,3 +181,54 @@ def test_spec_body_text_is_one_treatment():
     idx = js.index('$("v2Specs").innerHTML')
     render = js[idx:idx + 600]
     assert render.count("v2-spec-value") == 2, "value and detail should share a class"
+
+
+# ── "See Open Gigs" went to the artist's own account ──────────────────
+#
+# 2026-11-19, the owner: *"venue public profile page, the 'See Open Gigs'
+# button, takes user to the user account."*
+#
+# It pointed at `artist-book-gigs.html?artist_id=<me>`, which is the
+# artist's own calendar. That page reads only `artist_id` and `tab` — it
+# has no venue filter at all — so no query string would have scoped it to
+# the venue being read. The open nights are already on the profile page in
+# `#sec-dates`, already marked open vs booked, so the button goes there.
+
+import shutil
+import subprocess
+
+import pytest
+
+_NODE = shutil.which("node")
+
+
+def test_the_open_gigs_button_does_not_leave_the_venues_page():
+    """Source-level, so it holds even where node is unavailable."""
+    src = PAGE_JS.read_text()
+    i = src.index("async function renderAction(")
+    body = src[i:src.index("\n  }", i)]
+    code = "\n".join(l for l in body.split("\n")
+                     if not l.lstrip().startswith("//"))
+    assert "artist-book-gigs.html" not in code, (
+        "the CTA links to the artist's own calendar, which has no venue "
+        "filter and so cannot show this venue's gigs")
+    assert 'href="#sec-dates"' in code
+
+
+def test_the_artist_calendar_still_has_no_venue_filter():
+    """The premise of the fix above. If this changes, scoping a deep link
+    becomes possible again and the CTA is worth revisiting."""
+    import re
+
+    init = (ROOT / "app" / "static" / "js"
+            / "artist-book-gigs-init.js").read_text()
+    params = sorted(set(re.findall(r"params\.get\(['\"]([a-z_]+)['\"]\)", init)))
+    assert params == ["artist_id", "tab"], params
+
+
+@pytest.mark.skipif(not _NODE, reason="node not installed")
+def test_the_open_gigs_cta_suite():
+    r = subprocess.run(
+        [_NODE, str(ROOT / "tests" / "js" / "venue_profile_open_gigs_cta.js")],
+        cwd=ROOT, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr

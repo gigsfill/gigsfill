@@ -8,6 +8,16 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-19i ("See Open Gigs" on a venue's profile went to the artist's own account):**
+
+  The owner: *"venue public profile page, the 'See Open Gigs' button, takes user to the user account."*
+
+  Accurate, and it could not have behaved otherwise. The button pointed at `artist-book-gigs.html?artist_id=<me>` — the artist's own calendar — and that page reads only `artist_id` and `tab`. There is **no venue filter anywhere in it**, so no query string would have scoped it to the venue being read; the artist landed on their own account showing every venue's gigs, with nothing tying it back to the page they came from. The button now targets `#sec-dates` on the profile itself, where this venue's nights already render already marked open vs booked — also the only honest destination for an artist reading a **demo** venue's page, whose gigs the artist calendar does not list at all.
+
+  The label is gated on a real count of upcoming open gigs and falls back to "Find This Venue" when there are none, because a button that says "See Open Gigs" and scrolls to "No public dates on the calendar right now" is worse than no button. The "is this gig open" and "is this date upcoming" tests became one named helper each, shared by the gig list and the button — two copies would let the count in the label contradict the rows beneath it. `venue-profile-v2.js?v=39`.
+
+  The new node suite also pins **the premise**: that the artist calendar takes only `artist_id` and `tab`. If a venue filter is ever added there, a scoped deep link becomes possible and this decision is worth revisiting — the test is what will say so. 5 mutants, all caught.
+
 - **2026-11-19h (The payment-failure emails were the only ones admin could not read):**
 
   The owner: *"suspension emails, yeah, i should have them listed in email templates, all communications to users should be in email templates so I can always see what is going out to all the users of gigsfill."*

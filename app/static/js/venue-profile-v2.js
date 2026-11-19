@@ -371,12 +371,24 @@
   // ── dates ───────────────────────────────────────────────────────────
   var MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 
-  function renderDates(gigs) {
+  // Two readers now ask "has this venue got a night an artist could take":
+  // the Upcoming Gigs list and the hero button above it. One definition,
+  // because a button that says "See Open Gigs" and scrolls to a section
+  // that lists none is worse than no button.
+  function upcomingGigs(gigs) {
     var today = new Date(); today.setHours(0, 0, 0, 0);
-    var upcoming = (gigs || []).filter(function (g) {
+    return (gigs || []).filter(function (g) {
       if (!g.date) return false;
       return new Date(String(g.date) + "T00:00:00") >= today;
     }).sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); });
+  }
+
+  function isOpen(g) {
+    return (g.status === "open") || (g.booked_slots_count < g.total_slots_count);
+  }
+
+  function renderDates(gigs) {
+    var upcoming = upcomingGigs(gigs);
 
     $("v2DateCount").textContent = upcoming.length ? upcoming.length + " listed" : "";
     if (!upcoming.length) { show("v2DatesEmpty", true); return; }
@@ -391,7 +403,7 @@
       }
       // An open slot is the actionable one for an artist reading this, so
       // say which it is rather than listing every date identically.
-      var open = (g.status === "open") || (g.booked_slots_count < g.total_slots_count);
+      var open = isOpen(g);
       // 2026-11-15: the server resolves which lineups to name --
       // `display_lineup_text` is the booked one on a booked gig and
       // the accepted list while a slot is open. This printed the
@@ -792,20 +804,43 @@
   // ── the action ──────────────────────────────────────────────────────
   // Mirrors the artist page: say something useful to whoever is reading,
   // rather than one generic button that fits nobody.
-  async function renderAction(v) {
+  async function renderAction(v, gigs) {
     var slot = document.createElement("span");
     $("v2Cta").appendChild(slot);
 
     var me = await getJSON("/api/me");
     var artists = (me && me.artists) || [];
+    var contactCta =
+      '<a class="v2-btn primary" data-noMirror="1" href="#sec-contact">Find This Venue</a>';
     if (!artists.length) {
-      slot.outerHTML = '<a class="v2-btn primary" data-noMirror="1" href="#sec-contact">Find This Venue</a>';
+      slot.outerHTML = contactCta;
       return;
     }
-    // An artist reading this wants the open nights, not a contact card.
-    var aid = artists[0].id;
-    slot.outerHTML = '<a class="v2-btn primary" href="/app/artist-book-gigs.html?artist_id=' +
-                     encodeURIComponent(aid) + '">See Open Gigs</a>';
+    // An artist reading this wants the open nights, not a contact card --
+    // and THIS venue's open nights, which is the bug this replaces.
+    //
+    // 2026-11-19, the owner: *"venue public profile page, the 'See Open
+    // Gigs' button, takes user to the user account."* It did, and it could
+    // not do anything else: it pointed at
+    // `artist-book-gigs.html?artist_id=<me>`, and that page reads only
+    // `artist_id` and `tab` -- it has no venue filter at all. So the
+    // artist landed on their own calendar, showing every venue's gigs,
+    // with nothing tying it back to the venue whose page they had just
+    // been reading.
+    //
+    // The open nights are already ON this page, in #sec-dates, already
+    // marked open vs booked. So the button goes there. It is also the only
+    // destination that stays honest for a logged-in artist reading a demo
+    // venue's page, whose gigs the artist calendar does not list.
+    var openCount = upcomingGigs(gigs).filter(isOpen).length;
+    if (!openCount) {
+      // Nothing to see. Saying so beats scrolling them to "No public
+      // dates on the calendar right now."
+      slot.outerHTML = contactCta;
+      return;
+    }
+    slot.outerHTML = '<a class="v2-btn primary" href="#sec-dates">See Open Gigs' +
+                     (openCount > 1 ? ' (' + openCount + ')' : '') + '</a>';
   }
 
   // ── boot ────────────────────────────────────────────────────────────
@@ -856,7 +891,7 @@
     renderNav();
     await renderReviewsSection();
     renderNav();
-    await renderAction(venue);
+    await renderAction(venue, gigs);
 
     var mirror = $("v2ContactAction");
     var heroAction = $("v2Cta").lastElementChild;
