@@ -194,8 +194,13 @@
       + (st.tips_cents ? _money(st.tips_cents) : '') + '" placeholder="Tips"'
       + ' inputmode="numeric" data-tooltip="Tips the band took that night.&#10;'
       + 'Type the digits \u2014 500 reads $5.00 \u2014 and they are divided with the pay."'
+      // Centred, 2026-11-19 on the owner's instruction: *"center the example
+      // text 'tips' and also center the digits the user enters"*. One
+      // `text-align` covers both -- the placeholder and the value share it --
+      // and it was `right`, which left the word "Tips" hugging the edge
+      // between the + and = signs it sits between.
       + ' style="background:var(--card);border:1px solid var(--border);border-radius:5px;'
-      + 'color:var(--text);font-size:0.75rem;padding:4px 7px;width:84px;text-align:right;"'
+      + 'color:var(--text);font-size:0.75rem;padding:4px 7px;width:84px;text-align:center;"'
       + ' oninput="bandSplits.tips(' + gigId + ',this)"'
       + _lock(gigId) + '>'
       + '<span style="font-weight:400;color:var(--text-gray);">=</span>'

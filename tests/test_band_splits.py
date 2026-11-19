@@ -980,3 +980,308 @@ def test_the_splits_moved_out_of_the_status_dropdown():
     assert "Calculate Band Splits" not in re.sub(r"//.*", "", cell)
     # And the panel's own row still spans the whole table.
     assert 'colspan="8"' in js
+
+
+# ── the handle carries over to every gig ──────────────────────────────────
+#
+# 2026-11-19, the owner: *"if I choose Venmo and enter a handle for a band
+# member, this should carry over to all the other gigs and prefill, then i
+# don't have to always type it in... the most recent entry should take
+# precedence for future gigs. it looks like it works on some gigs but not
+# all? not sure why. gig on 8-23 doesn't autofill John Carta, but the gig on
+# 7-13 and ones before it do..."*
+#
+# Two of the three halves were already built: `start_splits` prefills a new
+# gig from the roster, and `save_splits` writes a typed handle BACK to the
+# roster. The gap was a gig whose lines were laid out BEFORE the handle
+# existed — those rows hold NULL, nothing revisited them, and the box was
+# blank forever. The reported pattern was chronological; the data was not.
+
+
+def _handle(db, gig_id, name="Dana Player"):
+    out = bs.get_splits(artist_id=ARTIST, gig_id=gig_id, user=MGR, db=db)
+    for r in out["rows"]:
+        if r["name"] == name:
+            return r["payment_handle"]
+    return "NO SUCH ROW"
+
+
+def test_a_gig_laid_out_before_the_handle_existed_still_shows_it(seeded):
+    """The actual report. Lay out a gig's lines with no handle known, then
+    teach the roster the handle, then reopen the old gig."""
+    bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    assert _handle(seeded, GIG) is None, "precondition: nothing known yet"
+
+    seeded.execute(text("""UPDATE artist_band_members
+                              SET payment_handle = '@dana'
+                            WHERE artist_id = :a AND name = 'Dana Player'"""),
+                   {"a": ARTIST})
+    seeded.commit()
+
+    assert _handle(seeded, GIG) == "@dana", (
+        "the gig saved before the handle existed is the one that stayed blank")
+
+
+def test_a_stored_handle_is_never_overwritten_by_the_roster(seeded):
+    """The snapshot invariant: changing a handle today must not rewrite what
+    was paid in March. Only a BLANK is filled — a blank is a gap, not a
+    record of anything."""
+    bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    seeded.execute(text("""UPDATE gig_band_splits SET payment_handle = '@old-one'
+                            WHERE artist_id = :a AND gig_id = :g
+                              AND name = 'Dana Player'"""),
+                   {"a": ARTIST, "g": GIG})
+    seeded.execute(text("""UPDATE artist_band_members
+                              SET payment_handle = '@brand-new'
+                            WHERE artist_id = :a AND name = 'Dana Player'"""),
+                   {"a": ARTIST})
+    seeded.commit()
+    assert _handle(seeded, GIG) == "@old-one", "history was rewritten"
+
+
+def test_a_paid_line_with_no_handle_is_still_filled(seeded):
+    """A blank on a paid line is a gap too — it records nothing, so showing
+    the known handle cannot contradict anything."""
+    bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    seeded.execute(text("""UPDATE gig_band_splits SET paid = 1
+                            WHERE artist_id = :a AND gig_id = :g"""),
+                   {"a": ARTIST, "g": GIG})
+    seeded.execute(text("""UPDATE artist_band_members
+                              SET payment_handle = '@dana'
+                            WHERE artist_id = :a AND name = 'Dana Player'"""),
+                   {"a": ARTIST})
+    seeded.commit()
+    assert _handle(seeded, GIG) == "@dana"
+
+
+def test_the_method_travels_with_the_handle_it_belongs_to(seeded):
+    """A Venmo @name shown under a "Cash App" label is worse than a blank."""
+    bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    seeded.execute(text("""UPDATE artist_band_members
+                              SET payment_handle = '$dana', payment_method = 'cashapp'
+                            WHERE artist_id = :a AND name = 'Dana Player'"""),
+                   {"a": ARTIST})
+    seeded.commit()
+    out = bs.get_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    row = next(r for r in out["rows"] if r["name"] == "Dana Player")
+    assert row["payment_handle"] == "$dana"
+    assert row["payment_method"] == "cashapp"
+
+
+def test_the_fill_does_not_cross_between_acts(seeded):
+    """Another act's roster must never supply a handle here, even on an
+    identical name."""
+    seeded.execute(text("INSERT OR IGNORE INTO artists (id, user_id, name) "
+                        "VALUES (409, 911, 'Other Act')"))
+    seeded.execute(text("""INSERT INTO artist_band_members
+                (artist_id, name, payment_method, payment_handle, sort_order,
+                 is_active)
+                VALUES (409, 'Dana Player', 'venmo', '@wrong-act', 0, 1)"""))
+    bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    seeded.commit()
+    assert _handle(seeded, GIG) is None, "a handle leaked from another act"
+
+
+def test_a_line_with_no_roster_match_is_left_alone(seeded):
+    """A one-off sideman typed straight onto a gig line has nothing to fill
+    from, and must not pick up somebody else's handle."""
+    bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    seeded.execute(text("""UPDATE artist_band_members
+                              SET payment_handle = '@dana'
+                            WHERE artist_id = :a AND name = 'Dana Player'"""),
+                   {"a": ARTIST})
+    seeded.execute(text("""INSERT INTO gig_band_splits
+                (artist_id, gig_id, member_id, name, payment_method, percent,
+                 amount_cents, paid, sort_order)
+                VALUES (:a, :g, NULL, 'Hired Horn', 'venmo', 0, 0, 0, 99)"""),
+                   {"a": ARTIST, "g": GIG})
+    seeded.commit()
+    assert _handle(seeded, GIG, "Hired Horn") is None
+
+
+def test_a_line_matches_the_roster_by_name_when_it_has_no_member_id(seeded):
+    """`member_id` is authoritative, but a line typed before it was matched
+    to anybody still has a name, and the roster is keyed on that elsewhere
+    in this module too."""
+    seeded.execute(text("""INSERT INTO artist_band_members
+                (artist_id, name, payment_method, payment_handle, sort_order,
+                 is_active)
+                VALUES (:a, 'Hired Horn', 'venmo', '@horn', 9, 1)"""),
+                   {"a": ARTIST})
+    seeded.execute(text("""INSERT INTO gig_band_splits
+                (artist_id, gig_id, member_id, name, payment_method, percent,
+                 amount_cents, paid, sort_order)
+                VALUES (:a, :g, NULL, 'hired horn', 'venmo', 0, 0, 0, 99)"""),
+                   {"a": ARTIST, "g": GIG})
+    seeded.commit()
+    assert _handle(seeded, GIG, "hired horn") == "@horn", (
+        "the name fallback should be case-insensitive, as it is in save_splits")
+
+
+def test_an_inactive_member_does_not_supply_a_handle(seeded):
+    """Somebody removed from the band is not the current answer to "where
+    does their money go"."""
+    bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    seeded.execute(text("""UPDATE artist_band_members
+                              SET payment_handle = '@dana', is_active = 0
+                            WHERE artist_id = :a AND name = 'Dana Player'"""),
+                   {"a": ARTIST})
+    seeded.commit()
+    assert _handle(seeded, GIG) is None
+
+
+def test_the_roster_still_learns_from_a_typed_line(seeded):
+    """The half that already worked — "most recent entry takes precedence".
+    Kept under test because the read-time fill now depends on it."""
+    bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    rows = bs.get_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)["rows"]
+    for r in rows:
+        if r["name"] == "Dana Player":
+            r["payment_handle"] = "@typed-on-the-gig"
+    bs.save_splits(artist_id=ARTIST, gig_id=GIG, data={"rows": rows},
+                   user=MGR, db=seeded)
+    learned = seeded.execute(text(
+        """SELECT payment_handle FROM artist_band_members
+            WHERE artist_id = :a AND name = 'Dana Player'"""),
+        {"a": ARTIST}).scalar()
+    assert learned == "@typed-on-the-gig"
+    # ...and therefore every other gig now shows it.
+    bs.start_splits(artist_id=ARTIST, gig_id=FS_GIG, user=MGR, db=seeded)
+    assert _handle(seeded, FS_GIG) == "@typed-on-the-gig"
+
+
+def test_a_later_entry_wins_over_an_earlier_one(seeded):
+    """*"the most recent entry should take precedence for future gigs"* —
+    last non-empty write wins."""
+    bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    for handle in ("@first", "@second"):
+        rows = bs.get_splits(artist_id=ARTIST, gig_id=GIG, user=MGR,
+                             db=seeded)["rows"]
+        for r in rows:
+            if r["name"] == "Dana Player":
+                r["payment_handle"] = handle
+        bs.save_splits(artist_id=ARTIST, gig_id=GIG, data={"rows": rows},
+                       user=MGR, db=seeded)
+    assert seeded.execute(text(
+        """SELECT payment_handle FROM artist_band_members
+            WHERE artist_id = :a AND name = 'Dana Player'"""),
+        {"a": ARTIST}).scalar() == "@second"
+
+
+def test_clearing_a_line_for_one_night_does_not_wipe_the_roster(seeded):
+    """Only filled values overwrite. Blanking a gig line is a note about
+    that night, not a decision about the band."""
+    # start_splits seeds the roster; an UPDATE before it matches nothing.
+    bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    seeded.execute(text("""UPDATE artist_band_members
+                              SET payment_handle = '@dana'
+                            WHERE artist_id = :a AND name = 'Dana Player'"""),
+                   {"a": ARTIST})
+    seeded.commit()
+    rows = bs.get_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)["rows"]
+    for r in rows:
+        if r["name"] == "Dana Player":
+            r["payment_handle"] = ""
+    bs.save_splits(artist_id=ARTIST, gig_id=GIG, data={"rows": rows},
+                   user=MGR, db=seeded)
+    assert seeded.execute(text(
+        """SELECT payment_handle FROM artist_band_members
+            WHERE artist_id = :a AND name = 'Dana Player'"""),
+        {"a": ARTIST}).scalar() == "@dana"
+
+
+def test_the_fill_costs_no_query_when_every_line_has_a_handle(seeded):
+    """The common case — an established band — must not pay for a roster
+    read on every open."""
+    bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    seeded.execute(text("""UPDATE gig_band_splits SET payment_handle = '@x'
+                            WHERE artist_id = :a AND gig_id = :g"""),
+                   {"a": ARTIST, "g": GIG})
+    seeded.commit()
+    calls = []
+    real = bs._roster
+    bs._roster = lambda db, aid: (calls.append(aid), real(db, aid))[1]
+    try:
+        bs.get_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    finally:
+        bs._roster = real
+    assert calls == [], "the roster was read even though nothing was blank"
+
+
+# ── the tips box ──────────────────────────────────────────────────────────
+
+def test_the_tips_box_is_centred():
+    """2026-11-19: *"center the example text 'tips' and also center the
+    digits the user enters"*. One `text-align` covers both, since the
+    placeholder and the value share it. It was `right`, which left the word
+    sitting against the edge between the + and = signs."""
+    js = (ROOT / "app" / "static" / "js" / "band-splits.js").read_text()
+    i = js.index("splitsTips-")
+    # To the end of THIS input only. A wider window reaches the totals line,
+    # which is right-aligned on purpose — that is how the first version of
+    # this assertion failed.
+    box = js[i:js.index("oninput=", i)]
+    assert "placeholder=\"Tips\"" in box
+    assert "text-align:center;" in box
+    assert "text-align:right;" not in box, "the tips box is right-aligned again"
+    # And the totals line beside it is untouched.
+    assert "text-align:right;min-width:230px;" in js
+
+
+def test_the_member_id_link_survives_a_rename_in_the_roster(seeded):
+    """`member_id` is the authoritative link, and the name is only a
+    fallback. Nothing tested the difference until mutation pointed it out:
+    deleting the id lookup changed nothing, because every test had the two
+    agreeing.
+
+    The case that needs it is a rename — somebody fixes a spelling on the
+    roster, or the line was saved under a nickname. The handle must still
+    reach the line it belongs to.
+    """
+    bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    mid = seeded.execute(text(
+        """SELECT id FROM artist_band_members
+            WHERE artist_id = :a AND name = 'Dana Player'"""),
+        {"a": ARTIST}).scalar()
+    seeded.execute(text("""UPDATE artist_band_members
+                              SET name = 'Dana M. Player',
+                                  payment_handle = '@dana'
+                            WHERE id = :m"""), {"m": mid})
+    seeded.commit()
+
+    # The gig line still says the OLD name, so only member_id can match it.
+    assert _handle(seeded, GIG, "Dana Player") == "@dana", (
+        "the member_id link was not used; a rename broke the carry-over")
+
+
+def test_a_roster_member_with_no_handle_changes_nothing_on_the_line(seeded):
+    """When the roster has nothing to offer, the line must be left entirely
+    alone — including its method.
+
+    Mutation escape: filling unconditionally looked harmless because
+    assigning None over None is invisible. It is not harmless, because the
+    method is assigned in the same breath: a line the band had set to Cash
+    App would silently flip to the roster's default Venmo while still
+    showing no handle.
+    """
+    bs.start_splits(artist_id=ARTIST, gig_id=GIG, user=MGR, db=seeded)
+    seeded.execute(text("""UPDATE gig_band_splits
+                              SET payment_method = 'cashapp',
+                                  payment_handle = NULL
+                            WHERE artist_id = :a AND gig_id = :g
+                              AND name = 'Dana Player'"""),
+                   {"a": ARTIST, "g": GIG})
+    # The roster knows the person but not where to pay them.
+    seeded.execute(text("""UPDATE artist_band_members
+                              SET payment_handle = NULL, payment_method = 'venmo'
+                            WHERE artist_id = :a AND name = 'Dana Player'"""),
+                   {"a": ARTIST})
+    seeded.commit()
+
+    row = next(r for r in bs.get_splits(artist_id=ARTIST, gig_id=GIG, user=MGR,
+                                        db=seeded)["rows"]
+               if r["name"] == "Dana Player")
+    assert row["payment_handle"] is None
+    assert row["payment_method"] == "cashapp", (
+        "the line's own method was overwritten by a roster row that had "
+        "nothing to give it")

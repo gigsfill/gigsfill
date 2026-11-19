@@ -418,9 +418,68 @@ def _splits(db, artist_id: int, gig_id: int):
         {"aid": artist_id, "gid": gig_id}).mappings().all()
 
 
+def _fill_blank_handles(db, artist_id: int, rows):
+    """Fill an EMPTY handle from the roster. Never overwrite a stored one.
+
+    2026-11-19, the owner: *"if I choose Venmo and enter a handle for a band
+    member, this should carry over to all the other gigs and prefill... it
+    looks like it works on some gigs but not all? not sure why. gig on 8-23
+    doesn't autofill John Carta, but the gig on 7-13 and ones before it do"*.
+
+    Two halves were already built and working: `start_splits` prefills a NEW
+    gig's lines from the roster, and `save_splits` writes a handle typed on a
+    gig line back to the roster (last non-empty write wins, which is the
+    "most recent entry takes precedence" the owner asked for). What neither
+    did was reach a gig whose lines had ALREADY been laid out before the
+    handle was ever typed: those rows hold `payment_handle = NULL`, nothing
+    ever revisits them, and the box is blank every time the gig is opened.
+
+    The reported pattern was chronological and the data was not. On this
+    database the handle was missing on the 2026-05-11 gig and the 2026-08-23
+    one, and present on 05-20, 06-17, 07-01, 07-13 and 11-17 — the
+    discriminator is each row's `updated_at`, i.e. whether that gig was
+    saved before or after the handle existed, not where it sits in the year.
+
+    **Filling a blank is not rewriting a snapshot.** The invariant that
+    `gig_band_splits` freezes name/method/handle exists so that changing a
+    handle today cannot rewrite what was paid in March; a NULL is not a
+    record of anything, it is the gap this creates. A stored value — even an
+    old one that no longer matches the roster — is left exactly as it is.
+
+    Read-time only, so no migration: the next save of that gig persists
+    whatever the page was showing.
+    """
+    if not rows:
+        return rows
+    if not any(not (r.get("payment_handle") or "").strip() for r in rows):
+        return rows
+    by_id, by_name = {}, {}
+    for m in _roster(db, artist_id):
+        by_id[m["id"]] = m
+        by_name.setdefault((m["name"] or "").strip().lower(), m)
+    for r in rows:
+        if (r.get("payment_handle") or "").strip():
+            continue
+        # member_id is the authoritative link; the name is the fallback for a
+        # line typed before it was matched to anybody.
+        m = by_id.get(r.get("member_id")) \
+            or by_name.get((r.get("name") or "").strip().lower())
+        if not m:
+            continue
+        if (m["payment_handle"] or "").strip():
+            r["payment_handle"] = m["payment_handle"]
+            # The method travels with the handle it belongs to: a Venmo
+            # @name under a "Cash App" label is worse than a blank.
+            r["payment_method"] = m["payment_method"] or r.get("payment_method")
+            if not (r.get("payment_method_other") or "").strip():
+                r["payment_method_other"] = m["payment_method_other"]
+    return rows
+
+
 def _payload(db, artist_id: int, gig_id: int, pay_cents: int,
              tips_cents: int = None):
-    rows = [dict(r) for r in _splits(db, artist_id, gig_id)]
+    rows = _fill_blank_handles(
+        db, artist_id, [dict(r) for r in _splits(db, artist_id, gig_id)])
     tips = _tips_cents(db, artist_id, gig_id) if tips_cents is None \
         else int(tips_cents)
     return {

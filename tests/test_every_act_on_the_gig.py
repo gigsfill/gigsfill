@@ -271,6 +271,26 @@ def test_a_rate_button_cannot_carry_markup_in_the_act_name():
 _FRESH_PATH = []
 
 
+def _platform_today():
+    """Today in the PLATFORM's timezone, which is the clock the code uses.
+
+    2026-11-19: three tests in this suite failed for eight hours a night and
+    nobody had seen it, because they seeded gig dates with `date.today()` —
+    the process clock, and this server runs UTC — while
+    `review_links.platform_now` compares against `America/Los_Angeles`.
+    Between UTC midnight and Pacific midnight the two disagree by a day, so
+    a gig seeded "today" was tomorrow as far as the code was concerned and
+    `gig_has_ended` correctly answered False. The assertion failing read
+    `'2026-11-19 01:00' < '2026-11-18 16:14'`.
+
+    Seed with the clock the code reads, or the test is asking a different
+    question after 16:00 Pacific than it asks at noon.
+    """
+    import datetime as _dt
+    from zoneinfo import ZoneInfo
+    return _dt.datetime.now(ZoneInfo("America/Los_Angeles")).date()
+
+
 @pytest.fixture(scope="module")
 def fresh():
     """A database built by production's own `setup_database()`.
@@ -327,7 +347,7 @@ def night(fresh):
 def _seed_two_act_night(path, days_ago=3, gig_id=9001):
     """A completed two-act night, each side with a real email address."""
     import datetime as _dt
-    d = (_dt.date.today() - _dt.timedelta(days=days_ago)).isoformat()
+    d = (_platform_today() - _dt.timedelta(days=days_ago)).isoformat()
     conn = sqlite3.connect(path, timeout=20)
     conn.executescript(f"""
         INSERT OR IGNORE INTO users (id, first_name, last_name, email, password)
@@ -480,7 +500,7 @@ def ical_gig(db, seed_multi_slot_gig, monkeypatch):
     import datetime as _dt
     monkeypatch.setenv("GIGSFILL_SECRET_KEY", "k" * 64)
     gid = seed_multi_slot_gig["gig_id"]
-    soon = (_dt.date.today() + _dt.timedelta(days=3)).isoformat()
+    soon = (_platform_today() + _dt.timedelta(days=3)).isoformat()
     db.execute(text("UPDATE gigs SET artist_id = NULL, date = :d, title = NULL, "
                     "artist_type = 'Live Band' WHERE id = :g"),
                {"d": soon, "g": gid})

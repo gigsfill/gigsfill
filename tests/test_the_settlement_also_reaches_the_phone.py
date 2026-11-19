@@ -43,6 +43,26 @@ from backend import sms_service as ss
 # `entity_users` and `notifications`, so the hand-maintained fixture schema
 # is not enough.
 
+def _platform_today():
+    """Today in the PLATFORM's timezone, which is the clock the code uses.
+
+    2026-11-19: three tests in this suite failed for eight hours a night and
+    nobody had seen it, because they seeded gig dates with `date.today()` —
+    the process clock, and this server runs UTC — while
+    `review_links.platform_now` compares against `America/Los_Angeles`.
+    Between UTC midnight and Pacific midnight the two disagree by a day, so
+    a gig seeded "today" was tomorrow as far as the code was concerned and
+    `gig_has_ended` correctly answered False. The assertion failing read
+    `'2026-11-19 01:00' < '2026-11-18 16:14'`.
+
+    Seed with the clock the code reads, or the test is asking a different
+    question after 16:00 Pacific than it asks at noon.
+    """
+    import datetime as _dt
+    from zoneinfo import ZoneInfo
+    return _dt.datetime.now(ZoneInfo("America/Los_Angeles")).date()
+
+
 @pytest.fixture(scope="module")
 def fresh():
     import subprocess
@@ -103,7 +123,7 @@ def _seed(path, gig_id, parent_id, days_ago=1):
     One `venue_charge` parent with `artist_id` NULL and one `artist_payout`
     child per act -- the real shape of a paid multi-act night.
     """
-    d = (_dt.date.today() - _dt.timedelta(days=days_ago)).isoformat()
+    d = (_platform_today() - _dt.timedelta(days=days_ago)).isoformat()
     conn = _seed_cast(path)
     conn.executescript(f"""
         INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay, status,
@@ -367,7 +387,7 @@ def test_the_charge_email_also_texts_the_venue(night):
     assert "$27.50 charged" in body[0]
     # Both acts, read as a sentence, and the short date.
     assert "Fifty Proof and Fridays Past" in body[0]
-    assert ss.sms_short_date(_dt.date.today() - _dt.timedelta(days=1)) in body[0]
+    assert ss.sms_short_date(_platform_today() - _dt.timedelta(days=1)) in body[0]
 
 
 def test_the_text_is_plain_not_the_emails_escaped_html(night):
