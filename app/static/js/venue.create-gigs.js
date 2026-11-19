@@ -6564,12 +6564,25 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
 
     // Second click — apply the chosen mode.
     const cancelReason = document.getElementById("cancelReason")?.value || "";
+    // The fallback has to agree with the radio that is pre-checked, or the
+    // dialog and the request disagree the moment the radio is missing. For
+    // an unbooked gig that is `delete_gig` now (2026-11-19) -- it used to
+    // say `keep_cancelled` here, which is the exact outcome the owner
+    // objected to: *"i deleted it, it should be removed completely!!!"*.
+    // Unreachable while the radio renders, which is why it was free to
+    // drift; a stale cached page is how it would stop being unreachable.
     const _cancelMode = document.querySelector('input[name="cancelMode"]:checked')?.value
-                     ?? (bookedCount > 0 ? 'keep_open' : 'keep_cancelled');
+                     ?? (bookedCount > 0 ? 'keep_open' : 'delete_gig');
     const keepOpen = _cancelMode === 'keep_open';
     const keepCancelled = _cancelMode === 'keep_cancelled';
     deleteBtn.disabled = true;
-    deleteBtn.textContent = 'Cancelling...';
+    // Say which of the three outcomes is in flight. The owner, watching a
+    // delete: *"When clicking Delete Gig, it shows 'Cancelling...'"* -- on
+    // the button they had just pressed labelled Delete Gig, for a gig
+    // nobody had booked. Nothing was being cancelled.
+    deleteBtn.textContent = _cancelMode === 'delete_gig' ? 'Deleting...'
+                          : _cancelMode === 'keep_cancelled' ? 'Cancelling...'
+                          : 'Reopening...';
     try {
       const resp = await fetch(`/api/gigs/${selectedGig.id}/with-slots`, {
         method: 'DELETE',

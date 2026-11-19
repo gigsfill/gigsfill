@@ -319,3 +319,202 @@ def test_the_approval_columns_are_declared_in_the_real_schema(tmp_path, monkeypa
     finally:
         # Leave the module pointing back at the suite's own temp file.
         importlib.reload(_db)
+
+
+# ── deleting an EMPTY gig is not a cancellation (2026-11-19) ──────────────
+#
+# The owner: *"then, i deleted a gig i was creating before i actually saved
+# it, it deleted it but the Activity Center showed i cancelled a gig,
+# shouldn't do that."*
+#
+# The artist-side loop in `delete_gig_with_slots` is scoped -- `for s in
+# booked_slots` -- so an empty gig mailed nobody. The venue-side one was not
+# scoped at all, so deleting a gig nobody had booked wrote "<venue> has
+# cancelled the Gig on <date>. Reason: No reason provided" into the Activity
+# Center of every user on the venue. Wrong twice: nothing was cancelled, and
+# there was nobody to cancel on.
+
+
+@pytest.fixture
+def empty_night(db, seed_entities):
+    """An open gig with open slots -- the gig the owner was mid-creation on."""
+    db.execute(text("""
+        INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
+                          status, is_multi_slot, artist_type, band_formats)
+        VALUES (910, 20, '2027-05-12', '19:00', '23:00', 200, 'open', 1,
+                'Live Band', 'Trio')"""))
+    db.execute(text("""
+        INSERT INTO gig_slots (id, gig_id, slot_number, start_time, end_time,
+                               pay, status, artist_id, artist_type)
+        VALUES (9101, 910, 1, '19:00', '21:00', 150, 'open', NULL, 'Live Band'),
+               (9102, 910, 2, '21:00', '23:00', 200, 'open', NULL, 'Live Band')"""))
+    db.commit()
+    return 910
+
+
+def _cancel_notices(db, since_id=0):
+    """Every `gig_cancelled` row written after `since_id`.
+
+    Scoped by id rather than by gig or venue: a delete passes `gig_id=None`
+    (the gig row is gone and there is no ON DELETE CASCADE), so a filter on
+    `gig_id` would match nothing and pass no matter what the endpoint did.
+    """
+    return [dict(r) for r in db.execute(text(
+        "SELECT id, user_id, notification_type, message FROM notifications "
+        "WHERE id > :since AND notification_type = 'gig_cancelled' "
+        "ORDER BY id"), {"since": since_id}).mappings().all()]
+
+
+def _max_notification_id(db):
+    return db.execute(text(
+        "SELECT COALESCE(MAX(id), 0) FROM notifications")).scalar() or 0
+
+
+def test_deleting_an_unbooked_gig_reports_no_cancellation(db, empty_night):
+    """The owner's report, exactly: delete a gig nobody booked, and the
+    Activity Center must stay quiet."""
+    from backend.routes.gigs import delete_gig_with_slots
+    before = _max_notification_id(db)
+    _run(delete_gig_with_slots(
+        empty_night, _Req({"keep_open": False, "keep_cancelled": False}),
+        db=db, user=_user(2)))
+
+    # It really was deleted -- otherwise this test passes for the wrong
+    # reason, having never reached the notification code at all.
+    assert db.execute(text("SELECT COUNT(*) FROM gigs WHERE id = :g"),
+                      {"g": empty_night}).scalar() == 0
+    assert db.execute(text("SELECT COUNT(*) FROM gig_slots WHERE gig_id = :g"),
+                      {"g": empty_night}).scalar() == 0
+
+    assert _cancel_notices(db, before) == [], (
+        "deleting a gig nobody had booked told the venue it 'has cancelled "
+        "the Gig' -- nothing was cancelled and there was nobody to cancel on")
+
+
+def test_marking_an_unbooked_gig_cancelled_is_also_quiet(db, empty_night):
+    """Same gig, the other outcome. "Show as Cancelled" leaves the gig on the
+    calendar, where the venue can see it says CANCELLED -- so the row in
+    their own Activity Center still tells them nothing they did not just do.
+    """
+    from backend.routes.gigs import delete_gig_with_slots
+    before = _max_notification_id(db)
+    _run(delete_gig_with_slots(
+        empty_night, _Req({"keep_open": False, "keep_cancelled": True}),
+        db=db, user=_user(2)))
+    assert db.execute(text("SELECT status FROM gigs WHERE id = :g"),
+                      {"g": empty_night}).scalar() == "cancelled", (
+        "the gig has to survive, or this is the delete case again")
+    assert _cancel_notices(db, before) == []
+
+
+def test_cancelling_a_BOOKED_night_still_tells_the_venue(db, booked_night):
+    """The other side of the gate, and the reason it is a gate rather than a
+    deletion: when artists really were on the night, a venue's other users
+    have to learn the date is gone. Suppressing this would be the worse bug
+    of the two, and a test for the quiet case alone would not notice.
+    """
+    from backend.routes.gigs import delete_gig_with_slots
+    before = _max_notification_id(db)
+    _run(delete_gig_with_slots(
+        900, _Req({"keep_open": False, "keep_cancelled": False,
+                   "cancellation_reason": "flooding"}),
+        db=db, user=_user(2)))
+    rows = _cancel_notices(db, before)
+    # Venue user 2 owns venue 20; artists 10 and 11 are users 1 and 3.
+    assert 2 in [r["user_id"] for r in rows], (
+        "the venue's own users heard nothing about a night that really was "
+        "cancelled")
+    assert any("flooding" in r["message"] for r in rows
+               if r["user_id"] == 2), "and the reason they gave travels with it"
+    # The artists are told too -- that loop was always scoped correctly, but
+    # it shares the gate's snapshot, so it is worth pinning here.
+    assert {1, 3} <= {r["user_id"] for r in rows}, (
+        "both booked artists must be notified")
+
+
+def test_the_gate_is_decided_before_anything_is_deleted(db, empty_night):
+    """A gate that reads the gig row AFTER the delete answers "nobody" for
+    every gig, booked or not -- it would pass the two quiet tests above and
+    silently stop notifying real cancellations. So the snapshot has to be
+    taken up front, next to `booked_slots`.
+    """
+    import inspect
+
+    from backend.routes import gigs as g
+    src = inspect.getsource(g.delete_gig_with_slots)
+    decided = src.index("anybody_was_booked = bool(booked_slots)")
+    used = src.index("if anybody_was_booked:")
+    # The destructive steps, by the names they actually go under: the
+    # per-artist cleanup, the tidy-up DELETEs, and the row deletion itself
+    # (which is `delete_gig_completely`, not an inline DELETE).
+    MARKERS = ("cleanup_gig_records(db, gig_id",
+               "delete_gig_completely(db, gig_id)",
+               "DELETE FROM public_activity WHERE gig_id = :gid")
+    found = [m for m in MARKERS if m in src]
+    assert len(found) == len(MARKERS), (
+        f"the delete path has been renamed -- this test is stale: {found}")
+    for m in found:
+        assert decided < src.index(m), (
+            f"anybody_was_booked is computed after `{m}`, so it can only "
+            f"ever answer 'nobody' and every real cancellation goes unsaid")
+    assert decided < used
+
+
+# ── the dialog in front of it (2026-11-19) ───────────────────────────────
+
+import pathlib as _pl
+import re as _re
+
+_ROOT = _pl.Path(__file__).resolve().parent.parent
+_VCG = _ROOT / "app/static/js/venue.create-gigs.js"
+_PAGE = _ROOT / "app/venue-create-gigs.html"
+
+
+def _cancel_mode_block():
+    src = _VCG.read_text()
+    i = src.index("const _cancelMode =")
+    return src[i:src.index(";", i)]
+
+
+def test_the_unbooked_default_and_its_fallback_agree():
+    """Two places decide what an unbooked gig's Delete does: the radio that
+    renders pre-checked, and the `??` fallback for when no radio is checked.
+    They disagreed -- the radio said `delete_gig`, the fallback said
+    `keep_cancelled` -- which is the outcome the owner objected to twice
+    (*"i deleted it, it should be removed completely!!!"*). Unreachable while
+    the radio renders, and a stale cached page is how that stops being true.
+    """
+    src = _VCG.read_text()
+    checked = src[src.index("const deleteGigChecked ="):]
+    checked = checked[:checked.index(";")]
+    assert "bookedCount > 0 ? '' : 'checked'" in checked, (
+        "the delete radio is no longer pre-checked for an unbooked gig")
+    block = _cancel_mode_block()
+    assert "'delete_gig'" in block, (
+        "the no-radio fallback must agree with the pre-checked radio; it "
+        f"currently reads: {block}")
+    assert "keep_cancelled" not in block.split("??")[-1], (
+        "the fallback still marks an unbooked gig cancelled instead of "
+        "deleting it")
+
+
+def test_the_button_says_which_outcome_is_running():
+    """*"When clicking Delete Gig, it shows 'Cancelling...'"* -- on the
+    button the owner had just pressed labelled Delete Gig, for a gig nobody
+    had booked."""
+    src = _VCG.read_text()
+    i = src.index("deleteBtn.textContent = _cancelMode")
+    block = src[i:src.index(";", i)]
+    assert "'Deleting...'" in block, "a delete has to say it is deleting"
+    assert "delete_gig" in block, "and it has to branch on the mode to know"
+
+
+def test_the_page_serves_the_new_copy():
+    """CLAUDE.md and hard experience: the cache-buster IS the deploy. Every
+    fix in this file is in a static file the browser caches, so a bump that
+    does not move leaves the old dialog live with no sign of it."""
+    m = _re.search(r"venue\.create-gigs\.js\?v=(\d+)", _PAGE.read_text())
+    assert m, "the page no longer cache-busts the module"
+    assert int(m.group(1)) >= 284, (
+        f"stale cache-buster ({m.group(0)}): the delete-dialog fixes landed "
+        f"at v=284 and the browser will keep serving what it has")

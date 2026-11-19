@@ -7427,6 +7427,39 @@ async def delete_gig_with_slots(gig_id: int, request: Request, db=Depends(get_db
         except Exception:
             booked_slots = []
 
+        # Was anybody actually on this gig? Decided HERE, before anything
+        # is deleted, because the rows it reads are about to go.
+        #
+        # 2026-11-19, the owner: *"i deleted a gig i was creating before i
+        # actually saved it, it deleted it but the Activity Center showed i
+        # cancelled a gig, shouldn't do that."* The venue-team notification
+        # further down was unconditional, so deleting an EMPTY gig told the
+        # venue's own users that it "has cancelled the Gig" -- a sentence
+        # that is false twice: nothing was cancelled, and there was nobody
+        # to cancel on. A notification exists to tell someone something
+        # they do not already know, and with nobody booked the only
+        # recipients are the people who just pressed the button.
+        #
+        # `booked_slots` is the same snapshot the artist notifications and
+        # the cancellation emails are driven from, so this gate cannot
+        # silence a venue-side notice about a cancellation an artist DID
+        # hear about. `gigs.artist_id` is consulted as well: every gig in
+        # this database is slot-shaped today, but a single-slot gig carries
+        # its artist on the gig row (CLAUDE.md), and a gate that answers
+        # "nobody" for a shape that could come back would suppress a real
+        # cancellation rather than a phantom one.
+        anybody_was_booked = bool(booked_slots)
+        if not anybody_was_booked:
+            try:
+                anybody_was_booked = bool(db.execute(
+                    text("SELECT 1 FROM gigs WHERE id = :gid AND artist_id IS NOT NULL"),
+                    {"gid": gig_id}
+                ).first())
+            except Exception:
+                # Fall OPEN, like the suspension gate: a failed lookup must
+                # cost a redundant notification, never a missing one.
+                anybody_was_booked = True
+
         # FIX (May 2026 audit #9): load gig info OUTSIDE try/except so a DB
         # failure here surfaces to the caller (500) BEFORE any data is mutated.
         # Previously the swallow meant we could proceed with `gig=None`, mutate
@@ -7624,17 +7657,19 @@ async def delete_gig_with_slots(gig_id: int, request: Request, db=Depends(get_db
                 except Exception as e:
                     logger.warning(f"Artist notification failed for slot: {e}")
 
-            try:
-                from backend.utils import get_all_entity_users
-                venue_users = get_all_entity_users(db, "venue", gig["venue_id"])
-                reason = cancellation_reason or "No reason provided"
-                venue_msg = f"{gig['venue_name']} has cancelled the Gig on {gig['date']}. Reason: {reason}"
-                for vu in venue_users:
-                    if vu.get("user_id"):
-                        create_notification(db, vu["user_id"], "gig_cancelled", "Gig Cancelled",
-                            venue_msg, gig_id=_notif_gig_id, venue_id=gig["venue_id"])
-            except Exception as e:
-                logger.warning(f"Venue notification failed: {e}")
+            # Only when somebody was on it -- see `anybody_was_booked`.
+            if anybody_was_booked:
+                try:
+                    from backend.utils import get_all_entity_users
+                    venue_users = get_all_entity_users(db, "venue", gig["venue_id"])
+                    reason = cancellation_reason or "No reason provided"
+                    venue_msg = f"{gig['venue_name']} has cancelled the Gig on {gig['date']}. Reason: {reason}"
+                    for vu in venue_users:
+                        if vu.get("user_id"):
+                            create_notification(db, vu["user_id"], "gig_cancelled", "Gig Cancelled",
+                                venue_msg, gig_id=_notif_gig_id, venue_id=gig["venue_id"])
+                except Exception as e:
+                    logger.warning(f"Venue notification failed: {e}")
 
             # Cancellation emails
             for s in booked_slots:
