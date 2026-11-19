@@ -8,6 +8,30 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-19q (Edit Gig never showed the Repertoire it had saved; deleting an empty gig is not a cancellation):**
+
+  Two reports from the owner while Brittney was working on Wolfe Canyon, and they are the same mistake twice: a side effect scoped on one side of a feature and not the other.
+
+  **1. The Repertoire pills came up empty on every gig, old and new.** *"Nov 30 gig is not saving Covers!!!"*, then — after a backfill that should have settled it — *"the Edit Gig modal just isn't showing the Repertoire choices...i created a new gig and same issue."* That second sentence is what located it: a **new** gig ruled the backfill out entirely.
+
+  The save was correct the whole time. Adding the field meant the ~15 write sites CLAUDE.md warns about, and those were done; the other direction was not. **Eleven SELECTs** that feed the modal and the blast listed `artist_type, band_formats, styles` and stopped, so `repertoire` was never a key on the row. The modal ticked nothing because it was handed nothing — indistinguishable, from the venue's seat, from a save that silently dropped the value.
+
+  This is the trap already written up under "~15 write sites", one layer up: *"a filter reading a column its query never selected looks perfectly correct and filters nothing, because `.get()` returns None and None means 'not answered'."* Here the row simply lacks the key, so the pills have nothing to match and the gig looks unanswered. Worth noting the diagnosis I got wrong on the way: I first told the owner the save worked and the page was cached. The symptom was accurate; my reading of it was half wrong.
+
+  Also in that pass: **deleting an unbooked gig now deletes it** (the dialog pre-selected "Show as Cancelled", so pressing Delete left a CANCELLED stamp on the calendar — the earlier *"weird gig bubble"* I could not explain was a deleted gig that had not been deleted); **every existing Live Band gig and slot defaulted to `Covers`** via the same guarded one-shot shape the artists got (105 rows); and **hover text on "This Gig's Setup"**, because the first real venue on the site filled in all sixteen controls for a night that matched its defaults — the checkbox said what ticking it *means*, never that leaving it alone is the normal answer.
+
+  **2. Deleting an empty gig announced a cancellation.** *"i deleted a gig i was creating before i actually saved it, it deleted it but the Activity Center showed i cancelled a gig, shouldn't do that."*
+
+  In `delete_gig_with_slots` the artist-side loop is scoped — `for s in booked_slots` — so an empty gig mails nobody. The venue-side loop beneath it had **no scope at all**: it ran whenever the gig row loaded, which is always. So deleting a gig nobody had booked wrote a `gig_cancelled` row for every user on the venue. Wrong twice: nothing was cancelled, and there was nobody to cancel on.
+
+  One detail worth recording for the next person reading these rows: the text the owner quoted (*"Cancelled gig at Wolfe Canyon Taphouse."*) is **not** the stored message. `activity-center.js` rebuilds the line client-side from the notification type and its context ids, so the stored body is irrelevant to what is displayed — and the **empty artist link** in front of it is what identifies the row as the venue-side one, since that call passes a `venue_id` and no `artist_id`.
+
+  `anybody_was_booked` is decided next to `booked_slots`, **before anything is deleted** (a gate that reads the gig row afterwards answers "nobody" for every gig and would silently stop notifying real cancellations — there is a test for that ordering alone). It falls **OPEN** on a lookup failure, the same choice `block_if_suspended` makes and for the same reason: a failed lookup should cost a redundant notification, never a missing one. It consults `gigs.artist_id` as well as the slots, because a single-slot gig keeps its artist on the gig row.
+
+  Two things in the dialog in front of it, both found by tracing the report rather than reported: the `??` fallback for "no radio checked" still said `keep_cancelled` for an unbooked gig, disagreeing with the radio that now renders pre-checked as `delete_gig` — unreachable while the radio renders, which is exactly how it was free to drift; and the in-flight button said "Cancelling..." for all three outcomes, including on a button labelled Delete Gig.
+
+  Full suite 2791 passed. The gate is pinned in **both** directions, because suppressing a real cancellation is the worse of the two bugs and a test for the quiet case alone would not notice: mutants that force the gate open, force it closed, or blind it to `booked_slots` are each caught.
+
 - **2026-11-19p (Find Venues follows the page's own artist; the finder's cards say what they mean):**
 
   A list of nine from the owner, after using the venue finder for real.
@@ -6661,6 +6685,11 @@ There are **three** cancellation endpoints in `routes/gigs.py`, each behaving sl
 - `cancel_gig` (`DELETE /api/gigs/{gig_id}/cancel`, line ~1311) — the "official" cancellation API. Used by some flows.
 - `cancel_slot` (`POST /api/gigs/{gig_id}/slots/{slot_id}/cancel`, line ~3297) — slot-level cancel.
 - `delete_gig_with_slots` (`DELETE /api/gigs/{gig_id}/with-slots`, line ~3491) — **this is the one the venue UI's "Cancel Gig" button hits**. Critical to remember when fixing cancellation behavior.
+
+**Who hears about it (2026-11-19).** `delete_gig_with_slots` is the only one of the three that notifies the **venue's own** users, and that notification is gated on `anybody_was_booked` — computed next to the `booked_slots` snapshot, *before* anything is deleted, from the slot rows plus `gigs.artist_id`. Deleting a gig nobody had booked used to write a `gig_cancelled` row for every user on the venue, which was false twice over: nothing was cancelled, and there was nobody to cancel on. The gate falls **OPEN** on a lookup error, like `block_if_suspended` — a redundant notification is cheap, a missing one is not. Two things to know before touching it:
+
+- A gate that reads the gig row **after** the delete answers "nobody" for every gig, so it would pass a test for the quiet case and silently stop notifying real cancellations. `tests/test_three_cancel_paths.py` pins the ordering on its own, and pins the gate in both directions.
+- The text in the Activity Center is **not** the stored message. `activity-center.js` rebuilds the line from the notification type and its context ids, so editing the `message` string changes nothing a user sees. The venue-side row is the one with an **empty artist link** in front of "Cancelled gig at …", because that call passes a `venue_id` and no `artist_id`.
 
 All three should: delete transactions (or mark `payment_cancelled` for post-gig), delete or strip the flyer, set `last_cancelled_artist_id`. Helper `_delete_flyer_if_no_bookings_remain(db, gig_id, cancelled_artist_id=None)` handles the flyer logic — preserves multi-slot gigs' custom flyers when other slots remain booked, and strips just the cancelled artist's logo via `_remove_artist_logo_from_flyer`.
 
