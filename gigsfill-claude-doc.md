@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-19e (The default panel came up empty on a refresh, and one Save would have erased the fee schedule):**
+
+  The owner, one tab-reorder later: *"refreshing the Platform Settings tab page, and the Venue Free Trials doesn't populate."*
+
+  **My own regression from 11-19c, and worse than the empty list it showed.** Platform Settings is the admin page's default top-level tab **in the markup** (`class="tab active"`), and nothing calls `switchTab('platform')` on a page load — so the tab-entry hook added in 11-19c fires only on a *click*, and on a refresh no sub-tab loader ran at all. Before the reorder this was invisible: the old default sub-tab was Email, and `admin-platform.js` has a direct `loadEmailSettings()` call in its `DOMContentLoaded` handler.
+
+  **Why it was not cosmetic.** `savePaymentSettings` deliberately *skips* the numeric fee fields when they are blank, with a comment saying why — it "prevents wiping DB values when user hasn't opened the Payment subtab yet." But `platform_fee_tiers` is sent **even when blank**, equally deliberately: an empty tier string means "go back to the flat percentage", so skipping it would make the box impossible to clear. The two self-pay checkboxes always send `.checked` too. So an unpopulated default panel plus one Save would have wiped the live declining schedule `1000:10,2500:7.5,0:5`, flipped self-pay billing off and reset the fee type to flat — on the day real charges started. **The existing guard was written for a panel the user had not opened yet; making that panel the default walked straight past the guard's premise.**
+
+  The fix is one line in the page-load handler whose own comment already reads "platform is the default active tab": `if (typeof switchPsTab === 'function') switchPsTab('payment');` — guarded because the handler lives in `admin-platform.js` while `switchPsTab` is defined inline in `admin.html` (at line 2886, before that script loads at 2946), and routed through `switchPsTab` for the same reason as 11-19c. Cache-buster `v=39` → `v=40`.
+
+  `tests/js/admin_platform_default_subtab.js` grew a "a page LOAD, not a tab click" section (8 checks, 21 total) that asserts the premise the fix depends on — that Platform Settings *is* the markup default — so if that ever stops being true the reasoning is visible rather than silently stale.
+
 - **2026-11-19c (Payment Settings opens first, and a default that would have opened empty):**
 
   The owner: *"admin page, under Platform Settings, move the tab Payment Settings to the far left, and have it be the default tab to open."*

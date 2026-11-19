@@ -118,5 +118,49 @@ console.log('\n— the tab-entry hook —');
         !/loadEmailSettings\(\)/.test(line), line.trim());
 }
 
+console.log('\n— a page LOAD, not a tab click —');
+{
+  // The regression this guards, reported 2026-11-19: *"refreshing the
+  // Platform Settings tab page, and the Venue Free Trials doesn't
+  // populate."* Platform Settings is the default top-level tab in the
+  // MARKUP and nothing calls switchTab('platform') on load, so the
+  // tab-entry hook never fires on a refresh and the default sub-tab's
+  // lazy loaders never ran.
+  //
+  // Not cosmetic: savePaymentSettings deliberately sends
+  // `platform_fee_tiers` even when blank (an empty tier string means "go
+  // back to the flat percentage"), so an unpopulated default panel plus
+  // one Save would have erased the live declining fee schedule.
+  check('Platform Settings is the default top-level tab in the markup',
+        /<button class="tab active" onclick="switchTab\('platform'\)"/.test(HTML));
+  check('...and its panel is active in the markup too',
+        /<div class="tab-content active" id="platform-tab">/.test(HTML));
+
+  const PLAT = fs.readFileSync(
+    path.join(ROOT, 'app/static/js/admin-platform.js'), 'utf8');
+  // There are ten DOMContentLoaded handlers in this file; anchor on the
+  // one whose own comment says why it exists, not on the first match.
+  const anchor = '// Also load on DOMContentLoaded since platform is the '
+                 + 'default active tab';
+  check('the page-load handler is still where its comment says it is',
+        PLAT.includes(anchor));
+  const i = PLAT.indexOf(anchor);
+  const onLoad = PLAT.slice(i, PLAT.indexOf('\n  });', i));
+  check('the page-load handler selects the default sub-tab',
+        /switchPsTab\('payment'\)/.test(onLoad),
+        'without this a refresh shows an empty Payment Settings panel');
+  check('...guarded, since it lives in a different file than switchPsTab',
+        /typeof switchPsTab === 'function'/.test(onLoad));
+  check('...and switchPsTab is defined BEFORE this script loads',
+        HTML.indexOf('function switchPsTab(tab) {')
+          < HTML.indexOf('admin-platform.js?v='));
+
+  // Today's other lesson: a fix nobody receives is not a fix.
+  const m = HTML.match(/admin-platform\.js\?v=(\d+)/);
+  check('admin-platform.js carries a cache-buster', !!m, String(m));
+  check('...bumped past v=39, the build without this fix',
+        m && Number(m[1]) >= 40, m && m[1]);
+}
+
 console.log(failures ? `\n${failures} FAILED` : '\nall ok');
 process.exit(failures ? 1 : 0);

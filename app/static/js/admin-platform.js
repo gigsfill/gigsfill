@@ -1403,6 +1403,25 @@ window._adminConfirm = function(opts) {
     loadServerHealth();
     loadEmailSettings();
     loadSiteStatusToggles();
+    // ...and the default SUB-tab, which is Payment Settings as of
+    // 2026-11-19. Nothing calls `switchTab('platform')` on a page load --
+    // the tab is active in the markup -- so the sub-tab's lazy loaders
+    // never ran and "Venue Free Trials" came up empty on every refresh.
+    //
+    // This is not cosmetic. `savePaymentSettings` skips the numeric fee
+    // fields when they are blank, precisely so an unopened panel cannot
+    // wipe them, but `platform_fee_tiers` is sent even when BLANK on
+    // purpose (an empty tier string means "go back to the flat
+    // percentage", so skipping it would make the box impossible to
+    // clear). An unpopulated default panel plus one Save would therefore
+    // have erased the live declining fee schedule. Same for the two
+    // self-pay checkboxes, which always send `.checked`.
+    //
+    // Routed through `switchPsTab` rather than calling the two loaders
+    // directly: it is the one place that knows what each sub-tab needs,
+    // and it keeps the button highlight, the visible panel and the loaded
+    // data from disagreeing.
+    if (typeof switchPsTab === 'function') switchPsTab('payment');
   });
 
 })();
