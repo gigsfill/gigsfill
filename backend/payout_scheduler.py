@@ -83,6 +83,72 @@ def get_platform_timezone():
         logger.error(f"Error reading timezone: {e}")
     return ZoneInfo("America/Los_Angeles")
 
+
+def platform_today(tz=None, now=None):
+    """Today's date in the PLATFORM's timezone, as 'YYYY-MM-DD'.
+
+    Gig dates (`gigs.date`) are venue-local naive strings. SQLite's
+    `date('now')` is UTC, which is 5-8 hours AHEAD of every US venue, so
+    comparing a gig date against it is wrong for part of every single day:
+    from about 4pm Pacific onward the UTC date has already rolled over to
+    tomorrow. Anything asking "is this gig still in the future" must ask a
+    real timezone, not UTC. Prefer `venue_today` when the rows all belong
+    to one venue -- that venue's own clock is the right one -- and use this
+    when they do not, or as its fallback. See the "three clocks" note in
+    CLAUDE.md.
+
+    `now` is injectable so the behaviour can be pinned at every hour of the
+    day rather than only at whatever time the suite happens to run -- the
+    failure mode this exists to prevent is an 8-hour-a-night bug that a
+    daytime test run never sees.
+    """
+    from datetime import datetime as _dt
+    tz = tz or get_platform_timezone()
+    if now is None:
+        return _dt.now(tz).strftime("%Y-%m-%d")
+    if now.tzinfo is None:
+        from datetime import timezone as _tzm
+        now = now.replace(tzinfo=_tzm.utc)
+    return now.astimezone(tz).strftime("%Y-%m-%d")
+
+
+def venue_today(conn, venue_id, tz=None):
+    """Today's date in THIS VENUE's timezone, as 'YYYY-MM-DD'.
+
+    Every gig in `_warn_artists_on_upcoming_gigs` belongs to one venue, so
+    the venue's own clock is the correct one -- the same reason the radius
+    blast resolves its past-date guard per venue rather than platform-wide:
+    *"a venue a few timezones over would otherwise be told its gig is
+    yesterday's while it is still tonight's."*
+
+    Read-only, straight off the raw connection, deliberately. The ORM
+    helper `utils.get_venue_timezone_str` persists the derived zone back to
+    the row and commits, and opening a `SessionLocal` inside this failure
+    path is what caused the "database is locked" interleaving that silently
+    swallowed the second artist's warning. Resolution order matches that
+    helper minus the write-back; the platform zone is the last resort.
+    """
+    name = None
+    try:
+        row = conn.execute("SELECT timezone, state FROM venues WHERE id = ?",
+                           (venue_id,)).fetchone()
+        if row:
+            keys = row.keys()
+            name = (row["timezone"] if "timezone" in keys else None) or None
+            if not name and "state" in keys and row["state"]:
+                from backend.utils import US_STATE_TIMEZONES
+                name = US_STATE_TIMEZONES.get(str(row["state"]).strip().upper())
+    except Exception as err:
+        logger.warning("venue %s timezone lookup failed: %s", venue_id, err)
+    zone = None
+    if name:
+        try:
+            zone = ZoneInfo(name)
+        except Exception:
+            zone = None
+    return platform_today(zone or tz)
+
+
 def get_payout_time():
     try:
         conn = _raw_db_conn()
@@ -259,9 +325,12 @@ def process_payouts_now():
         # subsequent tick. Any 'processing' row older than 15 minutes has
         # definitely lost its worker; either the PI was created (transition
         # to 'charged') or it wasn't (revert to 'scheduled' so the next
-        # cycle picks it up). We defer to a Stripe check here — the
-        # idempotency key is deterministic per (gig, txn), so calling
-        # PaymentIntent.list/create with the same key is safe.
+        # cycle picks it up). That is safe because the idempotency key is
+        # deterministic per (gig, txn, ATTEMPT) and this reaper does NOT
+        # bump `charge_attempts` — so the retry reuses the key the lost
+        # worker used and Stripe replays its cached response instead of
+        # charging again. Bumping the counter here would mint a new key
+        # and charge the card a second time.
         try:
             stale_processing = conn.execute("""
                 SELECT id, gig_id FROM transactions
@@ -327,10 +396,15 @@ def process_payouts_now():
             #
             # The row is deliberately LEFT at 'processing'. The reaper above
             # reverts anything stuck there for 15 minutes back to
-            # 'scheduled', using the deterministic per-(gig, txn)
-            # idempotency key, so a replay cannot double-charge. Reverting
-            # it here instead would race an in-flight PaymentIntent we
-            # cannot see the outcome of.
+            # 'scheduled', and because NEITHER this path NOR the reaper
+            # bumps `charge_attempts`, the retry reuses the same
+            # attempt-scoped idempotency key
+            # (`gig_{g}_txn_{t}_charge_attempt_{n}`) and Stripe replays
+            # rather than charges again. **Do not bump the attempt counter
+            # here** -- that mints a new key, and if the exception landed
+            # after a PaymentIntent had already succeeded the card is
+            # charged twice. Reverting the status here instead would race
+            # an in-flight PaymentIntent we cannot see the outcome of.
             #
             # This catches defects, NOT payment failures -- a declined card
             # is handled by `_handle_charge_failure` inside the body and
@@ -1434,12 +1508,17 @@ def _isolate_txn_failure(conn, txn, err):
 
     What this does NOT do:
 
-      * It does not touch the transaction's status. The row is left at
-        'processing' and the reaper at the top of the sweep reverts
-        anything stuck there for 15 minutes back to 'scheduled', using the
-        deterministic per-(gig, txn) idempotency key so a replay cannot
-        double-charge. Reverting here would race a PaymentIntent that may
-        already be in flight and whose outcome we cannot see.
+      * It does not touch the transaction's status, and it does not
+        touch `charge_attempts`. The row is left at 'processing' and the
+        reaper at the top of the sweep reverts anything stuck there for 15
+        minutes back to 'scheduled'. The idempotency key is scoped per
+        (gig, txn, ATTEMPT), so leaving the counter alone is what makes
+        the retry reuse the same key and get Stripe's cached response --
+        the transient-network branch in the loop leaves it alone for
+        exactly the same reason. Bumping it here would mint a new key and
+        double-charge a card whose first PaymentIntent had in fact
+        succeeded. Reverting the status here would race a PaymentIntent
+        that may already be in flight and whose outcome we cannot see.
       * It does not catch payment failures. A declined card is handled by
         `_handle_charge_failure` inside the loop body and never arrives
         here. Anything that does arrive here is a BUG, and is logged and
@@ -1732,7 +1811,7 @@ def _notify_admins_of_suspension(conn, txn, venue_id, reason):
         logger.warning(f"admin suspension alert failed for venue {venue_id}: {e}")
 
 
-def _warn_artists_on_upcoming_gigs(conn, venue_id, exclude_gig_id=None):
+def _warn_artists_on_upcoming_gigs(conn, venue_id, exclude_gig_id=None, tz=None):
     """Warn every act holding a FUTURE date at a venue we just suspended.
 
     The owner's decision (2026-11-18) is **freeze, never cancel**: nobody
@@ -1757,14 +1836,27 @@ def _warn_artists_on_upcoming_gigs(conn, venue_id, exclude_gig_id=None):
 
     Deliberately NOT an instruction to cancel. The gig may well go ahead
     and get paid; the artist simply gets to decide knowing the truth.
+
+    **"Upcoming" is measured in the VENUE's timezone, not UTC.** Gig
+    dates are venue-local naive, and SQLite's `date('now')` is UTC, which
+    is 5-8 hours AHEAD of every US venue. So from about 4pm Pacific onward
+    the UTC date is already tomorrow, and `date(g.date) > date('now')`
+    silently dropped the gigs dated TOMORROW local -- the act playing
+    soonest, the one the warning exists for. Charges process at 5pm
+    venue-local, so failures cluster squarely inside that window; the bug
+    would have hit nearly every real suspension. Every gig here belongs to
+    the one suspended venue, so `venue_today` answers in that venue's own
+    zone rather than the platform's. See the "three clocks" note in
+    CLAUDE.md.
     """
     try:
+        _today_local = venue_today(conn, venue_id, tz)
         gigs = conn.execute(
             """SELECT g.id, g.date FROM gigs g
                 WHERE g.venue_id = ?
-                  AND date(g.date) > date('now')
+                  AND date(g.date) > date(?)
                   AND COALESCE(g.status, '') NOT IN ('cancelled', 'completed')
-                ORDER BY g.date ASC""", (venue_id,)).fetchall()
+                ORDER BY g.date ASC""", (venue_id, _today_local)).fetchall()
         if not gigs:
             return 0
 
@@ -1902,7 +1994,8 @@ def _handle_charge_failure(conn, txn, venue_id, attempts, reason, tz):
         # dates here are told, and told now.
         _warn_artists_on_upcoming_gigs(
             conn, venue_id,
-            exclude_gig_id=(txn["gig_id"] if "gig_id" in txn.keys() else None))
+            exclude_gig_id=(txn["gig_id"] if "gig_id" in txn.keys() else None),
+            tz=tz)
         # Audit fix (May 2026 part 10): notify the artist when a
         # permanently-failed charge sits under a gig they are booked on.
         # The contract would otherwise be "legally executed" in our DB with

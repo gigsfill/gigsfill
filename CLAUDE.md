@@ -57,6 +57,24 @@ There is no JS build step or linter — frontend is vanilla JS served as static 
 
 All three need consistent transaction cleanup, flyer cleanup, and `last_cancelled_artist_id` handling. To verify which fired in production: `journalctl -u gigsfill --since "5 minutes ago" | grep -E "/api/gigs/.+/(cancel|with-slots)"`.
 
+**Three clocks, and a gig date is on none of the obvious ones.** `gigs.date`,
+`start_time` and `end_time` are **venue-local naive** strings. SQLite's
+`date('now')` / `datetime('now')` and `datetime.utcnow()` are **UTC**, which is
+5–8 hours AHEAD of every US venue. `date.today()` is the **process** timezone,
+which is UTC on this droplet. `review_links.platform_now` is
+**America/Los_Angeles**.
+
+So `WHERE date(g.date) > date('now')` is wrong for part of every single day:
+from about 4pm Pacific the UTC date has already rolled over, and the query drops
+the gigs dated *tomorrow local*. That broke the artist warning on venue
+suspension — the act playing soonest was the one never told (2026-11-19). Use
+`payout_scheduler.venue_today(conn, venue_id, tz)` when the rows belong to one
+venue, `platform_today(tz)` otherwise, and bind the result rather than asking
+SQL for the time. Note which direction the bug runs: an over-inclusive filter
+shows a stale row, an under-inclusive one **silently sends nobody anything**.
+A test for this must inject the time — three tests once failed only between
+5pm and 1am Pacific, and a vacuously-passing one is the same mistake inverted.
+
 **A raw `conn.execute` row is a `sqlite3.Row` — bracket-index it, never `.get`.**
 `row["col"]`, with `"col" in row.keys()` when the column may be absent. `.get`
 belongs to dicts and SQLAlchemy `.mappings()` rows. The last one to forget was a

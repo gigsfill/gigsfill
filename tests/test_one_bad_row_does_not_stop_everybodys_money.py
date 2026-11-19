@@ -13,12 +13,18 @@ the class wide open.
 
 What the handler deliberately does not do:
 
-  * **It does not change the transaction's status.** The row stays at
-    `processing`, and the stale-processing reaper at the top of the sweep
-    returns anything stuck there for 15 minutes to `scheduled`, using the
-    deterministic per-(gig, txn) idempotency key so a replay cannot
-    double-charge. Reverting here would race a PaymentIntent already in
-    flight whose outcome we cannot see.
+  * **It does not change the transaction's status, and it does not touch
+    `charge_attempts`.** The row stays at `processing`, and the
+    stale-processing reaper at the top of the sweep returns anything stuck
+    there for 15 minutes to `scheduled`. The idempotency key is scoped per
+    (gig, txn, ATTEMPT) -- `gig_{g}_txn_{t}_charge_attempt_{n}` -- so
+    leaving the counter alone is precisely what makes the retry reuse the
+    key and collect Stripe's cached response. Bumping it would mint a new
+    key and double-charge a card whose first PaymentIntent had in fact
+    succeeded. (Corrected 2026-11-19: this used to say "deterministic per
+    (gig, txn)", which omitted the attempt and would have licensed exactly
+    that bump.) Reverting the status here would race a PaymentIntent
+    already in flight whose outcome we cannot see.
   * **It does not catch payment failures.** A declined card is handled by
     `_handle_charge_failure` inside the body and never reaches it.
     Everything that does reach it is a defect, and is logged and alerted

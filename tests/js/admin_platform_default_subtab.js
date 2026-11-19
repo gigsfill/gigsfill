@@ -127,7 +127,7 @@ console.log('\n— a page LOAD, not a tab click —');
   // tab-entry hook never fires on a refresh and the default sub-tab's
   // lazy loaders never ran.
   //
-  // Not cosmetic: savePaymentSettings deliberately sends
+  // Not cosmetic: autoSavePaymentSettings deliberately sends
   // `platform_fee_tiers` even when blank (an empty tier string means "go
   // back to the flat percentage"), so an unpopulated default panel plus
   // one Save would have erased the live declining fee schedule.
@@ -160,6 +160,35 @@ console.log('\n— a page LOAD, not a tab click —');
   check('admin-platform.js carries a cache-buster', !!m, String(m));
   check('...bumped past v=39, the build without this fix',
         m && Number(m[1]) >= 40, m && m[1]);
+}
+
+console.log('\n— why an empty panel was dangerous, not just ugly —');
+{
+  // The whole fix rests on an asymmetry in the saver. If that asymmetry
+  // ever goes away the urgency does too, and if the function is renamed
+  // the comments explaining the fix start pointing at nothing -- which is
+  // exactly what happened: the first version of this said
+  // `savePaymentSettings`, a function that does not exist.
+  const PLAT = fs.readFileSync(
+    path.join(ROOT, 'app/static/js/admin-platform.js'), 'utf8');
+  check('the payment saver is named what the comments say it is',
+        /window\.autoSavePaymentSettings\s*=\s*async function/.test(PLAT));
+  check('...and no comment still refers to a savePaymentSettings',
+        !/[^o]savePaymentSettings/.test(PLAT.replace(/autoSavePaymentSettings/g, 'X')));
+
+  const i = PLAT.indexOf('window.autoSavePaymentSettings');
+  const body = PLAT.slice(i, i + 4000);
+  // The numeric fee fields are guarded against blank...
+  check('blank numeric fee fields are skipped', /if \(venuePct !== ''\)/.test(body));
+  check('...and so is the minimum fee', /if \(minFee !== ''\)/.test(body));
+  // ...but the tier string is NOT, deliberately, which is the whole risk.
+  check('the tier schedule is sent even when blank',
+        /if \(tiers !== null && tiers !== undefined\)/.test(body),
+        'an empty tier string means "back to the flat percentage"');
+  check('the self-pay fee type is sent on element presence, not value',
+        /if \(document\.getElementById\('selfPayFeeTypeFlat'\)\)/.test(body));
+  check('the self-pay billing switch likewise',
+        /if \(document\.getElementById\('selfPayBillingEnabled'\)\)/.test(body));
 }
 
 console.log(failures ? `\n${failures} FAILED` : '\nall ok');

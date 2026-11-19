@@ -749,6 +749,27 @@ def _seed_future(path, gig_id, artist_id=8951, venue_id=8902, days=10,
     return d
 
 
+def _seed_fixed_date(path, gig_id, date_str, artist_id=8951, venue_id=8902,
+                     slot_status="booked"):
+    """`_seed_future` but with the date stated outright, so a test can pin
+    the clock instead of being at its mercy."""
+    aid = "NULL" if artist_id is None else str(int(artist_id))
+    conn = sqlite3.connect(path, timeout=20)
+    conn.executescript(f"""
+        INSERT OR IGNORE INTO gigs (id, venue_id, date, start_time, end_time,
+                                    pay, status, title, is_multi_slot)
+        VALUES ({gig_id}, {venue_id}, '{date_str}', '20:00', '23:00', 0,
+                'open', 'Pinned', 1);
+        INSERT OR IGNORE INTO gig_slots (id, gig_id, slot_number, start_time,
+                                         end_time, pay, status, artist_id)
+        VALUES ({gig_id * 10 + 1}, {gig_id}, 1, '20:00', '23:00', 300.00,
+                '{slot_status}', {aid});
+    """)
+    conn.commit()
+    conn.close()
+    return date_str
+
+
 def test_an_act_holding_a_future_date_is_warned_now(suspending, fresh):
     """Not the morning after they play, when their own gig's charge fails
     and the per-gig notice finally goes out."""
@@ -1121,3 +1142,202 @@ def test_the_artist_page_title_comes_from_the_endpoint_not_just_the_helper():
     # Paused, not lost -- the artist has done nothing wrong.
     assert "not lost your place" in block
     assert "Nothing you need to do" in block
+
+
+def _code_of(fn_name, module="payout_scheduler"):
+    """A function's body with its DOCSTRING REMOVED, as an AST.
+
+    Negative source assertions in this session have been fooled FIVE times
+    by the comment that explains the choice: a docstring saying "we no
+    longer use `date('now')`" matches a test asserting `date('now')` is
+    absent. The explanation of a decision is not the decision. Every
+    source-level assertion in this file goes through here.
+    """
+    import ast as _a
+
+    tree = _a.parse((ROOT / "backend" / f"{module}.py").read_text())
+    fn = next(n for n in _a.walk(tree)
+              if isinstance(n, _a.FunctionDef) and n.name == fn_name)
+    body = list(fn.body)
+    if body and isinstance(body[0], _a.Expr) and isinstance(
+            getattr(body[0], "value", None), _a.Constant) and isinstance(
+            body[0].value.value, str):
+        body = body[1:]
+    assert body, f"{fn_name} is nothing but a docstring"
+    return _a.Module(body=body, type_ignores=[])
+
+
+def _strings_in(fn_name, module="payout_scheduler"):
+    import ast as _a
+    return " ".join(n.value for n in _a.walk(_code_of(fn_name, module))
+                    if isinstance(n, _a.Constant) and isinstance(n.value, str))
+
+
+# ══ 10. which clock decides that a date is still "upcoming" ══════════════
+#
+# Found by the 2026-11-19 line-by-line re-read. `_warn_artists_on_upcoming_gigs`
+# selected `date(g.date) > date('now')`. `gigs.date` is venue-local naive;
+# SQLite's `date('now')` is UTC, which is 5-8 hours AHEAD of every US
+# venue. So from about 4pm Pacific the UTC date has already rolled over,
+# and the filter dropped the gigs dated TOMORROW local -- the act playing
+# soonest, the one the whole warning exists for.
+#
+# Charges process at 5pm venue-local, so a real suspension lands squarely
+# inside that window. This was not a corner case; it was most of them.
+
+
+def test_platform_today_never_answers_in_utc():
+    """Pinned at all 24 hours, because the bug it guards is an
+    8-hour-a-night one that a daytime suite run would never see.
+
+    This is the lesson from the `date.today()` tests that failed only
+    between 5pm and 1am Pacific: a time-dependent assertion must inject
+    the time, not hope for it.
+    """
+    import datetime as dtm
+    from zoneinfo import ZoneInfo
+
+    import backend.payout_scheduler as ps
+
+    la = ZoneInfo("America/Los_Angeles")
+    disagreed = 0
+    for hour in range(24):
+        now = dtm.datetime(2026, 11, 19, hour, 30, tzinfo=dtm.timezone.utc)
+        got = ps.platform_today(la, now=now)
+        want = now.astimezone(la).strftime("%Y-%m-%d")
+        assert got == want, f"{hour:02d}:30 UTC -> {got}, wanted {want}"
+        if want != now.strftime("%Y-%m-%d"):
+            disagreed += 1
+    # 00:00-07:59 UTC is 16:00-23:59 Pacific the day before: eight hours a
+    # night where the UTC answer is simply the wrong day.
+    assert disagreed == 8, disagreed
+
+
+def test_platform_today_treats_a_naive_now_as_utc():
+    """The scheduler stores naive UTC everywhere (`utcnow_naive`), so a
+    naive datetime arriving here is UTC, not local. Reading it as local
+    would re-introduce the same off-by-a-day in the opposite direction."""
+    import datetime as dtm
+    from zoneinfo import ZoneInfo
+
+    import backend.payout_scheduler as ps
+
+    naive = dtm.datetime(2026, 11, 19, 3, 0)
+    assert ps.platform_today(ZoneInfo("America/Los_Angeles"),
+                             now=naive) == "2026-11-18"
+
+
+def test_tomorrows_gig_is_warned_about_on_the_platform_clock(fresh, db,
+                                                             monkeypatch):
+    """The regression test proper, and it discriminates at every hour.
+
+    `platform_today` is pinned to a fixed day and the gig is seeded one day
+    after it. That date is in the PAST by the real UTC clock, so the old
+    `date(g.date) > date('now')` filter excludes it outright while the
+    corrected filter includes it. No wall-clock luck either way.
+    """
+    import backend.db as bdb
+    import backend.payout_scheduler as ps
+
+    monkeypatch.setattr(bdb, "SessionLocal", fresh["Session"])
+    monkeypatch.setattr(ps, "_get_smtp_settings", lambda conn: {"username": "x"})
+    monkeypatch.setattr(ps, "_send_html_email", lambda *a, **k: None)
+    monkeypatch.setattr(ps, "venue_today",
+                        lambda conn, venue_id, tz=None: "2026-01-01")
+
+    _seed_fixed_date(fresh["path"], 8695, "2026-01-02", artist_id=8951)
+    _seed_fixed_date(fresh["path"], 8696, "2025-12-31", artist_id=8952)
+    db.rollback()
+    conn = _raw(fresh["path"])
+    try:
+        ps._warn_artists_on_upcoming_gigs(conn, 8902)
+        gids = [g["gig_id"] for g in conn.execute(
+            "SELECT DISTINCT gig_id FROM notifications "
+            "WHERE notification_type = 'venue_suspended_upcoming'").fetchall()]
+    finally:
+        conn.close()
+    assert 8695 in gids, (
+        "the day after the platform's today is upcoming; the UTC clock "
+        "called it the past")
+    assert 8696 not in gids, (
+        "the day before is still the past -- the comparison must be live, "
+        "not merely present")
+
+
+def test_the_warning_query_does_not_ask_sqlite_for_the_time():
+    """A `date('now')` anywhere in this function is the bug returning.
+    Asserted on the source because the behavioural test above can only
+    prove the comparison it does make, not the absence of the other one.
+    """
+    import ast as _ast
+
+    sql = _strings_in("_warn_artists_on_upcoming_gigs")
+    assert "SELECT g.id" in sql, "the SELECT went missing from the scan"
+    assert "date('now')" not in sql, "back on the UTC clock"
+    assert "date(?)" in sql, "the cutoff must be a bound parameter"
+    # And it must be fed from the venue's clock.
+    assert any(isinstance(n, _ast.Call) and getattr(n.func, "id", "") == "venue_today"
+               for n in _ast.walk(_code_of("_warn_artists_on_upcoming_gigs"))), \
+        "venue_today is not called"
+
+
+def test_the_caller_hands_the_timezone_down():
+    """`_handle_charge_failure` already holds the resolved `tz`. Letting
+    the warning re-read it from `platform_settings` would be a second
+    source of truth for the same answer inside one failure."""
+    import ast as _ast
+
+    call = next(n for n in _ast.walk(_code_of("_handle_charge_failure"))
+                if isinstance(n, _ast.Call)
+                and getattr(n.func, "id", "") == "_warn_artists_on_upcoming_gigs")
+    assert "tz" in [k.arg for k in call.keywords], (
+        "the resolved timezone must be passed down")
+
+
+def test_the_cutoff_uses_the_venues_own_clock_not_the_platforms():
+    """A venue three zones east of the platform must be measured in its own
+    time -- the same reason the radius blast resolves its past-date guard
+    per venue. `venue_today` falls back to the platform zone only when the
+    venue has neither a timezone nor a recognisable state."""
+    import sqlite3 as s3
+
+    import backend.payout_scheduler as ps
+
+    c = s3.connect(":memory:")
+    c.row_factory = s3.Row
+    c.execute("CREATE TABLE venues (id INTEGER PRIMARY KEY, timezone TEXT, state TEXT)")
+    c.execute("INSERT INTO venues (id, timezone, state) VALUES (1, 'Pacific/Kiritimati', NULL)")
+    c.execute("INSERT INTO venues (id, timezone, state) VALUES (2, NULL, 'ny')")
+    c.execute("INSERT INTO venues (id, timezone, state) VALUES (3, NULL, NULL)")
+    c.commit()
+
+    from zoneinfo import ZoneInfo
+    import datetime as dtm
+
+    # 1: explicit timezone column wins.
+    assert ps.venue_today(c, 1) == dtm.datetime.now(
+        ZoneInfo("Pacific/Kiritimati")).strftime("%Y-%m-%d")
+    # 2: derived from the state, case-insensitively, like the ORM helper.
+    assert ps.venue_today(c, 2) == dtm.datetime.now(
+        ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
+    # 3: nothing to go on -> the zone the caller already resolved.
+    far = ZoneInfo("Pacific/Kiritimati")
+    assert ps.venue_today(c, 3, far) == dtm.datetime.now(far).strftime("%Y-%m-%d")
+    c.close()
+
+
+def test_the_venue_clock_never_writes_to_the_database():
+    """`utils.get_venue_timezone_str` persists the derived zone and commits.
+    Doing that here would open a write transaction inside the failure path
+    and re-create the "database is locked" interleaving that silently
+    swallowed the second act's warning -- the bug this suite's two-phase
+    claim exists to prevent."""
+    import ast as _ast
+
+    sql = _strings_in("venue_today")
+    assert "SELECT timezone" in sql, "the lookup went missing from the scan"
+    for forbidden in ("UPDATE ", "INSERT ", "DELETE "):
+        assert forbidden not in sql.upper(), forbidden
+    assert "get_venue_timezone_str" not in _ast.dump(_code_of("venue_today")), (
+        "the ORM helper commits; this path must stay read-only")
+    assert "SessionLocal" not in _ast.dump(_code_of("venue_today"))

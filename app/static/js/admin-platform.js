@@ -1408,7 +1408,7 @@ window._adminConfirm = function(opts) {
     // the tab is active in the markup -- so the sub-tab's lazy loaders
     // never ran and "Venue Free Trials" came up empty on every refresh.
     //
-    // This is not cosmetic. `savePaymentSettings` skips the numeric fee
+    // This is not cosmetic. `autoSavePaymentSettings` skips the numeric fee
     // fields when they are blank, precisely so an unopened panel cannot
     // wipe them, but `platform_fee_tiers` is sent even when BLANK on
     // purpose (an empty tier string means "go back to the flat
