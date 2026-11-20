@@ -8,6 +8,77 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-20i (Phase 3 of venue-controlled booking; and three audits that found the draft rule had a side-channel):**
+
+  Two halves. Phase 3 is new work; the rest is what auditing Phases 0-2 turned up, including one authorization defect and one unbounded email loop.
+
+  ### Phase 3 — pick, then finalize
+
+  *"he then needs to go through each date and select which band for each night"*, and the requirement that governs the design: *"they shouldn't receive any confirmation until Aztec says this schedule is final."*
+
+  So **choosing is a stored, silent, revisable decision and Finalize is the single moment anything goes out.** Three columns on `gig_waitlist` (`picked_at`, `picked_slot_id`, `finalized_at`) carry a three-state machine: AVAILABLE → PICKED (still `source='availability'`, nothing sent, reversible) → FINALIZED (`source='hold'`, and the existing hold machinery owns it from there — the offer email, the accept/decline token, the 24-hour window, the 12-hour nudge, the venue's notifications, and the booking itself).
+
+  `backend/services/venue_lineup.py` holds the rules, `backend/routes/venue_lineup.py` the four endpoints (`GET lineup/picks`, `POST lineup/pick`, `POST lineup/unpick`, `POST lineup/finalize`), `app/static/js/venue-lineup.js` the picking surface.
+
+  **The thing worth checking, and it was checked rather than assumed:** does flipping to `'hold'` hand the gig to the hold ROTATION, which would auto-offer the next act — the one behavior the owner ruled out (*"giving bands the ability to auto plug bands in is probably a bad idea too"*)? **It does not.** Both of `send_next_hold_offer`'s queries — the in-flight check and the next-candidate pick — filter `wl.source = 'hold'`, and an UNPICKED availability row is still `'availability'`. The rotation cannot see the acts the venue did not choose; on a decline it finds no candidate and the venue is told. No suppression layer was needed.
+
+  Three decisions inside:
+
+  * **Finalize sends the offers itself** rather than calling `send_next_hold_offer`. That function runs one rotation per `artist_type` bucket and refuses a second offer while one is in flight — correct for a queue the platform is working through, wrong here, because a Finalize has no queue. A two-band night would have sent the headliner's offer and sat silently on the opener's.
+  * **A draft can be PICKED but never FINALIZED.** The natural order of work is draft the year, collect availability, choose, publish, finalize — refusing a pick on a draft makes that impossible. What a draft must not do is send, enforced where the sending is.
+  * **Everything is re-checked at Finalize**, because a pick is a decision from days ago: the slot may have been filled another way, the gig cancelled or un-published, the act's profile removed, the date passed. Per-row isolation, for the reason CLAUDE.md records about `process_payouts_now`, and the report returns the skipped list whole — a Finalize that silently sends nine of twelve is this feature's worst failure.
+
+  `finalize` carries `block_if_suspended` (an accepted offer is a booking the venue is charged for); picking does not, and `tests/test_a_suspension_that_actually_suspends.py` section 13 pins both lists plus a drift guard, so a fifth endpoint in that module fails until it is accounted for.
+
+  **Known limit:** `picked_slot_id` records which slot the venue meant, but acceptance still goes through `respond_to_hold_offer`, which offers the act every open slot it matches. On a two-band night both acts see both slots. That is Phase 4 (slot-specific invites), which also needs `slot_id` in the waitlist UNIQUE key.
+
+  ### The draft rule had a side-channel: the Hold subsystem
+
+  `gig_hold.py` predates `is_draft` and had **zero** references to it. It emails artists, puts a live countdown in their banner, and books gigs — so it was a complete way around the feature. Six leaks, all confirmed by driving the real functions:
+
+  1. **`create_gig` with `is_draft=1` and a hold list emailed the first act an offer immediately** — with an Accept button, for a date no artist can see, while the venue's own UI said *"the hold list is staged but nothing goes out until you publish."*
+  2. **`POST /api/gigs/{id}/hold/start`** did the same thing after the fact, and is the likelier path: a draft's modal is deliberately fully functional, so the venue opens the bubble and adds a hold list.
+  3. **`/hold/accept/{token}` was a FOURTH booking door.** CLAUDE.md names three; this one books from an emailed token, which is exactly why "add the gate to every booking endpoint" missed it. It produced a real, chargeable booking on a gig still carrying `is_draft=1` — and the artist then could not see it on their own calendar while the ICS feed could.
+  4. **The artist's Pending Offers banner listed draft gigs**, and **its series sibling** `/api/me/series-hold-offers` too — not a duplicate, because one excludes `recurring_group_id IS NOT NULL` and the other requires it, so a hold on a drafted occurrence of a series landed there and nowhere else.
+  5. **`process_hold_offers` kept working a draft's hold forever** — the 12-hour reminder, then auto-decline on expiry, then another offer to the next act, hourly.
+  6. **`start_series_hold`** blasted bundled offers for a drafted series.
+
+  The fix mirrors the blast: a draft **defers**, and publishing fires what the draft deferred (`_kickoff_held_publishes`, per gig, once per `recurring_group_id` so a 26-week hold stays one bundled email). Deferring without that second half would have been worse than the leak — the venue's hold list would sit staged forever and the acts it named never asked.
+
+  ### An authorization defect, not a draft leak
+
+  **`GET /api/gigs/{id}/modal-data` keyed its audience on a query parameter.** `viewer_type=venue` skips the draft gate by design (a draft is FOR the venue), and the auth check verified only that the caller owned the venue they *named* — never that the gig belonged to it. So anyone who had signed up a venue could read any gig by id: its private `notes`, its pay ladder, the date and title of an unannounced night, at any venue on the platform. Gig ids are sequential and signing up a venue is self-service. Proven, then fixed with the missing `AND g.venue_id = :viewer_id`, 404 rather than 403 so a venue cannot learn whether an id exists elsewhere. This closes the same hole for **published** gigs, where it is an older gap the draft work only made easy to notice.
+
+  ### The "inert by construction" claim was wrong, and the correction is the useful part
+
+  `booking_mode.py` argued that a third `source` value is inert because *"every consumer filters on `source`"*. Every **sender** does. But a sender is only reached through a **gate** that decides whether to call it, and the gates did not filter. An unfiltered gate in front of a filtered sender is not inertness — it is a loop:
+
+  `fire_cancelled_gig_blast` → `_has_active_waitlist` counted availability rows → True → `notify_waitlist` → `_send_sequential_offer` filtered them out → "exhausted" → emailed the venue → called `fire_cancelled_gig_blast` again. Nothing changed state, so it ran to Python's recursion limit: **~196 identical "Gig Unfilled" emails and Activity Center rows to the venue for one cancellation**, the `RecursionError` swallowed, and — the part that costs a booking — **the cancellation blast never fired at all**, because every level returned early at the guard. The under-inclusive failure that contacts nobody, with a flood on top. Always reachable with a `source='hold'` row and never fired because `gig_waitlist` is empty in production; Phase 2 would have made it the normal case at the Aztec.
+
+  Fixed at both ends (the gate now filters; the exhausted branch passes `skip_waitlist_check=True`), each sufficient alone. Three more unfiltered reads fixed with it:
+
+  * **`email_dispatch`'s cancellation paragraph** told the venue *"an email was sent to X, they have until 4:43 PM"* and *"we will automatically contact Y, Z"* — not one sentence true, at a venue whose premise is that it picks.
+  * **The three cancel paths** flagged `offer_declined = 1` on every row for that artist, availability included — so when a venue cancelled its own pick to choose someone else, the act it just un-picked vanished from the board it would re-pick from.
+  * **Availability was accepted** on a cancelled gig, a past date, and a **suspended venue's** gig: the `venue_books` branch skipped the status check and so skipped every check. The suspended one mattered most, since `finalize` is gated and the venue would have planned a calendar it would be refused.
+
+  **And the gate refused the venue's own pick.** At a hand-booking venue that *also* requires a contract, the hold flow is the only way the venue can book anyone, and it runs through `book_with_contract` — where `block_direct_booking` fired before `hold_token` was read, and told the act the venue had hand-picked, *after they had signed*, to "mark yourself available for this date". `booking_mode.hold_invited` is the exemption, and it **verifies**: a token must match an undeclined `source='hold'` row on *that* gig, or it exempts nothing.
+
+  ### Signup and entity creation
+
+  * **The Add Artist modal's Styles list was a sixth hand-written copy and had drifted** — it still offered `Indie`, retired 2026-11-19, and never offered `Rap`. An act tagged `Indie` matches no gig, so no blast reaches them and **Search Gigs opens on a blank calendar**, because the filter seeds from the act's own styles and finds no pill to activate. Their first view of the product. All three lists render from `gf-taxonomy.js` now, in the platform's order (Lineup → Repertoire → Styles), and `tests/js/taxonomy_one_list.js` scans that page — the only consumer it did not.
+  * **`signup` discarded `repertoire` and `tribute_to`.** The form *requires* repertoire for a Live Band, and its own comment says why: the artist editor locks until it is set. So the act answered, the answer was dropped, and the editor then refused to save their Lineup or Styles edits — with `page-locked` and `.blink` as the only feedback, neither of which has a CSS rule anywhere. It now goes through `artists._clean_repertoire`, imported rather than restated.
+  * The modal also never collected `repertoire` or `has_own_equipment`; both now do.
+
+  ### Test quality
+
+  Four of my own tests were vacuous and are replaced. `test_an_availability_row_is_invisible_to_every_auto_sender` required the filter and the words on **one physical line**, so widening the real sender across two lines survived the suite — and it was structurally blind to a filter that is *missing*, which is the shape that actually broke. `test_the_rotation_cannot_see_an_availability_row` asserted `COUNT(*) WHERE source='hold' == 0`, a statement about its own fixture. The series-banner test passed because its fixture had no open slot, so the endpoint skipped the card for an unrelated reason. And every draft-reminder test passed `today=`, so `venue_today` was **never executed** — the injection added to make the tests deterministic had removed the only thing under test; `venue_today` takes `now=` now, like its sibling, and the third hand-rolled copy of that clock (in `waitlist.py`) is gone.
+
+  Also: 22 JS files shipped user-visible copy changes in `47d05ca` with **no** cache-buster bump, so returning users kept seeing the old text. 43 script references across 18 pages bumped.
+
+  **2984 passing**, 29 jsdom suites green, 24 mutants run across the batch and all 24 caught after two were found surviving and the tests fixed.
+
+  Doc sections updated: this changelog; `booking_mode`'s inertness claim is corrected in its own module docstring.
+
 - **2026-11-20h (the rate card gets an off switch; a zero rung stops being a price):**
 
   Two owner reports, same root cause from opposite ends.

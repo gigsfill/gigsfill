@@ -2692,14 +2692,20 @@ def book_with_contract(gig_id: int, data: dict, request: Request, user=Depends(g
     # records as having been missed before -- it carries neither
     # `block_gig_if_suspended` nor anything else that would have led a
     # gate here by following a call.
+    #
+    # The hold token is read BEFORE the gate, deliberately. At a
+    # hand-booking venue that also requires a contract this is the only
+    # path the venue has to book anyone, and reading the token after the
+    # gate meant the act the venue hand-picked was refused -- after
+    # signing -- and told to mark itself available.
+    hold_token = data.get("hold_token") or request.query_params.get("hold_token")
     from backend.services.booking_mode import block_direct_booking
-    block_direct_booking(db, gig_id)
+    block_direct_booking(db, gig_id, hold_token=hold_token)
 
     artist_id = data.get("artist_id") or request.query_params.get("artist_id")
     if not artist_id:
         raise HTTPException(400, "artist_id required")
     artist_id = int(artist_id)
-    hold_token = data.get("hold_token") or request.query_params.get("hold_token")
 
     # Per-lineup pay (2026-11-15). This is the path a venue that REQUIRES a
     # contract actually uses, so the rung has to be settled here too, not

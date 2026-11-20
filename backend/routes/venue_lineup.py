@@ -1,0 +1,171 @@
+"""Phase 3 routes: the venue picks its line-up, then finalizes.
+
+2026-11-20. Thin by design -- every rule lives in
+`backend/services/venue_lineup.py`, and these four endpoints only
+authorize, translate and report. That split is what lets the state
+machine be tested without a request, and it is the convention the rest of
+this feature follows (`gig_visibility`, `booking_mode`).
+
+Its own file rather than more of `waitlist.py` because the waitlist
+module is already three features deep -- the cancellation queue, the hold
+rotation, and Phase 2's availability -- and the picking surface is the
+venue's, not the artist's.
+
+The suspension gate
+-------------------
+`finalize` carries it; the other three do not, and that is deliberate.
+CLAUDE.md's rule is that the gate belongs on *"an endpoint that commits a
+venue to paying"*. Picking commits nothing: it is a note the venue makes
+to itself that sends nothing and can be undone. Finalize is the moment
+the platform emails an artist an offer which, accepted, becomes a booking
+the venue is charged for -- so a venue that is behind on its card must
+not reach it, for the same reason it cannot post a gig. Picking stays
+open so that a suspended venue can still do the planning it will finalize
+once it has paid, exactly as cancelling and contract signing stay open.
+"""
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException
+
+from backend.db import get_db
+from backend.routes.auth import get_current_user
+from backend.services import venue_lineup as vl
+from backend.utils import check_venue_access
+
+logger = logging.getLogger("gigsfill.routes.venue_lineup")
+
+router = APIRouter()
+
+
+def _unwrap(e: vl.LineupError):
+    """A refused pick, as the HTTP answer it already knows it is.
+
+    The service raises with its own status and a message written for the
+    venue, so restating either here is a second place for them to drift.
+    `extra` carries the slot candidates on an ambiguous pick, which the
+    UI needs to ask the question.
+    """
+    return HTTPException(e.status, detail=e.message) if not e.extra else \
+        HTTPException(e.status, detail={"message": e.message, **e.extra})
+
+
+@router.get("/api/venues/{venue_id}/lineup/picks")
+def get_picks(venue_id: int, user=Depends(get_current_user),
+              db=Depends(get_db)):
+    """What Finalize is about to send.
+
+    The same function `finalize` reads, so the confirmation screen and
+    the action cannot disagree about who is on the list -- the failure
+    this feature cannot have is a venue pressing Finalize and finding out
+    afterwards which nine of its twelve went out.
+    """
+    check_venue_access(db, venue_id, user.id)
+    rows = vl.picks_for_venue(db, venue_id)
+    out, index = [], {}
+    for r in rows:
+        gid = int(r["gig_id"])
+        if gid not in index:
+            index[gid] = {
+                "gig_id": gid, "date": r["date"],
+                "start_time": r["start_time"], "title": r["title"],
+                "is_draft": bool(int(r["is_draft"] or 0)),
+                "picks": [],
+            }
+            out.append(index[gid])
+        index[gid]["picks"].append({
+            "artist_id": int(r["artist_id"]),
+            "artist_name": r["artist_name"],
+            "slot_id": r["picked_slot_id"],
+            "slot_number": r["slot_number"],
+            "slot_start": r["slot_start"], "slot_end": r["slot_end"],
+            "slot_status": r["slot_status"],
+            "picked_at": r["picked_at"],
+        })
+    return {
+        "venue_id": venue_id,
+        "gig_count": len(out),
+        "pick_count": len(rows),
+        # A draft among the picks is the one thing Finalize will refuse,
+        # so the screen has to be able to say so BEFORE the venue presses
+        # it rather than report it afterwards.
+        "draft_gig_count": sum(1 for g in out if g["is_draft"]),
+        "gigs": out,
+    }
+
+
+@router.post("/api/venues/{venue_id}/lineup/pick")
+def post_pick(venue_id: int, data: dict, user=Depends(get_current_user),
+              db=Depends(get_db)):
+    """Record a pick. Sends nothing — see the service's state machine."""
+    check_venue_access(db, venue_id, user.id)
+    try:
+        gig_id = int(data.get("gig_id"))
+        artist_id = int(data.get("artist_id"))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "gig_id and artist_id are required.")
+    slot_id = data.get("slot_id")
+    try:
+        slot_id = int(slot_id) if slot_id not in (None, "") else None
+    except (TypeError, ValueError):
+        raise HTTPException(400, "slot_id must be a number.")
+    try:
+        out = vl.pick(db, venue_id, gig_id, artist_id, slot_id=slot_id)
+    except vl.LineupError as e:
+        db.rollback()
+        raise _unwrap(e)
+    db.commit()
+    return out
+
+
+@router.post("/api/venues/{venue_id}/lineup/unpick")
+def post_unpick(venue_id: int, data: dict, user=Depends(get_current_user),
+                db=Depends(get_db)):
+    """Undo a pick. The act stays available and is told nothing."""
+    check_venue_access(db, venue_id, user.id)
+    try:
+        gig_id = int(data.get("gig_id"))
+        artist_id = int(data.get("artist_id"))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "gig_id and artist_id are required.")
+    try:
+        out = vl.unpick(db, venue_id, gig_id, artist_id)
+    except vl.LineupError as e:
+        db.rollback()
+        raise _unwrap(e)
+    db.commit()
+    return out
+
+
+@router.post("/api/venues/{venue_id}/lineup/finalize")
+def post_finalize(venue_id: int, data: dict = None,
+                  user=Depends(get_current_user), db=Depends(get_db)):
+    """Send the offers. The one call in this feature that reaches a user.
+
+    `gig_ids` limits it to some nights; omitted, it finalizes everything
+    picked, which is the *"Finalize Calendar"* button.
+
+    The report is returned whole, skipped rows included, because a
+    Finalize that quietly sends nine of twelve is this feature's worst
+    failure and the venue has to see it in the same response.
+    """
+    check_venue_access(db, venue_id, user.id)
+
+    # Obligation-creating: an accepted offer is a booking the venue is
+    # charged for. Same gate as posting a gig -- see the module docstring
+    # for why picking is not gated and this is.
+    from backend.services.venue_suspension import block_if_suspended
+    block_if_suspended(db, venue_id, action="finalize a line-up")
+
+    gig_ids = (data or {}).get("gig_ids") or None
+    if gig_ids is not None:
+        try:
+            gig_ids = [int(g) for g in gig_ids]
+        except (TypeError, ValueError):
+            raise HTTPException(400, "gig_ids must be a list of gig ids.")
+        if not gig_ids:
+            gig_ids = None
+
+    rep = vl.finalize(db, venue_id, gig_ids=gig_ids)
+    logger.info(f"[LINEUP] venue={venue_id} finalize sent={rep['sent_count']} "
+                f"skipped={rep['skipped_count']} errors={rep['error_count']}")
+    return rep

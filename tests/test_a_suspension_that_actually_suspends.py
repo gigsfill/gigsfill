@@ -2256,3 +2256,112 @@ def test_the_fragment_fallbacks_still_get_the_shell():
                 f"line {node.lineno}: fallback looks like a full template")
             checked += 1
     assert checked == len(_PAYMENT_TROUBLE_TEMPLATES)
+
+
+# ══════════════════════════════════════════════════════════════════════
+# 13. Phase 3 of venue-controlled booking (2026-11-20)
+#
+# `GATED` above parses `routes/gigs.py`, so the line-up routes need
+# their own pin rather than a name in that set. Same rule applied:
+# the gate belongs on the endpoint that commits the venue to paying.
+# ══════════════════════════════════════════════════════════════════════
+
+LINEUP_GATED = {
+    # An accepted offer is a booking the venue is charged for, so this
+    # is the same obligation `create_gig` carries.
+    "post_finalize",
+}
+
+LINEUP_UNGATED = {
+    # A pick sends nothing and can be undone -- it is a note the venue
+    # makes to itself. Gating it would stop a suspended venue doing the
+    # planning it will finalize once it has paid, which is the same
+    # reasoning that keeps cancelling and contract signing open.
+    "post_pick",
+    "post_unpick",
+    "get_picks",
+}
+
+
+@pytest.fixture(scope="module")
+def lineup_tree():
+    return ast.parse(
+        (ROOT / "backend" / "routes" / "venue_lineup.py").read_text())
+
+
+def _lineup_fn_calls_gate(tree, name):
+    """`_fn_calls_gate` for the line-up module.
+
+    A near-copy, and the reason is in its error message: the shared one
+    reports *"not in routes/gigs.py any more"*, which would send the next
+    reader to the wrong file.
+    """
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                and node.name == name:
+            for inner in ast.walk(node):
+                if isinstance(inner, ast.Call) and isinstance(inner.func, ast.Name):
+                    if inner.func.id in _GATE_NAMES:
+                        return True
+            return False
+    raise AssertionError(f"{name} is not in routes/venue_lineup.py any more")
+
+
+@pytest.mark.parametrize("fn", sorted(LINEUP_GATED))
+def test_the_lineup_endpoint_checks_the_suspension(lineup_tree, fn):
+    assert _lineup_fn_calls_gate(lineup_tree, fn), (
+        f"{fn} commits the venue to paying and does not check the "
+        f"suspension")
+
+
+@pytest.mark.parametrize("fn", sorted(LINEUP_UNGATED))
+def test_the_lineup_planning_endpoints_stay_open(lineup_tree, fn):
+    assert not _lineup_fn_calls_gate(lineup_tree, fn), (
+        f"{fn} sends nothing and commits nothing; gating it walls off "
+        f"planning a suspended venue is allowed to do")
+
+
+def test_every_lineup_route_is_accounted_for(lineup_tree):
+    """The drift guard. A fifth endpoint added to that module lands in
+    neither set and fails here, which is the only thing that makes the
+    two lists above mean anything."""
+    named = LINEUP_GATED | LINEUP_UNGATED
+    found = set()
+    for node in ast.walk(lineup_tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for dec in node.decorator_list:
+                src = ast.dump(dec)
+                if "router" in src and ("api/venues" in src or "lineup" in src):
+                    found.add(node.name)
+    assert found, "no routes found — this test is stale"
+    assert found == named, (
+        f"unaccounted line-up routes: {sorted(found - named)}; "
+        f"stale entries: {sorted(named - found)}")
+
+
+def test_a_pick_cannot_reach_a_user(lineup_tree):
+    """The owner's requirement, asserted at the layer that could break
+    it: *"they shouldn't receive any confirmation until Aztec says this
+    schedule is final."*
+
+    `post_pick` and `post_unpick` must not reach a sender. Checked by
+    name rather than by behavior here because the behavioral version
+    lives in `tests/test_venue_lineup.py::test_picking_sends_nothing`;
+    this one catches someone wiring a notification into the route
+    instead of the service, where that test would not look.
+    """
+    senders = {"send_booking_emails", "send_cancellation_emails",
+               "notify_entity", "create_notification", "_send_html_email",
+               "_send_hold_offer_email", "send_next_hold_offer",
+               "notify_gig_booked", "notify_gig_edited"}
+    for fn in ("post_pick", "post_unpick"):
+        for node in ast.walk(lineup_tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                    and node.name == fn:
+                for inner in ast.walk(node):
+                    if isinstance(inner, ast.Call):
+                        nm = getattr(inner.func, "id", None) or \
+                             getattr(inner.func, "attr", None)
+                        assert nm not in senders, (
+                            f"{fn} calls {nm} — picking is supposed to be "
+                            f"silent")

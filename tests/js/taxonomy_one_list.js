@@ -133,6 +133,59 @@ console.log('\n— the signup page is hand-written markup, so pin it —');
         repVals.join(', '));
 }
 
+console.log('\n— the Add Artist modal renders, it does not hard-code —');
+{
+  // 2026-11-20. This page was the SIXTH copy of the Styles list and the
+  // only one this file did not scan, so it drifted unnoticed: it still
+  // offered `Indie`, retired on 2026-11-19, and never offered `Rap`,
+  // which replaced it. A new act tagged `Indie` could match no gig and
+  // opened Search Gigs on a blank calendar, because the filter seeds
+  // from the act's own styles and finds no pill to activate.
+  //
+  // It renders from GF_STYLES / GF_REPERTOIRE now, so the check is that
+  // there is nothing left to drift.
+  const html = read('app/user-profile.html');
+  check('it loads gf-taxonomy.js', html.includes('gf-taxonomy.js'));
+  // Compare the SCRIPT TAGS, not the first mention of each name: both
+  // files are named in comments higher up the page, and a bare indexOf
+  // compares against prose.
+  const _tagAt = (f) => {
+    const m = html.match(new RegExp('<script[^>]+src="[^"]*' + f + '[^"]*"'));
+    return m ? html.indexOf(m[0]) : -1;
+  };
+  check('before user-profile.js, which renders from it',
+        _tagAt('gf-taxonomy\\.js') > -1
+        && _tagAt('user-profile\\.js') > -1
+        && _tagAt('gf-taxonomy\\.js') < _tagAt('user-profile\\.js'),
+        'taxonomy@' + _tagAt('gf-taxonomy\\.js')
+        + ' profile@' + _tagAt('user-profile\\.js'));
+  check('no hand-written style checkboxes remain',
+        !/name="modal_artist_style"[^>]*value="/.test(html),
+        (html.match(/name="modal_artist_style"[^>]*value="[^"]*"/g) || []).join(', '));
+  check('no hand-written lineup checkboxes remain',
+        !/name="modal_band_format"[^>]*value="/.test(html));
+  check('no hand-written repertoire checkboxes remain',
+        !/name="modal_artist_repertoire"[^>]*value="/.test(html));
+  for (const id of ['modal_stylesOptions', 'modal_lineupOptions',
+                    'modal_repertoireOptions']) {
+    check('it has the ' + id + ' container to render into',
+          html.includes('id="' + id + '"'));
+  }
+  // The retired value must not come back anywhere on the page.
+  check('the page does not mention the retired Indie',
+        !/value="Indie"/.test(html));
+
+  // And the renderer reads the globals rather than a literal list.
+  const js = read('app/static/js/user-profile.js');
+  check('the renderer reads window.GF_STYLES', js.includes('window.GF_STYLES'));
+  check('the renderer reads window.GF_REPERTOIRE',
+        js.includes('window.GF_REPERTOIRE'));
+  check('the modal sends repertoire', /repertoire:\s*repertoire/.test(js));
+  check('the modal sends tribute_to', /tribute_to:\s*tributeTo/.test(js));
+  check('the modal sends has_own_equipment',
+        js.includes('has_own_equipment:'));
+}
+
 console.log('\n— the helpers canonicalise —');
 {
   check('list() drops a value that is not offered',

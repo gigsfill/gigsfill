@@ -672,6 +672,24 @@ def send_cancellation_emails(db, gig_details: dict, cancellation_reason: str = "
                         JOIN artists a ON a.id = w.artist_id
                         WHERE w.gig_id = :gid
                           AND (w.offer_declined = 0 OR w.offer_declined IS NULL)
+                          -- 2026-11-20: must match what
+                          -- `_send_sequential_offer` will actually offer.
+                          -- This paragraph PROMISES things -- "an email
+                          -- was sent to X, they have until 4:43 PM",
+                          -- "we will automatically contact Y, Z" -- and
+                          -- with availability or hold rows counted here
+                          -- not one of those sentences was true: that
+                          -- sender filters them out, so nobody was
+                          -- emailed and nobody would be. At a
+                          -- hand-booking venue, whose whole premise is
+                          -- that IT picks, the venue would read that the
+                          -- platform is working a queue and wait.
+                          --
+                          -- Counting them for the venue is fine; the
+                          -- `booking_mode` docstring is right that the
+                          -- rows are useful to it. Announcing offers to
+                          -- them is not.
+                          AND (w.source IS NULL OR w.source = 'cancellation')
                         ORDER BY w.id ASC
                     """),
                     {"gid": gig_id}

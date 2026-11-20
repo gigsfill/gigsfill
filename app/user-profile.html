@@ -822,63 +822,56 @@
             <option value="Karaoke MC">Karaoke MC</option>
           </select>
         </div>
-        <div id="modal_bandFormatsField" class="field" style="display: none;">
-          <label class="required">Styles (select at least one)</label>
-          <div style="display: flex; gap: 16px; flex-wrap: wrap; margin-top: 8px;">
-            <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
-              <input type="checkbox" name="modal_artist_style" value="Country">
-              <span>Country</span>
-            </label>
-            <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
-              <input type="checkbox" name="modal_artist_style" value="Hip-Hop">
-              <span>Hip-Hop</span>
-            </label>
-            <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
-              <input type="checkbox" name="modal_artist_style" value="Indie">
-              <span>Indie</span>
-            </label>
-            <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
-              <input type="checkbox" name="modal_artist_style" value="Jazz">
-              <span>Jazz</span>
-            </label>
-            <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
-              <input type="checkbox" name="modal_artist_style" value="Latin">
-              <span>Latin</span>
-            </label>
-            <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
-              <input type="checkbox" name="modal_artist_style" value="Pop">
-              <span>Pop</span>
-            </label>
-            <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
-              <input type="checkbox" name="modal_artist_style" value="Reggae">
-              <span>Reggae</span>
-            </label>
-            <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
-              <input type="checkbox" name="modal_artist_style" value="Rock">
-              <span>Rock</span>
-            </label>
-          </div>
-        </div>
+        <!-- 2026-11-20: these three lists are RENDERED from
+             `gf-taxonomy.js`, not written out here.
+             
+             They used to be hand-written markup and had drifted: the
+             Styles list still offered `Indie`, which the owner retired
+             on 2026-11-19, and did not offer `Rap`, which replaced it.
+             A new act ticking Indie got a style no gig can carry -- so
+             no blast could ever match them, and Search Gigs opened on a
+             BLANK calendar, because the filter seeds from the act's own
+             styles and `_liveBandBlocked` turns true when none of them
+             resolve to a pill. Their first view of the product, with
+             nothing on screen to explain it.
+             
+             CLAUDE.md: the option lists live in `gf-taxonomy.js` and
+             `services/gig_pay.py` and NOWHERE else. This page was the
+             sixth copy, and the only one `tests/js/taxonomy_one_list.js`
+             did not scan. It does now.
+             
+             Order is the platform's: Lineup -> Repertoire -> Styles. -->
         <div id="modal_lineupField" class="field" style="display: none;">
           <label class="required">Lineup (select at least one)</label>
-          <div style="display: flex; gap: 16px; flex-wrap: wrap; margin-top: 8px;">
-            <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
-              <input type="checkbox" name="modal_band_format" value="Solo">
-              <span>Solo</span>
-            </label>
-            <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
-              <input type="checkbox" name="modal_band_format" value="Duo">
-              <span>Duo</span>
-            </label>
-            <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
-              <input type="checkbox" name="modal_band_format" value="Trio">
-              <span>Trio</span>
-            </label>
-            <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
-              <input type="checkbox" name="modal_band_format" value="Full Band">
-              <span>Full Band</span>
-            </label>
+          <div id="modal_lineupOptions"
+               style="display:flex;gap:16px;flex-wrap:wrap;margin-top:8px;"></div>
+        </div>
+        <div id="modal_repertoireField" class="field" style="display: none;">
+          <label class="required">Repertoire (select at least one)</label>
+          <div id="modal_repertoireOptions"
+               style="display:flex;gap:16px;flex-wrap:wrap;margin-top:8px;"></div>
+          <div id="modal_tributeToWrap" class="field"
+               style="display:none;margin-top:8px;">
+            <input type="text" id="modal_tributeTo" maxlength="120"
+                   placeholder="Tribute to… (e.g. Tom Petty)">
           </div>
+        </div>
+        <div id="modal_bandFormatsField" class="field" style="display: none;">
+          <label class="required">Styles (select at least one)</label>
+          <div id="modal_stylesOptions"
+               style="display:flex;gap:16px;flex-wrap:wrap;margin-top:8px;"></div>
+        </div>
+        <div class="field">
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+            <input type="checkbox" id="modal_hasOwnEquipment">
+            <span>We bring our own PA / equipment</span>
+          </label>
+          <!-- Unreachable from this modal until 2026-11-20, while the
+               signup page had it. A venue slot with
+               `requires_equipment = 1` filters out every act whose
+               `has_own_equipment` is 0, so an MC added here was
+               silently excluded from the only gigs that gate exists
+               for, with no way to say otherwise from the create flow. -->
         </div>
         <div class="field">
           <label class="required">City</label>
@@ -1124,12 +1117,16 @@
   </div>
 
   <script src="/app/static/js/modals.js?v=3"></script>
-  <script src="/app/static/js/gf-modals.js?v=14"></script>
+  <script src="/app/static/js/gf-modals.js?v=15"></script>
   <script src="/app/static/js/city-autocomplete.js?v=3"></script>
   <script src="/app/static/js/gf-date-picker.js?v=1"></script>
-  <script src="/app/static/js/user-profile.js?v=29"></script>
+  <!-- The one definition of Lineup / Repertoire / Styles on the
+       client. Must load BEFORE user-profile.js, which renders the
+       Add Artist modal's checkboxes from it. -->
+  <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
+  <script src="/app/static/js/user-profile.js?v=30"></script>
   <script src="/app/static/js/user-affiliate.js?v=14"></script>
-  <script src="/app/static/js/band-calendar.js?v=42"></script>
+  <script src="/app/static/js/band-calendar.js?v=43"></script>
   <script>
     // Days marked here are global (artist_id 0 server-side), which is
     // what "every band you play in" means.

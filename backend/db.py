@@ -4371,6 +4371,26 @@ def setup_database():
         # These are reorderable + removable; rows with added=0 (the
         # original waitlist set at gig creation time) are locked.
         "added_post_creation INTEGER DEFAULT 0",
+        # 2026-11-20, Phase 3 of venue-controlled booking. A hand-booking
+        # venue reads its `source='availability'` rows and PICKS who
+        # plays each night -- silently, over days, revisable -- and only
+        # then presses Finalize. The owner's hardest requirement is that
+        # *"they shouldn't receive any confirmation until Aztec says this
+        # schedule is final"*, so picking has to be a stored decision
+        # that sends nothing.
+        #
+        # These three columns are that state, and they are additive and
+        # inert by the same argument that made `source='availability'`
+        # inert: nothing else in the codebase reads them. `picked_at`
+        # NULL means "raised their hand, not chosen". `finalized_at`
+        # records the moment the row stopped being a private intention
+        # and became a real offer -- at which point `source` flips to
+        # 'hold' and the existing hold machinery owns it.
+        #
+        # See backend/services/venue_lineup.py for the state machine.
+        "picked_at DATETIME",
+        "picked_slot_id INTEGER",
+        "finalized_at DATETIME",
     ])
 
     # gig_cancelled_artists (May 2026 part 9):

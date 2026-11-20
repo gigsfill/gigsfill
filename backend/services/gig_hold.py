@@ -319,7 +319,7 @@ def respond_to_hold_offer(db, token: str, action: str, slot_id: Optional[int] = 
         text("""SELECT wl.id as wl_id, wl.gig_id, wl.artist_id, wl.offer_expires_at,
                        wl.offer_declined, wl.notified_at,
                        g.hold_status, g.status as gig_status, g.is_multi_slot,
-                       g.venue_id
+                       g.venue_id, COALESCE(g.is_draft, 0) as is_draft
                 FROM gig_waitlist wl
                 JOIN gigs g ON g.id = wl.gig_id
                 WHERE wl.offer_token = :tok AND wl.source = 'hold'
@@ -328,6 +328,22 @@ def respond_to_hold_offer(db, token: str, action: str, slot_id: Optional[int] = 
     ).mappings().first()
     if not row:
         return {"ok": False, "message": "This offer link isn't valid. It may have been replaced by a newer offer."}
+    # 2026-11-20: the FOURTH booking door. CLAUDE.md names three --
+    # `book_gig`, `book_slot`, `book_with_contract` -- and this token
+    # endpoint is a fourth, which is why it had no draft gate and an
+    # artist could book an unpublished gig through it. It cannot raise
+    # `block_if_draft`'s 404: this handler answers a link in an email and
+    # returns a rendered message, so it says so in the shape its own
+    # caller already understands.
+    if int(row["is_draft"] or 0):
+        logger.warning(
+            f"[HOLD] refused accept on DRAFT gig={row['gig_id']} "
+            f"artist={row['artist_id']}")
+        return {"ok": False,
+                "message": "This date isn't open yet — the venue is still "
+                           "putting its calendar together. Your offer is "
+                           "still held; they'll be in touch when it goes "
+                           "live."}
     if row["offer_declined"]:
         return {"ok": False, "message": "You already responded to this offer."}
     # Token expired?
@@ -817,6 +833,11 @@ def process_hold_offers(db):
     and `send_next_hold_offer` for per-gig rows.
     """
     from sqlalchemy import text
+    # One rule, one place: the draft predicate comes from
+    # `gig_visibility.published_sql`, not written out -- what
+    # `tests/test_draft_gigs.py::test_the_rule_is_defined_once` enforces.
+    from backend.services.gig_visibility import published_sql as _gv_ps
+    _gv_pub_hold = _gv_ps('g')
     # 1. Reminders. Group reminders by (offer_token, artist_id) so a
     #    series offer triggers ONE reminder email (not 26 for a 26-week
     #    series). Per-gig offers each have a unique token so they
@@ -827,7 +848,7 @@ def process_hold_offers(db):
     from datetime import datetime as _dt, timedelta as _td
     _now = _dt.utcnow()
     raw_reminders = db.execute(
-        text("""SELECT wl.offer_token, wl.artist_id,
+        text(f"""SELECT wl.offer_token, wl.artist_id,
                        MIN(wl.gig_id) as gig_id,
                        MIN(wl.offer_sent_at) as offer_sent_at,
                        MIN(wl.offer_expires_at) as offer_expires_at,
@@ -836,6 +857,15 @@ def process_hold_offers(db):
                 FROM gig_waitlist wl
                 JOIN gigs g ON g.id = wl.gig_id
                 WHERE wl.source = 'hold'
+                  -- 2026-11-20: a draft's hold must not be WORKED, not
+                  -- just not started. Once an offer was in flight on an
+                  -- unpublished gig this sweep sent the 12-hour reminder,
+                  -- then on expiry auto-declined and advanced to the next
+                  -- act with another email -- indefinitely, for a gig
+                  -- none of them can see. Deferring the kickoff closes
+                  -- the front door; this closes the one the sweep opens
+                  -- every hour.
+                  {_gv_pub_hold}
                   AND wl.offer_sent = 1
                   AND wl.offer_declined = 0
                   AND wl.reminder_sent_at IS NULL
@@ -889,12 +919,21 @@ def process_hold_offers(db):
     # winner) collides with `gig_waitlist.artist_id` and SQLite rejects
     # the unqualified SELECT. Same shape as the reminder query above.
     expired = db.execute(
-        text("""SELECT wl.offer_token, wl.artist_id,
+        text(f"""SELECT wl.offer_token, wl.artist_id,
                        MIN(wl.gig_id) as gig_id,
                        MAX(g.recurring_group_id) as recurring_group_id
                 FROM gig_waitlist wl
                 JOIN gigs g ON g.id = wl.gig_id
                 WHERE wl.source = 'hold'
+                  -- 2026-11-20: a draft's hold must not be WORKED, not
+                  -- just not started. Once an offer was in flight on an
+                  -- unpublished gig this sweep sent the 12-hour reminder,
+                  -- then on expiry auto-declined and advanced to the next
+                  -- act with another email -- indefinitely, for a gig
+                  -- none of them can see. Deferring the kickoff closes
+                  -- the front door; this closes the one the sweep opens
+                  -- every hour.
+                  {_gv_pub_hold}
                   AND wl.offer_sent = 1
                   AND wl.offer_declined = 0
                   AND wl.offer_expires_at <= CURRENT_TIMESTAMP
@@ -997,6 +1036,15 @@ def _list_open_hold_slots(db, gig_id: int):
                        deal_type, door_pct, guarantee_cents,
                        COALESCE(apply_override, 0) as apply_override,
                        artist_type, band_formats, styles,
+                       -- 2026-11-20: `_artist_matches_slot` reads this, and
+                       -- without it in the projection `.get()` returned None,
+                       -- so the gate never applied and the hold path ignored
+                       -- a venue's equipment requirement outright. Every
+                       -- sibling matcher selects it (scheduler.py x3,
+                       -- open_gig_digest, gig_reminders); this was the one
+                       -- that did not. No slot has ever set the flag, which
+                       -- is why it never showed.
+                       COALESCE(requires_equipment, 0) AS requires_equipment,
                        pay_solo, pay_duo, pay_trio, pay_full_band
                 FROM gig_slots WHERE gig_id = :gid AND status = 'open'
                 ORDER BY slot_number ASC"""),
@@ -1064,7 +1112,10 @@ def _list_matching_open_slots(db, gig_id: int, artist_id: int):
     _artist_matches_slot. Returns the list (possibly empty)."""
     from sqlalchemy import text
     artist = db.execute(
-        text("""SELECT id, artist_type, band_formats, styles
+        text("""SELECT id, artist_type, band_formats, styles,
+                       -- The other half of the same gate; see
+                       -- `_list_open_hold_slots`.
+                       COALESCE(has_own_equipment, 0) AS has_own_equipment
                 FROM artists WHERE id = :aid"""),
         {"aid": artist_id}
     ).mappings().first()
@@ -1819,6 +1870,24 @@ def start_series_hold(db, recurring_group_id: str,
         {"rgid": recurring_group_id}
     ).mappings().all()
     if not open_types:
+        return []
+    # 2026-11-20: a drafted series must not send its bundled offer, for
+    # the same reason a drafted single gig must not. `create_gig` defers
+    # the kickoff and `_publish_gig_ids` fires it; this is the belt for
+    # the OTHER caller, the `/api/series/{id}/hold/start` endpoint the
+    # frontend hits after POSTing every occurrence -- which it does
+    # whether or not the venue ticked Save as Draft.
+    _drafted = db.execute(
+        text("""SELECT COUNT(*) FROM gigs
+                WHERE recurring_group_id = :rgid
+                  AND COALESCE(is_draft, 0) = 1"""),
+        {"rgid": recurring_group_id}
+    ).scalar() or 0
+    if int(_drafted):
+        logger.info(
+            f"[HOLD] series {recurring_group_id} is still a draft "
+            f"({_drafted} unpublished) — deferring the bundled offer "
+            f"until publish")
         return []
     offered = []
     for ot in open_types:

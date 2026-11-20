@@ -112,8 +112,18 @@ def platform_today(tz=None, now=None):
     return now.astimezone(tz).strftime("%Y-%m-%d")
 
 
-def venue_today(conn, venue_id, tz=None):
+def venue_today(conn, venue_id, tz=None, now=None):
     """Today's date in THIS VENUE's timezone, as 'YYYY-MM-DD'.
+
+    `now` is injectable for the same reason `platform_today`'s is, and it
+    was missing until 2026-11-20 -- which left the one thing this
+    function exists for with no coverage at all. Every caller's tests
+    pinned the ANSWER (`today=...`) instead of the clock, so
+    `venue_today` itself was never executed by the suite and a mutant
+    replacing it with `datetime.utcnow()` survived. That is CLAUDE.md's
+    *"a vacuously-passing test is the same mistake inverted"*: the
+    injection added to make the tests deterministic had removed the only
+    thing under test.
 
     Every gig in `_warn_artists_on_upcoming_gigs` belongs to one venue, so
     the venue's own clock is the correct one -- the same reason the radius
@@ -148,7 +158,7 @@ def venue_today(conn, venue_id, tz=None):
             zone = ZoneInfo(name)
         except Exception:
             zone = None
-    return platform_today(zone or tz)
+    return platform_today(zone or tz, now=now)
 
 
 def get_payout_time():
@@ -3622,7 +3632,7 @@ def _send_transfer_failed_emails(conn, txn, venue_id):
 DRAFT_REMINDER_WINDOW_DAYS = 28
 
 
-def remind_unpublished_drafts(conn, tz=None, today=None):
+def remind_unpublished_drafts(conn, tz=None, today=None, now=None):
     """Email each venue whose unpublished gigs are getting close.
 
     Hourly-safe. `_claim_once` keys on (soonest draft gig, week), so a
@@ -3678,7 +3688,12 @@ def remind_unpublished_drafts(conn, tz=None, today=None):
     for vrow in venues:
         venue_id = vrow[0]
         try:
-            v_today = today or venue_today(conn, venue_id, tz=tz)
+            # `now` rather than `today`: pinning the clock exercises
+            # `venue_today`, pinning the answer skips it. Both are
+            # accepted -- `today` stays for the tests that only need a
+            # fixed date -- but the clock is what the three-clocks rule
+            # is about, so it is the one a new test should use.
+            v_today = today or venue_today(conn, venue_id, tz=tz, now=now)
             cutoff = (datetime.strptime(v_today, "%Y-%m-%d")
                       + timedelta(days=DRAFT_REMINDER_WINDOW_DAYS)
                       ).strftime("%Y-%m-%d")

@@ -124,8 +124,51 @@ def venue_books_for_gig(db, gig_id) -> bool:
     return venue_books(db, row["venue_id"])
 
 
-def block_direct_booking(db, gig_id):
+def hold_invited(db, gig_id, hold_token) -> bool:
+    """True when this token is a real, live hold offer on this gig.
+
+    The venue chose this act, so the booking that follows is the
+    VENUE's, not a direct booking -- which is why it has to be exempt
+    from `block_direct_booking`. Verified rather than trusted: a token
+    that does not match an undeclined `source='hold'` row on this gig
+    exempts nothing, or the parameter would just be a bypass.
+    """
+    from sqlalchemy import text
+    if not hold_token:
+        return False
+    try:
+        row = db.execute(
+            text("""SELECT 1 FROM gig_waitlist
+                    WHERE gig_id = :gid
+                      AND offer_token = :tok
+                      AND source = 'hold'
+                      AND (offer_declined = 0 OR offer_declined IS NULL)
+                    LIMIT 1"""),
+            {"gid": gig_id, "tok": str(hold_token)}
+        ).first()
+    except Exception as e:
+        # Falls CLOSED here, unlike the gate itself: this function only
+        # ever widens what is allowed, so being unable to answer must
+        # not hand out an exemption.
+        logger.warning(f"hold_invited lookup failed gig={gig_id}: {e}")
+        return False
+    return bool(row)
+
+
+def block_direct_booking(db, gig_id, hold_token=None):
     """Refuse an artist's attempt to book a hand-booked venue's gig.
+
+    `hold_token`, when it checks out, means the venue INVITED this act --
+    so the gate stands aside. Without that, 2026-11-20: at a
+    hand-booking venue that also requires a contract, the hold flow is
+    the only way the venue can book anyone, and it runs through
+    `book_with_contract` -- where this gate fired first and told the act
+    the venue had hand-picked, *after they had signed*, to "mark yourself
+    available for this date". The venue's own pick, refused by the gate
+    meant to protect its right to pick.
+    
+    The exemption lives here rather than at the call site because this
+    gate is on all three doors and the next one added should inherit it.
 
     409 rather than 403: nothing is wrong with who they are or what they
     asked for, it is the state of this venue that makes the request
@@ -141,6 +184,8 @@ def block_direct_booking(db, gig_id):
     Falls OPEN on failure; see the module docstring for why.
     """
     from fastapi import HTTPException
+    if hold_invited(db, gig_id, hold_token):
+        return
     try:
         blocked = venue_books_for_gig(db, gig_id)
     except Exception as e:

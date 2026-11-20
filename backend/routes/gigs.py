@@ -1589,7 +1589,18 @@ def create_gig(venue_id: int, data: dict, user=Depends(get_current_user), db=Dep
                     # to 'active' so the gig is hidden from public search
                     # while staging. The series-start endpoint generates
                     # the shared offer token and fires the bundled email.
-                    defer_kickoff=bool(data.get("is_recurring")),
+                    #
+                    # 2026-11-20: a DRAFT defers for the same reason it
+                    # fires no blast. The hold pipeline was a side-channel
+                    # around the draft rule -- `create_hold_waitlist` put
+                    # the first artist "on the clock" and emailed them an
+                    # offer for a gig no artist can see, whose accept link
+                    # `block_if_draft` then refuses. The rows are still
+                    # staged, so the venue's hold list survives the draft;
+                    # `_publish_gig_ids` fires the rotation on publish,
+                    # exactly as it fires the catch-up blast.
+                    defer_kickoff=bool(data.get("is_recurring"))
+                                  or bool(_is_draft_req),
                 )
             except Exception as _he:
                 # Hold setup failure shouldn't kill the gig creation —
@@ -3886,7 +3897,21 @@ async def cancel_gig(gig_id: int, request: Request, db=Depends(get_db), user=Dep
                 {"gid": gig_id, "aid": aid}
             )
             db.execute(
-                text("UPDATE gig_waitlist SET offer_declined = 1 WHERE gig_id = :gid AND artist_id = :aid"),
+                text("""UPDATE gig_waitlist SET offer_declined = 1
+                        WHERE gig_id = :gid AND artist_id = :aid
+                          -- 2026-11-20: NOT an availability row.
+                          -- An act can hold both a booking and an
+                          -- availability row on one gig, so this
+                          -- was flagging "available" as "declined"
+                          -- -- and the board, the blasts and the
+                          -- reminders all filter `offer_declined`,
+                          -- so the act vanished with no trace.
+                          -- Wrong above all when the VENUE cancels
+                          -- its own pick to choose someone else, a
+                          -- plainly expected hand-booking move: the
+                          -- act it just un-picked disappears from
+                          -- the list it would re-pick from.
+                          AND (source IS NULL OR source = 'cancellation')"""),
                 {"gid": gig_id, "aid": aid}
             )
         # Reopen parent gig if it was booked/pending (includes pending_venue_approval from same-day bookings).
@@ -4028,7 +4053,21 @@ async def cancel_gig(gig_id: int, request: Request, db=Depends(get_db), user=Dep
                         {"gid": gig_id, "aid": _cancelled_aid_for_clear}
                     )
                     db.execute(
-                        text("UPDATE gig_waitlist SET offer_declined = 1 WHERE gig_id = :gid AND artist_id = :aid"),
+                        text("""UPDATE gig_waitlist SET offer_declined = 1
+                        WHERE gig_id = :gid AND artist_id = :aid
+                          -- 2026-11-20: NOT an availability row.
+                          -- An act can hold both a booking and an
+                          -- availability row on one gig, so this
+                          -- was flagging "available" as "declined"
+                          -- -- and the board, the blasts and the
+                          -- reminders all filter `offer_declined`,
+                          -- so the act vanished with no trace.
+                          -- Wrong above all when the VENUE cancels
+                          -- its own pick to choose someone else, a
+                          -- plainly expected hand-booking move: the
+                          -- act it just un-picked disappears from
+                          -- the list it would re-pick from.
+                          AND (source IS NULL OR source = 'cancellation')"""),
                         {"gid": gig_id, "aid": _cancelled_aid_for_clear}
                     )
                 except Exception as _wl_e:
@@ -7340,7 +7379,21 @@ def cancel_slot(
             {"gid": gig_id, "aid": slot["artist_id"]}
         )
         db.execute(
-            text("UPDATE gig_waitlist SET offer_declined = 1 WHERE gig_id = :gid AND artist_id = :aid"),
+            text("""UPDATE gig_waitlist SET offer_declined = 1
+                        WHERE gig_id = :gid AND artist_id = :aid
+                          -- 2026-11-20: NOT an availability row.
+                          -- An act can hold both a booking and an
+                          -- availability row on one gig, so this
+                          -- was flagging "available" as "declined"
+                          -- -- and the board, the blasts and the
+                          -- reminders all filter `offer_declined`,
+                          -- so the act vanished with no trace.
+                          -- Wrong above all when the VENUE cancels
+                          -- its own pick to choose someone else, a
+                          -- plainly expected hand-booking move: the
+                          -- act it just un-picked disappears from
+                          -- the list it would re-pick from.
+                          AND (source IS NULL OR source = 'cancellation')"""),
             {"gid": gig_id, "aid": slot["artist_id"]}
         )
 
@@ -11077,15 +11130,33 @@ def start_hold(gig_id: int, data: dict,
         raise HTTPException(400,
             f"Can't add {nlist} to the hold — they're already booked on a slot of this gig.")
 
+    # 2026-11-20: the same deferral `create_gig` makes, for the same
+    # reason. This is that path done after the fact -- the venue opens a
+    # draft's bubble (deliberately fully functional, so the settings can
+    # be staged) and adds a hold list. Without this the first act in each
+    # bucket is emailed an offer, with an Accept button, for a date no
+    # artist can see and whose accept link now refuses them.
+    #
+    # `_kickoff_held_publishes` starts it on publish, so the venue's
+    # choice is kept rather than dropped.
+    from backend.services.gig_visibility import is_draft_gig as _gv_is_draft
+    _held_draft = _gv_is_draft(db, gig_id)
     create_hold_waitlist(
         db,
         gig_id=gig_id,
         artist_ids=artist_ids,
         send_email_now=bool(data.get("hold_email_artists", True)),
         offer_window_hours=int(data.get("hold_offer_window_hours") or 24),
+        defer_kickoff=_held_draft,
     )
-    logger.info(f"[HOLD] gig={gig_id} hold STARTED post-creation by user={user.id} with {len(artist_ids)} artist(s)")
-    return {"ok": True, "message": "Hold started.", "artist_count": len(artist_ids)}
+    logger.info(f"[HOLD] gig={gig_id} hold STARTED post-creation by user={user.id} "
+                f"with {len(artist_ids)} artist(s)"
+                + (" (DRAFT — staged, nothing sent)" if _held_draft else ""))
+    return {"ok": True,
+            "message": ("Hold list saved. Nothing goes out until you publish "
+                        "this gig." if _held_draft else "Hold started."),
+            "deferred": bool(_held_draft),
+            "artist_count": len(artist_ids)}
 
 
 @router.post("/api/gigs/{gig_id}/hold/release")
@@ -11798,6 +11869,13 @@ def my_hold_offers(user=Depends(get_current_user), db=Depends(get_db)):
     an offer on a Live Band + DJ multi-slot gig only sees the DJ
     slot in the banner."""
     from backend.services.gig_hold import _list_matching_open_slots, _fmt_time, _effective_pay_for_artist
+    # One rule, one place: the draft predicate comes from
+    # `gig_visibility.published_sql` rather than being written out, which
+    # is what `tests/test_draft_gigs.py::test_the_rule_is_defined_once`
+    # enforces -- a hand-written copy is correct exactly until the real
+    # one changes.
+    from backend.services.gig_visibility import published_sql as _gv_pub_sql
+    _gv_pub_hold = _gv_pub_sql('g')
     # Series-hold rows (Jul 2026 audit RED #8): exclude rows whose
     # offer_token is shared across multiple gigs — those are the
     # bundled series offers. Their sole entry point is the email
@@ -11807,7 +11885,7 @@ def my_hold_offers(user=Depends(get_current_user), db=Depends(get_db)):
     # per-gig accept (which only books a single random slot and
     # leaves the other 25 rows orphaned).
     rows = db.execute(
-        text("""SELECT wl.artist_id, wl.gig_id, wl.offer_token,
+        text(f"""SELECT wl.artist_id, wl.gig_id, wl.offer_token,
                        wl.offer_sent_at, wl.offer_expires_at,
                        a.name as artist_name,
                        g.date as gig_date, g.title as gig_title,
@@ -11821,6 +11899,13 @@ def my_hold_offers(user=Depends(get_current_user), db=Depends(get_db)):
                   AND wl.offer_sent = 1
                   AND wl.offer_declined = 0
                   AND wl.offer_expires_at > CURRENT_TIMESTAMP
+                  -- 2026-11-20: an artist's Pending Offers banner listed
+                  -- DRAFT gigs. The hold pipeline predates the draft flag
+                  -- and nothing here filtered it, so a venue staging a
+                  -- hold on an unpublished night put a live countdown in
+                  -- front of an artist for a gig they cannot otherwise
+                  -- see and whose accept link now refuses them.
+                  {_gv_pub_hold}
                   AND g.hold_status = 'active'
                   AND (a.user_id = :uid
                        OR EXISTS (SELECT 1 FROM entity_users eu
@@ -11894,8 +11979,10 @@ def my_series_hold_offers(user=Depends(get_current_user), db=Depends(get_db)):
     Added Jul 2026 (audit fix #8 — replaces the per-gig fan-out in
     the legacy banner with a single collapsed entry per series).
     """
+    from backend.services.gig_visibility import published_sql as _gv_ps
+    _gv_pub_series = _gv_ps('g')
     rows = db.execute(
-        text("""SELECT wl.artist_id, wl.offer_token,
+        text(f"""SELECT wl.artist_id, wl.offer_token,
                        MIN(wl.offer_expires_at) as expires_at,
                        a.name as artist_name,
                        v.id as venue_id, v.venue_name,
@@ -11905,6 +11992,14 @@ def my_series_hold_offers(user=Depends(get_current_user), db=Depends(get_db)):
                 JOIN gigs g ON g.id = wl.gig_id
                 JOIN venues v ON v.id = g.venue_id
                 WHERE wl.source = 'hold'
+                  -- 2026-11-20: the sibling of the bug fixed in
+                  -- `my_hold_offers`, and NOT unreachable -- that one
+                  -- excludes `recurring_group_id IS NOT NULL` and this
+                  -- one requires it, so a hold on a drafted occurrence
+                  -- of a recurring series lands here and nowhere else.
+                  -- The "build the whole year then uncheck dates"
+                  -- workflow is exactly how a drafted series arises.
+                  {_gv_pub_series}
                   AND wl.offer_sent = 1
                   AND wl.offer_declined = 0
                   AND wl.offer_expires_at > CURRENT_TIMESTAMP
@@ -12387,7 +12482,66 @@ def _publish_gig_ids(db, venue_id: int, gig_ids: list) -> int:
             fire_catchup_blasts(gid, venue_id)
         except Exception as e:
             logger.warning(f"[PUBLISH] catch-up blast failed gig={gid}: {e}")
+    _kickoff_held_publishes(db, changed)
     return len(changed)
+
+
+def _kickoff_held_publishes(db, gig_ids: list):
+    """Start the hold rotations that being a draft deferred.
+
+    A venue can set up a hold at creation -- *"offer these three acts in
+    this order"* -- and until 2026-11-20 that fired immediately even on a
+    draft, emailing an artist an offer for a gig that does not exist for
+    them. `create_gig` now defers it, which means publishing is what has
+    to start it, or the venue's hold list sits staged forever and the
+    acts it named are never asked. Same reasoning as the catch-up blast
+    directly above: a draft fires nothing, so publish fires what was
+    missed.
+
+    Per-gig isolation, and a series fires ONCE for the whole group: the
+    series path exists so a 26-week hold is one bundled email per artist
+    rather than 26, and publishing the group gig-by-gig must not undo
+    that.
+    """
+    if not gig_ids:
+        return
+    from backend.services import gig_hold
+    _series_done = set()
+    for gid in gig_ids:
+        try:
+            row = db.execute(
+                text("""SELECT g.recurring_group_id,
+                               COALESCE(g.hold_email_artists, 1) AS email_on,
+                               (SELECT COUNT(*) FROM gig_waitlist w
+                                 WHERE w.gig_id = g.id
+                                   AND w.source = 'hold'
+                                   AND w.offer_sent = 0
+                                   AND w.offer_declined = 0) AS staged,
+                               (SELECT COUNT(*) FROM gig_waitlist w2
+                                 WHERE w2.gig_id = g.id
+                                   AND w2.source = 'hold'
+                                   AND w2.offer_sent = 1) AS in_flight
+                        FROM gigs g WHERE g.id = :gid"""),
+                {"gid": int(gid)}
+            ).mappings().first()
+            if not row or not int(row["staged"] or 0):
+                continue
+            if int(row["in_flight"] or 0):
+                # Something is already on the clock for this gig -- a
+                # Phase 3 finalize, or a hold started by hand while the
+                # gig was drafted. Advancing would double-offer.
+                continue
+            _email = bool(int(row["email_on"] or 0))
+            rgid = row["recurring_group_id"]
+            if rgid:
+                if rgid in _series_done:
+                    continue
+                _series_done.add(rgid)
+                gig_hold.start_series_hold(db, rgid, send_email=_email)
+            else:
+                gig_hold.send_next_hold_offer(db, int(gid), send_email=_email)
+        except Exception as e:
+            logger.warning(f"[PUBLISH] hold kickoff failed gig={gid}: {e}")
 
 
 @router.post("/api/gigs/{gig_id}/publish")

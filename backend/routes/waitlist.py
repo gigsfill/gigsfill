@@ -148,9 +148,46 @@ def _clear_waitlist_offer_notification(db, gig_id: int, artist_id: int):
 
 
 def _has_active_waitlist(db, gig_id: int) -> bool:
-    """Return True if there are any artists on the waitlist OR with an active offer for this gig."""
+    """Return True if there is anyone this gig's waitlist can actually offer to.
+
+    **The filter is load-bearing and was missing until 2026-11-20.**
+
+    This is a GATE: `fire_cancelled_gig_blast` asks it whether to blast or
+    to work the waitlist instead. `_send_sequential_offer` is the sender
+    it defers to, and that one filters
+    `(source IS NULL OR source = 'cancellation')`. A gate that counts
+    more than its sender will offer is not a conservative gate -- it is a
+    loop:
+
+        fire_cancelled_gig_blast
+          _has_active_waitlist      -> True   (counted a row it cannot offer)
+          notify_waitlist
+            _send_sequential_offer  -> nobody
+              "exhausted"           -> emails the venue
+              fire_cancelled_gig_blast  -> round again
+
+    Nothing in that cycle changes state, so it ran until Python's
+    recursion limit: ~196 identical "Gig Unfilled" emails and Activity
+    Center rows to the venue for ONE cancellation, the `RecursionError`
+    swallowed by `notify_waitlist`'s except, and -- the part that costs
+    the venue a booking -- **the cancellation blast never fired at all**,
+    because every level returned early at the guard. The under-inclusive
+    failure that silently contacts nobody, with a flood on top.
+
+    It was always reachable with a `source='hold'` row, and never fired
+    because `gig_waitlist` is empty in production. Phase 2 made it the
+    normal case: at a hand-booking venue every published date carries
+    availability rows, so every cancellation there would have hit it.
+
+    So the general rule, which the `booking_mode` docstring got wrong by
+    reasoning only about senders: **a new `source` value is inert in a
+    sender that filters, and NOT inert in the gate that calls it.**
+    """
     count = db.execute(
-        text("SELECT COUNT(*) FROM gig_waitlist WHERE gig_id = :gid AND (offer_declined = 0 OR offer_declined IS NULL)"),
+        text("""SELECT COUNT(*) FROM gig_waitlist
+                WHERE gig_id = :gid
+                  AND (offer_declined = 0 OR offer_declined IS NULL)
+                  AND (source IS NULL OR source = 'cancellation')"""),
         {"gid": gig_id}
     ).scalar()
     if (count or 0) > 0:
@@ -208,7 +245,30 @@ def join_waitlist(gig_id: int, artist_id: int, user=Depends(get_current_user), d
     _venue_books = _bm.venue_books(db, gig["venue_id"])
 
     if _venue_books:
-        pass        # availability is the point here, booked or not
+        # Availability is the point here, so the booked/open distinction
+        # does not apply -- but 2026-11-20: skipping the status branch
+        # was skipping EVERY state check, and this branch had none of its
+        # own. A cancelled gig, a date already past, and a suspended
+        # venue's gig all accepted availability.
+        #
+        # Reachable only from a stale page or a direct POST today,
+        # because the board filters cancelled and past dates. Gated
+        # anyway, and the suspended one is the one that matters before
+        # Phase 3 ships: a suspended venue would otherwise accumulate
+        # availability rows and its picker would finalize bookings from
+        # them -- `finalize` carries the suspension gate precisely so
+        # that cannot happen, and letting the rows pile up invites the
+        # venue to plan a calendar it will be refused.
+        if (gig["status"] or "") == "cancelled":
+            raise HTTPException(409, "This gig has been cancelled.")
+        from backend.services.venue_lineup import venue_today as _v_today
+        if str(gig["date"] or "") < _v_today(db, gig["venue_id"]).isoformat():
+            # The venue's own clock, bound -- `date('now')` is UTC and
+            # would call tonight's date yesterday for part of every day.
+            raise HTTPException(409, "That date has already passed.")
+        from backend.services.venue_suspension import block_if_suspended
+        block_if_suspended(db, gig["venue_id"],
+                           action="take availability", audience="artist")
     elif gig["status"] not in ("booked", "pending_contract", "awaiting_venue_contract", "pending_venue_approval"):
         # For multi-slot gigs, also allow waitlist join when some slots are taken
         has_taken_slot = db.execute(
@@ -861,8 +921,15 @@ def _send_sequential_offer(db, gig_id: int, gig, hours_until: float = 999):
 
             try:
                 from backend.routes.gigs import fire_cancelled_gig_blast
+                # `skip_waitlist_check=True`: we are HERE because the
+                # waitlist was just found exhausted, so asking again is
+                # both redundant and the back-edge of the loop described
+                # in `_has_active_waitlist`. Independently sufficient to
+                # break that cycle; both fixes are in because each is
+                # right on its own terms.
                 fire_cancelled_gig_blast(db, gig_id, venue_id,
-                                         exclude_artist_id=cancelled_artist_id)
+                                         exclude_artist_id=cancelled_artist_id,
+                                         skip_waitlist_check=True)
             except Exception as blast_err:
                 logger.error(f"[WAITLIST] Post-waitlist-exhausted blast error: {blast_err}", exc_info=True)
 
@@ -1467,16 +1534,17 @@ def get_venue_availability(venue_id: int, days: int = 400,
     except (TypeError, ValueError):
         days = 400
 
-    from datetime import datetime as _dt, timedelta as _td
-    try:
-        from zoneinfo import ZoneInfo
-        _tz = ZoneInfo(get_venue_timezone_str(db, venue_id))
-        today = _dt.now(_tz).date()
-    except Exception:
-        # Falling back to the process clock is UTC, i.e. up to a day
-        # AHEAD of the venue -- so widen by one day rather than risk
-        # hiding tonight's date from them.
-        today = (_dt.utcnow() - _td(days=1)).date()
+    from datetime import timedelta as _td
+    # 2026-11-20: this was a THIRD hand-rolled copy of the same clock
+    # (`payout_scheduler.venue_today`, `venue_lineup.venue_today`, and
+    # here), written with a function-local `from datetime import ...` --
+    # so it could not be monkeypatched at module level and therefore
+    # could not be tested the way its sibling already is. A mutant
+    # replacing both branches with `utcnow().date()` -- the exact
+    # under-inclusive UTC bug CLAUDE.md warns about -- survived the whole
+    # suite. One copy, in the module that owns this feature.
+    from backend.services.venue_lineup import venue_today as _v_today
+    today = _v_today(db, venue_id)
     start, end = today.isoformat(), (today + _td(days=days)).isoformat()
 
     rows = db.execute(

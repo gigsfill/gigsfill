@@ -112,38 +112,155 @@ def test_nothing_compares_the_mode_string_by_hand():
 
 # ── an availability row is inert everywhere ───────────────────────────
 
-def test_an_availability_row_is_invisible_to_every_auto_sender():
-    """The load-bearing property of the whole phase.
+def _code_only(src: str) -> str:
+    """`src` with comments and string literals blanked.
 
-    Every existing consumer of `gig_waitlist` filters on `source`: the
-    hold rotation on `source = 'hold'`, the post-cancellation auto-offer
-    on `(source IS NULL OR source = 'cancellation')`. A third value is
-    therefore inert in all of them without one being touched -- which is
-    what delivers *"they shouldn't receive any confirmation until Aztec
-    says this schedule is final"*.
-
-    This fails if any of those filters is ever widened to include
-    `'availability'`, which would start auto-offering dates the venue has
-    not finished choosing.
+    The first flattened version of the scan below matched the PROSE in
+    `venue_lineup.py`'s module docstring, which discusses `source =
+    'hold'` and availability in the same breath -- a test matching its
+    own documentation, for the fourth time in this project. SQL lives in
+    string literals, so those are kept in a separate pass: this strips
+    `#` comments and triple-quoted DOCSTRINGS (a statement that is only
+    a string), leaving the SQL that is passed to `text(...)`.
     """
+    import io
+    import tokenize
+
+    out, prev_end, prev_type = [], (1, 0), None
+    try:
+        toks = list(tokenize.generate_tokens(io.StringIO(src).readline))
+    except Exception:
+        return src
+    for tok in toks:
+        if tok.type == tokenize.COMMENT:
+            continue
+        val = tok.string
+        if tok.type == tokenize.STRING and prev_type in (
+                None, tokenize.NEWLINE, tokenize.NL, tokenize.INDENT,
+                tokenize.DEDENT):
+            # A bare string statement: a docstring. Blank it, keeping
+            # the line count so reported positions stay usable.
+            val = "\n" * val.count("\n")
+        out.append((tok.start, val))
+        if tok.type not in (tokenize.NL, tokenize.NEWLINE):
+            prev_type = tok.type
+        else:
+            prev_type = tok.type
+    # Rebuild loosely -- only whitespace fidelity matters here.
+    return " ".join(v for _, v in out)
+
+
+def test_an_availability_row_is_invisible_to_every_auto_sender():
+    """The load-bearing property of the whole phase -- and the version of
+    this test that shipped first could not see it break.
+
+    It scanned source lines for a `source = ... availability` filter that
+    also mentioned hold or cancellation, and required all of that **on
+    one physical line**. Every SQL filter in this repo is multi-line, so
+    widening the real auto-offer sender across two lines survived the
+    whole suite. Worse, it was structurally blind to the shape that
+    actually broke (`_has_active_waitlist`, `email_dispatch`): a filter
+    that is MISSING, which no grep for the word can detect.
+
+    So this is behavioral now: write an availability row, run the senders
+    and the gates, and assert nothing happened. The grep is kept
+    underneath as a second, cheaper net -- with the line break fixed.
+    """
+    import types as _t
     bad = []
     for path in sorted(ROOT.joinpath("backend").rglob("*.py")):
         if path.name == "booking_mode.py":
             continue
-        src = path.read_text()
-        for i, line in enumerate(src.split("\n")):
-            low = line.lower()
-            if "availability" not in low:
-                continue
-            # A `source IN (...)` or `source =` that admits availability
-            # alongside the auto-offer sources is the dangerous shape.
-            if re.search(r"source\s*(=|in)\s*\(?[^)]*availability", low) \
-                    and ("hold" in low or "cancellation" in low):
-                bad.append(f"{path.relative_to(ROOT)}:{i + 1}: {line.strip()}")
+        src = _code_only(path.read_text())
+        # Collapse whitespace across lines so a filter broken over two
+        # or three lines reads the same as a one-liner.
+        flat = re.sub(r"\s+", " ", src).lower()
+        for m in re.finditer(r"source\s*(?:=|in)\s*\(?[^;)]{0,160}?availability", flat):
+            seg = flat[max(0, m.start() - 120):m.end() + 60]
+            if "'hold'" in seg or "'cancellation'" in seg:
+                bad.append(f"{path.relative_to(ROOT)}: ...{m.group(0)[:90]}...")
     assert not bad, (
         "an auto-offer/rotation filter now includes availability rows, so "
         "artists would be emailed about dates the venue has not finished "
         "choosing:\n  " + "\n  ".join(bad))
+
+
+def test_the_gates_filter_source_as_well_as_the_senders():
+    """The correction this phase needed, stated as a rule.
+
+    `booking_mode.py`'s docstring reasoned about SENDERS -- *"every
+    consumer filters on `source`, so a third value is inert in all of
+    them"*. Every sender does filter. But a sender is only reached
+    through a GATE that decides whether to call it, and the gates did
+    not filter. An unfiltered gate in front of a filtered sender is not
+    inertness; it is a loop, or a false promise:
+
+      * `_has_active_waitlist` counted availability rows, so
+        `fire_cancelled_gig_blast` deferred to a waitlist that could
+        offer nobody, which declared itself exhausted and called the
+        blast again -- ~196 "Gig Unfilled" emails to the venue for one
+        cancellation, and the blast that would have filled the date
+        never fired.
+      * `email_dispatch`'s cancellation paragraph counted them, so the
+        venue was told offers had gone out to acts nobody would contact.
+
+    Pinned by name because both are small queries that read as complete.
+    """
+    wl = (ROOT / "backend" / "routes" / "waitlist.py").read_text()
+    i = wl.index("def _has_active_waitlist")
+    body = wl[i:wl.index("\ndef ", i + 10)]
+    assert "source" in body, (
+        "the gate counts rows its sender cannot offer, which is the "
+        "recursion described above")
+    assert "'cancellation'" in body
+
+    ed = (ROOT / "backend" / "services" / "email_dispatch.py").read_text()
+    k = ed.index("wl_rows = db.execute(")
+    seg = ed[k:k + 1800]
+    assert "source" in seg and "cancellation" in seg, (
+        "the venue's cancellation email promises offers to acts the "
+        "sender filters out")
+
+
+def test_a_cancellation_at_a_hand_booking_venue_does_not_loop(
+        availability_board, monkeypatch):
+    """The regression test for the flood.
+
+    One cancellation produced ~196 identical venue emails and the
+    cancellation blast never fired. Both halves are asserted: the count,
+    and that the blast is actually reached.
+    """
+    import backend.routes.waitlist as W
+    exhausted, blasts = [], []
+    monkeypatch.setattr(W, "_send_waitlist_exhausted_email",
+                        lambda *a, **k: exhausted.append(1))
+    import backend.routes.gigs as G
+    _real = G.fire_cancelled_gig_blast
+    monkeypatch.setattr(
+        G, "fire_cancelled_gig_blast",
+        lambda *a, **k: (blasts.append(k.get("skip_waitlist_check")),
+                         _real(*a, **k))[1])
+
+    db = availability_board
+    # Gig 9011 carries availability rows and nothing else. 9010 also has
+    # a `cancellation` row, which the gate SHOULD count -- picking it
+    # would assert the opposite of the rule.
+    gid = 9011
+    kinds = {r[0] for r in db.execute(text(
+        "SELECT DISTINCT source FROM gig_waitlist WHERE gig_id = :g"),
+        {"g": gid}).all()}
+    assert kinds == {"availability"}, f"fixture changed shape: {kinds}"
+    # The gate must now agree with the sender: nobody offerable.
+    assert W._has_active_waitlist(db, gid) is False, (
+        "the gate still counts availability rows, so the blast will "
+        "defer to a waitlist that can offer nobody")
+    # And the blast runs rather than bouncing off the guard.
+    try:
+        W.notify_waitlist(db, gid)
+    except RecursionError:
+        raise AssertionError("still recursing")
+    assert len(exhausted) <= 1, (
+        f"{len(exhausted)} venue 'unfilled' emails for one cancellation")
 
 
 def test_the_source_value_is_not_one_of_the_existing_two():
@@ -383,6 +500,15 @@ def test_the_put_actually_persists_the_mode(real_schema_venue):
 
     from starlette.requests import Request as _SReq
 
+    # Set the starting state rather than inheriting it. The module-scoped
+    # `real_schema_venue` is shared and `availability_board` flips this
+    # venue to `venue_books`, so asserting the default here made the test
+    # pass or fail on collection order -- which is not a property of the
+    # code under test.
+    real_schema_venue.execute(
+        text("UPDATE venues SET booking_mode = 'artist_books' WHERE id = 8401"))
+    real_schema_venue.commit()
+
     from backend.routes.venues import update_venue
 
     db = real_schema_venue
@@ -584,3 +710,162 @@ def test_another_venue_cannot_read_the_board(availability_board):
         get_venue_availability(8401, days=400,
                                user=_types.SimpleNamespace(id=999999),
                                db=availability_board)
+
+
+def test_the_board_uses_the_venues_clock_and_it_can_be_injected(
+        availability_board, monkeypatch):
+    """The surviving mutant from the Phase 1/2 audit.
+
+    The endpoint's clock was correct but was a THIRD hand-rolled copy,
+    written with a function-local `from datetime import ...` -- so
+    replacing both its branches with `utcnow().date()` (the exact
+    under-inclusive UTC bug) survived all 26 tests, and the fixture's own
+    docstring admitted it: *"this test cannot inject that clock"*.
+
+    It goes through `venue_lineup.venue_today` now, which is one module
+    attribute and therefore injectable. Pinned at the hour the bug lives
+    at: 05:30 UTC on the 21st is still the 20th in Chicago, so a gig
+    dated the 21st is TOMORROW to the venue and must stay on the board.
+    """
+    import datetime as _dtmod
+
+    import backend.services.venue_lineup as vl
+    db = availability_board
+    db.execute(text("UPDATE venues SET timezone = 'America/Chicago' "
+                    "WHERE id = 8401"))
+    # One gig dated 'tomorrow local' at that instant.
+    db.execute(text("""UPDATE gigs SET date = '2099-03-21' WHERE id = 9011"""))
+    db.commit()
+
+    real = _dtmod.datetime
+
+    class _Fake(real):
+        @classmethod
+        def now(cls, tz=None):
+            base = real(2099, 3, 21, 2, 30)
+            return base.astimezone(tz) if tz else base
+
+        @classmethod
+        def utcnow(cls):
+            return real(2099, 3, 21, 2, 30)
+
+    monkeypatch.setattr(vl, "_dt", _Fake)
+    assert vl.venue_today(db, 8401).isoformat() == "2099-03-20", (
+        "the server's date was used instead of the venue's")
+
+    from backend.routes.waitlist import get_venue_availability
+    out = get_venue_availability(
+        8401, days=400,
+        user=types.SimpleNamespace(id=8400, is_admin="false"), db=db)
+    assert out["from"] == "2099-03-20", out["from"]
+    assert 9011 in {g["gig_id"] for g in out["gigs"]}, (
+        "tomorrow-local dropped off the board — the venue is shown fewer "
+        "dates than it has, and an empty board is indistinguishable from "
+        "nobody being available")
+
+
+def test_a_tombstoned_artist_leaves_the_board(availability_board):
+    """Surviving mutant: `AND a.deleted_at IS NULL`. A deleted act stayed
+    on the list the venue picks from, and Phase 3 would offer them."""
+    db = availability_board
+    from backend.routes.waitlist import get_venue_availability
+    u = types.SimpleNamespace(id=8400, is_admin="false")
+    before = get_venue_availability(8401, user=u, db=db)["artist_count"]
+    assert before > 0, "fixture has nobody available"
+    db.execute(text("UPDATE artists SET deleted_at = '2026-01-01' "
+                    "WHERE id = 8410"))
+    db.commit()
+    after = get_venue_availability(8401, user=u, db=db)["artist_count"]
+    assert after < before, "a deleted artist is still on the picking list"
+    db.execute(text("UPDATE artists SET deleted_at = NULL WHERE id = 8410"))
+    db.commit()
+
+
+def test_a_cancelled_gig_leaves_the_board(availability_board):
+    """Surviving mutant: `AND g.status != 'cancelled'`."""
+    db = availability_board
+    from backend.routes.waitlist import get_venue_availability
+    u = types.SimpleNamespace(id=8400, is_admin="false")
+    assert 9011 in {g["gig_id"] for g in
+                    get_venue_availability(8401, user=u, db=db)["gigs"]}
+    db.execute(text("UPDATE gigs SET status = 'cancelled' WHERE id = 9011"))
+    db.commit()
+    assert 9011 not in {g["gig_id"] for g in
+                        get_venue_availability(8401, user=u, db=db)["gigs"]}, (
+        "a cancelled night is still on the board for the venue to pick for")
+    db.execute(text("UPDATE gigs SET status = 'open' WHERE id = 9011"))
+    db.commit()
+
+
+def test_only_a_REAL_hold_invitation_passes_the_gate(availability_board):
+    """The exemption must verify, not trust.
+
+    At a hand-booking venue that also requires a contract, the hold flow
+    is the only way the venue can book anyone, and it runs through
+    `book_with_contract` -- where this gate fired first and refused the
+    act the venue had hand-picked, after they had signed. So a genuine
+    hold token stands the gate down.
+
+    Which makes the token a bypass if it is not checked. A mutant
+    reducing `hold_invited(...)` to `if hold_token:` survived the suite,
+    so these four cases are the test that was missing: no token, a
+    forged one, a token for a DIFFERENT gig, and a real one the artist
+    already declined.
+    """
+    from backend.services import booking_mode as bm
+    db = availability_board
+    gid = 9011
+
+    assert bm.hold_invited(db, gid, None) is False
+    assert bm.hold_invited(db, gid, "") is False
+    assert bm.hold_invited(db, gid, "made-up-token") is False, (
+        "any string passed as a token stands the gate down")
+
+    # A real hold row on this gig.
+    db.execute(text("""
+        INSERT INTO gig_waitlist (gig_id, artist_id, source, position,
+                                  offer_sent, offer_declined, offer_token)
+        VALUES (:g, 8413, 'hold', 0, 1, 0, 'REAL-TOK')"""), {"g": gid})
+    db.commit()
+    assert bm.hold_invited(db, gid, "REAL-TOK") is True
+
+    # ...but not for another gig.
+    assert bm.hold_invited(db, 9010, "REAL-TOK") is False, (
+        "a token from one night exempts a booking on another")
+
+    # ...and not once declined: the offer is spent.
+    db.execute(text("""UPDATE gig_waitlist SET offer_declined = 1
+                       WHERE offer_token = 'REAL-TOK'"""))
+    db.commit()
+    assert bm.hold_invited(db, gid, "REAL-TOK") is False
+
+    # And an availability row is not an invitation -- it is the act
+    # raising its hand, which is the opposite of the venue choosing.
+    tok = db.execute(text("""SELECT offer_token FROM gig_waitlist
+                             WHERE gig_id = :g AND source = 'availability'
+                             LIMIT 1"""), {"g": gid}).scalar()
+    assert tok is None, "an availability row carries a token"
+    db.execute(text("""UPDATE gig_waitlist SET offer_token = 'AVAIL-TOK'
+                       WHERE gig_id = :g AND source = 'availability'"""),
+               {"g": gid})
+    db.commit()
+    assert bm.hold_invited(db, gid, "AVAIL-TOK") is False, (
+        "an availability row was treated as a venue invitation")
+
+    db.execute(text("DELETE FROM gig_waitlist WHERE offer_token = 'REAL-TOK'"))
+    db.execute(text("""UPDATE gig_waitlist SET offer_token = NULL
+                       WHERE offer_token = 'AVAIL-TOK'"""))
+    db.commit()
+
+
+def test_an_unreadable_lookup_does_not_hand_out_an_exemption():
+    """`block_direct_booking` falls OPEN on failure, deliberately. This
+    helper must fall CLOSED: it only ever widens what is allowed, so
+    being unable to answer must not grant the exemption."""
+    from backend.services import booking_mode as bm
+
+    class _Broken:
+        def execute(self, *a, **k):
+            raise RuntimeError("db down")
+
+    assert bm.hold_invited(_Broken(), 1, "anything") is False

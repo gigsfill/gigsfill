@@ -238,6 +238,31 @@ def get_gig_modal_data(
         """), {"vid": viewer_id, "uid": user.id}).first()
         if not ok:
             raise HTTPException(403, "Not your venue")
+        # ...and the GIG has to be that venue's. 2026-11-20: it did not
+        # have to be, and the two checks together are the whole gate --
+        # owning *a* venue is not owning *this* gig.
+        #
+        # `viewer_type` is a query parameter, so before this an artist
+        # who had also signed up a venue could read any gig by id with
+        # `?viewer_type=venue&viewer_id=<their own venue>`: the private
+        # `notes`, the pay ladder, the title and date of an UNPUBLISHED
+        # night, for any venue on the platform. Gig ids are sequential
+        # and signing up a venue is self-service, so that was every
+        # venue's unannounced calendar, enumerable. The honest call
+        # (`viewer_type=artist`) correctly 404s on a draft, which is
+        # what made the venue branch the way around it.
+        #
+        # This also closes the same hole for PUBLISHED gigs, where it is
+        # an older authorization gap that the draft work only made
+        # easier to notice: `notes` is venue-private either way.
+        owns_gig = db.execute(
+            text("SELECT 1 FROM gigs WHERE id = :gid AND venue_id = :vid"),
+            {"gid": gig_id, "vid": viewer_id}
+        ).first()
+        if not owns_gig:
+            # 404, not 403: a venue has no business learning whether a
+            # gig id exists at another venue.
+            raise HTTPException(404, "Gig not found")
 
     # ── Load gig ──────────────────────────────────────────────────────────
     gig = db.execute(text("""

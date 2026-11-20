@@ -337,6 +337,13 @@ from backend.routes import band_splits
 app.include_router(band_splits.router)
 app.include_router(availability.router)
 app.include_router(waitlist.router)
+
+# Phase 3 of venue-controlled booking (2026-11-20): the hand-booking
+# venue picks who plays each night -- silently, revisably -- and Finalize
+# is the single moment anything goes out. Its own module rather than more
+# of waitlist.py, which is already three features deep.
+from backend.routes import venue_lineup as _venue_lineup
+app.include_router(_venue_lineup.router)
 app.include_router(gig_modal_router)
 app.include_router(affiliate.router)
 

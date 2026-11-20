@@ -21,6 +21,8 @@ import pathlib
 import re
 import types
 
+from fastapi import HTTPException
+
 import pytest
 from sqlalchemy import text
 
@@ -1479,3 +1481,635 @@ def test_the_notice_is_hidden_by_default():
     i = page.index('id="gigDraftNotice"')
     assert "hidden" in page[i:i + 60], (
         "every modal opens claiming the gig is unpublished")
+
+
+# ══════════════════════════════════════════════════════════════════════
+# The hold pipeline was a side-channel around the draft rule (2026-11-20)
+#
+# Found by auditing Phase 0 rather than by a report, and it is the
+# largest leak the sweep missed. The hold feature -- *"offer these three
+# acts, in this order"* -- predates `is_draft` entirely, so none of it
+# asked. Three separate failures, all confirmed against the real
+# functions before the fix:
+#
+#   1. `create_gig` with `is_draft=1` and `hold_artist_ids` EMAILED the
+#      first act an offer for a gig no artist can see.
+#   2. `/hold/accept/{token}` booked a draft gig. CLAUDE.md names three
+#      booking doors; this token endpoint is a FOURTH, which is exactly
+#      why it had no gate.
+#   3. The artist's Pending Offers banner listed draft gigs, with a live
+#      countdown, for a gig missing from their calendar.
+#
+# The fix mirrors the blast: a draft defers, and publishing fires what
+# the draft deferred (`_kickoff_held_publishes`). Deferring without the
+# second half would have been worse than the leak -- the venue's hold
+# list would sit staged forever and the acts it named never asked.
+# ══════════════════════════════════════════════════════════════════════
+
+@pytest.fixture
+def held_draft(db, seed_entities):
+    """A DRAFT gig with a hold staged on it and an act on the clock."""
+    db.execute(text("""
+        INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
+                          status, is_multi_slot, artist_type, is_draft,
+                          hold_status, hold_email_artists,
+                          hold_offer_window_hours)
+        VALUES (940, 20, '2099-06-15', '19:00', '22:00', 250, 'open', 1,
+                'Live Band', 1, 'active', 1, 24)"""))
+    db.execute(text("""
+        INSERT INTO gig_slots (id, gig_id, slot_number, start_time, end_time,
+                               pay, status, artist_type)
+        VALUES (9401, 940, 1, '19:00', '22:00', 250, 'open', 'Live Band')"""))
+    db.execute(text("""
+        INSERT INTO gig_waitlist (gig_id, artist_id, source, position,
+                                  notified, offer_sent, offer_declined,
+                                  offer_token, offer_expires_at)
+        VALUES (940, 10, 'hold', 0, 1, 1, 0, 'TOK-DRAFT-940',
+                '2099-06-14 12:00:00')"""))
+    db.execute(text("UPDATE artists SET artist_type = 'Live Band' WHERE id = 10"))
+    db.commit()
+    return 940
+
+
+def test_a_draft_gig_stays_out_of_the_pending_offers_banner(db, held_draft):
+    """A live countdown in front of an artist, for a gig that is not on
+    their calendar and whose accept link now refuses them."""
+    from backend.routes.gigs import my_hold_offers
+    out = my_hold_offers(user=types.SimpleNamespace(id=1, is_admin="false"),
+                         db=db)
+    assert held_draft not in [o["gig_id"] for o in out["offers"]], (
+        f"the banner lists the draft gig: {out['offers']}")
+
+
+def test_the_hold_accept_token_is_a_fourth_booking_door(db, held_draft):
+    """`book_gig`, `book_slot`, `book_with_contract` -- and this. It
+    books from an emailed token, so it is easy to miss when adding a gate
+    to "every booking endpoint", and it had none."""
+    from backend.services.gig_hold import respond_to_hold_offer
+    res = respond_to_hold_offer(db, token="TOK-DRAFT-940", action="accept",
+                                slot_id=9401)
+    slot = db.execute(text("""SELECT artist_id, status FROM gig_slots
+                             WHERE id = 9401""")).mappings().first()
+    assert not res.get("ok"), f"the accept succeeded: {res}"
+    assert slot["artist_id"] is None, (
+        f"an artist booked a DRAFT gig through the hold door: {dict(slot)}")
+    assert slot["status"] == "open"
+    # And the refusal tells them the offer is not lost -- an artist who
+    # clicked a real email must not be left thinking it expired.
+    assert "still held" in (res.get("message") or "").lower()
+
+
+def test_creating_a_draft_with_a_hold_emails_nobody(db, seed_entities,
+                                                     monkeypatch):
+    """The worst of the three: a real email about an unpublished gig."""
+    import backend.services.gig_hold as gh
+    sent = []
+    monkeypatch.setattr(gh, "_send_hold_offer_email",
+                        lambda db, gig_id, artist_id, token, is_reminder:
+                        sent.append((gig_id, artist_id)))
+    db.execute(text("UPDATE artists SET artist_type = 'Live Band' WHERE id = 10"))
+    db.commit()
+
+    from backend.routes.gigs import create_gig
+    out = create_gig(20, {
+        "is_draft": 1, "date": "2099-06-20", "artist_type": "Live Band",
+        "slots": [{"slot_number": 1, "start_time": "19:00",
+                   "end_time": "22:00", "pay": 250,
+                   "artist_type": "Live Band"}],
+        "hold_artist_ids": [10], "hold_email_artists": True,
+        "hold_offer_window_hours": 24,
+    }, user=types.SimpleNamespace(id=2, is_admin="false"), db=db)
+    gid = out["gig_id"]
+    assert db.execute(text("SELECT is_draft FROM gigs WHERE id = :g"),
+                      {"g": gid}).scalar() == 1
+    assert sent == [], f"a hold offer went out for an unpublished gig: {sent}"
+    # Staged, not discarded: the venue named those acts and the list has
+    # to survive the draft, or the fix trades a leak for lost work.
+    staged = db.execute(
+        text("""SELECT artist_id, offer_sent FROM gig_waitlist
+                WHERE gig_id = :g AND source = 'hold'"""), {"g": gid}
+    ).mappings().all()
+    assert [r["artist_id"] for r in staged] == [10], staged
+    assert all(not r["offer_sent"] for r in staged), (
+        "the act is on the clock on an unpublished gig — the expiry sweep "
+        "will decline them for not answering an email never sent")
+
+
+def test_publishing_fires_the_hold_the_draft_deferred(db, seed_entities,
+                                                       monkeypatch):
+    """The other half, and the half that would be silent if missing:
+    deferring alone leaves the venue's hold list staged forever and the
+    acts it chose never asked."""
+    import backend.services.gig_hold as gh
+    sent = []
+    monkeypatch.setattr(gh, "_send_hold_offer_email",
+                        lambda db, gig_id, artist_id, token, is_reminder:
+                        sent.append((gig_id, artist_id)))
+    db.execute(text("UPDATE artists SET artist_type = 'Live Band' WHERE id = 10"))
+    db.commit()
+    from backend.routes.gigs import create_gig, _publish_gig_ids
+    gid = create_gig(20, {
+        "is_draft": 1, "date": "2099-06-21", "artist_type": "Live Band",
+        "slots": [{"slot_number": 1, "start_time": "19:00",
+                   "end_time": "22:00", "pay": 250,
+                   "artist_type": "Live Band"}],
+        "hold_artist_ids": [10], "hold_email_artists": True,
+    }, user=types.SimpleNamespace(id=2, is_admin="false"), db=db)["gig_id"]
+    assert sent == []
+
+    assert _publish_gig_ids(db, 20, [gid]) == 1
+    assert sent == [(gid, 10)], (
+        f"publishing did not start the deferred hold: {sent}")
+    row = db.execute(
+        text("""SELECT offer_sent, offer_token FROM gig_waitlist
+                WHERE gig_id = :g AND source = 'hold'"""), {"g": gid}
+    ).mappings().first()
+    assert row["offer_sent"] == 1 and row["offer_token"]
+
+
+def test_publishing_twice_does_not_double_offer(db, seed_entities,
+                                                 monkeypatch):
+    """`_publish_gig_ids` is already idempotent on `is_draft`, so the
+    second call publishes nothing and must therefore offer nothing --
+    but the kickoff is a separate step and could have run anyway."""
+    import backend.services.gig_hold as gh
+    sent = []
+    monkeypatch.setattr(gh, "_send_hold_offer_email",
+                        lambda db, gig_id, artist_id, token, is_reminder:
+                        sent.append((gig_id, artist_id)))
+    db.execute(text("UPDATE artists SET artist_type = 'Live Band' WHERE id = 10"))
+    db.commit()
+    from backend.routes.gigs import create_gig, _publish_gig_ids
+    gid = create_gig(20, {
+        "is_draft": 1, "date": "2099-06-22", "artist_type": "Live Band",
+        "slots": [{"slot_number": 1, "start_time": "19:00",
+                   "end_time": "22:00", "pay": 250,
+                   "artist_type": "Live Band"}],
+        "hold_artist_ids": [10],
+    }, user=types.SimpleNamespace(id=2, is_admin="false"), db=db)["gig_id"]
+    _publish_gig_ids(db, 20, [gid])
+    n = len(sent)
+    _publish_gig_ids(db, 20, [gid])
+    assert len(sent) == n, "a second publish re-offered the same hold"
+
+
+def test_a_drafted_series_does_not_send_its_bundled_offer(db, seed_entities):
+    """The series path has its own kickoff endpoint, which the frontend
+    calls after POSTing every occurrence -- draft or not. So the deferral
+    needed a belt at the service, not only at `create_gig`."""
+    from backend.services.gig_hold import start_series_hold
+    db.execute(text("""
+        INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
+                          status, is_multi_slot, artist_type, is_draft,
+                          hold_status, recurring_group_id)
+        VALUES (941, 20, '2099-07-01', '19:00', '22:00', 250, 'open', 1,
+                'Live Band', 1, 'active', 'SERIES-DRAFT'),
+               (942, 20, '2099-07-08', '19:00', '22:00', 250, 'open', 1,
+                'Live Band', 1, 'active', 'SERIES-DRAFT')"""))
+    db.execute(text("""
+        INSERT INTO gig_slots (id, gig_id, slot_number, start_time, end_time,
+                               pay, status, artist_type) VALUES
+            (9411, 941, 1, '19:00', '22:00', 250, 'open', 'Live Band'),
+            (9421, 942, 1, '19:00', '22:00', 250, 'open', 'Live Band')"""))
+    db.execute(text("""
+        INSERT INTO gig_waitlist (gig_id, artist_id, source, position) VALUES
+            (941, 10, 'hold', 0), (942, 10, 'hold', 0)"""))
+    db.execute(text("UPDATE artists SET artist_type = 'Live Band' WHERE id = 10"))
+    db.commit()
+    assert start_series_hold(db, "SERIES-DRAFT", send_email=True) == []
+    assert db.execute(text("""SELECT COUNT(*) FROM gig_waitlist
+                             WHERE gig_id IN (941, 942)
+                               AND offer_sent = 1""")).scalar() == 0
+
+
+def test_a_published_series_still_sends_one_bundled_offer(db, seed_entities,
+                                                          monkeypatch):
+    """The guard must not break the thing it guards: a 26-week hold is
+    deliberately ONE email per artist, not 26, and that is why publish
+    fires per recurring_group_id rather than per gig."""
+    import backend.services.gig_hold as gh
+    calls = []
+    monkeypatch.setattr(gh, "_send_series_hold_offer_email",
+                        lambda *a, **k: calls.append(k or a))
+    db.execute(text("""
+        INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
+                          status, is_multi_slot, artist_type, is_draft,
+                          hold_status, recurring_group_id)
+        VALUES (943, 20, '2099-08-01', '19:00', '22:00', 250, 'open', 1,
+                'Live Band', 0, 'active', 'SERIES-LIVE'),
+               (944, 20, '2099-08-08', '19:00', '22:00', 250, 'open', 1,
+                'Live Band', 0, 'active', 'SERIES-LIVE')"""))
+    db.execute(text("""
+        INSERT INTO gig_slots (id, gig_id, slot_number, start_time, end_time,
+                               pay, status, artist_type) VALUES
+            (9431, 943, 1, '19:00', '22:00', 250, 'open', 'Live Band'),
+            (9441, 944, 1, '19:00', '22:00', 250, 'open', 'Live Band')"""))
+    db.execute(text("""
+        INSERT INTO gig_waitlist (gig_id, artist_id, source, position) VALUES
+            (943, 10, 'hold', 0), (944, 10, 'hold', 0)"""))
+    db.execute(text("UPDATE artists SET artist_type = 'Live Band' WHERE id = 10"))
+    db.commit()
+    offered = gh.start_series_hold(db, "SERIES-LIVE", send_email=True)
+    assert offered == [10], offered
+    assert len(calls) == 1, f"{len(calls)} bundled emails instead of 1"
+
+
+def test_a_venue_cannot_read_another_venues_gig_modal(db, seed_entities):
+    """`/api/gigs/{id}/modal-data` keyed its audience on a QUERY PARAM.
+
+    Found auditing Phase 0, and it is an authorization defect rather
+    than a draft leak -- the draft work only made it easy to notice.
+    `viewer_type=venue` skipped the draft gate by design (a draft is FOR
+    the venue), and the auth check verified only that the caller owned
+    the venue they NAMED, never that the gig belonged to it. So anyone
+    who had signed up a venue could read any gig by id: its private
+    `notes`, its pay ladder, the date and title of an unannounced night,
+    at any venue on the platform. Gig ids are sequential.
+    """
+    db.execute(text("""
+        INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
+                          status, is_multi_slot, artist_type, is_draft,
+                          title, notes)
+        VALUES (9901, 20, '2099-06-15', '19:00', '22:00', 250, 'open', 1,
+                'Live Band', 1, 'Unannounced Show', 'SECRET venue notes')"""))
+    db.commit()
+
+    class _Req:
+        def __init__(self, **q):
+            self.query_params = q
+
+    from backend.routes.gig_modal import get_gig_modal_data
+    # User 3 owns venue 21, not venue 20.
+    with pytest.raises(HTTPException) as e:
+        get_gig_modal_data(
+            9901, request=_Req(viewer_type="venue", viewer_id="21"),
+            user=types.SimpleNamespace(id=3, is_admin="false"), db=db)
+    assert e.value.status_code == 404, (
+        "another venue read an unpublished gig's private notes")
+
+    # The owner still opens its own draft -- the one thing this feature
+    # must not break.
+    out = get_gig_modal_data(
+        9901, request=_Req(viewer_type="venue", viewer_id="20"),
+        user=types.SimpleNamespace(id=2, is_admin="false"), db=db)
+    assert out["id"] == 9901 and out["notes"] == "SECRET venue notes"
+
+
+def test_a_published_gig_is_private_to_its_venue_too(db, seed_entities):
+    """The same gate, with no draft involved: `notes` is venue-private
+    whether or not the gig is published, so a fix that only covered
+    drafts would have left the older half of the hole open."""
+    db.execute(text("""
+        INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
+                          status, is_multi_slot, artist_type, is_draft,
+                          title, notes)
+        VALUES (9902, 20, '2099-06-16', '19:00', '22:00', 250, 'open', 1,
+                'Live Band', 0, 'Public Show', 'private load-in code 4821')"""))
+    db.commit()
+
+    class _Req:
+        def __init__(self, **q):
+            self.query_params = q
+
+    from backend.routes.gig_modal import get_gig_modal_data
+    with pytest.raises(HTTPException) as e:
+        get_gig_modal_data(
+            9902, request=_Req(viewer_type="venue", viewer_id="21"),
+            user=types.SimpleNamespace(id=3, is_admin="false"), db=db)
+    assert e.value.status_code == 404
+
+
+def test_starting_a_hold_on_a_draft_emails_nobody(db, seed_entities,
+                                                   monkeypatch):
+    """`POST /api/gigs/{id}/hold/start` is `create_gig`'s hold done after
+    the fact, and it had no deferral.
+
+    The likelier path of the two, because the draft's modal is
+    deliberately fully functional -- the venue opens the bubble and adds
+    a hold list, and the first act in each bucket was emailed an offer
+    with an Accept button for a date no artist can see.
+    """
+    import backend.services.gig_hold as gh
+    sent = []
+    monkeypatch.setattr(gh, "_send_hold_offer_email",
+                        lambda db, gig_id, artist_id, token, is_reminder:
+                        sent.append((gig_id, artist_id)))
+    db.execute(text("""
+        INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
+                          status, is_multi_slot, artist_type, is_draft)
+        VALUES (945, 20, '2099-09-01', '19:00', '22:00', 250, 'open', 1,
+                'Live Band', 1)"""))
+    db.execute(text("""
+        INSERT INTO gig_slots (id, gig_id, slot_number, start_time, end_time,
+                               pay, status, artist_type)
+        VALUES (9451, 945, 1, '19:00', '22:00', 250, 'open', 'Live Band')"""))
+    db.execute(text("UPDATE artists SET artist_type = 'Live Band' WHERE id = 10"))
+    db.commit()
+
+    from backend.routes.gigs import start_hold
+    out = start_hold(945, {"artist_ids": [10], "hold_email_artists": True},
+                     user=types.SimpleNamespace(id=2, is_admin="false"), db=db)
+    assert sent == [], f"a hold offer went out for an unpublished gig: {sent}"
+    assert out.get("deferred") is True
+    # The venue has to be told, or it reads "Hold started." and expects
+    # a reply that is never coming.
+    assert "publish" in out["message"].lower()
+    staged = db.execute(text("""SELECT artist_id, offer_sent FROM gig_waitlist
+                               WHERE gig_id = 945 AND source = 'hold'""")
+                        ).mappings().all()
+    assert [r["artist_id"] for r in staged] == [10]
+    assert all(not r["offer_sent"] for r in staged)
+
+
+def test_a_published_hold_start_still_sends(db, seed_entities, monkeypatch):
+    """The guard must not break the feature it guards."""
+    import backend.services.gig_hold as gh
+    sent = []
+    monkeypatch.setattr(gh, "_send_hold_offer_email",
+                        lambda db, gig_id, artist_id, token, is_reminder:
+                        sent.append((gig_id, artist_id)))
+    db.execute(text("""
+        INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
+                          status, is_multi_slot, artist_type, is_draft)
+        VALUES (946, 20, '2099-09-02', '19:00', '22:00', 250, 'open', 1,
+                'Live Band', 0)"""))
+    db.execute(text("""
+        INSERT INTO gig_slots (id, gig_id, slot_number, start_time, end_time,
+                               pay, status, artist_type)
+        VALUES (9461, 946, 1, '19:00', '22:00', 250, 'open', 'Live Band')"""))
+    db.execute(text("UPDATE artists SET artist_type = 'Live Band' WHERE id = 10"))
+    db.commit()
+    from backend.routes.gigs import start_hold
+    out = start_hold(946, {"artist_ids": [10], "hold_email_artists": True},
+                     user=types.SimpleNamespace(id=2, is_admin="false"), db=db)
+    assert sent == [(946, 10)], sent
+    assert not out.get("deferred")
+
+
+def test_the_series_offers_banner_also_excludes_drafts(db, seed_entities):
+    """Not the same query as `my_hold_offers` and not unreachable: that
+    one excludes `recurring_group_id IS NOT NULL` and this one REQUIRES
+    it, so a hold on a drafted occurrence of a series lands here and
+    nowhere else -- and "build the whole year, then uncheck dates" is
+    exactly how a drafted series arises."""
+    db.execute(text("""
+        INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
+                          status, is_multi_slot, artist_type, is_draft,
+                          hold_status, recurring_group_id)
+        VALUES (947, 20, '2099-10-01', '19:00', '22:00', 250, 'open', 1,
+                'Live Band', 1, 'active', 'SER-BANNER')"""))
+    # An OPEN matching slot is required, or the endpoint skips the card
+    # for having no eligible dates and the test passes for the wrong
+    # reason -- which is what the first version of it did, caught by a
+    # mutation that removed the draft filter and changed nothing.
+    db.execute(text("""
+        INSERT INTO gig_slots (id, gig_id, slot_number, start_time, end_time,
+                               pay, status, artist_type)
+        VALUES (9471, 947, 1, '19:00', '22:00', 250, 'open', 'Live Band')"""))
+    db.execute(text("UPDATE artists SET artist_type = 'Live Band' WHERE id = 10"))
+    db.execute(text("""
+        INSERT INTO gig_waitlist (gig_id, artist_id, source, position,
+                                  offer_sent, offer_declined, offer_token,
+                                  offer_expires_at)
+        VALUES (947, 10, 'hold', 0, 1, 0, 'TOK-SER', '2099-09-30 12:00:00')"""))
+    db.commit()
+    from backend.routes.gigs import my_series_hold_offers
+    out = my_series_hold_offers(
+        user=types.SimpleNamespace(id=1, is_admin="false"), db=db)
+    assert out["offers"] == [], f"the series banner lists a draft: {out}"
+
+    # ...and the same row on a PUBLISHED series does appear, which is
+    # what proves the draft filter is what excluded it.
+    db.execute(text("UPDATE gigs SET is_draft = 0 WHERE id = 947"))
+    db.commit()
+    out2 = my_series_hold_offers(
+        user=types.SimpleNamespace(id=1, is_admin="false"), db=db)
+    assert len(out2["offers"]) == 1, (
+        f"the fixture does not reach the banner at all, so the draft "
+        f"assertion above proves nothing: {out2}")
+
+
+def test_the_hourly_sweep_leaves_a_drafts_hold_alone(db, seed_entities,
+                                                      monkeypatch):
+    """Not starting a draft's hold is half of it. Once an offer is in
+    flight on an unpublished gig -- a row that predates this fix, say --
+    the hourly sweep sent the 12-hour reminder, then auto-declined on
+    expiry and advanced to the next act with another email, forever."""
+    import backend.services.gig_hold as gh
+    reminders, offers = [], []
+    monkeypatch.setattr(gh, "_send_hold_offer_email",
+                        lambda db, gig_id, artist_id, token, is_reminder:
+                        (reminders if is_reminder else offers).append(gig_id))
+    db.execute(text("""
+        INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
+                          status, is_multi_slot, artist_type, is_draft,
+                          hold_status, hold_offer_window_hours,
+                          hold_email_artists)
+        VALUES (948, 20, '2099-11-01', '19:00', '22:00', 250, 'open', 1,
+                'Live Band', 1, 'active', 24, 1)"""))
+    db.execute(text("""
+        INSERT INTO gig_slots (id, gig_id, slot_number, start_time, end_time,
+                               pay, status, artist_type)
+        VALUES (9481, 948, 1, '19:00', '22:00', 250, 'open', 'Live Band')"""))
+    # An offer sent two days ago: past the half-way nudge AND expired.
+    db.execute(text("""
+        INSERT INTO gig_waitlist (gig_id, artist_id, source, position,
+                                  offer_sent, offer_sent_at, offer_declined,
+                                  offer_token, offer_expires_at)
+        VALUES (948, 10, 'hold', 0, 1, '2020-01-01 00:00:00', 0,
+                'TOK-SWEEP', '2020-01-02 00:00:00'),
+               (948, 11, 'hold', 1, 0, NULL, 0, NULL, NULL)"""))
+    db.execute(text("""UPDATE artists SET artist_type = 'Live Band'
+                       WHERE id IN (10, 11)"""))
+    db.commit()
+
+    gh.process_hold_offers(db)
+    assert reminders == [], f"reminded an artist about a draft: {reminders}"
+    assert offers == [], f"advanced a draft's hold to the next act: {offers}"
+    # Nothing was auto-declined either -- an artist must not be recorded
+    # as having passed on an offer they were never sent.
+    declined = db.execute(text(
+        "SELECT COUNT(*) FROM gig_waitlist "
+        "WHERE gig_id = 948 AND offer_declined = 1")).scalar()
+    assert declined == 0, (
+        "an artist was recorded as having passed on an offer that was "
+        "never sent to them")
+
+
+# ── the four gaps the Phase 0 mutation run found in THIS file ─────────
+#
+# 22 of 27 mutants caught, and the survivors were all the same shape: the
+# JS payload was grepped and the SERVER was never driven. A test that
+# reads the client's intent cannot see the server ignoring it.
+
+def test_asking_create_gig_for_a_draft_produces_a_draft(db, seed_entities):
+    """The feature's central behavior had no backend test at all --
+    `test_both_create_paths_send_it` only greps the two JS payloads, so
+    `create_gig` storing `is_draft: 0` unconditionally would have passed
+    the whole suite."""
+    from backend.routes.gigs import create_gig
+    cases = ((1, 1), (True, 1), ("true", 1), (0, 0), (None, 0), ("", 0))
+    for i, (req, expected) in enumerate(cases):
+        # Its own date per case: the venue-side overlap check refuses a
+        # second gig in the same window, drafts included.
+        out = create_gig(20, {
+            "is_draft": req,
+            "date": f"2099-12-{i + 1:02d}", "artist_type": "Live Band",
+            "slots": [{"slot_number": 1, "start_time": "19:00",
+                       "end_time": "22:00", "pay": 250,
+                       "artist_type": "Live Band"}],
+        }, user=types.SimpleNamespace(id=2, is_admin="false"), db=db)
+        got = db.execute(text("SELECT is_draft FROM gigs WHERE id = :g"),
+                         {"g": out["gig_id"]}).scalar()
+        assert got == expected, f"is_draft={req!r} stored {got}, want {expected}"
+
+
+def test_the_server_skips_the_catchup_blast_for_a_draft(db, seed_entities,
+                                                         monkeypatch):
+    """`test_a_draft_never_offers_a_blast` greps the JS, which only
+    suppresses the PROMPT. The server-side skip is the thing that
+    actually stops a draft blasting nearby artists, and it was untested."""
+    import backend.routes.gigs as G
+    fired = []
+    monkeypatch.setattr(G, "fire_catchup_blasts",
+                        lambda gid, vid: fired.append(gid))
+    from backend.routes.gigs import create_gig
+    out = create_gig(20, {
+        "is_draft": 1, "date": "2099-12-05", "artist_type": "Live Band",
+        "slots": [{"slot_number": 1, "start_time": "19:00",
+                   "end_time": "22:00", "pay": 250,
+                   "artist_type": "Live Band"}],
+    }, user=types.SimpleNamespace(id=2, is_admin="false"), db=db)
+    assert fired == [], f"a draft fired a catch-up blast: {fired}"
+    # ...and publishing fires it, so the blast is deferred, not lost.
+    from backend.routes.gigs import _publish_gig_ids
+    _publish_gig_ids(db, 20, [out["gig_id"]])
+    assert fired == [out["gig_id"]]
+
+
+def test_every_occurrence_of_a_drafted_series_is_a_draft(db, seed_entities):
+    """The "build the whole year" path -- the one the feature exists for.
+
+    `create_gig` does NOT expand a series: the frontend POSTs one gig per
+    occurrence carrying a shared `recurring_group_id`. So the thing to
+    pin is that each of those POSTs stores the draft flag, because a
+    single published occurrence in an otherwise-draft year is a date
+    leaking off a calendar the venue is still curating.
+    """
+    from backend.routes.gigs import create_gig
+    rgid = "SER-DRAFT-TEST"
+    ids = []
+    for i, day in enumerate(("2098-01-03", "2098-01-10", "2098-01-17")):
+        out = create_gig(20, {
+            "is_draft": 1, "date": day, "artist_type": "Live Band",
+            "is_recurring": True, "recurring_group_id": rgid,
+            "slots": [{"slot_number": 1, "start_time": "19:00",
+                       "end_time": "22:00", "pay": 250,
+                       "artist_type": "Live Band"}],
+        }, user=types.SimpleNamespace(id=2, is_admin="false"), db=db)
+        ids.append(out["gig_id"])
+    rows = db.execute(
+        text("""SELECT id, COALESCE(is_draft, 0) AS d FROM gigs
+                WHERE recurring_group_id = :r ORDER BY date"""), {"r": rgid}
+    ).mappings().all()
+    assert len(rows) == 3, rows
+    assert all(r["d"] == 1 for r in rows), (
+        f"published occurrences in a drafted series: "
+        f"{[(r['id'], r['d']) for r in rows]}")
+
+
+def test_a_date_added_to_a_drafted_series_is_also_a_draft(db, seed_entities):
+    """`gigs.py:5178` -- the `MAX(is_draft)` inherit.
+
+    A venue extends a year it has not published yet. MAX means one
+    remaining draft in the series makes the new dates drafts too, which
+    is the recoverable direction: the alternative publishes a date off a
+    calendar still being curated.
+    """
+    db.execute(text("""
+        INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
+                          status, is_multi_slot, artist_type, is_draft,
+                          is_recurring, recurring_group_id)
+        VALUES (960, 20, '2098-02-07', '19:00', '22:00', 250, 'open', 1,
+                'Live Band', 1, 1, 'SER-EXTEND'),
+               (961, 20, '2098-02-14', '19:00', '22:00', 250, 'open', 1,
+                'Live Band', 0, 1, 'SER-EXTEND')"""))
+    db.commit()
+    got = db.execute(
+        text("""SELECT COALESCE(MAX(is_draft), 0) FROM gigs
+                WHERE recurring_group_id = :r"""), {"r": "SER-EXTEND"}
+    ).scalar()
+    assert got == 1, (
+        "a series with one unpublished date reports itself as published, "
+        "so dates added to it would go straight to the artist calendar")
+
+
+def test_the_draft_reminder_uses_the_venues_clock_at_every_hour(tmp_path):
+    """The gap a mutation run found in this very file.
+
+    Every other reminder test passes `today=`, and the code reads
+    `today or venue_today(...)` -- so `venue_today` was never executed by
+    the suite and a mutant swapping it for `datetime.utcnow()` survived
+    all 51 tests. The injection added to make the tests deterministic had
+    removed the only thing under test.
+
+    This pins the CLOCK instead of the answer, at the hour the bug lives
+    at: 23:30 UTC is still 17:30 the previous day in Chicago. A venue
+    whose draft is dated *tomorrow local* must still be inside the
+    window, and under UTC it would already be two days out.
+
+    Note which direction the mistake runs, per CLAUDE.md: an
+    over-inclusive window nags a venue a day early, an under-inclusive
+    one silently tells nobody anything -- and an empty send is
+    indistinguishable from having no drafts.
+    """
+    import sqlite3
+    from datetime import datetime as _dt, timezone as _tz
+    from backend.payout_scheduler import venue_today
+
+    db_path = tmp_path / "clock.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.row_factory = sqlite3.Row
+    conn.execute("CREATE TABLE venues (id INTEGER, timezone TEXT, state TEXT)")
+    conn.execute("INSERT INTO venues (id, timezone, state) "
+                 "VALUES (1, 'America/Chicago', 'OK')")
+    conn.execute("INSERT INTO venues (id, timezone, state) "
+                 "VALUES (2, NULL, 'CA')")
+    conn.commit()
+
+    late = _dt(2026, 11, 20, 23, 30, tzinfo=_tz.utc)
+    # 23:30 UTC on the 20th is 17:30 on the 20th in Chicago -- the same
+    # calendar day. The bug bites at the OTHER end:
+    assert venue_today(conn, 1, now=late) == "2026-11-20"
+
+    past_midnight = _dt(2026, 11, 21, 5, 30, tzinfo=_tz.utc)
+    # 05:30 UTC on the 21st is 23:30 on the 20th in Chicago. UTC says
+    # the 21st; the venue is still on the 20th, and a gig dated the 21st
+    # is TOMORROW to them, not today.
+    assert venue_today(conn, 1, now=past_midnight) == "2026-11-20", (
+        "the server's date was used instead of the venue's — every gig "
+        "dated tomorrow-local drops out of the window for six hours a "
+        "night")
+    # A venue with no stored zone still resolves from its state.
+    assert venue_today(conn, 2, now=past_midnight) == "2026-11-20"
+    conn.close()
+
+
+def test_pinning_the_clock_actually_reaches_venue_today(monkeypatch):
+    """A guard on the guard: if `remind_unpublished_drafts` stops
+    consulting `venue_today`, the test above still passes, because it
+    calls the function directly. This asserts the wiring."""
+    import backend.payout_scheduler as ps
+    calls = []
+    real = ps.venue_today
+    monkeypatch.setattr(ps, "venue_today",
+                        lambda *a, **k: (calls.append(k), real(*a, **k))[1])
+    src = (ROOT / "backend" / "payout_scheduler.py").read_text()
+    i = src.index("def remind_unpublished_drafts")
+    _next = src.find("\ndef ", i + 10)
+    body = src[i:_next if _next != -1 else len(src)]
+    assert "venue_today(conn, venue_id, tz=tz, now=now)" in body, (
+        "the reminder no longer forwards the injected clock, so a test "
+        "pinning `now` would silently exercise the real one")
+    assert "today or venue_today" in body, (
+        "the reminder stopped consulting the venue's clock")

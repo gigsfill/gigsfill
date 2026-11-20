@@ -1,0 +1,659 @@
+"""Phase 3 of venue-controlled booking: pick, then finalize.
+
+2026-11-20. The owner's hardest requirement for this whole feature is a
+negative one: *"they shouldn't receive any confirmation until Aztec says
+this schedule is final."* So the tests that matter most here are the ones
+asserting that **nothing went out** -- `test_picking_sends_nothing` and
+`test_an_unpicked_act_is_never_offered_anything`. A Phase 3 that books
+the right bands and also emails the wrong ones is worse than no Phase 3,
+because the venue's own relationships are what it costs.
+
+The second theme is that a pick is a decision made days before it is
+sent, so everything true at pick time is re-checked at Finalize: the slot
+can have been filled another way, the gig cancelled or un-published, the
+act's profile removed.
+"""
+import types
+
+import pytest
+from sqlalchemy import text
+
+from backend.services import booking_mode as bm
+from backend.services import venue_lineup as vl
+
+
+# ── fixture: a hand-booking venue with a two-band night ──────────────────
+
+@pytest.fixture
+def aztec(db):
+    """A `venue_books` venue, two published gigs, and acts who said yes.
+
+    Shaped like the real one: gig 900 is a two-slot night (the headliner
+    + opener case the owner asked for), gig 901 a single slot. Three acts
+    marked themselves available.
+    """
+    db.execute(text("""
+        INSERT INTO users (id, first_name, last_name, email, password_hash) VALUES
+            (300, 'Az', 'Owner', 'az@t.test', 'h'),
+            (301, 'Head', 'Liner', 'head@t.test', 'h'),
+            (302, 'Op', 'Ener',   'open@t.test', 'h'),
+            (303, 'Dee', 'Jay',   'dj@t.test', 'h')"""))
+    db.execute(text("""
+        INSERT INTO venues (id, user_id, venue_name, city, state,
+                            booking_mode, timezone)
+        VALUES (900, 300, 'The Aztec Shawnee Theater', 'Shawnee', 'OK',
+                'venue_books', 'America/Chicago')"""))
+    db.execute(text("""
+        INSERT INTO artists (id, user_id, name, city, state, artist_type,
+                             band_formats, styles) VALUES
+            (310, 301, 'Headline Act', 'Shawnee', 'OK', 'Live Band',
+             'Full Band', 'Rock'),
+            (311, 302, 'Opening Act',  'Shawnee', 'OK', 'Live Band',
+             'Duo,Trio', 'Rock'),
+            (312, 303, 'DJ Nobody',    'Shawnee', 'OK', 'DJ', NULL, NULL)"""))
+    # Two published, future gigs.
+    db.execute(text("""
+        INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
+                          status, artist_type, is_multi_slot, is_draft,
+                          title) VALUES
+            (900, 900, '2099-06-01', '20:00', '23:00', 400, 'open',
+             'Live Band', 1, 0, 'Saturday Night'),
+            (901, 900, '2099-06-08', '20:00', '23:00', 400, 'open',
+             'Live Band', 1, 0, 'Next Saturday')"""))
+    db.execute(text("""
+        INSERT INTO gig_slots (id, gig_id, slot_number, start_time, end_time,
+                               pay, status, artist_type, band_formats, styles)
+        VALUES
+            (950, 900, 1, '20:00', '21:00', 150, 'open', 'Live Band',
+             'Duo,Trio', 'Rock'),
+            (951, 900, 2, '21:30', '23:00', 400, 'open', 'Live Band',
+             'Full Band', 'Rock'),
+            (952, 901, 1, '20:00', '23:00', 400, 'open', 'Live Band',
+             'Full Band', 'Rock')"""))
+    # Everyone raised a hand on gig 900; the headliner on 901 too.
+    db.execute(text("""
+        INSERT INTO gig_waitlist (id, gig_id, artist_id, source, position)
+        VALUES
+            (960, 900, 310, 'availability', 0),
+            (961, 900, 311, 'availability', 0),
+            (962, 900, 312, 'availability', 0),
+            (963, 901, 310, 'availability', 0)"""))
+    db.commit()
+    return {"venue": 900, "gig": 900, "gig2": 901,
+            "head": 310, "open": 311, "dj": 312,
+            "slot_open": 950, "slot_head": 951, "slot2": 952}
+
+
+def _rows(db, **where):
+    sql = "SELECT * FROM gig_waitlist"
+    if where:
+        sql += " WHERE " + " AND ".join(f"{k} = :{k}" for k in where)
+    return db.execute(text(sql), where).mappings().all()
+
+
+# ── picking is silent ────────────────────────────────────────────────────
+
+def test_picking_sends_nothing(db, aztec, monkeypatch):
+    """The requirement the whole phase exists for.
+
+    Asserted at the transport, not at the caller: any sender this module
+    reaches would have to go through one of these, so a future change
+    that starts emailing from `pick` fails here rather than in
+    production.
+    """
+    sent = []
+    import backend.services.gig_hold as gh
+    monkeypatch.setattr(gh, "_send_hold_offer_email",
+                        lambda *a, **k: sent.append(k or a))
+    monkeypatch.setattr(gh, "send_next_hold_offer",
+                        lambda *a, **k: sent.append(("rotation", a)))
+
+    out = vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+                  slot_id=aztec["slot_head"])
+    db.commit()
+    assert out["sent"] is False
+    assert sent == [], f"picking sent something: {sent}"
+
+    row = _rows(db, id=960)[0]
+    assert row["picked_at"] is not None
+    assert row["picked_slot_id"] == aztec["slot_head"]
+    # And it is STILL an availability row, which is what keeps it
+    # invisible to all ~50 hold filters.
+    assert row["source"] == "availability"
+    assert row["offer_sent"] in (0, None)
+    assert row["offer_token"] is None
+    assert row["finalized_at"] is None
+
+
+def test_a_pick_is_reversible(db, aztec):
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    db.commit()
+    vl.unpick(db, aztec["venue"], aztec["gig"], aztec["head"])
+    db.commit()
+    row = _rows(db, id=960)[0]
+    assert row["picked_at"] is None and row["picked_slot_id"] is None
+    # The act is still available -- un-picking is not a rejection.
+    assert row["source"] == "availability"
+
+
+def test_un_picking_twice_is_not_an_error(db, aztec):
+    """The venue clicked twice, or two of its users did. Returning ok
+    with `already` beats a 409 for a state that is already correct."""
+    out = vl.unpick(db, aztec["venue"], aztec["gig"], aztec["head"])
+    assert out["ok"] is True and out["already"] is True
+
+
+def test_the_slot_is_resolved_only_when_there_is_no_choice(db, aztec):
+    """Gig 901 has one slot, so omitting `slot_id` is a convenience.
+    Gig 900 has two the headliner could in principle be offered, so
+    choosing for the venue would be the auto-booking it declined."""
+    out = vl.pick(db, aztec["venue"], aztec["gig2"], aztec["head"])
+    db.commit()
+    assert out["slot_id"] == aztec["slot2"]
+
+
+def test_an_ambiguous_pick_is_refused_with_the_candidates(db, aztec):
+    """`Opening Act` plays Duo and Trio, which matches only slot 950, so
+    make a second slot it also matches and check the refusal names both
+    rather than guessing."""
+    db.execute(text("""UPDATE gig_slots SET band_formats = 'Duo,Trio'
+                       WHERE id = 951"""))
+    db.commit()
+    with pytest.raises(vl.LineupError) as e:
+        vl.pick(db, aztec["venue"], aztec["gig"], aztec["open"])
+    assert e.value.status == 409
+    got = {s["slot_id"] for s in e.value.extra["slots"]}
+    assert got == {aztec["slot_open"], 951}, got
+
+
+def test_two_acts_cannot_hold_the_same_slot(db, aztec):
+    """Both picks would finalize, and the second artist would be emailed
+    an offer for a slot the first had taken -- an offer the platform
+    cannot honor."""
+    # Both acts have to match slot 951 for the clash to be reachable --
+    # the headliner plays Full Band and the opener Duo/Trio.
+    db.execute(text("""UPDATE gig_slots SET band_formats = 'Duo,Trio,Full Band'
+                       WHERE id = 951"""))
+    db.commit()
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"], slot_id=951)
+    db.commit()
+    with pytest.raises(vl.LineupError) as e:
+        vl.pick(db, aztec["venue"], aztec["gig"], aztec["open"], slot_id=951)
+    assert e.value.status == 409
+    assert "already picked" in e.value.message.lower()
+
+
+def test_the_two_band_night_works(db, aztec):
+    """The shape the owner asked for: a headliner and an opener on one
+    night, each on their own slot."""
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["open"],
+            slot_id=aztec["slot_open"])
+    db.commit()
+    picks = vl.picks_for_venue(db, aztec["venue"])
+    assert {(p["artist_id"], p["picked_slot_id"]) for p in picks} == {
+        (aztec["head"], aztec["slot_head"]),
+        (aztec["open"], aztec["slot_open"])}
+
+
+def test_an_act_that_matches_no_slot_cannot_be_picked(db, aztec):
+    """DJ Nobody raised a hand on a Live-Band-only night. The refusal
+    says why, because 'no' with no reason reads as a bug to the venue."""
+    with pytest.raises(vl.LineupError) as e:
+        vl.pick(db, aztec["venue"], aztec["gig"], aztec["dj"])
+    assert e.value.status == 409
+    assert "does not match" in e.value.message
+
+
+def test_an_act_cannot_be_picked_for_another_venues_gig(db, aztec):
+    db.execute(text("""INSERT INTO venues (id, user_id, venue_name, city, state)
+                       VALUES (902, 300, 'Elsewhere', 'Tulsa', 'OK')"""))
+    db.commit()
+    with pytest.raises(vl.LineupError) as e:
+        vl.pick(db, 902, aztec["gig"], aztec["head"],
+                slot_id=aztec["slot_head"])
+    assert e.value.status == 403
+
+
+def test_an_act_who_never_raised_a_hand_cannot_be_picked(db, aztec):
+    """Picking is choosing from the acts who said they are free. A venue
+    booking someone who did not is the ordinary booking flow, not this
+    one."""
+    db.execute(text("""
+        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        VALUES (304, 'Un', 'Asked', 'un@t.test', 'h')"""))
+    db.execute(text("""
+        INSERT INTO artists (id, user_id, name, city, state, artist_type,
+                             band_formats, styles)
+        VALUES (313, 304, 'Not Available', 'Shawnee', 'OK', 'Live Band',
+                'Full Band', 'Rock')"""))
+    db.commit()
+    with pytest.raises(vl.LineupError) as e:
+        vl.pick(db, aztec["venue"], aztec["gig"], 313,
+                slot_id=aztec["slot_head"])
+    assert e.value.status == 404
+
+
+def test_a_cancelled_gig_cannot_be_picked_for(db, aztec):
+    db.execute(text("UPDATE gigs SET status = 'cancelled' WHERE id = 900"))
+    db.commit()
+    with pytest.raises(vl.LineupError) as e:
+        vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+                slot_id=aztec["slot_head"])
+    assert "cancelled" in e.value.message.lower()
+
+
+def test_a_past_date_cannot_be_picked_for(db, aztec):
+    db.execute(text("UPDATE gigs SET date = '2020-01-01' WHERE id = 900"))
+    db.commit()
+    with pytest.raises(vl.LineupError) as e:
+        vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+                slot_id=aztec["slot_head"])
+    assert "passed" in e.value.message.lower()
+
+
+def test_a_draft_gig_can_be_picked_for(db, aztec):
+    """Deliberate, and the opposite of `finalize`'s rule.
+
+    The natural order of work is: draft the year, collect availability,
+    choose who plays, publish, finalize. Refusing a pick on a draft would
+    make that impossible. What a draft must not do is SEND, which is
+    enforced in `finalize` where the sending is.
+    """
+    db.execute(text("UPDATE gigs SET is_draft = 1 WHERE id = 900"))
+    db.commit()
+    out = vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+                  slot_id=aztec["slot_head"])
+    assert out["ok"] is True
+
+
+# ── finalize ─────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def no_mail(monkeypatch):
+    """Capture the offer email instead of sending it."""
+    calls = []
+    import backend.services.gig_hold as gh
+    monkeypatch.setattr(gh, "_send_hold_offer_email",
+                        lambda db, gig_id, artist_id, token, is_reminder:
+                        calls.append({"gig_id": gig_id,
+                                      "artist_id": artist_id,
+                                      "token": token}))
+    return calls
+
+
+def test_finalize_sends_exactly_the_picked_acts(db, aztec, no_mail):
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["open"],
+            slot_id=aztec["slot_open"])
+    db.commit()
+
+    rep = vl.finalize(db, aztec["venue"])
+    assert rep["sent_count"] == 2, rep
+    assert rep["skipped_count"] == 0 and rep["error_count"] == 0, rep
+    assert {c["artist_id"] for c in no_mail} == {aztec["head"], aztec["open"]}
+
+
+def test_a_two_band_night_sends_both_offers_at_once(db, aztec, no_mail):
+    """Why `finalize` does not call `send_next_hold_offer`.
+
+    That function runs one rotation per `artist_type` bucket and refuses
+    a second offer while one is in flight -- correct for a queue the
+    platform is working through, wrong here. Both acts are Live Band, so
+    the bucket's in-flight check would have sent the headliner's offer
+    and sat silently on the opener's.
+    """
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["open"],
+            slot_id=aztec["slot_open"])
+    db.commit()
+    vl.finalize(db, aztec["venue"])
+    assert len(no_mail) == 2, (
+        f"only {len(no_mail)} of 2 acts on a one-artist_type night were "
+        f"offered — the bucket rotation swallowed the rest")
+    # Two distinct tokens, or one act's response resolves the other's offer.
+    assert len({c["token"] for c in no_mail}) == 2
+
+
+def test_an_unpicked_act_is_never_offered_anything(db, aztec, no_mail):
+    """The other half of the owner's requirement. DJ Nobody and the
+    opener raised their hands and were not chosen; Finalize must leave
+    them exactly as they were."""
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    db.commit()
+    vl.finalize(db, aztec["venue"])
+
+    assert {c["artist_id"] for c in no_mail} == {aztec["head"]}
+    for wid in (961, 962):
+        row = _rows(db, id=wid)[0]
+        assert row["source"] == "availability", "an unpicked row was flipped"
+        assert row["offer_sent"] in (0, None)
+        assert row["offer_token"] is None
+        assert row["notified"] in (0, None)
+
+
+def test_the_flip_makes_it_an_ordinary_hold_row(db, aztec, no_mail):
+    """What buys Phase 3 the whole hold machinery: expiry, the 12h
+    nudge, accept, decline, and the venue's notifications all key off
+    `source = 'hold'`."""
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    db.commit()
+    vl.finalize(db, aztec["venue"])
+    row = _rows(db, id=960)[0]
+    assert row["source"] == "hold"
+    assert row["finalized_at"] is not None
+    assert row["offer_sent"] == 1
+    assert row["offer_token"] and row["offer_expires_at"]
+    assert row["offer_declined"] in (0, None)
+    # The pick is kept, not consumed: it records which slot the venue
+    # meant, which is what Phase 4 will enforce at acceptance.
+    assert row["picked_slot_id"] == aztec["slot_head"]
+
+
+def test_finalize_stops_the_platform_broadcasting_the_night(db, aztec, no_mail):
+    """`hold_status='active'` is excluded by six queries, among them the
+    open-gig blast, its second pass and the daily digest. Without it,
+    Finalize would offer the chosen act the date and keep inviting
+    everyone else to book it."""
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    db.commit()
+    vl.finalize(db, aztec["venue"])
+    assert db.execute(text("SELECT hold_status FROM gigs WHERE id = 900")
+                      ).scalar() == "active"
+    # The untouched gig keeps being advertised.
+    assert db.execute(text("SELECT hold_status FROM gigs WHERE id = 901")
+                      ).scalar() in (None, "")
+
+
+def test_finalize_can_be_limited_to_some_gigs(db, aztec, no_mail):
+    """A venue finalizing one night at a time, which is how a calendar
+    actually gets built."""
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    vl.pick(db, aztec["venue"], aztec["gig2"], aztec["head"],
+            slot_id=aztec["slot2"])
+    db.commit()
+    rep = vl.finalize(db, aztec["venue"], gig_ids=[aztec["gig2"]])
+    assert rep["sent_count"] == 1
+    assert _rows(db, id=963)[0]["source"] == "hold"
+    assert _rows(db, id=960)[0]["source"] == "availability"
+
+
+def test_finalizing_twice_sends_nothing_the_second_time(db, aztec, no_mail):
+    """Idempotent by construction: the flip removes the row from
+    `picks_for_venue`'s own predicate, so a double-click or two venue
+    users pressing it cannot double-offer."""
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    db.commit()
+    assert vl.finalize(db, aztec["venue"])["sent_count"] == 1
+    assert vl.finalize(db, aztec["venue"])["sent_count"] == 0
+    assert len(no_mail) == 1
+
+
+# ── what changed between picking and finalizing ──────────────────────────
+
+def test_a_draft_gig_is_skipped_and_said_so(db, aztec, no_mail):
+    """The one that matters most. An offer email for a draft gig links
+    to routes `block_if_draft` refuses, so the artist would get a
+    confirmation for a gig that 404s -- and nothing about a draft is
+    supposed to have gone out at all."""
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    db.execute(text("UPDATE gigs SET is_draft = 1 WHERE id = 900"))
+    db.commit()
+    rep = vl.finalize(db, aztec["venue"])
+    assert rep["sent_count"] == 0 and no_mail == []
+    assert len(rep["skipped"]) == 1
+    assert "draft" in rep["skipped"][0]["reason"]
+    assert "publish" in rep["skipped"][0]["reason"].lower()
+    assert _rows(db, id=960)[0]["source"] == "availability"
+
+
+def test_a_slot_filled_behind_the_venues_back_is_skipped(db, aztec, no_mail):
+    """A pick is a decision from days ago. By Finalize the slot may have
+    been booked another way -- an admin, a contract, the venue itself."""
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    db.execute(text("""UPDATE gig_slots SET status = 'booked', artist_id = 311
+                       WHERE id = 951"""))
+    db.commit()
+    rep = vl.finalize(db, aztec["venue"])
+    assert rep["sent_count"] == 0 and no_mail == []
+    assert "no longer open" in rep["skipped"][0]["reason"]
+
+
+def test_a_cancelled_gig_is_skipped(db, aztec, no_mail):
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    db.execute(text("UPDATE gigs SET status = 'cancelled' WHERE id = 900"))
+    db.commit()
+    rep = vl.finalize(db, aztec["venue"])
+    assert rep["sent_count"] == 0 and no_mail == []
+    assert "cancelled" in rep["skipped"][0]["reason"]
+
+
+def test_a_date_that_passed_while_the_venue_deliberated_is_skipped(
+        db, aztec, no_mail):
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    db.execute(text("UPDATE gigs SET date = '2020-01-01' WHERE id = 900"))
+    db.commit()
+    rep = vl.finalize(db, aztec["venue"])
+    assert rep["sent_count"] == 0 and no_mail == []
+    assert "passed" in rep["skipped"][0]["reason"]
+
+
+def test_an_act_that_stopped_matching_its_slot_is_skipped(db, aztec, no_mail):
+    """The venue changed the slot's line-up requirement after picking."""
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    db.execute(text("UPDATE gig_slots SET band_formats = 'Solo' WHERE id = 951"))
+    db.commit()
+    rep = vl.finalize(db, aztec["venue"])
+    assert rep["sent_count"] == 0 and no_mail == []
+    assert "no longer matches" in rep["skipped"][0]["reason"]
+
+
+def test_one_bad_row_does_not_cost_the_rest_of_the_calendar(db, aztec,
+                                                            monkeypatch):
+    """The lesson CLAUDE.md records about `process_payouts_now`: before
+    2026-11-18 a defect on one venue's row skipped every venue after it
+    for that hour. This loop emails N artists across M gigs."""
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    vl.pick(db, aztec["venue"], aztec["gig2"], aztec["head"],
+            slot_id=aztec["slot2"])
+    db.commit()
+
+    seen = []
+    import backend.services.gig_hold as gh
+
+    def _flaky(db, gig_id, artist_id, token, is_reminder):
+        if gig_id == 900:
+            raise RuntimeError("SMTP exploded")
+        seen.append(gig_id)
+    monkeypatch.setattr(gh, "_send_hold_offer_email", _flaky)
+
+    rep = vl.finalize(db, aztec["venue"])
+    assert seen == [901], "the second gig never got its offer"
+    assert rep["error_count"] == 1 and rep["sent_count"] == 1
+    assert rep["errors"][0]["gig_id"] == 900
+
+
+def test_the_report_distinguishes_sent_from_skipped(db, aztec, no_mail):
+    """A Finalize that silently sends nine of twelve is the failure this
+    feature cannot have, so the skipped list is the important half of the
+    report, not a footnote."""
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    vl.pick(db, aztec["venue"], aztec["gig2"], aztec["head"],
+            slot_id=aztec["slot2"])
+    db.execute(text("UPDATE gigs SET is_draft = 1 WHERE id = 901"))
+    db.commit()
+    rep = vl.finalize(db, aztec["venue"])
+    assert rep["sent_count"] == 1 and rep["skipped_count"] == 1
+    assert {s["gig_id"] for s in rep["skipped"]} == {901}
+    assert {s["gig_id"] for s in rep["sent"]} == {900}
+    assert rep["gig_count"] == 1
+
+
+# ── the rotation must not take over ──────────────────────────────────────
+
+def test_a_decline_does_not_auto_offer_the_next_act(db, aztec, no_mail):
+    """The one behavior the owner ruled out: *"giving bands the ability
+    to auto plug bands in is probably a bad idea too."*
+
+    This is a property of the `source` flip rather than of any code in
+    this module, which is exactly why it is asserted here. Both of
+    `send_next_hold_offer`'s queries filter `wl.source = 'hold'`, and the
+    acts the venue did not pick are still `'availability'` -- so the
+    rotation cannot see them. If someone later widens either query to
+    include availability rows, this test is the thing that notices.
+    """
+    from backend.services import gig_hold
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    db.commit()
+    vl.finalize(db, aztec["venue"])
+    no_mail.clear()
+
+    # The headliner declines.
+    db.execute(text("""UPDATE gig_waitlist SET offer_declined = 1
+                       WHERE id = 960"""))
+    db.commit()
+    gig_hold.send_next_hold_offer(db, aztec["gig"], send_email=True)
+
+    assert no_mail == [], (
+        "the rotation offered the night to an act the venue did not pick")
+    for wid in (961, 962):
+        assert _rows(db, id=wid)[0]["offer_sent"] in (0, None)
+
+
+def test_the_rotation_cannot_see_an_availability_row(db, aztec, no_mail):
+    """The discriminator, asserted behaviorally.
+
+    The first version of this test ran
+    `SELECT COUNT(*) ... WHERE source = 'hold'` and asserted 0 -- a
+    statement about its own fixture that no change to any hold sender's
+    filter could falsify. It was inert, which is worse than absent,
+    because it reads as coverage of the property the whole phase rests
+    on.
+
+    So: with only availability rows present the rotation offers nobody,
+    and flipping ONE row's source to 'hold' makes it offer that act --
+    which is what proves the filter is the thing that excluded them,
+    rather than the fixture being unreachable.
+    """
+    from backend.services import gig_hold
+    gig_hold.send_next_hold_offer(db, aztec["gig"], send_email=True)
+    assert no_mail == [], (
+        "the rotation offered a night to an act that only marked itself "
+        "available — every existing hold sender can now reach these rows")
+
+    db.execute(text("""UPDATE gig_waitlist SET source = 'hold'
+                       WHERE gig_id = :g AND artist_id = :a"""),
+               {"g": aztec["gig"], "a": aztec["head"]})
+    db.commit()
+    gig_hold.send_next_hold_offer(db, aztec["gig"], send_email=True)
+    assert [c["artist_id"] for c in no_mail] == [aztec["head"]], (
+        f"the fixture never reaches the rotation at all, so the "
+        f"assertion above proves nothing: {no_mail}")
+
+
+# ── the equipment gate this phase reuses ─────────────────────────────────
+
+def test_the_hold_matcher_reads_the_equipment_requirement(db, aztec):
+    """Found while building Phase 3, which reuses this matcher.
+
+    `_artist_matches_slot` reads `slot.requires_equipment` and
+    `artist.has_own_equipment`, but `_list_open_hold_slots` did not
+    SELECT the first and `_list_matching_open_slots` did not SELECT the
+    second -- so `.get()` returned None on both and the gate never
+    applied. A venue requiring the act to bring a PA had that
+    requirement silently ignored on every hold offer. Every sibling
+    matcher selects it (`scheduler.py` x3, `open_gig_digest`,
+    `gig_reminders`); the hold path was the one that did not, and no slot
+    has ever set the flag, which is why it never showed.
+    """
+    from backend.services import gig_hold
+    db.execute(text("""UPDATE gig_slots SET requires_equipment = 1
+                       WHERE id = 951"""))
+    db.commit()
+
+    slots = {s["id"]: s for s in gig_hold._list_open_hold_slots(db, 900)}
+    assert "requires_equipment" in slots[951].keys(), (
+        "the projection still omits it, so the gate is dead")
+    assert slots[951]["requires_equipment"] in (1, True)
+
+    # The act has no equipment, so the slot is no longer theirs.
+    assert 951 not in {s["id"] for s in
+                       gig_hold._list_matching_open_slots(db, 900, 310)}
+    # ...and opting in puts it back.
+    db.execute(text("UPDATE artists SET has_own_equipment = 1 WHERE id = 310"))
+    db.commit()
+    assert 951 in {s["id"] for s in
+                   gig_hold._list_matching_open_slots(db, 900, 310)}
+
+
+# ── the clock ────────────────────────────────────────────────────────────
+
+def test_today_is_the_venues_day_not_the_servers(db, aztec):
+    """CLAUDE.md's three-clocks rule. This droplet runs UTC, 5-8 hours
+    ahead of every US venue, so from about 4pm Pacific `date('now')` has
+    already rolled over and would treat tonight as past -- refusing a
+    pick for a gig that has not happened.
+
+    Injected rather than observed: three tests in this repo once failed
+    only between 5pm and 1am Pacific, and a vacuously-passing one is the
+    same mistake inverted.
+    """
+    import backend.services.venue_lineup as mod
+    from datetime import datetime as real_dt
+
+    class _FakeDT(real_dt):
+        @classmethod
+        def now(cls, tz=None):
+            # 2099-06-01 01:30 UTC == 2099-05-31 20:30 in Chicago.
+            base = real_dt(2099, 6, 1, 1, 30)
+            return base.astimezone(tz) if tz else base
+
+        @classmethod
+        def utcnow(cls):
+            return real_dt(2099, 6, 1, 1, 30)
+
+    orig = mod._dt
+    try:
+        mod._dt = _FakeDT
+        assert vl.venue_today(db, aztec["venue"]).isoformat() == "2099-05-31", (
+            "the venue's own clock was not used")
+        # Gig 900 is dated 2099-06-01 — tonight for the venue, already
+        # yesterday by UTC. It must still be pickable.
+        out = vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+                      slot_id=aztec["slot_head"])
+        assert out["ok"] is True, "tonight's gig was refused as past"
+    finally:
+        mod._dt = orig
+
+
+def test_an_unreadable_timezone_widens_rather_than_narrows(db, aztec):
+    """Direction of the mistake: an over-inclusive window lets a venue
+    pick for a gig that just finished, which it can undo. An
+    under-inclusive one silently refuses tonight."""
+    import backend.utils as u
+    orig = u.get_venue_timezone_str
+    try:
+        u.get_venue_timezone_str = lambda *a, **k: (_ for _ in ()).throw(
+            RuntimeError("no tz"))
+        from datetime import datetime as _d
+        got = vl.venue_today(db, aztec["venue"])
+        assert got <= _d.utcnow().date()
+    finally:
+        u.get_venue_timezone_str = orig

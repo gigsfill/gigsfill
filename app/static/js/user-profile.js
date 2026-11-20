@@ -1454,10 +1454,86 @@ function closeAddArtistModal() {
   document.getElementById('modal_bandFormatsField').style.display = 'none';
   const mlf = document.getElementById('modal_lineupField');
   if (mlf) mlf.style.display = 'none';
+  const mrf = document.getElementById('modal_repertoireField');
+  if (mrf) mrf.style.display = 'none';
+  // Rendered on open rather than at load: the modal is opened from a
+  // page whose own scripts may still be settling, and re-rendering is
+  // what guarantees the boxes exist before anything reads them.
+  if (typeof renderModalTaxonomy === 'function') renderModalTaxonomy();
   document.querySelectorAll('input[name="modal_band_format"]').forEach(cb => cb.checked = false);
   document.querySelectorAll('input[name="modal_artist_style"]').forEach(cb => cb.checked = false);
+  document.querySelectorAll('input[name="modal_artist_repertoire"]').forEach(cb => cb.checked = false);
+  const _mte = document.getElementById('modal_tributeTo');
+  if (_mte) _mte.value = '';
+  const _mhe = document.getElementById('modal_hasOwnEquipment');
+  if (_mhe) _mhe.checked = false;
   document.getElementById('artistModalError').classList.remove('show');
   document.getElementById('artistModalError').textContent = '';
+}
+
+/* 2026-11-20: the modal's three option lists are RENDERED from
+ * `gf-taxonomy.js`, which is the one definition of them on the client
+ * (CLAUDE.md: the lists live there and in `services/gig_pay.py`, nowhere
+ * else). This page was a sixth hand-written copy and had drifted -- it
+ * offered the retired `Indie` and not `Rap`, so a new act could be
+ * tagged with a style no gig can carry: no blast would match them, and
+ * Search Gigs opened on a blank calendar because the filter seeds from
+ * the act's own styles and finds no pill for Indie to activate.
+ *
+ * Rendering also fixes two omissions rather than one: the modal never
+ * collected `repertoire` (required at signup, and the artist editor
+ * refuses to save anything while it is unset) or `has_own_equipment`.
+ */
+function _modalTaxonomyBox(name, value, label) {
+  return '<label style="display:flex;align-items:center;gap:6px;'
+    + 'cursor:pointer;"><input type="checkbox" name="' + name + '" value="'
+    + String(value).replace(/"/g, '&quot;') + '"><span>'
+    + String(label).replace(/</g, '&lt;') + '</span></label>';
+}
+
+function renderModalTaxonomy() {
+  var styles = (window.GF_STYLES || []);
+  var rep = (window.GF_REPERTOIRE && window.GF_REPERTOIRE.OPTIONS) || [];
+  // Lineup has no global of its own; it is the one list gf-taxonomy does
+  // not export, so it is read off the server-rendered order used
+  // everywhere else: small to large, which `best_for` relies on.
+  var lineups = ['Solo', 'Duo', 'Trio', 'Full Band'];
+
+  var sEl = document.getElementById('modal_stylesOptions');
+  if (sEl) {
+    sEl.innerHTML = styles.map(function (v) {
+      return _modalTaxonomyBox('modal_artist_style', v, v);
+    }).join('');
+  }
+  var lEl = document.getElementById('modal_lineupOptions');
+  if (lEl) {
+    lEl.innerHTML = lineups.map(function (v) {
+      return _modalTaxonomyBox('modal_band_format', v, v);
+    }).join('');
+  }
+  var rEl = document.getElementById('modal_repertoireOptions');
+  if (rEl) {
+    rEl.innerHTML = rep.map(function (v) {
+      return _modalTaxonomyBox('modal_artist_repertoire', v, v);
+    }).join('');
+    rEl.addEventListener('change', _modalSyncTribute);
+  }
+  _modalSyncTribute();
+}
+
+function _modalSyncTribute() {
+  /* The companion free text appears only while Tribute is ticked, and
+   * is cleared when it is not -- mirroring `artist.edit.js`, and the
+   * reason `artists.tribute_to` is cleared automatically there. */
+  var TRIB = (window.GF_REPERTOIRE && window.GF_REPERTOIRE.TRIBUTE)
+             || 'Tribute';
+  var on = Array.from(
+    document.querySelectorAll('input[name="modal_artist_repertoire"]:checked')
+  ).some(function (cb) { return cb.value === TRIB; });
+  var wrap = document.getElementById('modal_tributeToWrap');
+  if (wrap) wrap.style.display = on ? 'block' : 'none';
+  var box = document.getElementById('modal_tributeTo');
+  if (box && !on) box.value = '';
 }
 
 // v80: Toggle band formats and styles for artist modal
@@ -1467,6 +1543,10 @@ function toggleModalBandFormats() {
   document.getElementById('modal_bandFormatsField').style.display = isLiveBand ? 'block' : 'none';
   const lineupField = document.getElementById('modal_lineupField');
   if (lineupField) lineupField.style.display = isLiveBand ? 'block' : 'none';
+  // Repertoire is Live-Band-only, like Lineup and Styles.
+  const repField = document.getElementById('modal_repertoireField');
+  if (repField) repField.style.display = isLiveBand ? 'block' : 'none';
+  if (!isLiveBand) _modalSyncTribute();
 }
 
 // v80: Show artist modal error
@@ -1519,6 +1599,8 @@ async function submitArtistModal() {
   // Get styles and lineup if Live Band
   let bandFormats = '';
   let styles = '';
+  let repertoire = '';
+  let tributeTo = '';
   if (artistType === 'Live Band') {
     const checkedStyles = Array.from(document.querySelectorAll('input[name="modal_artist_style"]:checked'));
     if (checkedStyles.length === 0) {
@@ -1533,6 +1615,28 @@ async function submitArtistModal() {
       return;
     }
     bandFormats = checkedFormats.map(cb => cb.value).join(',');
+
+    /* Required, matching the signup page -- and for the reason its own
+     * comment gives: the artist editor refuses to save while repertoire
+     * is unset, so creating an act without it hands them a profile they
+     * cannot edit, with no visible explanation. */
+    const checkedRep = Array.from(document.querySelectorAll(
+      'input[name="modal_artist_repertoire"]:checked'));
+    if (checkedRep.length === 0) {
+      showArtistModalError(
+        'Please select at least one repertoire option (Covers, Originals or Tribute)');
+      return;
+    }
+    repertoire = checkedRep.map(cb => cb.value).join(',');
+    const _TRIB = (window.GF_REPERTOIRE && window.GF_REPERTOIRE.TRIBUTE)
+                  || 'Tribute';
+    if (checkedRep.some(cb => cb.value === _TRIB)) {
+      tributeTo = (document.getElementById('modal_tributeTo')?.value || '').trim();
+      if (!tributeTo) {
+        showArtistModalError('Who is the tribute to?');
+        return;
+      }
+    }
   }
   
   // v82: Get full booking contact string (not just 'self')
@@ -1548,6 +1652,11 @@ async function submitArtistModal() {
     bio: bio,
     band_formats: bandFormats,
     styles: styles,
+    repertoire: repertoire,
+    tribute_to: tributeTo,
+    // Sent always, not only for a Live Band: the gate exists for MC
+    // types, who are the ones a venue asks to bring a PA.
+    has_own_equipment: !!document.getElementById('modal_hasOwnEquipment')?.checked,
     booking_contact: bookingContactText // v82: Full string, not 'self'
   };
   

@@ -694,12 +694,35 @@ def signup(request: Request, data: dict, response: Response):
             # Create artist profile.
             # Jul 1 2026: MC-type equipment opt-in on signup.
             _has_own_equipment = bool(data.get("has_own_equipment"))
+            # 2026-11-20: repertoire was DISCARDED here.
+            #
+            # `signup-new-init.js` requires it for a Live Band, and its
+            # own comment says why: *"the artist editor locks the page
+            # until it is set -- signing somebody up without it would
+            # hand them a locked profile on their first visit."* The
+            # payload arrived and this constructor never read it, so that
+            # is exactly what happened: the act answered the question at
+            # signup, the answer was dropped, and the editor then refused
+            # to save their Lineup or Styles edits because repertoire was
+            # unset -- with `page-locked` and `.blink` as the only
+            # feedback, neither of which has a CSS rule.
+            #
+            # `_clean_repertoire` is imported from the other creation
+            # path rather than restated: it is what drops `tribute_to`
+            # unless Tribute is actually picked, and a local copy of a
+            # normalizer is correct exactly until the real one changes
+            # (CLAUDE.md, on the access gates `flyers.py` copied).
+            from backend.routes.artists import _clean_repertoire
+            _rep, _trib = _clean_repertoire(data.get("repertoire"),
+                                            data.get("tribute_to"))
             artist = Artist(
                 user_id=user.id,
                 name=artist_name,
                 artist_type=artist_type,
                 band_formats=band_formats,
                 styles=styles,
+                repertoire=_rep,
+                tribute_to=_trib,
                 has_own_equipment=_has_own_equipment,
                 city=city,
                 state=state,
