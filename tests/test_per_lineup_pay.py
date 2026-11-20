@@ -361,6 +361,10 @@ def test_lineups_are_ordered_small_to_large():
 # ── the venue rate card ───────────────────────────────────────────────────
 
 def test_the_rate_card_round_trips(db):
+    # The venue row has to exist: since 2026-11-20 storing cells also
+    # switches `venues.rate_card_enabled` on, and a card belonging to no
+    # venue is not a state production can reach.
+    _seed_venue(db, 77)
     gp.set_rate_card(db, 77, [
         ("Live Band", "Solo", 20000),
         ("Live Band", "Duo", 20000),
@@ -380,6 +384,7 @@ def test_the_rate_card_round_trips(db):
 def test_saving_the_card_again_replaces_rather_than_accumulates(db):
     """Clearing a lineup's price must actually stop it being offered, not
     leave a stale figure behind that no longer shows in the form."""
+    _seed_venue(db, 78)
     gp.set_rate_card(db, 78, [("Live Band", "Solo", 20000),
                               ("Live Band", "Full Band", 40000)])
     db.commit()
@@ -391,12 +396,14 @@ def test_saving_the_card_again_replaces_rather_than_accumulates(db):
 
 def test_a_single_fee_type_never_stores_a_lineup(db):
     """Only Live Band splits — that is why the card is 9 cells, not 24."""
+    _seed_venue(db, 79)
     gp.set_rate_card(db, 79, [("DJ", "Full Band", 25000)])
     db.commit()
     assert gp.rate_card(db, 79)["DJ"] == {None: 25000}
 
 
 def test_live_band_without_a_lineup_is_rejected(db):
+    _seed_venue(db, 80)
     gp.set_rate_card(db, 80, [("Live Band", None, 30000)])
     db.commit()
     assert gp.rate_card(db, 80) == {}

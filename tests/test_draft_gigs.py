@@ -1387,3 +1387,95 @@ def test_the_notice_says_what_publishing_will_do():
     assert len(named) >= 3, (
         f"the notice should name the settings that start working on "
         f"publish; it mentions only {named}")
+
+
+# ── the notice sits at the top of the modal (2026-11-20) ────────────────
+#
+# The owner: *"make this banner show at the top of the modal where the
+# other banners appear."* It opened 190 lines down, above the
+# Save-as-Draft row -- so the sentence that governs everything in the
+# modal was reached after most of what it governs.
+
+def _modal_top_order():
+    """The ids of the modal's children, in document order, down to the
+    first <section class="modal-section">.
+
+    Parsed rather than grepped: the whole question is WHERE the div is,
+    and a substring search for the sentence passes identically wherever
+    it sits.
+    """
+    from html.parser import HTMLParser
+
+    class P(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.depth = 0
+            self.in_modal = None
+            self.order = []
+            self.done = False
+
+        def handle_starttag(self, tag, attrs):
+            d = dict(attrs)
+            if self.done:
+                return
+            if d.get("id") == "gigModal":
+                self.in_modal = self.depth
+            if self.in_modal is not None:
+                if "modal-section" in (d.get("class") or "").split():
+                    self.order.append("MODAL-SECTION")
+                    self.done = True
+                elif d.get("id"):
+                    self.order.append(d["id"])
+            if tag not in ("input", "br", "img", "hr", "meta", "link"):
+                self.depth += 1
+
+        def handle_endtag(self, tag):
+            self.depth -= 1
+            if self.in_modal is not None and self.depth <= self.in_modal:
+                self.in_modal = None
+
+    p = P()
+    p.feed((pathlib.Path(__file__).resolve().parent.parent
+            / "app/venue-create-gigs.html").read_text())
+    assert "MODAL-SECTION" in p.order, (
+        "no .modal-section inside #gigModal -- this test is stale")
+    return p.order
+
+
+def test_the_unpublished_notice_opens_the_modal():
+    order = _modal_top_order()
+    assert "gigDraftNotice" in order, (
+        "the notice is below the first .modal-section, i.e. down in the "
+        "body of the form -- the reported bug")
+    # And it is the FIRST banner, so a JS-inserted one lands below it:
+    # whether the gig exists for anybody outranks its blast schedule.
+    assert order.index("gigDraftNotice") < order.index("MODAL-SECTION")
+
+
+def test_the_js_banners_still_mount_below_it():
+    """`document.querySelector('.modal-section')` + `beforebegin` is how
+    the blast and waitlist banners mount. That resolves to the same
+    section, so they land BETWEEN the notice and the section -- which is
+    only true while the notice is outside the section. Moving it inside
+    would silently reverse the stacking.
+    """
+    page = (pathlib.Path(__file__).resolve().parent.parent
+            / "app/venue-create-gigs.html").read_text()
+    assert page.count('class="modal-section"') == 1, (
+        "a second .modal-section means querySelector may resolve to a "
+        "different one than the notice sits above")
+    js = (pathlib.Path(__file__).resolve().parent.parent
+          / "app/static/js/venue.create-gigs.js").read_text()
+    for banner in ("venue-blast-banner", "venue-waitlist-banner"):
+        assert banner in js
+    assert "modalSection.insertAdjacentElement('beforebegin'" in js
+
+
+def test_the_notice_is_hidden_by_default():
+    """It is an exception, not a heading: a published gig's modal must
+    not open with it."""
+    page = (pathlib.Path(__file__).resolve().parent.parent
+            / "app/venue-create-gigs.html").read_text()
+    i = page.index('id="gigDraftNotice"')
+    assert "hidden" in page[i:i + 60], (
+        "every modal opens claiming the gig is unpublished")

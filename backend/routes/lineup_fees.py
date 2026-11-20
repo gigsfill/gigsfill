@@ -75,7 +75,12 @@ def get_rate_card_options(user=Depends(get_current_user)):
 def get_rate_card(venue_id: int, user=Depends(get_current_user), db=Depends(get_db)):
     """The venue's standing fees. Shape mirrors what the form renders."""
     check_venue_access(db, venue_id, user.id)
-    card = gp.rate_card(db, venue_id)
+    # `include_disabled`: the form must show a venue the figures it
+    # stored even while the card is switched off -- that is the point of
+    # "the values can be stored but we don't use them". Every other
+    # consumer gets the gated default.
+    card = gp.rate_card(db, venue_id, include_disabled=True)
+    enabled = gp.rate_card_enabled(db, venue_id)
 
     # Blank cells come back blank -- no prefilling from `default_pay_dollars`.
     # Blank MEANS "use Default Pay" now, so seeding every cell with that same
@@ -91,7 +96,13 @@ def get_rate_card(venue_id: int, user=Depends(get_current_user), db=Depends(get_
         "single": {at: (card.get(at) or {}).get(None)
                    for at in gp.ARTIST_TYPES if at != gp.MULTI_LINEUP_TYPE},
         "default_pay_cents": gp.default_pay_cents(db, venue_id),
-        "configured": bool(card),
+        # The SWITCH, not "are there any values". Those were the same
+        # thing until 2026-11-20, which is why unchecking the box could
+        # not be saved while the cells held figures: the save wrote the
+        # cells, `bool(card)` came back true, and the box re-checked
+        # itself on reload.
+        "configured": enabled,
+        "has_values": bool(card),
         # How many open gigs are not yet using these fees. A card saved
         # before the apply-on-save existed stored its nine fees and reached
         # none of the venue's gigs, with nothing on screen to say so --
@@ -133,12 +144,34 @@ def put_rate_card(venue_id: int, data: dict,
         if c is not None:
             cells.append((at, None, c))
 
-    gp.set_rate_card(db, venue_id, cells)
+    # 2026-11-20: the switch is its own state now.
+    #
+    # When it is OFF the cells are deliberately NOT written: the venue
+    # keeps whatever it priced and nothing uses it
+    # (`rate_card()` returns {} while disabled). Writing them would be
+    # harmless, but the form hides the inputs when unchecked, so what
+    # arrives is blank -- and a blank cell DELETES a fee. That is exactly
+    # the trap the owner hit from the other side: the only way to turn
+    # the card off used to be to erase every figure first.
+    _enabled = data.get("enabled")
+    if _enabled is None:
+        # An older client that does not send the flag. Its intent is
+        # "save these cells", so the card stays on -- which is what
+        # saving cells has always meant.
+        _enabled = True
+    _enabled = str(_enabled).strip().lower() not in ("0", "false", "no", "")
+
+    gp.set_rate_card_enabled(db, venue_id, _enabled)
+    if _enabled:
+        gp.set_rate_card(db, venue_id, cells)
     # Apply it to the gigs that can still safely move: open, future, and with
     # no artist on any slot. A venue setting a rate card means it for the
     # board it already has up, not only for gigs it posts next — see
     # `apply_card_to_open_gigs` for exactly what is excluded and why.
-    applied = gp.apply_card_to_open_gigs(db, venue_id)
+    # Nothing to apply while the card is off -- and `ladder_for_new_gig`
+    # would return {} anyway, so this is the honest version of the same
+    # answer rather than a second rule.
+    applied = gp.apply_card_to_open_gigs(db, venue_id) if _enabled else 0
     db.commit()
     logger.info("[RATE CARD] venue %s saved %d cells, applied to %d open gigs",
                 venue_id, len(cells), applied)

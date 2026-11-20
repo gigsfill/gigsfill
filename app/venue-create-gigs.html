@@ -4083,6 +4083,30 @@
         style="margin-left:10px;font-size:0.72rem;color:var(--text-gray,#94a3b8);"></span>
     </div>
 
+    <!-- 2026-11-20, the owner: *"make this banner show at the top of
+         the modal where the other banners appear"*. It was 190 lines
+         down, above the Save-as-Draft row -- so the statement that
+         governs everything below it was reached after most of what it
+         governs.
+    
+         `beforebegin` of this section is where the dynamic banners
+         mount (venue-blast-banner, venue-waitlist-banner), so it
+         stacks with them -- and sits FIRST, because a JS banner
+         inserted later lands between this and the section. Whether the
+         gig exists for anybody outranks what its blast schedule is. -->
+    <div id="gigDraftNotice" hidden
+    style="margin:0 0 12px; padding:10px 12px; border-radius:8px;
+    background:rgba(124,139,161,0.12);
+    border:1px dashed #7c8ba1;
+    font-size:0.8rem; line-height:1.5; color:var(--text);">
+    <strong>This gig is unpublished &mdash; nothing below has gone out
+    yet.</strong>
+    <span style="color:var(--text-gray);">Artists cannot see it or book
+    it, and no emails or blasts have been sent. Everything you set here
+    &mdash; the slots, the recurring dates, the hold list, the blast
+    schedule &mdash; is saved and starts working the moment you press
+    <strong>Publish This Gig</strong> below.</span>
+    </div>
     <section class="modal-section">
 
       <div class="modal-row">
@@ -4269,23 +4293,6 @@
            (who may see this gig, and when) and a venue reading down the
            modal meets visibility before it meets the offer cycle.
       ──────────────────────────────────────────────────────────────── -->
-      <!-- 2026-11-20, the owner: *"there should be a banner saying this is
-           an unpublished gig"*. Above the Save-as-Draft row, because it is
-           the state that row describes, and a venue reading down the modal
-           should know what it is looking at before it meets the control. -->
-      <div id="gigDraftNotice" hidden
-           style="margin:0 0 12px; padding:10px 12px; border-radius:8px;
-                  background:rgba(124,139,161,0.12);
-                  border:1px dashed #7c8ba1;
-                  font-size:0.8rem; line-height:1.5; color:var(--text);">
-        <strong>This gig is unpublished &mdash; nothing below has gone out
-        yet.</strong>
-        <span style="color:var(--text-gray);">Artists cannot see it or book
-        it, and no emails or blasts have been sent. Everything you set here
-        &mdash; the slots, the recurring dates, the hold list, the blast
-        schedule &mdash; is saved and starts working the moment you press
-        <strong>Publish This Gig</strong> below.</span>
-      </div>
 
       <div class="recurring-toggle-row" id="gigDraftToggleRow">
         <label class="recurring-master-pill" data-tooltip="Save these dates without showing them to artists. Nothing is published, nobody is emailed, and no artist can see or book them until you press Publish. Use this to build a calendar and curate it first.">

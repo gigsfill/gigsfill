@@ -129,6 +129,9 @@ class Venue(Base):
     # Note this mirror is PARTIAL: `require_same_day_approval`, the
     # sibling policy flag, is not here at all.
     booking_mode = Column(String, default="artist_books")
+    # 2026-11-20: is the rate card switched on, independent of whether
+    # it holds values. Mirrored by hand per CLAUDE.md.
+    rate_card_enabled = Column(Integer, default=0)
 
     has_stage = Column(Boolean, default=False)
     stage_width_ft = Column(Integer)

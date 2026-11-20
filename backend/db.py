@@ -992,6 +992,25 @@ def setup_database():
         # exactly as before. The rule lives in ONE place:
         # `services/booking_mode.py`.
         "booking_mode TEXT DEFAULT 'artist_books'",
+        # 2026-11-20: is the rate card SWITCHED ON, asked separately from
+        # whether it has values in it.
+        #
+        # The owner: *"clicking this option off now, doesn't save. erasing
+        # all of my 0 for these fields, I can then uncheck the checkbox and
+        # it saves ... ideally, if they do have values in here, but they
+        # uncheck the option, the option should be off. the values can be
+        # stored but we don't use them."*
+        #
+        # Right, and the old behavior could not express that: the form's
+        # checkbox was derived from `bool(rate_card)`, so "off" and "no
+        # values" were the same state and turning it off meant deleting
+        # the venue's prices. Now the flag is the switch and the rows are
+        # just data.
+        #
+        # DEFAULT 0 with a one-shot backfill to 1 for every venue that
+        # already has rows, which reproduces the derived meaning exactly --
+        # so no venue's pricing changes the moment this ships.
+        "rate_card_enabled INTEGER DEFAULT 0",
     ])
 
     # 2026-08-10: two one-shot data migrations for require_same_day_approval
@@ -2242,6 +2261,35 @@ def setup_database():
         import logging as _lg
         _lg.getLogger("gigsfill.db").warning(
             f"[MIGRATION] gig repertoire backfill skipped: {_grep_err}"
+        )
+
+    # 2026-11-20: switch the rate card ON for every venue that already has
+    # fees stored. Before today the form's checkbox was derived from "are
+    # there any rows", so rows present MEANT enabled -- this makes the new
+    # explicit flag agree with that, and nobody's pricing moves.
+    try:
+        _rc_marker = cursor.execute(
+            "SELECT setting_value FROM platform_settings WHERE setting_key = 'backfill_rate_card_enabled_done'"
+        ).fetchone()
+        if not _rc_marker:
+            cursor.execute("""
+                UPDATE venues SET rate_card_enabled = 1
+                 WHERE EXISTS (SELECT 1 FROM venue_default_fees f
+                                WHERE f.venue_id = venues.id)
+            """)
+            _rc_n = cursor.rowcount or 0
+            cursor.execute(
+                "INSERT INTO platform_settings (setting_key, setting_value) VALUES ('backfill_rate_card_enabled_done', 'true')"
+            )
+            conn.commit()
+            import logging as _lg
+            _lg.getLogger("gigsfill.db").info(
+                f"[MIGRATION] rate_card_enabled=1 on {_rc_n} venue(s) with stored fees"
+            )
+    except Exception as _rc_err:
+        import logging as _lg
+        _lg.getLogger("gigsfill.db").warning(
+            f"[MIGRATION] rate_card_enabled backfill skipped: {_rc_err}"
         )
 
     # 2026-11-19: one-shot backfill for `artists.repertoire`. The owner:

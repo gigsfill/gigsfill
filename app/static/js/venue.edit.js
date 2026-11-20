@@ -1528,6 +1528,17 @@ document.addEventListener("DOMContentLoaded", init);
 
     toggle.addEventListener("change", () => {
       block.classList.toggle("hidden", !toggle.checked);
+      // 2026-11-20: the checkbox is a SAVED switch now, not just a
+      // collapse. The owner: *"clicking this option off now, doesn't
+      // save. erasing all of my 0 for these fields, I can then uncheck
+      // the checkbox and it saves."*
+      //
+      // It could not save before, because the box was derived from
+      // `bool(rate_card)` -- so "off" and "no values" were the same
+      // state and the only way to express off was to delete the venue's
+      // prices. `saveCard` is declared below with `function`, so it is
+      // hoisted and reachable from here.
+      try { saveCard(); } catch (e) { console.error("rate card toggle", e); }
     });
 
     let card;
@@ -1581,15 +1592,27 @@ document.addEventListener("DOMContentLoaded", init);
     // save sends all nine cells — reading them off the DOM each time keeps
     // that correct no matter which one the venue just touched.
     //
-    // Unticking the checkbox only collapses the section; it does not clear
-    // the card. Wiping nine saved fees as a side effect of hiding them
-    // would be a destructive accident waiting to happen — a venue that
-    // wants to stop pricing by lineup empties the cells.
+    // Unticking the checkbox switches the card OFF and does not clear it.
+    // Wiping nine saved fees as a side effect of hiding them would be a
+    // destructive accident waiting to happen.
+    //
+    // 2026-11-20: it used to say "a venue that wants to stop pricing by
+    // lineup empties the cells", and that was the only way, because the
+    // checkbox had no stored state. The owner asked for the obvious
+    // thing instead -- *"the values can be stored but we don't use
+    // them"* -- so `venues.rate_card_enabled` is the switch and the
+    // rows are just data. When it is off the save deliberately skips
+    // the cells, since the inputs are hidden and a blank cell deletes a
+    // fee.
     let saveTimer = null;
     let flashTimer = null;
 
     async function saveCard() {
-      const payload = { live_band: {}, single: {} };
+      const payload = { live_band: {}, single: {},
+                        // The switch itself. Without this the server
+                        // cannot tell "off" from "an older client that
+                        // only knows how to send cells".
+                        enabled: !!toggle.checked };
       block.querySelectorAll("[data-rate-key]").forEach((inp) => {
         const parts = inp.getAttribute("data-rate-key").split(":");
         const v = inp.value.trim();

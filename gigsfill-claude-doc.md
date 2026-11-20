@@ -2,11 +2,41 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** November 19, 2026.
+**Last updated:** November 20, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-11-20h (the rate card gets an off switch; a zero rung stops being a price):**
+
+  Two owner reports, same root cause from opposite ends.
+
+  **The switch.** *"clicking this option off now, doesn't save. erasing all of my 0 for these fields, I can then uncheck the checkbox and it saves. you talked about this, so i guess makes sense, if there are values in here, user wants those so you can't turn it off. ideally, if they do have values in here, but they uncheck the option, the option should be off. the values can be stored but we don't use them."*
+
+  The checkbox was **derived state** — `bool(rate_card)` — so "off" and "no values" were the same thing and the only way to say off was to delete the venue's nine fees. `venues.rate_card_enabled` is the switch now and the rows are just data.
+
+  One gate, in the one reader: `gig_pay.rate_card(db, venue_id)` returns `{}` while the card is off, so `ladder_for_new_gig`, `apply_card_to_open_gigs` and the venue profile's published range all stop pricing from it without a second rule each. `include_disabled=True` is opt-in and **only the edit form opts in**, because it is the one surface that has to show a venue figures nothing is using. The default being the safe one is what stops a future consumer pricing off a disabled card by forgetting a flag.
+
+  Three decisions worth keeping:
+
+  * **The PUT does not write the cells while the card is off.** Harmless in principle, except the form hides the inputs when unchecked — so what arrives is blank, and a blank cell *deletes* a fee. That is the reported trap from the other side.
+  * **A payload with no `enabled` keeps the card on.** Saving cells has always meant "use these", so an older client must not switch a venue's card off behind its back.
+  * **`set_rate_card` switches the card ON when it writes any cell**, and leaves the switch alone on an empty write. Without that rule `create_venue` — which calls the service directly, not the PUT — stores a signup venue's Solo/Duo/Trio/Full Band and prices from none of them: the Aztec report (*"the new pay fields did not come through"*) in its silent form, where the figures are there and simply never read. Eleven existing tests caught this, which is why the rule is in the service rather than repeated at each caller.
+
+  Migration safety: the column is `DEFAULT 0`, and a guarded one-shot backfill (`backfill_rate_card_enabled_done`) sets 1 for every venue that already has `venue_default_fees` rows — reproducing the old derived meaning exactly, so nobody's pricing moves on deploy. A brand-new venue starts off and uses its flat Default Pay. An unreadable flag reads as **off**: the fallback is the single Default Pay every venue had before rate cards existed.
+
+  **The zero rung.** *"i turned the other pay fields off, unchecked option, but the draft gig i set up before this, still shows the $0 under Full Band, no matter what i do."*
+
+  They had set cells to 0 while testing, and **a gig snapshots the card at creation** — deliberately, so editing the card cannot re-price a published gig — so switching the venue's card off could never reach a gig already carrying `pay_full_band = 0`. Nothing was going to fix that gig from the venue page, which is why the report reads as *no matter what I do*.
+
+  Fixed one level down, in `gig_pay.ladder_from_row`, the single reader every pricing surface goes through: **a rung of zero or less is an absent rung, not a price.** `ladder_from_row`'s own docstring already said an empty ladder means "no ladder" and explicitly **not** "every lineup is free" — a zero was the one way left to say free, which is not something a venue pays an act. Every existing gig carrying a stored zero went inert at once, so no migration: `has_ladder` → False, `range_text` → None, and the modal shows no rungs. Slot ladders inherit it, since `_slot_ladder` delegates to the same function.
+
+  **And the unpublished banner moved to the top of the modal.** *"make this banner show at the top of the modal where the other banners appear."* It was 190 lines down, above the Save-as-Draft row — so the sentence that governs everything in the modal was reached after most of what it governs. It now sits at `beforebegin` of the first `.modal-section`, where `venue-blast-banner` and `venue-waitlist-banner` mount, and **first**, so a JS-inserted banner lands below it: whether the gig exists for anybody outranks what its blast schedule is. The page has exactly one `.modal-section`, which is what makes `document.querySelector('.modal-section')` + `beforebegin` land them in that order — pinned by a test, because a second section would silently reverse the stacking.
+
+  New tests: `tests/test_rate_card_switch.py` (16 — the switch, the zero rung, the creation rule, and the markup that sends the flag) and 3 in `tests/test_draft_gigs.py` that parse the modal's child order rather than grepping for the sentence, since the whole question is *where* the div is. Seven mutants run and all seven caught. Four tests in `test_per_lineup_pay.py` now seed a `venues` row — a rate card belonging to no venue is not a state production can reach. **2920 passing.**
+
+  Doc sections updated: the rate card autosave paragraph above, this changelog.
 
 - **2026-11-20g (draft gigs, finished: the modal, the color, and a clickable list):**
 
@@ -1573,7 +1603,7 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   **Revised the same day, on the venue's objection.** The first cut had an unpriced rung mean *"not accepting that lineup"*, so the fee field did double duty. The venue's complaint was that this is confusing, and it is right: it conflates *"what I pay a full band"* with *"whether I'll book one"*, which are set in two different places and read naturally in neither. On the rate card the same rule was worse — a venue that left DJ blank would have been "refusing DJs", when in truth it never creates a DJ gig and the fee is never consulted. So **`band_formats` decides what a gig accepts, always; the ladder only sets prices.** An accepted-but-unpriced rung falls back to the flat `pay` — the same answer it got before any of this existed. A half-filled rate card now yields a *complete* ladder, blanks taken from the venue's Default Pay, because "full bands cost me $400" means full bands cost $400 and everyone else costs the usual. **Since 2026-11-17b the same completion applies one layer up**, to a ladder typed into the gig editor: `gig_pay.complete_ladder` fills the blanks with the lowest rung typed, which is the figure the fallback resolved them to anyway. It has to be written down rather than recomputed because booking overwrites `gig_slots.pay`, the column that fallback reads — see that changelog entry.
 
-  **The rate card autosaves** like every other field on the venue edit page — debounced input plus blur, Enter blurs, no Save button. `set_rate_card` replaces a venue's rows wholesale, so every save sends all nine cells, read off the DOM each time. Unticking the disclosure checkbox only collapses the section; it does **not** clear the card, because wiping nine saved fees as a side effect of hiding them is a destructive accident waiting to happen. Blank cells come back blank rather than prefilled from Default Pay: blank *means* "use Default Pay", so seeding every cell with that figure would say nothing while looking like a decision, and the first blur would write nine identical fees nobody asked for.
+  **The rate card autosaves** like every other field on the venue edit page — debounced input plus blur, Enter blurs, no Save button. `set_rate_card` replaces a venue's rows wholesale, so every save sends all nine cells, read off the DOM each time. Unticking the disclosure checkbox **switches the card off and saves that**, and does **not** clear the card — see 2026-11-20h. Before that the checkbox was derived from `bool(rate_card)`, so "off" and "no values" were one state and the only way to express off was to delete all nine fees; `venues.rate_card_enabled` is the switch now and the rows are just data. Blank cells come back blank rather than prefilled from Default Pay: blank *means* "use Default Pay", so seeding every cell with that figure would say nothing while looking like a decision, and the first blur would write nine identical fees nobody asked for.
 
   **The gig modal carries the rungs.** A single "$300, any lineup" line in the modal was the same problem one screen further in. The venue header gets a **Pay by lineup** row with every rung — it is their gig and their decision. An artist gets the same rungs with the ones they can actually take highlighted and the rest dimmed, plus a line saying they will pick theirs when they book; four numbers with no indication of which is yours is the original confusion in a new costume. On the artist side the priced ladder **replaces** the bare "Lineup: Solo, Duo, Trio, Full Band" list, since naming lineups without their fees is exactly what sent a full band away from a $200 headline. (Superseded in layout by **2026-11-15b**: each price sits under its own lineup, it renders on every open, and an unbooked slot shows a range rather than one figure.) Each booked slot's pay pill now also carries its `booked_lineup`, because $400 alone does not say whether that is a full band at the full-band rate or a duo somebody needs to correct.
 

@@ -185,9 +185,37 @@ def ladder_from_row(gig_row):
         if cents is None:
             continue
         try:
-            out[lineup] = int(cents)
+            value = int(cents)
         except (TypeError, ValueError):
             continue
+        # 2026-11-20: a ZERO rung is not a price, it is an absent one.
+        #
+        # The owner: *"i turned the other pay fields off, unchecked
+        # option, but the draft gig i set up before this, still shows the
+        # $0 under Full Band, no matter what i do...clearly, this
+        # shouldn't show that since we don't use those values."*
+        #
+        # They had set the cells to 0 while testing, and a gig SNAPSHOTS
+        # the card at creation (the module docstring explains why editing
+        # the card must never re-price a published gig) -- so switching
+        # the venue's card off could not reach a gig that already carried
+        # `pay_full_band = 0`. It would have advertised "Full Band: $0"
+        # forever.
+        #
+        # Fixed here rather than by migrating those rows, because this is
+        # the ONE reader every pricing surface goes through -- `range_text`,
+        # `_enrich_pay_summary`, `quote_for_artist`, the gig modal's
+        # rungs, and `_slot_ladder`, which delegates here. So every
+        # existing gig with a stored zero becomes inert at once, and no
+        # future one can display it either.
+        #
+        # This is consistent with what this function's docstring already
+        # claimed: an empty dict is "no ladder", explicitly NOT "every
+        # lineup is free". A zero rung was the one way to say "free",
+        # which is not a thing a venue pays an act.
+        if value <= 0:
+            continue
+        out[lineup] = value
     return out
 
 
@@ -571,14 +599,57 @@ def published_range_cents(gig_row, slot_row=None):
 
 # ── the venue's rate card ─────────────────────────────────────────────────
 
-def rate_card(db, venue_id):
+def rate_card_enabled(db, venue_id) -> bool:
+    """Is the venue's rate card switched ON?
+
+    2026-11-20. Asked separately from whether it holds values, because
+    the owner needed those to be different things: *"if they do have
+    values in here, but they uncheck the option, the option should be
+    off. the values can be stored but we don't use them."*
+
+    Before this the form's checkbox was derived from `bool(rate_card)`,
+    so "off" and "empty" were one state and the only way to turn it off
+    was to delete the venue's prices.
+
+    Unreadable reads as OFF. That is the conservative direction here: a
+    venue falls back to its single Default Pay, which is the behavior
+    every venue had before rate cards existed.
+    """
+    try:
+        raw = db.execute(
+            text("SELECT rate_card_enabled FROM venues WHERE id = :v"),
+            {"v": int(venue_id)}
+        ).scalar()
+    except Exception as err:
+        logger.warning("rate_card_enabled unreadable for venue %s: %s",
+                       venue_id, err)
+        return False
+    return str(raw or "0").strip() in ("1", "true", "True")
+
+
+def rate_card(db, venue_id, include_disabled=False):
     """{artist_type: {lineup_or_None: cents}} for a venue.
 
     Only read when creating a gig, to prefill the ladder. Never at display
     or booking time -- see the module docstring on why a posted gig carries
     its own copy.
+
+    **Empty when the card is switched off**, unless `include_disabled`.
+    The default is the safe one on purpose: every consumer that PRICES
+    something -- `ladder_for_new_gig`, and `apply_card_to_open_gigs`
+    through it, and the venue profile's published pay range -- gets {}
+    without having to remember a flag. Only the rate-card FORM passes
+    `include_disabled=True`, because it has to show a venue the figures
+    it stored even while they are not in use.
+
+    One gate rather than a check at each consumer: this is the shape that
+    bit this codebase as `date('now')` and as the Styles list, and the
+    cost of missing one site here is a venue being priced by a card it
+    switched off.
     """
     out = {}
+    if not include_disabled and not rate_card_enabled(db, venue_id):
+        return out
     try:
         rows = db.execute(
             text("""SELECT artist_type, lineup, pay_cents
@@ -1337,6 +1408,19 @@ def apply_card_to_open_gigs(db, venue_id, dry_run=False):
     return len(gig_ids)
 
 
+def set_rate_card_enabled(db, venue_id, enabled):
+    """Switch the card on or off without touching its values.
+
+    Separate from `set_rate_card` precisely so that turning the card off
+    does NOT delete the venue's prices -- which is the whole of the
+    owner's request. Caller commits.
+    """
+    db.execute(
+        text("UPDATE venues SET rate_card_enabled = :e WHERE id = :v"),
+        {"e": 1 if enabled else 0, "v": int(venue_id)}
+    )
+
+
 def set_rate_card(db, venue_id, cells):
     """Replace a venue's rate card.
 
@@ -1344,8 +1428,21 @@ def set_rate_card(db, venue_id, cells):
     left out is removed, so clearing a lineup's price in the form really
     does stop that lineup being offered on future gigs rather than leaving a
     stale figure behind. Caller commits.
+
+    **Writing prices switches the card ON.** That is what saving cells has
+    always meant, and before `rate_card_enabled` existed it was the only
+    thing the checkbox could mean. Without this, every caller that is not
+    the edit page's PUT -- `create_venue` most of all -- stores a card the
+    venue can never price from, which is the reported bug inverted: the
+    venue fills in Solo/Duo/Trio/Full Band at signup and the site ignores
+    all four.
+
+    Clearing the card (an empty `cells`) leaves the switch ALONE rather
+    than turning it off, so that this function never answers a question
+    only `set_rate_card_enabled` was asked.
     """
     vid = int(venue_id)
+    _wrote = False
     db.execute(text("DELETE FROM venue_default_fees WHERE venue_id = :vid"),
                {"vid": vid})
     for artist_type, lineup, cents in cells:
@@ -1366,3 +1463,7 @@ def set_rate_card(db, venue_id, cells):
                     VALUES (:vid, :at, :lu, :c)"""),
             {"vid": vid, "at": at, "lu": canon, "c": int(cents)}
         )
+        _wrote = True
+
+    if _wrote:
+        set_rate_card_enabled(db, vid, True)
