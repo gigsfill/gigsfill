@@ -772,7 +772,7 @@ class MyVenuesRedesign {
       <tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
         <td style="padding:8px 10px;font-size:0.82rem;color:#e2e8f0;white-space:nowrap;vertical-align:top;font-weight:600;">${fmtDate(g.date)}</td>
         <td style="padding:8px 10px;font-size:0.8rem;color:#cbd5e1;white-space:nowrap;vertical-align:top;">${fmtTime(g.start_time)} – ${fmtTime(g.end_time)}</td>
-        <td style="padding:8px 10px;font-size:0.8rem;color:#22c55e;font-weight:600;white-space:nowrap;text-align:right;vertical-align:top;">${g.pay_summary || (window.hasDoorDeal && window.hasDoorDeal(g) && window.formatPaySummary ? window.formatPaySummary(g) : '$'+(Number(g.pay)||0).toFixed(2))}</td>
+        <td style="padding:8px 10px;font-size:0.8rem;color:#22c55e;font-weight:600;white-space:nowrap;text-align:right;vertical-align:top;">${g.pay_summary || (window.hasDoorDeal && window.hasDoorDeal(g) && window.formatPaySummary ? window.formatPaySummary(g) : (window.gfPayText ? window.gfPayText(g.pay) : '$'+(Number(g.pay)||0).toFixed(2)))}</td>
         <td style="padding:8px 10px;vertical-align:top;">${statusPill(g.status)}</td>
         <td style="padding:8px 10px;vertical-align:top;min-width:160px;">
           <textarea oninput="this.style.height='auto';this.style.height=(this.scrollHeight)+'px';" onblur="myVenuesRedesign.savePastGigNote(${g.gig_id}, this)" placeholder="Add a note…" style="width:100%;min-height:30px;resize:none;overflow:hidden;background:rgba(21,27,40,0.8);border:1px solid rgba(255,255,255,0.12);border-radius:5px;color:#e2e8f0;font-size:0.78rem;padding:5px 7px;font-family:inherit;line-height:1.4;">${_mv_esc(g.notes || '')}</textarea>

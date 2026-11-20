@@ -23,9 +23,16 @@
   var cache = null;      // the whole payload, all five lists
   var loading = null;    // in-flight promise, so a double-click fetches once
 
+  /* Three states (2026-11-20). `Number(v || 0)` printed "$0" for both a
+     charity night and a gig nobody had priced, in the admin column used to
+     spot venues routing pay off-platform -- the one place the difference is
+     the whole signal. Whole dollars here on purpose: this is a scan-the-
+     column list, not a receipt. */
   function money(v) {
-    var n = Number(v || 0);
-    return "$" + n.toLocaleString("en-US", { maximumFractionDigits: 0 });
+    if (v === null || v === undefined || v === "" || isNaN(Number(v))) {
+      return (window.GF_PAY_TBD || "TBD");
+    }
+    return "$" + Number(v).toLocaleString("en-US", { maximumFractionDigits: 0 });
   }
 
   /** Demo venues and placeholder acts are real rows in these lists; marking

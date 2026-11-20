@@ -374,6 +374,31 @@ def smtp_pooling_supported():
         return True
 
 
+def strip_dollar_before_tbd(body, variables):
+    """Let a TBD value eat the "$" a template puts in front of it.
+
+    Every gig email template writes the currency symbol itself --
+    "${{pay}}" is the convention, which is why
+    `email_dispatch.format_slot_pay_summary` returns "200.00" and not
+    "$200.00". A gig with no figure set renders that variable as
+    `gig_pay.PAY_TBD`, and "$TBD" is a currency with a name.
+
+    Fixed here rather than in the ~75 templates: one rule versus an editing
+    pass that every future template can forget. Key-agnostic on purpose --
+    `{{pay}}`, `{{pay_display}}`, `{{total}}` and the per-lineup rows all
+    reach this, and any of them can be the absent one.
+
+    Shared by all THREE renderers (2026-11-20). `backend/scheduler.py` and
+    `backend/payout_scheduler.py` each have their own, and until they
+    imported this one, fixing a sender in either to answer TBD would have
+    mailed "$TBD".
+    """
+    for key, value in (variables or {}).items():
+        if str(value if value is not None else '') == _PAY_TBD:
+            body = body.replace("$" + "{{" + str(key) + "}}", _PAY_TBD)
+    return body
+
+
 class EmailService:
     """Handles email sending and template processing"""
     
@@ -605,9 +630,7 @@ class EmailService:
         # Deliberately not limited to `pay`: `{{pay}}`, `{{total}}`,
         # `{{amount}}` and the per-lineup rows all reach this loop, and any
         # of them can be the absent one.
-        for key, value in variables.items():
-            if str(value or '') == _PAY_TBD:
-                result = result.replace("$" + f"{{{{{key}}}}}", _PAY_TBD)
+        result = strip_dollar_before_tbd(result, variables)
 
         # Then replace plain {{variable}} placeholders
         for key, value in variables.items():

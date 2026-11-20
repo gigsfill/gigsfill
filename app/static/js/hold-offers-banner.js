@@ -366,7 +366,11 @@
         const guaFmt = gua % 1 === 0 ? `$${Math.round(gua)}` : `$${gua.toFixed(2)}`;
         payStr = `${guaFmt} + ${parseInt(s.door_pct, 10) || 0}% door`;
       } else {
-        payStr = s.pay && s.pay === Math.round(s.pay) ? `$${Math.round(s.pay)}` : `$${Number(s.pay).toFixed(2)}`;
+        // `Number(null)` is 0, so an unpriced slot read "$0.00" in the
+        // artist's own offer banner. TBD / $0.00 / $N.NN now.
+        payStr = (window.gfPayText ? window.gfPayText(s.pay)
+                  : (s.pay === null || s.pay === undefined ? 'TBD'
+                     : '$' + Number(s.pay).toFixed(2)));
       }
       const slotLabel = o.slots.length > 1 ? `Slot ${s.slot_number}` : '';
       return `<div class="hob-slot-bubble"

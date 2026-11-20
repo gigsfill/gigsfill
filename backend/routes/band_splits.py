@@ -119,7 +119,15 @@ def _gig_pay_cents(db, artist_id: int, gig_id: int) -> int:
                      ORDER BY slot_number LIMIT 1"""),
             {"g": gig_id, "a": artist_id}).mappings().first()
         if gig is not None:
-            lineup = (slot or {}).get("lineup") if slot else None
+            # `booked_lineup` -- `gig_slots` has no column called `lineup`
+            # (2026-11-20). The query is `SELECT *`, so the key was simply
+            # absent and `.get` returned None: CLAUDE.md's named trap, a
+            # filter reading a column its query never selected.
+            # `settled_pay_cents` then fell through to the gig's published
+            # base, so the band ledger divided the GIG's $300 instead of
+            # the $400 the artist was actually booked at -- any time before
+            # a `transactions` row existed.
+            lineup = (slot or {}).get("booked_lineup") if slot else None
             return int(gp.settled_pay_cents(db, gig, lineup, slot,
                                             gig["venue_id"], artist_id) or 0)
     except Exception as e:                                  # pragma: no cover

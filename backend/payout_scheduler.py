@@ -2318,6 +2318,16 @@ def _render_vars(subject, body, variables):
     """
     import re as _re
 
+    # A TBD value eats the "$" its template wrote, BEFORE substitution --
+    # afterwards there is no placeholder left to find (2026-11-20). One
+    # definition, in email_service, shared by all three renderers.
+    try:
+        from backend.email_service import strip_dollar_before_tbd as _sdbt
+        subject = _sdbt(subject, variables)
+        body = _sdbt(body, variables)
+    except Exception:          # pragma: no cover - import cycle safety
+        pass
+
     for k, v in variables.items():
         token = "{{" + k + "}}"
         subject = subject.replace(token, str(v))

@@ -2051,8 +2051,13 @@ def test_the_scheduler_blast_quotes_each_recipient():
                   "Rock", **kw)
             return dict(re.findall(r'>(Pay|Lineup)</td><td[^>]*>([^<]*)<', h))
 
-        # The bug: no gig passed means the old flat quote.
-        assert pay_and_lineup()["Pay"] == "$200"
+        # The bug: no gig passed means the old flat quote. Two decimals
+        # since 2026-11-20 -- this cell went through `gig_pay.pay_text`
+        # with the TBD sweep, and every other pay figure in the product
+        # already rendered "$200.00". A ladder reading "$200" beside a
+        # pill reading "$200.00" is the inconsistency `_money2`'s own
+        # docstring objects to.
+        assert pay_and_lineup()["Pay"] == "$200.00"
 
         got = pay_and_lineup(gig_row=gig,
                              artist_row={"band_formats": "Full Band"})
@@ -2077,7 +2082,7 @@ def test_the_scheduler_blast_quotes_each_recipient():
                 "band_formats": "Solo,Duo,Trio,Full Band"}
         got = pay_and_lineup(gig_row=flat,
                              artist_row={"band_formats": "Full Band"})
-        assert got["Pay"] == "$200", got
+        assert got["Pay"] == "$200.00", got
         con.close()
     finally:
         os.unlink(path)
@@ -2114,7 +2119,15 @@ def test_every_per_recipient_sender_uses_what_it_asked_for():
     dig = code("backend/services/open_gig_digest.py")
     assert "_pay_display = _q_pay" in dig
     assert '"pay_display": _pay_display' in dig
-    assert 's.get("pay_display") or _fmt_pay(eff)' in dig
+    # The local `eff` was folded into the call on 2026-11-20 when
+    # `_fmt_pay` became `gig_pay.pay_text` -- it had been
+    # `float(... or 0)`, which is exactly the coercion that printed
+    # "$0.00" for an unpriced night. What matters is unchanged: the
+    # recipient's own quote wins and the fallback goes through the shared
+    # three-state formatter.
+    assert 's.get("pay_display") or _fmt_pay(' in dig
+    assert "_fmt_pay = _gp.pay_text" in dig, (
+        "the digest's fallback must use the shared three-state formatter")
 
     # The hold offer returns it.
     hold = code("backend/services/gig_hold.py")
@@ -2125,7 +2138,14 @@ def test_every_per_recipient_sender_uses_what_it_asked_for():
     wl = code("backend/routes/waitlist.py")
     assert "return _gp.quote_without_leading_sign(_q)" in wl
     assert "if _rng:" in wl and "pay_display = _rng" in wl
-    assert "_gp.range_text(gig, slot_row=s) or" in wl
+    # The `or` moved to the next line on 2026-11-20 when the fallback
+    # became `_gp.pay_text(...)`. What this is really holding is that the
+    # table built with NO artist in scope still shows the range rather
+    # than one figure, so assert on the call and its fallback separately.
+    assert "_gp.range_text(gig, slot_row=s)" in wl
+    assert "or _gp.pay_text(_gp.first_stated(" in wl, (
+        "the no-artist slots table must fall back to the shared "
+        "three-state formatter, not to a bare float")
 
     # The venue payload publishes its range.
     ven = code("backend/routes/venues.py")

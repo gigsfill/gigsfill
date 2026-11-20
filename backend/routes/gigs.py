@@ -2473,6 +2473,14 @@ def get_gig_effective_pay(gig_id: int, artist_id: int = None, user=Depends(get_c
         raise HTTPException(404, "Gig not found")
     check_venue_access(db, gig["venue_id"], user.id)
     aid = artist_id or gig.get("artist_id")
+    # `null` when the gig states no figure (2026-11-20). This returned
+    # `round(float(None or 0), 2)` = 0.0, so the pending-approval modal
+    # showed "$0.00" for a night nobody had priced -- and it OVERWROTE the
+    # client's own (correct) "Not specified" to do it. An override is a MAX
+    # over a figure and cannot rescue an absent base.
+    from backend.services import gig_pay as _gp_ep
+    if _gp_ep.first_stated(gig.get("pay")) is None:
+        return {"pay": None}
     pay = _get_effective_pay(db, gig["venue_id"], aid, gig.get("pay"))
     return {"pay": round(pay, 2)}
 
@@ -8261,7 +8269,11 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
                 except Exception:
                     pass
             else:
-                pay_val = s.get("pay") or gig_pay or "0"
+                # `first_stated`, not `a or b or "0"`: that chain printed
+                # "$0" for a night nobody had priced AND let a slot's real
+                # zero fall through to the gig's figure, so a charity slot
+                # on a $200 gig advertised $200 (2026-11-20).
+                pay_val = _gp.first_stated(s.get("pay"), gig_pay)
             atype    = s.get("artist_type") or gig_artist_type or ""
             lineup   = ", ".join(x.strip() for x in (s.get("band_formats") or gig_band_formats or "").split(",") if x.strip())
             styles   = ", ".join(x.strip() for x in (s.get("styles") or gig_styles or "").split(",") if x.strip())
@@ -8271,7 +8283,10 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
             _q_pay, _q_lineups = _gp.quote_for_artist(
                 dict(gig), artist_row or {}, slot_row=s,
                 override_dollars=artist_override_pay)
-            _pay_cell = _q_pay if _q_pay else f"${pay_val}"
+            # `pay_text` carries its own "$" and answers TBD for an
+            # absent figure; `_q_pay` already does both when the gig has a
+            # ladder.
+            _pay_cell = _q_pay if _q_pay else _gp.pay_text(pay_val)
             if _q_lineups:
                 lineup = ", ".join(_q_lineups)
             html += ROW.format(label="Time",  color="#111827", weight="500", value=time_str)
@@ -8320,9 +8335,9 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
         else:
             _q_pay, _q_lineups = _gp.quote_for_artist(
                 dict(gig), _ar, override_dollars=override)
-            pay_display = f"{effective:,.2f}"
+            pay_display = _gp.pay_text(_gp.first_stated(effective, gig.get("pay")))
             html  = f'<tr><td style="padding:6px 0;font-size:14px;color:#6b7280;width:130px;">Time</td><td style="padding:6px 0;font-size:14px;color:#111827;font-weight:500;">{format_time_12hr(gig.get("start_time"))}{_end_base}</td></tr>'
-            html += f'<tr><td style="padding:6px 0;font-size:14px;color:#6b7280;">Pay</td><td style="padding:6px 0;font-size:14px;color:#059669;font-weight:600;">{_q_pay or ("$" + pay_display)}</td></tr>'
+            html += f'<tr><td style="padding:6px 0;font-size:14px;color:#6b7280;">Pay</td><td style="padding:6px 0;font-size:14px;color:#059669;font-weight:600;">{_q_pay or pay_display}</td></tr>'
             html += f'<tr><td style="padding:6px 0;font-size:14px;color:#6b7280;">Type</td><td style="padding:6px 0;font-size:14px;color:#111827;font-weight:500;">{gig.get("artist_type") or ""}</td></tr>'
             _bf_show = ", ".join(_q_lineups) if _q_lineups else _bf_base
             if _bf_show:
@@ -9134,11 +9149,13 @@ def batch_blast(request: Request, venue_id: int, data: dict, background_tasks: B
         # builder does in _build_slots_html_for_scheduler — both blast
         # paths need the same door-aware output for consistency.
         from backend.services.email_dispatch import format_pay_summary_with_sign as _door_pay_fmt
-        def _fmt_pay(val):
-            try:
-                return f"${float(val):.2f}"
-            except (ValueError, TypeError):
-                return f"${val}"
+        # One formatter, three states (2026-11-20). This returned "$abc"
+        # for anything unparseable and "$0.00" for an absent figure.
+        # Imported locally: this module binds `_gp` inside the functions
+        # that use it, not at module scope, and `tests/test_no_undefined_
+        # names.py` caught the four references this left dangling.
+        from backend.services import gig_pay as _gp
+        _fmt_pay = _gp.pay_text
 
         parts = []
         for i, g in enumerate(gig_subset):
@@ -9202,9 +9219,14 @@ def batch_blast(request: Request, venue_id: int, data: dict, background_tasks: B
                         }, fallback_pay=g.get("pay"))
                         parts.append(_row("Pay", pay_str, "#059669", "600", indent=field_indent))
                     else:
-                        sl_pay = override_pay or sl.get("pay") or g.get("pay")
-                        if sl_pay:
-                            parts.append(_row("Pay", _fmt_pay(sl_pay), "#059669", "600", indent=field_indent))
+                        # The Pay row always renders now. Omitting it
+                        # left the artist to guess, and "$0.00" was the
+                        # other wrong answer; TBD is the true one.
+                        sl_pay = _gp.first_stated(override_pay, sl.get("pay"),
+                                                  g.get("pay"))
+                        parts.append(_row("Pay", _gp.pay_text(sl_pay),
+                                          "#059669", "600",
+                                          indent=field_indent))
                     atype  = sl.get("artist_type") or g.get("artist_type")
                     lineup = _commas(sl.get("band_formats") or g.get("band_formats"))
                     styles = _commas(sl.get("styles") or g.get("styles"))
@@ -9218,9 +9240,11 @@ def batch_blast(request: Request, venue_id: int, data: dict, background_tasks: B
                 if g.get("end_time"):
                     t += " – " + format_time_12hr(g["end_time"])
                 parts.append(_row("Time", t, indent=16))
-                effective_pay = override_pay or g.get("pay")
-                if effective_pay:
-                    parts.append(_row("Pay", _fmt_pay(effective_pay), "#059669", "600", indent=16))
+                # Always rendered: omitting the row left the artist to
+                # guess, and "$0.00" was the other wrong answer.
+                effective_pay = _gp.first_stated(override_pay, g.get("pay"))
+                parts.append(_row("Pay", _fmt_pay(effective_pay),
+                                  "#059669", "600", indent=16))
                 if g.get("artist_type"):
                     parts.append(_row("Type", g["artist_type"], indent=16))
 
@@ -10086,8 +10110,11 @@ def artist_ical(artist_id: int, token: str = None,
             "door_pct":        r["slot_door_pct"],
             "guarantee_cents": r["slot_guarantee_cents"],
         }
-        if pay_probe["pay"] is not None and float(pay_probe["pay"]) > 0:
-            parts.append(f"Pay: {format_pay_summary_with_sign(pay_probe)}")
+        # The Pay line always renders (2026-11-20). `> 0` dropped a
+        # charity night AND an unpriced one, so a calendar subscriber saw
+        # no Pay line at all and could not tell which. The helper answers
+        # TBD / $0.00 / $N.NN.
+        parts.append(f"Pay: {format_pay_summary_with_sign(pay_probe)}")
         if r["notes"]:
             parts.append(f"Notes: {r['notes']}")
         events.append({
@@ -10252,8 +10279,11 @@ def venue_ical(venue_id: int, token: str = None,
         if len(slots) > 1:
             pay_lines = []
             for s in slots:
+                # `!= "$0.00"` dropped a charity slot from the line --
+                # comparing a FORMATTED string to decide whether a figure
+                # exists, which cannot tell "free" from "unset" either.
                 pay_str = format_pay_summary_with_sign(s)
-                if pay_str and pay_str != "$0.00":
+                if pay_str:
                     pay_lines.append(f"Slot {s['slot_number']} {pay_str}")
             if pay_lines:
                 parts.append("Pay: " + "; ".join(pay_lines))
@@ -10261,8 +10291,8 @@ def venue_ical(venue_id: int, token: str = None,
             # Single-slot: use the one slot's terms if booked, else the
             # gig-level pay column for the legacy / not-yet-booked case.
             probe = slots[0] if slots else {"pay": r["pay"]}
-            if probe.get("pay") is not None and float(probe.get("pay") or 0) > 0:
-                parts.append(f"Pay: {format_pay_summary_with_sign(probe)}")
+            parts.append(
+                f"Pay: {format_pay_summary_with_sign(probe, fallback_pay=r['pay'])}")
         if r["notes"]:
             parts.append(f"Notes: {r['notes']}")
         status_label = {"open": "Open", "booked": "Booked", "pending_contract": "Pending Contract"}.get(r["status"], r["status"].title())

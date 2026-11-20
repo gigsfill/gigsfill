@@ -4249,10 +4249,23 @@ async function renderCalendar() {
       gigInputFields.forEach(field => field.style.display = "none");
       gigArtistInfo.style.display = "block";
 
-      let payDisplay = gig.pay ? '$' + Number(gig.pay).toFixed(2) : 'Not specified';
+      // Three states (2026-11-20). `gig.pay ? ... : 'Not specified'` read a
+      // charity night as unpriced, and the fetch below then replaced both
+      // with "$0.00".
+      let payDisplay = window.gfPayText
+        ? window.gfPayText(gig.pay)
+        : (gig.pay ? '$' + Number(gig.pay).toFixed(2) : 'Not specified');
       try {
         const payRes = await fetch('/api/gigs/' + gig.id + '/effective-pay' + (approvalArtistId ? '?artist_id=' + approvalArtistId : ''), { credentials: 'include' });
-        if (payRes.ok) { const pd = await payRes.json(); if (pd.pay != null) payDisplay = '$' + Number(pd.pay).toFixed(2); }
+        // `pd.pay` is null when the gig states no figure, and the
+        // `!= null` guard is what keeps TBD from being overwritten.
+        if (payRes.ok) {
+          const pd = await payRes.json();
+          if (pd.pay != null) {
+            payDisplay = window.gfPayText
+              ? window.gfPayText(pd.pay) : '$' + Number(pd.pay).toFixed(2);
+          }
+        }
       } catch(e) {}
 
       let infoHTML = `
@@ -5500,8 +5513,14 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
       // Door-deal aware: window.formatPaySummary returns "$60.00" for flat
       // or "$50.00 guarantee + 20% of door" if the slot has deal_type='door'
       // with non-zero terms. Falls back gracefully when the helper is absent.
+      // 2026-11-20: with neither the slot nor the gig stating a figure
+      // this left `_slotPayStr` empty and the pill RENDERED NOTHING -- so
+      // on an unpriced night the venue's own slot rows showed no pay at
+      // all, which reads as a rendering fault rather than as "not set".
+      // It says TBD now. A slot's own ZERO still wins over the gig's
+      // figure, which is what `!= null` was already protecting.
       const _slotPayVal = (slot.pay != null && slot.pay !== '') ? slot.pay : gig.pay;
-      let _slotPayStr = '';
+      let _slotPayStr = (window.GF_PAY_TBD || 'TBD');
       if (_slotPayVal != null && _slotPayVal !== '') {
         if (window.formatPaySummary) {
           // Build a probe object so the helper can see deal columns + pay.
@@ -5513,7 +5532,9 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
             guarantee_cents: slot.guarantee_cents,
           });
         } else {
-          _slotPayStr = '$' + parseFloat(_slotPayVal).toFixed(2);
+          _slotPayStr = window.gfPayText
+            ? window.gfPayText(_slotPayVal)
+            : '$' + parseFloat(_slotPayVal).toFixed(2);
         }
       }
       const slotPayHtml = _slotPayStr
@@ -8809,7 +8830,7 @@ window._showCancelPaymentModal = async function(gigId) {
           </span>`;
       }
     } else {
-      payHtml = `<strong>${_dollars(s.pay || 0)}</strong>`;
+      payHtml = `<strong>${(window.gfPayText ? window.gfPayText(s.pay) : _dollars(s.pay || 0))}</strong>`;
     }
     return `
       <div class="cancel-slot-row" data-slot-id="${s.id}" data-slot-num="${slotN}" data-artist-name="${_esc(who)}"

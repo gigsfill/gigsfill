@@ -304,6 +304,15 @@ def render_template(template_str, variables):
         inner = m.group(2)
         return inner if variables.get(key) else ''
     result = re.sub(r'\{\{#(\w+)\}\}(.*?)\{\{/\1\}\}', _replace_block, result, flags=re.DOTALL)
+    # A TBD value eats the "$" its template wrote (2026-11-20). One
+    # definition, in email_service, because this module and
+    # payout_scheduler each have their own renderer and a sender taught to
+    # answer TBD in either would otherwise have mailed "$TBD".
+    try:
+        from backend.email_service import strip_dollar_before_tbd as _sdbt
+        result = _sdbt(result, variables)
+    except Exception:          # pragma: no cover - import cycle safety
+        pass
     for key, value in variables.items():
         raw = str(value or '')
         rendered = raw if key in _SCHED_HTML_SAFE_KEYS else _html.escape(raw, quote=False)
@@ -662,17 +671,22 @@ def _build_slots_html_for_scheduler(cursor, gig_id, gig_pay, gig_artist_type,
         if (s[6] or "").lower() == "door":
             pay_display = _fpay(_slot_for_helper, fallback_pay=gig_pay)
         else:
-            base_pay = float(s[2] or gig_pay or 0)
-            if artist_override_pay is not None:
-                try:
-                    base_pay = max(base_pay, float(artist_override_pay))
-                except Exception:
-                    pass
-            try:
-                pay_val = f"{base_pay:.2f}" if base_pay != int(base_pay) else str(int(base_pay))
-            except Exception:
-                pay_val = str(s[2] or gig_pay or '0')
-            pay_display = f"${pay_val}"
+            # `first_stated`, not `a or b or 0` (2026-11-20). That chain
+            # had two faults at once: the `or 0` printed "$0" for a night
+            # nobody had priced, and a slot's real ZERO fell through to the
+            # gig's figure -- so a charity slot on a $200 gig advertised
+            # $200 in the blast.
+            _stated = _gp.first_stated(s[2], gig_pay)
+            if _stated is None:
+                pay_display = _gp.PAY_TBD
+            else:
+                base_pay = float(_stated)
+                if artist_override_pay is not None:
+                    try:
+                        base_pay = max(base_pay, float(artist_override_pay))
+                    except Exception:
+                        pass
+                pay_display = _gp.pay_text(base_pay)
         atype  = s[3] or gig_artist_type or ''
         lineup = ', '.join(x.strip() for x in (s[4] or gig_band_formats or '').split(',') if x.strip())
         # Per-lineup pricing: quote this recipient their own rung for this
@@ -1111,7 +1125,12 @@ def process_open_gig_notifications(cursor, smtp_config, notification_key):
                     override_amt = float(ov_row[0]) + float(ov_row[1] or 0) / 100
                     pub_amt = float(pay or 0)
                     effective_pay = max(override_amt, pub_amt)
-                pay_display = f"{float(effective_pay):.2f}" if effective_pay else "0"
+                # TBD when nothing states a figure. `if effective_pay`
+                # printed "0" for both an absent price and a free night,
+                # and the template puts a "$" in front of it.
+                _eff_stated = _gp.first_stated(effective_pay, pay)
+                pay_display = (_gp.PAY_TBD if _eff_stated is None
+                               else f"{float(_eff_stated):,.2f}")
                 # Per-lineup pricing: the figure and the lineups this
                 # recipient would actually get. (None, None) on a gig with
                 # no ladder, where everything below stands as it was.

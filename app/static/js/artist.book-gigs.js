@@ -1171,8 +1171,16 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   // Get effective pay: MAX of published gig pay vs venue's override for this artist
+  /* The gig's figure, override-aware -- or `null` when the gig states
+     none. 2026-11-20: `parseFloat(gig.pay) || 0` made "no price set" and
+     "a charity night" into the same zero, which the three `> 0` gates
+     below then rendered as an em dash. An override is a MAX over a figure
+     and cannot rescue an absent base. */
   function getEffectivePay(gig) {
-    const gigPay = parseFloat(gig.pay) || 0;
+    const stated = window.gfFirstStated
+      ? window.gfFirstStated(gig.pay) : (gig.pay == null ? null : gig.pay);
+    if (stated === null || stated === undefined) return null;
+    const gigPay = Number(stated);
     const overridePay = venuePayOverrides[gig.venue_id] || 0;
     return Math.max(gigPay, overridePay);
   }
@@ -1627,15 +1635,26 @@ document.addEventListener("DOMContentLoaded", async () => {
             if (mySlot && (mySlot.pay_summary || mySlot.deal_type === 'door' || mySlot.pay)) {
               payDisplay = _fmt(mySlot);
             } else {
-              const myPay = effectivePay;
-              payDisplay = myPay > 0 ? `$${myPay.toFixed(2)}` : '—';
+              // TBD / $0.00 / $N.NN -- never the em dash, which hid a
+              // charity night and an unpriced one behind one glyph.
+              payDisplay = window.gfPayText
+                ? window.gfPayText(effectivePay)
+                : (effectivePay === null ? 'TBD'
+                   : '$' + effectivePay.toFixed(2));
             }
           } else {
             // For mixed slots, show range based on flat-equivalent pay (door
             // floors at guarantee). A row that mixes door + flat reads as a
             // range so the artist sees "from $40 to $50 guarantee + 20% of door"
             // wouldn't fit — we keep range view but tag door rows in the modal.
-            const pays = slots.map(s => parseFloat(s.pay) || 0).filter(p => p > 0);
+            // A slot's ZERO belongs in the range (a free opener on a paid
+            // night is a real spread); only an ABSENT figure is excluded,
+            // and if every slot is absent the row says TBD below.
+            const pays = slots
+              .map(s => (window.gfFirstStated
+                         ? window.gfFirstStated(s.pay) : s.pay))
+              .filter(p => p !== null && p !== undefined && !isNaN(Number(p)))
+              .map(Number);
             // 2026-11-15: on a gig that prices by lineup, the slots' own
             // `pay` is the flat fallback, not what this artist would get —
             // so this row read "$200" while the modal one click later read
@@ -1646,24 +1665,36 @@ document.addEventListener("DOMContentLoaded", async () => {
               payDisplay = g.pay_summary;
             } else if (pays.length) {
               const min = Math.min(...pays), max = Math.max(...pays);
-              payDisplay = (min === max) ? `$${min.toFixed(2)}` : `$${min.toFixed(2)} – $${max.toFixed(2)}`;
+              const _pt = window.gfPayText
+                || ((v) => '$' + Number(v).toFixed(2));
+              payDisplay = (min === max)
+                ? _pt(min) : _pt(min) + ' – ' + _pt(max);
               // If any slot is a door deal, add a 🎯 hint so the artist
               // knows the row isn't flat-pay across the board.
               if (slots.some(s => window.hasDoorDeal && window.hasDoorDeal(s))) {
                 payDisplay = `${payDisplay} 🎯`;
               }
+            } else {
+              // Every slot unpriced.
+              payDisplay = window.gfPayText ? window.gfPayText(null) : 'TBD';
             }
           }
-        } else if (effectivePay > 0) {
+        } else {
           // Single-slot path. If the gig's only slot is a door deal, render
           // the deal terms; otherwise the override-aware effective pay.
           const onlySlot = slots[0];
+          const _pt = window.gfPayText
+            || ((v) => (v === null || v === undefined
+                        ? 'TBD' : '$' + Number(v).toFixed(2)));
           if (onlySlot && window.hasDoorDeal && window.hasDoorDeal(onlySlot)) {
             payDisplay = _fmt(onlySlot);
+          } else if (effectivePay !== null
+                     && effectivePay > (parseFloat(g.pay) || 0)) {
+            // Purple marks an override above the listed figure.
+            payDisplay = '<span style="color:#a855f7;">'
+              + _pt(effectivePay) + '</span>';
           } else {
-            payDisplay = effectivePay > (parseFloat(g.pay) || 0)
-              ? `<span style="color:#a855f7;">$${effectivePay.toFixed(2)}</span>`
-              : `$${effectivePay.toFixed(2)}`;
+            payDisplay = _pt(effectivePay);
           }
         }
       }

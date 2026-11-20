@@ -46,8 +46,16 @@
     } catch (_) { return String(d); }
   }
   function _fmtPay(s) {
-    const v = Number(s.pay) || 0;
-    const base = v === Math.round(v) ? `$${Math.round(v)}` : `$${v.toFixed(2)}`;
+    // An unpriced night is TBD, not "$0" (2026-11-20).
+    if (s.pay === null || s.pay === undefined || s.pay === ''
+        || isNaN(Number(s.pay))) {
+      const _t = (window.GF_PAY_TBD || 'TBD');
+      return (s.deal_type || 'flat').toLowerCase() === 'door'
+        ? `${_t} + ${parseInt(s.door_pct, 10) || 0}% door` : _t;
+    }
+    const v = Number(s.pay);
+    const base = window.gfPayText ? window.gfPayText(v)
+      : (v === Math.round(v) ? `$${Math.round(v)}` : `$${v.toFixed(2)}`);
     if ((s.deal_type || 'flat').toLowerCase() === 'door') {
       return `${base} + ${parseInt(s.door_pct, 10) || 0}% door`;
     }

@@ -212,6 +212,50 @@
   var GF_PAY_TBD = 'TBD';
   window.GF_PAY_TBD = GF_PAY_TBD;
 
+  /* window.gfPayText(value) -- a raw pay figure as a human reads it.
+
+     The three-state rule for the callers that format a bare number
+     themselves instead of handing a row to `formatPaySummary`. There were a
+     dozen, each written `'$' + (Number(x) || 0).toFixed(2)` or gated on
+     `x > 0`, and both shapes printed the wrong thing for the two states
+     that are not a positive number: `|| 0` says "free" where nothing was
+     set, and `> 0` hides a charity night entirely.
+
+     Takes DOLLARS. `gfPayTextCents` is the other one. Mirrors
+     `gig_pay.pay_text` on the server, and should not drift from it.
+
+     NOT for settled money: "charged $0.00" is a true receipt. */
+  function gfPayText(v) {
+    if (v === null || v === undefined || v === '') return GF_PAY_TBD;
+    var n = Number(v);
+    if (isNaN(n)) return GF_PAY_TBD;
+    return '$' + n.toLocaleString('en-US',
+      { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  function gfPayTextCents(c) {
+    if (c === null || c === undefined || c === '') return GF_PAY_TBD;
+    var n = Number(c);
+    if (isNaN(n)) return GF_PAY_TBD;
+    return gfPayText(n / 100);
+  }
+  /* The first value that STATES a figure, or null when none does.
+     Replaces the `a || b || 0` chain, which had two faults at once: the
+     `|| 0` turned "nobody said" into "free", and an earlier ZERO fell
+     through to a later figure -- so a charity slot on a $200 gig showed
+     $200. */
+  function gfFirstStated() {
+    for (var i = 0; i < arguments.length; i++) {
+      var v = arguments[i];
+      if (v === null || v === undefined || v === '') continue;
+      if (isNaN(Number(v))) continue;
+      return v;
+    }
+    return null;
+  }
+  window.gfPayText = gfPayText;
+  window.gfPayTextCents = gfPayTextCents;
+  window.gfFirstStated = gfFirstStated;
+
   // ── window.formatPaySummary(slotOrGig) ────────────────────────────────
   // Single source of truth for rendering a slot/gig's pay amount with
   // door-split awareness. Mirrors backend/services/email_dispatch.py's

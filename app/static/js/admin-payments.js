@@ -875,7 +875,10 @@
         // (sum of slot pays). Child (artist_payout) — slot.pay.
         if (s.transaction_type === 'artist_payout') {
           const sl = slotByChildId[s.id];
-          return sl ? `$${Number(sl.pay || 0).toFixed(2)}` : '—';
+          // Three states (2026-11-20): an unpriced slot is TBD, not
+          // "$0.00". The em dash still means "no such slot".
+          return sl ? (window.gfPayText ? window.gfPayText(sl.pay)
+                       : `$${Number(sl.pay || 0).toFixed(2)}`) : '—';
         }
         return dollars(s.amount_cents);
       }

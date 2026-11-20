@@ -264,7 +264,9 @@ def _fetch_artist_booked_gigs_live(cursor, artist_id: int, window_days: int = 28
                 "slot_number": 1, "start_time": gstart, "end_time": gend,
                 "status": "booked", "artist_type": g_type,
                 "deal_type": "flat", "door_pct": 0,
-                "effective_pay": float(gpay or 0),
+                # None, not 0: an absent figure must reach `_fmt_pay` as an
+                # absence so it renders TBD (2026-11-20).
+                "effective_pay": _gp.first_stated(gpay),
             })
         dist_mi = _haversine_miles(artist_lat, artist_lon, v_lat, v_lon)
         out.append({
@@ -835,10 +837,19 @@ def _fetch_artist_open_gigs_live(cursor, artist_id: int, window_days: int = 28,
                         gua_dollars = override_pay
                 eff_pay = gua_dollars
             else:
-                slot_pay = float(s.get("pay") or 0)
-                if override_pay is not None and override_pay > slot_pay:
-                    slot_pay = override_pay
-                eff_pay = slot_pay
+                # None, not 0, when nothing states a figure (2026-11-20):
+                # `float(s.get("pay") or 0)` printed "$0.00" in the
+                # highest-volume artist-facing email for a night nobody
+                # had priced. An override cannot rescue an absent base --
+                # it is a MAX over a figure, and there is no figure.
+                _stated = _gp.first_stated(s.get("pay"))
+                if _stated is None:
+                    eff_pay = None
+                else:
+                    slot_pay = float(_stated)
+                    if override_pay is not None and override_pay > slot_pay:
+                        slot_pay = override_pay
+                    eff_pay = slot_pay
             # Per-lineup pricing. `effective_pay` stays the numeric
             # flat/override figure -- other code sorts and aggregates on it
             # -- and `pay_display` carries what to SHOW, which on a laddered
@@ -977,11 +988,9 @@ def _render_digest_email_live(*, salutation: str, rows: list[dict],
         except Exception:
             return str(t or "")
 
-    def _fmt_pay(p):
-        try:
-            return f"${float(p):.2f}"
-        except Exception:
-            return ""
+    # Three states, one formatter. This returned "" for an absent figure,
+    # so the digest silently dropped the number rather than saying TBD.
+    _fmt_pay = _gp.pay_text
 
     def _slot_pay_html(s):
         """Per-slot pay string honoring door deals + override-bumped
@@ -992,8 +1001,7 @@ def _render_digest_email_live(*, salutation: str, rows: list[dict],
         `pay_display`, when present, is this recipient's own per-lineup
         quote -- one rung or their range -- which a single float cannot
         carry. Set only for flat slots on a gig that prices by lineup."""
-        eff = float(s.get("effective_pay") or 0)
-        amt = s.get("pay_display") or _fmt_pay(eff)
+        amt = s.get("pay_display") or _fmt_pay(s.get("effective_pay"))
         if (s.get("deal_type") or "").lower() == "door":
             pct = int(s.get("door_pct") or 0)
             return f"{amt} + {pct}% door"
@@ -1123,7 +1131,7 @@ def _render_digest_email_live(*, salutation: str, rows: list[dict],
                 "slot_number": 1,
                 "start_time": g.get("start_time"),
                 "end_time": g.get("end_time"),
-                "effective_pay": float(g.get("pay") or 0),
+                "effective_pay": _gp.first_stated(g.get("pay")),
                 "deal_type": "flat",
                 "door_pct": 0,
                 "status": "open",
@@ -1431,11 +1439,9 @@ def _render_digest_email(*, artist_name: str, rows: list[dict],
         except Exception:
             return str(t or "")
 
-    def _fmt_pay(p):
-        try:
-            return f"${float(p):.2f}"
-        except Exception:
-            return ""
+    # Legacy renderer (no live caller; tests only). Kept in step with the
+    # live one so a future caller does not inherit the old coercion.
+    _fmt_pay = _gp.pay_text
 
     # Render each venue as a section. Inside the section, gigs sit in a
     # 4-column table so date / time / pay / urgency-tag line up
@@ -1668,7 +1674,7 @@ def _merge_gig_variants(bucket: dict, artist_name: str,
                 entry["_slots_by_num"][key] = slot
             slot["variants"].append({
                 "artist_name": artist_name,
-                "effective_pay": float(s.get("effective_pay") or 0),
+                "effective_pay": _gp.first_stated(s.get("effective_pay")),
             })
 
 
@@ -1686,6 +1692,8 @@ def _finalize_variant_gigs(bucket: dict) -> list[dict]:
             # Sort variants by effective_pay DESC so the highest-paying
             # opportunity for this user shows first — right where the eye
             # lands. Stable sort preserves artist-id order on ties.
+            # `or 0` is right HERE: this is an ordering, not a display, and
+            # an unpriced variant sorts with the free ones.
             variants.sort(key=lambda v: -float(v.get("effective_pay") or 0))
             if variants:
                 s["effective_pay"] = variants[0]["effective_pay"]

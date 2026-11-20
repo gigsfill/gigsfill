@@ -599,6 +599,70 @@ def best_for(gig_row, artist_row, slot_row=None):
     return best, base_pay_cents(gig_row, best, slot_row=slot_row)
 
 
+def pay_text(dollars):
+    """A raw pay figure as a human reads it: TBD, $0.00, or $N.NN.
+
+    The three-state rule in one place, for the callers that format a bare
+    float themselves instead of handing a row to
+    `email_dispatch.format_pay_summary_with_sign`. There were a dozen, each
+    written as `f"${float(x or 0):,.2f}"`, and that `or 0` is what printed
+    "$0.00" for a gig nobody had priced.
+
+    Takes DOLLARS (what `gigs.pay` and `gig_slots.pay` hold), not cents --
+    `pay_text_cents` is the other one. Returns PAY_TBD with no "$" on it;
+    see that constant for why, and for what `render_template` does about
+    templates that write their own.
+
+    NOT for settled money. "charged $0.00" is a true receipt, and
+    `payout_scheduler`'s figures all come from amounts that actually moved.
+    """
+    # The explicit check is belt-and-braces and says so, rather than
+    # leaving a reader to hunt for the test that holds it: `float(None)`
+    # raises TypeError and `float("")` raises ValueError, so the `except`
+    # below already answers PAY_TBD for every case this line catches.
+    # Removing it is an EQUIVALENT mutant -- it survives the suite because
+    # there is no observable difference, not because the suite is thin. It
+    # stays because the three states are the whole point of this function
+    # and an explicit absence check is how the next reader learns that.
+    if dollars is None or (isinstance(dollars, str) and not dollars.strip()):
+        return PAY_TBD
+    try:
+        return f"${float(dollars):,.2f}"
+    except (TypeError, ValueError):
+        return PAY_TBD
+
+
+def pay_text_cents(cents):
+    """`pay_text` for a figure already in cents."""
+    if cents is None or (isinstance(cents, str) and not cents.strip()):
+        return PAY_TBD
+    try:
+        return f"${int(cents) / 100:,.2f}"
+    except (TypeError, ValueError):
+        return PAY_TBD
+
+
+def first_stated(*values):
+    """The first value that states a figure, or None when none does.
+
+    Replaces the `float(a or b or 0)` chain, which had two faults at once:
+    the `or 0` turned "nobody said" into "free", and an earlier ZERO fell
+    through to a later figure -- so a charity slot on a $200 gig quoted
+    $200. Both appeared in the booking, gig-edited and approval emails.
+    """
+    for v in values:
+        if v is None:
+            continue
+        if isinstance(v, str) and not v.strip():
+            continue
+        try:
+            float(v)
+        except (TypeError, ValueError):
+            continue
+        return v
+    return None
+
+
 def flat_cents_or_none(gig_row, slot_row=None):
     """The flat figure in cents, or None when neither row states one.
 
@@ -979,12 +1043,15 @@ def settled_pay_text(gig_row, slots=None):
     for s in rows:
         if not s.get("artist_id"):
             return None                     # still on offer at every rung
-        try:
-            v = float(s.get("pay") or 0)
-        except (TypeError, ValueError):
-            v = 0.0
-        if v > 0:
-            booked.append(v)
+        # A booked slot's ZERO is a settled figure and belongs in the span
+        # (2026-11-20). `if v > 0` dropped it, so a fully booked night of
+        # $0 + $200 reported "$200.00" instead of "$0.00 - $200.00" -- the
+        # free act vanished from the gig's own summary. Only an ABSENT
+        # figure is skipped, and if every booked slot is absent this still
+        # returns None and the caller keeps its own answer.
+        v = flat_cents_or_none({}, s)
+        if v is not None:
+            booked.append(v / 100.0)
     if not booked:
         return None
     lo, hi = min(booked), max(booked)

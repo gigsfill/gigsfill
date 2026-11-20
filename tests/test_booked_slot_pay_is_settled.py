@@ -237,8 +237,16 @@ def test_every_caller_of_range_text_falls_back_to_the_settled_figure():
         for m in re.finditer(r"^.*range_text\(.*$", src, re.M):
             line = m.group(0)
             window = src[m.start():m.start() + 400]
+            # `gig_pay.pay_text` joined the list on 2026-11-20: the
+            # fallbacks stopped being hand-rolled f-strings and became the
+            # one shared three-state formatter, which is the whole point of
+            # that sweep. The window, not just the line, because the call
+            # and its `or` now wrap across lines.
             assert ("or f\"$" in line or "or f'$" in line
-                    or "if _rng" in window or "row_says_booked" in src[:m.start()]), (
+                    or "or _gp.pay_text(" in window
+                    or "or _gp.PAY_TBD" in window
+                    or "if _rng" in window
+                    or "row_says_booked" in src[:m.start()]), (
                 f"{rel}: range_text with no fallback in sight:\n{line.strip()}")
 
 

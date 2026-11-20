@@ -835,7 +835,12 @@ def _build_open_slots_html(db, gig_id: int, gig: dict) -> str:
         if not slots:
             return ""
         sl = [dict(s) for s in slots]
-        gp = float(gig.get("pay") or 0)
+        # RAW, not `float(... or 0)` (2026-11-20). This is the only one of
+        # eight `fallback_pay=` call sites that pre-coerced, and a zero
+        # fallback makes `format_slot_pay_summary`'s `pay_raw is None` test
+        # unreachable -- so the chokepoint that answers TBD could never
+        # answer it here.
+        gp = gig.get("pay")
         ROW = '<tr><td style="padding:6px 0;font-size:14px;color:#6b7280;width:130px;">{label}</td><td style="padding:6px 0;font-size:14px;color:{color};font-weight:{weight};">{value}</td></tr>'
         SEP = '<tr><td colspan="2" style="padding:6px 0;border-top:1px solid #e5e7eb;"></td></tr>'
         HDR = '<tr><td colspan="2" style="padding:8px 0 4px 0;font-size:13px;font-weight:700;color:#374151;">Slot {num}</td></tr>'
@@ -981,9 +986,12 @@ def _send_sequential_offer(db, gig_id: int, gig, hours_until: float = 999):
                 text("SELECT MAX(pay) FROM gig_slots WHERE gig_id=:gid AND status='open'"),
                 {"gid": gig_id}
             ).scalar()
-            gig_base_pay = float(_slot_pay or 0) or float(gig.get("pay") or 0)
+            # `first_stated`: the old `float(a or 0) or float(b or 0)`
+            # chain let a slot's real ZERO fall through to the gig's figure
+            # AND printed "$0.00" when neither stated anything.
+            gig_base_pay = _gp.first_stated(_slot_pay, gig.get("pay"))
         except Exception:
-            gig_base_pay = float(gig.get("pay") or 0)
+            gig_base_pay = _gp.first_stated(gig.get("pay"))
         # Apply per-artist pay override: use MAX(slot_pay, override) only when override is actually set
         # AND the relationship is approved (revoked/denied still carry the old override columns).
         # If pay_dollars_override IS NULL the venue has not set an override — use slot pay as-is.
@@ -993,9 +1001,10 @@ def _send_sequential_offer(db, gig_id: int, gig, hours_until: float = 999):
                         FROM preferred_artists WHERE venue_id=:vid AND artist_id=:aid AND status='approved'"""),
                 {"vid": gig.get("venue_id"), "aid": entry["artist_id"]}
             ).mappings().first()
-            if _ov and _ov["pay_dollars_override"] is not None:
+            if (_ov and _ov["pay_dollars_override"] is not None
+                    and gig_base_pay is not None):
                 override_pay = float(_ov["pay_dollars_override"]) + float(_ov["pay_cents_override"] or 0) / 100
-                pay = max(gig_base_pay, override_pay)
+                pay = max(float(gig_base_pay), override_pay)
             else:
                 pay = gig_base_pay
         except Exception:
@@ -1015,7 +1024,9 @@ def _send_sequential_offer(db, gig_id: int, gig, hours_until: float = 999):
             "date": format_email_date(gig.get("date", "")),
             "start_time": format_time_12hr(gig.get("start_time")),
             "end_time": end_time_str,
-            "pay": f"{pay:,.2f}",
+            # TBD when nothing states a figure; the template prepends the
+            # "$" and `strip_dollar_before_tbd` removes it for this value.
+            "pay": (_gp.PAY_TBD if pay is None else f"{float(pay):,.2f}"),
             "title": gig.get("title") or "",
             "artist_type": gig.get("artist_type") or "",
             "book_url": book_url,
@@ -1178,8 +1189,9 @@ def _send_waitlist_exhausted_email(db, gig_id: int, gig, hours_until: float,
                 t0 = format_time_12hr(s.get("start_time") or "")
                 t1 = format_time_12hr(s.get("end_time") or "")
                 _slots_html += ROW.format(label="Time", color="#111827", weight="500", value=f"{t0} \u2013 {t1}" if t1 else t0)
-                _pay = float(s.get("pay") or _gig_pay)
-                _pay_txt = _gp.range_text(gig, slot_row=s) or f"${_pay:,.2f}"
+                _pay_txt = (_gp.range_text(gig, slot_row=s)
+                            or _gp.pay_text(_gp.first_stated(
+                                s.get("pay"), _gig_pay)))
                 _slots_html += ROW.format(label="Pay", color="#059669", weight="600", value=_pay_txt)
         except Exception as _she:
             _slots_html = ""
@@ -1306,7 +1318,9 @@ def _blast_waitlist_and_nearby(db, gig_id: int, gig, hours_until: float):
         base_url = db.execute(
             text("SELECT setting_value FROM platform_settings WHERE setting_key = 'site_url'")
         ).scalar() or "https://gigsfill.com"
-        gig_base_pay = float(gig.get("pay") or 0)
+        # Raw: the senders below decide what an absence means, and
+        # `float(... or 0)` here made every one of them say "$0.00".
+        gig_base_pay = gig.get("pay")
         end_time_str = format_time_12hr(gig.get("end_time")) if gig.get("end_time") else ""
 
         notified_ids = set()
@@ -1320,9 +1334,13 @@ def _blast_waitlist_and_nearby(db, gig_id: int, gig, hours_until: float):
                             FROM preferred_artists WHERE venue_id=:vid AND artist_id=:aid AND status='approved'"""),
                     {"vid": gig.get("venue_id"), "aid": artist_id}
                 ).mappings().first()
-                return max(gig_base_pay, float(_ov["op"] or 0)) if _ov else gig_base_pay
+                # An override is a MAX over a figure, so it cannot rescue
+                # an absent base -- `_get_pay_display` answers TBD before
+                # reaching here when nothing is stated.
+                _b = float(_gp.first_stated(gig_base_pay) or 0)
+                return max(_b, float(_ov["op"] or 0)) if _ov else _b
             except Exception:
-                return gig_base_pay
+                return float(_gp.first_stated(gig_base_pay) or 0)
 
         def _get_pay_display(artist_id):
             """Return a template-ready pay string (no leading "$" — template
@@ -1363,6 +1381,12 @@ def _blast_waitlist_and_nearby(db, gig_id: int, gig, hours_until: float):
                         return _gp.quote_without_leading_sign(_q)
             except Exception:
                 pass
+            # TBD, with no "$": the template prepends one, and
+            # `email_service.strip_dollar_before_tbd` removes it for this
+            # value. `_get_effective_pay` ends in a coercion, so the
+            # absence has to be detected before it.
+            if _gp.first_stated(gig_base_pay) is None:
+                return _gp.PAY_TBD
             return f"{_get_effective_pay(artist_id):,.2f}"
 
         # Step 1: Send sequential OFFER (with 24hr book/decline links) to the top waitlisted artist

@@ -8,6 +8,56 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-20o (the pay sweep: every surface says which of the three states it is):**
+
+  The owner, on the backlog 20n left open:
+
+  > *"fix these. if pay is 0, it shoukd say that. if TBD it shoukd say that"*
+
+  So this entry closes the display half of that backlog: **TBD** when nothing states a figure, **$0.00** for a night both sides agreed is free, **$N.NN** otherwise — on every surface, not just the ones 20m reached.
+
+  ### Two formatters, not thirty coercions
+
+  `gig_pay.pay_text` / `pay_text_cents` and `window.gfPayText` / `gfPayTextCents` are the shared formatters; `gig_pay.first_stated` and `window.gfFirstStated` replace the `float(a or b or 0)` / `a || b || 0` chain. That chain had **two** faults at once and both cost money:
+
+  * the `or 0` turned "nobody said" into "free", and
+  * an earlier **ZERO fell through** to a later figure — so a charity slot on a $200 gig was advertised, emailed and contracted at **$200**.
+
+  `base_pay_cents` is deliberately untouched: it ends in `float(flat or 0)` and must, because every charge goes through it. The display side has its own resolvers, which is the whole architecture of this fix.
+
+  ### The contract, which is the one somebody signs
+
+  `_get_effective_pay_str` was the worst item on the list and had three faults layered:
+
+  1. `"$0"` for an absent figure *and* for a real zero — the same string for an open question and an agreement, in a signed document, and with one decimal place where every other pay figure in the product carries two.
+  2. It read **`gig["pay"]` only**, never `slot.pay`. `update_gig` derives the gig figure as `MAX(slot.pay)`, so on a two-band night every contract stated the **headliner's fee on the opener's contract** — and `book_with_contract` writes the settled rung to `gig_slots.pay` *before* building the body, which the body then ignored.
+  3. Three of its five call sites pass **no `lineup`** — including `create_gig_contract` and `book_with_contract`, i.e. the bodies that get stored and signed. On a laddered gig those printed `$0` while `get_contract_preview`, which does pass one, printed `$800.00`. The resolver now falls back to the gig's published **range** when no lineup is threaded, because a contract may not pick one end of a span on the artist's behalf.
+
+  Also deleted `contracts.py:format_pay` — zero callers, same `"$0"` fault, and a trap for anyone reaching for a pay formatter by name.
+
+  ### The rest of the sweep
+
+  * **All three template renderers** now share one `strip_dollar_before_tbd`. Templates write the `$` themselves (`${{pay}}`), and only `email_service` had the rule — so teaching a sender in `scheduler.py` or `payout_scheduler.py` to answer TBD would have mailed `$TBD`. Fixing the senders without the strip was the trap, and they are fixed together.
+  * **Blasts**: the per-slot cell in `_build_slots_html_for_scheduler`, the gig-level `pay` variable, `gigs.py`'s multi-date `_pay_cell` and single-slot row, and the morning digest (`_slot_pay_html`, both synthetic-slot builders, and the legacy renderer kept in step). The two blast rows that **omitted** the Pay line entirely when the figure was absent now always render it — omission left the artist to guess, and `$0.00` was the other wrong answer.
+  * **`email_dispatch`**: the booking confirmation (extracted as `_booking_pay_var`), the gig-edited email's three paths, and both approval senders. `slots_html` is in `_HTML_SAFE_KEYS`, so the renderer's strip cannot reach inside it — the `$` is decided at the call site there.
+  * **`waitlist.py`**: the only one of eight `fallback_pay=` call sites that pre-coerced, which made the chokepoint's `pay_raw is None` test unreachable; plus the auto-offer sender's chain and the exhausted-waitlist table.
+  * **`gig_modal.py`**: both ladders now use `rung_cents_or_none`. `gig-modal.js` has had a `cents === null` branch since 20m and it was **dead code** — the server never sent a null, so the modal said `$0.00` one click from a blast that said TBD about the same gig.
+  * **`settled_pay_text`**: `if v > 0` dropped a booked slot that settled at zero, so a fully booked $0 + $200 night reported `$200.00` and the free act vanished from the gig's own summary.
+  * **The iCal feeds** (three gates): two read `> 0`, and one decided whether a figure existed by **string-comparing its own formatted output to `"$0.00"`**. A subscriber saw no Pay line at all on a charity or unpriced night.
+  * **`/effective-pay`** returns `null` rather than `0.0` when nothing is stated — it was *overwriting* the client's own correct "Not specified" with `$0.00`.
+  * **Frontend**: the artist calendar's three `> 0` gates (which rendered an em dash for both states, including on the page artists book from), the slot pay pill in the venue calendar that **rendered nothing at all** on an unpriced night, the pending-approval and cancel-slots modals, `my-artists` / `my-venues` past-gig tables, the admin top-lists Pay column (the one place the free/unset difference is the entire signal, since it exists to spot off-platform pay), the admin payments drawer, the hold-offers banner and the series-hold modal.
+  * **`band_splits.py`** read `slot["lineup"]`; the column is `booked_lineup`. `SELECT *`, so the key was simply absent and `.get` returned None — CLAUDE.md's named trap. The ledger divided the gig's published base instead of the rung the artist was booked at ($300 not $400) any time before a `transactions` row existed.
+
+  **Not TBD, deliberately:** settled money. "charged $0.00" is a true receipt, and every figure in `payout_scheduler` derives from an amount that actually moved. `pay_text`'s docstring says so.
+
+  Tests: `tests/test_pay_says_which_state_it_is.py` (41 checks), fifteen mutants across eight files. Two existing drift tests had to learn the shared formatter rather than the f-string shapes it replaced, and `tests/test_no_undefined_names.py` caught a NameError the sweep introduced in `batch_blast` — `_gp` is bound per-function in that module, not at module scope.
+
+  ### Still open from 20n (not display)
+
+  Unchanged and still verified: the recurring-series ladder landing on slot 1, the zero-rung `complete_ladder` poisoning, `pick`'s clash guard being blind to a finalized pick, `leave_waitlist` firing the cancellation blast, no sender consulting `booking_mode`, an artist being unable to un-mark availability, `scheduler.py:2375`'s UTC clock, the four inflated queue counts, `_flag_zero_pay_booking`'s dead flat-$0 branch, `finalize` reporting "sent" on the DB flip, `_why_not_sendable`'s missing `deleted_at`, `apply_card_to_open_gigs`'s `date('now')`, the Live Band repertoire gate with no CSS behind it, the 409-as-500, the two stale `gig-pay-ladder.js` comments, and `backend/routes/scheduler.py`'s dead duplicate.
+
+  Doc sections updated: this changelog.
+
 - **2026-11-20n (five audits; a money regression from the same day, and the Line-up tab nobody could reach):**
 
   Five parallel audits of Phases 0–3, signup, and the TBD work. Everything below was reproduced by running the real functions, not by reading them. The fixes in this entry are the subset that was blocking or costing money; **the rest is listed at the end and is not fixed.**

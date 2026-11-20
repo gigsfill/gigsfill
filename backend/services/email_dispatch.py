@@ -72,6 +72,39 @@ def _venue_on_free_trial(db, venue_id) -> bool:
         return False
 
 
+def _pay_var(dollars):
+    """A `{{pay}}` template variable: the figure WITHOUT a "$", or TBD.
+
+    Every gig email template writes the symbol itself ("${{pay}}"), which
+    is why this returns "200.00" and not "$200.00". TBD is the one value
+    that must not read as money after that "$", and
+    `email_service.strip_dollar_before_tbd` is what removes it.
+    """
+    if dollars is None:
+        return PAY_TBD
+    try:
+        return f"{float(dollars):,.2f}"
+    except (TypeError, ValueError):
+        return PAY_TBD
+
+
+def _booking_pay_var(db, gig, slot, artist_id):
+    """The `{{pay}}` variable for a flat booking confirmation.
+
+    Extracted on 2026-11-20 from an inline expression that read
+    `float(slot['pay'] or gig.get('pay') or 0)`. Two faults in one chain:
+    the `or 0` told the artist "$0.00" about a gig nobody had priced, and a
+    slot's real ZERO fell through to the gig's figure, so a charity night
+    on a $200 gig promised the artist $200.
+    """
+    stated = _gp.first_stated(slot.get('pay'), gig.get('pay'))
+    if stated is None:
+        return PAY_TBD
+    eff = _get_effective_pay_for_slot(
+        db, gig['venue_id'], artist_id, float(stated))
+    return _pay_var(eff)
+
+
 def format_slot_pay_summary(slot_or_gig, fallback_pay=None):
     """Render a pay description for use INSIDE an email template that
     already prepends "$" before the {pay} placeholder (the convention
@@ -524,8 +557,14 @@ def send_booking_emails(db, gig_id_or_details, slot_id: int = None, skip_artist:
                 # when this slot is a door split (no leading "$" — the
                 # template prepends one). For flat we keep the existing
                 # preferred-artist override via _get_effective_pay_for_slot.
+                # `first_stated`, not `slot or gig or 0` (2026-11-20). Two
+                # faults in one chain: the `or 0` told the artist $0.00
+                # about a gig nobody had priced, and a slot's real ZERO
+                # fell through to the gig's figure -- so a charity night on
+                # a $200 gig promised the artist $200. An override cannot
+                # rescue an absent base; it is a MAX over a figure.
                 'pay':          format_slot_pay_summary(slot) if (slot.get('deal_type') == 'door')
-                                else f"{_get_effective_pay_for_slot(db, gig['venue_id'], aid, float(slot['pay'] or gig.get('pay') or 0)):,.2f}",
+                                else _booking_pay_var(db, gig, slot, aid),
                 'title':        gig.get("title") or "",
                 'artist_type':  slot.get("artist_type") or gig.get("artist_type") or "",
                 # The BOOKED lineup once there is one -- this email is
@@ -1209,7 +1248,8 @@ def send_gig_edited_emails(db, gig_id: int):
             "date":         date_display,
             "start_time":   format_time_12hr(gig["start_time"]),
             "end_time":     format_time_12hr(gig["end_time"]),
-            "pay":          f"{float(gig['pay'] or 0):,.2f}",  # overridden per-artist below
+            # TBD when the gig states nothing; overridden per-artist below.
+            "pay":          _pay_var(_gp.first_stated(gig['pay'])),
             "title":        gig.get("title") or "",
             "notes":        gig.get("notes") or "",
             "artist_type":  gig.get("artist_type") or "",
@@ -1257,8 +1297,13 @@ def send_gig_edited_emails(db, gig_id: int):
                 LIMIT 1
             """), {"gid": gig_id, "aid": aid}).mappings().first()
             if slot:
-                _slot_base_pay = float(slot['pay'] or gig.get('pay') or 0)
-                _slot_eff_pay  = _get_effective_pay_for_slot(db, gig["venue_id"], aid, _slot_base_pay)
+                _slot_stated = _gp.first_stated(slot['pay'], gig.get('pay'))
+                _slot_base_pay = (0.0 if _slot_stated is None
+                                  else float(_slot_stated))
+                _slot_eff_pay  = (None if _slot_stated is None else
+                                  _get_effective_pay_for_slot(
+                                      db, gig["venue_id"], aid,
+                                      _slot_base_pay))
                 # Door-deal slots: render "50.00 guarantee + 20% of door" instead
                 # of the flat amount. The {pay} placeholder in templates already
                 # prepends "$" so we use the no-sign variant. For flat we keep
@@ -1266,7 +1311,7 @@ def send_gig_edited_emails(db, gig_id: int):
                 if (slot.get('deal_type') or '').lower() == 'door':
                     _pay_str = format_slot_pay_summary(slot, fallback_pay=gig.get('pay'))
                 else:
-                    _pay_str = f"{_slot_eff_pay:,.2f}"
+                    _pay_str = _pay_var(_slot_eff_pay)
                 slot_vars = {
                     "start_time":   format_time_12hr(slot["start_time"]),
                     "end_time":     format_time_12hr(slot["end_time"]),
@@ -1288,9 +1333,13 @@ def send_gig_edited_emails(db, gig_id: int):
 
             # Apply per-artist pay override if no slot override already set it
             if not slot_vars:
-                _base_pay = float(gig.get('pay') or 0)
-                _eff_pay  = _get_effective_pay_for_slot(db, gig["venue_id"], aid, _base_pay)
-                email_vars["pay"] = f"{_eff_pay:,.2f}"
+                _stated = _gp.first_stated(gig.get('pay'))
+                if _stated is None:
+                    email_vars["pay"] = PAY_TBD
+                else:
+                    _eff_pay = _get_effective_pay_for_slot(
+                        db, gig["venue_id"], aid, float(_stated))
+                    email_vars["pay"] = _pay_var(_eff_pay)
 
             # FIX (May 2026): build slots_html so the {{slots_html}} placeholder
             # in the artist_gig_edited template gets substituted. Without this,
@@ -1300,7 +1349,13 @@ def send_gig_edited_emails(db, gig_id: int):
             email_vars["slots_html"] = (
                 _row.format(label="Time",
                             value=f"{email_vars.get('start_time','')} – {email_vars.get('end_time','')}")
-                + _row.format(label="Pay", value=f"${email_vars.get('pay','0.00')}")
+                # The "$" is decided HERE, not by the template. `slots_html`
+                # is in `_HTML_SAFE_KEYS`, so `render_template`'s
+                # strip-the-dollar-before-TBD rule never sees inside it --
+                # a hardcoded "$" would have rendered "$TBD" (2026-11-20).
+                + _row.format(label="Pay", value=(
+                    PAY_TBD if email_vars.get('pay') == PAY_TBD
+                    else f"${email_vars.get('pay', '0.00')}"))
             )
 
             users = get_all_entity_users(db, "artist", aid)
@@ -1362,7 +1417,8 @@ def send_approval_request_emails(db, gig_details: dict, artist_id: int, slot_inf
               AND status IN ('booked', 'pending_contract', 'awaiting_venue_contract', 'pending_venue_approval')
             ORDER BY slot_number ASC LIMIT 1
         """), {"gid": gig_id, "aid": artist_id}).mappings().first()
-        base_pay = float(gig_details.get('pay') or 0)
+        _base_stated = _gp.first_stated(gig_details.get('pay'))
+        base_pay = 0.0 if _base_stated is None else float(_base_stated)
         if _slot_row and (_slot_row.get('deal_type') or '').lower() == 'door':
             pay_display = format_slot_pay_summary(_slot_row, fallback_pay=base_pay)
         else:
@@ -1538,7 +1594,8 @@ def send_approval_decision_emails(db, gig_details: dict, artist_id: int,
 
         email_service = EmailService(db)
         # Door-deal aware pay rendering (mirror of send_approval_request_emails).
-        base_pay = float(gig_details.get('pay') or 0)
+        _base_stated = _gp.first_stated(gig_details.get('pay'))
+        base_pay = 0.0 if _base_stated is None else float(_base_stated)
         venue_id = gig_details.get('venue_id')
         gig_id = gig_details.get('id') or gig_details.get('gig_id')
         _slot_row = db.execute(text("""

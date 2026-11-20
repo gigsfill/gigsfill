@@ -148,12 +148,11 @@ def _contract_display_filename(venue_name: str, artist_name: str, gig_date, suff
 from backend.utils import check_venue_access, check_artist_access  # noqa: F401
 
 
-def format_pay(pay_cents):
-    """Format cents to dollar string"""
-    if not pay_cents:
-        return "$0"
-    dollars = pay_cents // 100 if pay_cents > 99 else pay_cents
-    return f"${dollars:,}"
+# `format_pay` lived here until 2026-11-20 and had ZERO callers. It
+# returned "$0" for both a free night and a gig nobody had priced -- the
+# same fault `_get_effective_pay_str` just lost -- so it was a trap for
+# anyone reaching for a pay formatter by name. Use
+# `gig_pay.pay_text` (dollars) or `gig_pay.pay_text_cents`.
 
 
 def format_time_12hr(time_str):
@@ -236,21 +235,51 @@ def _get_effective_pay_str(db, gig, venue_id, artist_id, slot_id=None, lineup=No
         gua_dollars = guarantee_cents / 100.0
         return f"${gua_dollars:,.2f} guarantee + {door_pct}% of door receipts"
 
-    pay = float(gig.get("pay", 0) or 0)
-    if lineup:
-        from backend.services import gig_pay as _gp
-        _slot_d = dict(slot_row) if slot_row else None
-        if _gp.has_ladder(dict(gig), _slot_d):
-            pay = _gp.base_pay_cents(dict(gig), lineup, slot_row=_slot_d) / 100.0
+    from backend.services import gig_pay as _gp
+    _slot_d = dict(slot_row) if slot_row else None
+
+    # THE SLOT'S OWN FIGURE FIRST, then the gig's (2026-11-20). This read
+    # `gig["pay"]` and nothing else, so on a multi-slot night every
+    # contract stated the gig's umbrella figure -- which `update_gig`
+    # derives as MAX(slot.pay) -- i.e. the HEADLINER's fee on the opener's
+    # contract. `book_with_contract` writes the settled rung to
+    # `gig_slots.pay` before building this body, and the body ignored it.
+    pay = _gp.first_stated((_slot_d or {}).get("pay"), gig.get("pay"))
+
+    # The rung, when the gig prices by lineup. Tried whether or not the
+    # caller threaded a `lineup`: three of the five call sites pass none
+    # (`create_gig_contract`, `generate_auto_contract`'s own default, and
+    # `book_with_contract`), and those are the bodies that get STORED and
+    # SIGNED -- so a laddered gig's contract said "$0" while the preview,
+    # which does pass one, said "$800.00". With no lineup to resolve, the
+    # honest answer is the range the gig publishes.
+    if _gp.has_ladder(dict(gig), _slot_d):
+        if lineup:
+            _c = _gp.rung_cents_or_none(dict(gig), lineup, slot_row=_slot_d)
+            pay = None if _c is None else _c / 100.0
+        else:
+            _rng = _gp.range_text(dict(gig), slot_row=_slot_d)
+            if _rng and _rng != _gp.PAY_TBD:
+                # A single-figure range is a figure; a span stays a span,
+                # because a contract may not pick one end of it.
+                return _rng
+
     pay_override = db.execute(
         text("SELECT pay_dollars_override, pay_cents_override FROM preferred_artists WHERE venue_id = :vid AND artist_id = :aid AND status = 'approved'"),
         {"vid": venue_id, "aid": artist_id}
     ).mappings().first()
     if pay_override and pay_override["pay_dollars_override"] is not None:
         override_pay = float(pay_override["pay_dollars_override"]) + float(pay_override["pay_cents_override"] or 0) / 100
-        if override_pay > pay:
+        # A MAX over the base, as everywhere -- but an override cannot
+        # rescue an ABSENT base: there is no figure to raise, and quoting
+        # the override alone would put a price in a signed document that
+        # the venue never set on the gig.
+        if pay is not None and override_pay > float(pay):
             pay = override_pay
-    return f"${pay:,.2f}" if pay else "$0"
+
+    # TBD, $0.00 or $N.NN -- never the old `"$0"`, which said both "free"
+    # and "nobody has priced this" in a document somebody signs.
+    return _gp.pay_text(pay)
 
 
 def generate_auto_contract(db, gig_id: int, venue_id: int, artist_id: int, slot_id: int = None,

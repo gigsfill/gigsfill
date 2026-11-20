@@ -828,8 +828,15 @@ def get_gig_modal_data(
     # came to sit on the DJ's slot. An empty array is an answer.
     from backend.services import gig_pay as _gp_slots
     for _sd, _slot in zip(slot_data, slots):
+        # `rung_cents_or_none`, not `base_pay_cents` (2026-11-20). The
+        # latter ends in `float(flat or 0)` and must, since every charge
+        # goes through it -- so an unpriced rung arrived as 0 and the modal
+        # printed "$0.00" under three lineups while the blast, one click
+        # away, said TBD about the same gig. `gig-modal.js` already has a
+        # `cents === null` branch for this; it was dead code because no
+        # null ever reached it.
         _sd["pay_ladder"] = [
-            {"lineup": _lu, "pay_cents": _gp_slots.base_pay_cents(
+            {"lineup": _lu, "pay_cents": _gp_slots.rung_cents_or_none(
                 dict(gig), _lu, slot_row=dict(_slot))}
             for _lu in _gp_slots.accepted_lineups(dict(gig), dict(_slot))
         ] if _gp_slots.ladder_for(dict(gig), dict(_slot)) else []
@@ -1041,7 +1048,7 @@ def get_gig_modal_data(
             # the flat `pay`, so the list is always complete.
             "pay_ladder": [
                 {"lineup": l,
-                 "pay_cents": _gp.base_pay_cents(dict(gig), l)}
+                 "pay_cents": _gp.rung_cents_or_none(dict(gig), l)}
                 for l in _accepted
             ],
             "pay_lineups": _accepted,
