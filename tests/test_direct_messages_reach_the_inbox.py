@@ -229,6 +229,82 @@ def test_the_inbox_names_whoever_actually_sent_it(pair_db):
         "the inbox credited the wrong party: %r" % r["sender_name"])
 
 
+# ── the badge, for a user who owns both sides ──────────────────────────
+# 2026-11-20, the owner: *"Messages in the header doesn't show the (1) and
+# light up like we had it before, so the user can easily see something is
+# there...do this on artist and venue side"*
+#
+# The count said `sender_user_id != :uid`. One user holds many entities
+# here -- the owner's own account owns The Aztec Shawnee Theater AND Test
+# Artist New -- so a message the venue sent to the artist was excluded from
+# the artist's badge because the same human typed it. The badge could only
+# ever light up for a counterparty on a different login, which is why the
+# feature looked dead to the only person testing it.
+#
+# Unread means "from the other SIDE", which is `sender_type`. The account
+# is not the party -- the same lesson as `_pair_role` above.
+
+
+def test_the_artists_badge_lights_up_for_a_message_from_its_own_owner(pair_db):
+    _both_sides(pair_db)                       # user 960 owns venue AND artist
+    _send(pair_db, sender="venue", uid=960)
+    got = msg.unread_count(artist_id=99, user=_U(960), db=pair_db)
+    assert got["unread"] == 1, (
+        "the artist has unread mail from the venue; who typed it is not the "
+        "question: %r" % got)
+
+
+def test_the_venues_badge_lights_up_for_a_reply_from_its_own_owner(pair_db):
+    """The other direction, because the owner asked for both: *"do this on
+    artist and venue side"*."""
+    _both_sides(pair_db)
+    _send(pair_db, sender="artist", uid=960, name="Test Artist New")
+    got = msg.unread_count(venue_id=98, user=_U(960), db=pair_db)
+    assert got["unread"] == 1, got
+
+
+def test_a_badge_never_counts_the_side_it_belongs_to(pair_db):
+    """The thing the old rule got right and this must keep: your own side's
+    messages are not unread mail for you."""
+    _both_sides(pair_db)
+    _send(pair_db, sender="venue", uid=960)
+    assert msg.unread_count(venue_id=98, user=_U(960), db=pair_db)["unread"] == 0
+    _send(pair_db, sender="artist", uid=960, name="Test Artist New")
+    assert msg.unread_count(artist_id=99, user=_U(960), db=pair_db)["unread"] == 1, (
+        "one venue message in, the artist's own reply not counted")
+
+
+def test_the_unscoped_badge_sees_both_directions(pair_db):
+    """The header on a page that passes no entity id. A both-sides owner is
+    on the receiving end in one of their two hats either way, so every
+    unread message in the thread counts exactly once."""
+    _both_sides(pair_db)
+    _send(pair_db, sender="venue", uid=960)
+    _send(pair_db, sender="artist", uid=960, name="Test Artist New")
+    assert msg.unread_count(user=_U(960), db=pair_db)["unread"] == 2
+
+
+def test_a_single_entity_user_is_unaffected(pair_db):
+    """The guarantee that makes this safe: someone who cannot be both sides
+    sees exactly what they saw before, because "not my user" and "not my
+    side" are the same set for them."""
+    _send(pair_db, sender="venue", uid=960)            # the venue's owner
+    assert msg.unread_count(venue_id=98, user=_U(960), db=pair_db)["unread"] == 0
+    assert msg.unread_count(artist_id=99, user=_U(961), db=pair_db)["unread"] == 1
+    assert msg.unread_count(user=_U(962), db=pair_db)["unread"] == 0
+
+
+def test_the_badge_and_the_inbox_agree_for_a_both_sides_owner(pair_db):
+    """Two queries, one number. This is the pairing that produced the
+    original report when it disagreed."""
+    _both_sides(pair_db)
+    _send(pair_db, sender="venue", uid=960)
+    badge = msg.unread_count(artist_id=99, user=_U(960), db=pair_db)["unread"]
+    listed = sum(r["unread_count"]
+                 for r in _inbox(pair_db, 960, artist_id=99))
+    assert badge == listed == 1, f"badge {badge}, inbox {listed}"
+
+
 # ── the shape the inbox depends on ─────────────────────────────────────
 def test_only_the_latest_message_in_a_thread_is_listed(pair_db):
     """The inbox is a list of threads, not of messages."""

@@ -8,6 +8,28 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-20z (the header badge, and two columns that said the same name):**
+
+  > *"Messages in the header doesn't show the (1) and light up like we had it before, so the user can easily see something is there...do this on artist and venue side"*
+
+  Three separate faults, and the first is the same lesson as the entry below it.
+
+  **1. Unread meant "not sent by my user id".** One user holds many entities here — the owner's own account owns The Aztec Shawnee Theater *and* Test Artist New — so a message the venue sent to the artist was excluded from the artist's badge because the same human typed it. The badge could only ever light up for a counterparty on a different login, which is why it looked dead to the only person testing it. Unread now means **from the other SIDE**, by `sender_type`, in all three legs of `unread_count` and in the inbox row's own count, which are pinned against each other by a test because they are two queries for one number. Nothing changes for a single-entity user: they cannot be both sides, so the two rules describe the same set.
+
+  **2. `window.refreshUnreadBadge` was never defined.** It is *called* twice in `messages.js` — after reading a pre-booking thread and when that modal closes — and existed nowhere, so both calls did nothing and the badge sat stale for up to 30 seconds after you read something. Defined now, against the scope the page started polling with.
+
+  **3. "Light up."** A 16px dot in the corner of a ghost button is easy to miss, so `#headerMsgBtn` itself takes the red accent and a "3 unread messages" tooltip while anything is waiting, and is reset to its own stylesheet's drawing when nothing is. Same id on the venue and artist pages, so both sides got it.
+
+  ### "The Aztec Shawnee Theater | The Aztec Shawnee Theater"
+
+  > *"opening message from aztec to test artist new, i still see this: Nov 20, 26 03:13 PM | The Aztec Shawnee Theater | The Aztec Shawnee Theater | Direct | Test Message to Test Artist"*
+
+  Both columns really did say Aztec, and both were right: Aztec **sent** it, and Aztec is who the conversation is **with**. True, and unreadable — it looks like the artist sent itself a message. The From column now names the *side* rather than repeating the name, so your own side reads **You**, the convention every mail client uses, and the direction is obvious at a glance; `side` is the hat the inbox was opened with and `sender_type` is the hat the message was written in. The second column is headed **With** instead of **To**, which is what it has always held.
+
+  Verified on the live thread afterwards: the owner's reply from the artist page filed as `sender_type='artist'`, `mark_pair_read` cleared the venue's message and not their own, and the venue-scoped badge reads 1 while the artist's reads 0.
+
+  Doc sections updated: this changelog.
+
 - **2026-11-20y (a reply was filed as the other party, because one user can be both):**
 
   > *"i'm on Test Artist New messages popup, replied to it and it shows: Nov 20, 26 03:00 PM | The Aztec Shawnee Theater | The Aztec Shawnee Theater | Direct | Message back from Test Artist New"*

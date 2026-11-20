@@ -236,8 +236,18 @@ function stopMessagePolling() {
 // ── NAV UNREAD BADGE ──────────────────────────────────────────────────────
 
 let _unreadBadgePoller = null;
+/* The scope the page started polling with, remembered so anything that
+   changes the unread state can ask for an immediate refresh.
+
+   `window.refreshUnreadBadge` was CALLED in two places in this file --
+   after reading a pre-booking thread, and when that modal closes -- and
+   was never DEFINED anywhere, so both calls did nothing and the badge sat
+   stale for up to 30 seconds. */
+let _badgeScope = {};
 
 async function updateUnreadBadge(scope = {}) {
+  if (scope && (scope.venue_id || scope.artist_id)) _badgeScope = scope;
+  else scope = _badgeScope || {};
   try {
     const p = new URLSearchParams();
     if (scope.venue_id)  p.set('venue_id',  scope.venue_id);
@@ -256,8 +266,37 @@ async function updateUnreadBadge(scope = {}) {
         el.style.display = 'none';
       }
     });
+
+    /* 2026-11-20, the owner: *"Messages in the header doesn't show the (1)
+     * and light up like we had it before, so the user can easily see
+     * something is there...do this on artist and venue side"*
+     *
+     * The count was the bug (see `unread_count` -- it excluded messages
+     * from the user's OWN other entity). This is the "light up" half: a
+     * 16px red dot in the corner of a ghost button is easy to miss, so the
+     * button itself takes the accent while anything is waiting. Applied by
+     * id, which is the same on every page that has the button, and
+     * reversed rather than toggled off a class so a page that never had
+     * unread mail is left exactly as its own stylesheet drew it. */
+    document.querySelectorAll('#headerMsgBtn').forEach(btn => {
+      if (unread > 0) {
+        btn.style.borderColor = '#ef4444';
+        btn.style.color = '#fca5a5';
+        btn.style.background = 'rgba(239,68,68,0.12)';
+        btn.title = unread === 1 ? '1 unread message'
+                                 : unread + ' unread messages';
+      } else {
+        btn.style.borderColor = '';
+        btn.style.color = '';
+        btn.style.background = '';
+        btn.title = 'Messages';
+      }
+    });
   } catch (e) {}
 }
+
+/** Refresh the badge now, at the scope this page is polling with. */
+window.refreshUnreadBadge = function () { updateUnreadBadge(); };
 
 /**
  * Start polling for unread count (for nav badge).
@@ -466,7 +505,13 @@ window.openInboxModal = async function({ side = 'venue', artistId = null, venueI
         <thead><tr>
           ${th('msg_date','Msg Date')}
           ${th('from','From')}
-          ${th('to','To')}
+          <!-- "With", not "To" (2026-11-20). This column has always held
+               the COUNTERPARTY, which on a received message is also the
+               sender -- so a venue's message read by the artist put the
+               same name in both columns under headings that promised two
+               different things. It is a list of conversations, and this is
+               who each one is with. -->
+          ${th('to','With')}
           ${th('gig_date','Gig Date')}
           ${th('msg','Latest Message')}
           <th style="${hdrStyle}"></th>
@@ -481,7 +526,27 @@ window.openInboxModal = async function({ side = 'venue', artistId = null, venueI
           ? artistProfileUrl(m.artist_id)
           : venueProfileUrl(m.venue_id);
 
-        const fromName = m.sender_name || (m.sender_type === 'venue' ? (m.venue_name||'Venue') : (m.artist_name||'Artist'));
+        /* 2026-11-20, the owner, looking at a message the venue had sent
+         * to the artist, from the artist's side: *"opening message from
+         * aztec to test artist new, i still see this: ... The Aztec
+         * Shawnee Theater | The Aztec Shawnee Theater | Direct | Test
+         * Message to Test Artist"*
+         *
+         * Both columns really did say Aztec, and both were right: Aztec
+         * SENT it, and Aztec is who the conversation is WITH. True, and
+         * unreadable -- it looks like the artist sent itself a message.
+         *
+         * So the From column names the side rather than repeating the
+         * name: your own side reads "You", which is the convention every
+         * mail client uses, and the direction becomes obvious at a glance.
+         * `side` is the hat this inbox was opened with, and `sender_type`
+         * is the hat the message was written in. */
+        const _mine = (m.sender_type === side);
+        const fromName = _mine
+          ? 'You'
+          : (m.sender_name
+             || (m.sender_type === 'venue' ? (m.venue_name || 'Venue')
+                                           : (m.artist_name || 'Artist')));
 
         let msgDt = '—';
         if (m.created_at) {

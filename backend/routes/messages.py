@@ -801,11 +801,26 @@ def get_inbox(artist_id: int = None, venue_id: int = None,
                         v.id AS venue_id, v.venue_name,
                         a.id AS artist_id, a.name AS artist_name,
                         1 AS is_direct,
+                        -- The same rule as the badge, so the two numbers
+                        -- agree: unread = from the OTHER SIDE, by
+                        -- `sender_type`, not "not my user id". One user can
+                        -- hold both sides here. Which side the reader is on
+                        -- comes from the scope when the page gave one, and
+                        -- otherwise from whichever side they hold.
                         (SELECT COUNT(*) FROM venue_artist_messages um
                           WHERE um.venue_id = m.venue_id
                             AND um.artist_id = m.artist_id
-                            AND um.sender_user_id != :uid
-                            AND um.is_read = 0) AS unread_count
+                            AND um.is_read = 0
+                            AND um.sender_type <> CASE
+                                WHEN :artist_id IS NOT NULL THEN 'artist'
+                                WHEN :venue_id  IS NOT NULL THEN 'venue'
+                                WHEN (a.user_id = :uid
+                                      OR EXISTS (SELECT 1 FROM entity_users eu
+                                                  WHERE eu.entity_type='artist'
+                                                    AND eu.entity_id=a.id
+                                                    AND eu.user_id=:uid))
+                                     THEN 'artist'
+                                ELSE 'venue' END) AS unread_count
                       FROM venue_artist_messages m
                       JOIN venues  v ON v.id = m.venue_id
                       JOIN artists a ON a.id = m.artist_id
@@ -993,11 +1008,29 @@ def unread_count(venue_id: int = None, artist_id: int = None, user=Depends(get_c
     pair_unread = 0
     try:
         _ensure_pair_messages_table(db)
+        # Unread here means "from the OTHER SIDE of this thread", which is
+        # `sender_type`, NOT "not sent by my user id".
+        #
+        # 2026-11-20, the owner: *"Messages in the header doesn't show the
+        # (1) and light up like we had it before, so the user can easily
+        # see something is there."*
+        #
+        # It was counting `sender_user_id != :uid`, and on this platform one
+        # user holds many entities -- the owner's own account owns both The
+        # Aztec Shawnee Theater and Test Artist New. A message the venue
+        # sent to the artist is unread mail FOR THE ARTIST whoever typed it;
+        # excluding it by user id meant the badge could only ever light up
+        # for a counterparty on a different login, so the feature looked
+        # broken to the only person testing it. `sender_type` is the right
+        # discriminator for the same reason `_pair_role` now takes the side
+        # from the page: the account is not the party.
+        #
+        # Nothing changes for a single-entity user: they cannot be both
+        # sides, so "not my user" and "not my side" are the same set.
         if venue_id:
             pair_unread = db.execute(
                 text("""SELECT COUNT(*) FROM venue_artist_messages m
                          WHERE m.venue_id = :vid AND m.is_read = 0
-                           AND m.sender_user_id != :uid
                            AND m.sender_type = 'artist'
                            AND EXISTS (SELECT 1 FROM venues v WHERE v.id = m.venue_id
                                         AND (v.user_id = :uid OR EXISTS (
@@ -1009,7 +1042,6 @@ def unread_count(venue_id: int = None, artist_id: int = None, user=Depends(get_c
             pair_unread = db.execute(
                 text("""SELECT COUNT(*) FROM venue_artist_messages m
                          WHERE m.artist_id = :aid AND m.is_read = 0
-                           AND m.sender_user_id != :uid
                            AND m.sender_type = 'venue'
                            AND EXISTS (SELECT 1 FROM artists a WHERE a.id = m.artist_id
                                         AND (a.user_id = :uid OR EXISTS (
@@ -1020,7 +1052,7 @@ def unread_count(venue_id: int = None, artist_id: int = None, user=Depends(get_c
         else:
             pair_unread = db.execute(
                 text("""SELECT COUNT(*) FROM venue_artist_messages m
-                         WHERE m.is_read = 0 AND m.sender_user_id != :uid
+                         WHERE m.is_read = 0
                            AND (
                              (m.sender_type = 'artist' AND EXISTS (
                                 SELECT 1 FROM venues v WHERE v.id = m.venue_id
