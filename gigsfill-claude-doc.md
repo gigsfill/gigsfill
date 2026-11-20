@@ -8,6 +8,26 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-20k (an unset pay says TBD, and the fee boxes explain themselves):**
+
+  **"$0.00" was a decided price of nothing.** The owner: *"for blank pay fields show TBD."* Aztec has no Default Pay, so every slot opened reading `$0.00` in the pay field and `0` in each lineup fee box — a figure nobody had set, printed as a figure. The server has never agreed it was one: `ladder_from_row` drops a zero rung as absent, and the zero-pay booking flag exists precisely because $0 is an exception rather than a rate.
+
+  So **zero and blank are the same thing on screen**, and that thing is a `TBD` placeholder. It is a placeholder rather than a value, so it never reaches the save and never has to be parsed back out. Three write paths had to agree, and getting one wrong is invisible: `_feeText` for anything written into a fee box, and `_isFigure` for the two readers of a *stored* rung — `_rungsOf` and `load`'s own fallback map. The second of those is the subtle one: `_fillRows` clears `data-derived` on every box it writes, so a zero reaching it as `""` would have un-marked a box that had nothing in it, and a gig full of stored zeros would reopen with fee boxes that no longer followed the flat pay. Nothing in the payload would have differed; the venue would simply have typed a Default Pay and watched the boxes stay empty.
+
+  `_formatPayAmount` (the slot pay prefill, and the door guarantee's) returns `""` for a zero. The live ATM formatter is untouched, so a zero the venue *types* still shows as `0.00` — that one is theirs. Every reader of those inputs already does `|| '0'`, so an empty field and `"0.00"` reach the backend as the same number; `tests/test_per_lineup_pay.py` pins that, because it is the whole reason blanking the prefill is safe.
+
+  Two CSS rules keep `TBD` from dressing up as a price: `::placeholder` is muted and unemphasized where a real fee is bold green (with `opacity: 1`, because Firefox dims it further and made it unreadable on this background), and the `$` fades out while the field is empty — `$TBD` reads as a currency with a name. `opacity` not `display`, so nothing shifts when a digit lands, which is the shifting 2026-11-20j just stopped.
+
+  **The fee boxes now say why they all match.** The owner: *"what about adding hover text over these pay fields that alerts user why all of them are always the same. because their setting in venue edit is turned off, meaning they just use default pay for everything."* Four boxes reading one figure look like a bug, and the reason lives on a different page — so the tooltip names the control: Venue Edit → **Pay by Lineup** → "Set different pay per lineup and act type".
+
+  `_rungTitle` has three states and must not claim more than it knows. The card is **off** — a venue decision, nameable and undoable. The card is **absent or unreadable** — no decision was made, so "switched off" would be a lie; it says what the figure is instead. The box **has its own figure** — nothing to explain. `_cardOff` is therefore `card && !card.configured`, not `!!card`: a card that is ON but has a blank cell *and* no Default Pay still leaves that box mirroring, and telling that venue their box is unticked would send them looking for a setting that is already on. Titles are also re-read (not re-created, which would lose the figure) whenever the derived state changes, because typing into one box makes the sentence false for it while its neighbors keep it.
+
+  Tests: `tests/js/gig_pay_ladder_dom.js` 55 → 72 checks, nine mutants run and all caught — including the two that survived the first pass, which is what turned up `load`'s copy of the zero hole. `tests/test_per_lineup_pay.py` extracts `_formatPayAmount` and runs it, rather than string-matching a 252KB IIFE it cannot load.
+
+  **Left open deliberately:** the read-only surfaces still print `$0.00` — the gig modal, the blast email and the contract all take their figure from the same place, and "TBD" there is a statement to an *artist* about what a gig pays, not a placeholder in the venue's own editor. Changing one without the others would recreate exactly the split this entry closes.
+
+  Doc sections updated: this changelog.
+
 - **2026-11-20j (the per-lineup fee is part of the editor, not of the rate card; and the row stopped moving):**
 
   Three reports from Aztec's first draft gig, which turned out to be one defect and two cosmetic debts.

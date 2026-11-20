@@ -1069,6 +1069,84 @@ def test_each_price_sits_under_its_own_lineup():
             f"a second `display:` overrides the column stacking: {style}")
 
 
+def test_a_pay_field_with_no_figure_in_it_says_TBD():
+    """2026-11-20, the owner: *"for blank pay fields show TBD."*
+
+    Aztec has no Default Pay, so every slot opened reading "$0.00" -- which
+    looks like a decided price of nothing rather than a price nobody has
+    set. The server has never agreed it was a price: `ladder_from_row` drops
+    a zero rung as absent, and the zero-pay booking flag exists because $0
+    is an exception rather than a rate.
+
+    `_formatPayAmount` is the PREFILL, and only the prefill: a zero the
+    venue types goes through `_liveFormatPayAmount`, which still writes
+    "0.00" because that one is theirs. The function is extracted and run
+    rather than string-matched -- venue.create-gigs.js is 252KB of IIFE that
+    cannot be loaded without a whole page around it, but one function can."""
+    import json
+    import pathlib
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        pytest.skip("node not available")
+    js = pathlib.Path("app/static/js/venue.create-gigs.js").read_text()
+
+    # Both pay inputs in a slot row, and the door guarantee is one too: it
+    # shares this formatter, and `_gigReadyForHold` requires it to be > 0,
+    # so a blank one is an unset one there as well.
+    assert js.count('placeholder="TBD"') == 2, (
+        "the slot pay field and the door guarantee both take the placeholder")
+    assert 'class="slot-pay-amount" value="${useAmount}"' in js
+
+    probe = r"""
+      const fs = require('fs');
+      const src = fs.readFileSync('app/static/js/venue.create-gigs.js', 'utf8');
+      const i = src.indexOf('function _formatPayAmount');
+      if (i < 0) { console.error('_formatPayAmount is gone'); process.exit(2); }
+      const body = src.slice(i, src.indexOf('\n  }', i) + 4);
+      const f = new Function(body + '; return _formatPayAmount;')();
+      console.log(JSON.stringify({
+        no_pay_at_all:  f(0, '00'),
+        null_pay:       f(null, null),
+        cents_only:     f(0, '50'),
+        a_real_figure:  f(200, '00'),
+        four_figures:   f('10000', '00'),
+        one_dollar:     f(1, '00'),
+      }));
+    """
+    res = subprocess.run(["node", "-e", probe], capture_output=True,
+                         text=True, timeout=60)
+    assert res.returncode == 0, res.stderr
+    got = json.loads(res.stdout)
+
+    # Nothing, so the TBD placeholder shows through.
+    assert got["no_pay_at_all"] == "", got
+    assert got["null_pay"] == "", got
+    # Everything else is untouched -- including 50 cents with no dollars,
+    # which IS a figure, and the thousands separator.
+    assert got["cents_only"] == "0.50", got
+    assert got["a_real_figure"] == "200.00", got
+    assert got["four_figures"] == "10,000.00", got
+    assert got["one_dollar"] == "1.00", got
+
+
+def test_a_blank_pay_field_still_saves_as_zero():
+    """The display change must not become a data change. Every reader of
+    that input defaults it to '0', so an empty field and a "0.00" field
+    reach the backend as the same number -- which is what makes blanking the
+    prefill safe to do at all."""
+    import pathlib
+    import re as _re
+    js = pathlib.Path("app/static/js/venue.create-gigs.js").read_text()
+    reads = _re.findall(
+        r"querySelector\('\.slot-pay-amount'\)\?\.value \|\| '0'", js)
+    assert len(reads) >= 2, (
+        f"expected every read of the pay input to default to '0'; "
+        f"found {len(reads)}")
+    # And the one that is spelled differently.
+    assert "(row.querySelector('.slot-pay-amount')?.value || '0')" in js
+
+
 def test_a_four_figure_fee_reads_as_money_in_a_column_that_cannot_widen():
     """2026-11-20, the owner: *"fix the spacing so they never change even if
     the pay below expands. force the spacing to absorb five digits with
@@ -1433,6 +1511,32 @@ def test_a_lineup_pill_does_not_move_when_its_fee_grows():
     assert m, f"the fee input needs a fixed ch width: {rung}"
     assert float(m.group(1)) >= 6.0, (
         f'"10,000" is six glyphs; {m.group(1)}ch cannot hold it')
+
+
+def test_TBD_does_not_dress_up_as_a_price():
+    """"TBD" is the absence of a figure, so it must not look like one. Two
+    rules carry that, and both are CSS, which has no test that can see it
+    render -- so this pins only that they exist and what they target.
+
+    The `$` matters as much as the color. "$TBD" reads as a currency with a
+    name; a venue scanning a row for what is unset should see one word.
+    `opacity` rather than `display`, so nothing shifts when a digit lands --
+    the whole point of the fixed column above."""
+    import pathlib
+    css = pathlib.Path("app/venue-create-gigs.html").read_text()
+    i = css.index(".slot-pay-pill input::placeholder")
+    block = css[i:css.index("}", i)]
+    assert "opacity: 1" in block, (
+        "Firefox dims ::placeholder on its own, which on this background "
+        "made it unreadable rather than quiet")
+    assert "font-weight: 500" in block, "a real fee here is bold; this is not"
+
+    j = css.index(".slot-pay-pill:has(input:placeholder-shown)")
+    hide = css[j:css.index("}", j)]
+    assert ".slot-pay-symbol" in hide
+    assert "opacity: 0" in hide, (
+        "`display:none` on the $ would move the input as soon as a digit "
+        "landed, which is the shifting this page just stopped doing")
 
 
 def test_every_pill_row_in_a_slot_is_spaced_the_same():

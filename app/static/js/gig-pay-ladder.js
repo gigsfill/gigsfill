@@ -41,14 +41,62 @@
 
   var LINEUPS = ["Solo", "Duo", "Trio", "Full Band"];
   var MULTI_TYPE = "Live Band";
+  /* What an empty pay field says. 2026-11-20, the owner: *"for blank pay
+     fields show TBD."* A placeholder rather than a value, so it never
+     reaches the save and never has to be parsed back out -- and so the box
+     still reads as something to fill in rather than something answered. */
+  var TBD = "TBD";
 
   var _card = null;        // { live_band: {lineup: cents}, single: {type: cents} }
   var _defaultCents = null;
   var _venueId = null;
+  //: True when the venue HAS a rate card and has switched it off, as opposed
+  //: to never having set one up or the lookup having failed. Only the first
+  //: of those three can be explained to the venue, which is why the tooltip
+  //: needs to tell them apart. See `_rungTitle`.
+  var _cardOff = false;
 
   function _money(cents) {
     if (cents === null || cents === undefined || cents === "") return "";
-    return _commas((Number(cents) / 100).toFixed(2).replace(/\.00$/, ""));
+    return _feeText((Number(cents) / 100).toFixed(2).replace(/\.00$/, ""));
+  }
+
+  /* What a fee box shows, or "" for a figure that is not a figure.
+     2026-11-20, the owner: *"for blank pay fields show TBD."*
+
+     ZERO counts as blank here, and that is not this function's invention:
+     `gig_pay.ladder_from_row` already drops a zero rung as "an absent
+     price, not a free one", so a box printing "0" was showing the venue a
+     number the server would never charge anyone. Blanking it lets the
+     `TBD` placeholder through, which is the honest answer for a venue that
+     has set no pay at all -- Aztec's whole calendar, where "$0" read as a
+     decision nobody had made.
+
+     Only ever applied to a figure this module WRITES (a rate-card cell, a
+     stored rung, a mirror of the flat pay). A zero the venue typed itself
+     is theirs and is left on screen -- see `_liveFormatPayAmount`, which
+     this does not touch. */
+  function _feeText(v) {
+    var s = _commas(v);
+    if (s === "") return "";
+    var n = parseFloat(s.replace(/,/g, ""));
+    return (!isNaN(n) && n === 0) ? "" : s;
+  }
+
+  /* Is this stored value a figure at all? The same question `_feeText`
+     answers for display, asked of a value BEFORE it is formatted -- and the
+     same answer `gig_pay.ladder_from_row` gives server-side.
+
+     Every reader of a stored rung has to agree on it, and they did not: the
+     damage a zero does here is not in what gets saved (an empty box writes
+     nothing either way) but in `_fillRows`, which clears `data-derived` on
+     anything it writes. A gig full of stored zeros would reopen with boxes
+     that had stopped mirroring the flat pay, so typing a Default Pay left
+     them blank with nothing on screen to say why. */
+  function _isFigure(v) {
+    if (v === null || v === undefined || String(v).trim() === "") return false;
+    var n = parseFloat(String(v).replace(/[$,\s]/g, ""));
+    return !isNaN(n) && n !== 0;
   }
 
   /* A dollars string as a fee box shows it: thousands separated, and no
@@ -182,10 +230,11 @@
                 !(door && door.checked));
 
     var payPill = row.querySelector(".slot-pay-amount");
-    // Through `_commas`, not just de-comma'd: the pay field holds the ATM
+    // Through `_feeText`, not just de-comma'd: the pay field holds the ATM
     // formatter's "10,000.00" and a fee box mirroring it has to read
-    // "10,000", not "10000.00".
-    var fallback = payPill ? _commas(payPill.value) : "";
+    // "10,000", not "10000.00" -- and its "0.00" has to read as nothing at
+    // all, so the `TBD` placeholder shows through.
+    var fallback = payPill ? _feeText(payPill.value) : "";
 
     cols.forEach(function (c) {
       var box = c.col.querySelector(".slot-rung-pill");
@@ -214,12 +263,60 @@
         '<span class="slot-pay-symbol">$</span>' +
         '<input type="text" class="slot-pay-rung" data-rung="' + _esc(c.lineup) +
         '"' + (derived ? ' data-derived="1"' : '') +
-        ' inputmode="decimal" maxlength="12" placeholder="0"' +
-        ' title="What this gig pays a ' + _esc(c.lineup) +
+        ' inputmode="decimal" maxlength="12" placeholder="' + TBD +
+        '" title="' + _esc(_rungTitle(c.lineup, derived)) +
         '" value="' + _esc(v) + '">';
       c.col.appendChild(box);
     });
     mirrorDerived(row);
+    syncRungTitles(row);
+  }
+
+  /* What hovering a fee box says.
+     2026-11-20, the owner: *"what about adding hover text over these pay
+     fields that alerts user why all of them are always the same. because
+     their setting in venue edit is turned off, meaning they just use
+     default pay for everything."*
+
+     Right, and it is the only screen where that question comes up: four
+     boxes reading the same figure look like a bug, and the reason for it
+     lives on a different page. So the box says it, and names the control --
+     "Pay by Lineup" on Venue Edit, label "Set different pay per lineup and
+     act type" -- rather than just reporting the symptom.
+
+     Three states, and the tooltip must not claim more than it knows:
+       * the card is OFF -> a venue DECISION, which can be named and undone.
+       * the card is absent or unreadable -> no decision was made, so
+         "switched off" would be wrong; say what the figure IS instead.
+       * this box carries its own figure -> nothing to explain. */
+  function _rungTitle(lineup, derived) {
+    var what = "What this gig pays a " + lineup;
+    if (!derived) return what;
+    if (_cardOff) {
+      return what + ". Every lineup shows this gig's Default Pay because "
+        + '"Pay by Lineup" is switched off for this venue (Venue Edit -> '
+        + 'Pay by Lineup -> "Set different pay per lineup and act type"). '
+        + "Turn it on for standing fees, or type here to price just this "
+        + "gig.";
+    }
+    return what + ". Every lineup shows this gig's Default Pay until you "
+      + "give one its own figure -- type here to price just this gig, or "
+      + 'set standing fees under "Pay by Lineup" on Venue Edit.';
+  }
+
+  /* Titles are set when a box is built, and `syncLadder` deliberately never
+     rebuilds a box that exists ("never overwrite a figure already there").
+     But the thing the title EXPLAINS changes under the venue's hands: type
+     into one box and the row stops being all-mirrors, so the sentence about
+     every lineup showing the same figure stops being true. Re-read rather
+     than re-created, so the figure in the box survives. */
+  function syncRungTitles(row) {
+    if (!row) return;
+    Array.prototype.forEach.call(
+      row.querySelectorAll(".slot-pay-rung[data-rung]"), function (inp) {
+        inp.title = _rungTitle(inp.getAttribute("data-rung"),
+                               inp.getAttribute("data-derived") === "1");
+      });
   }
 
   /* Every fee box on this row is still a MIRROR of the slot's flat pay --
@@ -259,7 +356,7 @@
   function mirrorDerived(row) {
     if (!row || !_allDerived(row)) return;
     var payPill = row.querySelector(".slot-pay-amount");
-    var v = payPill ? _commas(payPill.value) : "";
+    var v = payPill ? _feeText(payPill.value) : "";
     Array.prototype.forEach.call(
       row.querySelectorAll('.slot-pay-rung[data-derived="1"]'),
       function (inp) { inp.value = v; });
@@ -406,10 +503,17 @@
     if (!src) return null;
     var cols = {"Solo": "pay_solo", "Duo": "pay_duo",
                 "Trio": "pay_trio", "Full Band": "pay_full_band"};
+    /* A ZERO rung is skipped outright, not written as "" -- the same rule
+       `gig_pay.ladder_from_row` applies server-side, and the editor has to
+       agree with it or the two disagree about whether a gig has a ladder at
+       all. Writing "" instead would be worse than writing "0": `_fillRows`
+       clears `data-derived` on every box it writes, so an absent rung would
+       come back marked as a price somebody set, and the row would claim to
+       price a lineup at nothing. */
     var out = null;
     Object.keys(cols).forEach(function (lineup) {
       var c = src[cols[lineup]];
-      if (c !== null && c !== undefined && c !== "") {
+      if (_isFigure(c)) {
         out = out || {};
         out[lineup] = _money(c);
       }
@@ -418,7 +522,7 @@
     if (src.pay_ladder && typeof src.pay_ladder === "object") {
       Object.keys(src.pay_ladder).forEach(function (lineup) {
         var v = src.pay_ladder[lineup];
-        if (v !== null && v !== undefined && String(v).trim() !== "") {
+        if (_isFigure(v)) {
           out = out || {};
           out[lineup] = String(v).replace(/[$,]/g, "").trim();
         }
@@ -451,6 +555,9 @@
               // "nothing typed here" and drop its ladder on the next save.
               inp.removeAttribute("data-derived");
             });
+          // These boxes just stopped being mirrors, so drop the sentence
+          // that said they were.
+          syncRungTitles(row);
           syncRangePill(row);
         });
     }, 0);
@@ -481,7 +588,11 @@
     // with the gig and the venue had no way to see what had happened.
     var fallback = {};
     Object.keys(gigMap).forEach(function (l) {
-      if (gigMap[l] !== null && gigMap[l] !== undefined) {
+      // `_isFigure`, not a null check: a stored ZERO is an absent rung, and
+      // letting one in here put an empty string in the map, which
+      // `_fillRows` then "wrote" -- un-deriving a box that had nothing in
+      // it. Same hole as `_rungsOf` had, one function along.
+      if (_isFigure(gigMap[l])) {
         fallback[l] = _money(gigMap[l]);
       }
     });
@@ -526,12 +637,19 @@
            venue had just switched off. */
         _card = (card && card.configured) ? card : null;
         _defaultCents = _card ? _card.default_pay_cents : null;
+        // A card that answered and said "off" is the one case the tooltip
+        // can explain, because it is a setting this venue chose and can
+        // undo. `has_values` is not the test: a venue that ticked the box
+        // and typed nothing has still switched it ON.
+        _cardOff = !!(card && !card.configured);
       } catch (err) {
         // No prefill, but still a ladder: a rung with no card figure behind
         // it falls back to the slot's own pay, which is what the venue
         // would have typed there anyway.
         _card = null;
         _defaultCents = null;
+        // Unreadable is not "switched off"; see `_rungTitle`.
+        _cardOff = false;
       }
     }
 
@@ -553,8 +671,10 @@
         mirrorDerived(e.target.closest(".slot-row"));
       } else if (e.target.classList.contains("slot-pay-rung")) {
         // Typing here makes this box a price of its own, which is what ends
-        // the mirroring for the whole row (see `_allDerived`).
+        // the mirroring for the whole row (see `_allDerived`) -- and with
+        // it the explanation every box on the row was carrying.
         e.target.removeAttribute("data-derived");
+        syncRungTitles(e.target.closest(".slot-row"));
         // Retype a rung and the range follows it immediately, or the box
         // above would sit there contradicting the figures below it.
         syncRangePill(e.target.closest(".slot-row"));

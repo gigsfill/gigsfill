@@ -1125,6 +1125,31 @@
     margin-right: 1px;
   }
 
+  /* "TBD" is the ABSENCE of a figure (2026-11-20, the owner: "for blank pay
+     fields show TBD"), so it must not read as one. A real fee here is bold
+     green; this is muted and unemphasized, and `opacity:1` is needed
+     because Firefox dims `::placeholder` on its own, which on this
+     background made it unreadable rather than quiet.
+
+     The `$` goes with it. "$TBD" reads as a currency with a name; a venue
+     scanning the row should see one word where no price is set. `opacity`
+     rather than `display`, so the field does not shift when a digit lands.
+     `:has()` is already load-bearing in this file (`.slot-pill:has(input:
+     checked)` is what colors a selected lineup), so this is the same
+     mechanism, not a new dependency. */
+  .slot-pay-pill input::placeholder,
+  .slot-door-inputs input::placeholder {
+    color: rgba(148, 163, 184, 0.7);
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    opacity: 1;
+  }
+  .slot-pay-pill:has(input:placeholder-shown) .slot-pay-symbol,
+  .slot-door-inputs:has(input.slot-door-guarantee:placeholder-shown)
+    .slot-door-symbol {
+    opacity: 0;
+  }
+
   /* Door Split pill — same square shape and treatment as .slot-pay-pill,
      but greens-tinted-muted when off and brightens when on. The whole row
      (toggle button + inline inputs) lives inside this one pill so they
@@ -4582,12 +4607,12 @@
      from the venue's rate card when the act type or lineup changes, and
      grows one input per lineup when a Live Band slot accepts more than one.
      No-ops entirely for a venue with no rate card. -->
-<script src="/app/static/js/gig-pay-ladder.js?v=7"></script>
+<script src="/app/static/js/gig-pay-ladder.js?v=8"></script>
 <!-- Correcting a booked lineup after the show. Venue-only; the
      artist page deliberately does not load it. -->
 <script src="/app/static/js/venue-relineup.js?v=2"></script>
 <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-<script src="/app/static/js/venue.create-gigs.js?v=298"></script>
+<script src="/app/static/js/venue.create-gigs.js?v=299"></script>
 <script src="/app/static/js/venue-lineup.js?v=1"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/venue.contracts.js?v=4" defer></script>

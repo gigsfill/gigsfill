@@ -361,6 +361,127 @@ process.on('exit', () => {
   ok('real cents survive the reformat',
      rungs(w9).join(' ') === 'Full Band=7,500.50', rungs(w9).join(' '));
 
+  // ── TBD: a blank pay field, and a zero, are the same thing ───────────
+  //
+  // 2026-11-20, the owner: "for blank pay fields show TBD." Aztec has no
+  // Default Pay, so every box read "0" -- a decided price of nothing rather
+  // than a price nobody has set. The server has always agreed it is not a
+  // price: `gig_pay.ladder_from_row` drops a zero rung as absent. The word
+  // is a PLACEHOLDER, so it never reaches the save and never has to be
+  // parsed back out.
+  const ph = w => Array.from(w.document.querySelectorAll('.slot-pay-rung'))
+    .map(i => i.getAttribute('data-rung') + '=' + (i.getAttribute('placeholder') || ''));
+
+  // 6g. Aztec's shape exactly: card off, no Default Pay.
+  let wz = await boot('Live Band', LINEUPS, '0.00',
+                      {configured: false, default_pay_cents: 0,
+                       live_band: {}, single: {}});
+  ok('no Default Pay: the boxes are empty, not zero',
+     rungs(wz).join(' ') ===
+       'Solo= Duo= Trio= Full Band=', rungs(wz).join(' '));
+  ok('no Default Pay: and they say TBD',
+     ph(wz).join(' ') === 'Solo=TBD Duo=TBD Trio=TBD Full Band=TBD',
+     ph(wz).join(' '));
+  ok('no Default Pay: nothing is saved as a price',
+     JSON.stringify(wz.gfGigPay.payload()) === '{}',
+     JSON.stringify(wz.gfGigPay.payload()));
+  ok('no Default Pay: the flat field stays editable, not a $0 range',
+     wz.document.querySelector('.slot-pay-range') === null &&
+     payBox(wz).editable === true, JSON.stringify(payBox(wz)));
+  // And it fills in the moment there IS a figure.
+  const amtz = wz.document.querySelector('.slot-pay-amount');
+  amtz.value = '250';
+  amtz.dispatchEvent(new wz.Event('input', { bubbles: true }));
+  ok('a real Default Pay fills every box',
+     rungs(wz).join(' ') === 'Solo=250 Duo=250 Trio=250 Full Band=250',
+     rungs(wz).join(' '));
+
+  // 6h. a rate-card cell of zero is absent too, not "this lineup is free".
+  let wz2 = await boot('Live Band', ['Solo', 'Trio'], '0.00', {
+    configured: true, default_pay_cents: 0,
+    live_band: {Solo: 0, Duo: 0, Trio: 30000, 'Full Band': 0}, single: {}});
+  ok('a zero rate-card cell shows TBD, a real one shows its figure',
+     rungs(wz2).join(' ') === 'Solo= Trio=300', rungs(wz2).join(' '));
+
+  // 6i. a gig that stored a zero rung must not come back showing it. This
+  //     is the editor agreeing with `ladder_from_row`; disagreeing would
+  //     mean the screen prices a lineup the server treats as unpriced.
+  let wz3 = await boot('Live Band', ['Solo', 'Full Band'], '0.00', OFF_CARD);
+  wz3.gfGigPay.load({pay_solo: 0, pay_duo: 0, pay_trio: 0, pay_full_band: 0});
+  await new Promise(r => setTimeout(r, 5));
+  ok('a stored zero rung reopens as TBD, not as $0',
+     rungs(wz3).join(' ') === 'Solo= Full Band=', rungs(wz3).join(' '));
+  ok('and it is not mistaken for a price somebody set',
+     JSON.stringify(wz3.gfGigPay.payload()) === '{}',
+     JSON.stringify(wz3.gfGigPay.payload()));
+  // The damage a zero rung does if the editor treats it as a figure is not
+  // in the payload -- an empty box writes nothing either way -- it is that
+  // the box stops MIRRORING. `_fillRows` clears `data-derived` on anything
+  // it writes, so a gig full of stored zeros would reopen with boxes that
+  // no longer follow the flat pay, and typing a Default Pay would leave
+  // them blank with no way to see why.
+  const amtz3 = wz3.document.querySelector('.slot-pay-amount');
+  amtz3.value = '300';
+  amtz3.dispatchEvent(new wz3.Event('input', { bubbles: true }));
+  ok('a stored zero still leaves the box following the flat pay',
+     rungs(wz3).join(' ') === 'Solo=300 Full Band=300', rungs(wz3).join(' '));
+
+  // ── the hover text ───────────────────────────────────────────────────
+  //
+  // The owner: "what about adding hover text over these pay fields that
+  // alerts user why all of them are always the same. because their setting
+  // in venue edit is turned off, meaning they just use default pay for
+  // everything." Four boxes reading one figure look like a bug, and the
+  // reason lives on another page -- so the box names the control.
+  const tips = w => Array.from(w.document.querySelectorAll('.slot-pay-rung'))
+    .map(i => i.getAttribute('title') || '');
+
+  let wt = await boot('Live Band', LINEUPS, '200', OFF_CARD);
+  ok('card off: every box explains why they match',
+     tips(wt).every(t => /switched off/.test(t) && /Pay by Lineup/.test(t)),
+     JSON.stringify(tips(wt)[0]));
+  ok('card off: and still says which lineup it is',
+     tips(wt).map(t => t.split('.')[0]).join(' | ') ===
+       'What this gig pays a Solo | What this gig pays a Duo | ' +
+       'What this gig pays a Trio | What this gig pays a Full Band',
+     JSON.stringify(tips(wt).map(t => t.split('.')[0])));
+
+  // A card that answered "on" needs no explanation: the figures differ
+  // because the venue set them.
+  let wt2 = await boot('Live Band', LINEUPS, '200', CARD);
+  ok('card on: no explanation, because there is nothing to explain',
+     tips(wt2).every(t => !/switched off/.test(t)), JSON.stringify(tips(wt2)));
+
+  // A card that is ON can still leave a box mirroring: a blank cell falls
+  // back to Default Pay, and a venue with no Default Pay either has nothing
+  // behind that rung at all. The box is derived, so it gets the sentence --
+  // but it must not be the "switched off" one, because the box IS ticked.
+  // This is the one case that tells `_cardOff` apart from "any card".
+  let wt4 = await boot('Live Band', ['Solo', 'Trio'], '200', {
+    configured: true, default_pay_cents: null,
+    live_band: {Trio: 30000}, single: {}});
+  ok('card on with a blank cell: explained, but not as switched off',
+     /Default Pay/.test(tips(wt4)[0]) && !/switched off/.test(tips(wt4)[0]),
+     JSON.stringify(tips(wt4)[0]));
+  ok('card on with a blank cell: the priced one is left alone',
+     tips(wt4)[1] === 'What this gig pays a Trio', tips(wt4)[1]);
+
+  // An unreadable card is NOT a venue decision, so the tooltip must not
+  // claim one was made -- it says what the figure is instead.
+  let wt3 = await boot('Live Band', LINEUPS, '200', null);
+  ok('no card at all: says what the figure is, not that a box was unticked',
+     tips(wt3).every(t => !/switched off/.test(t) && /Default Pay/.test(t)),
+     JSON.stringify(tips(wt3)[0]));
+
+  // And the sentence has to GO when it stops being true.
+  const trioT = wt.document.querySelector('.slot-pay-rung[data-rung="Trio"]');
+  trioT.value = '500';
+  trioT.dispatchEvent(new wt.Event('input', { bubbles: true }));
+  ok('a box with its own figure drops the explanation',
+     !/switched off/.test(tips(wt)[2]), tips(wt)[2]);
+  ok('but its unpriced neighbors keep it',
+     /switched off/.test(tips(wt)[0]), tips(wt)[0]);
+
   // 7. editing an existing gig: rungs show the GIG's ladder, not the card's
   let w5 = await boot('Live Band', LINEUPS, '200', CARD);
   w5.gfGigPay.load({ pay_solo: 25000, pay_duo: 25000, pay_trio: 35000, pay_full_band: 50000 });

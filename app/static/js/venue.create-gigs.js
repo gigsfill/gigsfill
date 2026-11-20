@@ -1104,6 +1104,22 @@ document.addEventListener("DOMContentLoaded", async () => {
     const dollarsNum = parseInt(dollarsClean, 10) || 0;
     const dollarsFmt = dollarsNum.toLocaleString('en-US');
     const centsStr = (cents == null ? '00' : cents.toString()).padStart(2, '0').slice(0, 2);
+    // Nothing, rather than "0.00", so the TBD placeholder shows through.
+    // 2026-11-20, the owner: "for blank pay fields show TBD."
+    //
+    // A venue with no Default Pay set -- Aztec, whose whole calendar this
+    // is -- had every slot open reading "$0.00", which looks like a decided
+    // price of nothing rather than a price nobody has set. The backend has
+    // always agreed that it is not a price: `gig_pay.ladder_from_row` drops
+    // a zero rung as absent, and the zero-pay booking flag exists because
+    // $0 is an exception, not a rate.
+    //
+    // This is the PREFILL only. `_liveFormatPayAmount` still writes "0.00"
+    // for a zero the venue types, because that one is theirs. And an empty
+    // field parses to 0 everywhere it is read (`getSlotData`,
+    // `_gigReadyForHold`, the save path all do `|| '0'`), so nothing about
+    // what gets stored changes.
+    if (dollarsNum === 0 && centsStr === '00') return '';
     return dollarsFmt + '.' + centsStr;
   }
 
@@ -1203,7 +1219,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         ${_slotBuildTimeHTML('slot-end', useEnd)}
         <span class="slot-pay-pill" title="Slot pay (click and type)">
           <span class="slot-pay-symbol">$</span>
-          <input type="text" class="slot-pay-amount" value="${useAmount}" inputmode="decimal" maxlength="12" placeholder="0.00">
+          <input type="text" class="slot-pay-amount" value="${useAmount}" inputmode="decimal" maxlength="12" placeholder="TBD">
         </span>
         <span class="slot-deal-sep" style="font-size:0.7rem;color:var(--text-muted);letter-spacing:0.08em;opacity:0.7;user-select:none;white-space:nowrap;flex-shrink:0;">— OR —</span>
         <span class="slot-door-pill${dealType === 'door' ? ' is-on' : ''}" title="Pay artist a guarantee + share of door receipts">
@@ -1232,7 +1248,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         <span class="slot-door-inputs">
           <span class="slot-door-label-text" data-tooltip="The guarantee is the floor pay for this slot. By default the per-artist override does NOT apply to door slots — toggle the checkbox below to honor it.">Guarantee Pay:</span>
           <span class="slot-door-symbol">$</span>
-          <input type="text" class="slot-door-guarantee" value="${_formatPayAmount(Math.floor(guaranteeCents / 100), guaranteeCents % 100)}" inputmode="decimal" maxlength="12" placeholder="0.00">
+          <input type="text" class="slot-door-guarantee" value="${_formatPayAmount(Math.floor(guaranteeCents / 100), guaranteeCents % 100)}" inputmode="decimal" maxlength="12" placeholder="TBD">
           <span class="slot-door-plus">+</span>
           <span class="slot-door-label-text" data-tooltip="What % of the cover charge at the door will you split with the artist?">% of door:</span>
           <input type="text" class="slot-door-pct" value="${doorPct}" inputmode="numeric" maxlength="3" placeholder="0">
