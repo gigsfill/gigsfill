@@ -1005,12 +1005,54 @@ class ActivityCenter {
               // NULL and lands here, which is exactly the pair that was
               // being reported. `setup_database` backfills them too, so this
               // is the belt to that braces.
+              // 2026-11-20. The owner: *"Venue activity center I don't see
+              // any of the approved/revoked notices."*
+              //
+              // Because this keyed on `notification_type`, and each of
+              // these events writes TWO rows with the SAME type -- one for
+              // the artist, one for the venue. So the heuristic meant to
+              // hide the ARTIST's copy from the venue page hid the
+              // VENUE'S OWN copy with it, and a venue never saw "You
+              // approved X" or "You revoked X" at all.
+              //
+              // `entity_type` is stamped on these rows now, so a row that
+              // SAYS which side it is settles it and `_wrongSide` below
+              // does the work. The type heuristic applies only to rows
+              // written before that, which carry NULL -- and for those the
+              // message itself encodes the side: the venue's copy is the
+              // one addressed to them in the second person ("You approved
+              // ...", "You revoked ..."). Narrow and documented beats
+              // leaving four real rows invisible.
+              const _stamped = !!(n.entity_type && n.entity_id);
+
+              // `preferred_request` has a reliable discriminator already --
+              // the two sides carry DIFFERENT titles ("New Preferred Artist
+              // Request" to the venue, "Preferred Status Requested" to the
+              // artist) -- so it keeps the title test and nothing else.
+              const _reqArtistSide =
+                n.notification_type === 'preferred_request' &&
+                n.title === 'Preferred Status Requested';
+
+              // approved / denied / revoked share a title between the two
+              // sides, so for legacy rows the MESSAGE is the only tell: the
+              // venue's copy addresses them in the second person ("You
+              // approved ...", "You revoked ...").
+              //
+              // Deliberately NOT applied to `preferred_request`: the
+              // artist's own copy there reads "You requested preferred
+              // status at ...", which also starts with "You" -- so reusing
+              // this test for it put the artist's row back on the venue's
+              // page. `tests/test_preferred_request_js.py` caught that.
+              const _legacyVenueCopy =
+                typeof n.message === 'string' && /^You\s/.test(n.message);
+              const _otherArtistSide =
+                (n.notification_type === 'preferred_approved' ||
+                 n.notification_type === 'preferred_denied' ||
+                 n.notification_type === 'preferred_revoked') &&
+                !_legacyVenueCopy;
+
               const isArtistSideNotification =
-                n.notification_type === 'preferred_approved' ||
-                n.notification_type === 'preferred_denied' ||
-                n.notification_type === 'preferred_revoked' ||
-                (n.notification_type === 'preferred_request' &&
-                 n.title === 'Preferred Status Requested');
+                _stamped ? false : (_reqArtistSide || _otherArtistSide);
 
               // User-level notifications (always show)
               const isUserLevelNotification =

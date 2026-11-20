@@ -173,3 +173,54 @@ def test_a_preferred_notification_renders_its_own_stored_message():
         assert f"case '{t}':" in sw, f"{t} lost its case"
     assert "return n.message ? linkify(n.message)" in sw, (
         "the preferred family must render the stored message")
+
+
+def test_the_venue_sees_its_own_preferred_notices():
+    """2026-11-20, the owner: *"Venue activity center I don't see any of
+    the approved/revoked notices."*
+
+    Each of these events writes TWO rows with the SAME
+    `notification_type`, and the venue-side filter keyed on that type -- so
+    the heuristic meant to hide the ARTIST's copy hid the VENUE'S OWN copy
+    with it. A venue never saw "You approved X" or "You revoked X".
+
+    `entity_type` is stamped on these rows now (six inserts in
+    `preferred_artists.py`), so a row that says which side it is settles
+    it. The type heuristic is confined to legacy rows, and for those the
+    message is the tell -- except for `preferred_request`, whose two sides
+    carry different TITLES and whose artist copy also starts with "You".
+    Reusing the message test there put the artist's row back on the venue's
+    page, which `tests/test_preferred_request_js.py` caught."""
+    import io as _io
+    py = _io.open(ROOT / "backend/routes/preferred_artists.py",
+                  encoding="utf-8").read()
+    # Every notification insert names `entity_type` in its COLUMN list.
+    # Counting the params dict instead would miss the two request inserts,
+    # which set the side as a SQL literal ('venue' / 'artist') rather than
+    # as a bound parameter -- my first version of this test did exactly
+    # that and reported 6 of 8.
+    import re as _re
+    blocks = [m.start() for m in
+              _re.finditer(r"INSERT INTO notifications", py)]
+    assert len(blocks) == 8, f"expected 8 inserts, found {len(blocks)}"
+    missing = []
+    for i, start in enumerate(blocks):
+        cols = py[start:py.index("VALUES", start)]
+        if "entity_type" not in cols:
+            missing.append(py[start:start + 90].split("\n")[1].strip()[:60])
+    assert not missing, (
+        "these notification inserts do not record which side they are, so "
+        "the venue-side filter falls back to the type heuristic and hides "
+        "the venue's own copy:\n  " + "\n  ".join(missing))
+
+    js = _io.open(ROOT / "app/static/js/activity-center.js",
+                  encoding="utf-8").read()
+    code = "\n".join(l for l in js.split("\n")
+                     if not l.strip().startswith("//"))
+    # A stamped row is never treated as artist-side by the heuristic.
+    assert "_stamped ? false :" in code, (
+        "a row that states its own side must bypass the type heuristic")
+    # And the request type is not swept into the message heuristic.
+    assert "_reqArtistSide" in code and "_otherArtistSide" in code, (
+        "preferred_request must keep its title discriminator rather than "
+        "share the message heuristic")

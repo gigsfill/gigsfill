@@ -8,6 +8,34 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-20t (the blasts stopped promising a booking; and a venue can finally see its own preferred notices):**
+
+  ### The blasts: one wording, true in both modes
+
+  > *"yes fix blasts too...maybe we just change the wording, never use book yourself, or auto-book, and just say go look at the calendar to see what's available, etc?"*
+
+  Taken, and it is the better design: **no conditional sections in the blasts at all.** At an `artist_books` venue the artist can book from the page the link opens; at a `venue_books` venue the same page is where they mark themselves available. So the LINK was always right — only the words promised something the platform then refused.
+
+  Nine CTA labels and eight prose claims, each replaced by an exact enumerated string with an asserted count, because a blast reaches every artist in a radius and a loose regex here is a bad sentence in thousands of inboxes. "Book This Gig Now" → "View This Gig"; "Book it before someone else does!" → "Take a look before it's filled."; "any artist can book this gig!" → "this gig is open to any artist!"; "you do not need preferred status to book this gig!" → "preferred status is not required for it!".
+
+  Two artist-facing preferred emails kept a real claim and got the conditional treatment instead: `artist_preferred_invited` ("Being preferred at a venue means you can book their open gigs directly") and `artist_preferred_approved`'s "Book a Gig" CTA. **Left alone deliberately:** `hold_series_offer_artist`'s "You can book as many as you want" — accepting a hold offer IS how a hand-booking venue's artist books, so that sentence is true in the one mode it is sent in; and the venue-facing marketing copy, which describes the default mode to a venue that has not chosen one yet.
+
+  ### "Venue activity center I don't see any of the approved/revoked notices"
+
+  Because each of these events writes **two** rows with the **same** `notification_type`, and the venue-side filter keyed on that type — so the heuristic meant to hide the ARTIST's copy from the venue page hid **the venue's own copy with it**. A venue never saw "You approved X" or "You revoked X" at all.
+
+  Six inserts in `preferred_artists.py` (approve / deny / revoke × two sides) left `entity_type` NULL; the two request inserts had carried it since 2026-11-17. All eight stamp it now, and a row that states its own side bypasses the type heuristic entirely. The heuristic is confined to legacy NULL rows, where the message is the tell — the venue's copy addresses them in the second person.
+
+  **Except for `preferred_request`**, and this is the part worth remembering: its two sides carry different TITLES, and its artist-side copy *also* starts with "You" ("You requested preferred status at …"). Reusing the message heuristic there put the artist's row straight back onto the venue's page. `tests/test_preferred_request_js.py` caught it on the full-suite run.
+
+  Also corrected in the test for this: my first version counted `"entity_type":` in the params dicts and reported 6 of 8, because the two request inserts set the side as a **SQL literal** rather than a bound parameter. It asserts on the column list now.
+
+  ### On the revoke emails, since the question was asked twice
+
+  **One** artist was notified — Fridays Past — through the four users attached to that artist in `entity_users`: its owner plus three members. No other artist received anything, exactly one round went out (the later clicks failed before the email loop), and the emails were true. `get_all_entity_users` is unchanged: a band member who can accept gigs is told when the band loses preferred status somewhere. Whether that is the right recipient set is a product question, not a defect.
+
+  Doc sections updated: this changelog.
+
 - **2026-11-20s (a hand-booking venue no longer promises auto-booking):**
 
   > *"emails sent when artist asking for preferred status from venue. they say you can 'auto-book' gigs, etc...do we need new templates for when the venue chooses in their preferences the option 'I book my own line-up'...Because, this does not allow the artist to auto-book, we use the 'waitlist' feature and the venue user picks the final gigs. so, can we change these templates based on this preference, the wording used, or do we need new ones?"*

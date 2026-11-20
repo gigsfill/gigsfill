@@ -871,6 +871,9 @@ def make_artist_preferred(venue_id: int, artist_id: int,
                     'message':     _message,
                     'has_message': 1 if _message else 0,
                     'requires_w9': _w9_flag,
+                    # True wording for this venue's mode; see
+                    # `booking_mode.booking_vars`.
+                    **_bmode_vars,
                 },
             )
     except Exception as e:
@@ -1295,12 +1298,20 @@ def approve_preferred_artist(id: int, request: Request,
         db.execute(
             text("""
                 INSERT INTO notifications
-                    (user_id, notification_type, title, message, venue_id, artist_id, is_read, created_at)
+                    (user_id, notification_type, title, message, venue_id,
+                     artist_id, entity_type, entity_id, is_read, created_at)
                 VALUES
-                    (:user_id, :type, :title, :message, :venue_id, :artist_id, FALSE, :created_at)
+                    (:user_id, :type, :title, :message, :venue_id, :artist_id,
+                     :entity_type, :entity_id, FALSE, :created_at)
             """),
             {
                 "user_id": request_info["artist_user_id"],
+                # Which SIDE of the event this row is. Without it the venue-side filter keys on
+                # `notification_type`, which is identical for both copies -- so it hid the
+                # venue's own notice along with the artist's, and a venue saw no approved or
+                # revoked preferred notices at all.
+                "entity_type": "artist",
+                "entity_id": request_info["artist_id"],
                 "type": "preferred_approved",
                 "title": "Preferred Status Approved!",
                 "message": (
@@ -1317,12 +1328,20 @@ def approve_preferred_artist(id: int, request: Request,
         db.execute(
             text("""
                 INSERT INTO notifications
-                    (user_id, notification_type, title, message, venue_id, artist_id, is_read, created_at)
+                    (user_id, notification_type, title, message, venue_id,
+                     artist_id, entity_type, entity_id, is_read, created_at)
                 VALUES
-                    (:user_id, :type, :title, :message, :venue_id, :artist_id, FALSE, :created_at)
+                    (:user_id, :type, :title, :message, :venue_id, :artist_id,
+                     :entity_type, :entity_id, FALSE, :created_at)
             """),
             {
                 "user_id": request_info["venue_user_id"],
+                # Which SIDE of the event this row is. Without it the venue-side filter keys on
+                # `notification_type`, which is identical for both copies -- so it hid the
+                # venue's own notice along with the artist's, and a venue saw no approved or
+                # revoked preferred notices at all.
+                "entity_type": "venue",
+                "entity_id": request_info["venue_id"],
                 "type": "preferred_approved",
                 "title": "Preferred Artist Approved",
                 "message": f"You approved {request_info['artist_name']} as a preferred artist.",
@@ -1508,12 +1527,20 @@ def deny_preferred_artist(id: int, request: Request,
         db.execute(
             text("""
                 INSERT INTO notifications
-                    (user_id, notification_type, title, message, venue_id, artist_id, is_read, created_at)
+                    (user_id, notification_type, title, message, venue_id,
+                     artist_id, entity_type, entity_id, is_read, created_at)
                 VALUES
-                    (:user_id, :type, :title, :message, :venue_id, :artist_id, FALSE, :created_at)
+                    (:user_id, :type, :title, :message, :venue_id, :artist_id,
+                     :entity_type, :entity_id, FALSE, :created_at)
             """),
             {
                 "user_id": request_info["artist_user_id"],
+                # Which SIDE of the event this row is. Without it the venue-side filter keys on
+                # `notification_type`, which is identical for both copies -- so it hid the
+                # venue's own notice along with the artist's, and a venue saw no approved or
+                # revoked preferred notices at all.
+                "entity_type": "artist",
+                "entity_id": request_info["artist_id"],
                 "type": "preferred_denied",
                 "title": "Preferred Status Denied",
                 # A reason turns a flat rejection into something an artist
@@ -1533,12 +1560,20 @@ def deny_preferred_artist(id: int, request: Request,
         db.execute(
             text("""
                 INSERT INTO notifications
-                    (user_id, notification_type, title, message, venue_id, artist_id, is_read, created_at)
+                    (user_id, notification_type, title, message, venue_id,
+                     artist_id, entity_type, entity_id, is_read, created_at)
                 VALUES
-                    (:user_id, :type, :title, :message, :venue_id, :artist_id, FALSE, :created_at)
+                    (:user_id, :type, :title, :message, :venue_id, :artist_id,
+                     :entity_type, :entity_id, FALSE, :created_at)
             """),
             {
                 "user_id": request_info["venue_user_id"],
+                # Which SIDE of the event this row is. Without it the venue-side filter keys on
+                # `notification_type`, which is identical for both copies -- so it hid the
+                # venue's own notice along with the artist's, and a venue saw no approved or
+                # revoked preferred notices at all.
+                "entity_type": "venue",
+                "entity_id": request_info["venue_id"],
                 "type": "preferred_denied",
                 "title": "Preferred Artist Denied",
                 "message": f"You denied {request_info['artist_name']}'s preferred artist request.",
@@ -1686,12 +1721,20 @@ def revoke_preferred_artist(id: int, request: Request, db=Depends(get_db), user=
     db.execute(
         text("""
             INSERT INTO notifications
-                (user_id, notification_type, title, message, venue_id, artist_id, is_read, created_at)
+                (user_id, notification_type, title, message, venue_id,
+                 artist_id, entity_type, entity_id, is_read, created_at)
             VALUES
-                (:user_id, :type, :title, :message, :venue_id, :artist_id, FALSE, :created_at)
+                (:user_id, :type, :title, :message, :venue_id, :artist_id,
+                 :entity_type, :entity_id, FALSE, :created_at)
         """),
         {
             "user_id": request_info["artist_user_id"],
+            # Which SIDE of the event this row is. Without it the venue-side filter keys on
+            # `notification_type`, which is identical for both copies -- so it hid the
+            # venue's own notice along with the artist's, and a venue saw no approved or
+            # revoked preferred notices at all.
+            "entity_type": "artist",
+            "entity_id": request_info["artist_id"],
             "type": "preferred_revoked",
             "title": "Preferred Status Revoked",
             "message": f"{request_info['venue_name']} has revoked your preferred artist status. You can no longer book future gigs at this venue.",
@@ -1705,12 +1748,20 @@ def revoke_preferred_artist(id: int, request: Request, db=Depends(get_db), user=
     db.execute(
         text("""
             INSERT INTO notifications
-                (user_id, notification_type, title, message, venue_id, artist_id, is_read, created_at)
+                (user_id, notification_type, title, message, venue_id,
+                 artist_id, entity_type, entity_id, is_read, created_at)
             VALUES
-                (:user_id, :type, :title, :message, :venue_id, :artist_id, FALSE, :created_at)
+                (:user_id, :type, :title, :message, :venue_id, :artist_id,
+                 :entity_type, :entity_id, FALSE, :created_at)
         """),
         {
             "user_id": request_info["venue_user_id"],
+            # Which SIDE of the event this row is. Without it the venue-side filter keys on
+            # `notification_type`, which is identical for both copies -- so it hid the
+            # venue's own notice along with the artist's, and a venue saw no approved or
+            # revoked preferred notices at all.
+            "entity_type": "venue",
+            "entity_id": request_info["venue_id"],
             "type": "preferred_revoked",
             "title": "Preferred Status Revoked",
             "message": f"You revoked preferred status for {request_info['artist_name']}.",

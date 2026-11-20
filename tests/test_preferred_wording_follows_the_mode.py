@@ -38,6 +38,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 # talking about booking should be added here deliberately.
 BRANCHING = [
     "artist_preferred_request",
+    "artist_preferred_invited",
     "venue_preferred_request",
     "venue_preferred_approved",
     "venue_preferred_revoked",
@@ -83,9 +84,12 @@ def test_a_hand_booking_venue_is_never_promised_auto_booking(key):
 def test_an_ordinary_venue_keeps_the_wording_it_had(key):
     """The additive guarantee. Every venue that existed before this reads
     exactly what it read before."""
-    txt = _text(_render(key, venue_books=False))
-    assert "auto-book" in txt.lower(), (
-        f"{key} lost the auto-book wording for an ordinary venue:\n"
+    txt = _text(_render(key, venue_books=False)).lower()
+    # "auto-book" in most of them, "book their open gigs directly" in the
+    # invitation -- what matters is that an ordinary venue is still told
+    # the artist can book, in whatever words that template always used.
+    assert re.search(r"auto-book|book (their|any of your|your) ", txt), (
+        f"{key} lost its booking wording for an ordinary venue:\n"
         f"{txt[:400]}")
 
 
