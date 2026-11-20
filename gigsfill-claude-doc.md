@@ -8,6 +8,28 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-20s (a hand-booking venue no longer promises auto-booking):**
+
+  > *"emails sent when artist asking for preferred status from venue. they say you can 'auto-book' gigs, etc...do we need new templates for when the venue chooses in their preferences the option 'I book my own line-up'...Because, this does not allow the artist to auto-book, we use the 'waitlist' feature and the venue user picks the final gigs. so, can we change these templates based on this preference, the wording used, or do we need new ones?"*
+
+  Four templates promised the artist they could *"auto-book gigs at this venue"*, which at a `venue_books` venue is precisely what `block_direct_booking` refuses — so the first thing a hand-booking venue's best artists were told about the relationship was wrong about the one thing that matters.
+
+  **Conditional wording, not new templates.** The renderer already supports `{{#var}}...{{/var}}`, so one template carries both sentences and the admin UI still shows the whole body — which is the owner's standing rule that every user-facing message be visible in one place. A second template per email would double what has to stay in step, and that dropdown has already drifted once (45 of 74).
+
+  `booking_mode.booking_vars(db, venue_id)` returns **two** variables, not one, because the renderer has no inverse section (`{{^var}}`): `artist_books` is the complement of `venue_books`, so each sentence sits in its own `{{#...}}` block. Values are `"1"`/`""` because the section test is truthiness on the substituted string and `"0"` is a non-empty string. On an unreadable mode it falls back to the **artist-books** wording, matching `normalize`: that is what every existing venue is, and a lookup failure must not start telling artists they cannot book.
+
+  `artist_preferred_request`, `venue_preferred_request`, `venue_preferred_approved` and `venue_preferred_revoked` now each say the true thing — a hand-booking venue's artist is told that approval puts them on the short list, that they mark the nights they are available, and that the venue picks. `TEMPLATE_VARS` hints name the sections, per CLAUDE.md.
+
+  `tests/test_preferred_wording_follows_the_mode.py` holds four things: a hand-booking venue never sees "auto-book", an ordinary venue reads exactly what it read before, neither branch leaks a tag **and the two branches actually differ** (otherwise the sections are inert), and — the one that matters most — **every sender supplies the variables**, because a section whose variable never arrives is a sentence that silently disappears. There is also a belt: with both variables absent, no booking claim is made at all. A thinner sentence beats a false one.
+
+  ### Who actually received the revoke emails
+
+  Worth recording, because the alarm was reasonable and the answer was not what it looked like. **One** artist was notified — Fridays Past — through all four users attached to that artist in `entity_users`: its owner plus three members (Dave Fruehling, Scott Larson, Douglas Gormley). No other artist received anything. That is `get_all_entity_users`' designed behavior, unchanged by 20r: if three band members can log in and manage the band's bookings, all three are told when it loses preferred status somewhere.
+
+  Exactly **one** round went out — 4 artist-side plus 1 venue-side — not one per click, because the later attempts 500'd on the `UPDATE` *before* reaching the email loop. And the emails were **true**: `preferred_artists #32` is `revoked`. The `email_log` has no rows for them, because the log write was itself what hit the lock; the journal is the only record.
+
+  Doc sections updated: this changelog.
+
 - **2026-11-20r (a route held its transaction open across SMTP; and a notification rebuilt from its type read as a duplicate):**
 
   > *"trying to revoke artist preferred status...the button doesn't do anything, then 10 seconds later get the popup 'Could not revoke preferred status. Please try again.'"*

@@ -144,6 +144,50 @@ def venue_books_for_gig(db, gig_id) -> bool:
     return venue_books(db, row["venue_id"])
 
 
+def booking_vars(db, venue_id) -> dict:
+    """Template variables describing how this venue fills its dates.
+
+    2026-11-20, the owner: *"emails sent when artist asking for preferred
+    status from venue. they say you can 'auto-book' gigs, etc...do we need
+    new templates for when the venue chooses in their preferences the
+    option 'I book my own line-up'...Because, this does not allow the
+    artist to auto-book, we use the 'waitlist' feature and the venue user
+    picks the final gigs."*
+
+    Four preferred-status emails promised the artist they could "auto-book
+    gigs at this venue", which at a VENUE_BOOKS venue is simply false --
+    `block_direct_booking` refuses them and tells them to mark themselves
+    available instead. So the first thing a hand-booking venue's best
+    artists were told about the relationship was wrong about the one thing
+    that matters.
+
+    **Conditional wording, not new templates.** The renderer already
+    supports `{{#var}}...{{/var}}` sections, so one template carries both
+    sentences and the admin UI still shows the whole body -- which is the
+    owner's standing rule (*"all communications to users should be in
+    email templates so I can always see what is going out"*). A second
+    template per email would double what has to stay in step, and that
+    dropdown has already drifted once.
+
+    Two variables rather than one, because the renderer has no inverse
+    section (`{{^var}}`): `artist_books` is the complement of
+    `venue_books`, so each sentence sits in its own `{{#...}}` block.
+
+    Values are `"1"` / `""` because the section test is truthiness on the
+    substituted string, and `"0"` is a non-empty string.
+    """
+    try:
+        vb = venue_books(db, venue_id)
+    except Exception as e:        # pragma: no cover - defensive
+        # Fall back to ARTIST_BOOKS wording, matching `normalize`: it is
+        # what every existing venue is, so an unreadable mode must not
+        # start telling artists they cannot book.
+        logger.warning(f"booking_vars lookup failed for venue {venue_id}: {e}")
+        vb = False
+    return {"venue_books": "1" if vb else "",
+            "artist_books": "" if vb else "1"}
+
+
 def hold_invited(db, gig_id, hold_token) -> bool:
     """True when this token is a real, live hold offer on this gig.
 

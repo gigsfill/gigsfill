@@ -190,11 +190,20 @@ def request_preferred_artist(
         try:
             from backend.email_service import EmailService
             _svc = EmailService(_bg)
+            from backend.services import booking_mode as _bmode
             _vars = {
                 "venue_name": _snap["venue_name"],
                 "artist_name": _snap["artist_name"],
                 "artist_id": str(_snap["artist_id"]),
                 "venue_id": str(_snap["venue_id"]),
+                # How this venue fills its dates, so the template can
+                # say the true thing. Four of these emails promised
+                # the artist they could "auto-book gigs at this
+                # venue", which at a hand-booking venue is exactly
+                # what `block_direct_booking` refuses. Conditional
+                # wording in one template, not a second template --
+                # see `booking_mode.booking_vars`.
+                **_bmode.booking_vars(_bg, _snap["venue_id"]),
             }
             for _side, _tmpl in (("artist", "artist_preferred_request"),
                                  ("venue", "venue_preferred_request")):
@@ -838,6 +847,17 @@ def make_artist_preferred(venue_id: int, artist_id: int,
 
         from backend.email_service import EmailService
         email_service = EmailService(db)
+
+        # How this venue fills its dates, so the templates below can say the
+        # true thing. Four of these emails promised the artist they could
+        # "auto-book gigs at this venue", which at a hand-booking venue is
+        # precisely what `block_direct_booking` refuses -- so the first
+        # thing a VENUE_BOOKS venue's best artists were told about the
+        # relationship was wrong about the one thing that matters.
+        # Conditional wording in one template, not a second template; see
+        # `booking_mode.booking_vars` for why.
+        from backend.services import booking_mode as _bmode
+        _bmode_vars = _bmode.booking_vars(db, venue_id)
         for au in artist_users:
             email_service.send_notification_email(
                 user_email=au["email"],
@@ -1337,6 +1357,17 @@ def approve_preferred_artist(id: int, request: Request,
     try:
         from backend.email_service import EmailService
         email_service = EmailService(db)
+
+        # How this venue fills its dates, so the templates below can say the
+        # true thing. Four of these emails promised the artist they could
+        # "auto-book gigs at this venue", which at a hand-booking venue is
+        # precisely what `block_direct_booking` refuses -- so the first
+        # thing a VENUE_BOOKS venue's best artists were told about the
+        # relationship was wrong about the one thing that matters.
+        # Conditional wording in one template, not a second template; see
+        # `booking_mode.booking_vars` for why.
+        from backend.services import booking_mode as _bmode
+        _bmode_vars = _bmode.booking_vars(db, request_info["venue_id"])
         
         # 2026-11-16: tell the artist about the venue's W-9 requirement HERE,
         # in the approval email, instead of letting them discover it from a
@@ -1365,6 +1396,10 @@ def approve_preferred_artist(id: int, request: Request,
                     'artist_id': str(request_info['artist_id']),
                     'venue_id': str(request_info['venue_id']),
                     'requires_w9': _w9_flag
+                
+                    # True wording for this venue's mode; see
+                    # `booking_mode.booking_vars`.
+                    **_bmode_vars,
                 }
             )
         
@@ -1380,6 +1415,10 @@ def approve_preferred_artist(id: int, request: Request,
                     'venue_name': request_info['venue_name'],
                     'artist_id': str(request_info['artist_id']),
                     'venue_id': str(request_info['venue_id'])
+                
+                    # True wording for this venue's mode; see
+                    # `booking_mode.booking_vars`.
+                    **_bmode_vars,
                 }
             )
     except Exception as e:
@@ -1534,6 +1573,17 @@ def deny_preferred_artist(id: int, request: Request,
     try:
         from backend.email_service import EmailService
         email_service = EmailService(db)
+
+        # How this venue fills its dates, so the templates below can say the
+        # true thing. Four of these emails promised the artist they could
+        # "auto-book gigs at this venue", which at a hand-booking venue is
+        # precisely what `block_direct_booking` refuses -- so the first
+        # thing a VENUE_BOOKS venue's best artists were told about the
+        # relationship was wrong about the one thing that matters.
+        # Conditional wording in one template, not a second template; see
+        # `booking_mode.booking_vars` for why.
+        from backend.services import booking_mode as _bmode
+        _bmode_vars = _bmode.booking_vars(db, request_info["venue_id"])
         
         # Send notification email to ALL artist users
         artist_users = get_all_entity_users(db, 'artist', request_info["artist_id"])
@@ -1694,6 +1744,17 @@ def revoke_preferred_artist(id: int, request: Request, db=Depends(get_db), user=
     try:
         from backend.email_service import EmailService
         email_service = EmailService(db)
+
+        # How this venue fills its dates, so the templates below can say the
+        # true thing. Four of these emails promised the artist they could
+        # "auto-book gigs at this venue", which at a hand-booking venue is
+        # precisely what `block_direct_booking` refuses -- so the first
+        # thing a VENUE_BOOKS venue's best artists were told about the
+        # relationship was wrong about the one thing that matters.
+        # Conditional wording in one template, not a second template; see
+        # `booking_mode.booking_vars` for why.
+        from backend.services import booking_mode as _bmode
+        _bmode_vars = _bmode.booking_vars(db, request_info["venue_id"])
         
         # Send notification email to ALL artist users
         artist_users = get_all_entity_users(db, 'artist', request_info["artist_id"])
@@ -1707,6 +1768,10 @@ def revoke_preferred_artist(id: int, request: Request, db=Depends(get_db), user=
                     'venue_name': request_info['venue_name'],
                     'artist_id': str(request_info['artist_id']),
                     'venue_id': str(request_info['venue_id'])
+                
+                    # True wording for this venue's mode; see
+                    # `booking_mode.booking_vars`.
+                    **_bmode_vars,
                 }
             )
         
@@ -1722,6 +1787,10 @@ def revoke_preferred_artist(id: int, request: Request, db=Depends(get_db), user=
                     'venue_name': request_info['venue_name'],
                     'artist_id': str(request_info['artist_id']),
                     'venue_id': str(request_info['venue_id'])
+                
+                    # True wording for this venue's mode; see
+                    # `booking_mode.booking_vars`.
+                    **_bmode_vars,
                 }
             )
     except Exception as e:

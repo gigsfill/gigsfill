@@ -798,7 +798,7 @@ TEMPLATES = {
 <td style="padding: 32px 40px;">
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Request Sent</h1>
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hey {{artist_name}}, your preferred artist request has been sent to <strong>{{venue_name}}</strong>.</p>
-<p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">If approved, you&#39;ll be able to auto-book gigs at this venue. We&#39;ll notify you when they respond.</p>
+<p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">{{#artist_books}}If approved, you&#39;ll be able to auto-book gigs at this venue. We&#39;ll notify you when they respond.{{/artist_books}}{{#venue_books}}This venue books its own line-up, so approval doesn&#39;t let you book dates yourself &mdash; it means they want you on their short list. You mark the nights you&#39;re available and they choose who plays. We&#39;ll notify you when they respond.{{/venue_books}}</p>
 <a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&open_gig={{gig_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Status</a>
 </td>
 </tr>
@@ -1518,7 +1518,7 @@ TEMPLATES = {
 <td style="padding: 32px 40px;">
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Preferred Artist Request</h1>
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;"><strong>{{artist_name}}</strong> has requested to become a preferred artist at <strong>{{venue_name}}</strong>.</p>
-<p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">Preferred artists can auto-book your available gigs without requiring approval each time. Review their profile and decide, you can always revoke their preferred status later.</p>
+<p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">{{#artist_books}}Preferred artists can auto-book your available gigs without requiring approval each time. Review their profile and decide, you can always revoke their preferred status later.{{/artist_books}}{{#venue_books}}You book your own line-up, so this doesn&#39;t let them book anything &mdash; approving puts them on your short list and lifts the limit on how often you can pick them. They mark the nights they&#39;re available and you choose. You can always revoke their preferred status later.{{/venue_books}}</p>
 <a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Review Request</a></td>
 </tr>
 <tr>
@@ -1549,7 +1549,7 @@ TEMPLATES = {
 <td style="padding: 32px 40px;">
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Artist Approved</h1>
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">You&#39;ve approved <strong>{{artist_name}}</strong> as a preferred artist at <strong>{{venue_name}}</strong>.</p>
-<p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">They can now auto-book any of your available gigs but are limited to your frequency limitations set in your profile. You can always revoke this status anytime from the "My Artists" tab..</p>
+<p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">{{#artist_books}}They can now auto-book any of your available gigs but are limited to your frequency limitations set in your profile. You can always revoke this status anytime from the "My Artists" tab.{{/artist_books}}{{#venue_books}}Because you book your own line-up, they still can&#39;t book a date themselves &mdash; they&#39;ll mark the nights they&#39;re available and you pick who plays from the Line-up tab. Your frequency limit no longer applies to them. You can always revoke this status anytime from the "My Artists" tab.{{/venue_books}}</p>
 <a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Manage Venue</a></td>
 </tr>
 <tr>
@@ -1611,7 +1611,7 @@ TEMPLATES = {
 <td style="padding: 32px 40px;">
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Status Revoked</h1>
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">You&#39;ve revoked preferred artist status for <strong>{{artist_name}}</strong> at <strong>{{venue_name}}</strong>.</p>
-<p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">They can no longer auto-book gigs. Any existing confirmed bookings remain scheduled. You can cancel their remaining booked gigs individually from your Calendar if needed.</p>
+<p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">{{#artist_books}}They can no longer auto-book gigs.{{/artist_books}}{{#venue_books}}They&#39;re off your short list, and your frequency limit applies to them again. They can still mark themselves available for your dates &mdash; revoking preferred status doesn&#39;t hide your calendar from them.{{/venue_books}} Any existing confirmed bookings remain scheduled. You can cancel their remaining booked gigs individually from your Calendar if needed.</p>
 <a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Manage Venue</a></td>
 </tr>
 <tr>
