@@ -105,17 +105,36 @@ class MyArtists {
         });
       }
       
-      if (artist.preferred_status === 'approved') stats.preferred++;
+      // A ban is tested FIRST, and on `is_banned` rather than only on the
+      // status string. `ban_artist` hard-DELETEs the preferred_artists row,
+      // so a banned artist normally arrives as the synthetic
+      // `preferred_status: 'banned'` row the endpoint appends -- but a row
+      // carrying BOTH would otherwise be counted under its old status, and
+      // a banned artist would sit in the Preferred bubble.
+      if (artist.is_banned || artist.preferred_status === 'banned') stats.banned++;
+      else if (artist.preferred_status === 'approved') stats.preferred++;
       else if (artist.preferred_status === 'pending') stats.pending++;
       else if (artist.preferred_status === 'denied') stats.denied++;
-      // Part 10j: 'revoked' is its own bubble now (only counts those WITH gigs —
-      // a revoked artist with bookings whose history still needs a home).
-      else if (artist.preferred_status === 'revoked') { if ((artist.gigs_count || 0) > 0) stats.revoked++; }
-      else if (artist.preferred_status === 'banned') stats.banned++;
+      // 2026-11-20, the owner: *"venue side, My Artists, we should add
+      // 'Preferred Status Revoked/Banned' and put these artists in this
+      // button. that way venue user can always easily see who they've
+      // revoked or banned."*
+      //
+      // No gigs_count requirement any more. The gate added in Part 10j
+      // ("only counts those WITH gigs") meant a revoked artist who had
+      // never played here was reachable by no bubble at all -- and that is
+      // precisely the artist a venue has just revoked, so the one thing
+      // the owner asked to always see was the one thing hidden.
+      else if (artist.preferred_status === 'revoked') stats.revoked++;
       // Part 10k: non-preferred artists with gig history (no preferred row, not banned).
       else if (artist.preferred_status === 'non_preferred') { if ((artist.gigs_count || 0) > 0) stats.nonPreferred++; }
     });
     
+    // The merged bubble's count. Derived rather than a third counter, so
+    // `revoked` and `banned` stay separately available for the tooltip and
+    // for anything that wants one of them alone.
+    stats.revokedOrBanned = stats.revoked + stats.banned;
+
     return stats;
   }
 
@@ -197,15 +216,26 @@ class MyArtists {
     if (this.activeFilters.size === 0) return [];
     
     return this.artists.filter(artist => {
+      // A banned artist answers to the Revoked/Banned filter and to
+      // nothing else. Without this the Preferred bubble could read 1 and
+      // list 2: `calculateStats` tests the ban first, so the COUNT was
+      // right while the list below still matched on `status ===
+      // 'approved'`. Two places, one rule.
+      const _banned = !!(artist.is_banned || artist.preferred_status === 'banned');
+      if (_banned) {
+        return this.activeFilters.has('revoked') || this.activeFilters.has('banned');
+      }
       if (this.activeFilters.has('gigs') && artist.gigs_count > 0) return true;
       if (this.activeFilters.has('preferred') && artist.preferred_status === 'approved') return true;
       if (this.activeFilters.has('pending') && artist.preferred_status === 'pending') return true;
       if (this.activeFilters.has('denied') && artist.preferred_status === 'denied') return true;
-      // Part 10j: revoked is its own filter; only show revoked artists who have gigs.
-      if (this.activeFilters.has('revoked') && artist.preferred_status === 'revoked' && (artist.gigs_count || 0) > 0) return true;
+      // One filter behind the merged "Preferred Status Revoked/Banned"
+      // bubble (2026-11-20). `banned` stays accepted as an alias so an
+      // older caller that turns on that key still gets the same list.
+      if ((this.activeFilters.has('revoked') || this.activeFilters.has('banned')) &&
+          artist.preferred_status === 'revoked') return true;
       // Part 10k: non-preferred (guest) artists with gigs.
       if (this.activeFilters.has('nonPreferred') && artist.preferred_status === 'non_preferred' && (artist.gigs_count || 0) > 0) return true;
-      if (this.activeFilters.has('banned') && artist.preferred_status === 'banned') return true;
       // Show all artists with gigs for pastGigs filter
       if (this.activeFilters.has('pastGigs') && artist.gigs_count > 0) return true;
       return false;
@@ -505,10 +535,6 @@ class MyArtists {
             <span style="font-size: 0.75rem; color: var(--text-muted); margin-left: 4px;">Preferred Artists</span>
           </div>
 
-          ${stats.revoked > 0 ? `<div class="stat-bubble" onclick="myArtists.toggleFilter('revoked')" style="background: ${isActive('revoked') ? 'rgba(245, 158, 11, 0.3)' : 'rgba(245, 158, 11, 0.1)'}; border: 2px solid ${isActive('revoked') ? '#f59e0b' : 'rgba(245, 158, 11, 0.3)'}; padding: 4px 8px; border-radius: 4px; cursor: pointer; transition: all 0.2s; box-shadow: ${isActive('revoked') ? '0 0 12px rgba(245, 158, 11, 0.5)' : 'none'};" title="Artists whose preferred status was revoked but who have past gigs with you">
-            <span style="font-size: 0.9rem; font-weight: 600; color: #f59e0b;">${stats.revoked}</span>
-            <span style="font-size: 0.75rem; color: var(--text-muted); margin-left: 4px;">Preferred Status Revoked</span>
-          </div>` : ''}
 
           <!-- 2026-11-17, the owner: "My Artists tab, we should add another
                option to the left of 'preferred Status Denied' button, add
@@ -529,15 +555,29 @@ class MyArtists {
             <span style="font-size: 0.75rem; color: var(--text-muted); margin-left: 4px;">Preferred Status Denied</span>
           </div>
 
+          <!-- 2026-11-20, the owner: "venue side, My Artists, we should add
+               'Preferred Status Revoked/Banned' and put these artists in
+               this button. that way venue user can always easily see who
+               they've revoked or banned."
+
+               ONE bubble for both, and rendered UNCONDITIONALLY (like
+               Denied), because the two things it replaced each hid the
+               artists they were about to be asked about: the Revoked
+               bubble appeared only for revoked artists who also had gigs
+               here, and the Banned one only when the count was non-zero,
+               so a venue that had just revoked somebody it had never
+               booked saw no bubble at all. A bubble reading 0 answers the
+               question; a missing bubble does not. -->
+          <div class="stat-bubble" onclick="myArtists.toggleFilter('revoked')" style="background: ${isActive('revoked') ? 'rgba(245, 158, 11, 0.3)' : 'rgba(245, 158, 11, 0.1)'}; border: 2px solid ${isActive('revoked') ? '#f59e0b' : 'rgba(245, 158, 11, 0.3)'}; padding: 4px 8px; border-radius: 4px; cursor: pointer; transition: all 0.2s; box-shadow: ${isActive('revoked') ? '0 0 12px rgba(245, 158, 11, 0.5)' : 'none'};" title="Artists you revoked preferred status from (${stats.revoked}) or banned (${stats.banned})">
+            <span style="font-size: 0.9rem; font-weight: 600; color: #f59e0b;">${stats.revokedOrBanned}</span>
+            <span style="font-size: 0.75rem; color: var(--text-muted); margin-left: 4px;">Preferred Status Revoked/Banned</span>
+          </div>
+
           ${stats.nonPreferred > 0 ? `<div class="stat-bubble" onclick="myArtists.toggleFilter('nonPreferred')" style="background: ${isActive('nonPreferred') ? 'rgba(56, 189, 248, 0.3)' : 'rgba(56, 189, 248, 0.1)'}; border: 2px solid ${isActive('nonPreferred') ? '#38bdf8' : 'rgba(56, 189, 248, 0.3)'}; padding: 4px 8px; border-radius: 4px; cursor: pointer; transition: all 0.2s; box-shadow: ${isActive('nonPreferred') ? '0 0 12px rgba(56, 189, 248, 0.5)' : 'none'};" title="Artists who played a gig without being preferred (e.g. last-minute / open-window bookings)">
             <span style="font-size: 0.9rem; font-weight: 600; color: #38bdf8;">${stats.nonPreferred}</span>
             <span style="font-size: 0.75rem; color: var(--text-muted); margin-left: 4px;">Non-Preferred Artists</span>
           </div>` : ''}
 
-          ${stats.banned > 0 ? `<div class="stat-bubble" onclick="myArtists.toggleFilter('banned')" style="background: ${isActive('banned') ? 'rgba(127,29,29,0.4)' : 'rgba(127,29,29,0.15)'}; border: 2px solid ${isActive('banned') ? '#ef4444' : 'rgba(239,68,68,0.3)'}; padding: 4px 8px; border-radius: 4px; cursor: pointer; transition: all 0.2s; box-shadow: ${isActive('banned') ? '0 0 12px rgba(239,68,68,0.4)' : 'none'};">
-            <span style="font-size: 0.9rem; font-weight: 600; color: #fca5a5;">${stats.banned}</span>
-            <span style="font-size: 0.75rem; color: var(--text-muted); margin-left: 4px;">🚫 Banned Artists</span>
-          </div>` : ''}
         </div>
       </div>
 
@@ -609,7 +649,14 @@ class MyArtists {
     };
     
     let statusBadge = '';
-    if (status === 'approved') {
+    // A ban is tested first here for the same reason as in
+    // `calculateStats`: whatever status the row carries, a banned artist
+    // must not read as Preferred. The merged Revoked/Banned bubble lists
+    // both side by side, so a banned row needs a badge of its own -- it
+    // had none, the only "Banned" text being the chip in the action row.
+    if (status === 'banned' || artist.is_banned) {
+      statusBadge = '<span style="background: rgba(239, 68, 68, 0.2); border: 1px solid rgba(239, 68, 68, 0.5); color: #fca5a5; padding: 4px 8px; border-radius: 4px; font-size: 0.8rem; font-weight: 500;">&#128683; Banned</span>';
+    } else if (status === 'approved') {
       statusBadge = '<span style="background: rgba(34, 197, 94, 0.2); border: 1px solid rgba(34, 197, 94, 0.5); color: #22c55e; padding: 4px 8px; border-radius: 4px; font-size: 0.8rem; font-weight: 500;">Preferred</span>';
     } else if (status === 'pending') {
       statusBadge = '<span style="background: rgba(249, 115, 22, 0.2); border: 1px solid rgba(249, 115, 22, 0.5); color: #f97316; padding: 4px 8px; border-radius: 4px; font-size: 0.8rem; font-weight: 500;">Pending</span>';

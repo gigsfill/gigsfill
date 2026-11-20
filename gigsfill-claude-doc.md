@@ -8,6 +8,49 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-20u (the venue can see who it revoked; the Add Artist modal's option lists were empty; Enegren Brewing is gone):**
+
+  ### "Preferred Status Revoked/Banned"
+
+  > *"venue side, My Artists, we should add 'Preferred Status Revoked/Banned' and put these artists in this button. that way venue user can always easily see who they've revoked or banned."*
+
+  Two bubbles existed, and **each one hid the artists it was named after.**
+
+  * Revoked rendered only `${stats.revoked > 0 ? ...}`, and the counter behind it counted a revoked artist only `if ((artist.gigs_count || 0) > 0)`. So a venue that revoked somebody it had never booked got no bubble — and because the same gate sat in `filterArtists`, that artist appeared in no list on the page at all. Which is exactly the artist the question is about: Aztec revoked Fridays Past with no booking between them.
+  * Banned rendered only `${stats.banned > 0 ? ...}`.
+
+  One bubble now, labeled as the owner named it, and rendered **unconditionally** like Denied. A bubble reading 0 answers "who have I revoked?"; a missing bubble does not, and a venue goes looking for this list precisely because it is not sure who is on it. `gigs_count` is the right condition for the Non-Preferred bubble, whose subject is gig history; it is the wrong one here, where the subject is a decision the venue made.
+
+  A second defect fell out of merging them: `ban_artist` hard-DELETEs the `preferred_artists` row, so a banned artist normally arrives as the synthetic `preferred_status: 'banned'` row the endpoint appends — but a row carrying **both** would be filed under its old status, i.e. a banned artist sitting in the Preferred bubble. The ban is now tested first, on `is_banned` rather than only on the status string, in all three places that branch on status: the counter, the filter and the badge. The first version of the fix put it in two of the three, and the jsdom run caught the third — the Preferred bubble read 1 while listing 2.
+
+  `banned` stays accepted as a filter key (an alias), and a banned row answers to the Revoked/Banned filter and to nothing else.
+
+  `tests/js/revoked_banned_bubble_dom.js` (22 checks) drives the real file through all three row shapes the endpoint returns; `tests/test_my_artists_revoked_banned.py` runs it and pins the two shapes that would quietly bring the bug back — a bubble conditional on its own count, and `gigs_count` on the revoked counter.
+
+  ### Add New Artist: three required headings over three empty rows
+
+  > *"Add New Artist signup, this got messed up...choosing Live Band, the 3 options appear below, but the choices are not visible. i only see: 'Lineup (select at least one) Repertoire (select at least one) Styles (select at least one)'"*
+
+  Mine, from earlier the same day. The modal's three option lists are rendered from `gf-taxonomy.js` rather than written into the page (CLAUDE.md: those lists live there and in `services/gig_pay.py`, nowhere else — this modal had been the sixth copy, still offering the retired `Indie` and not `Rap`). The call that renders them existed, and **its comment said "Rendered on open"** — while the call itself sat in `closeAddArtistModal`. So the boxes were written only after the modal had been opened once and dismissed, and every first-time user of it — which is every user of it — could not create an artist at all.
+
+  It runs on open now, **before** the `await /api/me` below it, so a failing fetch cannot leave the lists empty. Comment-vs-code, for the seventh time in this repo: the prose was right and only the placement was wrong, which is why `tests/test_profile_create_modal.py` now asserts the call is in *both* functions and ahead of the first `await`, and `tests/js/profile_create_modal_dom.js` opens a fresh modal it never closes and reads the checkbox VALUES out of all three containers (its harness now evaluates `gf-taxonomy.js` first, as the page does — without it the lists are empty for a reason the real page does not have).
+
+  On the same screen, asked in the same message: the **"We bring our own PA / equipment"** checkbox is also mine, from the same change, and it is doing real work. A venue slot with `requires_equipment = 1` filters out every act whose `has_own_equipment` is 0, the signup page has always asked, and `POST /api/artists` has always accepted it — so an act created from this modal was silently excluded from the only gigs that gate exists for, with no way to say otherwise. It is one checkbox and it is unticked by default; say the word and it comes out.
+
+  ### Enegren Brewing, erased
+
+  > *"I also want to delete our test venue 'Enegren Brewing', fuck them. erase all of the fake artists we used, etc...just remove everything regarding this venue. now i have two real venues I can use as examples..."*
+
+  86 rows and 1.1 MB of uploads. Venue 20 (`is_test = 1`), its demo login `enegren@demo.gigsfill.com` (user 48, which owned nothing else), 16 gigs and their 16 slots, 10 `preferred_artists` rows, 7 `venue_media` rows plus `app/static/uploads/venue/20`, `venue_tax_settings`, a payment-reminder log row, 1 `entity_users` row, 24 `public_activity` rows, and the eight `(Fake Artist)` accounts (ids 22–29, `is_test = 1`, no user accounts, no footprint anywhere else). There were **no** contracts, transactions, reviews, messages, waitlist entries, bans, flyers or notifications to weigh.
+
+  **Not** `entity_delete.delete_venue`, deliberately: that is a history-preserving SOFT delete that leaves the row as "[Deleted] Enegren Brewing" and keeps every past gig so an artist's own history stays whole. There was no history worth keeping and the request was for the row to be gone.
+
+  **Kept:** artists 1 (Fridays Past) and 3 (Fifty Proof) — the owner's own bands, with 19 and 7 booked slots at other venues. Only their ties to this venue went, and the script asserts both still exist with their slot counts before it reports success. A full `conn.backup()` was taken first (`/opt/gigsfill/backups/pre-enegren-purge-20261120-220658.db`, 28.3 MB) — never `cp`, which loses the `-wal` and silently yields a stale database. Afterwards: no dangling references in `gigs`, `gig_slots` or `preferred_artists`, and `backend.db` still owned by `www-data`.
+
+  Two real venues remain, Wolfe Canyon Taphouse (19) and The Aztec Shawnee Theater (21), plus the `is_test` "Venue Demo" (1).
+
+  Doc sections updated: this changelog.
+
 - **2026-11-20t (the blasts stopped promising a booking; and a venue can finally see its own preferred notices):**
 
   ### The blasts: one wording, true in both modes

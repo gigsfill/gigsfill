@@ -21,6 +21,11 @@ const { JSDOM } = require('jsdom');
 
 const PAGE = path.resolve(__dirname, '../../app/user-profile.html');
 const SRC = path.resolve(__dirname, '../../app/static/js/user-profile.js');
+/* The page loads this FIRST, and user-profile.js renders the modal's three
+   option lists out of the globals it sets. Evaluating only user-profile.js
+   would leave GF_STYLES undefined and the lists empty for a reason the
+   real page does not have. */
+const TAX = path.resolve(__dirname, '../../app/static/js/gf-taxonomy.js');
 
 let failed = 0;
 const ok = (name, cond, extra) => {
@@ -58,6 +63,7 @@ function boot(routes) {
     }
     return { ok: true, status: 200, json: async () => ({}), text: async () => '' };
   };
+  win.eval(fs.readFileSync(TAX, 'utf8'));
   win.eval(fs.readFileSync(SRC, 'utf8'));
   // The page's own listeners are installed on DOMContentLoaded, which has
   // already fired by the time the script is evaluated.
@@ -219,4 +225,85 @@ function fillArtist(win, name) {
   ok('and no artist was posted',
      !w.calls.some(c => c.url === '/api/artists'),
      JSON.stringify(w.calls.map(c => c.url)));
+
+  // 7. Live Band: the three required lists must have CHOICES in them,
+  //    on a modal opened for the first time.
+  //
+  //    2026-11-20, the owner: *"Add New Artist signup, this got messed
+  //    up...choosing Live Band, the 3 options appear below, but the
+  //    choices are not visible. i only see: Lineup (select at least one)
+  //    Repertoire (select at least one) Styles (select at least one)"*
+  //
+  //    The lists are rendered from `gf-taxonomy.js` (CLAUDE.md: the
+  //    option lists live there and in `gig_pay.py`, nowhere else) by
+  //    `renderModalTaxonomy`. The call existed and its comment said
+  //    "Rendered on open" -- but it sat in `closeAddArtistModal`, so the
+  //    boxes were written only after the modal had been opened once and
+  //    dismissed. Every first-time user got three required headings over
+  //    three empty rows and could not create an artist at all.
+  //
+  //    So this opens a FRESH page and never closes the modal.
+  w = boot(DEFAULT_ROUTES);
+  await w.openAddArtistModal();
+  w.document.getElementById('modal_artistType').value = 'Live Band';
+  w.toggleModalBandFormats();
+
+  const boxes = (id) => Array.from(
+    w.document.querySelectorAll('#' + id + ' input[type="checkbox"]'))
+    .map(cb => cb.value);
+
+  const lineup = boxes('modal_lineupOptions');
+  const rep = boxes('modal_repertoireOptions');
+  const styles = boxes('modal_stylesOptions');
+
+  ok('Lineup has its choices on a first open',
+     lineup.join(',') === 'Solo,Duo,Trio,Full Band', '| ' + lineup.join(','));
+  ok('Repertoire has its choices on a first open',
+     rep.join(',') === 'Covers,Originals,Tribute', '| ' + rep.join(','));
+  ok('Styles has its choices on a first open',
+     styles.length >= 8, '| ' + styles.join(','));
+
+  // The lists are the canonical ones, not a sixth copy that can drift:
+  // the Styles list here had still offered the retired `Indie` and not
+  // `Rap`, which is what moved them onto gf-taxonomy.js.
+  ok('Styles comes from gf-taxonomy, so Rap is in and Indie is out',
+     styles.indexOf('Rap') !== -1 && styles.indexOf('Indie') === -1,
+     '| ' + styles.join(','));
+  ok('and it IS the shared list, value for value',
+     styles.join(',') === (w.GF_STYLES || []).join(','),
+     '| page=' + styles.join(',') + ' | shared=' + (w.GF_STYLES || []).join(','));
+
+  // Visible, not merely present: the three wrappers are un-hidden by the
+  // type change, which is the other half of what the owner could see.
+  ok('all three fields are showing for a Live Band',
+     ['modal_lineupField', 'modal_repertoireField', 'modal_bandFormatsField']
+       .every(id => w.document.getElementById(id).style.display === 'block'));
+  ok('and hidden again for a DJ', (() => {
+    w.document.getElementById('modal_artistType').value = 'DJ';
+    w.toggleModalBandFormats();
+    return ['modal_lineupField', 'modal_repertoireField',
+            'modal_bandFormatsField']
+      .every(id => w.document.getElementById(id).style.display === 'none');
+  })());
+
+  // The tribute free text follows the tick, as it does in artist.edit.js.
+  w.document.getElementById('modal_artistType').value = 'Live Band';
+  w.toggleModalBandFormats();
+  const trib = Array.from(w.document.querySelectorAll(
+    '#modal_repertoireOptions input[type="checkbox"]'))
+    .find(cb => cb.value === 'Tribute');
+  ok('a Tribute tick reveals "Tribute to..."', (() => {
+    trib.checked = true;
+    trib.dispatchEvent(new w.Event('change', { bubbles: true }));
+    return w.document.getElementById('modal_tributeToWrap').style.display
+           === 'block';
+  })());
+  ok('and un-ticking it hides and clears the box', (() => {
+    w.document.getElementById('modal_tributeTo').value = 'Tom Petty';
+    trib.checked = false;
+    trib.dispatchEvent(new w.Event('change', { bubbles: true }));
+    return w.document.getElementById('modal_tributeToWrap').style.display
+             === 'none' &&
+           w.document.getElementById('modal_tributeTo').value === '';
+  })());
 })();

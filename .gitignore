@@ -75,3 +75,6 @@ video/scripts/*-cues.json
 
 # Dev-only: restored by `npm install` (see package.json). No build step.
 package-lock.json
+
+# Database backups taken before destructive maintenance (28 MB each).
+backups/

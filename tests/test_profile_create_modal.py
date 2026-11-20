@@ -61,6 +61,50 @@ def test_both_creation_modals_restore_their_button():
         assert "resetCreateButton(" in body, f"{fn} leaves the button as it was"
 
 
+def test_the_taxonomy_lists_are_rendered_when_the_modal_opens():
+    """2026-11-20, the owner: *"Add New Artist signup, this got messed up...
+    choosing Live Band, the 3 options appear below, but the choices are not
+    visible."*
+
+    The three option lists are rendered from `gf-taxonomy.js` rather than
+    written into the page -- CLAUDE.md: those lists live there and in
+    `services/gig_pay.py`, nowhere else. The call that renders them existed,
+    and its comment even said "Rendered on open"; it sat in
+    `closeAddArtistModal`. So the boxes appeared only after the modal had
+    been opened once and dismissed, and a first-time user -- which is every
+    user of this modal -- saw three required headings over three empty rows.
+
+    Structural as well as driven, because the jsdom run proves today's path
+    and this pins the shape: the render belongs on BOTH, open for the first
+    time and close for the reset.
+    """
+    src = pathlib.Path(ROOT, "app/static/js/user-profile.js").read_text()
+    for fn in ("openAddArtistModal", "closeAddArtistModal"):
+        body = src[src.index(fn + "("):]
+        body = body[:body.index("\n}")]
+        code = "\n".join(l for l in body.split("\n")
+                         if not l.strip().startswith("//"))
+        assert "renderModalTaxonomy()" in code, (
+            f"{fn} does not render the modal's option lists")
+
+    # And it runs before the first `await`, so a failing /api/me cannot
+    # leave the lists empty.
+    body = src[src.index("async function openAddArtistModal("):]
+    body = body[:body.index("\n}")]
+    assert body.index("renderModalTaxonomy()") < body.index("await "), (
+        "the render must not sit behind an await that can throw")
+
+    # The page must actually load the file those globals come from, before
+    # the script that reads them.
+    page = pathlib.Path(ROOT, "app/user-profile.html").read_text()
+    # The SCRIPT TAGS, not the first mention of each name: the page's own
+    # comments talk about user-profile.js hundreds of lines earlier.
+    tags = re.findall(r'<script src="/app/static/js/([a-z0-9.\-]+)\.js', page)
+    assert "gf-taxonomy" in tags and "user-profile" in tags, tags
+    assert tags.index("gf-taxonomy") < tags.index("user-profile"), (
+        "gf-taxonomy.js must load before user-profile.js: %s" % tags)
+
+
 def test_nothing_closes_a_half_filled_form_on_an_outside_click():
     """The listener that did this is gone, not narrowed: its third id
     (#deleteConfirmModal) does not exist on the page either."""

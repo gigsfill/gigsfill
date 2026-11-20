@@ -1403,6 +1403,20 @@ function resetCreateButton(modalId, label) {
 
 async function openAddArtistModal() {
   resetCreateButton('addArtistModal', 'Create Artist');
+  // The three taxonomy lists are rendered here, on OPEN.
+  //
+  // 2026-11-20, the owner: *"Add New Artist signup, this got messed up...
+  // choosing Live Band, the 3 options appear below, but the choices are
+  // not visible."*
+  //
+  // The call existed and said "Rendered on open" -- but it sat in
+  // `closeAddArtistModal`, so the boxes were written only AFTER the modal
+  // had been opened once and dismissed. A first-time user, which is every
+  // user of this modal, got three required headings over three empty rows
+  // and no way to create an artist at all.
+  //
+  // Before the `await` below, so a failing /api/me can never skip it.
+  if (typeof renderModalTaxonomy === 'function') renderModalTaxonomy();
   populateModalStates();
   
   // v81: Populate booking contact with actual user info
