@@ -1312,6 +1312,26 @@ def approve_preferred_artist(id: int, request: Request,
             }
         )
     
+    # COMMIT BEFORE NOTIFYING (2026-11-20). The owner: *"trying to revoke
+    # artist preferred status...the button doesn't do anything, then 10
+    # seconds later get the popup 'Could not revoke preferred status.'"*
+    #
+    # The journal said `sqlite3.OperationalError: database is locked` on
+    # this route's own UPDATE. SQLite takes ONE writer, and `db.commit()`
+    # sat after the email loop -- so the transaction was held open across
+    # several seconds of SMTP per recipient, while `EmailService` wrote
+    # `email_log` on a different connection ("email_log write failed:
+    # database is locked"). A second click then could not get the lock at
+    # all, and four real artists were emailed "your preferred status ended"
+    # for a change that never committed.
+    #
+    # This is the lesson CLAUDE.md records for `_claim_once`, one route
+    # along: do the database work, COMMIT, and only then talk to the
+    # outside world. The decision is durable before anyone is told about
+    # it, the write lock is held for milliseconds instead of seconds, and a
+    # mail failure can no longer roll back the thing it was announcing.
+    db.commit()
+
     # v76: Send email notifications
     # v97: Send to ALL users with access to artist/venue
     try:
@@ -1489,6 +1509,26 @@ def deny_preferred_artist(id: int, request: Request,
             }
         )
     
+    # COMMIT BEFORE NOTIFYING (2026-11-20). The owner: *"trying to revoke
+    # artist preferred status...the button doesn't do anything, then 10
+    # seconds later get the popup 'Could not revoke preferred status.'"*
+    #
+    # The journal said `sqlite3.OperationalError: database is locked` on
+    # this route's own UPDATE. SQLite takes ONE writer, and `db.commit()`
+    # sat after the email loop -- so the transaction was held open across
+    # several seconds of SMTP per recipient, while `EmailService` wrote
+    # `email_log` on a different connection ("email_log write failed:
+    # database is locked"). A second click then could not get the lock at
+    # all, and four real artists were emailed "your preferred status ended"
+    # for a change that never committed.
+    #
+    # This is the lesson CLAUDE.md records for `_claim_once`, one route
+    # along: do the database work, COMMIT, and only then talk to the
+    # outside world. The decision is durable before anyone is told about
+    # it, the write lock is held for milliseconds instead of seconds, and a
+    # mail failure can no longer roll back the thing it was announcing.
+    db.commit()
+
     # v76: Send email notifications
     # v97: Send to ALL users with access to artist/venue
     try:
@@ -1630,6 +1670,26 @@ def revoke_preferred_artist(id: int, request: Request, db=Depends(get_db), user=
         }
     )
     
+    # COMMIT BEFORE NOTIFYING (2026-11-20). The owner: *"trying to revoke
+    # artist preferred status...the button doesn't do anything, then 10
+    # seconds later get the popup 'Could not revoke preferred status.'"*
+    #
+    # The journal said `sqlite3.OperationalError: database is locked` on
+    # this route's own UPDATE. SQLite takes ONE writer, and `db.commit()`
+    # sat after the email loop -- so the transaction was held open across
+    # several seconds of SMTP per recipient, while `EmailService` wrote
+    # `email_log` on a different connection ("email_log write failed:
+    # database is locked"). A second click then could not get the lock at
+    # all, and four real artists were emailed "your preferred status ended"
+    # for a change that never committed.
+    #
+    # This is the lesson CLAUDE.md records for `_claim_once`, one route
+    # along: do the database work, COMMIT, and only then talk to the
+    # outside world. The decision is durable before anyone is told about
+    # it, the write lock is held for milliseconds instead of seconds, and a
+    # mail failure can no longer roll back the thing it was announcing.
+    db.commit()
+
     # v97: Send email notifications to ALL users with access
     try:
         from backend.email_service import EmailService

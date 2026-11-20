@@ -424,11 +424,32 @@ class ActivityCenter {
 
     // Custom formatting based on notification type
     switch (n.notification_type) {
+      // RENDER THE STORED MESSAGE (2026-11-20). The owner: *"why are their
+      // two noticies for aztec has approved...and 2 different revoked
+      // messages?"*
+      //
+      // Because each of these events writes TWO rows -- one for the venue
+      // and one for the artist -- and the two cases this replaces threw
+      // the stored text away and rebuilt ONE sentence from the
+      // notification_type. So the venue's row ("You approved Fridays Past
+      // as a preferred artist.") and the artist's ("The Aztec Shawnee
+      // Theater has approved you as a preferred artist!") both rendered as
+      // the same third sentence, and read as a duplicate.
+      //
+      // The stored messages are already correct and already side-specific:
+      // "You approved X" to the venue, "X has approved you" to the artist.
+      // Rebuilding them here could only lose that. An owner who holds both
+      // the venue and the artist sees both rows, which is right -- both
+      // things happened to them.
+      //
+      // `linkify` still turns the names inside the stored text into
+      // profile links, so nothing is lost visually.
       case 'preferred_approved':
-        return `${venueLink} has approved ${artistLink} as a preferred artist`;
-      
       case 'preferred_denied':
-        return `${venueLink} has denied ${artistLink} preferred artist request.`;
+      case 'preferred_revoked':
+      case 'preferred_request':
+        return n.message ? linkify(n.message)
+          : `${venueLink} / ${artistLink}`;
       
       case 'gig_cancelled': {
         // Slot cancellation — split into two lines

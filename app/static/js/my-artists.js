@@ -375,18 +375,34 @@ class MyArtists {
           text: 'Confirm Revoke', style: 'danger',
           onClick: async () => {
             try {
-              const response = await fetch(`/api/preferred-artists/${preferredId}/revoke`, { method: 'PUT', credentials: 'include' });
-              if (response.ok) {
-                window.closeAllModals();
-                await this.loadArtists();
-                this.render();
-                if (window.activityCenterVenue) await window.activityCenterVenue.loadNotifications();
+              // `apiPutSafe`, not raw fetch (2026-11-20). The owner: *"the
+              // button doesn't do anything, then 10 seconds later get the
+              // popup 'Could not revoke preferred status. Please try
+              // again.'"* The real reason was in the response body --
+              // `database is locked`, because the route held its
+              // transaction open across the whole email send -- and
+              // `if (response.ok) ... else <generic string>` threw it away.
+              // These helpers read FastAPI's `detail`, which is why
+              // CLAUDE.md names them.
+              if (window.apiPutSafe) {
+                await window.apiPutSafe(
+                  `/api/preferred-artists/${preferredId}/revoke`);
               } else {
-                window.showErrorModal('Revoke Failed', 'Could not revoke preferred status. Please try again.');
+                const r = await fetch(
+                  `/api/preferred-artists/${preferredId}/revoke`,
+                  { method: 'PUT', credentials: 'include' });
+                if (!r.ok) throw new Error(await r.text());
               }
+              window.closeAllModals();
+              await this.loadArtists();
+              this.render();
+              if (window.activityCenterVenue) await window.activityCenterVenue.loadNotifications();
             } catch (error) {
               console.error('Error revoking preferred status:', error);
-              window.showErrorModal('Revoke Failed', 'Network error — please try again.');
+              window.showErrorModal('Revoke Failed',
+                (error && error.message)
+                  ? `Could not revoke preferred status: ${error.message}`
+                  : 'Could not revoke preferred status. Please try again.');
             }
             return false; // keep modal open until handler decides
           }

@@ -8,6 +8,28 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-20r (a route held its transaction open across SMTP; and a notification rebuilt from its type read as a duplicate):**
+
+  > *"trying to revoke artist preferred status...the button doesn't do anything, then 10 seconds later get the popup 'Could not revoke preferred status. Please try again.'"*
+
+  The journal said it plainly: `sqlite3.OperationalError: database is locked`, raised by the route's **own** `UPDATE preferred_artists SET status = 'revoked'`. SQLite takes one writer, and `db.commit()` sat **after** the email loop — so the transaction was held open across several seconds of SMTP per recipient, while `EmailService` wrote `email_log` on a different connection (`email_log write failed: database is locked`). A second click could not get the lock at all.
+
+  Two costs, and the second is the one that matters: the venue could not revoke, **and four real artists were emailed "your preferred status ended" for a change that never committed** — once per retry. This is the lesson CLAUDE.md already records for `_claim_once` ("Claim everything first, then open the session"), one route along. **All three** of `approve_preferred_artist`, `deny_preferred_artist` and `revoke_preferred_artist` had it, which is the sibling pattern this codebase keeps half-fixing; all three commit before notifying now.
+
+  `tests/test_commit_before_notifying.py` holds the shape rather than the three instances: a commit must sit **between the last database write and the first email**, and no write may happen after the first send (a later write re-opens the transaction and holds the lock for the rest of the loop). The first mutation run reported all three mutants as surviving — because the script deleted a **comment** containing the words `db.commit()` instead of the statement. Sixth time in this session that code and prose about code were confused; the test itself already filtered comments, the harness did not.
+
+  The frontend threw the reason away too: `if (response.ok) … else '<generic string>'` is exactly the pattern CLAUDE.md says to migrate. `revokePreferred` uses `apiPutSafe` now, so the backend's own `detail` reaches the venue instead of "Please try again" — which is the only reason this took a journal read to diagnose.
+
+  ### "Why are there two notices?"
+
+  > *"why are their two noticies for aztec has approved...and 2 different revoked messages?"*
+
+  Because each of these events writes **two** rows, one per side, and the stored text is already correct and side-specific — "You approved Fridays Past as a preferred artist." to the venue, "The Aztec Shawnee Theater has approved you as a preferred artist!" to the artist. `formatNotificationMessage` **discarded both** and rebuilt a single third sentence from the `notification_type`, so the pair rendered identically and read as a duplicate. The four rows are now rendered as stored (`linkify` still turns the names into profile links). An owner who holds both the venue and the artist sees both, which is right: both things happened to them.
+
+  Worth stating because it generalizes: rebuilding a message the server already wrote can only lose information, and it is the same principle as the owner's rule about email templates — the stored text IS the record of what the user was told.
+
+  Doc sections updated: this changelog.
+
 - **2026-11-20q (removing the switch re-priced every cardless venue; and the Default Pay box would not come back):**
 
   Two bugs, both mine, both from 20p, reported minutes apart:
