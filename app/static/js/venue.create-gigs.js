@@ -2746,8 +2746,11 @@ document.addEventListener("DOMContentLoaded", async () => {
         what.textContent = bits.join(' \u00b7 ') || 'Open gig';
         const past = document.createElement('span');
         if (String(g.date || '') < today) {
-          past.style.cssText = 'color:#f59e0b; font-size:0.72rem;'
-            + 'white-space:nowrap;';
+          // Bold rather than coloured. The owner is colour-blind, so an
+          // amber accent is the weakest channel available -- the words
+          // "date passed" carry it, and the weight draws the eye.
+          past.style.cssText = 'color:var(--text); font-size:0.72rem;'
+            + 'font-weight:700; white-space:nowrap;';
           past.textContent = 'date passed';
         }
         row.appendChild(when); row.appendChild(what); row.appendChild(past);

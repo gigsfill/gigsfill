@@ -579,26 +579,109 @@
        hatching over a muted gray base + a red "CANCELLED" label
        styled to look like a stamp. Still muted enough (opacity 0.75)
        that it doesn't compete with real open/booked gigs above/below. */
-    /* Draft: on the calendar but published to nobody (2026-11-20).
+    /* Draft: on the calendar but published to nobody.
 
-       Dashed outline and a muted slate fill, chosen to read as
-       "provisional" rather than as any of the action states. It must not
-       look like `open` (green, bookable), must not blink (nothing is
-       waiting on anybody), and must not look like `cancelled` (which is
-       struck out and final) -- a draft is a date the venue has not
-       finished deciding about.
+       PALE on purpose, and the reasoning matters more than the values
+       (2026-11-20, the owner: *"I'm a little concerned that we chose black
+       for draft gigs, but I'm not sure what other color it would make
+       sense. Remember, I'm colorblind."*).
 
-       `!important` for the same reason every other state here carries it:
-       the blanket `.calendar > * *` reset outranks a plain declaration.
-       Not in the `--gig-edge` block below, because that draws a solid
-       ring and the dashed border IS this state's edge -- two rules on one
-       bubble reads as a mistake. */
+       The first cut was `rgba(100,116,139,0.30)` -- 30% slate over an
+       already dark cell. That made it the lowest-contrast bubble on the
+       calendar, and it collided with `.gig.started`
+       (`linear-gradient(#1f2937,#111827)` at 0.6 opacity): two dark-grey
+       nothings separable only by a dashed edge and a strikethrough.
+
+       For colour blindness the answer is not a better hue, it is not
+       depending on hue. Three redundant channels here, none of them
+       colour:
+
+         1. TEXT -- the bubble reads "DRAFT" where every other state names
+            an artist or OPEN. Strongest channel, and immune to any colour
+            vision.
+         2. LIGHTNESS -- a flat mid grey, measurably above both the
+            near-black cell and `.gig.started`. Lightness discrimination
+            is unaffected by colour blindness; hue is the part that is
+            not. `.day.today` only changes the CELL border, so this
+            cannot be mistaken for that either.
+         3. TEXTURE -- flat fill plus a dashed outline, against
+            `cancelled`'s diagonal hatching and `started`'s strikethrough.
+            Draft / cancelled / started now differ by pattern as well.
+
+       DELIBERATELY NOT ANIMATED, though a blink was asked about. Every
+       pulse on this page -- `gig-approval-pulse-venue`,
+       `gig-blast-pulse-venue`, `gig-contract-pulse` -- means *someone is
+       waiting on you*. A draft means the opposite: nothing is in flight
+       and there is no clock. Adding drafts to the blinking set would
+       dilute the one signal that means act now, and the workflow is 52
+       drafts at once, which would be 52 blinking cells during exactly the
+       task drafts exist for. It would also not reach everyone: the
+       `prefers-reduced-motion` rule in this file kills all animation, so a
+       blink-only cue is nothing for anyone with that setting.
+
+       Measured, since contrast is arithmetic rather than something that
+       needs a browser (WCAG relative luminance, against the cell's
+       `rgba(8,11,22,0.97)`). Three revisions, and the numbers are why:
+
+         v1 rgba(100,116,139,.30) -- vs cell 1.41:1, vs .started 1.31:1
+            Invisible. Barely read as a bubble, and indistinguishable
+            from "already started".
+         v2 #f8fafc -> #e2e8f0    -- vs cell ~17:1, text ~16:1
+            Correct by the numbers and rejected on sight: *"that pale
+            colour is too bright"*. A cue nobody wants to look at is not
+            a cue.
+         v3 #64748b               -- vs cell 4.1:1, white text 4.8:1
+            Clears everything, and was still a shade dark on sight.
+         v4 #7c8ba1 (this one)     -- vs cell 5.67:1, vs .started 4.67:1,
+            dark text 5.16:1, dashed edge 2.99:1
+            *"even a little bit paler"*. L=0.25 against v3's 0.17 and
+            v2's 0.95 -- a visible step up that is nowhere near the one
+            that was rejected. Text flips back to dark here: white on
+            this fill is only 3.46:1.
+
+       Bounds, so the next adjustment does not have to rediscover them.
+       DARKER: #55637a drops vs .started to 2.7:1 and the two states
+       start to merge, which is v1's bug returning. PALER: #8b99ad and
+       up pushes white text further out and leaves only one usable ink,
+       and #94a3b8 is luminance-IDENTICAL to `.gig.open`'s green
+       (1.01:1). Re-run the numbers either way.
+
+       The BANNERS do not share this fill, deliberately (the owner:
+       *"maybe the banner at the top shouldn't be fully colored maybe
+       just outline it in the same color"*). A bubble is small and needs
+       a fill to read as an object at all; a banner is a full-width block
+       where a pale fill dominates an otherwise dark page. So the shared
+       cue is the dashed #7c8ba1 EDGE -- filled on the bubble, outline
+       only on `#venueDraftBanner` and `#gigDraftNotice` -- which also
+       lets those two keep the theme's own text colours instead of a
+       hand-managed set.
+
+       One pair stays weak and it is worth naming rather than hiding:
+       this fill vs `.gig.open`'s green `#10b981` is only 1.88:1 in pure
+       luminance, because that green sits mid-ramp (L=0.364) -- so ANY
+       mid-grey lands near it, and no choice of grey fixes this pair. What separates them is the word DRAFT where
+       every other bubble names an artist or says OPEN, the dashed vs
+       solid edge, and saturation: a desaturated near-white next to a
+       saturated mid-green. That is why the text label is listed first of
+       the three channels and not treated as decoration.
+
+       Dark text, since the fill is now light -- the old rule set
+       `color:#e2e8f0`, which on a pale fill would have been invisible.
+       Full opacity: fading is what made the first version disappear.
+
+       `!important` throughout for the same reason every other state here
+       needs it -- the blanket `.calendar > * *` reset outranks a plain
+       declaration. Kept out of the `--gig-edge` block below: that draws a
+       solid ring, and the dashed border IS this state's edge. */
     .calendar .gig.draft {
-      background: rgba(100, 116, 139, 0.30) !important;
-      border: 1px dashed rgba(203, 213, 225, 0.75) !important;
-      box-shadow: none !important;
-      color: #e2e8f0 !important;
-      opacity: 0.92;
+      background: #7c8ba1 !important;
+      border: 1px dashed #334155 !important;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3) !important;
+      color: #0f172a !important;
+      font-weight: 600;
+      opacity: 1;
+      text-decoration: none !important;
+      animation: none !important;
     }
 
     .calendar .gig.cancelled {
@@ -2770,8 +2853,8 @@
 ──────────────────────────────────────────────────────────────────── -->
 <div id="venueDraftBanner" hidden
      style="margin:0 0 14px; border-radius:10px;
-            background:rgba(100,116,139,0.18);
-            border:1px dashed rgba(203,213,225,0.55);">
+            background:rgba(124,139,161,0.12);
+            border:1px dashed #7c8ba1;">
   <!-- 2026-11-20, the owner: *"Get rid of the pencil icon and then add if
        you click on that line somewhere or anywhere that it opens up and
        lists all of the gigs that you're about to publish."*
@@ -2792,7 +2875,7 @@
       <strong id="venueDraftHeadline" style="font-size:0.84rem;
               line-height:1.5;">You have unpublished gigs</strong>
       <span id="venueDraftCaret" aria-hidden="true"
-            style="font-size:0.7rem; color:var(--text-gray);
+            style="font-size:0.7rem; color:#7c8ba1;
                    margin-left:6px;">&#9656;</span>
       <div id="venueDraftDetail"
            style="font-size:0.78rem; color:var(--text-gray); margin-top:3px;
@@ -2810,7 +2893,7 @@
        rows is the ordinary case, not the edge one. -->
   <div id="venueDraftList" hidden
        style="padding:0 14px 12px; max-height:260px; overflow-y:auto;
-              border-top:1px dashed rgba(203,213,225,0.35);
+              border-top:1px dashed #7c8ba1;
               margin-top:0;"></div>
 </div>
 
@@ -4146,8 +4229,8 @@
            should know what it is looking at before it meets the control. -->
       <div id="gigDraftNotice" hidden
            style="margin:0 0 12px; padding:10px 12px; border-radius:8px;
-                  background:rgba(100,116,139,0.18);
-                  border:1px dashed rgba(203,213,225,0.55);
+                  background:rgba(124,139,161,0.12);
+                  border:1px dashed #7c8ba1;
                   font-size:0.8rem; line-height:1.5; color:var(--text);">
         <strong>This gig is unpublished.</strong>
         <span style="color:var(--text-gray);">Artists cannot see it or book
@@ -4386,7 +4469,7 @@
      artist page deliberately does not load it. -->
 <script src="/app/static/js/venue-relineup.js?v=2"></script>
 <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-<script src="/app/static/js/venue.create-gigs.js?v=290"></script>
+<script src="/app/static/js/venue.create-gigs.js?v=291"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/venue.contracts.js?v=4" defer></script>
 <script src="/app/static/js/flyer-editor.js?v=42" defer></script>
