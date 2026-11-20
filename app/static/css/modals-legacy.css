@@ -178,44 +178,23 @@ position: relative;
 }
 
 .modal-clean input[type="radio"]:checked {
-background: #2563eb;
+background-color: #2563eb;
 border-color: #2563eb;
-}
 
-.modal-clean input[type="radio"]:checked::after {
-content: "";
-position: absolute;
-/* 2026-11-20, the owner: *"make sure the checkmark is centered inside
-   the checkmark box, it's a little left justified now."*
-
-   Was `top: 2px; left: 5px`. `rotate()` turns about the element's
-   centre, so the tick sat centred on (7, 6) in a box whose centre is
-   (8, 8) -- 1px left, 2px high. Centring off the box instead of off two
-   constants survives a change to the 16px size or the 1px border;
-   percentage translates resolve against the element's own box, so this
-   works whatever `box-sizing` applies.
-
-   NOT done with `display:inline-grid; place-content:center` (the tidier
-   mechanism, used in gigsfill-modern.css) on purpose: this selector is
-   `.modal-clean input[type=...]`, and the pill toggles on
-   venue-create-gigs.html hide their real inputs with the `hidden`
-   attribute. An author `display` beats the UA's `[hidden]{display:none}`,
-   so it would reveal a styled box inside every lineup/repertoire/styles
-   pill -- and artist-book-gigs.html and public-gigs.html load this file
-   without that page's `display:none !important` guard.
-
-   The -1px is not a fudge: the tick's ink is an L (right + bottom
-   borders) whose centroid sits ~(0.6, 0.6) off its own box centre;
-   rotated 45deg that becomes (0, +0.85), so the ink lands under centre
-   even in a perfectly centred box. Transform lists apply right to left,
-   so the translate happens after the rotation, in screen space. */
-top: 50%;
-left: 50%;
-width: 4px;
-height: 8px;
-border: solid white;
-border-width: 0 2px 2px 0;
-transform: translate(-50%, -50%) translateY(-1px) rotate(45deg);
+/* 2026-11-20: the tick is a centred background image, not a rotated
+   pseudo-element placed with hardcoded offsets.
+   `background-position: center` is defined to centre the image in the
+   positioning area, so there is no arithmetic to get wrong -- which
+   matters, because the previous version had four interacting things to
+   get right at once (the input is border-box but its ::after is not,
+   since `*` does not match pseudo-elements; the containing block is the
+   PADDING box; `rotate()` places the pivot rather than the mark; and the
+   mark is not centred in its own box). The viewBox is drawn tight around
+   the stroke, so the image's centre IS the ink's centre. */
+background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2013%2010.5'%3E%3Cpath%20d='M1.5%205.5L5%209l6.5-7.5'%20fill='none'%20stroke='%23ffffff'%20stroke-width='3'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E");
+background-repeat: no-repeat;
+background-position: center;
+background-size: 10px auto;
 }
 
 .modal-clean input[type="radio"]:focus {
@@ -241,24 +220,23 @@ flex-shrink: 0;
 
 .modal-clean input[type="checkbox"]:checked,
 .modal-clean input[type="radio"]:checked {
-background: #2563eb;
+background-color: #2563eb;
 border-color: #2563eb;
-}
 
-.modal-clean input[type="checkbox"]:checked::after,
-.modal-clean input[type="radio"]:checked::after {
-content: "";
-position: absolute;
-/* Centred the same way, with the same -1px ink correction -- the
-   arithmetic and the reason `display` is left alone are in the
-   radio-only rule above (2026-11-20). */
-top: 50%;
-left: 50%;
-width: 4px;
-height: 8px;
-border: solid #ffffff;
-border-width: 0 2px 2px 0;
-transform: translate(-50%, -50%) translateY(-1px) rotate(45deg);
+/* 2026-11-20: the tick is a centred background image, not a rotated
+   pseudo-element placed with hardcoded offsets.
+   `background-position: center` is defined to centre the image in the
+   positioning area, so there is no arithmetic to get wrong -- which
+   matters, because the previous version had four interacting things to
+   get right at once (the input is border-box but its ::after is not,
+   since `*` does not match pseudo-elements; the containing block is the
+   PADDING box; `rotate()` places the pivot rather than the mark; and the
+   mark is not centred in its own box). The viewBox is drawn tight around
+   the stroke, so the image's centre IS the ink's centre. */
+background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2013%2010.5'%3E%3Cpath%20d='M1.5%205.5L5%209l6.5-7.5'%20fill='none'%20stroke='%23ffffff'%20stroke-width='3'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E");
+background-repeat: no-repeat;
+background-position: center;
+background-size: 10px auto;
 }
 
 .modal-clean input[type="checkbox"]:focus,

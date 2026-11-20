@@ -1,31 +1,45 @@
-"""The tick is centred in its box, and `display` is left alone.
+"""The modal's checkmark is centred by the browser, not by arithmetic.
 
 2026-11-20, the owner: *"make sure the checkmark is centered inside the
 checkmark box, it's a little left justified now...do this for all
-checkboxes."*
+checkboxes."* Then, after my first attempt: *"the checkbox is a white
+vertical line, not a checkbox."* Then, after the revert: *"it's a
+checkbox again, but it's not centered in the button area, the same as
+when we started this process!"*
 
-`modals-legacy.css` draws the tick itself -- its inputs are
-`appearance:none`, so there is no native checkmark to rely on -- as a
-4x8 box showing only its right and bottom borders, rotated 45 degrees.
-It was placed with `top: 2px; left: 5px`, and `rotate()` turns about the
-element's centre, so the tick sat centred on (7, 6) inside a box whose
-centre is (8, 8).
+`modals-legacy.css` has to draw the mark itself -- its inputs are
+`appearance:none`, so there is no native checkmark. It used to be a 4x8
+element showing only its right and bottom borders, rotated 45 degrees,
+placed with absolute `top: 2px; left: 5px`. Centring that by hand means
+getting four interacting things right at once:
 
-The second test is the one worth keeping. The obvious way to centre a
-pseudo-element is `display: inline-grid; place-content: center` on the
-parent, which is how `gigsfill-modern.css` does it. Here that would be a
-real bug: these selectors are `.modal-clean input[type="checkbox"]`, the
-pill toggles on `venue-create-gigs.html` hide their real inputs with the
-`hidden` attribute, and an author `display` declaration beats the UA
-stylesheet's `[hidden] { display: none }`. So it would reveal a styled
-16px box inside every lineup / repertoire / styles pill. That page is
-armed against it; `artist-book-gigs.html` and `public-gigs.html` load
-this stylesheet with no such guard.
+  * `gigsfill.css` has `* { box-sizing: border-box }`, and `*` does NOT
+    match pseudo-elements -- so the input is border-box (16x16 outer,
+    14x14 padding box) while the ::after stayed content-box (4x8 content
+    plus 2px right/bottom borders = a 6x10 border box);
+  * the containing block for the absolute ::after is the input's PADDING
+    box, not its border box;
+  * `rotate()` turns about the element's own centre, so the offsets place
+    the pivot, not the mark;
+  * and the mark is not centred in its own box -- the ink is an L, so
+    after rotating, its span sits low and right of the box centre.
+
+The mark is now an inline SVG background with `background-position:
+center`, which is *defined* to centre the image in the positioning area.
+Nothing is computed here.
+
+**Why this file does not assert pixels.** There is no browser in this
+environment -- jsdom has no layout engine -- so nothing here can evaluate
+a transform, resolve a percentage against a containing block, or tell a
+checkmark from a sliver. My careful arithmetic shipped a broken checkbox
+to a live site and no text-reading test could have caught it. What IS
+decidable from the source is asserted below; the pixels are left to the
+only instrument that can judge them.
 """
 import pathlib
 import re
-
-import pytest
+import urllib.parse
+import xml.etree.ElementTree as ET
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CSS = ROOT / "app/static/css/modals-legacy.css"
@@ -33,82 +47,126 @@ PAGES_LOADING_IT = ("artist-book-gigs", "venue-create-gigs", "public-gigs")
 
 
 def _strip_comments(css):
-    """Comments are not declarations.
-
-    Worth stating because it bit this very test: the rule's comment quotes
-    the offsets it replaced (`top: 2px; left: 5px`), so a check for
-    leftover pixel offsets matched the explanation of why there are none.
-    """
     return re.sub(r"/\*.*?\*/", "", css, flags=re.S)
 
 
-def _tick_rules():
-    """Every `:checked::after` block in the file -- there are two, and a
-    fix applied to one of them is the failure mode this guards."""
+def _checked_rules():
     src = _strip_comments(CSS.read_text())
-    blocks = []
-    for m in re.finditer(r":checked::after[^{]*\{(.*?)\}", src, re.S):
-        blocks.append(m.group(1))
-    return blocks
+    return [m.group(1) for m in
+            re.finditer(r"\.modal-clean input\[type=[^{]*:checked[^{]*\{(.*?)\}",
+                        src, re.S)]
 
 
-def test_both_ticks_exist():
-    """The file defines the tick twice -- once for radio alone, again for
-    checkbox+radio. If that stops being true this test is stale, not
-    passing."""
-    assert len(_tick_rules()) == 2, (
-        f"expected two tick rules, found {len(_tick_rules())}")
+def test_the_mark_is_centred_by_the_browser():
+    """Both `:checked` rules -- the file defines one for radio alone and
+    one for checkbox+radio -- and neither may go back to placing the mark
+    itself."""
+    rules = _checked_rules()
+    assert len(rules) == 2, f"expected two :checked rules, found {len(rules)}"
+    for i, body in enumerate(rules):
+        assert "background-position: center" in body, (
+            f"rule {i} no longer lets the browser centre the mark: {body}")
+        assert "background-repeat: no-repeat" in body, f"rule {i}"
+        assert not re.search(r"\b(top|left)\s*:", body), (
+            f"rule {i} is placing the mark by hand again: {body}")
 
 
-@pytest.mark.parametrize("i", (0, 1))
-def test_the_tick_is_centred_off_the_box_not_off_constants(i):
-    body = _tick_rules()[i]
-    assert "top: 50%" in body and "left: 50%" in body, (
-        f"tick {i} is still placed with hardcoded offsets: {body}")
-    assert "translate(-50%, -50%)" in body, (
-        f"tick {i} offsets by 50% without pulling itself back by half its "
-        f"own size, so it sits below and right of centre: {body}")
-    assert "rotate(45deg)" in body, f"tick {i} lost its rotation"
-    # The order matters: a transform list applies right to left, so the
-    # rotation has to come LAST in the list to happen FIRST, leaving the
-    # translates in screen space.
-    assert body.index("translate(-50%, -50%)") < body.index("rotate(45deg)"), (
-        f"tick {i}: rotate() precedes the translates, so the centring is "
-        f"applied in the rotated frame and lands off-centre diagonally")
-    # No stale absolute offsets left behind to fight the centring.
-    assert not re.search(r"\b(top|left):\s*\d+px", body), (
-        f"tick {i} still carries a pixel offset: {body}")
+def test_nothing_draws_the_mark_by_hand_any_more():
+    """The rotated-border pseudo-element is gone from the whole file, both
+    copies. A fix applied to one of the two is how this gets half-done."""
+    src = _strip_comments(CSS.read_text())
+    assert ":checked::after" not in src, (
+        "a hand-placed ::after tick is back")
+    assert "rotate(45deg)" not in src, "a rotated tick is back"
+
+
+def test_the_svg_viewbox_is_tight_around_the_ink():
+    """This is what makes `background-position: center` centre the MARK
+    rather than some padded box around it. Computed rather than trusted,
+    because it is the one piece of geometry that still has to be right --
+    and it is geometry that does not need a browser: round caps extend
+    half the stroke width beyond every endpoint, so the stroked bounds
+    follow from the path alone.
+    """
+    css = CSS.read_text()
+    uris = set(re.findall(r'url\("data:image/svg\+xml,([^"]*)"\)', css))
+    assert len(uris) == 1, (
+        f"{len(uris)} distinct mark images -- the checkbox and the radio "
+        f"must draw the same one")
+    svg = urllib.parse.unquote(uris.pop())
+    root = ET.fromstring(svg)          # also asserts it is well-formed XML
+
+    path = root[0]
+    d = path.get("d")
+    half = float(path.get("stroke-width")) / 2
+    assert path.get("stroke-linecap") == "round", (
+        "the bounds computed below assume round caps")
+
+    pts, cur = [], (0.0, 0.0)
+    for cmd, x, y in re.findall(r"([MLl])\s*(-?[\d.]+)[ ,]*(-?[\d.]+)", d):
+        x, y = float(x), float(y)
+        cur = (x, y) if cmd in "ML" else (cur[0] + x, cur[1] + y)
+        pts.append(cur)
+    assert len(pts) >= 3, f"not a checkmark: {d}"
+
+    x0 = min(p[0] for p in pts) - half
+    y0 = min(p[1] for p in pts) - half
+    x1 = max(p[0] for p in pts) + half
+    y1 = max(p[1] for p in pts) + half
+    expected = [x0, y0, x1 - x0, y1 - y0]
+    actual = [float(v) for v in root.get("viewBox").split()]
+    assert actual == expected, (
+        f"viewBox {actual} is not tight around the stroked path "
+        f"(should be {expected}), so centring the image does not centre "
+        f"the mark")
 
 
 def test_display_is_not_touched_on_these_inputs():
-    """The hazard, and why this file centres the awkward way.
+    """A different hazard, still decidable without rendering.
 
-    An author `display` on `.modal-clean input[type="checkbox"]` beats the
-    UA stylesheet's `[hidden] { display: none }`, so it would reveal a
-    styled box inside every pill that hides its real checkbox with the
-    `hidden` attribute.
+    `display: inline-grid; place-content: center` on the input would be
+    the tidy way to centre a pseudo-element, and is how
+    `gigsfill-modern.css` does its own. Here it is a bug: these selectors
+    are `.modal-clean input[type="checkbox"]`, the pill toggles on
+    `venue-create-gigs.html` hide their real inputs with the `hidden`
+    attribute, and an author `display` beats the UA stylesheet's
+    `[hidden] { display: none }` -- so it would draw a styled 16px box
+    inside every lineup / repertoire / styles pill. That page is armed
+    against it; `artist-book-gigs.html` and `public-gigs.html` are not.
     """
     src = _strip_comments(CSS.read_text())
     for m in re.finditer(r"\.modal-clean input\[type=[^{]*\{(.*?)\}", src, re.S):
         body = m.group(1)
         assert not re.search(r"^\s*display\s*:", body, re.M), (
             "a `display` declaration on .modal-clean inputs overrides the "
-            "UA's [hidden]{display:none} and unhides the pill checkboxes: "
-            f"{body}")
+            f"UA's [hidden]{{display:none}} and unhides pill checkboxes: {body}")
+
+
+def test_the_unchecked_background_is_not_reset_by_a_shorthand():
+    """The base rule sets `background: #0f1116` for the unchecked box. The
+    `:checked` rules use longhands so they override only the colour and
+    add the image -- a `background:` shorthand there would be fine for the
+    colour and silently blow away `background-image` depending on order.
+    """
+    for body in _checked_rules():
+        assert not re.search(r"^\s*background\s*:", body, re.M), (
+            f"a background shorthand in a :checked rule: {body}")
+        assert "background-color:" in body, f"no checked fill colour: {body}"
 
 
 def test_the_pages_that_load_it_ask_for_the_new_copy():
     """CLAUDE.md, and hard experience: the cache-buster IS the deploy. CSS
-    is cached as aggressively as JS, so a tick fix with a stale `?v=` is
-    not live on any page -- and this file sat at `?v=1` across three of
-    them."""
+    caches as hard as JS. This file sat at `?v=1` on all three pages; v=2
+    was the broken tick and v=3 the revert, so a browser left behind on
+    either shows the wrong thing.
+    """
     for page in PAGES_LOADING_IT:
         html = (ROOT / f"app/{page}.html").read_text()
         m = re.search(r"modals-legacy\.css\?v=(\d+)", html)
         assert m, f"{page}.html loads modals-legacy.css without a version"
-        assert int(m.group(1)) >= 2, (
-            f"{page}.html still asks for {m.group(0)}; the tick fix landed "
-            f"at v=2 and the browser will keep serving what it has")
+        assert int(m.group(1)) >= 4, (
+            f"{page}.html still asks for {m.group(0)}; the centred mark "
+            f"landed at v=4")
 
 
 def test_the_page_with_hidden_pill_checkboxes_keeps_its_guard():
