@@ -8,6 +8,38 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-20p (the rate-card switch is gone; Default Pay is one box that can say TBD):**
+
+  The owner asked the question that undid a feature from twelve hours earlier:
+
+  > *"now i'm confused...why did we implement the option "Set different pay per lineup and act type"? why not just always have this available, Default pay is fine, but the user always has the individual pay areas available if they want to use them"*
+
+  The honest answer: because they had asked for it that morning (*"the values can be stored but we don't use them"*). But the better question wins — a blank cell **already** means "use Default Pay", so the switch was a second way to say the same thing, and two ways to say one thing is exactly what produced the "$0 under Full Band" bug, where the checkbox was derived from `bool(rate_card)` and "off" and "empty" were one state.
+
+  **The switch is gone.** `rate_card_enabled()` returns True unconditionally and `set_rate_card_enabled()` is a no-op — both kept as stubs so their callers need no edit, and so a future caller is told rather than silently writing a column nothing reads. `rate_card()` no longer gates, `set_rate_card` no longer flips anything, and the nine fields are always on screen. The column stays (dropping one means rebuilding the table on SQLite) and is ignored; a stale `0` left over from those twelve hours now hides nothing, which `test_a_stale_zero_in_the_column_hides_nothing` pins.
+
+  **Default Pay is one box, and blank is a real answer.** *"can Default Pay be set to TBD? I feel like if any pay field is blank, it should be set to TBD. Default Pay should also."* It was the last split pay field — the nine rate-card cells and the slot pay pill are each a single input — and the split also made blank **un-expressible**: dollars empty with cents `"00"` is not blank. One field on all three surfaces (venue edit, signup, the Add Venue modal), one `venues.split_default_pay` owning the arithmetic, and blank stores NULL in both columns.
+
+  Three things fell out of that, each a real defect:
+
+  * **`getDefaultSlotPay` stopped inferring "0 means unset".** It had to while the field was two boxes; now NULL is unset and 0 is a free standing rate. Consequence worth knowing: a venue whose Default Pay was stored as 0 *before* blank was expressible will prefill new slots at `$0.00` rather than TBD — clearing the box fixes it, which is newly possible.
+  * **A blank could not save.** The owner: *"default pay on venue edit not saving blank. defaulting to 0.00"*. The autosave's UPDATE is built from `COALESCE(:bind, column)`, where NULL means *"this field was not submitted"* — so a cleared box reached the column as NULL and the COALESCE kept the stored figure. These two columns use the `_set` flag + `CASE` that the arrival fields and `notes_to_artists` already use for exactly this. Driven through the real route, because the defect was in the SQL and a source assertion would have passed on the old statement too. (Writing that fix hit the documented `text()` trap again: a colon-word inside a `--` SQL comment is parsed as a bind parameter.)
+  * **A third copy of the cents arithmetic.** Signup and `create_venue` both truncated ($300.07 → 300/06); the PUT had always been right. All three share the splitter now, and `test_all_three_default_pay_paths_use_the_one_splitter` refuses a fourth copy.
+
+  **Two decimals, maximum.** *"all of the Pay by Lineup text boxes are just one text box, make sure user can only enter two digits after decimal."* They were `inputmode="decimal"` with no limit, so `200.555` was accepted and stored rounded — the venue typed one figure and the gig carried another. `window.gfMoneyInput` is the one constraint, shared by the nine cells and Default Pay everywhere: digits and one dot, two decimals, **empty stays empty** (a formatter that refuses to leave the box empty takes TBD away — the same bug the slot pay field had), commas in on blur and out on focus. Deliberately *not* the ATM-style right-shift the calendar's pay pill uses: on a profile form "500" becoming "5.00" reads as the field mangling what you typed.
+
+  Also: the hint under Default Pay now matches the house style — *"make this text look the same as the other text on page in parenthesis, smaller font, darker"*. It was a standalone `.description`, and that rule was scoped to `.section-header-row`, so it rendered as full-size upright body text; the rule now covers a standalone one inside a card.
+
+  ### Activity Center: Approve / Deny on a preferred-status request
+
+  > *"venue-create-gigs page, Activity Center, not sure Approve/Deny buttons work on artist asking for preferred status."*
+
+  They did nothing visible. **Four silent exits in each of two near-identical handlers**: `if (response.ok)` with no else, `artists.find(...)` not found with no else, a `catch` that only reached the console — and, worst, **the approve/deny PUT's own response was never read**, so a failed approval still deleted the notification and reloaded. The request vanished as though it had been handled.
+
+  The one that actually fired is the second: notification 1613 is a `preferred_request` for an artist whose `preferred_artists` row no longer exists, so the lookup came back empty and the button was inert forever. Both handlers now share one `_resolvePreferred`, use the house `apiGetSafe`/`apiPutSafe` helpers (which surface FastAPI's `detail`), read the PUT **before** anything is deleted, keep the notification when the PUT fails, and clear a genuinely stale request with an explanation rather than leaving buttons that cannot work. `tests/js/preferred_buttons_dom.js` drives all five paths; writing it surfaced a race of its own — the constructor's async load overwrote the seeded notifications, so the stubs moved to the prototype.
+
+  Doc sections updated: this changelog.
+
 - **2026-11-20o (the pay sweep: every surface says which of the three states it is):**
 
   The owner, on the backlog 20n left open:

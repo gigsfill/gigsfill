@@ -120,7 +120,28 @@ def test_a_slot_that_prices_itself_at_zero_keeps_that_price():
         "Solo": 20000, "Duo": 20000, "Trio": 20000, "Full Band": 20000}
 
 
-# ── the switch ────────────────────────────────────────────────────────
+# ── there is no switch any more ───────────────────────────────────────
+#
+# It existed for about twelve hours. The owner asked for it on 2026-11-20:
+#
+#     *"if they do have values in here, but the uncheck the option, the
+#     option should be off. the values can be stored but we don't use
+#     them."*
+#
+# and then asked the better question the same evening:
+#
+#     *"why did we implement the option ... why not just always have this
+#     available, Default pay is fine, but the user always has the
+#     individual pay areas available if they want to use them"*
+#
+# Right: a blank cell ALREADY means "use Default Pay", so the switch was a
+# second way to say the same thing — and two ways to say one thing is
+# precisely what produced the "$0 under Full Band" bug, where the checkbox
+# was derived from `bool(rate_card)` and "off" and "empty" were one state.
+#
+# One rule per field now: a cell with a figure prices that lineup, a blank
+# cell falls back to Default Pay, and a blank Default Pay is TBD. The tests
+# below hold that, and hold that the removal did not leave a trapdoor.
 
 @pytest.fixture(scope="module")
 def rc_db():
@@ -149,173 +170,150 @@ def rc_db():
         VALUES (7600, 'RC', 'Owner', 'rc@t.test', 'h')"""))
     db.execute(text("""
         INSERT INTO venues (id, user_id, venue_name, city, state,
-                            default_pay_dollars)
-        VALUES (7601, 7600, 'Switch Room', 'Nashville', 'TN', 200)"""))
+                            default_pay_dollars, default_pay_cents)
+        VALUES (760, 7600, 'Rate Card Room', 'Nashville', 'TN', 150, 0)"""))
     db.commit()
     yield db
     db.close()
-    engine.dispose()
 
 
-def _put(db, payload):
-    from backend.routes.lineup_fees import put_rate_card
-    return put_rate_card(7601, payload,
-                         user=types.SimpleNamespace(id=7600), db=db)
+CELLS = [("Live Band", "Solo", 20000), ("Live Band", "Duo", 25000),
+         ("Live Band", "Trio", 30000), ("Live Band", "Full Band", 40000)]
 
 
-def _get(db):
-    from backend.routes.lineup_fees import get_rate_card
-    return get_rate_card(7601, user=types.SimpleNamespace(id=7600), db=db)
+def test_the_card_is_always_available(rc_db):
+    """`rate_card_enabled` answers True unconditionally, so no consumer can
+    be handed an empty card by a flag. Including the venue that has never
+    stored a cell: there is nothing to switch off."""
+    assert gp.rate_card_enabled(rc_db, 760) is True
+    assert gp.rate_card_enabled(rc_db, 999999) is True
+    assert gp.rate_card_enabled(None, 760) is True
 
 
-def test_turning_it_off_saves_and_keeps_the_values(rc_db):
-    """The whole of the request: *"the values can be stored but we don't
-    use them."*"""
-    _put(rc_db, {"enabled": True,
-                 "live_band": {"Solo": "200", "Duo": "250",
-                               "Trio": "300", "Full Band": "400"},
-                 "single": {}})
-    assert _get(rc_db)["configured"] is True
-    assert gp.rate_card(rc_db, 7601).get("Live Band", {}).get("Solo") == 20000
-
-    # Off, with the inputs hidden so the client sends no cells -- which
-    # is exactly the case that used to delete them.
-    _put(rc_db, {"enabled": False, "live_band": {}, "single": {}})
-
-    got = _get(rc_db)
-    assert got["configured"] is False, "the switch did not save as off"
-    assert got["has_values"] is True, (
-        "the venue's prices were deleted by switching the card off — this "
-        "is the destructive version of the bug")
-    assert got["live_band"]["Solo"] == 20000, (
-        "the form can no longer show the stored figure")
-
-    # ...and nothing prices from it.
-    assert gp.rate_card(rc_db, 7601) == {}, (
-        "a switched-off card is still pricing gigs")
-    assert gp.ladder_for_new_gig(rc_db, 7601, "Live Band") == {}, (
-        "a new gig would still snapshot the disabled ladder")
+def test_stored_prices_are_used_with_no_flag_to_set(rc_db):
+    """Write the cells and they price gigs. There is no second step."""
+    gp.set_rate_card(rc_db, 760, CELLS)
+    rc_db.commit()
+    card = gp.rate_card(rc_db, 760)
+    assert card["Live Band"] == {"Solo": 20000, "Duo": 25000,
+                                 "Trio": 30000, "Full Band": 40000}
+    # And the gated default is the same as the form's view now -- the
+    # `include_disabled` parameter is vestigial.
+    assert gp.rate_card(rc_db, 760, include_disabled=True) == card
 
 
-def test_turning_it_back_on_restores_the_same_prices(rc_db):
-    _put(rc_db, {"enabled": True,
-                 "live_band": {"Solo": "200", "Duo": "250",
-                               "Trio": "300", "Full Band": "400"},
-                 "single": {}})
-    assert gp.ladder_for_new_gig(rc_db, 7601, "Live Band") == {
-        "pay_solo": 20000, "pay_duo": 25000,
-        "pay_trio": 30000, "pay_full_band": 40000}
+def test_clearing_a_cell_is_how_a_venue_stops_using_it(rc_db):
+    """The replacement for unticking. A blank cell is not stored at all, so
+    that lineup falls back to Default Pay -- which is the rule the form has
+    always printed under the heading."""
+    gp.set_rate_card(rc_db, 760, CELLS)
+    rc_db.commit()
+    # Clear Solo only.
+    gp.set_rate_card(rc_db, 760, [("Live Band", "Solo", None)]
+                     + [c for c in CELLS if c[1] != "Solo"])
+    rc_db.commit()
+    card = gp.rate_card(rc_db, 760)
+    assert "Solo" not in card["Live Band"], card
+    assert card["Live Band"]["Trio"] == 30000
+
+    # The fallback: Solo resolves to the venue's Default Pay.
+    ladder = gp.ladder_for_new_gig(rc_db, 760, "Live Band")
+    assert ladder["pay_solo"] == 15000, ladder
+    assert ladder["pay_trio"] == 30000, ladder
 
 
-def test_an_older_client_that_omits_the_flag_keeps_the_card_on(rc_db):
-    """Saving cells has always meant "use these", so a payload with no
-    `enabled` must not switch a venue's card off behind its back."""
-    _put(rc_db, {"enabled": False, "live_band": {}, "single": {}})
-    assert _get(rc_db)["configured"] is False
-    _put(rc_db, {"live_band": {"Solo": "150"}, "single": {}})   # no flag
-    assert _get(rc_db)["configured"] is True
-    assert gp.rate_card(rc_db, 7601)["Live Band"]["Solo"] == 15000
+def test_clearing_every_cell_leaves_nothing_behind(rc_db):
+    """Emptying the whole card is the full equivalent of switching it off,
+    and it must actually delete -- a card that "looks" cleared while rows
+    survive is the state the switch used to hide."""
+    gp.set_rate_card(rc_db, 760, CELLS)
+    rc_db.commit()
+    gp.set_rate_card(rc_db, 760, [(at, l, None) for at, l, _ in CELLS])
+    rc_db.commit()
+    assert gp.rate_card(rc_db, 760) == {}
+    assert gp.rate_card(rc_db, 760, include_disabled=True) == {}
+    n = rc_db.execute(
+        text("SELECT COUNT(*) FROM venue_default_fees WHERE venue_id = 760")
+    ).scalar()
+    assert n == 0
 
 
-def test_the_form_sees_the_values_but_nothing_else_does(rc_db):
-    """`include_disabled` is opt-in, and only the form opts in. The
-    default being the safe one is what stops a future consumer pricing
-    from a disabled card by forgetting a flag."""
-    _put(rc_db, {"enabled": False, "live_band": {}, "single": {}})
-    assert gp.rate_card(rc_db, 7601) == {}
-    assert gp.rate_card(rc_db, 7601, include_disabled=True) != {}
+def test_setting_the_flag_is_a_no_op_that_cannot_hide_a_card(rc_db):
+    """`set_rate_card_enabled` is kept as a stub so its callers need no
+    edit. If it ever wrote the column again, a stale 0 in the database
+    would start hiding stored fees -- which is the regression to refuse."""
+    gp.set_rate_card(rc_db, 760, CELLS)
+    rc_db.commit()
+    assert gp.set_rate_card_enabled(rc_db, 760, False) is None
+    rc_db.commit()
+    assert gp.rate_card(rc_db, 760)["Live Band"]["Trio"] == 30000
+    assert gp.rate_card_enabled(rc_db, 760) is True
 
 
-def test_switching_off_does_not_repricing_open_gigs(rc_db):
-    """`apply_card_to_open_gigs` must not run while the card is off --
-    and `ladder_for_new_gig` would return {} anyway, so a run would
-    either do nothing or, worse, write zeros."""
-    out = _put(rc_db, {"enabled": False, "live_band": {}, "single": {}})
-    assert (out or {}).get("applied", 0) == 0
+def test_a_stale_zero_in_the_column_hides_nothing(rc_db):
+    """The data left over from the switch's twelve hours. Aztec sat at 0
+    with no cells; any venue could have sat at 0 WITH cells. Neither may
+    suppress anything now."""
+    gp.set_rate_card(rc_db, 760, CELLS)
+    rc_db.execute(text("UPDATE venues SET rate_card_enabled = 0 WHERE id = 760"))
+    rc_db.commit()
+    assert gp.rate_card_enabled(rc_db, 760) is True
+    assert gp.rate_card(rc_db, 760)["Live Band"]["Full Band"] == 40000
+    assert gp.ladder_for_new_gig(rc_db, 760, "Live Band")["pay_full_band"] == 40000
 
 
-def test_the_flag_defaults_off_but_the_backfill_turns_it_on(rc_db):
-    """Migration safety: before today the checkbox MEANT "has rows", so
-    the backfill sets the flag for every venue that already has fees.
-    Nobody's pricing moves on deploy."""
-    db = rc_db
-    db.execute(text("""
-        INSERT INTO venues (id, user_id, venue_name, city, state)
-        VALUES (7602, 7600, 'Fresh Room', 'Nashville', 'TN')"""))
-    db.commit()
-    assert gp.rate_card_enabled(db, 7602) is False, (
-        "a brand-new venue starts with the card off, so it uses its flat "
-        "Default Pay")
-    src = (ROOT / "backend" / "db.py").read_text()
-    assert "backfill_rate_card_enabled_done" in src, "no guarded backfill"
-    i = src.index("backfill_rate_card_enabled_done")
-    window = src[max(0, i - 900):i + 600]
-    assert "rate_card_enabled = 1" in window
-    assert "venue_default_fees" in window, (
-        "the backfill does not key off existing fees, so it cannot "
-        "reproduce the old derived meaning")
+def test_the_api_reports_the_card_as_available(rc_db):
+    """`configured` is what the form used to drive its checkbox from. The
+    checkbox is gone; the key stays True so an older cached page does not
+    collapse the block it can no longer reveal."""
+    import types
+    from backend.routes import lineup_fees as lf
+    gp.set_rate_card(rc_db, 760, CELLS)
+    rc_db.commit()
+    out = lf.get_rate_card(760, user=types.SimpleNamespace(id=7600,
+                                                           is_admin='false'),
+                           db=rc_db)
+    assert out["configured"] is True
+    assert out["live_band"]["Trio"] == 30000
+    assert out["default_pay_cents"] == 15000
 
 
-def test_the_flag_is_unreadable_as_off():
-    """Conservative direction: a venue falls back to its single Default
-    Pay, which is what every venue had before rate cards existed."""
-    class _Broken:
-        def execute(self, *a, **k):
-            raise RuntimeError("db down")
+# ── the UI no longer has a checkbox to send ───────────────────────────
 
-    assert gp.rate_card_enabled(_Broken(), 1) is False
-    assert gp.rate_card(_Broken(), 1) == {}
+def test_the_edit_page_has_no_rate_card_checkbox():
+    """The nine fields are always on screen. A leftover checkbox is worse
+    than none: it would read as a control and do nothing."""
+    html = (ROOT / "app/venue-edit.html").read_text()
+    assert 'id="rateCardToggle"' not in html, (
+        "the rate-card checkbox is back in the markup")
+    assert 'id="rateCardBlock"' in html
+    assert 'class="hidden"' not in html.split('id="rateCardBlock"')[1][:80], (
+        "the fee block still ships collapsed")
 
-
-# ── the UI sends the switch ───────────────────────────────────────────
-
-def test_the_checkbox_saves_itself():
     js = (ROOT / "app/static/js/venue.edit.js").read_text()
-    i = js.index('toggle.addEventListener("change"')
-    handler = js[i:js.index("});", i)]
-    assert "saveCard" in handler, (
-        "unticking the box only collapses the section, so it still cannot "
-        "be saved — the reported bug")
-    assert "enabled: !!toggle.checked" in js, (
-        "the save does not send the switch, so the server cannot tell off "
-        "from an older client")
+    code = "\n".join(l for l in js.split("\n")
+                      if not l.strip().startswith("//"))
+    assert "rateCardToggle" not in code, (
+        "venue.edit.js still wires a checkbox that does not exist")
 
 
-def test_writing_prices_switches_the_card_on(rc_db):
-    """The rule that keeps the creation path honest.
+def test_writing_prices_no_longer_touches_any_flag(rc_db):
+    """`set_rate_card` used to switch the card ON when it wrote a cell,
+    because `create_venue` could otherwise store a signup venue's rungs and
+    price from none of them. With no flag there is nothing to get wrong."""
+    src = (ROOT / "backend/services/gig_pay.py").read_text()
+    code = "\n".join(l for l in src.split("\n")
+                      if not l.strip().startswith("#"))
+    body = code[code.index("def set_rate_card(db"):]
+    # `set_rate_card` is the last function in the module, so there may be
+    # no following `def` to slice to -- which is what made the first
+    # version of this test raise ValueError instead of failing.
+    _nxt = body.find("\ndef ")
+    if _nxt != -1:
+        body = body[:_nxt]
+    assert "set_rate_card_enabled" not in body, (
+        "set_rate_card flips a flag again")
 
-    `create_venue` calls `gig_pay.set_rate_card` directly, not the edit
-    page's PUT. Without this, a venue that fills in Solo/Duo/Trio/Full
-    Band at signup stores all four and the site prices from none of them
-    -- the reported bug (*"i created a new venue, aztec...and the new pay
-    fields did not come through"*) in its silent form, where the figures
-    are there and simply never read.
-    """
-    db = rc_db
-    db.execute(text("""
-        INSERT INTO venues (id, user_id, venue_name, city, state)
-        VALUES (7603, 7600, 'Signup Room', 'Nashville', 'TN')"""))
-    db.commit()
-    assert gp.rate_card_enabled(db, 7603) is False, "starts off"
-
-    gp.set_rate_card(db, 7603, [("Live Band", "Full Band", 40000)])
-    db.commit()
-    assert gp.rate_card_enabled(db, 7603) is True, (
-        "the venue's prices are stored but switched off, so nothing "
-        "prices from them")
-    assert gp.rate_card(db, 7603)["Live Band"]["Full Band"] == 40000
-
-
-def test_clearing_the_card_does_not_answer_the_switch(rc_db):
-    """An empty write means "no prices", which `rate_card()` already
-    reports as {}. Leaving the flag alone keeps one question in one
-    place: `set_rate_card_enabled` is the only thing that turns the card
-    off, so a clear cannot silently undo an explicit on."""
-    db = rc_db
-    _put(db, {"enabled": True, "live_band": {"Solo": "200"}, "single": {}})
-    assert gp.rate_card_enabled(db, 7601) is True
-    gp.set_rate_card(db, 7601, [])
-    db.commit()
-    assert gp.rate_card_enabled(db, 7601) is True, (
-        "clearing the cells also flipped the switch")
-    assert gp.rate_card(db, 7601) == {}, "and there is nothing to price from"
+    gp.set_rate_card(rc_db, 760, CELLS)
+    rc_db.commit()
+    assert gp.rate_card(rc_db, 760)["Live Band"]["Solo"] == 20000

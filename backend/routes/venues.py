@@ -35,25 +35,12 @@ def create_venue(data: dict, user=Depends(get_current_user), db=Depends(get_db))
     description = data.get("description", "")
     
     # Parse default pay into dollars and cents
-    default_pay_str = str(data.get("default_pay", "0"))
-    try:
-        default_pay_float = float(default_pay_str)
-        default_pay_dollars = int(default_pay_float)
-        # `round`, not `int` (2026-11-20). Binary float is already short of
-        # the decimal the venue typed -- 300.07 arrives as 300.0699999... --
-        # so truncating the cents stored 6 instead of 7. Verified against the
-        # real schema: $300.07 in, 300/6 out; $250.29 -> 28; $100.57 -> 56.
-        # The PUT path binds the two integers the form already sends and has
-        # always been right, so creation and editing disagreed about the
-        # figure that then prefills every gig this venue posts.
-        default_pay_cents = round((default_pay_float - default_pay_dollars) * 100)
-        # A rounded 100 is a whole dollar, not a hundred cents.
-        if default_pay_cents >= 100:
-            default_pay_dollars += default_pay_cents // 100
-            default_pay_cents = default_pay_cents % 100
-    except:
-        default_pay_dollars = 0
-        default_pay_cents = 0
+    # One splitter for create and edit (2026-11-20). Blank is now a real
+    # answer -- NULL in both columns, rendered TBD -- so the old
+    # `data.get("default_pay", "0")` default would have turned "not set"
+    # into a $0 standing rate on every new venue.
+    default_pay_dollars, default_pay_cents = split_default_pay(
+        data.get("default_pay"))
     
     performance_frequency = data.get("performance_frequency_days", 30)
     capacity = data.get("capacity", 0)
@@ -730,12 +717,47 @@ def get_venue_frequency(venue_id: int, db=Depends(get_db)):
         "artist_frequency_days": row["artist_frequency_days"] or 0
     }
 
+def split_default_pay(raw):
+    """A typed Default Pay as `(dollars, cents)`, or `(None, None)` for blank.
+
+    2026-11-20, the owner: *"can Default Pay be set to TBD? I feel like if
+    any pay field is blank, it should be set to TBD. Default Pay should
+    also."* So the field is one box now and blank is a real answer -- NULL
+    in both columns, which every pay surface renders as TBD.
+
+    `round`, not `int`: binary float arrives short of the decimal the venue
+    typed ($300.07 is 300.0699999...), and truncating stored 300/06. The
+    carry handles a rounded 100 being a whole dollar.
+
+    A typed ZERO is a figure and stays one: `(0, 0)`, not `(None, None)`.
+    That is the distinction this whole three-state rule exists for -- a
+    charity rate is an answer, an empty box is not.
+    """
+    if raw is None:
+        return None, None
+    txt = str(raw).replace(",", "").replace("$", "").strip()
+    if txt == "" or txt == ".":
+        return None, None
+    try:
+        f = float(txt)
+    except (TypeError, ValueError):
+        return None, None
+    dollars = int(f)
+    cents = round((f - dollars) * 100)
+    if cents >= 100:
+        dollars += cents // 100
+        cents = cents % 100
+    return dollars, cents
+
+
 # UPDATE (SAFE AUTOSAVE)
 @router.put("/api/venues/{venue_id}")
 @router.put("/venues/{venue_id}")  # Keep old route for compatibility
 # Audit fix (May 2026 part 3): autosaved on every keystroke (debounced
 # ~600ms in venue.edit.js). A misbehaving client could hammer this without
 # a limit. 60/minute is generous for normal editing but caps abuse.
+
+
 @limiter.limit("60/minute")
 def update_venue(venue_id: int, data: dict, request: Request,
                  user=Depends(get_current_user), db=Depends(get_db)):
@@ -912,8 +934,16 @@ def update_venue(venue_id: int, data: dict, request: Request,
         "arrival_time_type": data.get("arrival_time_type"),
         "arrival_no_earlier_than_hour": data.get("arrival_no_earlier_than_hour"),
         "arrival_no_earlier_than_period": data.get("arrival_no_earlier_than_period"),
-        "default_pay_dollars": data.get("default_pay_dollars"),
-        "default_pay_cents": data.get("default_pay_cents"),
+        # A single `default_pay` wins when sent: the form is one box now,
+        # and the server owns the split so the PUT and the two creation
+        # paths cannot disagree about the cents again. Blank -> NULL in
+        # both columns -> TBD everywhere.
+        "default_pay_dollars": (
+            split_default_pay(data.get("default_pay"))[0]
+            if "default_pay" in data else data.get("default_pay_dollars")),
+        "default_pay_cents": (
+            split_default_pay(data.get("default_pay"))[1]
+            if "default_pay" in data else data.get("default_pay_cents")),
         "bar_tab_details": data.get("bar_tab_details"),
         "food_tab_details": data.get("food_tab_details"),
         "notes_to_artists": data.get("notes_to_artists"),
@@ -1023,8 +1053,22 @@ def update_venue(venue_id: int, data: dict, request: Request,
             arrival_time_type = CASE WHEN :arrival_time_type_set = 1 THEN :arrival_time_type ELSE arrival_time_type END,
             arrival_no_earlier_than_hour = CASE WHEN :arrival_hour_set = 1 THEN :arrival_no_earlier_than_hour ELSE arrival_no_earlier_than_hour END,
             arrival_no_earlier_than_period = CASE WHEN :arrival_period_set = 1 THEN :arrival_no_earlier_than_period ELSE arrival_no_earlier_than_period END,
-            default_pay_dollars = COALESCE(:default_pay_dollars, default_pay_dollars),
-            default_pay_cents = COALESCE(:default_pay_cents, default_pay_cents),
+            -- CASE, not COALESCE (2026-11-20). The owner: *"default pay
+            -- on venue edit not saving blank. defaulting to 0.00"* -- and
+            -- this line was the whole reason. In this autosave NULL means
+            -- "not submitted", so a COALESCE over the bind kept the stored
+            -- value and a cleared box could never reach the column.
+            -- (No colon-word in this comment on purpose: SQLAlchemy parses
+            -- one inside a `--` comment as a real bind parameter, which is
+            -- how writing it out the obvious way broke this statement.)
+            -- Blank is a
+            -- real answer now (TBD), so it needs the same `_set` flag the
+            -- arrival fields and `notes_to_artists` already use for
+            -- exactly this: a value the venue deliberately emptied.
+            default_pay_dollars = CASE WHEN :default_pay_set = 1
+                THEN :default_pay_dollars ELSE default_pay_dollars END,
+            default_pay_cents = CASE WHEN :default_pay_set = 1
+                THEN :default_pay_cents ELSE default_pay_cents END,
             bar_tab_details = COALESCE(:bar_tab_details, bar_tab_details),
             food_tab_details = COALESCE(:food_tab_details, food_tab_details),
             -- CASE/_set rather than COALESCE, like load_in_out_details
@@ -1063,6 +1107,11 @@ def update_venue(venue_id: int, data: dict, request: Request,
         "arrival_period_set":     1 if "arrival_no_earlier_than_period" in data else 0,
         "load_in_out_details_set":1 if "load_in_out_details" in data else 0,
         "notes_to_artists_set":   1 if "notes_to_artists" in data else 0,
+        # Set when EITHER spelling is submitted: the form now sends a single
+        # `default_pay`, while an older client may still send the two
+        # columns. Both must be able to clear.
+        "default_pay_set": 1 if ("default_pay" in data
+                                 or "default_pay_dollars" in data) else 0,
     }
 )
     

@@ -766,25 +766,16 @@ def signup(request: Request, data: dict, response: Response):
             description = data.get("description", "")
             
             # v73: Parse default pay into dollars and cents
-            default_pay_str = str(data.get("default_pay", "0"))
-            try:
-                default_pay_float = float(default_pay_str)
-                default_pay_dollars = int(default_pay_float)
-                # `round`, not `int` (2026-11-20). Binary float is already short of
-                # the decimal the venue typed -- 300.07 arrives as 300.0699999... --
-                # so truncating the cents stored 6 instead of 7. Verified against the
-                # real schema: $300.07 in, 300/6 out; $250.29 -> 28; $100.57 -> 56.
-                # The PUT path binds the two integers the form already sends and has
-                # always been right, so creation and editing disagreed about the
-                # figure that then prefills every gig this venue posts.
-                default_pay_cents = round((default_pay_float - default_pay_dollars) * 100)
-                # A rounded 100 is a whole dollar, not a hundred cents.
-                if default_pay_cents >= 100:
-                    default_pay_dollars += default_pay_cents // 100
-                    default_pay_cents = default_pay_cents % 100
-            except:
-                default_pay_dollars = 0
-                default_pay_cents = 0
+            # ONE splitter for signup, the Add Venue modal and the edit
+            # page (2026-11-20). Three copies of the same arithmetic is how
+            # the cents truncation survived in two of them while the third
+            # was right. Blank is a real answer now -- NULL in both
+            # columns, rendered TBD -- so there is no `"0"` default here
+            # any more: that would have made every venue that skipped the
+            # field a $0 standing rate.
+            from backend.routes.venues import split_default_pay
+            default_pay_dollars, default_pay_cents = split_default_pay(
+                data.get("default_pay"))
             
             performance_frequency = data.get("performance_frequency", 30)
             capacity = data.get("capacity", 0)

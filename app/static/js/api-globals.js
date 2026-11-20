@@ -212,6 +212,68 @@
   var GF_PAY_TBD = 'TBD';
   window.GF_PAY_TBD = GF_PAY_TBD;
 
+  /* window.gfMoneyInput(el) -- constrain a pay field as it is typed.
+
+     2026-11-20, the owner: *"all of the Pay by Lineup text boxes are just
+     one text box, make sure user can only enter two digits after decimal."*
+     They were `<input type="text" inputmode="decimal">` with no limit, so
+     "200.555" was accepted and then stored rounded -- the venue typed one
+     figure and the gig carried another.
+
+     The rules, in the order they matter:
+       * EMPTY STAYS EMPTY. Blank means TBD now, so a formatter that
+         refuses to leave the box empty takes the state away -- which is
+         exactly the bug the slot pay field had ("erasing it to empty the
+         default pay on slot to shows 8").
+       * at most ONE "." and at most TWO digits after it
+       * digits and one dot only; everything else is dropped as typed
+       * commas are for READING, so they go in on blur and come out while
+         the field has focus -- a thousands separator mid-keystroke fights
+         the cursor, which is the other half of that same bug.
+
+     Deliberately NOT the ATM-style right-shift that `.slot-pay-amount`
+     uses. That one is established on the calendar where a venue types
+     fast, but it means "500" becomes "5.00", and on a profile form that
+     reads as the field mangling what you typed. */
+  function gfMoneyInput(el) {
+    if (!el) return;
+    var v = String(el.value == null ? '' : el.value).replace(/[^0-9.]/g, '');
+    var dot = v.indexOf('.');
+    if (dot !== -1) {
+      v = v.slice(0, dot + 1) + v.slice(dot + 1).replace(/\./g, '');
+      var head = v.slice(0, dot);
+      var tail = v.slice(dot + 1, dot + 3);   // at most two decimals
+      v = head + '.' + tail;
+    }
+    el.value = v;
+  }
+  /* The same value with commas, for display when the field loses focus.
+     Returns '' for empty so TBD's placeholder shows through. */
+  function gfMoneyBlur(el) {
+    if (!el) return;
+    var raw = String(el.value == null ? '' : el.value).replace(/,/g, '').trim();
+    if (raw === '' || raw === '.') { el.value = ''; return; }
+    var n = Number(raw);
+    if (isNaN(n)) { el.value = ''; return; }
+    var dec = raw.indexOf('.') !== -1 ? raw.split('.')[1].length : 0;
+    el.value = n.toLocaleString('en-US', {
+      minimumFractionDigits: Math.min(dec, 2), maximumFractionDigits: 2 });
+  }
+  /* Attach both to a field, once. Idempotent so a re-render cannot
+     double-bind. */
+  function gfBindMoneyInput(el) {
+    if (!el || el.dataset.gfMoneyBound === '1') return;
+    el.dataset.gfMoneyBound = '1';
+    el.addEventListener('input', function () { gfMoneyInput(el); });
+    el.addEventListener('blur', function () { gfMoneyBlur(el); });
+    el.addEventListener('focus', function () {
+      el.value = String(el.value || '').replace(/,/g, '');
+    });
+  }
+  window.gfMoneyInput = gfMoneyInput;
+  window.gfMoneyBlur = gfMoneyBlur;
+  window.gfBindMoneyInput = gfBindMoneyInput;
+
   /* window.gfPayText(value) -- a raw pay figure as a human reads it.
 
      The three-state rule for the callers that format a bare number

@@ -458,8 +458,13 @@ def test_an_unpriced_slot_reopens_empty_not_as_zero():
         + ' var payDollars = p.dollars, payCents = p.cents;'
         + ' ' + chooser
         + ' return _formatPayAmount(useDollars, useCents);};')();
-      const noDefault = mk({default_pay_dollars: 0, default_pay_cents: 0});
+      // NULL is "no standing rate"; a stored 0 is a FREE standing rate.
+      // 2026-11-20: this fixture passed 0 for "none", which was right
+      // while Default Pay was two boxes that could not express blank. It
+      // is one box now and blank stores NULL, so 0 means what it says.
+      const noDefault = mk({default_pay_dollars: null, default_pay_cents: null});
       const withDefault = mk({default_pay_dollars: 200, default_pay_cents: 0});
+      const freeDefault = mk({default_pay_dollars: 0, default_pay_cents: 0});
       const probeOne = (f) => ({
         new_slot:    f(null, true),
         stored_tbd:  f(null, false),
@@ -473,13 +478,23 @@ def test_an_unpriced_slot_reopens_empty_not_as_zero():
       console.log(JSON.stringify({
         no_default: probeOne(noDefault),
         with_default: probeOne(withDefault),
+        free_default: probeOne(freeDefault),
       }));
     """
     res = subprocess.run(["node", "-e", probe], capture_output=True,
                          text=True, timeout=60)
     assert res.returncode == 0, res.stderr
     got = json.loads(res.stdout)
-    nd, wd = got["no_default"], got["with_default"]
+    nd, wd, fd = got["no_default"], got["with_default"], got["free_default"]
+
+    # A venue with a FREE standing rate is not a venue with none. This is
+    # the distinction the single Default Pay box made expressible, and the
+    # reason `getDefaultSlotPay` stopped inferring "0 means unset".
+    assert fd["new_slot"] == "0.00", fd
+    assert nd["new_slot"] == "", nd
+    assert fd["stored_tbd"] == "", (
+        "a slot stored as unpriced must stay unpriced even at a venue "
+        "whose standing rate is free")
 
     # A brand-new slot takes the venue's standing Default Pay, or nothing
     # when the venue has none. This is the case '' is reserved for.
@@ -658,7 +673,8 @@ def test_the_editor_sends_an_empty_ladder_only_when_it_shows_empty_boxes():
     ("300.07", 300, 7),
     ("250.29", 250, 29),
     ("100.57", 100, 57),
-    # Unchanged cases.
+    # A typed ZERO is a figure and stays one -- a charity standing rate is
+    # an answer, which is the whole point of the three states.
     ("0", 0, 0),
     ("200", 200, 0),
     ("200.5", 200, 50),
@@ -666,32 +682,154 @@ def test_the_editor_sends_an_empty_ladder_only_when_it_shows_empty_boxes():
     ("1234.99", 1234, 99),
     # A rounded 100 is a whole dollar, not a hundred cents.
     ("99.995", 100, 0),
+    # The form sends what the venue sees, commas and all.
+    ("1,200.07", 1200, 7),
+    ("$250.29", 250, 29),
+    # BLANK is not a figure: NULL in both columns, rendered TBD.
+    ("", None, None),
+    ("   ", None, None),
+    (None, None, None),
+    ("abc", None, None),
 ])
 def test_a_venues_default_pay_keeps_the_cents_it_typed(typed, dollars, cents):
     """Both creation paths truncated instead of rounding, so a venue that
     typed $300.07 was stored at $300.06 -- and that figure then prefills
-    every gig they post, which is what the artist is advertised and what the
-    venue is charged. The PUT path binds the two integers the form already
-    sends and has always been right, so creation and editing disagreed.
+    every gig they post, which is what the artist is advertised and what
+    the venue is charged. The PUT path binds the two integers the form
+    sends and had always been right, so creation and editing disagreed.
 
-    The arithmetic is tested rather than the route, because both routes run
-    the same three lines and the next copy should fail this too."""
+    One splitter now owns it, which is the real fix: three copies of the
+    same arithmetic is how the truncation survived in two of them while
+    the third was correct."""
+    from backend.routes.venues import split_default_pay
+    assert split_default_pay(typed) == (dollars, cents)
+
+
+def test_all_three_default_pay_paths_use_the_one_splitter():
+    """Signup, the Add Venue modal's `create_venue`, and the edit page's
+    PUT. A fourth copy of the arithmetic is the thing to refuse."""
     import re as _re
-    srcs = {
-        "auth.signup": (ROOT / "backend/routes/auth.py").read_text(),
-        "venues.create_venue": (ROOT / "backend/routes/venues.py").read_text(),
-    }
-    for name, src in srcs.items():
-        assert "default_pay_cents = round(" in src, (
-            f"{name} no longer rounds the cents")
-        assert "default_pay_cents = int((default_pay_float" not in src, (
-            f"{name} truncates the cents again")
+    for rel in ("backend/routes/auth.py", "backend/routes/venues.py"):
+        src = (ROOT / rel).read_text()
+        code = "\n".join(l for l in src.split("\n")
+                          if not l.strip().startswith("#"))
+        assert "split_default_pay" in code, f"{rel} does not use the splitter"
+        # No file may re-derive the cents itself.
+        assert not _re.search(r"default_pay_cents\s*=\s*(int|round)\(", code), (
+            f"{rel} has its own copy of the cents arithmetic again")
 
-    # And the arithmetic itself, exactly as both paths run it.
-    f = float(typed)
-    d = int(f)
-    c = round((f - d) * 100)
-    if c >= 100:
-        d += c // 100
-        c = c % 100
-    assert (d, c) == (dollars, cents), f"{typed} -> {d}/{c}"
+
+def test_a_blank_default_pay_leaves_both_columns_null(db):
+    """Blank means TBD, and TBD is NULL -- not 0, which would read as a
+    charity standing rate and prefill every new gig at $0.00."""
+    from backend.routes.venues import split_default_pay
+    d, c = split_default_pay("")
+    assert (d, c) == (None, None)
+
+    db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
+                    "email, password_hash, is_admin) VALUES "
+                    "(9970, 'T', 'B', 'blankpay@example.com', 'x', 'false')"))
+    db.execute(text("""INSERT INTO venues (id, user_id, venue_name,
+                              default_pay_dollars, default_pay_cents)
+                       VALUES (9970, 9970, 'Blank Pay Room', :d, :c)"""),
+               {"d": d, "c": c})
+    db.commit()
+    row = dict(db.execute(text("""SELECT default_pay_dollars, default_pay_cents
+                                    FROM venues WHERE id = 9970""")
+                          ).mappings().first())
+    assert row["default_pay_dollars"] is None, row
+    assert row["default_pay_cents"] is None, row
+    # And that is what the gig editor prefills from, so a new slot opens TBD.
+    assert gp.default_pay_cents(db, 9970) is None
+
+
+# ── clearing a ladder ─────────────────────────────────────────────────
+
+def test_an_empty_ladder_clears_the_rungs(db):
+    """2026-11-20, the owner: *"Draft gig on Dec 1, can't change pay to TBD,
+    doesn't save values when reopening..."*
+
+    The ladder was the half of that no amount of work on the pay field could
+    have fixed. `save_ladder` early-returned on an empty ladder, so emptying
+    every fee box ran no UPDATE at all -- a silent no-op. Gig 775 sat on
+    four $800 rungs with `pay IS NULL`, so `has_ladder` was true and
+    `range_text` answered "$800.00" for a night the venue had cleared. There
+    was no way to un-price a gig from the form.
+
+    The key's PRESENCE is the signal, not its truthiness. Absent means "I am
+    not talking about the ladder"; `{}` means "there is no ladder"."""
+    db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
+                    "email, password_hash, is_admin) VALUES "
+                    "(9930, 'C', 'L', 'clear@example.com', 'x', 'false')"))
+    db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name) "
+                    "VALUES (9930, 9930, 'Clearable Room')"))
+    db.execute(text("""INSERT INTO gigs (id, venue_id, date, pay, status,
+                              is_multi_slot, artist_type, band_formats,
+                              pay_solo, pay_duo, pay_trio, pay_full_band)
+                       VALUES (9930, 9930, '2099-08-08', NULL, 'open', 1,
+                               'Live Band', 'Solo,Duo,Trio,Full Band',
+                               80000, 80000, 80000, 80000)"""))
+    db.commit()
+
+    cols = "pay_solo, pay_duo, pay_trio, pay_full_band"
+    read = lambda: dict(db.execute(  # noqa: E731
+        text(f"SELECT {cols} FROM gigs WHERE id = 9930")).mappings().first())
+
+    # Gig 775's exact shape: rungs with no flat figure behind them.
+    before = read()
+    assert before["pay_full_band"] == 80000
+    assert gp.has_ladder(before) is True
+    assert gp.range_text({**before, "artist_type": "Live Band",
+                          "band_formats": "Solo,Duo,Trio,Full Band",
+                          "pay": None}) == "$800.00"
+
+    # NO key: says nothing. The rungs must survive -- an edit that never
+    # mentions the ladder must not wipe one.
+    gp.save_ladder(db, 9930, 9930, {"title": "unrelated edit"})
+    db.commit()
+    assert read() == before, "an edit that said nothing about pay wiped it"
+
+    # EMPTY key: says there is no ladder.
+    gp.save_ladder(db, 9930, 9930, {"pay_ladder": {}})
+    db.commit()
+    after = read()
+    assert all(v is None for v in after.values()), after
+    # NULL, not 0: zeros would leave the gig pricing every lineup at free.
+    assert gp.has_ladder(after) is False
+    assert gp.range_text({**after, "artist_type": "Live Band",
+                          "band_formats": "Solo,Duo,Trio,Full Band",
+                          "pay": None}) is None
+    row = {**after, "pay": None}
+    assert format_pay_summary_with_sign(row) == gp.PAY_TBD
+
+    # And a real ladder still writes.
+    gp.save_ladder(db, 9930, 9930, {"pay_ladder": {"Full Band": "500"}})
+    db.commit()
+    assert read()["pay_full_band"] == 50000
+
+
+def test_the_editor_sends_an_empty_ladder_only_when_it_shows_empty_boxes():
+    """The backend reads the key's presence, so the form has to be precise
+    about when it sends one. A slot showing NO fee boxes -- a DJ, a Door
+    Split slot, a slot with no lineup ticked -- has no opinion about the
+    ladder and must not wipe one the venue set on a day the slot looked
+    different."""
+    import json
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        pytest.skip("node not available")
+    script = ROOT / "tests/js/gig_pay_ladder_dom.js"
+    res = subprocess.run(["node", str(script)], capture_output=True,
+                         text=True, timeout=120)
+    if "Cannot find module 'jsdom'" in (res.stderr or ""):
+        pytest.skip("jsdom not installed")
+    assert res.returncode == 0, res.stdout[-3000:] + res.stderr[-2000:]
+    # The DOM suite owns the cases; this just refuses to let it be skipped
+    # silently, which is how a vacuous pass would look.
+    assert "clears the ladder" in res.stdout, (
+        "the DOM suite no longer covers clearing a ladder")
+
+
+# ── the cents a venue typed ───────────────────────────────────────────
+

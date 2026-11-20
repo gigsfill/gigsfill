@@ -719,31 +719,49 @@ def published_range_cents(gig_row, slot_row=None):
 # ── the venue's rate card ─────────────────────────────────────────────────
 
 def rate_card_enabled(db, venue_id) -> bool:
-    """Is the venue's rate card switched ON?
+    """Always True. The switch is gone (2026-11-20).
 
-    2026-11-20. Asked separately from whether it holds values, because
-    the owner needed those to be different things: *"if they do have
-    values in here, but they uncheck the option, the option should be
-    off. the values can be stored but we don't use them."*
+    It existed for about twelve hours, to let a venue park stored fees
+    without using them:
 
-    Before this the form's checkbox was derived from `bool(rate_card)`,
-    so "off" and "empty" were one state and the only way to turn it off
-    was to delete the venue's prices.
+        *"if they do have values in here, but the uncheck the option, the
+        option should be off. the values can be stored but we don't use
+        them."*
 
-    Unreadable reads as OFF. That is the conservative direction here: a
-    venue falls back to its single Default Pay, which is the behavior
-    every venue had before rate cards existed.
+    The owner then asked the better question:
+
+        *"why did we implement the option ... why not just always have this
+        available, Default pay is fine, but the user always has the
+        individual pay areas available if they want to use them"*
+
+    Right, and the duplication was the whole problem. A blank cell already
+    means "use Default Pay" -- the form says so -- so the switch was a
+    SECOND way to say the same thing, and two ways to say one thing is what
+    produced the "$0 under Full Band" bug: the checkbox was derived from
+    `bool(rate_card)`, so "off" and "empty" were one state.
+
+    One rule per field now: a cell with a figure prices that lineup, a
+    blank cell falls back to Default Pay, and a blank Default Pay is TBD.
+    To stop using a fee you clear it.
+
+    Kept as a function returning True, rather than deleted, because
+    `rate_card()` and the rate-card GET both read it and a stub is one
+    line of indirection against a rewrite of their call sites. The
+    `venues.rate_card_enabled` column is likewise left in place and
+    ignored -- dropping a column means rebuilding the table on SQLite, and
+    nothing reads it any more.
     """
-    try:
-        raw = db.execute(
-            text("SELECT rate_card_enabled FROM venues WHERE id = :v"),
-            {"v": int(venue_id)}
-        ).scalar()
-    except Exception as err:
-        logger.warning("rate_card_enabled unreadable for venue %s: %s",
-                       venue_id, err)
-        return False
-    return str(raw or "0").strip() in ("1", "true", "True")
+    return True
+
+
+def set_rate_card_enabled(db, venue_id, enabled):
+    """No-op. See `rate_card_enabled` for why the switch is gone.
+
+    Kept so `set_rate_card` and the rate-card PUT need no edit at their
+    call sites, and so a future caller that reaches for it is told rather
+    than silently writing a column nothing reads.
+    """
+    return None
 
 
 def rate_card(db, venue_id, include_disabled=False):
@@ -767,8 +785,10 @@ def rate_card(db, venue_id, include_disabled=False):
     switched off.
     """
     out = {}
-    if not include_disabled and not rate_card_enabled(db, venue_id):
-        return out
+    # No gate: `rate_card_enabled` is always True now and `include_disabled`
+    # is vestigial. Left in the signature because four callers pass it and
+    # the parameter is harmless; see `rate_card_enabled`.
+
     try:
         rows = db.execute(
             text("""SELECT artist_type, lineup, pay_cents
@@ -1592,17 +1612,13 @@ def set_rate_card(db, venue_id, cells):
     does stop that lineup being offered on future gigs rather than leaving a
     stale figure behind. Caller commits.
 
-    **Writing prices switches the card ON.** That is what saving cells has
-    always meant, and before `rate_card_enabled` existed it was the only
-    thing the checkbox could mean. Without this, every caller that is not
-    the edit page's PUT -- `create_venue` most of all -- stores a card the
-    venue can never price from, which is the reported bug inverted: the
-    venue fills in Solo/Duo/Trio/Full Band at signup and the site ignores
-    all four.
-
-    Clearing the card (an empty `cells`) leaves the switch ALONE rather
-    than turning it off, so that this function never answers a question
-    only `set_rate_card_enabled` was asked.
+    **There is no switch to set.** For about twelve hours on 2026-11-20
+    this function also turned the card ON when it wrote a cell, because
+    otherwise `create_venue` stored a signup venue's rungs and priced from
+    none of them. The switch is gone now -- a blank cell already means
+    "use Default Pay", so it was a second way to say the same thing --
+    which makes that whole class of half-written state impossible rather
+    than handled.
     """
     vid = int(venue_id)
     _wrote = False
@@ -1628,5 +1644,6 @@ def set_rate_card(db, venue_id, cells):
         )
         _wrote = True
 
-    if _wrote:
-        set_rate_card_enabled(db, vid, True)
+    # `_wrote` is kept because callers read nothing from it but a future one
+    # might want to know whether anything landed; it no longer flips a flag.
+    return _wrote

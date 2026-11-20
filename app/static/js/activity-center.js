@@ -644,90 +644,104 @@ class ActivityCenter {
     }
   }
   
+  /* Approve / Deny a preferred-status request from the Activity Center.
+     2026-11-20, the owner: *"not sure Approve/Deny buttons work on artist
+     asking for preferred status."*
+
+     They did nothing visible, and there were FOUR silent exits in each of
+     the two near-identical handlers this replaces:
+
+       1. `if (response.ok)` with no else -- a 403 or 500 on the lookup
+          ended the click with no sign.
+       2. `artists.find(...)` not found, with no else. This is the one that
+          actually fired: notification 1613 is a `preferred_request` for an
+          artist whose `preferred_artists` row no longer exists, so the
+          lookup came back empty and the button was inert forever.
+       3. **The approve/deny PUT's own response was never read.** Worse
+          than silence: the code went on to DELETE the notification and
+          reload, so a failed approval made the request disappear as though
+          it had been handled.
+       4. A `catch` that only reached the console.
+
+     Now: one path, the house `apiGetSafe`/`apiPutSafe` helpers (which
+     surface FastAPI's `detail` instead of a generic message), the PUT
+     checked before anything is deleted, and a stale request cleared with
+     an explanation rather than left as a button that cannot work. */
+  async _resolvePreferred(artistId, venueId, action) {
+    const label = action === 'approve' ? 'Approve' : 'Deny';
+    const get = window.apiGetSafe
+      || (async (u) => (await fetch(u, { credentials: 'include' })).json());
+    const put = window.apiPutSafe
+      || (async (u) => (await fetch(u, { method: 'PUT',
+                                         credentials: 'include' })).json());
+    try {
+      const artists = await get(
+        `/api/venues/${venueId}/preferred-artists-with-gigs`);
+      const artist = (artists || []).find(
+        (a) => String(a.artist_id) === String(artistId));
+
+      if (!artist || !artist.preferred_id) {
+        // The request is gone -- withdrawn, or already resolved elsewhere,
+        // or the row was removed with the artist. The notification is the
+        // only thing left, and it carries buttons that can never work, so
+        // say what happened and clear it.
+        await this._dropPreferredRequestNotification(artistId, venueId);
+        await this.loadNotifications();
+        this.showResultModal('other',
+          'That request is no longer open — it may have been withdrawn or '
+          + 'already answered. The notification has been cleared.');
+        return;
+      }
+
+      // Read the result BEFORE touching the notification.
+      await put(`/api/preferred-artists/${artist.preferred_id}/${action}`);
+
+      await this._dropPreferredRequestNotification(artistId, venueId);
+      await this.loadNotifications();
+      if (window.myArtists) {
+        await myArtists.loadArtists();
+        myArtists.render();
+      }
+      this.showResultModal('success',
+        action === 'approve'
+          ? `${artist.artist_name || 'That artist'} is now a preferred artist.`
+          : `${artist.artist_name || 'That artist'}'s request was denied.`);
+    } catch (error) {
+      console.error(`${label} preferred failed:`, error);
+      // The backend's own reason, not "something went wrong". The
+      // notification is deliberately NOT deleted: the request is still
+      // open, so the buttons must stay.
+      this.showResultModal('error',
+        (error && error.message)
+          ? `Couldn't ${label.toLowerCase()} that request: ${error.message}`
+          : `Couldn't ${label.toLowerCase()} that request. Please try again.`);
+    }
+  }
+
+  async _dropPreferredRequestNotification(artistId, venueId) {
+    const notif = this.notifications.find(
+      (n) => n.notification_type === 'preferred_request'
+        && String(n.artist_id) === String(artistId)
+        && String(n.venue_id) === String(venueId));
+    if (!notif) return;
+    try {
+      await fetch(`/api/notifications/${notif.id}`,
+                  { method: 'DELETE', credentials: 'include' });
+    } catch (e) {
+      // A notification that outlives its request is cosmetic; the decision
+      // itself has already been saved by the caller.
+      console.error('could not clear the request notification:', e);
+    }
+  }
+
   async approvePreferred(artistId, venueId) {
-    try {
-      // Find the preferred_artists record
-      const response = await fetch(`/api/venues/${venueId}/preferred-artists-with-gigs`, {
-        credentials: 'include'
-      });
-      if (response.ok) {
-        const artists = await response.json();
-        const artist = artists.find(a => a.artist_id === artistId);
-        if (artist && artist.preferred_id) {
-          const approveResponse = await fetch(`/api/preferred-artists/${artist.preferred_id}/approve`, {
-            method: 'PUT',
-            credentials: 'include'
-          });
-          
-          // v73: Delete the preferred_request notification
-          const requestNotif = this.notifications.find(n => 
-            n.notification_type === 'preferred_request' && 
-            n.artist_id === artistId && 
-            n.venue_id === venueId
-          );
-          if (requestNotif) {
-            await fetch(`/api/notifications/${requestNotif.id}`, {
-              method: 'DELETE',
-              credentials: 'include'
-            });
-          }
-          
-          // v73: FORCE reload notifications and My Artists
-          await this.loadNotifications();
-          
-          if (window.myArtists) {
-            await myArtists.loadArtists();
-            myArtists.render();
-          }
-        }
-      }
-    } catch (error) {
-      console.error('❌ v73: Error approving preferred artist:', error);
-    }
+    return this._resolvePreferred(artistId, venueId, 'approve');
   }
-  
+
   async denyPreferred(artistId, venueId) {
-    try {
-      // Find the preferred_artists record
-      const response = await fetch(`/api/venues/${venueId}/preferred-artists-with-gigs`, {
-        credentials: 'include'
-      });
-      if (response.ok) {
-        const artists = await response.json();
-        const artist = artists.find(a => a.artist_id === artistId);
-        if (artist && artist.preferred_id) {
-          const denyResponse = await fetch(`/api/preferred-artists/${artist.preferred_id}/deny`, {
-            method: 'PUT',
-            credentials: 'include'
-          });
-          
-          // v73: Delete the preferred_request notification
-          const requestNotif = this.notifications.find(n => 
-            n.notification_type === 'preferred_request' && 
-            n.artist_id === artistId && 
-            n.venue_id === venueId
-          );
-          if (requestNotif) {
-            await fetch(`/api/notifications/${requestNotif.id}`, {
-              method: 'DELETE',
-              credentials: 'include'
-            });
-          }
-          
-          // v73: FORCE reload notifications and My Artists
-          await this.loadNotifications();
-          
-          if (window.myArtists) {
-            await myArtists.loadArtists();
-            myArtists.render();
-          }
-        }
-      }
-    } catch (error) {
-      console.error('❌ v73: Error denying preferred artist:', error);
-    }
+    return this._resolvePreferred(artistId, venueId, 'deny');
   }
-  
+
   async acceptEntityInvite(token, notificationId) {
     try {
       const response = await fetch(`/api/invitations/${token}/accept-existing`, {

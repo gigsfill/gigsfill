@@ -892,21 +892,26 @@ document.addEventListener("DOMContentLoaded", async () => {
        -- or EMPTY strings when the venue has not set one, which is what
        puts TBD in a new slot's pay field.
 
-       `venues.default_pay_dollars` is `DEFAULT 0`, so a venue that never
-       touched it is indistinguishable from one that typed a zero. Zero is
-       read as unset HERE, and as a real price on a gig, and the asymmetry
-       is deliberate: a standing rate of free is not a thing a venue has,
-       while a free NIGHT is -- the owner's charity gig. A venue that wants
-       one types the zero on that gig, where it means what it says.
+       NULL is unset; ZERO is a figure. 2026-11-20: this used to read a
+       stored zero as unset, because `default_pay_dollars` is `DEFAULT 0`
+       and the field was two boxes that could not express blank. It is one
+       box now and blank stores NULL, so the inference is gone and the
+       three states finally mean the same thing here as everywhere else:
+       a venue that types 0 has a free standing rate, and a venue that
+       leaves it blank has none.
 
-       Returning '' rather than '0' is the whole mechanism; a zero here
-       would prefill every new slot at Aztec with a price nobody set. */
-    const _dollars = venueData ? (venueData.default_pay_dollars || 0) : 0;
-    const _cents = venueData ? (venueData.default_pay_cents || 0) : 0;
-    if (!_dollars && !_cents) return { dollars: '', cents: '' };
+       Consequence worth knowing: a venue whose Default Pay was stored as
+       0 BEFORE blank was expressible will now prefill new slots at $0.00
+       rather than TBD. Clearing the box on Venue Edit fixes it, which is
+       newly possible -- that is the whole point of the single field. */
+    const _d = venueData ? venueData.default_pay_dollars : null;
+    const _c = venueData ? venueData.default_pay_cents : null;
+    if (_d === null || _d === undefined || _d === '') {
+      return { dollars: '', cents: '' };
+    }
     return {
-      dollars: formatWithCommas(_dollars.toString()),
-      cents: _cents.toString().padStart(2, '0')
+      dollars: formatWithCommas(Number(_d).toString()),
+      cents: String(_c == null ? 0 : _c).padStart(2, '0').slice(0, 2)
     };
   }
 

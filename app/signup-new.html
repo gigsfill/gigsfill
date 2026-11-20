@@ -490,9 +490,9 @@ Venues can require this. When they do, you'll only be matched with the gig if th
 <label class="required">Default Artist Pay <span class="helper-text">Standard payment for artists at your venue</span></label>
 <div class="pay-fields">
 <span class="inline-text">$</span>
-<input id="venueDefaultPayDollars" type="text" class="pay-dollars" placeholder="500" oninput="formatPayDollars(this)" maxlength="6" />
-<span class="inline-text">.</span>
-<input id="venueDefaultPayCents" type="text" class="pay-cents" value="00" maxlength="2" oninput="formatPayCents(this)" />
+<input id="venueDefaultPayAmount" type="text" class="pay-dollars"
+       inputmode="decimal" placeholder="TBD" maxlength="12"
+       oninput="formatPayAmount(this)" style="width:150px;text-align:right;" />
 </div>
 </div>
 <div class="section-divider"></div>
@@ -624,7 +624,8 @@ Venues can require this. When they do, you'll only be matched with the gig if th
 </footer>
 
 <script src="/app/static/js/gf-modals.js?v=15"></script>
-<script src="/app/static/js/signup-new-init.js?v=10"></script>
+<script src="/app/static/js/api-globals.js?v=18"></script>
+<script src="/app/static/js/signup-new-init.js?v=12"></script>
 <script src="/app/static/js/maintenance-banner.js"></script>
 <script src="/app/static/js/sw-register.js"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>

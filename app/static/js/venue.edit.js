@@ -165,7 +165,8 @@ function bindAutosave(el, field, venueId, transform = v => v, headerEl = null, h
       
       // Strip commas from numeric fields before saving
       let valueToSave = el.value;
-      if (field === 'default_pay_dollars' || field === 'venue_size') {
+      if (field === 'default_pay' || field === 'default_pay_dollars'
+          || field === 'venue_size') {
         valueToSave = valueToSave.replace(/,/g, '');
       }
       
@@ -428,8 +429,10 @@ async function loadVenue() {
     { id: "arrival_no_earlier_than_hour", field: "arrival_no_earlier_than_hour" },
     { id: "arrival_no_earlier_than_period", field: "arrival_no_earlier_than_period" },
     { id: "load_in_out_details", field: "load_in_out_details" },
-    { id: "default_pay_dollars", field: "default_pay_dollars" },
-    { id: "default_pay_cents", field: "default_pay_cents" },
+    // Default Pay is ONE box now and is populated below, out of the two
+    // columns it still lives in. Not in this list because the list maps
+    // one input to one column, which is exactly what it stopped being.
+
     { id: "bar_tab_details", field: "bar_tab_details" },
     { id: "food_tab_details", field: "food_tab_details" },
     { id: "notes_to_artists", field: "notes_to_artists" },
@@ -449,16 +452,6 @@ async function loadVenue() {
   
     let value = venueData[field];
   
-    // FORCE cents to 2 digits on load
-    if (field === "default_pay_cents") {
-      value = value == null ? "00" : String(value).padStart(2, "0");
-    }
-    
-    // Format dollars with commas on load
-    if (field === "default_pay_dollars" && value != null) {
-      value = parseInt(value, 10).toLocaleString('en-US');
-    }
-    
     // Format venue_size with commas on load
     if (field === "venue_size" && value != null && value !== "") {
       value = parseInt(value, 10).toLocaleString('en-US');
@@ -466,6 +459,40 @@ async function loadVenue() {
   
     el.value = value ?? "";
   });
+
+  /* Default Pay: one box, and BLANK IS A REAL ANSWER (2026-11-20).
+
+     The owner: *"can Default Pay be set to TBD? I feel like if any pay
+     field is blank, it should be set to TBD. Default Pay should also."*
+     and *"should we do the same with Default Pay, combine the dollar and
+     cents?"*
+
+     It was the only split pay field left -- the nine Pay by Lineup cells
+     and the slot pay pill on the calendar are each a single input -- and
+     the split also made "blank" un-expressible: dollars empty with cents
+     "00" is not blank. The two columns stay (dropping one means rebuilding
+     the table on SQLite); the server owns the split, via
+     `venues.split_default_pay`, so the PUT and both creation paths cannot
+     disagree about the cents again.
+
+     NULL dollars means TBD and the box is left empty so its placeholder
+     shows. A stored ZERO is a figure and renders "0.00". */
+  (function initDefaultPay() {
+    const el = document.getElementById("default_pay_amount");
+    if (!el) return;
+    const d = venueData.default_pay_dollars;
+    const c = venueData.default_pay_cents;
+    if (d === null || d === undefined || d === "") {
+      el.value = "";
+    } else {
+      const cents = String(c == null ? 0 : c).padStart(2, "0").slice(0, 2);
+      el.value = Number(d).toLocaleString("en-US") + "." + cents;
+    }
+    if (window.gfBindMoneyInput) window.gfBindMoneyInput(el);
+    // `default_pay` is the single key the server splits. Sending the two
+    // columns from here would put the arithmetic back in the client.
+    bindAutosave(el, "default_pay", venueId);
+  })();
   
 
   // Set the toggle values
@@ -1502,22 +1529,33 @@ document.addEventListener("DOMContentLoaded", init);
   // the same as Default Pay; styling lives in the page's .rate-grid rules
   // rather than inline, to stay with the page if its palette changes.
   function cell(key, label, value) {
+    // `placeholder="TBD"`, not an em dash (2026-11-20). The owner: *"if any
+    // pay field is blank, it should be set to TBD."* A dash said "nothing
+    // here" without saying what nothing MEANS; TBD is the same word every
+    // other pay surface now uses for an unset figure, and a blank cell
+    // still falls back to Default Pay (which may itself be TBD).
     return (
       '<label>' +
         '<span>' + esc(label) + '</span>' +
         '<span class="rate-input-row">' +
           '<span>$</span>' +
           '<input type="text" inputmode="decimal" data-rate-key="' + esc(key) + '"' +
-          ' value="' + esc(value) + '" placeholder="—" />' +
+          ' maxlength="12" value="' + esc(value) + '" placeholder="TBD" />' +
         '</span>' +
       '</label>'
     );
   }
 
   async function initRateCard() {
-    const toggle = document.getElementById("rateCardToggle");
+    // No checkbox (2026-11-20). It existed for twelve hours, to park
+    // stored fees without using them, and then the owner asked *"why not
+    // just always have this available"* -- which is right: a blank cell
+    // already means "use Default Pay", so the switch was a second way to
+    // say the same thing, and two ways to say one thing is what produced
+    // the "$0 under Full Band" bug. The nine fields are always on screen;
+    // to stop using a fee you clear it.
     const block = document.getElementById("rateCardBlock");
-    if (!toggle || !block) return;
+    if (!block) return;
     const venueId = (window.getVenueId ? window.getVenueId() : null) ||
       new URLSearchParams(location.search).get("venue_id");
     if (!venueId) return;
@@ -1525,21 +1563,6 @@ document.addEventListener("DOMContentLoaded", init);
     const lineupWrap = document.getElementById("rateCardLineups");
     const singleWrap = document.getElementById("rateCardSingles");
     const status = document.getElementById("rateCardStatus");
-
-    toggle.addEventListener("change", () => {
-      block.classList.toggle("hidden", !toggle.checked);
-      // 2026-11-20: the checkbox is a SAVED switch now, not just a
-      // collapse. The owner: *"clicking this option off now, doesn't
-      // save. erasing all of my 0 for these fields, I can then uncheck
-      // the checkbox and it saves."*
-      //
-      // It could not save before, because the box was derived from
-      // `bool(rate_card)` -- so "off" and "no values" were the same
-      // state and the only way to express off was to delete the venue's
-      // prices. `saveCard` is declared below with `function`, so it is
-      // hoisted and reachable from here.
-      try { saveCard(); } catch (e) { console.error("rate card toggle", e); }
-    });
 
     let card;
     try {
@@ -1561,8 +1584,7 @@ document.addEventListener("DOMContentLoaded", init);
 
     // Open the section when the venue already prices by lineup, so saved
     // numbers are never hidden behind a collapsed checkbox.
-    toggle.checked = !!card.configured;
-    block.classList.toggle("hidden", !toggle.checked);
+    // Nothing to reveal: the block is never collapsed now.
 
     // Offer to apply the card to gigs that are not using it yet.
     //
@@ -1596,23 +1618,20 @@ document.addEventListener("DOMContentLoaded", init);
     // Wiping nine saved fees as a side effect of hiding them would be a
     // destructive accident waiting to happen.
     //
-    // 2026-11-20: it used to say "a venue that wants to stop pricing by
-    // lineup empties the cells", and that was the only way, because the
-    // checkbox had no stored state. The owner asked for the obvious
-    // thing instead -- *"the values can be stored but we don't use
-    // them"* -- so `venues.rate_card_enabled` is the switch and the
-    // rows are just data. When it is off the save deliberately skips
-    // the cells, since the inputs are hidden and a blank cell deletes a
-    // fee.
+    // 2026-11-20, twice over. It first said "a venue that wants to stop
+    // pricing by lineup empties the cells"; then a stored switch was added
+    // so figures could be parked unused; then the switch was removed
+    // again, because a blank cell already said it. So emptying the cells
+    // IS the way, and this time it is the only way -- no second state to
+    // disagree with the data.
     let saveTimer = null;
     let flashTimer = null;
 
     async function saveCard() {
-      const payload = { live_band: {}, single: {},
-                        // The switch itself. Without this the server
-                        // cannot tell "off" from "an older client that
-                        // only knows how to send cells".
-                        enabled: !!toggle.checked };
+      // No `enabled` key: the server's `set_rate_card_enabled` is a stub
+      // and the column is ignored. Nine cells, and a blank one deletes
+      // that fee -- which is now the only way to stop using it.
+      const payload = { live_band: {}, single: {} };
       block.querySelectorAll("[data-rate-key]").forEach((inp) => {
         const parts = inp.getAttribute("data-rate-key").split(":");
         const v = inp.value.trim();
@@ -1656,6 +1675,13 @@ document.addEventListener("DOMContentLoaded", init);
       });
     }
 
+    // Two digits after the decimal, max (2026-11-20). These were
+    // `inputmode="decimal"` with no limit, so "200.555" was accepted and
+    // then stored rounded -- the venue typed one figure and the gig
+    // carried another.
+    block.querySelectorAll("[data-rate-key]").forEach((inp) => {
+      if (window.gfBindMoneyInput) window.gfBindMoneyInput(inp);
+    });
     block.querySelectorAll("[data-rate-key]").forEach((inp) => {
       inp.addEventListener("keydown", (e) => {
         if (e.key === "Enter") { e.preventDefault(); inp.blur(); }

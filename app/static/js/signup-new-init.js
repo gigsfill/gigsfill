@@ -477,11 +477,16 @@ async function completeSignup() {
       payload.state = document.getElementById('venueState').value;
       payload.zip = document.getElementById('venueZip').value;
       payload.description = document.getElementById('venueDescription').value;
-      const payDollars = document.getElementById('venueDefaultPayDollars').value.replace(/,/g, '');
-      const payCents = document.getElementById('venueDefaultPayCents').value || '00';
-      payload.default_pay_dollars = parseInt(payDollars) || 0;
-      payload.default_pay_cents = parseInt(payCents) || 0;
-      payload.default_pay = payload.default_pay_dollars + (payload.default_pay_cents / 100);
+      // ONE field, and BLANK means TBD (2026-11-20). `default_pay` is the
+      // only key sent: `venues.split_default_pay` owns the arithmetic, so
+      // signup, the Add Venue modal and the edit page cannot disagree about
+      // the cents again -- two of the three used to truncate ($300.07
+      // stored 300/06, because binary float arrives short of the decimal).
+      // Sending '' rather than 0 is what makes a venue with no standing
+      // rate open its gigs as TBD instead of as a $0 charity rate.
+      payload.default_pay = (
+        document.getElementById('venueDefaultPayAmount').value || ''
+      ).replace(/,/g, '').trim();
       payload.performance_frequency = document.getElementById('venueFrequency').value;
       const capacityValue = document.getElementById('venueCapacity').value.replace(/,/g, '');
       payload.capacity = parseInt(capacityValue) || 0;
@@ -825,15 +830,13 @@ function formatZipCode(el) {
   el.value = el.value.replace(/[^0-9]/g, '').substring(0, 5);
 }
 
-function formatPayDollars(el) {
-  let raw = el.value.replace(/[^0-9]/g, '');
-  if (raw.length > 6) raw = raw.substring(0, 6);
-  el.value = raw.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-}
+/* `formatPayDollars` lived here until 2026-11-20. Default Pay became a single
+   box, so the two-input handlers it existed for have no inputs to
+   format. Use the shared `window.gfMoneyInput` (api-globals.js). */
 
-function formatPayCents(el) {
-  el.value = el.value.replace(/[^0-9]/g, '').substring(0, 2);
-}
+/* `formatPayCents` lived here until 2026-11-20. Default Pay became a single
+   box, so the two-input handlers it existed for have no inputs to
+   format. Use the shared `window.gfMoneyInput` (api-globals.js). */
 
 function formatFrequency(el) {
   let v = parseInt(el.value, 10);
@@ -888,4 +891,22 @@ document.addEventListener('change', function (e) {
     .some(cb => cb.value === 'Tribute');
   wrap.style.display = on ? 'block' : 'none';
   if (!on && input) input.value = '';
+});
+
+
+/* The one money field on signup. Delegates to the shared constraint in
+   api-globals.js (two decimals max, blank stays blank, commas on blur) --
+   the same helper the rate-card cells and the edit page use, so there is
+   one definition of "what a pay box accepts".
+
+   2026-11-20: replaced `formatPayDollars` + `formatPayCents`, which were
+   two handlers for two boxes. The owner: *"should we do the same with
+   Default Pay, combine the dollar and cents?"* */
+function formatPayAmount(el) {
+  if (window.gfMoneyInput) window.gfMoneyInput(el);
+}
+window.formatPayAmount = formatPayAmount;
+document.addEventListener('DOMContentLoaded', function () {
+  const el = document.getElementById('venueDefaultPayAmount');
+  if (el && window.gfBindMoneyInput) window.gfBindMoneyInput(el);
 });

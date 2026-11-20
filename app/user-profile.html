@@ -377,7 +377,7 @@
 <script src="/app/static/js/timezone-utils.js?v=2"></script>
 <script src="/app/static/js/security.js?v=2"></script>
 <script src="/app/static/js/auth.guard.js?v=5"></script>
-<script src="/app/static/js/api-globals.js?v=16"></script>
+<script src="/app/static/js/api-globals.js?v=18"></script>
 <script src="/app/static/js/email-verify-banner.js"></script>
 <script src="/app/static/js/event-delegate.js"></script>
   <script src="/app/static/js/user-dropdown.js?v=40"></script>
@@ -957,13 +957,16 @@
       <!-- Step 2: Venue Details & Requirements (from signup step4-venue) -->
       <div id="modal_venueStep2" class="modal-step-content">
         <div class="field">
-          <label class="required">Default Artist Pay <span class="helper-text">Standard payment for artists at your venue</span></label>
+          <label>Default Artist Pay <span class="helper-text">Standard payment for artists at your venue &mdash; optional</span></label>
           <div class="pay-fields">
             <span class="inline-text">$</span>
-            <input type="text" id="modal_venueDefaultPayDollars" class="pay-dollars" placeholder="500" oninput="formatModalPayDollars(this)" maxlength="6">
-            <span class="inline-text">.</span>
-            <input type="text" id="modal_venueDefaultPayCents" class="pay-cents" value="00" maxlength="2" oninput="formatModalPayCents(this)">
+            <input type="text" id="modal_venueDefaultPayAmount" class="pay-dollars"
+                   inputmode="decimal" placeholder="TBD" maxlength="12"
+                   oninput="formatModalPayAmount(this)"
+                   style="width:150px;text-align:right;">
           </div>
+          <span class="helper-text">(Leave blank and new gigs open as
+            TBD. Enter 0 for a night you are not paying for.)</span>
         </div>
         <!-- ── PAY BY LINEUP (2026-11-20) ─────────────────────────────
              The owner: *"I thought on creation we capture all that,
@@ -1124,7 +1127,7 @@
        client. Must load BEFORE user-profile.js, which renders the
        Add Artist modal's checkboxes from it. -->
   <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-  <script src="/app/static/js/user-profile.js?v=30"></script>
+  <script src="/app/static/js/user-profile.js?v=32"></script>
   <script src="/app/static/js/user-affiliate.js?v=14"></script>
   <script src="/app/static/js/band-calendar.js?v=43"></script>
   <script>

@@ -488,3 +488,244 @@ def test_the_private_artist_ical_feed_states_a_pay_line_too(db):
         "the unpriced booking has no Pay line in the artist's own feed")
     assert "$0.00" in body, "the free booking's Pay line is missing"
     assert "$200.00" in body
+
+
+# ── Default Pay: one box, and blank is an answer ──────────────────────
+
+def test_default_pay_is_one_box_on_all_three_surfaces():
+    """2026-11-20, the owner: *"should we do the same with Default Pay,
+    combine the dollar and cents?"*
+
+    It was the only split pay field left -- the nine Pay by Lineup cells
+    and the slot pay pill on the calendar are each a single input -- and
+    the split also made "blank" un-expressible: dollars empty with cents
+    "00" is not blank, so TBD could not be said at all."""
+    surfaces = {
+        "venue-edit": ("app/venue-edit.html", "default_pay_amount"),
+        "signup": ("app/signup-new.html", "venueDefaultPayAmount"),
+        "add-venue modal": ("app/user-profile.html",
+                            "modal_venueDefaultPayAmount"),
+    }
+    for name, (rel, new_id) in surfaces.items():
+        html = (ROOT / rel).read_text()
+        assert new_id in html, f"{name}: the single Default Pay box is gone"
+        for old in ("default_pay_cents\"", "DefaultPayCents",
+                    "default_pay_dollars\"", "DefaultPayDollars"):
+            assert old not in html, f"{name}: still has a split input ({old})"
+        # The placeholder is the word, so an empty box says what empty means.
+        i = html.index(new_id)
+        window = html[i:i + 400]
+        assert 'placeholder="TBD"' in window, f"{name}: {window[:160]}"
+
+
+def test_a_pay_box_accepts_at_most_two_decimals():
+    """The owner: *"all of the Pay by Lineup text boxes are just one text
+    box, make sure user can only enter two digits after decimal."* They
+    were `inputmode="decimal"` with no limit, so "200.555" was accepted and
+    then stored rounded -- the venue typed one figure and the gig carried
+    another.
+
+    One helper, `window.gfMoneyInput`, shared by the nine rate-card cells,
+    Default Pay on all three surfaces, and nothing else -- so there is one
+    definition of what a pay box accepts."""
+    if not shutil.which("node"):
+        pytest.skip("node not available")
+    probe = r"""
+      const fs = require('fs');
+      const src = fs.readFileSync('app/static/js/api-globals.js', 'utf8');
+      const grab = (n) => {
+        const i = src.indexOf('function ' + n);
+        if (i < 0) { console.error(n + ' is gone'); process.exit(2); }
+        return src.slice(i, src.indexOf('\n  }', i) + 4);
+      };
+      const f = new Function(grab('gfMoneyInput') + grab('gfMoneyBlur')
+        + ';return function(v){ var el = {value: v};'
+        + ' gfMoneyInput(el); var typed = el.value;'
+        + ' gfMoneyBlur(el); return [typed, el.value]; };')();
+      const vals = ['', '200', '200.5', '200.555', '200.5555', 'abc',
+                    '1x2', '..', '10000', '10000.99', '0', '200..5',
+                    '1,200.07', '-50'];
+      const out = {};
+      vals.forEach(function (v) { out[v] = f(v); });
+      console.log(JSON.stringify(out));
+    """
+    res = subprocess.run(["node", "-e", probe], capture_output=True,
+                         text=True, timeout=60, cwd=str(ROOT))
+    assert res.returncode == 0, res.stderr
+    got = json.loads(res.stdout)
+
+    # At most two decimals, as typed.
+    assert got["200.555"][0] == "200.55", got["200.555"]
+    assert got["200.5555"][0] == "200.55", got["200.5555"]
+    # One decimal point only.
+    assert got["200..5"][0] == "200.5", got["200..5"]
+    # EMPTY STAYS EMPTY -- blank means TBD, so a formatter that refuses to
+    # leave the box empty takes the state away.
+    assert got[""][0] == "" and got[""][1] == "", got[""]
+    assert got["abc"][0] == "", got["abc"]
+    # A real zero survives; it is a figure.
+    assert got["0"][1] == "0", got["0"]
+    # Commas are for reading: in on blur, stripped as typed.
+    assert got["10000"][1] == "10,000", got["10000"]
+    assert got["1,200.07"][1] == "1,200.07", got["1,200.07"]
+    # Nothing negative gets through -- the minus is not a digit or a dot.
+    assert got["-50"][0] == "50", got["-50"]
+
+
+def test_the_default_pay_hint_reads_like_the_rest_of_the_page():
+    """The owner: *"make this text look the same as the other text on page
+    in parenthesis, smaller font, darker."* It was a standalone
+    `.description`, and that rule was scoped to `.section-header-row` only
+    -- so it rendered as full-size upright body text while every other note
+    on the page was small, italic and muted."""
+    html = (ROOT / "app/venue-edit.html").read_text()
+    # The rule now covers a standalone one inside a card.
+    i = html.index(".content-card .description")
+    rule = html[i:html.index("}", i)]
+    assert "font-size: 0.75rem" in rule, rule
+    assert "font-style: italic" in rule, rule
+    assert "var(--text-gray)" in rule, rule
+    # And the hint itself is parenthesised with no bold, like its neighbours.
+    j = html.index("Leave blank and new gigs open as TBD")
+    hint = html[j - 60:j + 220]
+    assert 'class="description">(' in hint, hint
+    assert "<strong>" not in hint, hint
+
+
+def test_a_cleared_default_pay_actually_clears(db):
+    """2026-11-20, the owner: *"default pay on venue edit not saving blank.
+    defaulting to 0.00"*
+
+    The autosave's UPDATE is built from `COALESCE(:x, x)`, where NULL means
+    "this field was not submitted" -- so a cleared box reached the column as
+    NULL and the COALESCE kept the stored figure. Blank is a real answer
+    now, so these two columns use the `_set` flag + CASE that the arrival
+    fields and `notes_to_artists` already use for exactly this.
+
+    Driven through the real route, because the defect was in the SQL and a
+    source assertion would have passed on the old statement too."""
+    import types
+    from backend.routes import venues as venues_routes
+
+    db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
+                    "email, password_hash, is_admin) VALUES "
+                    "(9980, 'D', 'P', 'clearpay@example.com', 'x', 'false')"))
+    db.execute(text("""INSERT OR IGNORE INTO venues
+                          (id, user_id, venue_name, city, state,
+                           default_pay_dollars, default_pay_cents)
+                       VALUES (9980, 9980, 'Clear Pay Room', 'Shawnee', 'OK',
+                               200, 50)"""))
+    db.commit()
+    user = types.SimpleNamespace(id=9980, is_admin='false')
+    # A REAL Request: this endpoint carries `@limiter.limit("60/minute")`
+    # and slowapi refuses anything that is not a
+    # `starlette.requests.Request` -- and it reads it POSITIONALLY, because
+    # its `kwargs.get("request", args[idx] ...)` default is evaluated
+    # eagerly. Both facts cost a round trip here; `test_draft_gigs.py:350`
+    # records the same lesson.
+    from starlette.requests import Request as _SReq
+    req = _SReq({
+        "type": "http", "method": "PUT", "path": "/api/venues/9980",
+        "headers": [], "query_string": b"", "client": ("127.0.0.1", 0),
+        "app": types.SimpleNamespace(state=types.SimpleNamespace()),
+    })
+
+    def read():
+        return dict(db.execute(text("""SELECT default_pay_dollars AS d,
+                                              default_pay_cents AS c
+                                         FROM venues WHERE id = 9980""")
+                               ).mappings().first())
+
+    assert read() == {"d": 200, "c": 50}
+
+    # An edit that says nothing about pay must leave it alone -- that is
+    # what the COALESCE was protecting, and the fix must not break it.
+    venues_routes.update_venue(9980, {"description": "unrelated"}, req,
+                               user=user, db=db)
+    assert read() == {"d": 200, "c": 50}, "an unrelated edit changed the pay"
+
+    # A figure saves, cents intact.
+    venues_routes.update_venue(9980, {"default_pay": "300.07"}, req,
+                               user=user, db=db)
+    assert read() == {"d": 300, "c": 7}, read()
+
+    # A typed ZERO is a figure: a free standing rate.
+    venues_routes.update_venue(9980, {"default_pay": "0"}, req,
+                               user=user, db=db)
+    assert read() == {"d": 0, "c": 0}, read()
+
+    # And BLANK clears both columns -- the reported bug.
+    venues_routes.update_venue(9980, {"default_pay": ""}, req,
+                               user=user, db=db)
+    assert read() == {"d": None, "c": None}, (
+        "a cleared Default Pay did not reach the column -- the COALESCE "
+        "kept the old figure")
+
+    # Which is what the gig editor reads, so new slots open TBD.
+    assert gp.default_pay_cents(db, 9980) is None
+
+
+# ── Activity Center: Approve / Deny on a preferred-status request ─────
+
+def test_the_preferred_approve_deny_buttons_report_what_happened():
+    """2026-11-20, the owner: *"venue-create-gigs page, Activity Center, not
+    sure Approve/Deny buttons work on artist asking for preferred status."*
+
+    They did nothing visible. Four silent exits per handler, and the one
+    that fired in production was a `preferred_request` notification whose
+    `preferred_artists` row no longer exists (notification 1613): the
+    lookup came back empty, `if (artist && artist.preferred_id)` was false,
+    and the click ended with nothing on screen.
+
+    The worst of the four was different though -- the approve/deny PUT's
+    response was never read, so a FAILED approval still deleted the
+    notification and reloaded. The request vanished as though handled.
+
+    Driven under jsdom because every one of those is a path, not a string:
+    `tests/js/preferred_buttons_dom.js`."""
+    import pathlib
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        pytest.skip("node not available")
+    script = pathlib.Path("tests/js/preferred_buttons_dom.js")
+    assert script.exists()
+    res = subprocess.run(["node", str(script)], capture_output=True,
+                         text=True, timeout=120)
+    if "Cannot find module 'jsdom'" in (res.stderr or ""):
+        pytest.skip("jsdom not installed (npm install jsdom)")
+    assert res.returncode == 0, res.stdout[-3000:] + res.stderr[-2000:]
+    # The two cases that matter most, named, so a thinned suite shows up
+    # here rather than passing quietly.
+    assert "the notification is NOT deleted" in res.stdout
+    assert "the venue is TOLD, not left guessing" in res.stdout
+
+
+def test_neither_preferred_handler_can_fail_silently():
+    """The shape to refuse, not just today's instance: a handler that reads
+    `response.ok` or finds a row and then has no `else`. Both now go
+    through one `_resolvePreferred`, which uses the house
+    `apiGetSafe`/`apiPutSafe` helpers -- the ones CLAUDE.md names because
+    they surface FastAPI's `detail` instead of a generic message."""
+    import pathlib
+    js = pathlib.Path("app/static/js/activity-center.js").read_text()
+    code = "\n".join(l for l in js.split("\n")
+                     if not l.strip().startswith("//")
+                     and not l.strip().startswith("*")
+                     and not l.strip().startswith("/*"))
+
+    # One path, not two copies.
+    assert code.count("_resolvePreferred(artistId, venueId") >= 2, (
+        "approve and deny must share one path")
+    assert "apiPutSafe" in code and "apiGetSafe" in code, (
+        "the preferred handlers must use the error-surfacing helpers")
+    # Every exit reports. The old code had a bare `catch` that only logged.
+    body = code[code.index("async _resolvePreferred"):]
+    body = body[:body.index("\n  async _dropPreferred")]
+    assert body.count("showResultModal") >= 3, (
+        "each exit from _resolvePreferred must tell the venue something; "
+        "found " + str(body.count("showResultModal")))
+    # And the PUT is awaited before anything is deleted.
+    assert body.index("apiPutSafe") < body.index("_dropPreferredRequest"), (
+        "the notification must not be cleared before the PUT is known to "
+        "have succeeded -- that is what made a failed approval look handled")

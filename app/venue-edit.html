@@ -110,7 +110,13 @@
       margin: 0;
     }
     
-    .section-header-row .description {
+    /* `.description` was scoped to the header row only, so a standalone
+       one further down a card rendered as full-size upright body text --
+       which is what the Default Pay hint looked like when it was added
+       (2026-11-20). Scoped to the card so every parenthesised note on this
+       page reads the same: small, italic, muted. */
+    .section-header-row .description,
+    .content-card .description {
       font-size: 0.75rem;
       font-style: italic;
       color: var(--text-gray);
@@ -535,11 +541,11 @@
 <script src="/app/static/js/security.js?v=2"></script>
 <script src="/app/static/js/event-delegate.js"></script>
   <script src="/app/static/js/auth.guard.js?v=5"></script>
-  <script src="/app/static/js/api-globals.js?v=16"></script>
+  <script src="/app/static/js/api-globals.js?v=18"></script>
   <script src="/app/static/js/time-format.js"></script>
   <script src="/app/static/js/city-autocomplete.js?v=3"></script>
   <script src="/app/static/js/gf-modals.js?v=15"></script>
-  <script defer src="/app/static/js/venue.edit.js?v=29"></script>
+  <script defer src="/app/static/js/venue.edit.js?v=31"></script>
   
 <style>
     .hero-btn {
@@ -888,12 +894,28 @@
         <h2>Default Pay</h2>
         <span class="description">(Default pay amount for new gigs)</span>
       </div>
+      <!-- ONE box, and blank MEANS TBD (2026-11-20). The owner: *"can
+             Default Pay be set to TBD? I feel like if any pay field is
+             blank, it should be set to TBD. Default Pay should also."* and
+             *"all of the Pay by Lineup text boxes are just one text box ...
+             should we do the same with Default Pay, combine the dollar and
+             cents?"*
+
+             Two boxes was the odd one out: the nine Pay by Lineup cells and
+             the slot pay pill on the calendar are each a single field with
+             the ATM-style formatter, so Default Pay was the only place a
+             venue had to tab between dollars and cents. The split also made
+             "blank" ambiguous -- dollars empty with cents "00" is not
+             blank. One field, and empty is empty. -->
       <div class="pay-fields">
         <span>$</span>
-        <input id="default_pay_dollars" type="text" inputmode="numeric" placeholder="0" class="pay-dollars" />
-        <span>.</span>
-        <input id="default_pay_cents" type="text" inputmode="numeric" pattern="[0-9]{2}" maxlength="2" placeholder="00" class="pay-cents" />
+        <input id="default_pay_amount" type="text" inputmode="decimal"
+               maxlength="12" placeholder="TBD" class="pay-dollars"
+               style="width:150px;text-align:right;" />
       </div>
+      <span class="description">(Leave blank and new gigs open as TBD
+        &mdash; no price set yet. Enter 0 for a night you are not paying
+        for.)</span>
 
     </div>
 
@@ -915,14 +937,15 @@
         <span class="description">(Optional — applies to new gigs and any open gig nobody has booked yet)</span>
       </div>
 
-      <div class="inline-row">
-        <label for="rateCardToggle" style="cursor:pointer;">
-          <input type="checkbox" id="rateCardToggle" style="vertical-align:middle;margin-right:6px;" />
-          Set different pay per lineup and act type
-        </label>
-      </div>
-
-      <div id="rateCardBlock" class="hidden" style="margin-top:10px;">
+      <!-- The checkbox is gone (2026-11-20). It existed for twelve hours,
+           to park stored fees without using them -- then the owner asked
+           *"why not just always have this available"*, which is the right
+           question: a blank cell already means "use Default Pay", so the
+           switch was a SECOND way to say the same thing. Two ways to say
+           one thing is what produced the "$0 under Full Band" bug, where
+           the checkbox was derived from `bool(rate_card)` and "off" and
+           "empty" were one state. To stop using a fee, clear it. -->
+      <div id="rateCardBlock" style="margin-top:10px;">
         <div class="section-header-row" style="margin-bottom:6px;">
           <h2>Live Band</h2>
           <span class="description">(blank = use your Default Pay)</span>

@@ -16,13 +16,9 @@ function formatPhoneNumber(value) {
 }
 
 // v86: Modal format functions matching signup-new.html
-function formatModalPayDollars(input) {
-  let value = input.value.replace(/[^0-9]/g, '');
-  if (value) {
-    value = parseInt(value).toLocaleString();
-  }
-  input.value = value;
-}
+/* `formatModalPayDollars` lived here until 2026-11-20. Default Pay became a single
+   box, so the two-input handlers it existed for have no inputs to
+   format. Use the shared `window.gfMoneyInput` (api-globals.js). */
 
 // City autocomplete - calls API for city suggestions
 async function searchCities(query, datalistId) {
@@ -42,15 +38,9 @@ async function searchCities(query, datalistId) {
   }
 }
 
-function formatModalPayCents(input) {
-  let value = input.value.replace(/[^0-9]/g, '');
-  if (value.length === 1) {
-    value = '0' + value;
-  } else if (value.length > 2) {
-    value = value.substring(0, 2);
-  }
-  input.value = value;
-}
+/* `formatModalPayCents` lived here until 2026-11-20. Default Pay became a single
+   box, so the two-input handlers it existed for have no inputs to
+   format. Use the shared `window.gfMoneyInput` (api-globals.js). */
 
 function formatModalCapacity(input) {
   let value = input.value.replace(/[^0-9]/g, '');
@@ -1752,8 +1742,7 @@ function closeAddVenueModal() {
   document.getElementById('modal_venueState').value = '';
   document.getElementById('modal_venueZip').value = '';
   document.getElementById('modal_venueDescription').value = '';
-  document.getElementById('modal_venueDefaultPayDollars').value = '';
-  document.getElementById('modal_venueDefaultPayCents').value = '00';
+  document.getElementById('modal_venueDefaultPayAmount').value = '';
   document.getElementById('modal_venueFrequency').value = '';
   document.getElementById('modal_venueCapacity').value = '';
   document.getElementById('modal_venueHasStage').value = '0';
@@ -1885,21 +1874,29 @@ function toggleModalArrivalDetails() {
 
 // v86: Submit Venue Modal - Updated for signup-new.html fields
 async function submitVenueModal() {
-  // v86: Get dollars and cents separately
-  const dollarsStr = document.getElementById('modal_venueDefaultPayDollars').value.replace(/,/g, '');
-  const centsStr = document.getElementById('modal_venueDefaultPayCents').value || '00';
+  // ONE field, and BLANK means TBD (2026-11-20). The owner: *"if any pay
+  // field is blank, it should be set to TBD. Default Pay should also."*
+  // Sent as a single `default_pay` string -- `venues.split_default_pay`
+  // owns the arithmetic, so signup, this modal and the edit page cannot
+  // disagree about the cents again (two of the three used to truncate:
+  // $300.07 stored 300/06, because binary float arrives short of the
+  // decimal).
+  const payStr = document.getElementById('modal_venueDefaultPayAmount')
+    .value.replace(/,/g, '').trim();
   const frequency = document.getElementById('modal_venueFrequency').value;
   const capacityStr = document.getElementById('modal_venueCapacity').value.replace(/,/g, '');
   
-  if (!dollarsStr || !capacityStr) {
+  // Default Pay dropped out of this check: blank is a real answer now
+  // (TBD), so demanding it would deny the one state a ticketing venue
+  // wants. Capacity is still required.
+  if (!capacityStr) {
     showVenueModalError('Please fill in all required fields');
     return;
   }
   
-  // Compute pay as dollars (backend expects dollars, not cents)
-  const dollars = parseInt(dollarsStr) || 0;
-  const cents = parseInt(centsStr) || 0;
-  const defaultPayDollars = dollars + (cents / 100);
+  // Pass the typed string through untouched, empty included. Parsing it
+  // here is what put the cents arithmetic in three places.
+  const defaultPayDollars = payStr;
   
   // v86: Define has_stage first, then use it
   const hasStage = parseInt(document.getElementById('modal_venueHasStage').value) || 0;
@@ -2301,3 +2298,14 @@ function showProfileDuplicateModal(dupData) {
 }
 
 
+
+
+/* The Add Venue modal's one money field (2026-11-20). Delegates to the
+   shared constraint in api-globals.js -- two decimals max, blank stays
+   blank, commas on blur -- which the nine rate-card cells and the venue
+   edit page also use, so there is one definition of what a pay box
+   accepts. Replaced `formatModalPayDollars` + `formatModalPayCents`. */
+function formatModalPayAmount(el) {
+  if (window.gfMoneyInput) window.gfMoneyInput(el);
+}
+window.formatModalPayAmount = formatModalPayAmount;
