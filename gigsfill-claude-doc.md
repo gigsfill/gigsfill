@@ -8,6 +8,41 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-20g (draft gigs, finished: the modal, the colour, and a clickable list):**
+
+  Four follow-ups on Phase 0's UI, all from the owner using it. Grouped because the colour one is worth reading as a sequence rather than a result.
+
+  **1. The Edit Gig modal now reports draft state.** *"it doesn't show the save as draft button as highlighted as clicked ... there should be a banner saying this is an unpublished gig ... maybe we have a new button at the bottom that says publish this gig ... so the venue user can publish one gig at a time."* The checkbox reflects state, a notice names it, and **Publish This Gig** appears for a draft only, hitting the same `POST /api/gigs/{id}/publish` the bulk route uses.
+
+  Two decisions inside that: the checkbox is **read-only on an existing gig** (there it reports state, and the thing that changes state is the button — two lookalike controls behaving differently, one on Save and one immediately, is the bug avoided; and un-ticking would have to mean un-publishing, which the server refuses once anyone has engaged); and the state is **reset for a new gig**, not just reflected for an existing one, because one modal serves create and edit. That reset is not in the request — it is the leak the Hold and recurring resets immediately beside it already exist to prevent. Extracted as `_applyDraftModalState(gig)` so it can be driven in jsdom; `openGigModal` itself is far too entangled to load in a test.
+
+  **2. A draft never offers a blast.** *"I created a gig and chose to set it as draft ... it brought up the blast option. This shouldn't happen."* Worse than cosmetic: that prompt's purpose is to email nearby artists about a gig they cannot see or book, and the server already refused to send it, so the prompt offered an impossible action. Fixed on **both** create paths — the identical fix for HELD gigs had to be applied twice, its own comment reading *"same gap as the recurring-create path"*, and the recurring path matters more here because the workflow is 52 drafts at once.
+
+  **3. The colour, in four revisions.** This started as *"what do you think about making draft gigs that are currently showing black ... blink black ... Remember, I'm colorblind."*
+
+  **Blinking was argued against and the reasons held.** All three pulses on that page (`gig-approval-pulse-venue`, `gig-blast-pulse-venue`, `gig-contract-pulse`) mean *someone is waiting on you*; a draft means the opposite. The workflow is 52 drafts at once, so 52 blinking cells during exactly the task drafts exist for. And the page's own `prefers-reduced-motion` rule disables animation outright, so a blink-only cue reaches nobody with that setting. `animation: none` is asserted so it cannot drift back.
+
+  The fill, measured (WCAG relative luminance — contrast is arithmetic, which is the one thing verifiable in this environment without a browser):
+
+  | version | vs empty cell | vs `.gig.started` | text |
+  |---|---|---|---|
+  | v1 `rgba(100,116,139,.30)` | **1.41:1** | **1.31:1** | — |
+  | v2 `#f8fafc → #e2e8f0` | ~17:1 | ~15:1 | 16:1 |
+  | v3 `#64748b` | 4.1:1 | 3.4:1 | 4.8:1 (white) |
+  | **v4 `#7c8ba1`** (shipped) | **5.67:1** | **4.67:1** | **5.16:1** (dark) |
+
+  v1 was mine and the owner was right to call it black: it barely read as a bubble and merged with "already started". v2 measured beautifully and was rejected on sight as *"too bright"* — **a cue nobody wants to look at is not a cue**, which is the part a contrast number cannot tell you. The bounds are now written into the CSS so the next adjustment does not rediscover them: darker than `#55637a` drops vs `.started` to 2.7:1 and v1's merge returns; `#94a3b8` and paler is luminance-**identical** to `.gig.open`'s green (1.01:1).
+
+  **The pair no colour fixes, named rather than hidden:** that green sits mid-ramp (L=0.364), so any mid grey lands near it, and `.gig.open` sets `color:#000` too — so neither fill nor text colour separates draft from open. **The word DRAFT does.** That is why the text label is the first of the three non-colour channels (text, lightness, texture) and not treated as decoration.
+
+  Then: *"the banner at the top shouldn't be fully colored maybe just outline it in the same color"* — after the shared fill was tried. The shared cue is the dashed `#7c8ba1` **edge**, scaling with the surface: a bubble is small and needs a fill to read as an object on a dark calendar; a full-width banner with a pale fill dominates an otherwise dark page. The real payoff is that both banners keep the theme's own `--text` / `--text-gray` — the filled version forced six hand-picked colours, and `--text-gray` on a pale fill is ~1.2:1. The amber "date passed" marker went the same way (1.45:1 on the pale fill) and is bold text now.
+
+  **4. Every row in the expanded list opens that gig.** It calls `openGigModal(g)` — the exact call a calendar bubble's click handler makes, on the same cache object — so a row cannot open a different modal than a bubble does. `<button>` elements for keyboard reach.
+
+  **Two testing notes worth more than the features.** First, the row handler wraps its call in try/catch, so the jsdom test **had** to stub `openGigModal`: without it the click throws a ReferenceError, the catch swallows it, and a test checking only "the click did not blow up" passes having verified nothing. It asserts the spy fires, receives THAT row's gig by object identity, and that every row opens its own — which is what catches the closure-capture bug where all rows open the first gig. Second, the contrast test computes ratios from the stylesheet with a helper checked against black-on-white = 21:1, so the thresholds mean something; and a bug in that test's own regex (`#(?:...{3}|...{6})` matched `#647` out of `#64748b`) failed **closed**, reporting a contrast problem that did not exist — the safe direction, but still the wrong answer.
+
+  Mutants caught across these: the reset removed, the button shown unconditionally, the recurring path losing its draft check, the invisible fill, one step too dark, dark text on a dark fill, the banner filled solid again, its edge drifting off the bubble's colour, rows back to divs, every row opening the same gig, and the handler never attached. Full suite **2854 passed**. `venue.create-gigs.js?v=292`.
+
 - **2026-11-20f (no ACH venue could ever be charged; and a platform bug was striking the venue for it):**
 
   From production, reported as a side note: *"venue demo is using bank account, not credit card"* — with Stripe's `The PaymentMethod provided (us_bank_account) is not allowed for this PaymentIntent`.
