@@ -125,6 +125,41 @@ def repertoire_text(value):
     return ", ".join(repertoire_list(value))
 
 
+def repertoire_text_with_tribute(value, tribute_to):
+    """Display text with the tribute credit folded in: `Covers, Tribute
+    (Tom Petty)`.
+
+    2026-11-20, the owner: *"When Venues create gigs and click Tribute as
+    an option, when a band that matches that, we can automatically put
+    what they typed in for this. Artist never has to type it again, we
+    have it on their Artist Edit or New Artist sign up."*
+
+    Which is exactly right, and it is why the venue's gig editor has no
+    tribute text box and should never grow one: a venue ticks Tribute to
+    say what it is looking for, and the NAME is a fact about the act that
+    got booked. The act types it once, on its own profile, and every
+    description of the night it plays picks it up from there.
+
+    Inline rather than a new detail row on purpose: `{{repertoire}}` is
+    one row in the email templates, and a new row would need a place in
+    `tools/normalize_template_rows.py` ORDER plus every template that
+    carries the lineup block. The credit belongs to the word Tribute
+    anyway.
+
+    Degrades quietly. An act with no name yet reads plain `Tribute` --
+    `_clean_repertoire` refuses to store that combination now, but rows
+    written before this, and any future path that bypasses the route,
+    must still render.
+    """
+    picked = repertoire_list(value)
+    name = str(tribute_to or "").strip()
+    if not name or REPERTOIRE_TRIBUTE not in picked:
+        return ", ".join(picked)
+    return ", ".join(
+        f"{REPERTOIRE_TRIBUTE} ({name})" if p == REPERTOIRE_TRIBUTE else p
+        for p in picked)
+
+
 def repertoire_overlaps(gig_value, artist_value):
     """Does this act's repertoire satisfy what the gig asked for?
 
@@ -1162,9 +1197,15 @@ def _repertoire_for_email(_q, gig_id, gig_d, slot_d, artist_id):
     """
     try:
         if artist_id:
-            row = _q("SELECT repertoire FROM artists WHERE id = ?",
-                     (int(artist_id),), ("repertoire",))
-            picked = repertoire_text((row or {}).get("repertoire"))
+            # `tribute_to` comes along, so a booked tribute act names who
+            # it is a tribute TO without the venue ever typing it (the
+            # owner, 2026-11-20). Both columns or neither: selecting one
+            # and reading the other is the `.get()`-returns-None trap
+            # CLAUDE.md names, and it would read as "no tribute credit".
+            row = _q("SELECT repertoire, tribute_to FROM artists WHERE id = ?",
+                     (int(artist_id),), ("repertoire", "tribute_to"))
+            picked = repertoire_text_with_tribute(
+                (row or {}).get("repertoire"), (row or {}).get("tribute_to"))
             if picked:
                 return picked
             # Fall through: an act that has not answered yet still gets a

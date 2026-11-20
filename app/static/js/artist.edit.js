@@ -694,6 +694,24 @@ async function loadArtist() {
           <input type="text" id="tribute_to" maxlength="${_REP.TRIBUTE_MAXLEN}"
                  placeholder="${_REP.TRIBUTE_PLACEHOLDER}"
                  style="width:100%; max-width:360px; padding:8px 10px; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.2); border-radius:6px; color:var(--text-white,#fff); font-size:0.85rem;">
+          <!-- Tribute needs a name (2026-11-20, the owner: "make sure
+               where the artist chooses Tribute as a Repertoire, the text
+               box that opens, make sure we force them to put an entry in
+               here. Everywhere").
+
+               A VISIBLE message, not only a silent isValid() false. This
+               page's existing gate calls lockPage(true), which sets a
+               page-locked class that no stylesheet defines -- so an
+               invalid state here otherwise looks exactly like a saved
+               one. The blinking Lineup block is the page's only other
+               feedback and it is nowhere near this box.
+
+               No backticks or dollar-braces in this comment: it sits
+               inside a template literal. -->
+          <div id="tributeToError"
+               style="display:none; margin-top:6px; font-size:0.78rem; color:#fca5a5;">
+            Who is the tribute to? This is what venues see on the gigs you play.
+          </div>
         </div>
       </div>` : '';
 
@@ -759,11 +777,28 @@ async function loadArtist() {
     // has stopped doing.
     const tributeWrap = document.getElementById('tributeToWrap');
     const tributeInput = document.getElementById('tribute_to');
+    function tributeOn() {
+      return !!_REP && getSelectedRepertoire().indexOf(_REP.TRIBUTE) !== -1;
+    }
+    /* Tribute needs a name (2026-11-20). The server refuses the pair too
+     * -- `artists._clean_repertoire` -- because this value is what the
+     * VENUE side reads back: a gig tagged Tribute names who it is a
+     * tribute to from the booked act's own `tribute_to`, so a blank here
+     * becomes a blank on a flyer, an email and a contract. */
+    function tributeOk() {
+      return !tributeOn() || !!(tributeInput && tributeInput.value.trim());
+    }
     function syncTributeBox() {
       if (!tributeWrap || !_REP) return;
-      const on = getSelectedRepertoire().indexOf(_REP.TRIBUTE) !== -1;
+      const on = tributeOn();
       tributeWrap.style.display = on ? 'block' : 'none';
       if (!on && tributeInput) tributeInput.value = '';
+      const err = document.getElementById('tributeToError');
+      if (err) err.style.display = tributeOk() ? 'none' : 'block';
+      if (tributeInput) {
+        tributeInput.style.borderColor = tributeOk()
+          ? 'rgba(255,255,255,0.2)' : 'rgba(239,68,68,0.6)';
+      }
     }
     // 2026-11-19, the owner: *"it should be required, (select at least
     // one)"*. So the page locks until Repertoire is set, exactly as it
@@ -779,7 +814,10 @@ async function loadArtist() {
     function isValid() {
       return getSelectedFormats().length > 0
           && getSelectedStyles().length > 0
-          && getSelectedRepertoire().length > 0;
+          && getSelectedRepertoire().length > 0
+          // Ticking Tribute and naming nobody is as incomplete as ticking
+          // nothing at all, and the server refuses it either way.
+          && tributeOk();
     }
 
     // Set current value
@@ -880,9 +918,13 @@ async function loadArtist() {
     });
   
     if (tributeInput) {
+      // The message has to clear as they type, or an artist who fixes the
+      // box still sees it told they did not.
+      tributeInput.addEventListener("input", syncTributeBox);
       // Saves on blur rather than per keystroke: the pill handler already
       // sends it, this is for the artist who only edits the name.
       tributeInput.addEventListener("change", async () => {
+        syncTributeBox();
         if (!isValid()) return;
         await saveArtistType(artistId, {
           artist_type: "Live Band",

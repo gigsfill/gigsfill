@@ -8,6 +8,45 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-20w (a trashcan on a settled preferred record; Tribute needs a name):**
+
+  ### Aztec / Fridays Past, reset
+
+  > *"erase from the db that Fridays Past is revoked from Aztec. put it back to the state as if Fridays Past never asked, aztec never revoked, etc..."*
+
+  One row: `preferred_artists #32` (venue 21, artist 1, `revoked`, carrying the request note). Deleted, after a `conn.backup()` to `/opt/gigsfill/backups/pre-preferred-reset-20261120-223344.db`. A sweep of every table with both a `venue_id` and an `artist_id` found nothing else for that pair, and the notifications were already gone — the Activity Center resolve path deletes them. Fridays Past keeps its preferred row at its other venue and all 19 booked slots. The admin audit entries are left alone: a forensic log that can be edited to match the story is not a log.
+
+  ### The trashcan
+
+  > *"maybe on venue page, My Artists tab, under 'preferred status revoked/banned', on each row we should give the venue user a delete/trashcan button so they can remove artists they don't want to see there anymore?"*
+
+  `DELETE /api/preferred-artists/{id}`, behind a 🗑️ on revoked and denied rows. What the endpoint is really about is the two states it **refuses**, each naming the button to use instead:
+
+  * **pending** — a question waiting on this venue. Sweeping it leaves the artist waiting forever on an answer that no longer exists anywhere. *Deny* is how you say no, and Deny tells them.
+  * **approved** — a live permission. Deleting the row strips booking access with no email, no notification and no trace on the artist's side. *Revoke* is the door, and Revoke tells them.
+
+  A refusal that only said "cannot remove" would send the venue back to a screen where every option looks identical, so both 409s name the artist and the button. Deleting an id that is already gone returns `deleted: 0` rather than raising — a double-click on a trashcan must not throw a red modal.
+
+  It is a hard delete, which is the point: the artist may ask again and the venue should see a fresh request rather than a resurrected argument. Nothing else is touched — the gigs they played, their notifications and their standing at other venues are their history, and a venue tidying its own list does not get to edit it (`test_forget_preferred_record.py` asserts all three survive). This is the second code path in the app that hard-deletes a `preferred_artists` row, so it logs `preferred_delete_by_venue` with a `before` payload, like `ban_artist` does.
+
+  **No trashcan on a banned row**, deliberately: a ban deletes the preferred row, so the ban *is* the only record. A trashcan there would either lie or silently unban. "Remove Ban" already says exactly what it does, and the jsdom test pins that the banned row offers that and not this.
+
+  ### Tribute needs a name, and the venue never types it
+
+  > *"make sure where the artist chooses Tribute as a Repertoire, the text box that opens, make sure we force them to put an entry in here. Everywhere...When Venues create gigs and click Tribute as an option, when a band that matches that, we can automatically put what they typed in for this. Artist never has to type it again..."*
+
+  The second half is already the design and is now pinned by a test: the venue's slot editor carries Tribute as a repertoire **pill** — a filter — and collects no free text. `test_tribute_needs_a_name.py` fails if `tribute_to` ever appears in `venue.create-gigs.js`, because a "helpful" box there would become a second source of truth disagreeing with the act's own profile.
+
+  What was missing was the name actually surfacing. `gig_pay.repertoire_text_with_tribute` folds the credit into the existing Repertoire row — `Covers, Tribute (Tom Petty)` — and `_repertoire_for_email` now selects `tribute_to` alongside `repertoire` (both columns or neither: selecting one and reading the other is the `.get()`-returns-None trap, and it would read as "no credit"). Inline rather than a new detail row, because a new row would need a place in `tools/normalize_template_rows.py` ORDER and in every template carrying the lineup block.
+
+  And the first half, four gates deep. `signup-new-init.js` took whatever was in the box, blank included; `artist.edit.js` autosaved a blank happily; the Add Artist modal already refused it. All three now refuse it with one wording, and underneath them `artists._clean_repertoire` refuses the pair — **judged against the stored row**, because the editors autosave one field at a time: `repertoire` can arrive with Tribute while `tribute_to` is absent *because it was set last week*, and `tribute_to` can be cleared on its own while the stored repertoire still says Tribute. Both are the same error; only the second needs the stored row to see it.
+
+  The visible half matters on `artist.edit.js` in particular. Its existing gate calls `lockPage(true)`, which sets a `page-locked` class that **no stylesheet defines** — so an invalid state there looks exactly like a saved one, and the blinking Lineup block is the page's only other feedback. The tribute box gets its own red line and border beside it, clearing as they type. (That dead `page-locked` class is still worth fixing on its own; it is in the open list.)
+
+  No migration: the owner confirmed no artist has Tribute ticked today.
+
+  Doc sections updated: this changelog.
+
 - **2026-11-20v (the Add Artist modal uses the gig modals' pills):**
 
   > *"New artist sign up popup....Let's use the same bubbles we use on the Gig modals, so user clicks and highlights each bubble, so the look is consistent, it'll look better on this page too. If you need to widen this modal to fit the Styles on one line, do it. Then, change 'We bring our own PA / equipment' to 'We have our own sound equipment'"*

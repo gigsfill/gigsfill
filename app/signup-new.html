@@ -339,10 +339,22 @@ textarea { min-height: 60px !important; max-height: 80px; }
 <span>Tribute</span>
 </label>
 </div>
+<!-- Tribute needs a name (2026-11-20, the owner: "make sure where the
+     artist chooses Tribute as a Repertoire, the text box that opens, make
+     sure we force them to put an entry in here. Everywhere"). The venue
+     never types this: a gig tagged Tribute names who it is a tribute to
+     from the booked act's own `tribute_to`, so a blank here is a blank on
+     a flyer, an email and a contract. Enforced in three places -- this
+     page, artist.edit.js, the Add Artist modal -- and underneath all of
+     them in `artists._clean_repertoire`, which refuses the pair. -->
 <div id="tributeToFieldWrap" style="display: none; margin-top: 10px;">
-<label for="tribute_to">Tribute to</label>
+<label class="required" for="tribute_to">Tribute to (required)</label>
 <input id="tribute_to" name="tribute_to" type="text" maxlength="120"
        placeholder="e.g. Tom Petty, Fleetwood Mac"/>
+<div id="tributeToError"
+     style="display:none; margin-top:6px; font-size:0.78rem; color:#fca5a5;">
+Who is the tribute to? This is what venues see on the gigs you play.
+</div>
 </div>
 </div>
 <!-- Styles. Order and values mirror gf-taxonomy.js GF_STYLES, which is
@@ -625,7 +637,7 @@ Venues can require this. When they do, you'll only be matched with the gig if th
 
 <script src="/app/static/js/gf-modals.js?v=15"></script>
 <script src="/app/static/js/api-globals.js?v=18"></script>
-<script src="/app/static/js/signup-new-init.js?v=12"></script>
+<script src="/app/static/js/signup-new-init.js?v=13"></script>
 <script src="/app/static/js/maintenance-banner.js"></script>
 <script src="/app/static/js/sw-register.js"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>

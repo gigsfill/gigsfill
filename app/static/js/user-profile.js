@@ -1549,6 +1549,13 @@ function _modalSyncTribute() {
   if (wrap) wrap.style.display = on ? 'block' : 'none';
   var box = document.getElementById('modal_tributeTo');
   if (box && !on) box.value = '';
+  if (box && !on) box.style.borderColor = '';
+  if (box && !box._gfTribWatch) {
+    box._gfTribWatch = true;
+    box.addEventListener('input', function () {
+      if (box.value.trim()) box.style.borderColor = '';
+    });
+  }
 }
 
 // v80: Toggle band formats and styles for artist modal
@@ -1648,7 +1655,14 @@ async function submitArtistModal() {
     if (checkedRep.some(cb => cb.value === _TRIB)) {
       tributeTo = (document.getElementById('modal_tributeTo')?.value || '').trim();
       if (!tributeTo) {
-        showArtistModalError('Who is the tribute to?');
+        // One wording across the three editors and the server
+        // (2026-11-20). The name is what the VENUE side reads back: a gig
+        // tagged Tribute fills its tribute line from the booked act's own
+        // `tribute_to`, so a blank here is a blank on a flyer, an email
+        // and a contract.
+        showArtistModalError('Who is the tribute to? Tribute acts need a name.');
+        const _tb = document.getElementById('modal_tributeTo');
+        if (_tb) { _tb.style.borderColor = 'rgba(239,68,68,0.6)'; _tb.focus(); }
         return;
       }
     }

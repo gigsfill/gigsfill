@@ -393,6 +393,55 @@ class MyArtists {
     );
   }
 
+  async forgetPreferred(preferredId, artistName) {
+    /* The trashcan on a revoked / denied row.
+     *
+     * 2026-11-20, the owner: *"on each row we should give the venue user a
+     * delete/trashcan button so they can remove artists they don't want to
+     * see there anymore?"*
+     *
+     * It deletes the preferred-artist RECORD and nothing else. Past gigs,
+     * contracts and the artist's own notifications are their history; a
+     * venue tidying its own list does not get to edit that. The server
+     * refuses a pending or approved row with a message saying which button
+     * to use instead, and `apiDeleteSafe` is what surfaces that message.
+     */
+    const safeName = (artistName || '').replace(/[<>&"']/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'})[c]);
+    window.showStyledModal(
+      'Remove From This List',
+      `<div class="gf-notice gf-notice--warning" style="margin-bottom:14px;">Remove <strong>${safeName}</strong> from your Revoked/Banned list?</div>` +
+      `<p>This clears the record of the request and your decision. Any gigs they have played at your venue are unaffected, and they can ask to be a preferred artist again later.</p>`,
+      [
+        { text: 'Cancel', style: 'ghost' },
+        {
+          text: 'Remove', style: 'danger',
+          onClick: async () => {
+            try {
+              if (window.apiDeleteSafe) {
+                await window.apiDeleteSafe(`/api/preferred-artists/${preferredId}`);
+              } else {
+                const r = await fetch(`/api/preferred-artists/${preferredId}`,
+                                      { method: 'DELETE', credentials: 'include' });
+                if (!r.ok) throw new Error(await r.text());
+              }
+              window.closeAllModals();
+              await this.loadArtists();
+              this.render();
+            } catch (error) {
+              console.error('Error removing preferred record:', error);
+              window.showErrorModal('Remove Failed',
+                (error && error.message)
+                  ? `Could not remove this artist: ${error.message}`
+                  : 'Could not remove this artist. Please try again.');
+            }
+            return false;
+          }
+        },
+      ],
+      { tone: 'warning' }
+    );
+  }
+
   async revokePreferred(artistId, preferredId, artistName) {
     const safeName = (artistName || '').replace(/[<>&"']/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'})[c]);
     window.showStyledModal(
@@ -788,6 +837,7 @@ class MyArtists {
               ${_canRate}
               <button onclick="event.stopPropagation(); myArtists.approveArtist(${artist.preferred_id})" class="btn" style="padding: 3px 10px; font-size: 0.7rem; background: #22c55e; border: 1px solid #22c55e; line-height: 1.4; font-weight: 500;" title="Approve as Preferred Artist — they can book your gigs directly">Approve</button>
               <button onclick="event.stopPropagation(); myArtists.banArtist(${_aid_safe}, '${_aname_a}')" class="btn" style="padding: 3px 10px; font-size: 0.7rem; background: #7f1d1d; border: 1px solid #ef4444; color: #fca5a5; line-height: 1.4; font-weight: 500;" title="Ban artist from ever booking a gig at this venue">🚫 Ban</button>
+              <button onclick="event.stopPropagation(); myArtists.forgetPreferred(${artist.preferred_id}, '${_aname_a}')" class="btn ghost" style="padding: 3px 8px; font-size: 0.8rem; line-height: 1.4;" title="Remove from this list — clears the request and your decision. Past gigs are unaffected and they can ask again.">🗑️</button>
             ` : status === 'approved' ? `
               ${_msgBtn}
               ${_canRate}

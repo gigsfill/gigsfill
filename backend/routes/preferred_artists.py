@@ -1870,6 +1870,86 @@ def revoke_preferred_artist(id: int, request: Request, db=Depends(get_db), user=
     return {"ok": True}
 
 
+@router.delete("/api/preferred-artists/{id}")
+@limiter.limit("20/minute")
+def forget_preferred_artist(id: int, request: Request, db=Depends(get_db),
+                            user=Depends(get_current_user)):
+    """Remove a settled preferred-artist record from the venue's list.
+
+    2026-11-20, the owner: *"maybe on venue page, My Artists tab, under
+    'preferred status revoked/banned', on each row we should give the venue
+    user a delete/trashcan button so they can remove artists they don't
+    want to see there anymore?"*
+
+    Only a **settled** row can go: `revoked` or `denied`. The other two
+    states are refused on purpose, and the refusal says which and why:
+
+      * `pending` is a question waiting on this venue. Sweeping it would
+        leave the artist waiting forever on an answer that no longer exists
+        anywhere -- Deny is the way to say no, and it tells them.
+      * `approved` is a live permission. Deleting the row silently strips
+        booking access with no notice to the artist; Revoke is the door,
+        and it emails them.
+
+    The row is really gone, not tombstoned, which is the point: the artist
+    may ask again afterwards, and the venue sees a fresh request rather
+    than a resurrected argument. Nothing else is touched -- past gigs,
+    contracts and the artist's own notifications are their history, and a
+    venue tidying its own list does not get to edit it.
+    """
+    row = db.execute(
+        text("""SELECT pa.id, pa.venue_id, pa.artist_id, pa.status,
+                       a.name AS artist_name
+                  FROM preferred_artists pa
+                  JOIN artists a ON a.id = pa.artist_id
+                 WHERE pa.id = :id"""),
+        {"id": id}
+    ).mappings().first()
+    if not row:
+        # Already gone. Idempotent on purpose: a double-click on a
+        # trashcan must not raise a red modal at the venue.
+        return {"ok": True, "deleted": 0}
+
+    from backend.utils import check_venue_access
+    check_venue_access(db, row["venue_id"], user.id)
+
+    status = (row["status"] or "").lower()
+    if status == "pending":
+        raise HTTPException(
+            409, f"{row['artist_name']} is still waiting on your answer. "
+                 f"Use Deny to turn the request down — that tells them.")
+    if status == "approved":
+        raise HTTPException(
+            409, f"{row['artist_name']} is currently a preferred artist. "
+                 f"Use Revoke first; deleting the record would remove "
+                 f"their booking access without telling them.")
+    if status not in ("revoked", "denied"):
+        raise HTTPException(409, f"Cannot remove a '{status}' record.")
+
+    # Audit trail. This is the second code path that hard-deletes a
+    # preferred_artists row (ban_artist is the other), so log it with the
+    # `before` payload for the same reason.
+    try:
+        from backend.utils import log_admin_action
+        log_admin_action(
+            db, user, "preferred_delete_by_venue",
+            target_table="preferred_artists", target_id=row["id"],
+            before=dict(row),
+            metadata={"venue_id": int(row["venue_id"]),
+                      "artist_id": int(row["artist_id"]),
+                      "artist_name": row["artist_name"],
+                      "status": status},
+        )
+    except Exception:
+        pass
+
+    db.execute(text("DELETE FROM preferred_artists WHERE id = :id"), {"id": id})
+    db.commit()
+    logger.info("[PREFERRED] venue %s removed %s record #%s (artist %s)",
+                row["venue_id"], status, row["id"], row["artist_id"])
+    return {"ok": True, "deleted": 1, "artist_id": row["artist_id"]}
+
+
 @router.put("/api/preferred-artists/{id}/override")
 async def update_preferred_artist_override(id: int, request: Request, db=Depends(get_db), user=Depends(get_current_user)):
     """Update pay/frequency overrides for a preferred artist"""

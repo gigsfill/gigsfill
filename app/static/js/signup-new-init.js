@@ -461,8 +461,28 @@ async function completeSignup() {
         }
         payload.repertoire = checkedRep.map(cb => cb.value).join(',');
         if (checkedRep.some(cb => cb.value === 'Tribute')) {
+          // 2026-11-20, the owner: *"make sure where the artist chooses
+          // Tribute as a Repertoire, the text box that opens, make sure we
+          // force them to put an entry in here. Everywhere."*
+          //
+          // It used to take whatever was in the box, blank included. The
+          // name is what the VENUE side reads back -- a gig tagged Tribute
+          // fills its tribute line from the booked act's own `tribute_to`
+          // -- so an unnamed tribute act becomes a blank on a flyer, in an
+          // email and on a contract, with nobody left to ask.
           const _ti = document.getElementById('tribute_to');
-          payload.tribute_to = _ti ? _ti.value.trim() : '';
+          const _tv = _ti ? _ti.value.trim() : '';
+          if (!_tv) {
+            const _te = document.getElementById('tributeToError');
+            if (_te) _te.style.display = 'block';
+            if (_ti) {
+              _ti.style.borderColor = 'rgba(239,68,68,0.6)';
+              _ti.focus();
+            }
+            showError('Who is the tribute to? Tribute acts need a name.');
+            return;
+          }
+          payload.tribute_to = _tv;
         }
       }
       // Jul 1 2026: MC-type equipment opt-in on signup.
@@ -891,6 +911,20 @@ document.addEventListener('change', function (e) {
     .some(cb => cb.value === 'Tribute');
   wrap.style.display = on ? 'block' : 'none';
   if (!on && input) input.value = '';
+  // Unticking Tribute takes its error with it.
+  const err = document.getElementById('tributeToError');
+  if (err && !on) err.style.display = 'none';
+  if (input && !on) input.style.borderColor = '';
+});
+
+// The error clears as they type, or an artist who fixes the box is still
+// told they did not.
+document.addEventListener('input', function (e) {
+  if (!e.target || e.target.id !== 'tribute_to') return;
+  const err = document.getElementById('tributeToError');
+  const ok = !!e.target.value.trim();
+  if (err) err.style.display = ok ? 'none' : err.style.display;
+  e.target.style.borderColor = ok ? '' : e.target.style.borderColor;
 });
 
 

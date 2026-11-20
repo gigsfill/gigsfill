@@ -34,17 +34,34 @@ def _default_booking_contact(db, user_id: int) -> str:
 # -----------------------------
 # CREATE (WITH ARTIST TYPE)
 # -----------------------------
-def _clean_repertoire(repertoire, tribute_to):
+def _clean_repertoire(repertoire, tribute_to,
+                     current_repertoire=None, current_tribute_to=None):
     """Normalize a repertoire payload to `(repertoire, tribute_to)`.
 
-    Three jobs. It canonicalises against `gig_pay.REPERTOIRE_OPTIONS`, so
+    Four jobs. It canonicalises against `gig_pay.REPERTOIRE_OPTIONS`, so
     a stray value cannot be stored and then silently fail to match on the
     other side of the blast filter. It returns `None` for "not supplied"
     and `""` for "deliberately cleared", because the UPDATE uses
-    `COALESCE(:x, x)` and those two have to stay distinguishable. And it
+    `COALESCE(:x, x)` and those two have to stay distinguishable. It
     drops `tribute_to` unless `Tribute` is actually selected -- otherwise
     an act that ticks Tribute, names somebody, then unticks it keeps a
     tribute credit on their public profile for a show they do not do.
+
+    And **Tribute requires a name.** 2026-11-20, the owner: *"make sure
+    where the artist chooses Tribute as a Repertoire, the text box that
+    opens, make sure we force them to put an entry in here. Everywhere."*
+    The reason it has to be here rather than only in the three editors:
+    this is the value the VENUE side reads back. A gig tagged Tribute
+    fills its tribute line from the booked act's `tribute_to`, so an
+    artist who ticked Tribute and typed nothing becomes a tribute act to
+    nobody -- a blank on a flyer, in an email and on a contract, with no
+    one left to ask.
+
+    `current_*` are the stored row, needed because the editors autosave
+    one field at a time: `repertoire` can arrive with Tribute in it while
+    `tribute_to` is absent because it was already set, and `tribute_to`
+    can be cleared on its own while the stored repertoire still says
+    Tribute. Both are the same error and both are refused.
     """
     from backend.services.gig_pay import REPERTOIRE_TRIBUTE, repertoire_list
 
@@ -66,6 +83,19 @@ def _clean_repertoire(repertoire, tribute_to):
     # not in it. If repertoire was not supplied we cannot know.
     if picked is not None and REPERTOIRE_TRIBUTE not in picked:
         trib_out = ""
+        return rep_out, trib_out
+
+    # Tribute needs a name. Resolved against the stored row for whichever
+    # half of the pair this request did not send.
+    eff_picked = picked if picked is not None else repertoire_list(
+        current_repertoire or "")
+    eff_trib = (trib_out if trib_out is not None
+                else str(current_tribute_to or "").strip())
+    if REPERTOIRE_TRIBUTE in eff_picked and not eff_trib:
+        raise HTTPException(
+            400, "Who is the tribute to? Tribute acts need a name "
+                 "(for example \"Tom Petty\") — it goes on the gigs you "
+                 "get booked for.")
     return rep_out, trib_out
 
 
@@ -728,8 +758,17 @@ def update_artist(artist_id: int, data: dict, user=Depends(get_current_user), db
             raise HTTPException(400, str(e))
         _tips[_key] = "" if _norm is None else _norm
 
-    _rep_upd, _trib_upd = _clean_repertoire(data.get("repertoire"),
-                                           data.get("tribute_to"))
+    # The stored pair, so a one-field autosave is judged against what is
+    # already there rather than against the gap in this request.
+    _rep_now = db.execute(
+        text("SELECT COALESCE(repertoire, '') AS repertoire, "
+             "COALESCE(tribute_to, '') AS tribute_to "
+             "FROM artists WHERE id = :aid"), {"aid": artist_id}
+    ).mappings().first() or {}
+    _rep_upd, _trib_upd = _clean_repertoire(
+        data.get("repertoire"), data.get("tribute_to"),
+        current_repertoire=_rep_now.get("repertoire"),
+        current_tribute_to=_rep_now.get("tribute_to"))
 
     db.execute(
         text("""

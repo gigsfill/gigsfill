@@ -97,6 +97,18 @@ function build(roster) {
   });
   w.apiGetSafe = async () => roster;
   w.apiPutSafe = async () => ({ ok: true });
+  /* The trashcan goes through `showStyledModal`, which lives on the page
+     rather than in this file. Stubbed to press the destructive button, so
+     the test exercises the handler and not a dialog. */
+  w.deleted = [];
+  w.apiDeleteSafe = async (url) => { w.deleted.push(String(url)); return { ok: true }; };
+  w.closeAllModals = () => {};
+  w.showErrorModal = (t, m) => { w.lastError = t + ': ' + m; };
+  w.showStyledModal = (title, body, buttons) => {
+    w.lastModal = { title: title, body: body };
+    const go = (buttons || []).find(b => b.style === 'danger');
+    if (go && go.onClick) go.onClick();
+  };
   w.eval(SRC);
   return w;
 }
@@ -199,7 +211,52 @@ function bubbleCount(w, label) {
      text(w2).includes('No artists match your filters'),
      '| ' + text(w2).slice(0, 160));
 
-  // ── 7. the default view is unchanged ─────────────────────────────────
+  // ── 7. the trashcan: on a settled row, and nowhere else ──────────────
+  // 2026-11-20, the owner: *"on each row we should give the venue user a
+  // delete/trashcan button so they can remove artists they don't want to
+  // see there anymore?"*
+  //
+  // On revoked and denied rows only. A pending row is a question waiting
+  // on this venue and an approved row is a live permission -- the server
+  // refuses both, naming Deny and Revoke, and a button that always errors
+  // is worse than no button.
+  const wT = build(ROSTER);
+  await settle();
+  const rowHtml = (name) => {
+    const cards = Array.from(
+      wT.document.querySelectorAll('#myArtists > div > div'));
+    const hit = cards.find(d => d.textContent.includes(name));
+    return hit ? hit.innerHTML : '';
+  };
+  const hasTrash = (name) => /forgetPreferred\(/.test(rowHtml(name));
+
+  await wT.myArtists.toggleFilter('revoked');
+  ok('a revoked row offers the trashcan', hasTrash('Fridays Past'));
+  await wT.myArtists.toggleFilter('denied');
+  ok('a denied row offers it too', hasTrash('Turned Down'));
+  await wT.myArtists.toggleFilter('preferred');
+  ok('an approved row does NOT -- Revoke is the door there',
+     !hasTrash('Still Preferred'));
+  await wT.myArtists.toggleFilter('pending');
+  ok('a pending row does NOT -- Deny is how you answer it',
+     !hasTrash('Asking Now'));
+  await wT.myArtists.toggleFilter('revoked');
+  ok('a banned row does NOT -- its only record IS the ban, so Remove Ban '
+     + 'is the button', !hasTrash('Banned Outright') &&
+     /unbanArtist\(/.test(rowHtml('Banned Outright')));
+
+  // And it calls the right endpoint, by preferred_id.
+  await wT.myArtists.forgetPreferred(14, 'Fridays Past');
+  ok('it DELETEs the preferred record by id',
+     wT.deleted.length === 1 &&
+     wT.deleted[0] === '/api/preferred-artists/14',
+     '| ' + JSON.stringify(wT.deleted));
+  ok('and it says what will and will not happen before doing it',
+     /ask to be a preferred artist again/i.test(wT.lastModal.body) &&
+     /unaffected/i.test(wT.lastModal.body),
+     '| ' + (wT.lastModal && wT.lastModal.body || '').slice(0, 200));
+
+  // ── 8. the default view is unchanged ─────────────────────────────────
   const w3 = build(ROSTER);
   await settle();
   const first = text(w3);
