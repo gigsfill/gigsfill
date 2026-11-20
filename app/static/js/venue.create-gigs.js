@@ -2599,6 +2599,173 @@ document.addEventListener("DOMContentLoaded", async () => {
     window._vcgVenueName = (venueGigsCache && venueGigsCache[0] && venueGigsCache[0].venue_name) || '';
   }
   
+  // ── unpublished-drafts banner (2026-11-20) ────────────────────────
+  //
+  // Reads the cache the calendar already has. Called from renderCalendar,
+  // so it refreshes on every month change and after every mutation that
+  // invalidates the cache -- there is no separate "now update the banner"
+  // call to forget.
+  function _renderDraftBanner(gigs) {
+    const box = document.getElementById('venueDraftBanner');
+    if (!box) return;                       // stale cached page: no banner
+    const drafts = (gigs || []).filter(g => Number(g.is_draft) === 1);
+    if (drafts.length === 0) { box.hidden = true; return; }
+
+    // Local calendar dates, compared as date-only strings. `gigs.date` is
+    // venue-local naive text (CLAUDE.md: three clocks, and a gig date is
+    // on none of the obvious ones), and the venue user's browser is in the
+    // venue's timezone far more reliably than this server is -- so the
+    // comparison is done here, on strings, rather than asking the server
+    // what "today" is.
+    const _d = new Date();
+    const _iso = (dt) => dt.getFullYear() + '-'
+      + String(dt.getMonth() + 1).padStart(2, '0') + '-'
+      + String(dt.getDate()).padStart(2, '0');
+    const today = _iso(_d);
+    const in4w = _iso(new Date(_d.getTime() + 28 * 864e5));
+
+    const past    = drafts.filter(g => (g.date || '') < today).length;
+    const soon    = drafts.filter(g => (g.date || '') >= today
+                                    && (g.date || '') <= in4w).length;
+    const n = drafts.length;
+
+    const head = document.getElementById('venueDraftHeadline');
+    const detail = document.getElementById('venueDraftDetail');
+    if (head) {
+      // No icon (2026-11-20, the owner: *"Get rid of the pencil icon"*).
+      // The dashed banner and the word "unpublished" already say it.
+      head.textContent = `${n} unpublished gig${n === 1 ? '' : 's'}`
+        + ` \u2014 artists cannot see ${n === 1 ? 'it' : 'them'}`;
+    }
+    if (detail) {
+      const bits = [];
+      if (soon) {
+        // The expensive case, said plainly. The blast windows are 4w / 2w
+        // / 1w / 36h, so a date published inside 4 weeks has already lost
+        // at least one of them.
+        bits.push(`${soon} ${soon === 1 ? 'is' : 'are'} within 4 weeks — `
+                  + `publishing late means fewer artists get the blast`);
+      }
+      if (past) {
+        bits.push(`${past} ${past === 1 ? 'date has' : 'dates have'} already `
+                  + `passed and can no longer be booked`);
+      }
+      if (!bits.length) {
+        bits.push('Nothing is sent and nobody can book these until you '
+                  + 'press Publish.');
+      }
+      detail.textContent = bits.join('. ') + (bits.length > 1 ? '.' : '');
+    }
+    box.hidden = false;
+
+    // The list the headline opens -- the SAME `drafts` array Publish All
+    // sends, so the two cannot disagree about what is included.
+    const list = document.getElementById('venueDraftList');
+    if (list) {
+      const _fmt = (iso) => {
+        // Parsed as local parts, never `new Date('YYYY-MM-DD')` -- that is
+        // read as UTC midnight and renders as the previous day for every
+        // timezone west of London, which is all of them here.
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+        if (!m) return String(iso || '(no date)');
+        const d = new Date(+m[1], +m[2] - 1, +m[3]);
+        return d.toLocaleDateString(undefined, {
+          weekday: 'short', month: 'short', day: 'numeric', year: 'numeric'
+        });
+      };
+      const rows = drafts.slice().sort((a, b) =>
+        String(a.date || '').localeCompare(String(b.date || '')));
+      list.innerHTML = '';
+      rows.forEach(g => {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex; gap:10px; align-items:baseline;'
+          + 'padding:5px 0; font-size:0.78rem;'
+          + 'border-bottom:1px solid rgba(255,255,255,0.05);';
+        const when = document.createElement('span');
+        when.style.cssText = 'min-width:150px; color:var(--text);';
+        when.textContent = _fmt(g.date);
+        const what = document.createElement('span');
+        what.style.cssText = 'color:var(--text-gray); flex:1;';
+        // textContent throughout: a gig title is venue-entered text and
+        // this is being put into the venue's own page.
+        const bits = [];
+        if (g.start_time) bits.push(formatTime12Hour(g.start_time));
+        if (g.title) bits.push(g.title);
+        if (g.artist_type) bits.push(g.artist_type);
+        what.textContent = bits.join(' \u00b7 ') || 'Open gig';
+        const past = document.createElement('span');
+        if (String(g.date || '') < today) {
+          past.style.cssText = 'color:#f59e0b; font-size:0.72rem;'
+            + 'white-space:nowrap;';
+          past.textContent = 'date passed';
+        }
+        row.appendChild(when); row.appendChild(what); row.appendChild(past);
+        list.appendChild(row);
+      });
+    }
+
+    const toggle = document.getElementById('venueDraftToggle');
+    if (toggle && !toggle.dataset.wired) {
+      toggle.dataset.wired = '1';
+      toggle.addEventListener('click', () => {
+        const box2 = document.getElementById('venueDraftList');
+        const caret = document.getElementById('venueDraftCaret');
+        if (!box2) return;
+        const open = box2.hidden;          // about to become open
+        box2.hidden = !open;
+        toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+        // \u25be down when open, \u25b8 right when closed.
+        if (caret) caret.innerHTML = open ? '&#9662;' : '&#9656;';
+      });
+    }
+
+    const btn = document.getElementById('venueDraftPublishBtn');
+    if (btn && !btn.dataset.wired) {
+      btn.dataset.wired = '1';
+      btn.addEventListener('click', async () => {
+        // Confirm, because this is what makes a year of dates solicit
+        // artists -- and because `confirm()` does not exist inside an
+        // artifact but this is an ordinary page, where it does.
+        const ids = ((venueGigsCache || [])
+          .filter(g => Number(g.is_draft) === 1)).map(g => g.id);
+        if (!ids.length) { box.hidden = true; return; }
+        if (!window.confirm(
+              `Publish ${ids.length} gig${ids.length === 1 ? '' : 's'}?\n\n`
+              + `They become visible to artists immediately and the `
+              + `open-gig blast goes out for any date close enough to send.`
+            )) return;
+        btn.disabled = true;
+        const _was = btn.textContent;
+        btn.textContent = 'Publishing...';
+        try {
+          // Explicit ids, not the "publish everything" form: the venue is
+          // confirming the number it was just shown, and a draft created
+          // in another tab meanwhile should not be swept in silently.
+          const res = await fetch(`/api/venues/${venueId}/gigs/publish`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({ gig_ids: ids })
+          });
+          const body = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(body.detail || 'Could not publish.');
+          invalidateGigs();
+          await renderCalendar();
+          if (window.showSuccessModal) {
+            window.showSuccessModal('Calendar Published',
+              `${body.published || 0} gig(s) are now visible to artists.`);
+          }
+        } catch (e) {
+          if (window.showErrorModal) window.showErrorModal(String(e.message || e));
+          else showAlert(String(e.message || e));
+        } finally {
+          btn.disabled = false;
+          btn.textContent = _was;
+        }
+      });
+    }
+  }
+
   function invalidateGigs() {
     gigsCacheDirty = true;
   }
@@ -2963,6 +3130,9 @@ async function renderCalendar() {
 
     if (gigsCacheDirty) await refreshGigs();
     const gigs = venueGigsCache || [];
+    // Banner before the grid: it is the one thing on this page that can
+    // mean "none of what you are about to look at is live".
+    try { _renderDraftBanner(gigs); } catch (e) { console.error('draft banner', e); }
     const days = getMonthDays(year, month);
     
     // v93: Get today's date for comparison
@@ -3045,8 +3215,17 @@ async function renderCalendar() {
               const parentPending = slot.status === 'pending_contract' || slot.status === 'awaiting_venue_contract';
               const slotStarted = !parentPending && !slotPendingApproval && isSlotStartedToday(g, slot);
               const _slotHasWaitlist = g.status !== 'cancelled' && !slotBooked && !slotStarted && !parentPending && !slotPendingApproval && !!g.has_active_waitlist && !isPast && !isGigEndPassed(g);
-              const slotCls = g.status === 'cancelled' ? 'cancelled' : slotPendingApproval ? 'pending-venue-approval' : parentPending ? 'pending-contract-venue' : (slotStarted ? 'started' : slotBooked ? 'booked' : (_slotHasWaitlist ? 'waitlist-pending' : (!isPast && window.getBlinkStyle && window.getBlinkStyle(g) ? 'blast-open' : 'open')));
+              // 2026-11-20: a draft is `status='open'`, so without this it
+              // painted green and said "artists can book it" -- false, and
+              // the sentence a venue would believe. After `cancelled` and
+              // before everything else: nothing can engage an unpublished
+              // gig (`block_if_draft` gates all four artist doors), so a
+              // draft in a booked/pending state would be a bug, and
+              // painting it draft would hide that bug.
+              const _slotIsDraft = !!Number(g.is_draft);
+              const slotCls = g.status === 'cancelled' ? 'cancelled' : _slotIsDraft ? 'draft' : slotPendingApproval ? 'pending-venue-approval' : parentPending ? 'pending-contract-venue' : (slotStarted ? 'started' : slotBooked ? 'booked' : (_slotHasWaitlist ? 'waitlist-pending' : (!isPast && window.getBlinkStyle && window.getBlinkStyle(g) ? 'blast-open' : 'open')));
               slotDiv.className = `gig ${slotCls}`;
+              if (slotCls === 'draft') slotDiv.title = '\u270F\uFE0F DRAFT — not published. Artists cannot see this gig and cannot book it. Use Publish when the calendar is ready.';
               // Set base hover titles for non-blast states
               if (slotCls === 'booked') {
                 slotDiv.title = slot.artist_name ? `🎤 Booked: ${slot.artist_name}` : '🎤 This slot is booked';
@@ -3127,15 +3306,24 @@ async function renderCalendar() {
               || (g.status === "open" && (g.slots || []).some(s => s.status === 'pending_contract' || s.status === 'awaiting_venue_contract'));
             const isPendingApproval = g.status === "pending_venue_approval";
             const _hasWaitlist = !isStarted && !isPendingContract && !isPendingApproval && g.status === 'open' && !!g.has_active_waitlist && !isPast && !isGigEndPassed(g);
-            const gigCls = g.status === 'cancelled' ? 'cancelled' : isStarted ? 'started' : isPendingApproval ? 'pending-venue-approval' : isPendingContract ? 'pending-contract-venue' : (g.status === "booked") ? "booked" : (_hasWaitlist ? 'waitlist-pending' : (!isPast && window.getBlinkStyle && window.getBlinkStyle(g) ? "blast-open" : "open"));
+            // See the slot branch above for why draft sits here.
+            const _isDraft = !!Number(g.is_draft);
+            const gigCls = g.status === 'cancelled' ? 'cancelled' : _isDraft ? 'draft' : isStarted ? 'started' : isPendingApproval ? 'pending-venue-approval' : isPendingContract ? 'pending-contract-venue' : (g.status === "booked") ? "booked" : (_hasWaitlist ? 'waitlist-pending' : (!isPast && window.getBlinkStyle && window.getBlinkStyle(g) ? "blast-open" : "open"));
             div.className = `gig ${gigCls}`;
             div.setAttribute("data-gig-status", g.status || "");
             div.setAttribute("data-contract-status", g.contract_status || "");
             const start = formatTime12Hour(g.start_time);
             const artist = g.artist_name || 'OPEN';
-            div.textContent = `${icon} ${start} · ${artist}`;
+            // The label says it too, not just the colour: a venue scanning
+            // a month of dates reads text faster than it decodes a palette,
+            // and the whole failure mode here is not noticing.
+            div.textContent = _isDraft
+              ? `${start} · DRAFT`
+              : `${icon} ${start} · ${artist}`;
             // Set base hover titles for non-blast states
-            if (gigCls === 'booked') {
+            if (gigCls === 'draft') {
+              div.title = '\u270F\uFE0F DRAFT — not published. Artists cannot see this gig and cannot book it. Use Publish when the calendar is ready.';
+            } else if (gigCls === 'booked') {
               div.title = g.artist_name ? `🎤 Booked: ${g.artist_name}` : '🎤 This gig is booked';
             } else if (gigCls === 'open') {
               div.title = '🟢 This gig is Open — artists can book it';
@@ -5746,9 +5934,17 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
     const holdEnabled = document.getElementById('holdGigCheckbox')?.checked;
     const holdArtistIds = holdEnabled ? (window._holdArtistOrder || []) : [];
 
+    // 2026-11-20: save unpublished? Read from the one checkbox, with the
+    // absent case meaning published -- a stale cached page that predates
+    // this control must keep creating visible gigs, not silently withhold
+    // a venue's calendar.
+    const _saveAsDraft = !!(document.getElementById('gigSaveAsDraft')
+                            && document.getElementById('gigSaveAsDraft').checked);
+
     await api(`/venues/${venueId}/gigs`, {
       method: "POST",
       body: JSON.stringify({
+        is_draft: _saveAsDraft ? 1 : 0,
         date: selectedDate,
         title: titleInput.value,
         pay: slots[0].pay,
@@ -5919,6 +6115,11 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
         styles: gigStyles,
         repertoire: gigRepertoire,
       slots: slots,
+      // Every date in the series inherits it. This is the path the
+      // "build a whole year, then curate" workflow uses, so a draft
+      // series must land draft on all 52 rows, not just the first.
+      is_draft: (document.getElementById('gigSaveAsDraft')
+                 && document.getElementById('gigSaveAsDraft').checked) ? 1 : 0,
       is_recurring: 1,
       recurring_group_id: recurringGroupId,
       recurring_interval_weeks: everyWeeks,

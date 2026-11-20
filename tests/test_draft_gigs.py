@@ -138,7 +138,11 @@ def test_the_rule_is_defined_once():
     copy is what drifts. Call sites must interpolate the helper.
     """
     copies = []
-    pat = re.compile(r"COALESCE\(\s*\w+\.is_draft")
+    # The CONDITION only. `COALESCE(g.is_draft, 0) as is_draft` is a
+    # projection -- the venue's own feed has to select the column so its
+    # calendar can badge drafts -- and that is not a copy of the rule.
+    # What must not be hand-typed is the comparison.
+    pat = re.compile(r"COALESCE\(\s*\w+\.is_draft\s*,\s*0\s*\)\s*=")
     for path in sorted(ROOT.joinpath("backend").rglob("*.py")):
         if path.name == "gig_visibility.py":
             continue
@@ -501,3 +505,360 @@ def test_the_two_scheduler_blasts_and_the_digest_still_parse(real_schema):
     finally:
         conn.close()
     assert not failures, "\n  ".join(failures)
+
+
+# ── 8. the forgotten-draft reminder ───────────────────────────────────
+#
+# The owner, unprompted, while this was being built: *"also think about
+# alerting venue user if they forget they put gigs draft and never
+# published"*. The banner on the venue calendar is the primary alert;
+# this email is the backstop for a venue that is not looking at it.
+#
+# Every test here INJECTS `today`. CLAUDE.md: *"A test for this must
+# inject the time -- three tests once failed only between 5pm and 1am
+# Pacific, and a vacuously-passing one is the same mistake inverted."*
+# A date-window test that reads the real clock is one of those two.
+
+@pytest.fixture
+def draft_venue(real_schema, monkeypatch):
+    """A venue with a reachable email, and nothing sent for real."""
+    import backend.payout_scheduler as ps
+
+    sent = []
+    monkeypatch.setattr(ps, "_send_html_email",
+                        lambda settings, to, subject, body:
+                        sent.append({"to": to, "subject": subject, "body": body}))
+    monkeypatch.setattr(ps, "_get_smtp_settings", lambda conn: {"username": "x"})
+
+    # `real_schema` is module-scoped, so this runs against a database the
+    # previous test already wrote to: seed idempotently and clear this
+    # venue's gigs AND its claim rows, or the second test inherits the
+    # first one's `gig_email_log` claim and silently sends nothing.
+    db = real_schema()
+    db.execute(text("""
+        INSERT OR IGNORE INTO users (id, first_name, last_name, email, password)
+        VALUES (8701, 'Dee', 'Raft', 'venue@draft.test', 'h')"""))
+    db.execute(text("""
+        INSERT OR IGNORE INTO venues (id, user_id, venue_name, city, state, timezone)
+        VALUES (8801, 8701, 'Draft Hall', 'Nashville', 'TN', 'America/Chicago')"""))
+    db.execute(text("DELETE FROM gig_email_log WHERE venue_id = 8801"))
+    db.execute(text("DELETE FROM gigs WHERE venue_id = 8801"))
+    db.commit()
+    db.close()
+
+    conn = _raw_real_schema_conn(real_schema)
+    yield {"conn": conn, "sent": sent, "venue_id": 8801}
+    conn.close()
+
+
+def _add_draft(conn, gig_id, date, is_draft=1):
+    """Seed one gig for venue 8801.
+
+    Ids live in the 87xx range on purpose: `real_schema` is module-scoped
+    and `test_the_draft_is_absent_from_public_gig_search` seeds gigs
+    8910/8911 under a DIFFERENT venue (8901), which `draft_venue`'s
+    venue-scoped DELETE cannot clear. Reusing those ids fails with a
+    UNIQUE violation only when the two tests run in the same session --
+    which is how it was found.
+    """
+    conn.execute(
+        "INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay, "
+        "status, is_draft) VALUES (?, 8801, ?, '19:00', '22:00', 100, "
+        "'open', ?)", (gig_id, date, is_draft))
+    conn.commit()
+
+
+def test_a_draft_inside_the_blast_window_earns_an_email(draft_venue):
+    """The threshold is not arbitrary: the open-gig blast fires at 4w/2w/
+    1w/36h, so a date published inside four weeks has already missed at
+    least one window and reaches fewer artists. That is the moment this
+    becomes worth an email."""
+    from backend.payout_scheduler import remind_unpublished_drafts
+    conn, sent = draft_venue["conn"], draft_venue["sent"]
+    _add_draft(conn, 8751, "2027-03-20")          # 14 days out
+
+    n = remind_unpublished_drafts(conn, today="2027-03-06")
+    assert n == 1, "no reminder sent for a draft two weeks out"
+    assert len(sent) == 1
+    assert "venue@draft.test" == sent[0]["to"]
+    body = sent[0]["body"]
+    assert "2027-03-20" in body, "the soonest date is not in the email"
+    assert "{{" not in body, (
+        f"an unsubstituted variable shipped: "
+        f"{[b for b in body.split('{{')[1:3]]}")
+
+
+def test_a_draft_far_out_earns_nothing(draft_venue):
+    """An unpublished date eleven months out is a venue planning ahead,
+    not a venue with a problem. Nagging about it weekly for a year is how
+    a reminder gets filtered to a folder nobody opens."""
+    from backend.payout_scheduler import remind_unpublished_drafts
+    conn, sent = draft_venue["conn"], draft_venue["sent"]
+    _add_draft(conn, 8752, "2027-12-01")          # ~9 months out
+
+    assert remind_unpublished_drafts(conn, today="2027-03-06") == 0
+    assert sent == []
+
+
+def test_a_past_dated_draft_alone_earns_nothing(draft_venue):
+    """Already lost. It is counted in the total the email quotes, but it
+    never triggers one -- otherwise a venue with one forgotten old draft
+    gets this email every week forever."""
+    from backend.payout_scheduler import remind_unpublished_drafts
+    conn, sent = draft_venue["conn"], draft_venue["sent"]
+    _add_draft(conn, 8753, "2027-01-05")          # two months ago
+
+    assert remind_unpublished_drafts(conn, today="2027-03-06") == 0
+    assert sent == []
+
+
+def test_it_counts_every_draft_but_triggers_on_the_near_ones(draft_venue):
+    """Both numbers. "12 unpublished" is information; "3 of them are
+    within four weeks" is the part that costs money."""
+    from backend.payout_scheduler import remind_unpublished_drafts
+    conn, sent = draft_venue["conn"], draft_venue["sent"]
+    _add_draft(conn, 8761, "2027-03-10")          # near
+    _add_draft(conn, 8762, "2027-03-12")          # near
+    _add_draft(conn, 8763, "2027-11-01")          # far
+    _add_draft(conn, 8764, "2027-01-01")          # past
+
+    assert remind_unpublished_drafts(conn, today="2027-03-06") == 1
+    body = sent[0]["body"]
+    # 4 drafts in total, 2 of them inside the window, soonest 03-10.
+    assert ">4<" in body or " 4 " in body or "4 gig" in body, (
+        "the total is not stated; the venue needs to know the whole number")
+    assert "2027-03-10" in body
+
+
+def test_only_one_reminder_per_venue_per_week(draft_venue):
+    """`run_scheduled_emails` is HOURLY, so without the claim this would
+    mail a venue 24 times a day. `_claim_once` is an atomic INSERT on
+    `gig_email_log`'s UNIQUE (gig_id, notification_key) -- not a SELECT --
+    because two scheduler processes would otherwise both send."""
+    from backend.payout_scheduler import remind_unpublished_drafts
+    conn, sent = draft_venue["conn"], draft_venue["sent"]
+    _add_draft(conn, 8771, "2027-03-20")
+
+    assert remind_unpublished_drafts(conn, today="2027-03-06") == 1
+    for _ in range(5):                      # five more hourly ticks
+        assert remind_unpublished_drafts(conn, today="2027-03-06") == 0
+    assert len(sent) == 1, f"sent {len(sent)} times in one week"
+
+    # A later week earns a fresh one: the drafts are still sitting there.
+    assert remind_unpublished_drafts(conn, today="2027-03-15") == 1
+    assert len(sent) == 2
+
+
+def test_a_published_gig_earns_nothing(draft_venue):
+    from backend.payout_scheduler import remind_unpublished_drafts
+    conn, sent = draft_venue["conn"], draft_venue["sent"]
+    _add_draft(conn, 8781, "2027-03-20", is_draft=0)
+    assert remind_unpublished_drafts(conn, today="2027-03-06") == 0
+    assert sent == []
+
+
+def test_the_window_is_the_blast_window(draft_venue):
+    """Pinned to the thing it is derived from. If the blast windows ever
+    change, this number has to move with them, and a bare 28 in the source
+    would not say so."""
+    from backend.payout_scheduler import DRAFT_REMINDER_WINDOW_DAYS
+    assert DRAFT_REMINDER_WINDOW_DAYS == 28, (
+        "the window exists because the open-gig blast fires at 4w/2w/1w/36h; "
+        "4 weeks is the first one a late publish misses")
+
+
+def test_the_reminder_is_a_template_admin_can_read(db):
+    """The owner's standing rule: *"all communications to users should be
+    in email templates so I can always see what is going out to all the
+    users of gigsfill."* Two ways an email breaks it -- not being a
+    template, and being a template nothing can select."""
+    import ast as _ast
+    import re as _re
+
+    import backend.email_templates as et
+
+    tpls = next(v for v in vars(et).values()
+                if isinstance(v, dict) and "venue_unpublished_drafts" in v)
+    tpl = tpls["venue_unpublished_drafts"]
+
+    # (1) it is a template, and the sender consults it by that literal key
+    src = (ROOT / "backend" / "payout_scheduler.py").read_text()
+    tree = _ast.parse(src)
+    fn = next(f for f in _ast.walk(tree)
+              if isinstance(f, _ast.FunctionDef)
+              and f.name == "remind_unpublished_drafts")
+    keys = [n.args[1].value for n in _ast.walk(fn)
+            if isinstance(n, _ast.Call)
+            and getattr(n.func, "id", "") == "_render_template"
+            and len(n.args) > 1 and isinstance(n.args[1], _ast.Constant)]
+    assert keys == ["venue_unpublished_drafts"], (
+        f"the sender does not render that template by literal key: {keys}")
+
+    # (2) the admin hint matches what the sender actually supplies. A hint
+    #     naming a variable the sender omits tells admin to use something
+    #     that mails as a literal {{token}}.
+    declared = set(_re.findall(r"{{(\w+)}}", tpl["subject"] + tpl["body"]))
+    hint_src = (ROOT / "app" / "static" / "js" / "admin-templates.js").read_text()
+    line = next(l for l in hint_src.split("\n")
+                if "venue_unpublished_drafts:" in l)
+    hinted = set(_re.findall(r"{{(\w+)}}", line))
+    assert declared == hinted, (
+        f"hint and body disagree — body-only: {declared - hinted}, "
+        f"hint-only: {hinted - declared}")
+
+    # (3) and it carries its own branded shell, so payout_scheduler's
+    #     `_carries_its_own_shell` does not wrap it a second time.
+    assert tpl["body"].lstrip().startswith('<table role="presentation"')
+
+
+# ── 9. the venue's side of it ─────────────────────────────────────────
+
+VCG_JS = ROOT / "app/static/js/venue.create-gigs.js"
+VCG_HTML = ROOT / "app/venue-create-gigs.html"
+
+
+def test_the_venue_feed_selects_the_column():
+    """The venue's own calendar is the ONE surface that must SEE drafts,
+    so its query has to select `is_draft`.
+
+    This is the repertoire bug's shape, and CLAUDE.md names it: a filter
+    reading a column its query never selected looks perfectly correct and
+    filters nothing, because the key is simply absent. Here the symptom
+    would be every draft rendering as a normal open gig with no badge --
+    a venue told its calendar is live while nobody can see it.
+    """
+    src = (ROOT / "backend" / "routes" / "gigs.py").read_text()
+    i = src.index("def list_venue_gigs(")
+    window = src[i:i + 6000]
+    assert "is_draft" in window, (
+        "/api/venues/{id}/gigs does not select is_draft, so the calendar "
+        "cannot badge a draft and the banner cannot count one")
+
+
+def test_both_create_paths_send_it():
+    """`createSingleGig` and `createRecurringGigs` build separate
+    payloads, and the recurring one matters most: the plan for the venue
+    that wants this is *"use the recurring function and create the entire
+    year, then go through and uncheck certain dates"* -- 52 gigs that must
+    all land unpublished."""
+    src = VCG_JS.read_text()
+    for fn in ("createSingleGig", "createRecurringGigs"):
+        i = src.index(f"function {fn}(")
+        body = src[i:i + 9000]
+        assert "is_draft" in body, f"{fn} does not send is_draft"
+        assert "gigSaveAsDraft" in body, (
+            f"{fn} does not read the Save as Draft control")
+
+
+def test_the_draft_control_exists_and_is_unticked():
+    """Unticked by default on purpose: publishing is what a gig is for,
+    and a default that quietly withheld a venue's whole calendar from
+    artists would be the worst failure this feature could have."""
+    from html.parser import HTMLParser
+
+    class P(HTMLParser):
+        attrs = None
+
+        def handle_starttag(self, tag, attrs):
+            d = dict(attrs)
+            if d.get("id") == "gigSaveAsDraft":
+                P.attrs = d
+
+    P.attrs = None
+    P().feed(VCG_HTML.read_text())
+    assert P.attrs is not None, "the Save as Draft checkbox is gone"
+    assert "checked" not in P.attrs, (
+        "Save as Draft is pre-ticked, so a venue would withhold its "
+        "calendar without meaning to")
+
+
+def test_a_draft_does_not_render_as_open():
+    """A draft is `status='open'` -- deliberately, so the booking flow
+    applies unchanged once published -- which is why the calendar painted
+    it green and said "artists can book it". That sentence is false for a
+    draft and it is the sentence a venue would believe.
+
+    Both ternaries: the per-slot one and the single-gig one. They are two
+    copies of the same expression, and a fix to one is how the
+    awaiting_venue_contract slot state stayed green for a month.
+    """
+    src = VCG_JS.read_text()
+    for var, label in (("slotCls", "per-slot"), ("gigCls", "single-gig")):
+        i = src.index(f"const {var} = ")
+        # Quote-agnostic: the two ternaries disagree on quoting -- the
+        # slot one writes 'open', the gig one "open" -- which is itself a
+        # small sign they are two copies of one expression.
+        expr = src[i:src.index(";", i)].replace('"', "'")
+        assert "'draft'" in expr, f"the {label} bubble has no draft state"
+        # Draft must beat `open`, and lose to `cancelled`.
+        assert expr.index("'cancelled'") < expr.index("'draft'") < expr.index("'open'"), (
+            f"{label}: draft is in the wrong place in the ternary -- it must "
+            f"beat open (a draft is not bookable) and lose to cancelled")
+    assert ".calendar .gig.draft" in VCG_HTML.read_text(), (
+        "the draft class has no styling, so it looks identical to open")
+
+
+def test_the_banner_counts_and_can_publish():
+    src = VCG_JS.read_text()
+    i = src.index("function _renderDraftBanner(")
+    # Brace-matched rather than a fixed character count: the function grew
+    # when the expandable list was added and a fixed window silently
+    # stopped covering the part this test is about.
+    j, depth = src.index("{", i), 0
+    while True:
+        if src[j] == "{":
+            depth += 1
+        elif src[j] == "}":
+            depth -= 1
+            if depth == 0:
+                break
+        j += 1
+    fn = src[i:j + 1]
+    assert "is_draft" in fn
+    assert "/gigs/publish" in fn, "the banner cannot actually publish"
+    assert "gig_ids" in fn, (
+        "the banner should publish the explicit ids it just counted, not "
+        "the 'everything' form -- a draft created in another tab meanwhile "
+        "must not be swept in silently")
+    # Called from renderCalendar, so it refreshes with the calendar rather
+    # than needing its own "now update the banner" call to forget.
+    rc = src[src.index("async function renderCalendar()"):][:3000]
+    assert "_renderDraftBanner" in rc
+
+
+def test_the_page_serves_the_new_copy():
+    """CLAUDE.md, and hard experience this same session: the cache-buster
+    IS the deploy. Every piece of this is in a static file the browser
+    caches."""
+    html = VCG_HTML.read_text()
+    m = re.search(r"venue\.create-gigs\.js\?v=(\d+)", html)
+    assert m and int(m.group(1)) >= 288, (
+        f"stale cache-buster ({m.group(0) if m else 'none'}): the draft UI "
+        f"landed at v=288")
+    m2 = re.search(r"admin-templates\.js\?v=(\d+)", (ROOT / "app/admin.html").read_text())
+    assert m2, "admin.html does not cache-bust admin-templates.js"
+
+
+def test_the_banner_runs_against_a_real_dom():
+    """`tests/js/venue_draft_banner_dom.js` drives the REAL
+    `_renderDraftBanner`, sliced out of venue.create-gigs.js by brace
+    matching rather than copied -- a copy would pass forever after the
+    original changed.
+
+    It checks what a source grep cannot: that clicking the line actually
+    opens the list, that the list names each draft and excludes the
+    published gig, that a past-dated draft is flagged, that clicking
+    again closes it, and that Publish All posts exactly the ids that were
+    shown. That last one is the invariant worth having -- the list and
+    the button must never disagree about what is included.
+    """
+    import shutil
+    import subprocess
+
+    if not shutil.which("node"):
+        pytest.skip("node not available")
+    res = subprocess.run(["node", "tests/js/venue_draft_banner_dom.js"],
+                         capture_output=True, text=True, timeout=120,
+                         cwd=str(ROOT))
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "FAIL" not in res.stdout, res.stdout

@@ -3489,3 +3489,160 @@ def _send_transfer_failed_emails(conn, txn, venue_id):
 
     except Exception as e:
         logger.error(f"Transfer failed email error: {e}")
+
+# ══════════════════════════════════════════════════════════════════════
+# Forgotten drafts (2026-11-20)
+#
+# The owner asked for this unprompted, while the draft feature was being
+# built: *"also think about alerting venue user if they forget they put
+# gigs draft and never published"*.
+#
+# The failure is silent and expensive. A venue builds a year of dates,
+# forgets to press Publish, and believes its calendar is live while every
+# artist sees nothing. Nothing errors, nothing bounces, and the venue
+# finds out when the room is empty.
+#
+# Two alerts, deliberately split by who is looking:
+#
+#   * the banner on the venue calendar, which is free, appears every time
+#     they open the page, and is the primary one;
+#   * this email, which is the backstop for a venue that is NOT looking --
+#     and it only fires when publishing late actually COSTS something.
+#
+# That threshold is not arbitrary. The open-gig blast goes out at 4w / 2w
+# / 1w / 36h before the date, so a draft published inside four weeks has
+# already missed at least one window and reaches fewer artists. Outside
+# four weeks there is nothing lost yet and nothing worth emailing about:
+# an unpublished date eleven months out is a venue planning ahead, not a
+# venue with a problem.
+# ══════════════════════════════════════════════════════════════════════
+
+DRAFT_REMINDER_WINDOW_DAYS = 28
+
+
+def remind_unpublished_drafts(conn, tz=None, today=None):
+    """Email each venue whose unpublished gigs are getting close.
+
+    Hourly-safe. `_claim_once` keys on (soonest draft gig, week), so a
+    venue gets at most one of these per week no matter how often the tick
+    runs -- and a fresh one next week if the drafts are still sitting
+    there. The claim is an atomic INSERT on `gig_email_log`'s UNIQUE
+    (gig_id, notification_key), not a SELECT, so two scheduler processes
+    cannot both send.
+
+    **The clock.** `gigs.date` is venue-local naive text, and this server
+    runs UTC -- so `date('now')` is 5-8 hours AHEAD of every US venue and
+    for part of every day would drop the drafts dated *tomorrow local*.
+    Per CLAUDE.md the rows here belong to one venue at a time, so the
+    comparison uses `venue_today(conn, venue_id, tz)` and binds the
+    result rather than asking SQL for the time. Note which direction that
+    bug would run: an under-inclusive window silently emails nobody, and
+    an email nobody gets is indistinguishable from a venue with no drafts.
+
+    `today` is injectable because a test for a date window that cannot
+    control the clock either passes vacuously or fails for eight hours a
+    night -- which three tests in this repo did before anyone noticed.
+
+    **Claim first, then send.** `_claim_once` writes through the raw
+    connection; `_get_entity_emails` reads through it too, so no
+    `SessionLocal` is opened anywhere in this loop. That is deliberate --
+    interleaving a claim with an open ORM session is what made
+    `_warn_artists_on_upcoming_gigs` silently skip artists with only a
+    WARNING in the log (CLAUDE.md).
+    """
+    try:
+        venues = conn.execute(
+            """SELECT DISTINCT venue_id FROM gigs
+                WHERE COALESCE(is_draft, 0) = 1"""
+        ).fetchall()
+    except Exception as e:
+        logger.warning(f"[DRAFT_REMINDER] could not list venues: {e}")
+        return 0
+
+    # The canonical resolver, called ONCE rather than per venue: it opens
+    # its own connection when handed no session, and re-reading
+    # `platform_settings` for every venue would be a connection per venue
+    # for a value that cannot change mid-sweep. Not re-typed inline --
+    # `site_url` has a default and a strip-trailing-slash rule, and a
+    # second copy of those is how the two drift.
+    from backend.email_service import site_base_url as _gf_site
+    try:
+        site = _gf_site()
+    except Exception as e:
+        logger.warning(f"[DRAFT_REMINDER] site_url lookup failed: {e}")
+        site = "https://gigsfill.com"
+
+    sent = 0
+    for vrow in venues:
+        venue_id = vrow[0]
+        try:
+            v_today = today or venue_today(conn, venue_id, tz=tz)
+            cutoff = (datetime.strptime(v_today, "%Y-%m-%d")
+                      + timedelta(days=DRAFT_REMINDER_WINDOW_DAYS)
+                      ).strftime("%Y-%m-%d")
+
+            # Everything still unpublished, and the subset that is close
+            # enough to be losing blast windows. Past-dated drafts are
+            # counted in the total but never trigger the email -- they are
+            # already lost, and nagging about them weekly forever is how a
+            # reminder gets filtered to a folder nobody opens.
+            rows = conn.execute(
+                """SELECT id, date FROM gigs
+                    WHERE venue_id = ? AND COALESCE(is_draft, 0) = 1
+                    ORDER BY date ASC""", (venue_id,)
+            ).fetchall()
+            if not rows:
+                continue
+            soon = [r for r in rows
+                    if v_today <= str(r[1] or "") <= cutoff]
+            if not soon:
+                continue
+
+            anchor_gig_id, soonest_date = soon[0][0], soon[0][1]
+            # One per venue per ISO week. The anchor is the soonest draft,
+            # so publishing it and leaving the rest legitimately earns
+            # another reminder for whatever is now soonest.
+            week = datetime.strptime(v_today, "%Y-%m-%d").strftime("%G-W%V")
+            if not _claim_once(conn, anchor_gig_id, venue_id,
+                               f"draft_unpublished_{week}"):
+                continue
+
+            settings = _get_smtp_settings(conn)
+            emails = _get_entity_emails(conn, "venue", venue_id)
+            if not emails:
+                logger.info(f"[DRAFT_REMINDER] venue {venue_id} has no "
+                            f"reachable email; claim already taken")
+                continue
+            vname = (conn.execute("SELECT venue_name FROM venues WHERE id = ?",
+                                  (venue_id,)).fetchone() or ["your venue"])[0]
+
+            subject, body = _render_template(
+                conn, "venue_unpublished_drafts",
+                {
+                    "venue_name": vname or "your venue",
+                    "draft_count": str(len(rows)),
+                    "soon_count": str(len(soon)),
+                    "soonest_date": str(soonest_date or ""),
+                    "calendar_url": f"{site}/app/venue-create-gigs.html?venue_id={venue_id}",
+                },
+                f"{len(rows)} unpublished gig(s) — artists cannot see them",
+                f"<p>Hi {vname}, you have {len(rows)} gig(s) saved as drafts "
+                f"and never published. {len(soon)} of them fall within the "
+                f"next four weeks, the soonest on {soonest_date}. Artists "
+                f"cannot see or book a draft. Open your calendar and press "
+                f"Publish All.</p>"
+                f'<p><a href="{site}/app/venue-create-gigs.html?venue_id={venue_id}">'
+                f"Review my calendar</a></p>",
+            )
+            for addr in emails:
+                _send_html_email(settings, addr, subject, body)
+            sent += 1
+            logger.info(f"[DRAFT_REMINDER] venue {venue_id}: {len(rows)} draft(s), "
+                        f"{len(soon)} within {DRAFT_REMINDER_WINDOW_DAYS}d, "
+                        f"soonest {soonest_date} -> {len(emails)} recipient(s)")
+        except Exception as e:
+            # Per-venue isolation, like `process_payouts_now`'s loop: one
+            # venue's bad row must not stop every venue after it.
+            logger.warning(f"[DRAFT_REMINDER] venue {venue_id} failed: {e}",
+                           exc_info=True)
+    return sent

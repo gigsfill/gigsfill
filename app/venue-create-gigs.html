@@ -579,6 +579,28 @@
        hatching over a muted gray base + a red "CANCELLED" label
        styled to look like a stamp. Still muted enough (opacity 0.75)
        that it doesn't compete with real open/booked gigs above/below. */
+    /* Draft: on the calendar but published to nobody (2026-11-20).
+
+       Dashed outline and a muted slate fill, chosen to read as
+       "provisional" rather than as any of the action states. It must not
+       look like `open` (green, bookable), must not blink (nothing is
+       waiting on anybody), and must not look like `cancelled` (which is
+       struck out and final) -- a draft is a date the venue has not
+       finished deciding about.
+
+       `!important` for the same reason every other state here carries it:
+       the blanket `.calendar > * *` reset outranks a plain declaration.
+       Not in the `--gig-edge` block below, because that draws a solid
+       ring and the dashed border IS this state's edge -- two rules on one
+       bubble reads as a mistake. */
+    .calendar .gig.draft {
+      background: rgba(100, 116, 139, 0.30) !important;
+      border: 1px dashed rgba(203, 213, 225, 0.75) !important;
+      box-shadow: none !important;
+      color: #e2e8f0 !important;
+      opacity: 0.92;
+    }
+
     .calendar .gig.cancelled {
       background:
         repeating-linear-gradient(
@@ -2730,6 +2752,68 @@
      of every active hold + can act on exhausted ones. -->
 <div id="venueHoldOffersBanner"></div>
 
+<!-- ── UNPUBLISHED-DRAFTS BANNER (2026-11-20) ────────────────────────────
+     The owner, asking for it unprompted: *"also think about alerting venue
+     user if they forget they put gigs draft and never published"*.
+
+     This is the primary alert, and deliberately not an email. The failure
+     is silent -- a venue believes its calendar is live while artists see
+     nothing -- so the place to say so is the page where they are looking
+     at that calendar, every time, for free. The emailed reminder is the
+     backstop for the venue that is NOT looking, and only fires when a
+     draft is close enough to its date to be losing blast windows.
+
+     Rendered by venue.create-gigs.js from the gig cache it already has
+     (`/api/venues/{id}/gigs` is unwindowed, so the count covers the whole
+     calendar and not just the month on screen). Hidden when there are no
+     drafts: a banner that is always there is a banner nobody reads.
+──────────────────────────────────────────────────────────────────── -->
+<div id="venueDraftBanner" hidden
+     style="margin:0 0 14px; border-radius:10px;
+            background:rgba(100,116,139,0.18);
+            border:1px dashed rgba(203,213,225,0.55);">
+  <!-- 2026-11-20, the owner: *"Get rid of the pencil icon and then add if
+       you click on that line somewhere or anywhere that it opens up and
+       lists all of the gigs that you're about to publish."*
+
+       The whole line is the toggle, not a separate chevron, which is what
+       "somewhere or anywhere" asks for. A <button> rather than a div with
+       a handler: it is keyboard-reachable and screen-reader-announced for
+       free, and `aria-expanded` is the attribute that says which way it
+       currently is. The Publish button sits OUTSIDE it, because a button
+       inside a button does not nest and the browser would drop one. -->
+  <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;
+              padding:12px 14px;">
+    <button type="button" id="venueDraftToggle" aria-expanded="false"
+            aria-controls="venueDraftList"
+            style="flex:1; min-width:220px; text-align:left; background:none;
+                   border:none; padding:0; cursor:pointer; color:var(--text);
+                   font-family:inherit;">
+      <strong id="venueDraftHeadline" style="font-size:0.84rem;
+              line-height:1.5;">You have unpublished gigs</strong>
+      <span id="venueDraftCaret" aria-hidden="true"
+            style="font-size:0.7rem; color:var(--text-gray);
+                   margin-left:6px;">&#9656;</span>
+      <div id="venueDraftDetail"
+           style="font-size:0.78rem; color:var(--text-gray); margin-top:3px;
+                  font-weight:400;"></div>
+    </button>
+    <button type="button" id="venueDraftPublishBtn"
+            style="font-size:0.78rem; font-weight:600; color:#fff;
+                   background:#10b981; border:none; border-radius:7px;
+                   padding:7px 14px; cursor:pointer; white-space:nowrap;">
+      Publish All
+    </button>
+  </div>
+  <!-- The list the line opens. Scrolls rather than growing without
+       bound: the venue this was built for plans a year at a time, so 52
+       rows is the ordinary case, not the edge one. -->
+  <div id="venueDraftList" hidden
+       style="padding:0 14px 12px; max-height:260px; overflow-y:auto;
+              border-top:1px dashed rgba(203,213,225,0.35);
+              margin-top:0;"></div>
+</div>
+
 <!-- CALENDAR -->
 <section class="panel calendar-wrapper">
 <div class="calendar-toolbar">
@@ -4040,6 +4124,29 @@
            Frontend builds an ordered list of artist IDs from the checkbox
            grid below + ships them as `hold_artist_ids` in the POST body.
       ──────────────────────────────────────────────────────────────────── -->
+      <!-- ── SAVE AS DRAFT (2026-11-20) ──────────────────────────────────
+           The owner, after a venue meeting: *"maybe he curiates his
+           calendar before 'publishing' it to the world ... it's a bad look
+           if he publishes dates, an artist is right on top of it and says
+           they are available for a date, then he deletes it 5 minutes
+           later because he's still curating."*
+
+           Unticked by default, on purpose: publishing is what a gig is
+           for, and a default that quietly withheld a venue's whole
+           calendar from artists would be the worst failure this feature
+           could have.
+
+           Placed above Hold because the two are the same kind of decision
+           (who may see this gig, and when) and a venue reading down the
+           modal meets visibility before it meets the offer cycle.
+      ──────────────────────────────────────────────────────────────── -->
+      <div class="recurring-toggle-row" id="gigDraftToggleRow">
+        <label class="recurring-master-pill" data-tooltip="Save these dates without showing them to artists. Nothing is published, nobody is emailed, and no artist can see or book them until you press Publish. Use this to build a calendar and curate it first.">
+          <input type="checkbox" id="gigSaveAsDraft" hidden>
+          <span>&#9999;&#65039; Save as Draft</span>
+        </label>
+      </div>
+
       <div class="recurring-toggle-row" id="holdGigToggleRow">
         <label class="recurring-master-pill hold-master-pill"
           data-tooltip="This allows you to hold a gig for certain artists first. If they don't respond or are unavailable to perform, you can then decide to open the gig to everyone or cancel it.">
@@ -4259,7 +4366,7 @@
      artist page deliberately does not load it. -->
 <script src="/app/static/js/venue-relineup.js?v=2"></script>
 <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-<script src="/app/static/js/venue.create-gigs.js?v=286"></script>
+<script src="/app/static/js/venue.create-gigs.js?v=288"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/venue.contracts.js?v=4" defer></script>
 <script src="/app/static/js/flyer-editor.js?v=42" defer></script>

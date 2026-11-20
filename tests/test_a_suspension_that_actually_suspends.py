@@ -1919,6 +1919,13 @@ def test_the_senders_that_mail_a_user_are_a_known_set():
         "_send_venue_ach_processing_email",
         "_notify_artists_payout_pending",
         "_send_venue_charged_email",
+        # 2026-11-20: the forgotten-draft reminder. Not money, but it
+        # lives here because every helper it needs does -- the templated
+        # `_render_template`, `_claim_once`'s atomic claim, `venue_today`
+        # and `_get_entity_emails`' session-free recipient read. Precedent:
+        # `_warn_artists_on_upcoming_gigs` above is not money either.
+        # Template key: `venue_unpublished_drafts`.
+        "remind_unpublished_drafts",
         # mails the operator, not a user
         "_send_admin_alert",
     }

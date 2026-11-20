@@ -27,6 +27,63 @@ TEMPLATES = {
     # Admin alerts are deliberately NOT here: `_send_admin_alert` and
     # `_notify_admins_of_suspension` mail the operator, who is the person
     # reading this file.
+    # 2026-11-20. The owner asked for this unprompted: *"also think about
+    # alerting venue user if they forget they put gigs draft and never
+    # published"*. The in-app banner on the venue calendar is the primary
+    # alert; this is the backstop for a venue that is not looking at the
+    # page, and it deliberately only fires when a draft is close enough to
+    # its date that publishing late COSTS something -- the open-gig blast
+    # windows are 4w / 2w / 1w / 36h, so a date published inside four
+    # weeks has already missed at least one of them.
+    #
+    # Templated, per the owner's standing rule: *"all communications to
+    # users should be in email templates so I can always see what is going
+    # out to all the users of gigsfill."*
+    "venue_unpublished_drafts": {
+        "subject": '\u270F\uFE0F {{draft_count}} unpublished gig(s) — artists cannot see them yet',
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">\u270F\uFE0F Your calendar has unpublished dates</h1>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{venue_name}}, you saved <strong>{{draft_count}}</strong> gig(s) as drafts and they have not been published. Artists cannot see them and cannot book them.</p>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;"><strong>{{soon_count}}</strong> of them fall within the next four weeks \u2014 the soonest is <strong>{{soonest_date}}</strong>. We send your open gigs to nearby artists four weeks, two weeks, one week and 36 hours before the date, so publishing late means fewer artists hear about it.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f9fafb; border-radius: 6px; margin: 0 0 24px 0;">
+<tbody>
+<tr><td style="padding: 16px 20px; font-size: 14px; color: #4b5563;">
+<strong style="color:#111827;">Unpublished gigs:</strong> {{draft_count}}<br>
+<strong style="color:#111827;">Within 4 weeks:</strong> {{soon_count}}<br>
+<strong style="color:#111827;">Soonest date:</strong> {{soonest_date}}
+</td></tr>
+</tbody>
+</table>
+<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Open your calendar and press <strong>Publish All</strong> on the banner at the top. If you meant to leave these unpublished, you can ignore this \u2014 we will only mention it again if a draft gets close to its date.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 0 0 8px 0;">
+<tbody><tr><td style="background-color:#10b981;border-radius:6px;">
+<a href="{{calendar_url}}" target="_blank" style="display:block;padding:12px 24px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;">Review my calendar</a>
+</td></tr></tbody>
+</table>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>'''
+    },
     "venue_charge_failed_retry": {
         "subject": '⚠️ Payment failed for your {{date}} gig — action required',
         "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">

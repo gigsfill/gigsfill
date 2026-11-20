@@ -67,6 +67,10 @@
     // Payment trouble (2026-11-19). These were hardcoded f-strings in
     // payout_scheduler.py until the owner asked for every user-facing
     // email to be readable here.
+    // 2026-11-20. These five are exactly what the sender supplies -- a
+    // hint naming a variable it does not supply tells admin to use
+    // something that mails as literal {{text}}.
+    venue_unpublished_drafts:          '{{venue_name}}, {{draft_count}}, {{soon_count}}, {{soonest_date}}, {{calendar_url}}',
     venue_charge_failed_retry:         '{{venue_name}}, {{date}}, {{amount}}, {{attempt}}, {{max_attempts}}, {{artist_type}}, {{band_formats}}, {{repertoire}}',
     venue_suspended_payment:           '{{venue_name}}, {{reason}}, {{max_attempts}}',
     artist_venue_charge_failed:        '{{artist_name}}, {{venue_name}}, {{date}}, {{reason}}, {{owed_amount}}, {{artist_type}}, {{band_formats}}, {{repertoire}}',

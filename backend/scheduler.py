@@ -2306,6 +2306,23 @@ def run_scheduled_emails():
                 _rpdb.close()
         _run(_remind_pending_venue_approvals, "remind_pending_venue_approvals")
 
+        # 2026-11-20: the forgotten-draft backstop. The owner: *"also think
+        # about alerting venue user if they forget they put gigs draft and
+        # never published"*.
+        #
+        # Safe on an hourly tick: the sender claims
+        # `draft_unpublished_<ISO week>` per venue through
+        # `_claim_once`, an atomic INSERT on gig_email_log's UNIQUE key, so
+        # a venue gets at most one of these a week however often this runs.
+        # It only emails when a draft is inside the 4-week blast window,
+        # i.e. when publishing late has started to cost reach.
+        def _remind_unpublished_drafts():
+            from backend.payout_scheduler import remind_unpublished_drafts
+            n = remind_unpublished_drafts(conn)
+            if n:
+                logger.info(f"[SCHED] draft reminders sent to {n} venue(s)")
+        _run(_remind_unpublished_drafts, "remind_unpublished_drafts")
+
         # is preserved. Runs once per tick; idempotent (rows already
         # cleared are skipped by the WHERE flyer_path IS NOT NULL guard).
         def _prune_ext_flyers():

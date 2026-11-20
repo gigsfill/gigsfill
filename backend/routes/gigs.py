@@ -2184,6 +2184,15 @@ def list_venue_gigs(venue_id: int, user=Depends(get_current_user), db=Depends(ge
                     g.start_time,
                     g.end_time,
                     g.status,
+                    -- 2026-11-20: the venue's own calendar is the ONE surface
+                    -- that must see drafts, so it has to select the column.
+                    -- CLAUDE.md on the repertoire bug: a filter reading a
+                    -- column its query never selected looks perfectly correct
+                    -- and filters nothing, because the key is simply absent.
+                    -- Here the symptom would be every draft rendering as a
+                    -- normal gig with no badge -- a venue told its calendar
+                    -- is live when nobody can see it.
+                    COALESCE(g.is_draft, 0) as is_draft,
                     g.artist_id,
                     g.title,
                     g.pay,
