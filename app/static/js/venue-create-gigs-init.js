@@ -191,6 +191,17 @@ function switchTab(tabName, button) {
     }
   }
   
+  // Phase 3: the Line-up board is loaded on entry rather than at page
+  // load -- it is two requests and most venues never open this tab.
+  if (tabName === 'lineup' && window.gfLineup) {
+    try {
+      window.gfLineup.init();
+      window.gfLineup.load();
+    } catch (e) {
+      console.error('lineup load failed', e);
+    }
+  }
+
   // v97: If switching to My Artists tab, refresh the list and badge
   if (tabName === 'artists') {
     // Refresh the My Artists list if available
@@ -447,10 +458,17 @@ async function loadVenueEmailNotifications(venueId) {
       // the server -- a venue must never find itself switched into a mode
       // where its artists cannot book because of a value nobody set.
       const _bmEl = _el('venue_books_own_lineup');
-      if (_bmEl) {
-        _bmEl.checked = String(v.booking_mode || '').trim().toLowerCase()
-                        === 'venue_books';
-      }
+      const _vbooks = String(v.booking_mode || '').trim().toLowerCase()
+                      === 'venue_books';
+      if (_bmEl) _bmEl.checked = _vbooks;
+      // Phase 3 (2026-11-20): the Line-up tab exists only for a venue
+      // that books its own. Driven off the SAME value as the toggle
+      // above, so the tab and the preference cannot disagree -- and
+      // hidden rather than disabled, because for every other venue
+      // there is nothing to pick: artists book directly and no
+      // availability rows are ever written.
+      const _ltab = _el('lineupTabBtn');
+      if (_ltab) _ltab.style.display = _vbooks ? '' : 'none';
       // Fee absorption defaults OFF — opting in costs the venue money,
       // so it must be an explicit choice, never a default they inherit.
       const _abs = _el('venue_absorbs_artist_fee');

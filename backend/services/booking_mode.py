@@ -26,13 +26,33 @@ consumer filters on it. There are **50-odd** `source = 'hold'` filters
 across six files and a matching set of
 `(source IS NULL OR source = 'cancellation')` ones.
 
-So a third value is **inert in all of them, without touching one**: the
+So a third value is inert in all of **those**, without touching one: the
 auto-offer sender (`routes/waitlist.py`), the 24-hour rotation and the
 expiry sweep (`services/gig_hold.py`) all skip an `'availability'` row by
 construction. That is what delivers the owner's hardest requirement --
 *"they shouldn't receive any confirmation until Aztec says this schedule
 is final"* -- for free, rather than as a flag each sender has to
 remember to check.
+
+**But "inert in every consumer" was too strong, and the correction is
+the part to carry forward.** This paragraph originally said it, and it
+was wrong: a sender is only ever reached through a GATE that decides
+whether to call it, and the gates did not filter `source`. An unfiltered
+gate in front of a filtered sender is not inertness -- it is a loop.
+
+`_has_active_waitlist` counted availability rows, so
+`fire_cancelled_gig_blast` deferred to a waitlist that could offer
+nobody, which declared itself exhausted, emailed the venue and called
+the blast again: ~196 identical "Gig Unfilled" emails for ONE
+cancellation, and the blast that would have filled the date never fired.
+`email_dispatch`'s cancellation paragraph counted them too and told the
+venue offers had gone out to acts nobody would contact. Both are fixed
+and pinned by `tests/test_booking_mode.py`.
+
+So when adding a `source` value, read the **gates and the counts**, not
+just the senders: anything shaped `COUNT(*) FROM gig_waitlist WHERE
+gig_id = ?` is a question about who can be offered, and it has to agree
+with whoever does the offering.
 
 It also delivers the other one. *"if a date gets cancelled from artist,
 he can go in and see who else is on waitlist for that night and reach out

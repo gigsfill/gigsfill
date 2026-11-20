@@ -2609,6 +2609,14 @@
        would break both for no visible gain. The tab had outgrown "Email
        Center" anyway: it holds booking policy, fee absorption and the
        invite tools. -->
+  <!-- Phase 3 (2026-11-20). Hidden unless this venue books its own
+       line-up: for every other venue there is nothing to pick, because
+       artists book directly and no availability rows exist. Revealed by
+       `loadEmailNotifPrefs` off the same `booking_mode` value the
+       Preferences toggle reads, so the tab and the toggle cannot
+       disagree. -->
+  <button class="tab" id="lineupTabBtn" style="display:none;"
+          onclick="switchTab('lineup', this)">Line-up <span id="lineupBadge"></span></button>
   <button class="tab" onclick="switchTab('emailcenter', this)">Settings</button>
   <button class="tab" onclick="switchTab('payments', this)">Payments</button>
   <button class="tab" onclick="switchTab('users', this)">Users <span id="usersBadge">(0)</span></button>
@@ -2945,6 +2953,20 @@
 </div>
 
 <!-- TAB: EMAIL CENTER -->
+<!-- TAB: LINE-UP (Phase 3 of venue-controlled booking) -->
+<div class="tab-content" id="lineup-tab">
+  <section class="panel">
+    <h2 style="margin:0 0 4px;font-size:1.05rem;">Line-up</h2>
+    <p style="margin:0 0 14px;font-size:0.82rem;color:var(--text-gray);">
+      Every published date someone has said they can play. Pick who you
+      want for each night &mdash; <strong>nothing is sent until you press
+      Finalize Calendar</strong>, so you can change your mind as often as
+      you like.
+    </p>
+    <div id="lineupBody"></div>
+  </section>
+</div>
+
 <div class="tab-content" id="emailcenter-tab">
 <section class="panel">
   <!-- Sub-tabs -->
@@ -4527,6 +4549,7 @@
 <script src="/app/static/js/venue-relineup.js?v=2"></script>
 <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
 <script src="/app/static/js/venue.create-gigs.js?v=298"></script>
+<script src="/app/static/js/venue-lineup.js?v=1"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/venue.contracts.js?v=4" defer></script>
 <script src="/app/static/js/flyer-editor.js?v=43" defer></script>
@@ -4544,7 +4567,7 @@
 </footer>
 
 <script src="/app/static/js/vanity-url-editor.js?v=4"></script>
-<script src="/app/static/js/venue-create-gigs-init.js?v=20"></script>
+<script src="/app/static/js/venue-create-gigs-init.js?v=21"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=5"></script>
 <script src="/app/static/js/maintenance-banner.js"></script>
 <script src="/app/static/js/gig-hover-card.js?v=25"></script>
