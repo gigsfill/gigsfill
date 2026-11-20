@@ -1,0 +1,155 @@
+"""How a venue fills its dates. One rule, one place.
+
+2026-11-20, Phase 1 of venue-controlled booking. A venue meeting:
+*"he is very hands on with filling dates, so auto-booking is a no go for
+him ... all the artists simply click all of the days they are available
+to play ... he can then go through manually and choose which bands he
+wants to book for each night."*
+
+Two modes on `venues.booking_mode`:
+
+  ARTIST_BOOKS (default, every existing venue)
+      Today's behaviour. Artists book open slots directly, subject to the
+      approval / preferred / frequency gates that already exist.
+
+  VENUE_BOOKS
+      Artists cannot book. They mark themselves AVAILABLE for a date and
+      the venue picks who plays. Availability is a `gig_waitlist` row with
+      `source = 'availability'`.
+
+Why `source` and not a new table
+--------------------------------
+`gig_waitlist.source` is already the discriminator between the two
+existing kinds of waiting -- `'hold'` (the venue's private offer
+rotation) and `'cancellation'` (the post-cancel queue) -- and every
+consumer filters on it. There are **50-odd** `source = 'hold'` filters
+across six files and a matching set of
+`(source IS NULL OR source = 'cancellation')` ones.
+
+So a third value is **inert in all of them, without touching one**: the
+auto-offer sender (`routes/waitlist.py`), the 24-hour rotation and the
+expiry sweep (`services/gig_hold.py`) all skip an `'availability'` row by
+construction. That is what delivers the owner's hardest requirement --
+*"they shouldn't receive any confirmation until Aztec says this schedule
+is final"* -- for free, rather than as a flag each sender has to
+remember to check.
+
+It also delivers the other one. *"if a date gets cancelled from artist,
+he can go in and see who else is on waitlist for that night and reach out
+to them"*: the rows persist and the venue-facing cancellation email
+already counts them, while the artist-facing auto-offer does not touch
+them.
+
+Which direction a mistake runs
+------------------------------
+`block_direct_booking` falls **OPEN** on a lookup failure, matching
+`venue_suspension.block_if_suspended` and `gig_visibility.block_if_draft`.
+The cost of being wrong that way is one direct booking slipping through
+at a hand-booking venue, which the venue can cancel. Falling closed would
+refuse every booking on the platform the moment a query failed, which is
+an outage. Neither is good; one is recoverable.
+"""
+import logging
+
+logger = logging.getLogger("gigsfill.booking_mode")
+
+ARTIST_BOOKS = "artist_books"
+VENUE_BOOKS = "venue_books"
+MODES = (ARTIST_BOOKS, VENUE_BOOKS)
+
+#: `gig_waitlist.source` for "this act is available that night". Kept here
+#: rather than in `waitlist.py` because this module owns the mode that
+#: produces it, and the value's whole purpose is being unknown to the
+#: other consumers of that column.
+SOURCE_AVAILABILITY = "availability"
+
+
+def normalize(value) -> str:
+    """Any stored or submitted value, mapped onto a known mode.
+
+    Anything unrecognised reads as `ARTIST_BOOKS`. That is the
+    conservative answer: an unknown string must not silently switch a
+    venue into a mode where its artists can no longer book, which would
+    look to everyone involved like the platform had broken.
+    """
+    v = str(value or "").strip().lower()
+    return v if v in MODES else ARTIST_BOOKS
+
+
+def mode_of(db, venue_id) -> str:
+    """This venue's mode. `ARTIST_BOOKS` when it cannot be determined."""
+    from sqlalchemy import text
+    if not venue_id:
+        return ARTIST_BOOKS
+    try:
+        row = db.execute(
+            text("SELECT booking_mode FROM venues WHERE id = :vid"),
+            {"vid": venue_id}
+        ).mappings().first()
+    except Exception as e:
+        # Raw DBAPI connection (the scheduler) or a missing column on an
+        # un-migrated database.
+        try:
+            row = db.execute(
+                "SELECT booking_mode FROM venues WHERE id = ?", (venue_id,)
+            ).fetchone()
+            return normalize(row[0] if row else None)
+        except Exception:
+            logger.warning(f"booking_mode lookup failed for venue {venue_id}: {e}")
+            return ARTIST_BOOKS
+    if not row:
+        return ARTIST_BOOKS
+    return normalize(row["booking_mode"])
+
+
+def venue_books(db, venue_id) -> bool:
+    """True when this venue fills its own dates by hand."""
+    return mode_of(db, venue_id) == VENUE_BOOKS
+
+
+def venue_books_for_gig(db, gig_id) -> bool:
+    """Same question, from a gig id."""
+    from sqlalchemy import text
+    if not gig_id:
+        return False
+    try:
+        row = db.execute(
+            text("SELECT venue_id FROM gigs WHERE id = :gid"), {"gid": gig_id}
+        ).mappings().first()
+    except Exception as e:
+        logger.warning(f"venue lookup failed for gig {gig_id}: {e}")
+        return False
+    if not row:
+        return False
+    return venue_books(db, row["venue_id"])
+
+
+def block_direct_booking(db, gig_id):
+    """Refuse an artist's attempt to book a hand-booked venue's gig.
+
+    409 rather than 403: nothing is wrong with who they are or what they
+    asked for, it is the state of this venue that makes the request
+    inapplicable. The message has to say what to do instead, or an artist
+    who wanted the date is simply turned away with no route forward.
+
+    Call this from every door into booking. CLAUDE.md names three --
+    `book_gig`, `book_slot` and `book_with_contract` -- and records that
+    the third is the one this kind of gate has historically missed,
+    because it does not carry `block_gig_if_suspended` the way the other
+    two do. Hence one shared function rather than three copies.
+
+    Falls OPEN on failure; see the module docstring for why.
+    """
+    from fastapi import HTTPException
+    try:
+        blocked = venue_books_for_gig(db, gig_id)
+    except Exception as e:
+        logger.warning(f"block_direct_booking fell open for gig {gig_id}: {e}")
+        return
+    if blocked:
+        raise HTTPException(
+            409,
+            "This venue books its own line-up rather than taking bookings "
+            "directly. Mark yourself available for this date and the venue "
+            "will be in touch if they pick you."
+        )

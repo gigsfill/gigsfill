@@ -3380,8 +3380,24 @@ async function renderCalendar() {
                 }
               }
               const slotTime = formatTime12Hour(slot.start_time);
-              const slotArtist = slot.artist_name || 'OPEN';
-              slotDiv.textContent = `${slotIcon} ${slotTime} · ${slotArtist}`;
+              // 2026-11-20, the owner: *"venue calendar, gig bubbles for
+              // draft, you were gonna replace Open with DRAFT"*.
+              //
+              // I only did it on the single-gig branch, and EVERY gig in
+              // this database is `is_multi_slot=1` -- so in practice the
+              // label the owner sees is this one, and it still said OPEN.
+              // The same two-copies-of-one-expression trap that the
+              // `slotCls`/`gigCls` ternaries carry, and the reason the
+              // awaiting_venue_contract state stayed green for a month.
+              const slotArtist = _slotIsDraft
+                ? 'DRAFT'
+                : (slot.artist_name || 'OPEN');
+              // No icon on a draft: the dashed pale bubble and the word
+              // are the cue, and an icon here reads as a status the gig
+              // does not have yet.
+              slotDiv.textContent = _slotIsDraft
+                ? `${slotTime} · ${slotArtist}`
+                : `${slotIcon} ${slotTime} · ${slotArtist}`;
               slotDiv.onclick = (e) => {
                 e.stopPropagation();
                 if (slotPendingApproval) {

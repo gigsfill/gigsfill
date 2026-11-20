@@ -120,6 +120,14 @@ def test_every_artist_visibility_filter_also_excludes_drafts():
         for i, line in enumerate(lines):
             if ARTIST_VISIBILITY_MARKER not in line:
                 continue
+            # A COMMENT about the predicate is not the predicate. The
+            # first version of the draft fix explained itself in a SQL
+            # comment that quoted this marker, and this test flagged the
+            # explanation. Third time in this session a test has matched
+            # its own documentation (a CSS comment, a regex, now this).
+            _stripped = line.strip()
+            if _stripped.startswith("--") or _stripped.startswith("#"):
+                continue
             # The draft filter must sit within a few lines -- same WHERE.
             window = "\n".join(lines[max(0, i - 3):i + 8])
             if "is_draft" not in window and "_gv_pub" not in window:
@@ -129,6 +137,116 @@ def test_every_artist_visibility_filter_also_excludes_drafts():
         "ones, so a draft gig leaks to artists through them:\n  "
         + "\n  ".join(offenders)
         + "\n\nAdd `gig_visibility.published_sql(<alias>)` to each.")
+
+
+def test_the_artist_calendars_own_feed_excludes_drafts(real_schema):
+    """`GET /api/gigs` leaked a draft onto an artist's calendar, live.
+
+    The anti-drift test above could not see it: that test greps for the
+    `hold_status IS NULL OR` SQL predicate, and this query has none. It
+    SELECTs `hold_status` and leaves the held-gig decision to
+    `getGigClass` in `artist.book-gigs.js` -- a visibility rule living in
+    the CLIENT, where no amount of grepping the SQL will find it.
+
+    So this one drives the endpoint for real rather than inspecting it,
+    which is the only check that could not have been fooled the same way.
+    """
+    import datetime as _dt
+    import types as _types
+
+    from starlette.requests import Request as _SReq
+
+    from backend.routes.gigs import list_gigs
+
+    db = real_schema()
+    try:
+        soon = (_dt.date.today() + _dt.timedelta(days=12)).isoformat()
+        db.execute(text("""
+            INSERT OR IGNORE INTO users (id, first_name, last_name, email, password)
+            VALUES (8501, 'Ven', 'Own', 'own@feed.test', 'h'),
+                   (8502, 'Art', 'Ist', 'art@feed.test', 'h')"""))
+        db.execute(text("""
+            INSERT OR IGNORE INTO venues (id, user_id, venue_name, city, state)
+            VALUES (8503, 8501, 'Feed Room', 'Nashville', 'TN')"""))
+        db.execute(text("DELETE FROM gigs WHERE id IN (8510, 8511)"))
+        db.execute(text("""
+            INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
+                              status, is_multi_slot, artist_type, is_draft)
+            VALUES (8510, 8503, :d, '19:00', '22:00', 200, 'open', 1,
+                    'Live Band', 0),
+                   (8511, 8503, :d, '19:00', '22:00', 200, 'open', 1,
+                    'Live Band', 1)"""), {"d": soon})
+        db.commit()
+
+        def _req():
+            return _SReq({
+                "type": "http", "method": "GET", "path": "/api/gigs",
+                "headers": [], "query_string": b"",
+                "client": ("127.0.0.1", 0),
+                "app": _types.SimpleNamespace(state=_types.SimpleNamespace()),
+            })
+
+        # An ARTIST (not the venue's owner) must not see the draft.
+        rows = list_gigs(_req(), user=_types.SimpleNamespace(
+            id=8502, is_admin="false"), db=db)
+        ids = {r["id"] for r in (rows or [])}
+        assert 8510 in ids, (
+            "the published gig vanished from the artist calendar -- the new "
+            "filter is too strict, which is the failure that shows nobody "
+            "anything")
+        assert 8511 not in ids, "the draft leaked onto the artist calendar"
+
+        # The venue's OWN user still sees it, so the ownership clause works.
+        rows = list_gigs(_req(), user=_types.SimpleNamespace(
+            id=8501, is_admin="false"), db=db)
+        ids = {r["id"] for r in (rows or [])}
+        assert 8511 in ids, (
+            "the venue cannot see its own draft through this endpoint, so "
+            "the ownership clause is wrong -- a draft is FOR the venue")
+
+        # And the column is actually projected, or the client-side belt in
+        # artist.book-gigs.js is a silent no-op: `undefined` fails every
+        # comparison, so `Number(g.is_draft) !== 1` is true for every row.
+        assert any("is_draft" in r.keys() for r in (rows or [])), (
+            "the query filters on is_draft but does not SELECT it, so the "
+            "client filter reads undefined and filters nothing")
+    finally:
+        db.close()
+
+
+def test_a_client_side_visibility_filter_covers_drafts_too():
+    """The generalisation of the bug above, and the reason it escaped.
+
+    A visibility rule does not have to be SQL. `artist.book-gigs.js`
+    decides how to render a HELD gig in `getGigClass`, client-side, from a
+    column the endpoint simply hands over -- so the SQL-grep test had
+    nothing to find. Any client that makes a visibility decision about
+    `hold_status` has to make one about `is_draft` as well, and a draft is
+    stronger: a held gig is shown as locked, a draft must not appear.
+    """
+    # VENUE-side clients are exempt, and not as a convenience: a draft is
+    # *for* the venue. `hold-mgmt.js` and `venue-hold-offers-banner.js`
+    # both manage a venue's own hold cycle, where hiding its unpublished
+    # dates would be the bug. The rule is about what an ARTIST is shown.
+    VENUE_SIDE = {
+        "hold-mgmt.js",                  # venue's hold list editor
+        "venue-hold-offers-banner.js",   # venue's own pending-offers banner
+        "venue.create-gigs.js",          # the venue calendar itself
+    }
+    offenders = []
+    for path in sorted(ROOT.joinpath("app/static/js").glob("*.js")):
+        if path.name in VENUE_SIDE:
+            continue
+        src = path.read_text()
+        if "hold_status" not in src:
+            continue
+        if "is_draft" not in src:
+            offenders.append(str(path.relative_to(ROOT)))
+    assert not offenders, (
+        "these clients decide what to show from `hold_status` but know "
+        "nothing about unpublished gigs:\n  " + "\n  ".join(offenders)
+        + "\n\nA draft must not be rendered at all, not merely styled "
+          "differently.")
 
 
 def test_the_rule_is_defined_once():
@@ -921,7 +1039,28 @@ def test_the_draft_bubble_does_not_depend_on_colour():
         assert kf not in rule, f"draft borrowed the {kf} action-needed pulse"
 
     # 1. text: the label says DRAFT, and that is the strongest channel.
+    #
+    # BOTH branches. The owner had to report this: *"venue calendar, gig
+    # bubbles for draft, you were gonna replace Open with DRAFT"* -- it
+    # was done on the single-gig branch only, and every gig in this
+    # database is `is_multi_slot=1`, so the label actually on screen was
+    # the per-slot one and it still said OPEN.
     js = VCG_JS.read_text()
+    # The word lives in the `slotArtist` assignment and the branch lives
+    # in `textContent`, so each is checked where it actually is.
+    i4 = js.index("const slotArtist = ")
+    slot_label = js[i4:i4 + 220]
+    assert "DRAFT" in slot_label, (
+        "the PER-SLOT bubble does not say DRAFT, and that is the label a "
+        f"multi-slot gig actually renders — which is every gig here: "
+        f"{slot_label[:120]}")
+    assert "_slotIsDraft" in slot_label, (
+        "the per-slot label does not branch on the draft flag, so it still "
+        "falls back to OPEN")
+    i3 = js.index("slotDiv.textContent = ")
+    assert "_slotIsDraft" in js[i3:i3 + 200], (
+        "the per-slot bubble text does not branch on the draft flag")
+
     i2 = js.index("div.textContent = _isDraft")
     assert "DRAFT" in js[i2:i2 + 200], (
         "the bubble no longer says DRAFT, which is the one cue that works "
@@ -1028,9 +1167,9 @@ def test_the_page_serves_the_new_copy():
     caches."""
     html = VCG_HTML.read_text()
     m = re.search(r"venue\.create-gigs\.js\?v=(\d+)", html)
-    assert m and int(m.group(1)) >= 293, (
+    assert m and int(m.group(1)) >= 294, (
         f"stale cache-buster ({m.group(0) if m else 'none'}): the draft UI "
-        f"landed at v=293")
+        f"landed at v=294")
     m2 = re.search(r"admin-templates\.js\?v=(\d+)", (ROOT / "app/admin.html").read_text())
     assert m2, "admin.html does not cache-bust admin-templates.js"
 

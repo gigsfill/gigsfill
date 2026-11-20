@@ -73,6 +73,44 @@ def published_sql(alias: str = "g") -> str:
     return f"AND COALESCE({alias}.is_draft, 0) = 0"
 
 
+def published_or_owned_sql(alias: str = "g", venue_alias: str = "v",
+                           uid_param: str = "uid",
+                           eu_alias: str = "eu2") -> str:
+    """Published, OR the asking user is on the venue that owns it.
+
+    The variant for a query a venue might also call. `published_sql` is
+    the plain rule; this one adds the escape hatch, because a draft is
+    *for* the venue and hiding it from them is the one thing the feature
+    must not do.
+
+    Separate function rather than an argument to `published_sql`, so the
+    simple call site stays simple and the ownership version is impossible
+    to use by accident.
+
+    Ownership is tested the way `check_venue_access` tests it --
+    `venues.user_id` plus `entity_users` -- so a team member on a
+    multi-user account counts. `eu_alias` exists because the caller may
+    already have an `eu` in scope (`GET /api/gigs` does, for its
+    `is_test` clause).
+
+    Added 2026-11-20 after `GET /api/gigs` leaked a draft onto an
+    artist's calendar: the rule was hand-written there, which is exactly
+    the copy this module exists to prevent.
+    """
+    for a in (alias, venue_alias, eu_alias, uid_param):
+        if not a or not str(a).replace("_", "").isalnum():
+            raise ValueError(f"bad SQL identifier: {a!r}")
+    return (
+        f"AND (COALESCE({alias}.is_draft, 0) = 0\n"
+        f"     OR (:{uid_param} IS NOT NULL AND (\n"
+        f"           {venue_alias}.user_id = :{uid_param}\n"
+        f"           OR EXISTS (SELECT 1 FROM entity_users {eu_alias}\n"
+        f"                       WHERE {eu_alias}.entity_type = 'venue'\n"
+        f"                         AND {eu_alias}.entity_id = {venue_alias}.id\n"
+        f"                         AND {eu_alias}.user_id = :{uid_param}))))"
+    )
+
+
 def is_published(row) -> bool:
     """The same rule, for a row already fetched.
 

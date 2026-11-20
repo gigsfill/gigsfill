@@ -1614,6 +1614,7 @@ def create_gig(venue_id: int, data: dict, user=Depends(get_current_user), db=Dep
 @router.get("/gigs")
 @limiter.limit("100/minute")
 def list_gigs(request: Request, user=Depends(get_current_user), db=Depends(get_db)):
+    from backend.services.gig_visibility import published_or_owned_sql as _gv_pub_owned
     try:
         rows = db.execute(
             text("""
@@ -1625,6 +1626,15 @@ def list_gigs(request: Request, user=Depends(get_current_user), db=Depends(get_d
                     g.start_time,
                     g.end_time,
                     g.status,
+                    -- 2026-11-20: selected, not just filtered on. The client
+                    -- belt in artist.book-gigs.js reads `g.is_draft`, and a
+                    -- filter reading a column its query never selected is the
+                    -- silent no-op CLAUDE.md names: `undefined` fails every
+                    -- comparison, so `Number(g.is_draft) !== 1` is true for
+                    -- every row and nothing is filtered. Caught by writing the
+                    -- filter first and then checking, which is the only reason
+                    -- it is not live right now.
+                    COALESCE(g.is_draft, 0) as is_draft,
                     g.title,
                     g.pay,
                     -- The per-lineup ladder (2026-11-15). `_enrich_pay_summary`
@@ -1747,6 +1757,23 @@ def list_gigs(request: Request, user=Depends(get_current_user), db=Depends(get_d
                                          WHERE eu.entity_type = 'venue'
                                            AND eu.entity_id = v.id
                                            AND eu.user_id = :uid))))
+                -- 2026-11-20: and unpublished gigs, to everyone but the
+                -- venue's own people.
+                --
+                -- This endpoint leaked a draft onto an artist's calendar and
+                -- the anti-drift test did not catch it, because that test
+                -- greps the SQL for the held-gig predicate and THIS query
+                -- has none: it SELECTs the hold column and leaves the
+                -- decision to `getGigClass` in artist.book-gigs.js. A
+                -- visibility rule living in the CLIENT is invisible to a
+                -- grep of the queries, which is the real lesson.
+                --
+                -- Taken from the helper, not written out: the first fix
+                -- typed this clause here by hand and `test_the_rule_is_
+                -- defined_once` correctly objected. Ownership mirrors the
+                -- `is_test` clause above, `entity_users` included, so a
+                -- venue's own team still sees its drafts.
+                """ + _gv_pub_owned() + """
                 ORDER BY g.date ASC
             """),
             {"show_test": 1 if to_admin_bool(getattr(user, "is_admin", None)) else 0,
@@ -3041,6 +3068,12 @@ def book_gig(
     # only some of the doors.
     from backend.services.gig_visibility import block_if_draft
     block_if_draft(db, gig_id, audience="artist")
+    # 2026-11-20 (Phase 1): and refuse it outright at a venue that books
+    # its own line-up. There the artist marks availability instead, and
+    # the venue picks -- so a direct booking would hand them a night they
+    # never chose.
+    from backend.services.booking_mode import block_direct_booking
+    block_direct_booking(db, gig_id)
 
     # CRITICAL FIX: Get artist_id from query params
     artist_id = request.query_params.get('artist_id')
@@ -5885,6 +5918,12 @@ def book_slot(
     # only some of the doors.
     from backend.services.gig_visibility import block_if_draft
     block_if_draft(db, gig_id, audience="artist")
+    # 2026-11-20 (Phase 1): and refuse it outright at a venue that books
+    # its own line-up. There the artist marks availability instead, and
+    # the venue picks -- so a direct booking would hand them a night they
+    # never chose.
+    from backend.services.booking_mode import block_direct_booking
+    block_direct_booking(db, gig_id)
     artist_id = request.query_params.get('artist_id')
     
     if not artist_id:

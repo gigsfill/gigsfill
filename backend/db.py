@@ -971,6 +971,27 @@ def setup_database():
         # when the gate fires. Default 1 (require approval) matches the
         # previous safe default in _venue_requires_same_day_approval.
         "require_same_day_approval INTEGER DEFAULT 1",
+        # 2026-11-20: how this venue fills its dates. Phase 1 of the
+        # venue-controlled booking mode, for a venue that books every night
+        # by hand rather than letting artists claim slots.
+        #
+        #   'artist_books' (default) — today's behaviour: artists book open
+        #                              slots directly, subject to the
+        #                              approval / preferred / frequency
+        #                              gates that already exist.
+        #   'venue_books'            — artists cannot book. They mark
+        #                              themselves AVAILABLE for a date
+        #                              (a `gig_waitlist` row with
+        #                              source='availability'), and the venue
+        #                              picks who plays.
+        #
+        # TEXT with an explicit default rather than a boolean, because a
+        # third mode is foreseeable and `is_venue_books=0` would then mean
+        # two different things. The default is the current behaviour, so
+        # every existing venue and every un-updated client keeps working
+        # exactly as before. The rule lives in ONE place:
+        # `services/booking_mode.py`.
+        "booking_mode TEXT DEFAULT 'artist_books'",
     ])
 
     # 2026-08-10: two one-shot data migrations for require_same_day_approval

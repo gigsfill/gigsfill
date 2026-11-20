@@ -1343,6 +1343,37 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
                 onclick="window._gmCbs&&window._gmCbs.leaveWaitlist?window._gmCbs.leaveWaitlist(${data.id},${data.viewer_id}):leaveWaitlist(${data.id},${data.viewer_id})">
                 Not Available
               </button>` : '';
+          // 2026-11-20 (Phase 1): at a venue that books its own line-up
+          // there is nothing to claim -- the artist says they are
+          // available and the venue picks. One button for the whole gig
+          // rather than per slot: availability is per (gig, artist),
+          // because `gig_waitlist` is UNIQUE(gig_id, artist_id), and a
+          // per-slot button would imply a granularity the row cannot
+          // hold. Server-enforced either way -- `block_direct_booking`
+          // refuses all three booking doors -- so this is the honest
+          // label, not the gate.
+          if (data.venue_books) {
+            // `on_waitlist` lives under `waitlist_status`, not at the top
+            // level (gig_modal.py:1102). Reading `data.on_waitlist` is
+            // always undefined, so the button would offer "I'm Available"
+            // forever to an artist who had already said so -- silently,
+            // since the second POST returns `already_on_waitlist` and
+            // succeeds.
+            const _already = !!(data.waitlist_status || {}).on_waitlist;
+            rightHtml = _isFirstOpen
+              ? `<button class="_gig-btn ${_already ? '' : '_gig-btn-primary'}"
+                   ${_already ? 'disabled' : ''}
+                   title="${_already
+                     ? 'The venue can see that you are available for this date.'
+                     : 'Tell this venue you can play this date. They choose who plays — nothing is booked and nobody is emailed yet.'}"
+                   style="font-size:0.8rem;padding:4px 12px;${_already
+                     ? 'opacity:0.55;cursor:default;' : ''}"
+                   ${_already ? '' : `onclick="window._gmCbs&&window._gmCbs.joinWaitlist?window._gmCbs.joinWaitlist(${data.id},${data.viewer_id}):joinWaitlist(${data.id},${data.viewer_id})"`}>
+                   ${_already ? "You're available" : "I'm Available"}
+                 </button>`
+              : '';
+            break;
+          }
           rightHtml = `<div style="display:flex;gap:6px;align-items:center;">
             ${_notAvailBtn}
             <button class="_gig-btn _gig-btn-primary book-slot-btn"

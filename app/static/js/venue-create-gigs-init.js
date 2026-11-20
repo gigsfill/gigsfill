@@ -430,6 +430,15 @@ async function loadVenueEmailNotifications(venueId) {
           ? true
           : !!parseInt(v.require_same_day_approval, 10);
       }
+      // 2026-11-20 (Phase 1): booking mode. Absent or anything
+      // unrecognised reads as OFF, matching `booking_mode.normalize` on
+      // the server -- a venue must never find itself switched into a mode
+      // where its artists cannot book because of a value nobody set.
+      const _bmEl = _el('venue_books_own_lineup');
+      if (_bmEl) {
+        _bmEl.checked = String(v.booking_mode || '').trim().toLowerCase()
+                        === 'venue_books';
+      }
       // Fee absorption defaults OFF — opting in costs the venue money,
       // so it must be an explicit choice, never a default they inherit.
       const _abs = _el('venue_absorbs_artist_fee');
@@ -512,6 +521,41 @@ async function saveVenueRequireSameDayApproval() {
   }
 }
 window.saveVenueRequireSameDayApproval = saveVenueRequireSameDayApproval;
+
+// 2026-11-20 (Phase 1): how this venue fills its dates. Sends the MODE
+// STRING, not a boolean -- the column is TEXT because a third mode is
+// foreseeable, and `venue_books=0` would then mean two different things.
+// The server normalises whatever arrives, so a typo here cannot store a
+// value that reads as neither mode.
+async function saveVenueBookingMode() {
+  if (!window._emailNotifLoaded) return;
+  const vid = window.venueId || new URLSearchParams(window.location.search).get('venue_id');
+  if (!vid) return;
+  const el = _el('venue_books_own_lineup');
+  if (!el) return;
+  try {
+    const res = await fetch(`/api/venues/${vid}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({
+        booking_mode: el.checked ? 'venue_books' : 'artist_books'
+      })
+    });
+    if (res.ok) {
+      const indicator = document.getElementById('emailNotifSaveIndicator');
+      if (indicator) {
+        indicator.style.opacity = '1';
+        setTimeout(() => { indicator.style.opacity = '0'; }, 2000);
+      }
+    } else {
+      console.error('Save booking_mode failed:', res.status, await res.text());
+    }
+  } catch (e) {
+    console.error('Error saving booking_mode:', e);
+  }
+}
+window.saveVenueBookingMode = saveVenueBookingMode;
 
 // Venue elects to cover the artist's half of the platform fee. Applies to
 // bookings made from here on — the value is snapshotted onto each booking's

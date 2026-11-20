@@ -1075,6 +1075,14 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   async function loadGigs() {
     allGigs = await apiGet("/gigs");
+    // 2026-11-20: belt to the server's braces. `GET /api/gigs` filters
+    // unpublished gigs now, but it did not when drafts shipped -- it
+    // SELECTs `hold_status` and leaves the held-gig decision to
+    // `getGigClass` below, so there was no server-side visibility rule
+    // here to extend and a draft reached this calendar. Unlike a held
+    // gig, which is rendered as locked, a draft must not appear at all:
+    // nobody outside the venue is supposed to know the date exists.
+    allGigs = (allGigs || []).filter(g => Number(g.is_draft) !== 1);
     gigs = [...allGigs]; // Copy for filtering
     // Fetch blast/blink settings for any new venues not yet cached
     await loadVenueBlastSettings();

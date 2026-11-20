@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import text
+from backend.services.booking_mode import normalize as _bm_normalize
 from backend.db import get_db
 from backend.routes.auth import get_current_user, get_optional_user
 from datetime import datetime
@@ -862,6 +863,17 @@ def update_venue(venue_id: int, data: dict, request: Request,
         # per-user email pref to per-venue policy. Editable on the
         # venue's Email Notifications tab.
         "require_same_day_approval": data.get("require_same_day_approval"),
+        # 2026-11-20 (Phase 1): how this venue fills its dates.
+        # NORMALISED, never passed through: an unrecognised string would
+        # otherwise sit in the column, and `booking_mode.normalize` reads
+        # anything unknown as `artist_books` -- so a typo here would look
+        # like the toggle silently not working rather than like bad data.
+        # None means "not submitted", which the COALESCE below leaves
+        # alone, so an older client that does not send the field cannot
+        # reset a venue's mode.
+        "booking_mode": (
+            _bm_normalize(data.get("booking_mode"))
+            if data.get("booking_mode") is not None else None),
         # 2026-09-29: venue elects to cover the artist's share of the
         # platform fee. Only ever moves cost off the artist; the
         # platform take is unchanged.
@@ -958,6 +970,7 @@ def update_venue(venue_id: int, data: dict, request: Request,
             auto_flyers = COALESCE(:auto_flyers, auto_flyers),
             default_flyer_template_id = COALESCE(:default_flyer_template_id, default_flyer_template_id),
             require_same_day_approval = COALESCE(:require_same_day_approval, require_same_day_approval),
+            booking_mode = COALESCE(:booking_mode, booking_mode),
             absorbs_artist_fee = COALESCE(:absorbs_artist_fee, absorbs_artist_fee)
         WHERE id = :id
     """),

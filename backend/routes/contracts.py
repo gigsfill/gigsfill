@@ -2687,6 +2687,13 @@ def book_with_contract(gig_id: int, data: dict, request: Request, user=Depends(g
     # would have skipped it. Same shared function as the other two.
     from backend.services.gig_visibility import block_if_draft
     block_if_draft(db, gig_id, audience="artist")
+    # 2026-11-20 (Phase 1): same for a hand-booking venue. This is the
+    # third of the three booking doors CLAUDE.md names, and the one it
+    # records as having been missed before -- it carries neither
+    # `block_gig_if_suspended` nor anything else that would have led a
+    # gate here by following a call.
+    from backend.services.booking_mode import block_direct_booking
+    block_direct_booking(db, gig_id)
 
     artist_id = data.get("artist_id") or request.query_params.get("artist_id")
     if not artist_id:

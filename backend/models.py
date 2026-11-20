@@ -122,6 +122,13 @@ class Venue(Base):
     longitude = Column(Float)
 
     venue_size = Column(String)
+    # 2026-11-20: 'artist_books' (default, today's behaviour) or
+    # 'venue_books' (artists mark availability; the venue picks who
+    # plays). Mirrored by hand per CLAUDE.md -- this file tracks
+    # db.py:setup_database() manually and the two drift silently.
+    # Note this mirror is PARTIAL: `require_same_day_approval`, the
+    # sibling policy flag, is not here at all.
+    booking_mode = Column(String, default="artist_books")
 
     has_stage = Column(Boolean, default=False)
     stage_width_ft = Column(Integer)

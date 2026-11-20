@@ -194,7 +194,20 @@ def join_waitlist(gig_id: int, artist_id: int, user=Depends(get_current_user), d
     ).mappings().first()
     if not gig:
         raise HTTPException(404, "Gig not found")
-    if gig["status"] not in ("booked", "pending_contract", "awaiting_venue_contract", "pending_venue_approval"):
+    # 2026-11-20 (Phase 1): at a venue that books its own line-up, an OPEN
+    # gig is exactly what an artist should be able to raise their hand for
+    # -- the refusal below ("you can book it directly") is the one thing
+    # they cannot do there. So the gate inverts, and the row is written
+    # with `source='availability'`, which every existing waitlist consumer
+    # ignores: no offer email, no 24h clock, no rotation. That is what
+    # makes *"they shouldn't receive any confirmation until Aztec says
+    # this schedule is final"* true by construction.
+    from backend.services import booking_mode as _bm
+    _venue_books = _bm.venue_books(db, gig["venue_id"])
+
+    if _venue_books:
+        pass        # availability is the point here, booked or not
+    elif gig["status"] not in ("booked", "pending_contract", "awaiting_venue_contract", "pending_venue_approval"):
         # For multi-slot gigs, also allow waitlist join when some slots are taken
         has_taken_slot = db.execute(
             # Audit fix (May 2026 part 6): include awaiting_venue_contract + pending_venue_approval
@@ -222,17 +235,25 @@ def join_waitlist(gig_id: int, artist_id: int, user=Depends(get_current_user), d
                 text("""UPDATE gig_waitlist
                         SET offer_declined = 0, offer_sent = 0,
                             offer_expires_at = NULL,
-                            source = 'cancellation'
+                            source = :src
                         WHERE gig_id = :gid AND artist_id = :aid"""),
-                {"gid": gig_id, "aid": artist_id}
+                {"gid": gig_id, "aid": artist_id,
+                 # 2026-11-20: 'availability' at a hand-booking venue, so a
+                 # re-join does not quietly promote the row into the
+                 # auto-offer queue that 'cancellation' belongs to.
+                 "src": (_bm.SOURCE_AVAILABILITY if _venue_books
+                         else "cancellation")}
             )
             db.commit()
         else:
             return {"status": "already_on_waitlist"}
     else:
         db.execute(
-            text("INSERT INTO gig_waitlist (gig_id, artist_id, source) VALUES (:gid, :aid, 'cancellation')"),
-            {"gid": gig_id, "aid": artist_id}
+            text("INSERT INTO gig_waitlist (gig_id, artist_id, source) "
+                 "VALUES (:gid, :aid, :src)"),
+            {"gid": gig_id, "aid": artist_id,
+             "src": (_bm.SOURCE_AVAILABILITY if _venue_books
+                     else "cancellation")}
         )
         db.commit()
 

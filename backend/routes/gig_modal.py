@@ -739,6 +739,17 @@ def get_gig_modal_data(
             venue_contract_required = bool(vc["require_for_booking"])
             venue_contract_type     = vc["contract_type"]
 
+    # 2026-11-20 (Phase 1). Read through the one helper, never as a raw
+    # string comparison: `normalize` is what decides that an unknown
+    # value means artist_books.
+    try:
+        from backend.services.booking_mode import venue_books as _bm_vb
+        _venue_books_mode = bool(_bm_vb(db, gig["venue_id"]))
+    except Exception:
+        # Same direction as the server-side gate: unknown reads as the
+        # ordinary mode, so the modal shows Book and the SERVER decides.
+        _venue_books_mode = False
+
     # ── Build per-slot viewer context ─────────────────────────────────────
     gig_is_blast_open = bool(gig.get("is_blast_open"))
     gig_freq_exempt   = bool(gig.get("frequency_exempt"))
@@ -1094,6 +1105,12 @@ def get_gig_modal_data(
         "artist_data":        artist_data,
         "venue_contract_required": venue_contract_required,
         "venue_contract_type":     venue_contract_type,
+        # 2026-11-20 (Phase 1): does this venue book its own line-up? The
+        # artist modal shows "I'm Available" instead of "Book" when it
+        # does. A boolean rather than the raw mode string, because the
+        # client has exactly one question and a string invites it to
+        # re-implement `booking_mode.normalize` badly.
+        "venue_books":             _venue_books_mode,
         # Slots with full per-viewer context
         "slots":         slot_data,
         # Blast info
