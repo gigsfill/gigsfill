@@ -266,13 +266,36 @@ process.on('exit', () => {
      JSON.stringify(w4.gfGigPay.payload()) ===
        '{"pay_ladder":{"Solo":"350","Duo":"350","Trio":"500","Full Band":"350"}}',
      JSON.stringify(w4.gfGigPay.payload()));
-  ok('card off: and the pay box becomes the range',
+  // ONE priced rung, so one figure -- not a range. The mirrors are not
+  // prices (2026-11-20), and counting them was what made the pay field and
+  // the mirrors chase each other: the field takes the lowest rung, the
+  // mirrors copy the field, so four boxes "held" a figure and erasing the
+  // one real one left three mirrors still holding it. 500 is also what the
+  // server will store for the blank rungs -- `complete_ladder` fills them
+  // from the lowest TYPED rung -- so the screen and the save agree.
+  // The field spans what is DISPLAYED: three mirrors at 350 and one
+  // typed 500. The owner: *"show the range if multiple pays are
+  // displayed."* The mirrors FREEZE at 350 rather than following the
+  // field, because `mirrorDerived` only runs while the whole row mirrors
+  // -- so the screen and the stored ladder say the same four figures.
+  ok('card off: the field spans every figure on screen',
      payBox(w4).shown === '$350 – $500' && payBox(w4).editable === false,
      JSON.stringify(payBox(w4)));
+  ok('card off: the mirrors hold their figure once one rung is real',
+     rungs(w4).join(' ') === 'Solo=350 Duo=350 Trio=500 Full Band=350',
+     rungs(w4).join(' '));
+
+  // TWO priced rungs IS a range. The owner: *"show the range if multiple
+  // pays are displayed."*
+  const soloBox4 = w4.document.querySelector('.slot-pay-rung[data-rung="Solo"]');
+  soloBox4.value = '200';
+  soloBox4.dispatchEvent(new w4.Event('input', { bubbles: true }));
+  ok('card off: two priced rungs still show the range',
+     payBox(w4).shown === '$200 – $500', JSON.stringify(payBox(w4)));
   amt4.value = '999';
   amt4.dispatchEvent(new w4.Event('input', { bubbles: true }));
   ok('card off: the flat pay no longer overwrites a priced row',
-     rungs(w4).join(' ') === 'Solo=350 Duo=350 Trio=500 Full Band=350',
+     rungs(w4).join(' ') === 'Solo=200 Duo=350 Trio=500 Full Band=350',
      rungs(w4).join(' '));
 
   // 6b. a DJ slot at a switched-off venue keeps its typed pay: the single
@@ -514,6 +537,126 @@ process.on('exit', () => {
   ok('a band slot with no lineup ticked says nothing',
      JSON.stringify(wc4.gfGigPay.payload()) === '{}',
      JSON.stringify(wc4.gfGigPay.payload()));
+
+  // ── erase a rung and the Default Pay comes back ───────────────────────
+  //
+  // 2026-11-20, the owner, twice in a row:
+  //   *"creating a gig on Aztec calendar, set everything to TBD, added slot
+  //   2, pay is 500 for slot 1 for default and solo and duo. wtf? should
+  //   just be TBD, that's what i set."*
+  //   *"i put 500 in for full band, then erased it back to TBD. Default
+  //   stayed at 500. default should follow solo-full band, and show the
+  //   range if multiple pays are displayed."*
+  //
+  // Two defects, both mine, both from the same afternoon. `rateFor` filled
+  // a blank cell from Default Pay, which was harmless only while `_card`
+  // was null for a cardless venue -- removing the rate-card switch made
+  // `configured` always true, so every venue started getting REAL rungs it
+  // had never priced. And `syncRangePill` restored the flat field's
+  // visibility but not its VALUE, so the lowest rung it had written stayed
+  // in the box the venue had just cleared.
+  //
+  // AZTEC'S EXACT SHAPE: no rate card, and no Default Pay at all.
+  const AZTEC = {configured: true, default_pay_cents: null,
+                 live_band: {Solo: null, Duo: null, Trio: null,
+                             'Full Band': null},
+                 single: {DJ: null}};
+  let wa = await boot('Live Band', LINEUPS, '', AZTEC);
+  ok('Aztec: a fresh slot is TBD on every box',
+     rungs(wa).join(' ') === 'Solo= Duo= Trio= Full Band=' &&
+     payBox(wa).editable === true, rungs(wa).join(' '));
+  ok('Aztec: and nothing is stored',
+     JSON.stringify(wa.gfGigPay.payload()) === '{"pay_ladder":{}}',
+     JSON.stringify(wa.gfGigPay.payload()));
+
+  // Type 500 into Full Band...
+  const fb = wa.document.querySelector('.slot-pay-rung[data-rung="Full Band"]');
+  fb.value = '500';
+  fb.dispatchEvent(new wa.Event('input', { bubbles: true }));
+  ok('Aztec: the typed figure takes over the Default Pay box',
+     payBox(wa).shown === '$500', JSON.stringify(payBox(wa)));
+
+  // ...then erase it back to TBD. THIS is the reported bug.
+  fb.value = '';
+  fb.dispatchEvent(new wa.Event('input', { bubbles: true }));
+  ok('Aztec: erasing it gives the Default Pay box back, empty',
+     payBox(wa).shown === '' && payBox(wa).editable === true,
+     JSON.stringify(payBox(wa)));
+  ok('Aztec: and every box is TBD again',
+     rungs(wa).join(' ') === 'Solo= Duo= Trio= Full Band=',
+     rungs(wa).join(' '));
+  ok('Aztec: with no ladder left behind',
+     JSON.stringify(wa.gfGigPay.payload()) === '{"pay_ladder":{}}',
+     JSON.stringify(wa.gfGigPay.payload()));
+
+  // A venue WITH a Default Pay gets its own figure back, not a blank.
+  let wb = await boot('Live Band', LINEUPS, '350', AZTEC);
+  const fb2 = wb.document.querySelector('.slot-pay-rung[data-rung="Full Band"]');
+  fb2.value = '500';
+  fb2.dispatchEvent(new wb.Event('input', { bubbles: true }));
+  // A range, because the three mirrors still display 350 -- the field
+  // spans what is on screen, which is the owner's own rule.
+  ok('a priced rung takes the field over as a range',
+     payBox(wb).shown === '$350 – $500' && payBox(wb).editable === false,
+     JSON.stringify(payBox(wb)));
+  fb2.value = '';
+  fb2.dispatchEvent(new wb.Event('input', { bubbles: true }));
+  ok("erasing it restores the venue's OWN figure, not the rung's",
+     payBox(wb).shown === '350' && payBox(wb).editable === true,
+     JSON.stringify(payBox(wb)));
+
+  // And adding a second slot must not re-price the first.
+  let wc0 = await boot('Live Band', LINEUPS, '', AZTEC);
+  const listA = wc0.document.getElementById('slotList');
+  const extraA = wc0.document.createElement('div');
+  extraA.innerHTML = rowHtml('Live Band', LINEUPS, '');
+  listA.appendChild(extraA.firstChild);
+  await new Promise(r => setTimeout(r, 10));
+  ok('Aztec: adding slot 2 leaves slot 1 at TBD',
+     Array.from(wc0.document.querySelectorAll('.slot-pay-rung'))
+       .every(i => i.value === ''),
+     Array.from(wc0.document.querySelectorAll('.slot-pay-rung'))
+       .map(i => i.value).join('|'));
+  ok('Aztec: and both pay boxes stay editable and empty',
+     payBox(wc0, 0).shown === '' && payBox(wc0, 1).shown === '',
+     JSON.stringify([payBox(wc0, 0), payBox(wc0, 1)]));
+
+  // 6k. A VENUE WITH A DEFAULT PAY AND NO PRICED LINEUPS. This is the
+  //     shape that produced the report, and the one the first fix did not
+  //     cover: `default_pay_cents` is a FIGURE, so `rateFor`'s old
+  //     `_defaultCents` fallback handed every blank cell a real rung of
+  //     $500 -- not a mirror. Three things followed: clearing the flat pay
+  //     no longer cleared them, `syncRangePill` wrote 500 back into the box
+  //     the venue had just erased, and the gig would have stored a $500
+  //     ladder it was never given.
+  const HAS_DEFAULT = {configured: true, default_pay_cents: 50000,
+                       live_band: {Solo: null, Duo: null, Trio: null,
+                                   'Full Band': null},
+                       single: {DJ: null}};
+  let wd = await boot('Live Band', LINEUPS, '500', HAS_DEFAULT);
+  ok('a $500 default with no priced lineups: the boxes are MIRRORS',
+     Array.from(wd.document.querySelectorAll('.slot-pay-rung'))
+       .every(i => i.getAttribute('data-derived') === '1'),
+     Array.from(wd.document.querySelectorAll('.slot-pay-rung'))
+       .map(i => i.getAttribute('data-derived')).join('|'));
+  ok('...so nothing is stored as a ladder',
+     JSON.stringify(wd.gfGigPay.payload()) === '{"pay_ladder":{}}',
+     JSON.stringify(wd.gfGigPay.payload()));
+  ok('...and the flat pay stays the one editable figure',
+     payBox(wd).shown === '500' && payBox(wd).editable === true,
+     JSON.stringify(payBox(wd)));
+
+  // Clearing the Default Pay must clear all four, which is only possible
+  // because they are mirrors.
+  const amtd = wd.document.querySelector('.slot-pay-amount');
+  amtd.value = '';
+  amtd.dispatchEvent(new wd.Event('input', { bubbles: true }));
+  ok('clearing a $500 default takes every box to TBD',
+     rungs(wd).join(' ') === 'Solo= Duo= Trio= Full Band=' &&
+     payBox(wd).editable === true, rungs(wd).join(' '));
+  ok('...with no ladder left behind',
+     JSON.stringify(wd.gfGigPay.payload()) === '{"pay_ladder":{}}',
+     JSON.stringify(wd.gfGigPay.payload()));
 
   // ── the opener must not inherit the headliner's fee ──────────────────
   //

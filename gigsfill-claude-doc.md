@@ -8,6 +8,24 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-20q (removing the switch re-priced every cardless venue; and the Default Pay box would not come back):**
+
+  Two bugs, both mine, both from 20p, reported minutes apart:
+
+  > *"creating a gig on Aztec calendar, set everything to TBD, added slot 2, pay is 500 for slot 1 for default and solo and duo. wtf? should just be TBD, that's what i set."*
+  >
+  > *"i put 500 in for full band, then erased it back to TBD. Default stayed at 500. default should follow solo-full band, and show the range if multiple pays are displayed."*
+
+  **1. `rateFor` was inventing rungs out of Default Pay.** A blank rate-card cell returned `_defaultCents`, and that was harmless only because `mount` set `_card = null` for a venue whose card was switched off. Removing the switch made `configured` always true, so `_card` is now set for **every** venue — and that fallback started handing every blank cell a real rung. Three consequences, all of which the owner hit at once: the rungs were not `data-derived`, so clearing the flat pay no longer cleared them; `syncRangePill` writes the lowest rung back into the hidden flat pay field, so the figure the venue had just erased reappeared in the box they erased it from; and `rowLadder` saw real rungs, so a gig set to TBD would have stored a $500 ladder. A blank cell returns `null` now and the box is a **mirror** — the flat field already holds Default Pay, so it shows the same figure but follows the field, clears with it, and stores nothing. `gig_pay.complete_ladder` fills a blank rung from the base at save time, so nothing is lost by not writing it in the editor.
+
+  **2. `syncRangePill` never gave the flat field back.** It stashed and restored the pill's `title` but not the input's **value**, so the lowest rung it had written stayed behind: type 500 into Full Band, erase it, and Default Pay read 500 in the box the venue had just cleared. `data-flat-value` now stashes the venue's own figure on the way in (once — a second stash would save the rung as though they had typed it) and restores it on the way out.
+
+  **3. An emptied fee box goes back to being a mirror.** This is what makes the owner's stated model safe: *"default should follow solo-full band, and show the range if multiple pays are displayed."* The field spans every figure DISPLAYED, mirrors included — four boxes reading 350/350/500/350 are four pays on screen and the field reads "$350 – $500". The first attempt instead excluded mirrors from the range, which fixed the stuck value but made the field read "$500" while three boxes said 350 — the same disagreement in a new place. With `_reMirrorIfEmpty`, erasing the last typed figure returns the whole row to mirroring and hands the field back, so mirrors can stay in the range.
+
+  Tests: `tests/js/gig_pay_ladder_dom.js` 87 → 104 checks, five mutants, all caught. The one that mattered needed a fixture nobody had: **a venue with a Default Pay and no priced lineups.** The first mutation pass let "`rateFor` invents a rung from Default Pay again" survive, because every existing case had either a configured card or a null Default Pay — and that missing shape is exactly the venue that filed the report. Three of my own new assertions were wrong before that and had to be corrected against the real behavior.
+
+  Doc sections updated: this changelog.
+
 - **2026-11-20p (the rate-card switch is gone; Default Pay is one box that can say TBD):**
 
   The owner asked the question that undid a feature from twelve hours earlier:

@@ -146,7 +146,36 @@
     if (at === MULTI_TYPE) {
       if (!lineup) return null;
       var v = (_card.live_band || {})[lineup];
-      return (v === null || v === undefined) ? _defaultCents : v;
+      /* A BLANK CELL RETURNS null, so the box becomes a MIRROR of the flat
+         pay rather than a real rung filled from Default Pay.
+
+         2026-11-20, the owner: *"creating a gig on Aztec calendar, set
+         everything to TBD, added slot 2, pay is 500 for slot 1 for default
+         and solo and duo. wtf? should just be TBD, that's what i set."*
+
+         This line used to return `_defaultCents`, and that was harmless
+         only because `_card` was null for a venue with no rate card --
+         `mount` nulled it when `configured` was false. Removing the
+         rate-card switch made `configured` always true, so `_card` is now
+         set for EVERY venue and this fallback started manufacturing real
+         rungs out of Default Pay. Three consequences, all of which the
+         owner hit at once:
+
+           * the rungs were not `data-derived`, so clearing the flat pay no
+             longer cleared them;
+           * `syncRangePill` writes the LOWEST RUNG back into the hidden
+             flat pay field, so the 500 the venue had just erased
+             reappeared in the box they erased it from;
+           * `rowLadder` saw real rungs and would have stored a $500 ladder
+             on a gig the venue had set to TBD.
+
+         Mirroring is the right expression of "this lineup has no fee of
+         its own": the flat pay field already holds Default Pay, so the box
+         shows the same figure, but as a mirror -- it follows the field, it
+         clears with it, and it stores no ladder. The server agrees:
+         `gig_pay.complete_ladder` fills a blank rung from the base at save
+         time, so nothing is lost by not writing it here. */
+      return (v === null || v === undefined) ? null : v;
     }
     var s = (_card.single || {})[at];
     return (s === null || s === undefined) ? null : s;
@@ -357,6 +386,16 @@
      Without this they would sit at whatever the pay field held when the
      lineup was ticked, and the screen would show two different prices for
      the same gig with no way to tell which one it meant. */
+  /* A box with nothing in it is a mirror; a box with a figure is a price.
+     Called on every keystroke in a fee box, so the two states cannot drift
+     apart -- which is what left a row "priced" by four empty boxes. */
+  function _reMirrorIfEmpty(inp) {
+    if (!inp) return;
+    var v = String(inp.value == null ? "" : inp.value).trim();
+    if (v === "") inp.setAttribute("data-derived", "1");
+    else inp.removeAttribute("data-derived");
+  }
+
   function mirrorDerived(row) {
     if (!row || !_allDerived(row)) return;
     var payPill = row.querySelector(".slot-pay-amount");
@@ -380,6 +419,16 @@
      lowest rung is also the honest value for it to hold: a lineup the venue
      leaves unpriced falls back to this figure, and falling back to the
      cheapest rung cannot over-promise. */
+  /* Every figure DISPLAYED on this row, mirrors included. The owner's
+     model: *"default should follow solo-full band, and show the range if
+     multiple pays are displayed."* So four boxes reading 350/350/500/350
+     are four pays on screen and the field reads "$350 - $500".
+
+     What makes that safe is `_reMirrorIfEmpty` below: an emptied box goes
+     back to being a mirror, so erasing the last typed figure returns the
+     whole row to mirroring and hands the field back. Without that, the
+     mirrors kept a figure the venue had just erased and the field could
+     never be reached again. */
   function _rungAmounts(row) {
     var out = [];
     Array.prototype.forEach.call(
@@ -407,9 +456,20 @@
     // lock a cardless venue out of the only pay input it has ever used,
     // over four figures it never typed. See `_allDerived`.
     if (!vals.length || _allDerived(row)) {
-      // No rungs: restore the editable field exactly as it was.
+      // No priced rungs: restore the editable field exactly as it was --
+      // VALUE included (2026-11-20). It restored the field's visibility
+      // and title but not its figure, so the lowest rung this function had
+      // written stayed behind: type 500 into Full Band, erase it, and the
+      // venue's Default Pay read 500 in the box they had just cleared,
+      // with nothing on screen to say where it came from.
       if (range) range.parentNode.removeChild(range);
-      if (amt) amt.style.display = "";
+      if (amt) {
+        amt.style.display = "";
+        if (amt.getAttribute("data-flat-value") !== null) {
+          amt.value = amt.getAttribute("data-flat-value");
+          amt.removeAttribute("data-flat-value");
+        }
+      }
       if (sym) sym.style.display = "";
       if (pill.getAttribute("data-flat-title") !== null) {
         pill.title = pill.getAttribute("data-flat-title");
@@ -423,6 +483,12 @@
     if (!range) {
       if (pill.getAttribute("data-flat-title") === null) {
         pill.setAttribute("data-flat-title", pill.title || "");
+      }
+      // Stash the venue's OWN figure before this function takes the field
+      // over, so clearing the rungs can give it back. Once only: a second
+      // stash would save the lowest rung as though the venue had typed it.
+      if (amt && amt.getAttribute("data-flat-value") === null) {
+        amt.setAttribute("data-flat-value", amt.value || "");
       }
       range = document.createElement("span");
       range.className = "slot-pay-range";
@@ -713,7 +779,15 @@
         // Typing here makes this box a price of its own, which is what ends
         // the mirroring for the whole row (see `_allDerived`) -- and with
         // it the explanation every box on the row was carrying.
-        e.target.removeAttribute("data-derived");
+        //
+        // ERASING it puts the box BACK to being a mirror (2026-11-20). The
+        // owner: *"i put 500 in for full band, then erased it back to TBD.
+        // Default stayed at 500."* An empty box states no price, so it has
+        // no business being treated as one -- and until it went back to
+        // mirroring, erasing the last typed figure left the row
+        // permanently "priced" with every box empty, which is why
+        // `syncRangePill` never gave the Default Pay field back.
+        _reMirrorIfEmpty(e.target);
         syncRungTitles(e.target.closest(".slot-row"));
         // Retype a rung and the range follows it immediately, or the box
         // above would sit there contradicting the figures below it.
