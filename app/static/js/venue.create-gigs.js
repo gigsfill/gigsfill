@@ -6502,6 +6502,23 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
     if (cancelGigBtn && cancelGigBtn.dataset.cancelMode !== "true") {
       cancelGigBtn.dataset.cancelMode = "true";
 
+      // One builder for all three outcome rows (2026-11-20). They used to
+      // be three hand-written <table> strings carrying their own sizes and
+      // paddings, so *"make these fonts a little smaller"* meant editing
+      // the same numbers in three places and hoping.
+      //
+      // 12.5px rather than 14px because of one line: "Show as Cancelled on
+      // Calendar? (keep visible with CANCELLED badge - not bookable)" is
+      // ~81 characters against about 584px of usable width, which needs
+      // ~567px at 14px -- and the bold parenthetical pushes it over and
+      // wraps it. ~505px at 12.5px. It still wraps under 600px where the
+      // modal clamps to the viewport, which is correct.
+      const _optRow = (value, checked, label, hint, hintColor, last) => `
+        <table style="border-collapse:collapse;${last ? '' : 'margin-bottom:7px;'}"><tr>
+          <td style="padding:0; vertical-align:middle; padding-right:7px;"><input type="radio" name="cancelMode" value="${value}" ${checked} style="width:15px;height:15px;cursor:pointer;margin:0;display:block;"></td>
+          <td style="padding:0; vertical-align:middle; color:#d1d5db; font-size:12.5px; line-height:1.45;">${label} <span style="color:${hintColor};font-weight:600;">${hint}</span></td>
+        </tr></table>`;
+
       let bookedArtistsHtml = '';
       let reasonHtml = '';
       let keepOpenRadio = '';
@@ -6528,8 +6545,9 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
             <span style="font-weight: 500; color: #ffffff;">Reason For Cancelling:</span>
             <textarea id="cancelReason" rows="3" placeholder="Explain why you're cancelling this gig..." style="width: 100%;"></textarea>
           </label>`;
-        keepOpenRadio = `
-          <table style="border-collapse:collapse; margin-bottom:8px;"><tr><td style="padding:0; vertical-align:middle; padding-right:8px;"><input type="radio" name="cancelMode" value="keep_open" checked style="width:16px;height:16px;cursor:pointer;margin:0;display:block;"></td><td style="padding:0; vertical-align:middle; color:#d1d5db; font-size:14px;">Keep Gig Open? <span style="color:#22c55e;font-weight:600;">(re-list as available to book)</span></td></tr></table>`;
+        keepOpenRadio = _optRow(
+          'keep_open', 'checked', 'Keep Gig Open?',
+          '(re-list as available to book)', '#22c55e');
       }
       // 2026-11-19, the owner: *"i just deleted the gig and it shows up as
       // gig bubble 'Cancelled'...i deleted it, it should be removed
@@ -6549,14 +6567,30 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
       const keepCancelledChecked = '';
       const deleteGigChecked = bookedCount > 0 ? '' : 'checked';
 
+      // 2026-11-20, the owner: *"i hit Delete button, and this section
+      // says 'After cancelling:'...kinda weird, change to 'After
+      // Removing:'"*. Conditional rather than renamed outright: on a
+      // BOOKED gig the button says "Cancel Gig" and artists are being
+      // told the night is off, so "cancelling" is the accurate word
+      // there. It reads oddly only where nothing is booked and nothing
+      // is being cancelled -- so it follows the button.
+      const outcomeHeading = bookedCount > 0 ? "After Cancelling:"
+                                             : "After Removing:";
+
+      // Delete above Show as Cancelled, per the owner. It also puts the
+      // destructive option next to the button about to perform it.
       const cancellationHTML = `
         <div id="cancellationSection" style="margin-top: 24px; padding: 16px; background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 8px;">
           ${bookedArtistsHtml}
           ${reasonHtml}
-          <div style="margin-bottom: 8px; font-weight: 500; color: #ffffff;">After cancelling:</div>
+          <div style="margin-bottom: 8px; font-weight: 500; color: #ffffff; font-size: 13px;">${outcomeHeading}</div>
           ${keepOpenRadio}
-          <table style="border-collapse:collapse; margin-bottom:8px;"><tr><td style="padding:0; vertical-align:middle; padding-right:8px;"><input type="radio" name="cancelMode" value="keep_cancelled" ${keepCancelledChecked} style="width:16px;height:16px;cursor:pointer;margin:0;display:block;"></td><td style="padding:0; vertical-align:middle; color:#d1d5db; font-size:14px;">Show as Cancelled on Calendar? <span style="color:#f59e0b;font-weight:600;">(keep visible with CANCELLED badge — not bookable)</span></td></tr></table>
-          <table style="border-collapse:collapse;"><tr><td style="padding:0; vertical-align:middle; padding-right:8px;"><input type="radio" name="cancelMode" value="delete_gig" ${deleteGigChecked} style="width:16px;height:16px;cursor:pointer;margin:0;display:block;"></td><td style="padding:0; vertical-align:middle; color:#d1d5db; font-size:14px;">Delete Gig Entirely? <span style="color:#ef4444;font-weight:600;">(remove from calendar)</span></td></tr></table>
+          ${_optRow('delete_gig', deleteGigChecked, 'Delete Gig Entirely?',
+                    '(remove from calendar)', '#ef4444')}
+          ${_optRow('keep_cancelled', keepCancelledChecked,
+                    'Show as Cancelled on Calendar?',
+                    '(keep visible with CANCELLED badge — not bookable)',
+                    '#f59e0b', true)}
         </div>
       `;
 

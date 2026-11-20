@@ -185,13 +185,37 @@ border-color: #2563eb;
 .modal-clean input[type="radio"]:checked::after {
 content: "";
 position: absolute;
-top: 2px;
-left: 5px;
+/* 2026-11-20, the owner: *"make sure the checkmark is centered inside
+   the checkmark box, it's a little left justified now."*
+
+   Was `top: 2px; left: 5px`. `rotate()` turns about the element's
+   centre, so the tick sat centred on (7, 6) in a box whose centre is
+   (8, 8) -- 1px left, 2px high. Centring off the box instead of off two
+   constants survives a change to the 16px size or the 1px border;
+   percentage translates resolve against the element's own box, so this
+   works whatever `box-sizing` applies.
+
+   NOT done with `display:inline-grid; place-content:center` (the tidier
+   mechanism, used in gigsfill-modern.css) on purpose: this selector is
+   `.modal-clean input[type=...]`, and the pill toggles on
+   venue-create-gigs.html hide their real inputs with the `hidden`
+   attribute. An author `display` beats the UA's `[hidden]{display:none}`,
+   so it would reveal a styled box inside every lineup/repertoire/styles
+   pill -- and artist-book-gigs.html and public-gigs.html load this file
+   without that page's `display:none !important` guard.
+
+   The -1px is not a fudge: the tick's ink is an L (right + bottom
+   borders) whose centroid sits ~(0.6, 0.6) off its own box centre;
+   rotated 45deg that becomes (0, +0.85), so the ink lands under centre
+   even in a perfectly centred box. Transform lists apply right to left,
+   so the translate happens after the rotation, in screen space. */
+top: 50%;
+left: 50%;
 width: 4px;
 height: 8px;
 border: solid white;
 border-width: 0 2px 2px 0;
-transform: rotate(45deg);
+transform: translate(-50%, -50%) translateY(-1px) rotate(45deg);
 }
 
 .modal-clean input[type="radio"]:focus {
@@ -225,13 +249,16 @@ border-color: #2563eb;
 .modal-clean input[type="radio"]:checked::after {
 content: "";
 position: absolute;
-top: 2px;
-left: 5px;
+/* Centred the same way, with the same -1px ink correction -- the
+   arithmetic and the reason `display` is left alone are in the
+   radio-only rule above (2026-11-20). */
+top: 50%;
+left: 50%;
 width: 4px;
 height: 8px;
 border: solid #ffffff;
 border-width: 0 2px 2px 0;
-transform: rotate(45deg);
+transform: translate(-50%, -50%) translateY(-1px) rotate(45deg);
 }
 
 .modal-clean input[type="checkbox"]:focus,

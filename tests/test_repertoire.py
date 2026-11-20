@@ -577,9 +577,17 @@ def test_deleting_an_unbooked_gig_defaults_to_deleting_it():
     """
     src = (ROOT / "app" / "static" / "js" / "venue.create-gigs.js").read_text()
     assert "const deleteGigChecked = bookedCount > 0 ? '' : 'checked';" in src
-    assert 'value="delete_gig" ${deleteGigChecked}' in src
+    # The three rows go through one builder now (2026-11-20), so what
+    # matters is that this value is the one wired to that checked state.
+    assert "_optRow('delete_gig', deleteGigChecked," in src
     # And the middle option is no longer the default for anybody.
     assert "const keepCancelledChecked = '';" in src
+    assert "_optRow('keep_cancelled', keepCancelledChecked," in src
+    # The builder has to actually emit the checked attribute, or every
+    # assertion above is about a variable nothing reads.
+    i = src.index("const _optRow =")
+    builder = src[i:src.index("`;", i)]
+    assert 'value="${value}"' in builder and "${checked}" in builder, builder
 
 
 def test_deleting_a_BOOKED_gig_still_defaults_to_non_destructive():
@@ -587,9 +595,16 @@ def test_deleting_a_BOOKED_gig_still_defaults_to_non_destructive():
     to be chosen deliberately. The default by what is at stake, not one
     rule for both."""
     src = (ROOT / "app" / "static" / "js" / "venue.create-gigs.js").read_text()
-    i = src.index("keepOpenRadio = `")
-    assert 'value="keep_open" checked' in src[i:i + 700], \
-        "a booked gig must still default to keeping it open"
+    assert "_optRow(\n          'keep_open', 'checked'," in src, (
+        "a booked gig must still default to keeping it open")
+    # And an unbooked gig is never offered it: the variable starts empty
+    # and is only assigned inside the booked branch. Checked by the
+    # declaration rather than by slicing on `if (bookedCount > 0) {`,
+    # which appears several times in this file.
+    assert "let keepOpenRadio = '';" in src, (
+        "keepOpenRadio no longer defaults to empty, so an unbooked gig "
+        "may be offered Keep Gig Open")
+    assert "keepOpenRadio = _optRow(" in src
     # The destructive default is gated on there being no bookings.
     assert "bookedCount > 0 ? '' : 'checked'" in src
 
@@ -599,7 +614,70 @@ def test_all_three_outcomes_are_still_offered():
     gig left visible can still say so."""
     src = (ROOT / "app" / "static" / "js" / "venue.create-gigs.js").read_text()
     for value in ("keep_open", "keep_cancelled", "delete_gig"):
-        assert f'value="{value}"' in src, value
+        assert f"_optRow('{value}'" in src or f"'{value}', 'checked'" in src, value
+
+
+def test_delete_is_listed_above_show_as_cancelled():
+    """2026-11-20, the owner: *"move the Delete Gig Entirely? option above
+    the Show as Cancelled line"*. It also puts the destructive option
+    next to the button that is about to perform it."""
+    src = (ROOT / "app" / "static" / "js" / "venue.create-gigs.js").read_text()
+    i = src.index("const cancellationHTML = `")
+    panel = src[i:src.index("`;", i)]
+    assert panel.index("'delete_gig'") < panel.index("'keep_cancelled'"), (
+        "Show as Cancelled is still listed above Delete Gig Entirely")
+
+
+def test_the_outcome_heading_follows_the_button_that_was_pressed():
+    """2026-11-20, the owner: *"i hit Delete button, and this section says
+    'After cancelling:'...kinda weird, change to 'After Removing:'"*.
+
+    Conditional rather than renamed outright: on a BOOKED gig the button
+    says "Cancel Gig" and artists are being told the night is off, so
+    "cancelling" is the accurate word there. It reads oddly only where
+    nothing is booked and nothing is being cancelled.
+    """
+    src = (ROOT / "app" / "static" / "js" / "venue.create-gigs.js").read_text()
+    i = src.index("const outcomeHeading =")
+    decl = src[i:src.index(";", i)]
+    # Title Case, per *"capitalize...After Cancelling:"* (2026-11-20).
+    assert "After Removing:" in decl and "After Cancelling:" in decl, decl
+    # The right way round: removing when nothing is booked.
+    assert decl.index("After Cancelling:") < decl.index("After Removing:"), (
+        "the ternary is inverted -- a booked gig would read 'After "
+        f"Removing:' and an empty one 'After Cancelling:': {decl}")
+    # And it is the string the panel actually renders.
+    j = src.index("const cancellationHTML = `")
+    panel = src[j:src.index("`;", j)]
+    assert "${outcomeHeading}" in panel
+    assert "After Cancelling:" not in panel, (
+        "the heading is still hardcoded in the template as well")
+
+
+def test_the_outcome_rows_are_small_enough_to_fit_on_one_line():
+    """2026-11-20, the owner: *"make these fonts a little smaller, so the
+    Show as Cancelled...line can fit on one line, easier to read."*
+
+    The modal is 680px wide with 20px of padding and the panel another
+    16px, leaving roughly 584px beside the radio. "Show as Cancelled on
+    Calendar? (keep visible with CANCELLED badge - not bookable)" is ~81
+    characters, which needs about 567px at 14px -- and the parenthetical
+    is `font-weight:600`, which pushes it over and wraps it.
+
+    Pinned as a number rather than "smaller than before", since there is
+    nothing to compare against once this ships.
+    """
+    import re
+    src = (ROOT / "app" / "static" / "js" / "venue.create-gigs.js").read_text()
+    i = src.index("const _optRow =")
+    builder = src[i:src.index("`;", i)]
+    m = re.search(r"font-size:\s*([\d.]+)px", builder)
+    assert m, f"the row no longer sets a font size: {builder}"
+    assert float(m.group(1)) <= 13.0, (
+        f"{m.group(1)}px is too large for that line to fit on one row in a "
+        f"680px modal")
+    # One builder, so the three rows cannot drift apart again.
+    assert src.count("font-size:14px;\">Show as Cancelled") == 0
 
 
 def test_the_confirm_button_names_the_outcome():
