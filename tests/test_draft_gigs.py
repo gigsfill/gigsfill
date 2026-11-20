@@ -1028,9 +1028,9 @@ def test_the_page_serves_the_new_copy():
     caches."""
     html = VCG_HTML.read_text()
     m = re.search(r"venue\.create-gigs\.js\?v=(\d+)", html)
-    assert m and int(m.group(1)) >= 292, (
+    assert m and int(m.group(1)) >= 293, (
         f"stale cache-buster ({m.group(0) if m else 'none'}): the draft UI "
-        f"landed at v=292")
+        f"landed at v=293")
     m2 = re.search(r"admin-templates\.js\?v=(\d+)", (ROOT / "app/admin.html").read_text())
     assert m2, "admin.html does not cache-bust admin-templates.js"
 
@@ -1104,3 +1104,147 @@ def test_the_reminder_email_has_no_pencil():
     tpl = tpls["venue_unpublished_drafts"]
     assert "✏" not in tpl["subject"], tpl["subject"]
     assert "✏" not in tpl["body"], "pencil survives in the body"
+
+
+# ── 10. a draft must not claim anything is going out ──────────────────
+#
+# 2026-11-20, the owner: *"when user clicks it, in the modal it opens at
+# the top. It says notify artists and all the other functionality of that
+# gig bubble but it's still in draft mode so it might be a little
+# confusing? I'm not sure how else we can make this more clear that as
+# soon as they publish this gig, then everything that is assigned to will
+# function."*
+#
+# Investigating turned up a real bug, not just confusion.
+
+def test_the_remind_endpoint_refuses_a_draft(real_schema, monkeypatch):
+    """The enforced half. `gig-reminder.js` offered "Remind Artists Now"
+    on every open gig, and a draft is `status='open'` by design -- so a
+    venue could email every artist in range about a gig none of them can
+    see or book.
+
+    Driven against the real schema and the real endpoint, because the
+    client-side hide is the convenience and this is the part that holds:
+    CLAUDE.md's standing lesson is that a venue state is enforced in the
+    service layer, not by the frontend.
+    """
+    import asyncio
+    import datetime as _dt
+    import types as _types
+
+    from fastapi import HTTPException
+
+    from backend.routes.gig_reminders import send_reminder
+
+    db = real_schema()
+    try:
+        soon = (_dt.date.today() + _dt.timedelta(days=14)).isoformat()
+        db.execute(text("""
+            INSERT OR IGNORE INTO users (id, first_name, last_name, email, password)
+            VALUES (8601, 'Rem', 'Ind', 'rem@draft.test', 'h')"""))
+        db.execute(text("""
+            INSERT OR IGNORE INTO venues (id, user_id, venue_name, city, state)
+            VALUES (8602, 8601, 'Remind Room', 'Nashville', 'TN')"""))
+        db.execute(text("DELETE FROM gigs WHERE id IN (8603, 8604)"))
+        db.execute(text("""
+            INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
+                              status, is_multi_slot, artist_type, is_draft)
+            VALUES (8603, 8602, :d, '19:00', '22:00', 200, 'open', 1,
+                    'Live Band', 1)"""), {"d": soon})
+        db.execute(text("""
+            INSERT INTO gig_slots (id, gig_id, slot_number, start_time,
+                                   end_time, pay, status, artist_type)
+            VALUES (86031, 8603, 1, '19:00', '22:00', 200, 'open', 'Live Band')"""))
+        db.commit()
+
+        from starlette.background import BackgroundTasks as _BT
+        from starlette.requests import Request as _SReq
+
+        # A real Request: this endpoint carries `@limiter.limit("6/minute")`
+        # and slowapi reaches into the call's args for it. A stand-in gives
+        # `IndexError: tuple index out of range` from inside slowapi, which
+        # looks nothing like the real problem.
+        req = _SReq({
+            "type": "http", "method": "POST",
+            "path": "/api/venues/8602/gigs/8603/remind",
+            "headers": [], "query_string": b"",
+            "client": ("127.0.0.1", 0),
+            "app": _types.SimpleNamespace(state=_types.SimpleNamespace()),
+        })
+        # The real pydantic model, not a stand-in: the endpoint reads
+        # `body.preferred` / `body.radius`, and a SimpleNamespace with the
+        # wrong field names fails with an AttributeError that looks like a
+        # bug in the endpoint rather than in the test.
+        from backend.routes.gig_reminders import RemindBody
+        body = RemindBody(preferred=True, radius=False)
+        with pytest.raises(HTTPException) as e:
+            asyncio.run(send_reminder(
+                8602, 8603, body, req, _BT(),
+                db=db, user=_types.SimpleNamespace(id=8601)))
+        assert e.value.status_code == 400
+        assert "draft" in str(e.value.detail).lower(), (
+            f"refused for some other reason, so this test is not proving "
+            f"the draft gate: {e.value.detail}")
+        assert "publish" in str(e.value.detail).lower(), (
+            "the refusal should say what to do about it")
+    finally:
+        db.close()
+
+
+def test_the_remind_button_is_hidden_on_a_draft():
+    """The convenience half. Offering a send that the server refuses
+    teaches people the button is unreliable."""
+    src = (ROOT / "app/static/js/gig-reminder.js").read_text()
+    i = src.index("async function sync(gig)")
+    fn = src[i:src.index("\n  }", i)]
+    assert "is_draft" in fn, (
+        "sync() does not check is_draft, so Remind Artists Now shows on "
+        "an unpublished gig — it is status='open' like any other")
+    # Before the `row.hidden = false`, or it shows anyway.
+    assert fn.index("is_draft") < fn.index("row.hidden = false"), (
+        "the draft check runs after the row is revealed")
+
+
+def test_the_blast_banner_is_suppressed_on_a_draft():
+    """The modal's blast banner says things like "Next scheduled blast:
+    36 hours notice". No blast fires for a draft -- both scheduler sweeps
+    carry `gig_visibility.published_sql` -- so that line is false.
+
+    Held gigs were already suppressed for exactly this reason, and the
+    comment there is the argument: *"showing 'Next Blast: 1 week'
+    alongside it implies blasts will fire, but the hold-skip logic in
+    scheduler.py specifically excludes hold_status active/exhausted from
+    blast queries."* Asserted as one condition with the hold check so the
+    two cannot drift.
+    """
+    src = VCG_JS.read_text()
+    i = src.index("// Skip the blast banner entirely for held gigs")
+    guard = src[i:src.index("} else {", i)]
+    assert "hold_status === 'active'" in guard, "the hold skip is gone"
+    assert "is_draft" in guard, (
+        "a draft still gets the blast banner, which tells the venue a "
+        "blast is scheduled when none will fire")
+
+
+def test_the_notice_says_what_publishing_will_do():
+    """The owner's actual question: *"how we can make this more clear that
+    as soon as they publish this gig, then everything that is assigned to
+    will function."*
+
+    The controls stay enabled -- the settings are staged, not inert, and a
+    venue needs them configurable while drafting -- so the notice carries
+    the explanation instead.
+    """
+    html = VCG_HTML.read_text()
+    i = html.index('<div id="gigDraftNotice"')
+    notice = html[i:html.index("</div>", i)]
+    low = notice.lower()
+    assert "nothing" in low and ("gone out" in low or "sent" in low), (
+        "the notice does not say that nothing has been sent yet")
+    assert "publish" in low, "it does not say what to do"
+    # It has to name at least some of the staged settings, or "everything
+    # you set here" is an abstraction the venue has to take on trust.
+    named = [w for w in ("slot", "recurring", "hold", "blast") if w in low]
+    assert len(named) >= 3, (
+        f"the notice should name the settings that start working on "
+        f"publish; it mentions only {named}")

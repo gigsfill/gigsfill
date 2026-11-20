@@ -292,6 +292,17 @@ async def send_reminder(venue_id: int, gig_id: int, body: RemindBody,
         raise HTTPException(400, "That date has already passed — there's nothing left to fill.")
     if str(gig.get("status") or "").lower() not in ("open", "pending", ""):
         raise HTTPException(400, "This gig isn't open any more.")
+    # 2026-11-20: and not an unpublished one. A draft is `status='open'`
+    # on purpose -- that is what lets the booking flow apply unchanged
+    # once it is published -- so the status check above lets one straight
+    # through, and this would email every artist in range about a gig
+    # none of them can see or book. The button is hidden client-side too;
+    # this is the half that is actually enforced.
+    from backend.services.gig_visibility import is_draft_gig
+    if is_draft_gig(db, gig_id):
+        raise HTTPException(
+            400, "This gig is still a draft, so artists cannot see or book "
+                 "it yet. Publish it first and the reminder will reach them.")
     # No `and is_multi_slot` qualifier: every gig has slot rows post-
     # backfill (verified — zero gigs without them), so a gig with nothing
     # open has nothing to advertise whatever shape it is. The qualifier

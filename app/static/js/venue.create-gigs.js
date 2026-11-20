@@ -4438,7 +4438,14 @@ async function renderCalendar() {
         // excludes hold_status active/exhausted from blast queries.
         // The banner naturally returns once the venue releases the
         // hold (hold_status → NULL).
-        if (gig.hold_status === 'active' || gig.hold_status === 'exhausted') {
+        // 2026-11-20: drafts too, for the reason written just above about
+        // held gigs. Both scheduler sweeps now carry
+        // `gig_visibility.published_sql`, so no blast fires for an
+        // unpublished gig -- and "Next scheduled blast: 36 hours notice"
+        // on one is false in exactly the way that comment describes. The
+        // banner returns the moment it is published.
+        if (gig.hold_status === 'active' || gig.hold_status === 'exhausted'
+            || Number(gig.is_draft) === 1) {
           // Fall through past the blast-banner section entirely.
         } else {
 

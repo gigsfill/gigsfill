@@ -68,6 +68,14 @@
     if (!gig || !gig.id || stale ||
         String(gig.status || '').toLowerCase() !== 'open') return;
 
+    // 2026-11-20: and never on an unpublished gig. A draft is
+    // `status='open'` by design, so the line above lets one through --
+    // and reminding artists about a gig they cannot see or book is the
+    // same category as the past-date case handled below ("nothing left
+    // to fill, and no message that would make sense"). The endpoint
+    // refuses it as well; this just stops offering it.
+    if (Number(gig.is_draft) === 1) return;
+
     // Shown on EVERY open gig. A cooldown is reported inside the dialog,
     // never by hiding the control: a button that is sometimes missing
     // teaches people it is unreliable, where one that opens and says
