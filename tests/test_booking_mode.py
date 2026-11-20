@@ -639,9 +639,16 @@ def test_the_venue_sees_who_is_available_grouped_by_date(availability_board):
     out = _board(availability_board)
     assert out["mode"] == bm.VENUE_BOOKS
     ids = [g["gig_id"] for g in out["gigs"]]
-    assert ids == [9010, 9011], (
-        f"expected the two published upcoming gigs, soonest first; got {ids}")
-    assert out["gig_count"] == 2
+    # 9013 is the venue's own UNPUBLISHED date and belongs here -- see
+    # `test_it_SHOWS_the_venues_own_unpublished_dates`. 9012 is past.
+    # Soonest first, by DATE -- so the venue's unpublished 9013 sits
+    # between the two published ones rather than being grouped apart.
+    # That is right: the screen is a calendar, and a date the venue has
+    # not announced yet is still that date.
+    assert ids == [9010, 9013, 9011], (
+        f"expected this venue's three upcoming dates, soonest first; "
+        f"got {ids}")
+    assert out["gig_count"] == 3
     first = out["gigs"][0]
     names = sorted(a["artist_name"] for a in first["available"])
     assert names == ["Available Act", "Second Act"], names
@@ -665,15 +672,34 @@ def test_it_shows_only_availability_rows(availability_board):
         "an act that later declined is still being offered to the venue")
 
 
-def test_it_hides_past_dates_and_unpublished_gigs(availability_board):
-    """Two separate reasons a gig must not appear: the date is gone, or
-    the venue has not published it (so nobody could have marked
-    availability for it legitimately -- `block_if_draft` gates the join,
-    and a row only exists here because this test wrote it directly)."""
+def test_it_hides_past_dates(availability_board):
+    """A date that is gone cannot be filled, so it is noise on a screen
+    whose whole job is the dates ahead."""
     out = _board(availability_board)
-    ids = {g["gig_id"] for g in out["gigs"]}
-    assert 9012 not in ids, "a past date is still on the board"
-    assert 9013 not in ids, "an unpublished gig is on the board"
+    assert 9012 not in {g["gig_id"] for g in out["gigs"]}, (
+        "a past date is still on the board")
+
+
+def test_it_SHOWS_the_venues_own_unpublished_dates(availability_board):
+    """Reversed on 2026-11-20, and the reversal is the point.
+
+    This endpoint had `published_sql('g')` -- the ARTIST-facing rule --
+    applied to the VENUE's own board, so it hid the venue's unpublished
+    dates from the venue. Reachable: a gig can be published, collect
+    availability, and then be unpublished; and `venue_lineup.pick`
+    deliberately allows picking for a draft, because the natural order of
+    work is draft the year, collect availability, choose, publish,
+    finalize. Those rows would have been invisible on the one screen that
+    exists to show them.
+
+    Nothing leaks by showing them: the query is scoped to one venue
+    behind `check_venue_access`, and `finalize` is what refuses to SEND
+    for a draft -- tested in `tests/test_venue_lineup.py`.
+    """
+    out = _board(availability_board)
+    assert 9013 in {g["gig_id"] for g in out["gigs"]}, (
+        "the venue cannot see availability on its own unpublished date, "
+        "so it cannot pick for the calendar it is still building")
 
 
 def test_preferred_status_is_marked(availability_board):

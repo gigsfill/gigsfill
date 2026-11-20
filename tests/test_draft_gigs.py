@@ -2113,3 +2113,83 @@ def test_pinning_the_clock_actually_reaches_venue_today(monkeypatch):
         "pinning `now` would silently exercise the real one")
     assert "today or venue_today" in body, (
         "the reminder stopped consulting the venue's clock")
+
+
+def test_the_flyer_endpoint_is_not_readable_by_anyone_signed_in(db, seed_entities):
+    """`GET /api/gigs/{id}/flyer` had NO access check at all.
+
+    Any signed-in user could read the flyer name and `thumbnail_data`
+    for any gig id, and a flyer renders the date, title and line-up --
+    so for an unpublished gig that is the venue's unannounced calendar.
+    Its gated sibling `/flyer/public` is the one the frontend calls, so
+    this one was ungated and uncalled, which is the kind that gets
+    called later.
+    """
+    db.execute(text("""
+        INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
+                          status, is_multi_slot, artist_type, is_draft, title)
+        VALUES (9903, 20, '2099-07-01', '19:00', '22:00', 250, 'open', 1,
+                'Live Band', 1, 'Unannounced')"""))
+    # The shared fixture schema is hand-maintained and has no `flyers`
+    # table. Only the four columns this endpoint SELECTs matter to the
+    # gate, so the minimal shape is created here rather than widening
+    # conftest for one test -- and if the real projection grows, the
+    # endpoint's own SELECT fails loudly here rather than silently.
+    db.execute(text("""
+        CREATE TABLE IF NOT EXISTS flyers (
+            id INTEGER PRIMARY KEY, venue_id INTEGER, gig_id INTEGER,
+            name TEXT, is_template INTEGER DEFAULT 0,
+            thumbnail_data TEXT, updated_at DATETIME)"""))
+    db.execute(text("""
+        INSERT INTO flyers (id, venue_id, gig_id, name, is_template,
+                            thumbnail_data)
+        VALUES (5501, 20, 9903, 'July Flyer', 0, 'data:image/png;base64,AA')"""))
+    db.commit()
+
+    import asyncio
+
+    from backend.routes.flyers import get_flyer_for_gig
+    # User 3 owns venue 21, not venue 20.
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(get_flyer_for_gig(
+            9903, user=types.SimpleNamespace(id=3, is_admin="false"), db=db))
+    assert e.value.status_code in (403, 404), e.value.status_code
+
+    # The owner still gets it.
+    out = asyncio.run(get_flyer_for_gig(
+        9903, user=types.SimpleNamespace(id=2, is_admin="false"), db=db))
+    assert out["exists"] is True and out["name"] == "July Flyer"
+
+    # "No flyer" stays answerable without the gate, so the endpoint is
+    # not a probe for which gig ids exist.
+    out2 = asyncio.run(get_flyer_for_gig(
+        999999, user=types.SimpleNamespace(id=3, is_admin="false"), db=db))
+    assert out2 == {"exists": False}
+
+
+@pytest.mark.parametrize("stored,is_draft", [
+    (1, True), (0, False), (None, False),
+    # The three that `_truthy` and `is_published` disagreed about. SQL
+    # and `is_published` call them drafts; the request-side resolver
+    # called them published and opened the gate.
+    ("", True), ("false", True), ("no", True),
+])
+def test_is_draft_gig_reads_a_stored_row_the_way_sql_does(stored, is_draft):
+    """It used `_truthy`, whose own docstring says it is for request
+    bodies and query strings only. A third resolver using the wrong twin
+    of a rule this module exists to keep single."""
+    import backend.services.gig_visibility as gv
+
+    class _Db:
+        def execute(self, *a, **k):
+            class _R:
+                def mappings(self_inner):
+                    class _M:
+                        def first(s2):
+                            return {"is_draft": stored}
+                    return _M()
+            return _R()
+
+    assert gv.is_draft_gig(_Db(), 1) is is_draft, (
+        f"{stored!r} read as {'a draft' if not is_draft else 'published'}, "
+        f"which disagrees with published_sql")

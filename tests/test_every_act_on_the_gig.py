@@ -1326,19 +1326,34 @@ def test_an_unreadable_gig_mints_nothing(night):
     assert rl.gig_has_ended(conn, 999999) is False
 
 
-def test_an_overnight_gig_is_not_asked_about_before_it_has_happened(night):
+def test_an_overnight_gig_is_not_asked_about_before_it_has_happened(
+        night, monkeypatch):
     """The live instance of the clock bug. Seven gigs in production run past
     midnight (23:00 -> 01:00), and the sweep builds a gig's end as
     `date || ' ' || end_time` -- which for those reads as 01:00 on the
     START date, up to twenty-three hours BEFORE the first act goes on. The
     sweep's "ended at least 12 hours ago" test then passes on the afternoon
     of the gig itself.
+
+    **The clock is injected** (2026-11-20). It was read off the wall, and
+    the premise assertion below needs `now` to be past 01:00 local -- so
+    this test failed between midnight and 1am Pacific and passed the
+    other twenty-three hours. Exactly the trap CLAUDE.md records three
+    tests in this repo falling into, found by a full-suite run that
+    happened to land at 00:15.
     """
     from backend.routes import review_links as rl
     conn = night(9410, days_ago=0)
     conn.execute("UPDATE gigs SET start_time = '23:00', end_time = '01:00' "
                  "WHERE id = 9410")
     conn.commit()
+
+    gig_date = conn.execute(
+        "SELECT date FROM gigs WHERE id = 9410").fetchone()[0]
+    # 6pm on the gig's own date: after the naive end string ("01:00" that
+    # day) and well before the real one (01:00 the NEXT day). That is the
+    # window the bug lived in -- the afternoon of the gig itself.
+    monkeypatch.setattr(rl, "platform_now", lambda _c: f"{gig_date} 18:00")
 
     # Naive string arithmetic — what the SQL does — says it is long over.
     naive = conn.execute(

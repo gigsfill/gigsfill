@@ -205,7 +205,19 @@ def is_draft_gig(db, gig_id: int) -> bool:
         return False
     if not row:
         return False
-    return _truthy(row["is_draft"])
+    # `is_published`, NOT `_truthy`. 2026-11-20: this read a STORED
+    # column with the request-side resolver, whose own docstring says
+    # *"For request bodies and query strings only -- `is_published` reads
+    # stored rows and must mirror SQL instead."* The two disagree for
+    # `''`, `'false'` and `'no'`: SQL and `is_published` call those
+    # drafts, `_truthy` calls them published and the gate opens.
+    #
+    # Unreachable with today's writers (the column has INTEGER affinity,
+    # so every writer stores 0 or 1), which is exactly why it survived --
+    # it was a third resolver using the wrong twin of a rule this module
+    # exists to keep single, and `test_the_sql_and_the_python_agree`
+    # pinned only the other two.
+    return not is_published(row)
 
 
 def block_if_draft(db, gig_id: int, audience: str = "artist"):

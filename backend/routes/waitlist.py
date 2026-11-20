@@ -1586,7 +1586,29 @@ def get_venue_availability(venue_id: int, days: int = 400,
               AND g.date >= :start
               AND g.date <= :end
               AND g.status != 'cancelled'
-              {_gv_published('g')}
+              -- 2026-11-20: NO visibility filter here, deliberately.
+              --
+              -- This had `published_sql('g')` -- the ARTIST-facing rule,
+              -- on the VENUE's own board -- so it hid the venue's own
+              -- unpublished dates from the venue. Reachable: a gig can
+              -- be published, collect availability and then be
+              -- unpublished, and `venue_lineup.pick` explicitly allows
+              -- picking for a draft because the natural order of work is
+              -- draft the year, collect availability, choose, publish,
+              -- finalize. Those rows would have been invisible on the
+              -- one screen that exists to show them.
+              --
+              -- Not replaced with `published_or_owned_sql` either,
+              -- because the ownership half is already established twice
+              -- over: `check_venue_access` above, and the bound
+              -- `g.venue_id` clause in this very WHERE. (Spelling the
+              -- bind parameter out in a comment is not free -- SQLAlchemy
+              -- parses a colon-word inside a `--` comment as a real
+              -- placeholder, which is how the first draft of this comment
+              -- broke the query.) Every row here
+              -- belongs to a venue this user may see, so a filter asking
+              -- the same question again would only be a place to get it
+              -- wrong. `finalize` is what refuses to SEND for a draft.
             ORDER BY g.date ASC, g.start_time ASC, w.id ASC
         """),
         {"vid": venue_id, "src": _bm.SOURCE_AVAILABILITY,

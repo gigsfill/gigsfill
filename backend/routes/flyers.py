@@ -527,14 +527,37 @@ async def delete_flyer(venue_id: int, flyer_id: int, user=Depends(get_current_us
 # --- CHECK FLYER FOR GIG ---
 @router.get("/api/gigs/{gig_id}/flyer")
 async def get_flyer_for_gig(gig_id: int, user=Depends(get_current_user), db=Depends(get_db)):
+    """The venue's own flyer for one gig.
+
+    2026-11-20: this had **no access check at all** -- any signed-in user
+    could read the flyer name and `thumbnail_data` for any gig id, and a
+    flyer renders the date, title and line-up. For an unpublished gig
+    that is the venue's unannounced calendar; for a published one it is
+    still the venue's asset. Its gated sibling
+    `/api/gigs/{id}/flyer/public` is the one every frontend actually
+    calls (`grep` finds no caller for this path), so the gate is added
+    rather than the endpoint removed -- an ungated route nothing calls is
+    the kind that gets called later.
+
+    Venue-scoped: the flyer belongs to the venue. Anything artist-facing
+    goes through `/flyer/public`, which carries its own draft gate.
+    """
     row = db.execute(text("""
         SELECT f.id, f.name, f.thumbnail_data, f.updated_at, f.venue_id
         FROM flyers f WHERE f.gig_id = :gid AND f.is_template = 0
         ORDER BY f.updated_at DESC LIMIT 1
     """), {"gid": gig_id}).fetchone()
     if not row:
+        # Answered before the gate on purpose: "no flyer" is not a
+        # secret, and 404ing here would make the endpoint a probe for
+        # which gig ids exist.
         return {"exists": False}
     d = dict(row._mapping)
+    # Imported, never restated -- `flyers.py` kept its own copy of this
+    # gate once and it was missing `deleted_at IS NULL`, so all 13 of its
+    # gates accepted a tombstoned venue (CLAUDE.md).
+    from backend.utils import check_venue_access
+    check_venue_access(db, d["venue_id"], user.id)
     d["exists"] = True
     return d
 

@@ -77,7 +77,14 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Also: 22 JS files shipped user-visible copy changes in `47d05ca` with **no** cache-buster bump, so returning users kept seeing the old text. 43 script references across 18 pages bumped.
 
-  **2984 passing**, 29 jsdom suites green, 24 mutants run across the batch and all 24 caught after two were found surviving and the tests fixed.
+  ### Four more from the same audits
+
+  * **`GET /api/gigs/{id}/flyer` had no access check at all** — any signed-in user could read the flyer name and `thumbnail_data` for any gig id, and a flyer renders the date, title and line-up. Its gated sibling `/flyer/public` is the one every frontend calls, so this was an ungated route nothing called, which is the kind that gets called later. Gated via the imported `check_venue_access`; "no flyer" is still answered before the gate so the endpoint is not a probe for which gig ids exist.
+  * **`is_draft_gig` read a stored column with the request-side resolver.** `_truthy`'s own docstring says it is for request bodies and query strings only; it and `is_published` disagree for `''`, `'false'` and `'no'`, where SQL says draft and `_truthy` opened the gate. Unreachable with today's writers (INTEGER affinity), which is why a third resolver using the wrong twin survived in the module that exists to keep the rule single.
+  * **The availability board applied the ARTIST-facing filter to the VENUE's own screen**, hiding the venue's unpublished dates from the venue. Reachable — a gig can be published, collect availability and then be unpublished — and `pick` deliberately allows a draft, because the order of work is draft the year, collect availability, choose, publish, finalize. Removed rather than swapped for `published_or_owned_sql`: ownership is established twice over by `check_venue_access` and the bound venue clause, so a third ask is only a place to get it wrong. (Writing `:vid` in the explaining comment broke the query — SQLAlchemy parses a colon-word inside a `--` comment as a real placeholder.)
+  * **A test that failed for one hour a night.** `test_an_overnight_gig_is_not_asked_about_before_it_has_happened` read the clock off the wall and its premise needs `now` past 01:00 Pacific, so it passed twenty-three hours a day. Found by a full-suite run that landed at 00:15. The clock is injected now, and the overnight-rollover mutant still fails it.
+
+  **2992 passing**, 30 jsdom suites green, 29 mutants run across the batch and all 29 caught after three were found surviving and the tests fixed.
 
   Doc sections updated: this changelog; `booking_mode`'s inertness claim is corrected in its own module docstring.
 
