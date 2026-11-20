@@ -22,9 +22,15 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   ### "The Aztec Shawnee Theater | The Aztec Shawnee Theater"
 
-  > *"opening message from aztec to test artist new, i still see this: Nov 20, 26 03:13 PM | The Aztec Shawnee Theater | The Aztec Shawnee Theater | Direct | Test Message to Test Artist"*
+  > *"opening message from aztec to test artist new, i still see this: Nov 20, 26 03:13 PM | The Aztec Shawnee Theater | The Aztec Shawnee Theater | Direct | Test Message to Test Artist"* → *"not sure what the With column is even??"* → *"maybe remove With column, move other columns to the left, and extend the Latest Message column width so user can see more of the message"*
 
-  Both columns really did say Aztec, and both were right: Aztec **sent** it, and Aztec is who the conversation is **with**. True, and unreadable — it looks like the artist sent itself a message. The From column now names the *side* rather than repeating the name, so your own side reads **You**, the convention every mail client uses, and the direction is obvious at a glance; `side` is the hat the inbox was opened with and `sender_type` is the hat the message was written in. The second column is headed **With** instead of **To**, which is what it has always held.
+  Both columns really did say Aztec, and both were right: Aztec **sent** it, and Aztec is who the conversation is **with**. True, and unreadable — it reads as the artist messaging itself.
+
+  My first pass was half a fix: naming your own side "You" only helps the rows **you** sent, and in a two-party thread the two columns collide precisely when the *other* side spoke last — which is most of the time, because that is when you go looking at your messages. The owner saw the same collision again one message later, which is the useful lesson: the duplication was structural, not cosmetic.
+
+  So there is **one** name column, holding the party the conversation is with and headed by what that party *is* — **Artist** in a venue's inbox, **Venue** in an artist's. No heading anyone has to interpret, and the name appears once. Direction moved to the preview, which reads **"You: …"** on the rows you sent (`side` is the hat the inbox was opened with, `sender_type` the hat the message was written in — the pair `_pair_role` had to stop guessing). The removed column was ~180px of an 860px modal, so the preview's cut went from 90 characters to 180 and its cell takes the leftover width.
+
+  `tests/js/inbox_table_dom.js` (25 checks) drives the rendered table: that a row names the counterparty once and not twice, the heading per side, the "You:" prefix and its absence from the other side's view, a direct row opening the pair modal **with the reading side**, a gig row still opening the gig thread, and the badge painting both the pill and the button. Every one of those four reports was about rendered markup, which a string test on the renderer would have passed straight through.
 
   Verified on the live thread afterwards: the owner's reply from the artist page filed as `sender_type='artist'`, `mark_pair_read` cleared the venue's message and not their own, and the venue-scoped badge reads 1 while the artist's reads 0.
 

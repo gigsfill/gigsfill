@@ -380,3 +380,44 @@ def test_a_broken_pair_query_cannot_empty_the_gig_inbox(pair_db, monkeypatch):
     monkeypatch.setattr(msg, "_ensure_pair_messages_table", _boom)
     rows = _inbox(pair_db, 961)
     assert rows == [], "it returns what the gig half found, without raising"
+
+
+# ── the table the reader actually sees ─────────────────────────────────
+def test_the_inbox_table_runs_against_the_real_file():
+    """2026-11-20, the same table over four messages:
+
+        *"opening message from aztec to test artist new, i still see this:
+        ... The Aztec Shawnee Theater | The Aztec Shawnee Theater |
+        Direct | Test Message to Test Artist"*
+
+        *"not sure what the With column is even??"*
+
+        *"maybe remove With column, move other columns to the left, and
+        extend the Latest Message column width so user can see more of the
+        message"*
+
+    Two name columns, From and With, which say the same thing whenever the
+    OTHER side spoke last -- most of the time, because that is when you go
+    looking at your messages. One name column now, headed by what that
+    party is ("Artist" in a venue's inbox, "Venue" in an artist's), with
+    the direction in the preview as "You: ...".
+
+    `tests/js/inbox_table_dom.js` drives the rendered markup, because every
+    one of those four reports was about rendered markup and a string test
+    on the renderer would have passed through all of them."""
+    import os
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        pytest.skip("node not available")
+    res = subprocess.run(
+        ["node", os.path.join("tests", "js", "inbox_table_dom.js")],
+        capture_output=True, text=True, timeout=120,
+        cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    if "Cannot find module 'jsdom'" in (res.stderr or ""):
+        pytest.skip("jsdom not installed (npm install jsdom)")
+    assert res.returncode == 0, res.stdout[-4000:] + res.stderr[-2000:]
+    assert "FAIL" not in res.stdout, res.stdout
+    # The ones that were reported, named, so a thinned suite shows here.
+    assert "appears ONCE in a row, not twice" in res.stdout
+    assert "the button itself lights up" in res.stdout

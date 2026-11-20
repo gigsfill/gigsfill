@@ -467,18 +467,34 @@ window.openInboxModal = async function({ side = 'venue', artistId = null, venueI
     const venueProfileUrl  = id => id ? `/app/venue-profile.html?venue_id=${id}`   : null;
 
     // Each row = latest message per gig thread (grouped inbox)
-    // Columns: Msg Date | From | To (with profile link) | Gig Date | Latest Message
+    /* Columns: Msg Date | Artist-or-Venue (profile link) | Gig Date | Latest Message
+     *
+     * 2026-11-20, the owner: *"not sure what the With column is even??"*
+     * -- after seeing *"Nov 20, 26 03:14 PM | Test Artist New | Test Artist
+     * New | Direct | Message back to Aztec"*.
+     *
+     * There were two name columns, From and With, and in a two-party
+     * thread they say the same thing whenever the other side spoke last --
+     * which is most of the time, because that is when you go looking. Both
+     * were accurate and together they read as the artist messaging itself.
+     * Naming your own side "You" only fixed the rows you sent.
+     *
+     * So: ONE name column, holding the party the conversation is with, and
+     * headed by what that party IS -- "Artist" in a venue's inbox,
+     * "Venue" in an artist's. No heading anyone has to interpret. The
+     * direction moved to the preview, which now reads "You: ..." on the
+     * rows you sent, the way every mail client does it.
+     */
 
     if (!msgs.length) {
       body.innerHTML = `<table style="width:100%;border-collapse:collapse;">
         <thead><tr>
           <th style="${hdrStyle}">Msg Date</th>
-          <th style="${hdrStyle}">From</th>
-          <th style="${hdrStyle}">To</th>
+          <th style="${hdrStyle}">${side === 'venue' ? 'Artist' : 'Venue'}</th>
           <th style="${hdrStyle}">Gig Date</th>
           <th style="${hdrStyle}">Latest Message</th>
         </tr></thead>
-        <tbody><tr><td colspan="5" style="padding:32px;text-align:center;color:var(--text-muted,#666);font-size:0.85rem;">
+        <tbody><tr><td colspan="4" style="padding:32px;text-align:center;color:var(--text-muted,#666);font-size:0.85rem;">
           No messages yet. Open a booked gig and click "Message ${side === 'venue' ? 'Artist' : 'Venue'}" to start a conversation.
         </td></tr></tbody></table>`;
       return;
@@ -493,7 +509,6 @@ window.openInboxModal = async function({ side = 'venue', artistId = null, venueI
         if      (col === 'msg_date')  { av = a.created_at || ''; bv = b.created_at || ''; }
         else if (col === 'gig_date')  { av = a.gig_date   || ''; bv = b.gig_date   || ''; }
         else if (col === 'to')        { av = side === 'venue' ? (a.artist_name||'') : (a.venue_name||''); bv = side === 'venue' ? (b.artist_name||'') : (b.venue_name||''); }
-        else if (col === 'from')      { av = a.sender_name || ''; bv = b.sender_name || ''; }
         else                          { av = a.body || '';         bv = b.body || ''; }
         return dir * (av < bv ? -1 : av > bv ? 1 : 0);
       });
@@ -504,14 +519,7 @@ window.openInboxModal = async function({ side = 'venue', artistId = null, venueI
       let h = `<table style="width:100%;border-collapse:collapse;" id="msgInboxTable">
         <thead><tr>
           ${th('msg_date','Msg Date')}
-          ${th('from','From')}
-          <!-- "With", not "To" (2026-11-20). This column has always held
-               the COUNTERPARTY, which on a received message is also the
-               sender -- so a venue's message read by the artist put the
-               same name in both columns under headings that promised two
-               different things. It is a list of conversations, and this is
-               who each one is with. -->
-          ${th('to','With')}
+          ${th('to', side === 'venue' ? 'Artist' : 'Venue')}
           ${th('gig_date','Gig Date')}
           ${th('msg','Latest Message')}
           <th style="${hdrStyle}"></th>
@@ -526,27 +534,13 @@ window.openInboxModal = async function({ side = 'venue', artistId = null, venueI
           ? artistProfileUrl(m.artist_id)
           : venueProfileUrl(m.venue_id);
 
-        /* 2026-11-20, the owner, looking at a message the venue had sent
-         * to the artist, from the artist's side: *"opening message from
-         * aztec to test artist new, i still see this: ... The Aztec
-         * Shawnee Theater | The Aztec Shawnee Theater | Direct | Test
-         * Message to Test Artist"*
-         *
-         * Both columns really did say Aztec, and both were right: Aztec
-         * SENT it, and Aztec is who the conversation is WITH. True, and
-         * unreadable -- it looks like the artist sent itself a message.
-         *
-         * So the From column names the side rather than repeating the
-         * name: your own side reads "You", which is the convention every
-         * mail client uses, and the direction becomes obvious at a glance.
-         * `side` is the hat this inbox was opened with, and `sender_type`
-         * is the hat the message was written in. */
+        /* Did this side write the latest message? `side` is the hat this
+         * inbox was opened with, `sender_type` the hat the message was
+         * written in -- which is why `_pair_role` had to stop guessing the
+         * second one (see the changelog for 2026-11-20y). It decides the
+         * "You: " prefix on the preview below, and that prefix is all the
+         * direction this table needs now that there is one name column. */
         const _mine = (m.sender_type === side);
-        const fromName = _mine
-          ? 'You'
-          : (m.sender_name
-             || (m.sender_type === 'venue' ? (m.venue_name || 'Venue')
-                                           : (m.artist_name || 'Artist')));
 
         let msgDt = '—';
         if (m.created_at) {
@@ -567,7 +561,16 @@ window.openInboxModal = async function({ side = 'venue', artistId = null, venueI
         const gigDate = _isDirect
           ? '<span style="font-size:0.7rem;color:#a78bfa;" title="A direct conversation, not about a booking">Direct</span>'
           : (m.gig_date ? m.gig_date.slice(0,10) : '—');
-        const preview = (m.body||'').length > 90 ? m.body.slice(0,90)+'…' : (m.body||'');
+        const _rawBody = m.body || '';
+        /* 2026-11-20, the owner: *"maybe remove With column, move other
+         * columns to the left, and extend the Latest Message column width
+         * so user can see more of the message"*. The removed column was
+         * ~180px of an 860px modal, so the cut goes from 90 characters to
+         * 180 and the cell claims the slack below. */
+        const _cut = _rawBody.length > 180 ? _rawBody.slice(0, 180) + '…' : _rawBody;
+        // "You: " on the rows you sent -- the direction that the second
+        // name column used to (badly) convey.
+        const preview = (_mine ? 'You: ' : '') + _cut;
         const unread  = (m.unread_count > 0)
           ? `<span style="display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;background:#635bff;border-radius:9999px;font-size:0.65rem;font-weight:700;color:#fff;margin-left:6px;">${m.unread_count}</span>`
           : '';
@@ -626,10 +629,9 @@ window.openInboxModal = async function({ side = 'venue', artistId = null, venueI
           : `openMessageModal(${_gigIdSafe}, '${_jsAttr(toName)}', ${_artistIdSafe || 'null'})`;
         h += `<tr style="${rowStyle}" onclick="document.getElementById('msgInboxModal').remove(); ${_openCall}" onmouseover="this.style.background='rgba(255,255,255,0.04)'" onmouseout="this.style.background=''">
           <td style="${td}white-space:nowrap;font-size:0.75rem;">${msgDt}</td>
-          <td style="${td}white-space:nowrap;">${esc(fromName)}${unread}</td>
-          <td style="${td}">${toCell}${gigTitle}</td>
+          <td style="${td}white-space:nowrap;">${toCell}${unread}${gigTitle}</td>
           <td style="${td}white-space:nowrap;">${gigDate}</td>
-          <td style="${td}max-width:260px;color:var(--text-muted,#aaa);font-style:italic;">${esc(preview)}</td>
+          <td style="${td}width:100%;color:var(--text-muted,#aaa);font-style:italic;">${esc(preview)}</td>
           ${trashCell}
         </tr>`;
       }
@@ -670,13 +672,12 @@ window.openInboxModal = async function({ side = 'venue', artistId = null, venueI
             b2.innerHTML = `<table style="width:100%;border-collapse:collapse;">
               <thead><tr>
                 <th style="${hdrStyle}">Msg Date</th>
-                <th style="${hdrStyle}">From</th>
-                <th style="${hdrStyle}">To</th>
+                <th style="${hdrStyle}">${side === 'venue' ? 'Artist' : 'Venue'}</th>
                 <th style="${hdrStyle}">Gig Date</th>
                 <th style="${hdrStyle}">Latest Message</th>
                 <th style="${hdrStyle}"></th>
               </tr></thead>
-              <tbody><tr><td colspan="6" style="padding:32px;text-align:center;color:var(--text-muted,#666);font-size:0.85rem;">
+              <tbody><tr><td colspan="5" style="padding:32px;text-align:center;color:var(--text-muted,#666);font-size:0.85rem;">
                 No messages yet.
               </td></tr></tbody></table>`;
           } else {
