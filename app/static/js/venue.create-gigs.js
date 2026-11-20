@@ -2738,7 +2738,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         row.type = 'button';
         row.title = 'Open this gig';
         row.style.cssText = 'display:flex; gap:10px; align-items:baseline;'
-          + 'padding:4px 0; font-size:0.7rem; width:100%;'
+          + 'padding:4px 0; font-size:0.68rem; width:100%;'
           + 'background:none; border:0; text-align:left; font:inherit;'
           + 'cursor:pointer; color:inherit;'
           + 'border-bottom:1px solid rgba(255,255,255,0.05);';
@@ -2757,10 +2757,13 @@ document.addEventListener("DOMContentLoaded", async () => {
           catch (e) { console.error('open draft gig', e); }
         });
         const when = document.createElement('span');
-        when.style.cssText = 'min-width:124px; color:var(--text);';
+        when.style.cssText = 'min-width:116px; color:var(--text);';
         when.textContent = _fmt(g.date);
         const what = document.createElement('span');
-        what.style.cssText = 'color:var(--text-gray); flex:1;';
+        // Smaller than the date above it: the date is what the venue
+        // scans down the list, the time/title/type is context.
+        what.style.cssText = 'color:var(--text-gray); flex:1;'
+          + 'font-size:0.63rem;';
         // textContent throughout: a gig title is venue-entered text and
         // this is being put into the venue's own page.
         const bits = [];
@@ -2773,7 +2776,7 @@ document.addEventListener("DOMContentLoaded", async () => {
           // Bold rather than colored. The owner is color-blind, so an
           // amber accent is the weakest channel available -- the words
           // "date passed" carry it, and the weight draws the eye.
-          past.style.cssText = 'color:var(--text); font-size:0.66rem;'
+          past.style.cssText = 'color:var(--text); font-size:0.6rem;'
             + 'font-weight:700; white-space:nowrap;';
           past.textContent = 'date passed';
         }

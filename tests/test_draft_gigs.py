@@ -1167,9 +1167,9 @@ def test_the_page_serves_the_new_copy():
     caches."""
     html = VCG_HTML.read_text()
     m = re.search(r"venue\.create-gigs\.js\?v=(\d+)", html)
-    assert m and int(m.group(1)) >= 296, (
+    assert m and int(m.group(1)) >= 297, (
         f"stale cache-buster ({m.group(0) if m else 'none'}): the draft UI "
-        f"landed at v=296")
+        f"landed at v=297")
     m2 = re.search(r"admin-templates\.js\?v=(\d+)", (ROOT / "app/admin.html").read_text())
     assert m2, "admin.html does not cache-bust admin-templates.js"
 
