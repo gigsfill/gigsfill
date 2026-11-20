@@ -463,8 +463,15 @@ def test_applying_a_template_puts_each_ladder_back_in_its_own_row():
       // Three rows: two from the template, one the template says nothing
       // about (its boxes already hold the rate card's prefill).
       function row() {{
+        // `removeAttribute` because `_fillRows` clears `data-derived` on
+        // any box it writes a stored figure into (2026-11-20): a figure
+        // that came off the template is a price somebody set, not a mirror
+        // of the slot's flat pay. A fake that cannot answer that call makes
+        // this test fail for the wrong reason.
         var inputs = ["Trio", "Full Band"].map(function (k) {{
-          return {{ value: "999", getAttribute: function () {{ return k; }} }};
+          return {{ value: "999",
+                    getAttribute: function () {{ return k; }},
+                    removeAttribute: function () {{}} }};
         }});
         return {{ _inputs: inputs,
                   querySelector: function () {{ return null; }},

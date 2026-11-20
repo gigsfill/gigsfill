@@ -8,6 +8,29 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-20j (the per-lineup fee is part of the editor, not of the rate card; and the row stopped moving):**
+
+  Three reports from Aztec's first draft gig, which turned out to be one defect and two cosmetic debts.
+
+  **The fee under a lineup appeared only on the way back in.** The owner: *"choosing lineup turns button on but pay doesnt show up immediately underneath. save draft, reopen now shows the pay of $0 underneath."* Both halves are one gate. `gig-pay-ladder.js:mount` returned early on `!_card.configured`, before it bound a single listener — so ticking a lineup did nothing at a venue whose rate card is switched off, which Aztec's is. But `load()`, which the editor calls when it opens an existing gig, calls `syncAll` directly and never consulted that gate, so the fee appeared then. Same gig, same tick, two answers.
+
+  The module's docstring had always separated its two jobs — PREFILL (needs the card) and THE LADDER (does not) — and the mount gate collapsed both behind the card. **Job 2 now runs for every venue**, which is the owner's answer to the inconsistency: *"consistency says show the dollar amt always, but that means when they are selected too."* Nearly every new venue is cardless (`auth.py` signup captures no rate card), so this is the common case, not an edge one.
+
+  Two things had to come with it or the display fix would have changed what gigs PAY:
+
+  * **A switched-off card's figures are now dropped.** `GET /rate-card` returns them on purpose — the rate-card form has to show a venue what it stored, per *"the values can be stored but we don't use them"* — and `mount` was setting `_card` to that payload and merely returning. The one path that still ran (`load`) therefore priced every reopened gig off the figures the venue had just retired. `_card` is `null` unless `configured`.
+  * **A fee box that only mirrors the flat pay is not a price.** `data-derived` marks a box filled from the slot's own pay rather than from a card cell; while *every* box on a row is derived, `rowLadder` returns nothing, the flat pay field stays the one editable price, and typing in it moves the boxes with it. Type into any box and that row prices its lineups for real, exactly as a rate-card venue's has since 2026-11-15. Without this, a cardless venue would have been moved onto per-lineup pricing by a display change: its gigs would store a four-identical-rung ladder, `gig_pay.has_ladder` would turn true, and every artist accepting more than one lineup would have met `LINEUP_REQUIRED` before booking. A figure that comes off the gig or a saved template clears the mark, so reopening a tiered gig does not drop its ladder on the next save.
+
+  **The lineup row stopped moving.** The owner: *"for lineup, fix the spacing so they never change even if the pay below expands. force the spacing to absorb five digits with comma, so it look nice always."* `.slot-lineup-col` was shrink-to-fit, so each column was as wide as the wider of its pill and its fee box — "Solo" is four characters and "Full Band" is nine — and every pill moved when a figure gained a digit. One `--gf-lineup-col` (5.1rem) with `flex: 0 0`, and a fee input fixed at 6.4ch, which holds `10,000`. The gig modal had the same defect in its own markup (`min-width:62px` with nothing capping it); its rung column is now `flex:0 0 auto` with the only width on the figure, in `ch` of its own font.
+
+  Both money formatters gained thousands separators. The slot's pay field has had an ATM-style live formatter from the start, so a four-figure fee box read `10000` directly under `10,000.00`; `gig-modal.js:_money2` was likewise the one pay figure in that modal built with `toFixed` instead of the `toLocaleString` every other one uses.
+
+  **Repertoire's pills were touching.** The owner: *"space the buttons out the same as styles ... for repretoire, they are touching currently."* `.slot-repertoire-row` shipped with the field (2026-11-19) and never got a `gap`, so it rendered as one run of buttons between Lineup and Styles, which both had one. The three rows now share the rule.
+
+  Tests: `tests/js/gig_pay_ladder_dom.js` 40 → 55 checks (five mutants on the mirroring rule, two on the gate, all caught); `tests/test_per_lineup_pay.py` gains a four-figure modal case and two CSS pins — including that a `width` without `flex: 0 0` still shrinks, which is the trap that makes this look fixed. One existing test's hand-rolled input fake needed `removeAttribute`, and the modal harness's unspaced-comma-list detector had to stop reading a thousands separator as a two-item list.
+
+  Doc sections updated: this changelog.
+
 - **2026-11-20i (Phase 3 of venue-controlled booking; and three audits that found the draft rule had a side-channel):**
 
   Two halves. Phase 3 is new work; the rest is what auditing Phases 0-2 turned up, including one authorization defect and one unbounded email loop.

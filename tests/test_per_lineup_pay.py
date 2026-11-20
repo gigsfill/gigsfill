@@ -16,6 +16,8 @@ The shape of the fix (see backend/services/gig_pay.py):
 The first test is the one that matters most: every gig that existed before
 this resolves to exactly the number it always did.
 """
+import re
+
 import pytest
 from sqlalchemy import text
 
@@ -941,6 +943,14 @@ const CASES = {
                                        artist_id: 10, artist_name: 'Test Artist',
                                        booked_lineup: 'Trio', pay: 300}),
                               slot(2)]}),
+  // A four-figure night, for the two things that only a long figure can
+  // show: the thousands separator, and whether the column's width still
+  // depends on what is in it.
+  big_money:     gig({viewer_type: 'venue', pay: 10000, pay_ladder: [
+                      {lineup: 'Solo', pay_cents: 1000000},
+                      {lineup: 'Duo', pay_cents: 1000000},
+                      {lineup: 'Trio', pay_cents: 1500000},
+                      {lineup: 'Full Band', pay_cents: 2000000}]}),
 };
 (async () => {
   const out = {};
@@ -959,6 +969,15 @@ const CASES = {
       // looking correct while the name and figure render side by side).
       rungStyles: (h.match(/style="display:flex;flex-direction:column;[^"]*"/g)
                    || []),
+      // The width declared on each rung's FIGURE. It belongs there and
+      // nowhere else: the figure is the wider of the pair, so it is what
+      // sets the column's pitch, and in `ch` that pitch follows its own
+      // font instead of a px guess (2026-11-20).
+      payWidths: (h.match(/white-space:nowrap;[^;"]*;font-weight:700/g) || [])
+                   .map(function (s) {
+                     return s.replace(/^white-space:nowrap;/, '')
+                             .replace(/;font-weight:700$/, '');
+                   }),
       // The italic "Live Band · <lineups> · <styles>" line under each slot.
       typeLines: (h.match(/font-style:italic;">[^<]*</g) || [])
                    .map(t => t.replace(/^[^>]*>/, '').replace(/<$/, '').trim()),
@@ -968,8 +987,13 @@ const CASES = {
       claimsAgreement: /agreement/i.test(h),
       // "Country,Pop,Rock" -- a stored list printed raw. The venue: "when
       // listing genres, add a space after the commas."
+      // A letter has to sit on one side of the comma or the other, because
+      // digit-comma-digit is a thousands separator, not a list (2026-11-20,
+      // when the rungs started carrying one and "$10,000.00" read to this
+      // detector as an unspaced list of two items).
       unspacedList: (h.replace(/<[^>]*>/g, '')
-                      .match(/[A-Za-z0-9)][,][A-Za-z0-9(]/g) || []),
+                      .match(/[A-Za-z)],[A-Za-z0-9(]|[A-Za-z0-9)],[A-Za-z(]/g)
+                     || []),
       // How many times the booked lineup is named, so dropping the suffix
       // cannot quietly drop the last mention of it either.
       namesFullBand: (h.match(/Full Band/g) || []).length,
@@ -1043,6 +1067,42 @@ def test_each_price_sits_under_its_own_lineup():
     for style in v["rungStyles"]:
         assert style.count("display:") == 1, (
             f"a second `display:` overrides the column stacking: {style}")
+
+
+def test_a_four_figure_fee_reads_as_money_in_a_column_that_cannot_widen():
+    """2026-11-20, the owner: *"fix the spacing so they never change even if
+    the pay below expands. force the spacing to absorb five digits with
+    comma, so it look nice always."*
+
+    Two defects, both only visible on a long figure. `_money2` was the one
+    pay figure in this modal built with `toFixed` rather than
+    `toLocaleString`, so it printed "$10000.00" beside `formatPaySummary`'s
+    "$10,000.00" -- the same money, two ways, on one screen. And the rung
+    column was `min-width:62px` with nothing capping it, so a four-figure
+    rung grew its own column past the others: the four lineup names above
+    stopped sharing a pitch, and they MOVED as a figure gained a digit.
+
+    The width itself is CSS and jsdom has no layout engine, so this cannot
+    measure it. What it can hold is the part that made the width depend on
+    the content: no px floor on the column, and the only width declared is
+    on the figure, in `ch` of its own font, so all four agree whatever is in
+    them."""
+    cases = _render_modal_cases()
+    big = cases["big_money"]
+    assert big["columns"] == 4, big
+    for amount in ("$10,000.00", "$15,000.00", "$20,000.00"):
+        assert amount in big["money"], (amount, big["money"])
+    assert not [m for m in big["money"] if re.search(r"\d{4}", m)], (
+        f"a four-figure amount with no thousands separator: {big['money']}")
+    for style in big["rungStyles"]:
+        assert "min-width:62px" not in style, (
+            f"a px floor on the column is what let one rung set the pitch "
+            f"for all four: {style}")
+        assert "flex:0 0 auto" in style, (
+            f"without this the column is free to shrink, which moves the "
+            f"pill above it: {style}")
+    # The one width that is declared, and it is on the figure.
+    assert big["payWidths"] == ["min-width:10ch"] * 4, big["payWidths"]
 
 
 def test_an_unbooked_slot_on_a_laddered_gig_shows_a_range_not_one_figure():
@@ -1334,6 +1394,68 @@ def test_the_pill_column_css_is_still_there():
     assert "flex-direction: column" in block, (
         "without this the fee renders BESIDE its pill, not under it")
     assert "input.slot-pay-rung" in css, "the fee input needs its own styling"
+
+
+def test_a_lineup_pill_does_not_move_when_its_fee_grows():
+    """2026-11-20, the owner: *"for lineup, fix the spacing so they never
+    change even if the pay below expands. force the spacing to absorb five
+    digits with comma, so it look nice always."*
+
+    The column used to be shrink-to-fit, so its width was the WIDER of its
+    pill and its fee box -- which made the four pills sit at four different
+    pitches ("Solo" is four characters, "Full Band" is nine) and moved every
+    one of them whenever a figure gained a digit. The row re-laid out under
+    the cursor as the venue typed.
+
+    jsdom has no layout engine, so nothing here can measure the result; what
+    it can hold is that the width is declared, constant, and not derived
+    from the content. A `width` with no `flex: 0 0` is the trap: a flex item
+    with a width is still free to shrink, and a shrunk column is a moved
+    pill."""
+    import pathlib
+    import re as _re
+    css = pathlib.Path("app/venue-create-gigs.html").read_text()
+
+    col = css[css.index("#slotList .slot-lineup-col"):]
+    col = col[:col.index("}")]
+    assert "width: var(--gf-lineup-col)" in col, col
+    assert "flex: 0 0 var(--gf-lineup-col)" in col, (
+        f"a width alone still shrinks: {col}")
+    # One figure, defined once, on the row that owns the columns.
+    defs = _re.findall(r"--gf-lineup-col:\s*([^;]+);", css)
+    assert len(defs) == 1, f"the column width is defined {len(defs)} times"
+
+    # And the fee input is what used to widen that column, so it is fixed
+    # too -- at the width of the figure the owner named.
+    rung = css[css.index("#slotList input.slot-pay-rung"):]
+    rung = rung[:rung.index("}")]
+    m = _re.search(r"width:\s*([\d.]+)ch", rung)
+    assert m, f"the fee input needs a fixed ch width: {rung}"
+    assert float(m.group(1)) >= 6.0, (
+        f'"10,000" is six glyphs; {m.group(1)}ch cannot hold it')
+
+
+def test_every_pill_row_in_a_slot_is_spaced_the_same():
+    """2026-11-20, the owner: *"space the buttons out the same as styles ...
+    for repretoire, they are touching currently."*
+
+    Repertoire shipped with the field on 2026-11-19 and never got a `gap`,
+    so its pills rendered as one run of touching buttons between Lineup and
+    Styles, which both had one. The three rows are one visual stack; they
+    share the rule so a fourth row cannot be added without a gap either."""
+    import pathlib
+    css = pathlib.Path("app/venue-create-gigs.html").read_text()
+    # The one rule that spaces them, and all three selectors on it.
+    i = css.index("#slotList .slot-lineup-row,")
+    block = css[i:css.index("}", i)]
+    for row in ("slot-lineup-row", "slot-repertoire-row", "slot-styles-row"):
+        assert row in block, f"{row} is not spaced by this rule: {block}"
+    assert "gap: 5px" in block, block
+
+    # And the row really is rendered with that class, or the rule above is
+    # decoration. venue.create-gigs.js:1295 is the only site.
+    js = pathlib.Path("app/static/js/venue.create-gigs.js").read_text()
+    assert 'class="slot-repertoire-row"' in js
 
 
 def test_a_one_lineup_gig_keeps_a_one_rung_ladder(db):

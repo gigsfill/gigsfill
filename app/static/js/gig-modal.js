@@ -54,8 +54,15 @@ async function fetchModalData(gigId, viewerType, viewerId) {
 function _money2(cents) {
   /* Two decimals, always. `formatPaySummary` renders every other pay figure
      in this modal as "$200.00", and a ladder reading "$200" beside a pill
-     reading "$200.00" looks like two different kinds of number. */
-  return '$' + (Number(cents || 0) / 100).toFixed(2);
+     reading "$200.00" looks like two different kinds of number.
+
+     Thousands separated, 2026-11-20, for the same reason and from the same
+     ask ("so it look nice always"): `formatPaySummary` has always used
+     `toLocaleString`, so this was the one pay figure in the modal that
+     printed "$10000.00" where every other one printed "$10,000.00". */
+  return '$' + (Number(cents || 0) / 100).toLocaleString('en-US', {
+    minimumFractionDigits: 2, maximumFractionDigits: 2
+  });
 }
 
 /* The rungs that apply to ONE slot, for ONE viewer.
@@ -169,11 +176,25 @@ function _payLadderHtml(data, isVenue) {
     // stylesheets -- which is why the "greyed" lineups were white.
     var nameColor = canTake ? 'var(--text-muted, #64748b)' : '#4b5563';
     var payColor = canTake ? '#22c55e' : '#4b5563';
+    /* One width for every column, and it does not depend on the figure
+       (2026-11-20). The owner: "fix the spacing so they never change even
+       if the pay below expands. force the spacing to absorb five digits
+       with comma."
+
+       `min-width:62px` was the old answer and it only half worked: a column
+       holding "$10,000.00" grew past it, so one expensive rung re-spaced the
+       whole row and the lineups above no longer lined up with anything.
+       The width now comes off the PAY span in `ch` of its own font --
+       10ch holds "$10,000.00" (ten glyphs, two of them a narrow comma and
+       period) with slack. Putting it there rather than on the column means
+       the figure defines the pitch and the names fall in line, which is the
+       right way round: "Full Band" at 0.72rem is the shorter of the two. */
     return '<div' + title + ' style="display:flex;flex-direction:column;' +
-      'gap:1px;min-width:62px;">' +
+      'gap:1px;flex:0 0 auto;">' +
       '<span style="color:' + nameColor + ';font-size:0.72rem;' +
       'letter-spacing:0.03em;white-space:nowrap;">' + _esc(r.lineup) +
-      '</span><span style="white-space:nowrap;font-weight:700;color:' +
+      '</span><span style="white-space:nowrap;min-width:10ch;' +
+      'font-weight:700;color:' +
       payColor + ';">' + _money2(r.pay_cents) + '</span></div>';
   });
   var note = '';

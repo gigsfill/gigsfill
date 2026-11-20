@@ -1534,7 +1534,15 @@
     min-width: 0;
     line-height: 1;
   }
+  /* Repertoire joined this rule on 2026-11-20. Its row was added with the
+     field (2026-11-19) and never got a `gap`, so Covers/Originals/Tribute
+     rendered as one run of touching pills while Lineup and Styles directly
+     above and below it were spaced -- the owner: "space the buttons out the
+     same as styles ... for repretoire, they are touching currently." The
+     three rows are one visual stack and have to share the figure, which is
+     why they share the rule rather than each carrying their own. */
   #slotList .slot-lineup-row,
+  #slotList .slot-repertoire-row,
   #slotList .slot-styles-row {
     flex-wrap: wrap;
     gap: 5px;
@@ -1548,12 +1556,36 @@
      The fee is a dashed-underline field rather than a bordered box: a
      second pill under every pill was the "entire new section" look again,
      one row down. */
-  #slotList .slot-lineup-row { align-items: flex-start; }
+  /* ONE width for all four columns, and it does not depend on the fee
+     (2026-11-20). The owner: "for lineup, fix the spacing so they never
+     change even if the pay below expands. force the spacing to absorb five
+     digits with comma, so it look nice always."
+
+     Before this the column was shrink-to-fit, so each one was as wide as
+     the WIDER of its pill and its fee box. "Solo" is a 4-character pill
+     under a 6-character fee and "Full Band" is a 9-character pill under the
+     same, so the four pills sat at four different pitches -- and every one
+     of them MOVED when a figure gained a digit. Ticking a lineup or typing
+     a price re-laid-out the row under the cursor.
+
+     `--gf-lineup-col` is sized off the two things that compete for it: the
+     "Full Band" pill (9 characters at 0.7rem plus its 9px pill padding) and
+     a fee box holding "10,000" (the stated target: 5 digits and a comma, at
+     0.72rem bold, plus the `$` and the pill's 6px padding). The pill wins
+     at ~72px, so 5.1rem leaves both room without the columns drifting
+     apart. `flex: 0 0` is the half that matters -- `width` alone still lets
+     a flex item shrink, and a shrunk column is a moved pill. */
+  #slotList .slot-lineup-row {
+    align-items: flex-start;
+    --gf-lineup-col: 5.1rem;
+  }
   #slotList .slot-lineup-col {
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 3px;
+    width: var(--gf-lineup-col);
+    flex: 0 0 var(--gf-lineup-col);
     min-width: 0;
   }
   /* Each fee is the SAME green box as the slot's own pay field -- the venue:
@@ -1579,7 +1611,14 @@
     color: #22c55e !important;
     font-weight: 700 !important;
     font-size: 0.72rem !important;
-    width: 4.5ch;
+    /* 6.4ch holds "10,000" -- five digits and a comma, which is the figure
+       the owner named as the one the row has to absorb without moving.
+       Fixed rather than fit-to-content on purpose: this input is what used
+       to widen its column, and a column that widens moves its pill. A
+       longer figure scrolls inside the box instead of pushing the layout,
+       which is the trade the owner asked for ("so it look nice always"). */
+    width: 6.4ch;
+    flex: 0 0 auto;
     padding: 1px 0 !important;
     margin: 0 !important;
     text-align: center;
@@ -4534,7 +4573,7 @@
 <script src="/app/static/js/review-modal.js?v=3"></script>
 <script src="/app/static/js/artist-reviews.js?v=2"></script>
 <script src="/app/static/js/gig-lineup-text.js?v=4"></script>
-<script src="/app/static/js/gig-modal.js?v=53"></script>
+<script src="/app/static/js/gig-modal.js?v=54"></script>
 <script src="/app/static/js/venue-gig-details-modal.js?v=7"></script>
 <script src="/app/static/js/gf-modals.js?v=15"></script>
 <script src="/app/static/js/hold-mgmt.js?v=13"></script>
@@ -4543,7 +4582,7 @@
      from the venue's rate card when the act type or lineup changes, and
      grows one input per lineup when a Live Band slot accepts more than one.
      No-ops entirely for a venue with no rate card. -->
-<script src="/app/static/js/gig-pay-ladder.js?v=6"></script>
+<script src="/app/static/js/gig-pay-ladder.js?v=7"></script>
 <!-- Correcting a booked lineup after the show. Venue-only; the
      artist page deliberately does not load it. -->
 <script src="/app/static/js/venue-relineup.js?v=2"></script>

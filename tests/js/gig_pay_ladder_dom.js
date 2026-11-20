@@ -202,12 +202,102 @@ process.on('exit', () => {
      payBox(w3).shown === '250' && payBox(w3).editable === true,
      JSON.stringify(payBox(w3)));
 
-  // 6. a venue with no rate card is untouched
-  let w4 = await boot('Live Band', LINEUPS, '200', { configured: false });
-  ok('no card: no fees, no columns',
-     rungs(w4).length === 0 && w4.document.querySelectorAll('.slot-lineup-col').length === 0);
-  ok('no card: pay box left alone and editable',
-     payBox(w4).shown === '200' && payBox(w4).editable === true);
+  // 6. a venue whose rate card is switched OFF still gets the ladder, and
+  //    gets NONE of the switched-off figures.
+  //
+  //    Both halves matter. The owner's report, 2026-11-20 at Aztec (card
+  //    off): "choosing lineup turns button on but pay doesnt show up
+  //    immediately underneath. save draft, reopen now shows the pay of $0
+  //    underneath." `mount` used to return before binding a listener, so
+  //    the live tick did nothing, while `load()` called `syncAll` anyway --
+  //    and priced the rungs off the card the venue had switched off.
+  //
+  //    The card below is the real GET's shape for a switched-off venue: it
+  //    returns the stored cells on purpose, so the rate-card FORM can show
+  //    them. A rung reading 200 is the slot's own pay; 150 would be
+  //    `default_pay_cents` leaking, 200/300/400 the disabled cells.
+  const OFF_CARD = {
+    configured: false, default_pay_cents: 15000,
+    live_band: { Solo: 20000, Duo: 20000, Trio: 30000, 'Full Band': 40000 },
+    single: { DJ: 25000 },
+  };
+  let w4 = await boot('Live Band', LINEUPS, '200', OFF_CARD);
+  ok('card off: the lineup fees still appear',
+     rungs(w4).length === 4 &&
+     w4.document.querySelectorAll('.slot-lineup-col').length === 4,
+     rungs(w4).join(' '));
+  ok('card off: every fee comes from the slot, not the retired cells',
+     rungs(w4).join(' ') === 'Solo=200 Duo=200 Trio=200 Full Band=200',
+     rungs(w4).join(' '));
+  // Boxes that only MIRROR the flat pay are not a ladder. So the flat pay
+  // field keeps being the one editable price, and the gig stores nothing --
+  // otherwise this display fix would quietly move every cardless venue onto
+  // per-lineup pricing, lock the only pay input it has, and start asking
+  // its artists LINEUP_REQUIRED before they could book.
+  ok('card off: the flat pay field is still the one editable price',
+     payBox(w4).shown === '200' && payBox(w4).editable === true,
+     JSON.stringify(payBox(w4)));
+  ok('card off: mirrored fees are not a ladder',
+     JSON.stringify(w4.gfGigPay.payload()) === '{}',
+     JSON.stringify(w4.gfGigPay.payload()));
+
+  // 6a. editing the flat pay moves the mirrored boxes with it -- or the
+  //     screen would show two prices for the same gig.
+  const amt4 = w4.document.querySelector('.slot-pay-amount');
+  amt4.value = '350';
+  amt4.dispatchEvent(new w4.Event('input', { bubbles: true }));
+  ok('card off: the fees follow the flat pay as it is typed',
+     rungs(w4).join(' ') === 'Solo=350 Duo=350 Trio=350 Full Band=350',
+     rungs(w4).join(' '));
+  ok('card off: still no ladder after editing the flat pay',
+     JSON.stringify(w4.gfGigPay.payload()) === '{}');
+
+  // 6a2. typing into ONE box ends the mirroring for the row: from there it
+  //      behaves exactly as a rate-card venue's has since 2026-11-15.
+  const trioBox = w4.document.querySelector('.slot-pay-rung[data-rung="Trio"]');
+  trioBox.value = '500';
+  trioBox.dispatchEvent(new w4.Event('input', { bubbles: true }));
+  ok('card off: pricing one lineup makes it a real ladder',
+     JSON.stringify(w4.gfGigPay.payload()) ===
+       '{"pay_ladder":{"Solo":"350","Duo":"350","Trio":"500","Full Band":"350"}}',
+     JSON.stringify(w4.gfGigPay.payload()));
+  ok('card off: and the pay box becomes the range',
+     payBox(w4).shown === '$350 – $500' && payBox(w4).editable === false,
+     JSON.stringify(payBox(w4)));
+  amt4.value = '999';
+  amt4.dispatchEvent(new w4.Event('input', { bubbles: true }));
+  ok('card off: the flat pay no longer overwrites a priced row',
+     rungs(w4).join(' ') === 'Solo=350 Duo=350 Trio=500 Full Band=350',
+     rungs(w4).join(' '));
+
+  // 6b. a DJ slot at a switched-off venue keeps its typed pay: the single
+  //     cell is retired too, so there is nothing to prefill from.
+  let w4b = await boot('DJ', [], '200', OFF_CARD);
+  ok('card off: no single-type prefill either',
+     payBox(w4b).shown === '200' && payBox(w4b).editable === true,
+     JSON.stringify(payBox(w4b)));
+
+  // 6c. the asymmetry itself. Ticking a lineup live and reopening the gig
+  //     have to agree -- that disagreement WAS the bug, and either side
+  //     alone can regress without the other noticing.
+  let w4c = await boot('Live Band', [], '200', OFF_CARD);
+  ok('card off: nothing priced until a lineup is ticked',
+     rungs(w4c).length === 0, rungs(w4c).join(' '));
+  const trio = w4c.document.querySelector('.slot-lineup-cb[value="Trio"]');
+  trio.checked = true;
+  trio.dispatchEvent(new w4c.Event('change', { bubbles: true }));
+  const live = rungs(w4c).join(' ');
+  ok('card off: ticking a lineup prices it immediately',
+     live === 'Trio=200', live);
+  w4c.gfGigPay.load({});
+  await new Promise(r => setTimeout(r, 5));
+  ok('card off: reopening the gig says the same thing',
+     rungs(w4c).join(' ') === live, rungs(w4c).join(' ') + ' vs ' + live);
+
+  // 6d. no card at all (the GET failed) behaves the same way.
+  let w4d = await boot('Live Band', ['Full Band'], '200', null);
+  ok('no card at all: the fee still appears, from the slot',
+     rungs(w4d).join(' ') === 'Full Band=200', rungs(w4d).join(' '));
 
   // 7b. a slot row that arrives AFTER mount (editor opening an existing
   //     gig, "Add Slot", a recurring series populating the list) must get
@@ -230,6 +320,47 @@ process.on('exit', () => {
      w7.document.querySelectorAll('.slot-lineup-col').length === 4,
      w7.document.querySelectorAll('.slot-lineup-col').length);
 
+  // 6e. four-figure fees read as money, not as a digit run. 2026-11-20, the
+  //     owner: "force the spacing to absorb five digits with comma, so it
+  //     look nice always." The slot's own pay field has had an ATM-style
+  //     live formatter from the start, so "10000" in a fee box sat directly
+  //     under "10,000.00" in the pay pill -- the same money, printed two
+  //     ways on one row. The width that holds this shape is pinned in
+  //     venue-create-gigs.html, which jsdom cannot measure; what it CAN
+  //     check is that nothing wider than that shape is ever written here.
+  const BIG = {
+    configured: true, default_pay_cents: 1000000,
+    live_band: { Solo: 1000000, Duo: 1000000, Trio: 1500000,
+                 'Full Band': 2000000 },
+    single: {},
+  };
+  let w8 = await boot('Live Band', LINEUPS, '10,000.00', BIG);
+  ok('a four-figure fee carries its comma',
+     rungs(w8).join(' ') ===
+       'Solo=10,000 Duo=10,000 Trio=15,000 Full Band=20,000',
+     rungs(w8).join(' '));
+  ok('and the range does too',
+     payBox(w8).shown === '$10,000 – $20,000', payBox(w8).shown);
+  ok('a comma never reaches the save as part of the number',
+     JSON.stringify(w8.gfGigPay.payload()) ===
+       '{"pay_ladder":{"Solo":"10000","Duo":"10000","Trio":"15000",' +
+       '"Full Band":"20000"}}',
+     JSON.stringify(w8.gfGigPay.payload()));
+  ok('the hidden flat figure stays parseable',
+     !isNaN(parseFloat(payBox(w8).saves.replace(/,/g, ''))),
+     payBox(w8).saves);
+
+  // 6f. the same for a MIRRORED box, which copies the pay field verbatim --
+  //     the one path that could carry the ATM formatter's ".00" through.
+  let w9 = await boot('Live Band', ['Full Band'], '10,000.00', OFF_CARD);
+  ok('a mirrored fee is reformatted, not copied',
+     rungs(w9).join(' ') === 'Full Band=10,000', rungs(w9).join(' '));
+  const amt9 = w9.document.querySelector('.slot-pay-amount');
+  amt9.value = '7,500.50';
+  amt9.dispatchEvent(new w9.Event('input', { bubbles: true }));
+  ok('real cents survive the reformat',
+     rungs(w9).join(' ') === 'Full Band=7,500.50', rungs(w9).join(' '));
+
   // 7. editing an existing gig: rungs show the GIG's ladder, not the card's
   let w5 = await boot('Live Band', LINEUPS, '200', CARD);
   w5.gfGigPay.load({ pay_solo: 25000, pay_duo: 25000, pay_trio: 35000, pay_full_band: 50000 });
@@ -238,4 +369,27 @@ process.on('exit', () => {
      rungs(w5).join(' ') === 'Solo=250 Duo=250 Trio=350 Full Band=500', rungs(w5).join(' '));
   ok('load() moves the range to the gig\'s own figures',
      payBox(w5).shown === '$250 – $500', payBox(w5).shown);
+  // A figure that came off the gig is a price someone set, so reopening and
+  // re-saving must keep it. If `load` left the boxes marked as mirrors, the
+  // next save would drop the whole ladder as "nothing typed".
+  ok('load()\'s figures survive the next save',
+     JSON.stringify(w5.gfGigPay.payload()) ===
+       '{"pay_ladder":{"Solo":"250","Duo":"250","Trio":"350","Full Band":"500"}}',
+     JSON.stringify(w5.gfGigPay.payload()));
+
+  // 7d. the same gig at a venue with NO card. This is the reopen half of
+  //     the owner's report, and the half that must not lose money: the gig
+  //     prices its lineups, so those figures are real however the venue
+  //     keeps its standing fees.
+  let w5b = await boot('Live Band', LINEUPS, '200', OFF_CARD);
+  w5b.gfGigPay.load({ pay_solo: 25000, pay_duo: 25000,
+                      pay_trio: 35000, pay_full_band: 50000 });
+  await new Promise(r => setTimeout(r, 5));
+  ok('card off: a gig that prices its lineups reopens priced',
+     rungs(w5b).join(' ') === 'Solo=250 Duo=250 Trio=350 Full Band=500' &&
+     payBox(w5b).shown === '$250 – $500', rungs(w5b).join(' '));
+  ok('card off: and re-saving keeps that ladder',
+     JSON.stringify(w5b.gfGigPay.payload()) ===
+       '{"pay_ladder":{"Solo":"250","Duo":"250","Trio":"350","Full Band":"500"}}',
+     JSON.stringify(w5b.gfGigPay.payload()));
 })();

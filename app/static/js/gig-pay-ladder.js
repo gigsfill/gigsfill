@@ -14,8 +14,8 @@
  *      card; tick a lineup and that lineup's own fee box fills from it.
  *      Never overwrites a figure the venue typed — `_payTouched` for the pay
  *      box, and the "never overwrite a figure already there" guard in
- *      `syncLadder` for the rungs. A venue with no rate card is completely
- *      unaffected.
+ *      `syncLadder` for the rungs. A venue with no rate card gets no
+ *      prefill: this job, and only this job, needs the card.
  *   2. THE LADDER. Every ticked lineup on a Live Band slot grows a fee box
  *      DIRECTLY UNDER its own pill -- the venue's words: "under the actual
  *      solo button, then under duo button etc, not an entire new section",
@@ -23,7 +23,9 @@
  *      the button same as when 2 are selected, consistent". Those are the
  *      rungs, and they go up as `pay_ladder` on the gig. The slot's own pay
  *      box then shows what they come to -- one figure or a range -- rather
- *      than a number nobody set.
+ *      than a number nobody set. This job runs for EVERY venue, card or no
+ *      card (2026-11-20); a rung with no card figure behind it prefills
+ *      from the slot's own pay instead.
  *
  * Why the ladder is gig-level while the inputs live in a slot row: a trio
  * costs what a trio costs on that night. `gigs.pay_solo/duo/trio/full_band`
@@ -46,7 +48,34 @@
 
   function _money(cents) {
     if (cents === null || cents === undefined || cents === "") return "";
-    return (Number(cents) / 100).toFixed(2).replace(/\.00$/, "");
+    return _commas((Number(cents) / 100).toFixed(2).replace(/\.00$/, ""));
+  }
+
+  /* A dollars string as a fee box shows it: thousands separated, and no
+     trailing ".00". Both halves are the owner's, 2026-11-20: "force the
+     spacing to absorb five digits with comma, so it look nice always".
+
+     The comma is not decoration. A four-figure fee read "10000" here while
+     the slot's own pay field right above it read "10,000.00", because that
+     field has an ATM-style live formatter and these boxes had no formatter
+     at all -- so the same money was printed two ways on one row. The
+     ".00" goes because the box is sized for six glyphs and two of them
+     cannot be a pair of zeros that say nothing.
+
+     Every reader strips commas before parsing (`_rungAmounts`, `rowLadder`,
+     and `getSlotData` in venue.create-gigs.js), which is what makes this
+     safe to do to a value that is also a form field. */
+  function _commas(v) {
+    var s = String(v === null || v === undefined ? "" : v)
+      .replace(/[$,\s]/g, "");
+    if (s === "") return "";
+    var n = parseFloat(s);
+    if (isNaN(n)) return s;
+    // Keep cents only when they say something: "10,000.50" but "10,000".
+    var dec = /\.\d*[1-9]/.test(s) ? 2 : 0;
+    return n.toLocaleString("en-US", {
+      minimumFractionDigits: dec, maximumFractionDigits: 2
+    });
   }
 
   function _esc(v) {
@@ -153,7 +182,10 @@
                 !(door && door.checked));
 
     var payPill = row.querySelector(".slot-pay-amount");
-    var fallback = payPill ? payPill.value.replace(/,/g, "") : "";
+    // Through `_commas`, not just de-comma'd: the pay field holds the ATM
+    // formatter's "10,000.00" and a fee box mirroring it has to read
+    // "10,000", not "10000.00".
+    var fallback = payPill ? _commas(payPill.value) : "";
 
     cols.forEach(function (c) {
       var box = c.col.querySelector(".slot-rung-pill");
@@ -166,7 +198,12 @@
       }
       if (box) return;              // never overwrite a figure already there
       var cents = rateFor(MULTI_TYPE, c.lineup);
-      var v = (cents === null || cents === undefined) ? fallback : _money(cents);
+      /* DERIVED: this box has no figure of its own behind it, so it is
+         showing the slot's flat pay. That distinction is the whole reason
+         ungating the ladder (2026-11-20) does not change what a cardless
+         venue's gig PAYS -- see `_allDerived`. */
+      var derived = (cents === null || cents === undefined);
+      var v = derived ? fallback : _money(cents);
       // The same green box as the slot's own pay field, per the venue:
       // "wrap the prices the same as the default pay, green box etc". It
       // reuses `.slot-pay-pill` itself rather than copying its colors, so
@@ -176,11 +213,56 @@
       box.innerHTML =
         '<span class="slot-pay-symbol">$</span>' +
         '<input type="text" class="slot-pay-rung" data-rung="' + _esc(c.lineup) +
-        '" inputmode="decimal" maxlength="12" placeholder="0"' +
+        '"' + (derived ? ' data-derived="1"' : '') +
+        ' inputmode="decimal" maxlength="12" placeholder="0"' +
         ' title="What this gig pays a ' + _esc(c.lineup) +
         '" value="' + _esc(v) + '">';
       c.col.appendChild(box);
     });
+    mirrorDerived(row);
+  }
+
+  /* Every fee box on this row is still a MIRROR of the slot's flat pay --
+     nothing typed into one, and no rate-card cell behind any of them.
+     (False when the row shows no fees at all: "no ladder" is a different
+     answer and `syncRangePill` already has a branch for it.)
+
+     This is what keeps 2026-11-20's change honest. Showing the fee under
+     every ticked lineup is a DISPLAY fix the owner asked for -- "consistency
+     says show the dollar amt always" -- and it now runs for venues with no
+     rate card, which is nearly every new one. If a mirrored box also
+     COUNTED as a price, those venues would silently change model: the flat
+     pay field would lock itself behind a range the moment a lineup was
+     ticked, their gigs would start storing a four-identical-rung ladder,
+     and `gig_pay.has_ladder` would then make every artist who accepts more
+     than one lineup answer LINEUP_REQUIRED before booking. None of that is
+     a display fix, and nobody asked for it.
+
+     So while every box is mirrored: the flat pay field stays the one place
+     to type, editing it moves the boxes with it, and the gig stores no
+     ladder. Type into any one box and that box is a real price -- from
+     there the behavior is exactly what a rate-card venue has had since
+     2026-11-15. */
+  function _allDerived(row) {
+    var inputs = row.querySelectorAll(".slot-pay-rung[data-rung]");
+    if (!inputs.length) return false;
+    for (var i = 0; i < inputs.length; i++) {
+      if (inputs[i].getAttribute("data-derived") !== "1") return false;
+    }
+    return true;
+  }
+
+  /* Keep the mirrored boxes showing the flat pay as the venue types it.
+     Without this they would sit at whatever the pay field held when the
+     lineup was ticked, and the screen would show two different prices for
+     the same gig with no way to tell which one it meant. */
+  function mirrorDerived(row) {
+    if (!row || !_allDerived(row)) return;
+    var payPill = row.querySelector(".slot-pay-amount");
+    var v = payPill ? _commas(payPill.value) : "";
+    Array.prototype.forEach.call(
+      row.querySelectorAll('.slot-pay-rung[data-derived="1"]'),
+      function (inp) { inp.value = v; });
   }
 
   /* ── 3. the slot's own pay field shows the range ─────────────────────── */
@@ -208,7 +290,7 @@
   }
 
   function _dollars(n) {
-    return "$" + n.toFixed(2).replace(/\.00$/, "");
+    return "$" + _commas(n.toFixed(2).replace(/\.00$/, ""));
   }
 
   function syncRangePill(row) {
@@ -219,7 +301,11 @@
     var range = pill.querySelector(".slot-pay-range");
     var vals = _rungAmounts(row);
 
-    if (!vals.length) {
+    // Boxes that only MIRROR this field are not a ladder, so the field
+    // stays the one editable price. Taking it over on their behalf would
+    // lock a cardless venue out of the only pay input it has ever used,
+    // over four figures it never typed. See `_allDerived`.
+    if (!vals.length || _allDerived(row)) {
       // No rungs: restore the editable field exactly as it was.
       if (range) range.parentNode.removeChild(range);
       if (amt) amt.style.display = "";
@@ -277,6 +363,10 @@
      and the headliner was published, quoted, booked and paid at $150. */
   function rowLadder(row) {
     if (!row) return null;
+    // Mirrored boxes say nothing the flat `pay` does not already say, so
+    // this row prices no lineup. Returning them would write a ladder the
+    // venue never typed -- see `_allDerived` for what that costs.
+    if (_allDerived(row)) return null;
     var inputs = row.querySelectorAll(".slot-pay-rung[data-rung]");
     if (!inputs.length) return null;
     var ladder = {};
@@ -352,7 +442,14 @@
           Array.prototype.forEach.call(
             row.querySelectorAll("[data-rung]"), function (inp) {
               var v = map[inp.getAttribute("data-rung")];
-              if (v !== null && v !== undefined) inp.value = v;
+              if (v === null || v === undefined) return;
+              inp.value = v;
+              // A figure that came off the gig (or a saved template) is a
+              // price someone set, not a mirror of the flat pay -- so this
+              // box stops being derived and the row prices its lineups
+              // again. Without this, reopening a tiered gig would read as
+              // "nothing typed here" and drop its ladder on the next save.
+              inp.removeAttribute("data-derived");
             });
           syncRangePill(row);
         });
@@ -395,22 +492,48 @@
     opts = opts || {};
     _venueId = opts.venueId || window.venueId ||
       new URLSearchParams(location.search).get("venue_id");
-    if (!_venueId) return;
-    try {
-      var card = await window.apiGetSafe(
-        "/api/venues/" + _venueId + "/rate-card");
-      _card = card || null;
-      _defaultCents = card ? card.default_pay_cents : null;
-    } catch (err) {
-      // No rate card, no prefill, no ladder. The editor keeps working
-      // exactly as it did — this feature is additive or it is nothing.
-      _card = null;
-      return;
-    }
-    if (!_card || !_card.configured) return;
 
     var list = document.getElementById("slotList");
     if (!list) return;
+
+    /* The rate card is PREFILL (job 1) and nothing else. The fee under each
+       ticked lineup and the range the pay box then shows are job 2, and they
+       belong to the editor whether or not this venue keeps standing fees --
+       a venue can want a trio priced differently on ONE night without ever
+       filling in a rate card.
+
+       Gating job 2 behind the card is what the owner hit on 2026-11-20 at
+       Aztec, whose card is switched off: "choosing lineup turns button on
+       but pay doesnt show up immediately underneath. save draft, reopen now
+       shows the pay of $0 underneath." Both halves of that are this gate.
+       `mount` returned before binding a single listener, so ticking a
+       lineup did nothing -- but `load()` on reopen calls `syncAll` directly
+       and never consulted the gate, so the fee appeared then. Same gig,
+       same tick, two answers, which is the inconsistency to delete rather
+       than to pick a side of: "consistency says show the dollar amt
+       always, but that means when they are selected too." */
+    if (_venueId) {
+      try {
+        var card = await window.apiGetSafe(
+          "/api/venues/" + _venueId + "/rate-card");
+        /* `configured` is the SWITCH, not "are there cells". That GET
+           deliberately returns a switched-off card's figures, because the
+           rate-card FORM has to show a venue what it stored -- "the values
+           can be stored but we don't use them". The editor is one of the
+           consumers that must not use them, so it drops them here. Leaving
+           `_card` set and merely returning (what this did before) meant
+           `load()` went on pricing every reopened gig from the figures the
+           venue had just switched off. */
+        _card = (card && card.configured) ? card : null;
+        _defaultCents = _card ? _card.default_pay_cents : null;
+      } catch (err) {
+        // No prefill, but still a ladder: a rung with no card figure behind
+        // it falls back to the slot's own pay, which is what the venue
+        // would have typed there anyway.
+        _card = null;
+        _defaultCents = null;
+      }
+    }
 
     // Delegated, so slot rows added later are covered without touching
     // addSlotRow in a 250KB file.
@@ -425,7 +548,13 @@
       if (!e.target.classList) return;
       if (e.target.classList.contains("slot-pay-amount")) {
         e.target.dataset._payTouched = "1";
+        // The flat pay is still the one price while every box below only
+        // mirrors it, so the boxes follow what is typed here.
+        mirrorDerived(e.target.closest(".slot-row"));
       } else if (e.target.classList.contains("slot-pay-rung")) {
+        // Typing here makes this box a price of its own, which is what ends
+        // the mirroring for the whole row (see `_allDerived`).
+        e.target.removeAttribute("data-derived");
         // Retype a rung and the range follows it immediately, or the box
         // above would sit there contradicting the figures below it.
         syncRangePill(e.target.closest(".slot-row"));
