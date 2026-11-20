@@ -148,3 +148,78 @@ setTimeout(() => {
   console.log(failures ? `\n${failures} FAILURE(S)` : '\nall checks passed');
   process.exit(failures ? 1 : 0);
 }, 30);
+
+// ══════════════════════════════════════════════════════════════════════
+// The Edit Gig modal's draft state (2026-11-20)
+//
+// The owner: *"the edit gig modal of a gig that is in draft mode when I
+// click it it doesn't show the same as draft button as highlighted as
+// clicked. It probably should show that as selected and then there
+// should be a banner saying this is an unpublished gig. In addition,
+// maybe we have a new button at the bottom that says publish this gig."*
+//
+// The third test here is the one that is not in the request: one modal
+// serves create AND edit, so opening a draft and then creating a gig
+// must not carry the ticked, disabled checkbox into the create form.
+// ══════════════════════════════════════════════════════════════════════
+(function modalDraftState() {
+  const FN2 = slice('_applyDraftModalState');
+  check('sliced _applyDraftModalState', FN2.includes('publishGigBtn'));
+
+  // The three elements, lifted from the real page by id so the test
+  // cannot pass against markup that no longer exists.
+  const page = fs.readFileSync(path.join(ROOT, 'app/venue-create-gigs.html'), 'utf8');
+  for (const id of ['gigSaveAsDraft', 'gigDraftNotice', 'publishGigBtn']) {
+    check('page still has #' + id, page.includes('id="' + id + '"'));
+  }
+
+  const d2 = new JSDOM(`<!doctype html><body>
+    <div id="gigDraftNotice" hidden></div>
+    <label class="recurring-master-pill" data-tooltip="x">
+      <input type="checkbox" id="gigSaveAsDraft" hidden>
+    </label>
+    <button id="publishGigBtn" style="display:none">Publish This Gig</button>
+  </body>`);
+  const doc2 = d2.window.document;
+  // eslint-disable-next-line no-new-func
+  const apply = new Function('document', FN2 + '; return _applyDraftModalState;')(doc2);
+
+  const chk = doc2.getElementById('gigSaveAsDraft');
+  const note = doc2.getElementById('gigDraftNotice');
+  const btn = doc2.getElementById('publishGigBtn');
+  const pill = chk.closest('.recurring-master-pill');
+
+  // ── a draft gig ──────────────────────────────────────────────────
+  apply({ id: 42, is_draft: 1 });
+  check('draft: checkbox shows as selected', chk.checked === true);
+  check('draft: checkbox is read-only (Publish is the action)', chk.disabled === true);
+  check('draft: the banner shows', note.hidden === false);
+  check('draft: Publish This Gig shows', btn.style.display !== 'none');
+  check('draft: the tooltip points at the Publish button',
+        /Publish This Gig/.test(pill.getAttribute('data-tooltip')),
+        pill.getAttribute('data-tooltip'));
+
+  // ── a published gig ──────────────────────────────────────────────
+  apply({ id: 43, is_draft: 0 });
+  check('published: checkbox unticked', chk.checked === false);
+  check('published: no banner', note.hidden === true);
+  check('published: no Publish button', btn.style.display === 'none');
+  check('published: says it is already published',
+        /already published/.test(pill.getAttribute('data-tooltip')),
+        pill.getAttribute('data-tooltip'));
+
+  // ── a NEW gig, straight after viewing a draft ────────────────────
+  apply({ id: 42, is_draft: 1 });        // leave the modal dirty
+  apply({ date: '2027-01-01' });          // then open it to create
+  check('new gig: checkbox reset to unticked', chk.checked === false);
+  check('new gig: checkbox is live again (it is a choice here)',
+        chk.disabled === false);
+  check('new gig: no banner', note.hidden === true);
+  check('new gig: no Publish button', btn.style.display === 'none');
+
+  // ── a draft with is_draft as a string, as JSON can deliver it ────
+  apply({ id: 44, is_draft: '1' });
+  check('string "1" is still a draft', chk.checked === true && note.hidden === false);
+  apply({ id: 45, is_draft: null });
+  check('null is not a draft', chk.checked === false && note.hidden === true);
+})();

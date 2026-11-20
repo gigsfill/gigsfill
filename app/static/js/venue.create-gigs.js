@@ -2599,6 +2599,57 @@ document.addEventListener("DOMContentLoaded", async () => {
     window._vcgVenueName = (venueGigsCache && venueGigsCache[0] && venueGigsCache[0].venue_name) || '';
   }
   
+  // ── Edit Gig modal: draft state (2026-11-20) ──────────────────────
+  //
+  // The owner: *"the edit gig modal of a gig that is in draft mode when I
+  // click it it doesn't show the same as draft button as highlighted as
+  // clicked. It probably should show that as selected and then there
+  // should be a banner saying this is an unpublished gig."*
+  //
+  // Called on EVERY modal open, which is the point: one modal serves
+  // create and edit, so this both reflects an existing gig's state and
+  // RESETS it for a new one. Without the reset, opening a draft and then
+  // creating a gig would carry a ticked, disabled checkbox into the
+  // create form -- the same leak the Hold and recurring resets beside the
+  // call site exist to prevent.
+  //
+  // On an existing gig the checkbox is disabled, because there it reports
+  // state rather than offering a choice, and the thing that CHANGES the
+  // state is the Publish button. Two lookalike controls behaving
+  // differently -- one on Save, one immediately -- is the bug this avoids;
+  // and un-ticking it would have to mean un-publishing, which the server
+  // refuses once anyone has engaged.
+  function _applyDraftModalState(gig) {
+    gig = gig || {};
+    const chk = document.getElementById('gigSaveAsDraft');
+    const note = document.getElementById('gigDraftNotice');
+    const btn = document.getElementById('publishGigBtn');
+    const isExisting = !!gig.id;
+    const isDraftGig = isExisting && Number(gig.is_draft) === 1;
+
+    if (chk) {
+      chk.checked = isExisting ? isDraftGig : false;
+      chk.disabled = isExisting;
+      const pill = chk.closest('.recurring-master-pill');
+      if (pill) {
+        pill.style.opacity = isExisting ? '0.75' : '';
+        pill.style.cursor = isExisting ? 'default' : 'pointer';
+        pill.setAttribute('data-tooltip', isExisting
+          ? (isDraftGig
+             ? 'This gig is unpublished. Use "Publish This Gig" below to '
+               + 'make it visible to artists.'
+             : 'This gig is already published and visible to artists.')
+          : 'Save these dates without showing them to artists. Nothing is '
+            + 'published, nobody is emailed, and no artist can see or book '
+            + 'them until you press Publish. Use this to build a calendar '
+            + 'and curate it first.');
+      }
+    }
+    if (note) note.hidden = !isDraftGig;
+    if (btn) btn.style.display = isDraftGig ? '' : 'none';
+    return { isExisting: isExisting, isDraftGig: isDraftGig };
+  }
+
   // ── unpublished-drafts banner (2026-11-20) ────────────────────────
   //
   // Reads the cache the calendar already has. Called from renderCalendar,
@@ -2765,6 +2816,48 @@ document.addEventListener("DOMContentLoaded", async () => {
       });
     }
   }
+
+  // "Publish This Gig" (2026-11-20). The banner's Publish All is the bulk
+  // route; this is the owner's *"publish one gig at a time if they don't
+  // wanna publish the entire gig string"*. Same endpoint family, so the
+  // server-side guards (venue scoping, suspension, idempotent no-op on an
+  // already-published gig) are the ones already tested.
+  (function _wirePublishOneGig() {
+    const btn = document.getElementById('publishGigBtn');
+    if (!btn || btn.dataset.wired) return;
+    btn.dataset.wired = '1';
+    btn.addEventListener('click', async () => {
+      if (!selectedGig || !selectedGig.id) return;
+      const _was = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = 'Publishing...';
+      try {
+        const res = await fetch(`/api/gigs/${selectedGig.id}/publish`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include'
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(body.detail || 'Could not publish.');
+        const modalEl = document.getElementById('gigModal');
+        if (modalEl) modalEl.classList.add('hidden');
+        invalidateGigs();
+        await renderCalendar();
+        if (window.showSuccessModal) {
+          window.showSuccessModal('Gig Published',
+            body.already_published
+              ? 'That gig was already published.'
+              : 'Artists can see and book this gig now.');
+        }
+      } catch (e) {
+        if (window.showErrorModal) window.showErrorModal(String(e.message || e));
+        else showAlert(String(e.message || e));
+      } finally {
+        btn.disabled = false;
+        btn.textContent = _was;
+      }
+    });
+  })();
 
   function invalidateGigs() {
     gigsCacheDirty = true;
@@ -3813,6 +3906,13 @@ async function renderCalendar() {
       const recurringOptions = document.getElementById('recurringOptions');
       if (recurringOptions) recurringOptions.style.display = 'none';
     }
+    // Draft state: the checkbox reports it, the banner names it, the
+    // Publish button acts on it. Named rather than inline so it can be
+    // driven in jsdom -- `openGigModal` itself is far too entangled to
+    // load in a test, and this is the part with the branches.
+    try { _applyDraftModalState(gig); }
+    catch (e) { console.error('draft modal state', e); }
+
     // Always clear pending detach flag
     if (selectedGig) selectedGig._pendingDetach = false;
   

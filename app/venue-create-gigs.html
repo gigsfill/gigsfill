@@ -4140,6 +4140,20 @@
            (who may see this gig, and when) and a venue reading down the
            modal meets visibility before it meets the offer cycle.
       ──────────────────────────────────────────────────────────────── -->
+      <!-- 2026-11-20, the owner: *"there should be a banner saying this is
+           an unpublished gig"*. Above the Save-as-Draft row, because it is
+           the state that row describes, and a venue reading down the modal
+           should know what it is looking at before it meets the control. -->
+      <div id="gigDraftNotice" hidden
+           style="margin:0 0 12px; padding:10px 12px; border-radius:8px;
+                  background:rgba(100,116,139,0.18);
+                  border:1px dashed rgba(203,213,225,0.55);
+                  font-size:0.8rem; line-height:1.5; color:var(--text);">
+        <strong>This gig is unpublished.</strong>
+        <span style="color:var(--text-gray);">Artists cannot see it or book
+        it. Publish it below when you are ready, or leave it as a draft.</span>
+      </div>
+
       <div class="recurring-toggle-row" id="gigDraftToggleRow">
         <label class="recurring-master-pill" data-tooltip="Save these dates without showing them to artists. Nothing is published, nobody is emailed, and no artist can see or book them until you press Publish. Use this to build a calendar and curate it first.">
           <input type="checkbox" id="gigSaveAsDraft" hidden>
@@ -4261,6 +4275,12 @@
     <div class="modal-actions">
       <button class="btn ghost" id="msgArtistGigBtn" style="display:none; color:#06b6d4; border-color:rgba(6,182,212,0.3);">💬 Message Artist</button>
       <button class="btn ghost" id="flyerGigBtn" style="display:none; color:#c4b5fd; border-color:rgba(139,92,246,0.3);" onclick="window.flyerEditor && window.flyerEditor.open(window.venueId, window._currentGigIdForFlyer)">🎨 Flyer</button>
+      <!-- 2026-11-20, the owner: *"maybe we have a new button at the bottom
+           that says publish this gig ... so the venue user can publish one
+           gig at a time if they don't wanna publish the entire gig string
+           they have in queue"*. Shown only on a gig that IS a draft; the
+           banner's Publish All stays the bulk route. -->
+      <button class="btn primary" id="publishGigBtn" style="display:none; background:#10b981; border-color:#10b981;">Publish This Gig</button>
       <button class="btn primary" id="saveGig">Save</button>
       <button class="btn danger hidden" id="deleteGig">Delete</button>
       <button class="btn ghost" id="cancelGig">Close</button>
@@ -4366,7 +4386,7 @@
      artist page deliberately does not load it. -->
 <script src="/app/static/js/venue-relineup.js?v=2"></script>
 <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-<script src="/app/static/js/venue.create-gigs.js?v=289"></script>
+<script src="/app/static/js/venue.create-gigs.js?v=290"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/venue.contracts.js?v=4" defer></script>
 <script src="/app/static/js/flyer-editor.js?v=42" defer></script>
