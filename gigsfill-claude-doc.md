@@ -8,7 +8,30 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
-- **2026-11-20b (the cancellation panel reads as one line; the tick sat 1px left of centre):**
+- **2026-11-20c (the checkmark is centred by the browser; and a standing limit of this environment):**
+
+  The owner, across three messages: *"make sure the checkmark is centered inside the checkmark box, it's a little left justified now...do this for all checkboxes"* → *"the checkbox is a white vertical line, not a checkbox"* → *"it's a checkbox again, but it's not centered in the button area, the same as when we started this process!"*
+
+  **The standing limit, first, because it is the part that generalises.** There is **no browser in this environment** — jsdom has no layout engine. Nothing here can evaluate a transform, resolve a percentage against a containing block, or tell a checkmark from a sliver. Every CSS test in this repo reads the stylesheet as *text*. So a CSS change whose correctness is geometric cannot be verified before it ships, and the first attempt above proves it: the arithmetic was careful, it was wrong, and a full green suite said nothing. **Prefer a mechanism the browser computes over a value you compute** — and when there is no such mechanism, say plainly that the pixels need a person's eyes.
+
+  **Why hand-placing that mark was a four-variable problem.** `modals-legacy.css` has to draw it — its inputs are `appearance:none`, so there is no native checkmark. It was a 4×8 element showing only its right and bottom borders, rotated 45°, at `top: 2px; left: 5px`. To place that correctly you must hold all of this at once:
+
+  - `gigsfill.css:126` is `* { box-sizing: border-box }`, and **`*` does not match pseudo-elements** — so the input is border-box (16×16 outer, **14×14 padding box**) while the `::after` stays content-box (4×8 content + 2px right/bottom borders = a **6×10** border box);
+  - the containing block for the absolutely-positioned `::after` is the input's **padding** box, not its border box, so the origin is 1px in;
+  - `rotate()` turns about the element's own centre, so the offsets place the **pivot**, not the mark;
+  - and the mark is not centred in its own box — the ink is an L, so after rotating, its span sits low and right of the box centre.
+
+  Worked through: the ink spanned x 2.3→13.7 and y 5.6→12.7 inside the 14px box — pushed right and well down, the long arm almost touching the right edge. Off-centre as reported, though not in the direction it reads as.
+
+  **The fix removes the geometry rather than correcting it.** The mark is now an inline SVG background with `background-position: center`, which is *defined* to centre the image in the positioning area: no transform, no pseudo-element, no containing-block question. Both `:checked` rules carry it, and both hand-placed `::after` blocks are gone.
+
+  The one remaining piece of geometry does **not** need a browser, which is the point: round caps extend half the stroke width past every endpoint, so the stroked bounds of `M1.5 5.5 L5 9 l6.5 -7.5` at `stroke-width: 3` are exactly `0 0 13 10.5`. The viewBox is that, so the image's centre **is** the ink's centre — and `tests/test_checkmark_centering.py` recomputes it from the path rather than trusting the number.
+
+  Two details worth keeping: **longhands, not the `background` shorthand**, because the base rule sets `background: #0f1116` for the unchecked box and a shorthand in a `:checked` rule carries an implicit `background-image: none`; and **no `display` on these inputs**, because `.modal-clean input[type="checkbox"]` would then beat the UA's `[hidden] { display: none }` and draw a 16px box inside every lineup / repertoire / styles pill — `venue-create-gigs.html` has a `display: none !important` guard for exactly this, `artist-book-gigs.html` and `public-gigs.html` do not.
+
+  **Versions:** `?v=1` original, `?v=2` the broken tick, `?v=3` the revert, `?v=4` this. A browser left on v=2 still shows the white line, which is why each step moved it on all three pages. Four mutants caught. Full suite 2806 passed.
+
+- **2026-11-20b (the cancellation panel reads as one line; a first, wrong attempt at the checkmark):**
 
   **1. The outcome panel.** 12.5px instead of 14px, after *"make these fonts a little smaller, so the Show as Cancelled...line can fit on one line."* The arithmetic, since the next person will want it: the modal is 680px with 20px of padding and the panel another 16px, leaving ~584px beside the radio; "Show as Cancelled on Calendar? (keep visible with CANCELLED badge — not bookable)" is ~81 characters, needing roughly 567px at 14px — and the parenthetical is `font-weight:600`, which pushes it past and wraps it. ~505px at 12.5px. It still wraps below 600px where the modal clamps to the viewport, which is correct rather than a regression.
 
@@ -16,7 +39,7 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   One structural change nobody asked for, and the reason the above was safe to make: the three rows were separately hand-written `<table>` strings carrying their font sizes and paddings inline, so *"a little smaller"* meant editing the same numbers in three places and hoping. A single **`_optRow`** builder emits all three now, the booked-only "Keep Gig Open" included.
 
-  **2. The checkmark.** `modals-legacy.css` draws it itself — its inputs are `appearance:none`, so there is no native checkmark — as a 4×8 box showing only its right and bottom borders, rotated 45°, placed with `top: 2px; left: 5px`. `rotate()` turns about the element's centre, so the tick sat centred on **(7, 6)** inside a box whose centre is (8, 8): 1px left and 2px high, the horizontal pixel being the one that reads because it is the asymmetric error. It centres off the box now (`top/left: 50%` + `translate(-50%, -50%)`), in **both** of the two places this file defines the tick — once for `input[type="radio"]` alone and again for checkbox+radio, with identical offsets.
+  **2. The checkmark.** `modals-legacy.css` draws it itself — its inputs are `appearance:none`, so there is no native checkmark — as a 4×8 box showing only its right and bottom borders, rotated 45°, placed with `top: 2px; left: 5px`. `rotate()` turns about the element's centre, so the tick sat centred on **(7, 6)** inside a box whose centre is (8, 8): 1px left and 2px high, the horizontal pixel being the one that reads because it is the asymmetric error. **This fix was wrong and was reverted — see 2026-11-20c.** It replaced the offsets with `top/left: 50%` + `translate(-50%, -50%)`, which rendered as a white vertical line and had to be backed out. The arithmetic in this paragraph is also wrong: it assumed a 16×16 containing block, but `*` does not match pseudo-elements, so the input is border-box (14×14 padding box) while the `::after` stays content-box. The corrected working is in 20c. What stands here is only that the mark was off-centre and that the file defines the tick in **two** places.
 
   **Deliberately not done with `display: inline-grid; place-content: center`**, which is the tidier mechanism and is how `gigsfill-modern.css` centres its own. These selectors are `.modal-clean input[type=...]`; the pill toggles on `venue-create-gigs.html` hide their real inputs with the **`hidden` attribute**, and an author `display` declaration beats the UA stylesheet's `[hidden] { display: none }`. So it would draw a styled 16px box inside every lineup / repertoire / styles pill. That page is armed against exactly this — there is a `display: none !important` block whose own comment names this stylesheet as the reason it is load-bearing — but `artist-book-gigs.html` and `public-gigs.html` load it with no such guard. `tests/test_checkmark_centering.py` fails for anyone who tidies it up.
 
