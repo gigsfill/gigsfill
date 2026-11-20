@@ -8,6 +8,26 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-20y (a reply was filed as the other party, because one user can be both):**
+
+  > *"i'm on Test Artist New messages popup, replied to it and it shows: Nov 20, 26 03:00 PM | The Aztec Shawnee Theater | The Aztec Shawnee Theater | Direct | Message back from Test Artist New"*
+
+  The artist's reply was stored as the **venue's**. `_pair_role` resolved the sender's side by looking the user up, venue first — and **one user can hold both sides.** That is not an edge case on this platform: multi-entity accounts are the product, and the owner's own account holds venues and artists. For such a user every message in the thread became the venue's, whichever page they sent it from.
+
+  Three wrong answers out of one guess, only the first of them visible:
+
+  1. The From column and the bubble side in the modal credited the wrong party.
+  2. `mark_pair_read` marks *the other side's* messages read. Resolved to the wrong side it marks the reader's **own** messages read and leaves the ones they just looked at unread forever — neither side's count ever settles.
+  3. `_notify_pair_counterparty` emails the other side. Resolved wrongly it emails the side that just spoke.
+
+  Guessing cannot be made right here, because the user genuinely is both. Only the page knows which hat its user is wearing, so it says so: `_pair_role(..., prefer=)` honors the caller's side **where that user really holds it**, and otherwise falls back to the old venue-first lookup — so the existing venue-side callers (Activity Center, My Artists) keep working untouched, passing nothing. `prefer` is a hat, not an identity claim: the artist's own user asking to be the venue is still the artist, and a stranger is still 403 whatever they ask to be.
+
+  The modal records the side it was opened with and carries it on all three calls — load, send, and mark-read. The inbox hands it the side the inbox itself was opened with, which is the only route by which an artist reaches this thread at all.
+
+  Data: the one misfiled row was re-filed as the artist's, and then the whole Aztec ↔ Test Artist New thread was deleted at the owner's request (*"i'll start over when you fix it"*). `venue_artist_messages` is empty. Two backups either side of those edits in `/opt/gigsfill/backups/`.
+
+  Doc sections updated: this changelog.
+
 - **2026-11-20x (a pre-booking message had no reader):**
 
   > *"Messages in header, I sent Test Artist New a Message from the Activity Center alert when they asked for preferred status. it sent, but Test Artist New did not receive it in the Messages."* / *"i sent this message from Aztec page"*

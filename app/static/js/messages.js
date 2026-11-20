@@ -557,7 +557,7 @@ window.openInboxModal = async function({ side = 'venue', artistId = null, venueI
         // the artist reading it as well as the venue.
         const _venueIdSafe = parseInt(m.venue_id, 10) || 0;
         const _openCall = _isDirect
-          ? `openArtistChatModal(${_venueIdSafe}, ${_artistIdSafe}, '${_jsAttr(toName)}')`
+          ? `openArtistChatModal(${_venueIdSafe}, ${_artistIdSafe}, '${_jsAttr(toName)}', '${side}')`
           : `openMessageModal(${_gigIdSafe}, '${_jsAttr(toName)}', ${_artistIdSafe || 'null'})`;
         h += `<tr style="${rowStyle}" onclick="document.getElementById('msgInboxModal').remove(); ${_openCall}" onmouseover="this.style.background='rgba(255,255,255,0.04)'" onmouseout="this.style.background=''">
           <td style="${td}white-space:nowrap;font-size:0.75rem;">${msgDt}</td>
@@ -674,6 +674,19 @@ function _fmt12(t) {
 
 let _pairPoller = null;
 let _pairLastId = 0;
+/* Which side the person reading this modal is sitting on.
+ *
+ * 2026-11-20, the owner, reading their own reply back: *"i'm on Test
+ * Artist New messages popup, replied to it and it shows: The Aztec
+ * Shawnee Theater | The Aztec Shawnee Theater | Direct | Message back
+ * from Test Artist New"*
+ *
+ * The reply was filed as the VENUE's. The server used to resolve the
+ * sender's side by looking the user up, venue first -- and one user can
+ * hold both sides, which is not an edge case here: multi-entity accounts
+ * are the product. Only the page knows which hat its user is wearing, so
+ * it says so, on every call in this thread. */
+let _pairSide = null;
 
 function _pairEsc(s) {
   return String(s === null || s === undefined ? '' : s)
@@ -686,10 +699,16 @@ function stopPairPolling() {
 }
 
 /** Open the pre-booking thread with one artist. */
-window.openArtistChatModal = function (venueId, artistId, artistName) {
+window.openArtistChatModal = function (venueId, artistId, artistName, asSide) {
   const vId = parseInt(venueId, 10) || 0;
   const aId = parseInt(artistId, 10) || 0;
   if (!vId || !aId) return;
+
+  /* The venue-side buttons (Activity Center, My Artists) pass nothing and
+   * mean 'venue', which is also what the server falls back to -- so those
+   * callers keep working untouched. The inbox passes the side it was
+   * opened with, which is the only place an artist reaches this. */
+  _pairSide = (asSide === 'artist' || asSide === 'venue') ? asSide : 'venue';
 
   const existing = document.getElementById('pairMessageModal');
   if (existing) existing.remove();
@@ -770,8 +789,10 @@ async function _pairLoad(venueId, artistId, markRead) {
   if (!list) { stopPairPolling(); return; }
   let data;
   try {
-    const r = await fetch(`/api/venues/${venueId}/artists/${artistId}/messages`,
-                          { credentials: 'include' });
+    const r = await fetch(
+      `/api/venues/${venueId}/artists/${artistId}/messages`
+        + `?as_side=${encodeURIComponent(_pairSide || 'venue')}`,
+      { credentials: 'include' });
     if (!r.ok) throw new Error('load failed');
     data = await r.json();
   } catch (e) {
@@ -812,8 +833,13 @@ async function _pairLoad(venueId, artistId, markRead) {
 
   if (markRead) {
     try {
-      await fetch(`/api/venues/${venueId}/artists/${artistId}/messages/read`,
-                  { method: 'PUT', credentials: 'include' });
+      // The side matters most here: resolved wrongly this marks the
+      // reader's OWN messages read and leaves the ones they just looked
+      // at unread forever.
+      await fetch(
+        `/api/venues/${venueId}/artists/${artistId}/messages/read`
+          + `?as_side=${encodeURIComponent(_pairSide || 'venue')}`,
+        { method: 'PUT', credentials: 'include' });
       if (typeof window.refreshUnreadBadge === 'function') window.refreshUnreadBadge();
     } catch (e) { /* the badge catches up on its next poll */ }
   }
@@ -834,7 +860,9 @@ async function _pairSend(venueId, artistId) {
     const r = await fetch(`/api/venues/${venueId}/artists/${artistId}/messages`, {
       method: 'POST', credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ body: body })
+      // `as` is the hat, not an identity claim: the server honors it only
+      // where this user really holds that side.
+      body: JSON.stringify({ body: body, as: _pairSide || 'venue' })
     });
     if (!r.ok) {
       let detail = 'Could not send that.';

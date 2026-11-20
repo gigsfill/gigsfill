@@ -132,6 +132,103 @@ def test_a_stranger_sees_nothing(pair_db):
     assert _inbox(pair_db, 962) == []
 
 
+# ── whose message is it? ───────────────────────────────────────────────
+# 2026-11-20, the owner, reading their own reply back in the inbox:
+#
+#     *"i'm on Test Artist New messages popup, replied to it and it shows:
+#     Nov 20, 26 03:00 PM | The Aztec Shawnee Theater | The Aztec Shawnee
+#     Theater | Direct | Message back from Test Artist New"*
+#
+# The artist's reply was filed as the VENUE's. `_pair_role` resolved the
+# sender's side by looking the user up, venue first -- and ONE USER CAN
+# HOLD BOTH SIDES. That is not an edge case on this platform: multi-entity
+# accounts are the product, and the owner's own account holds venues and
+# artists. For such a user every message in the thread became the venue's,
+# whichever page they sent it from.
+#
+# Three wrong answers from one guess, which is why these tests are
+# separate: the name and bubble side the UI shows, `mark_pair_read`
+# clearing the wrong side so neither unread count ever settles, and
+# `_notify_pair_counterparty` emailing the side that just spoke.
+
+
+def _both_sides(db):
+    """One user owning the venue AND the artist -- the shape that broke."""
+    db.execute(text("UPDATE artists SET user_id = 960 WHERE id = 99"))
+    db.commit()
+
+
+def test_a_reply_from_the_artist_side_is_filed_as_the_artist(pair_db):
+    _both_sides(pair_db)
+    role, name = msg._pair_role(pair_db, 98, 99, 960, prefer="artist")
+    assert (role, name) == ("artist", "Test Artist New"), (
+        "a user who holds both sides must be able to speak as the artist")
+
+
+def test_the_same_user_can_still_speak_as_the_venue(pair_db):
+    _both_sides(pair_db)
+    role, name = msg._pair_role(pair_db, 98, 99, 960, prefer="venue")
+    assert role == "venue" and name == "The Aztec Shawnee Theater"
+
+
+def test_a_side_the_user_does_not_hold_is_not_granted(pair_db):
+    """`prefer` is a hat, not an identity claim. The artist's own user asks
+    to be the venue and is still the artist."""
+    role, _ = msg._pair_role(pair_db, 98, 99, 961, prefer="venue")
+    assert role == "artist"
+    role, _ = msg._pair_role(pair_db, 98, 99, 960, prefer="artist")
+    assert role == "venue", (
+        "the venue's own user does not hold the artist side here")
+
+
+def test_no_preference_keeps_the_old_behavior(pair_db):
+    """Every existing caller passes nothing -- the venue-side buttons on
+    Activity Center and My Artists -- so the fallback has to be unchanged."""
+    assert msg._pair_role(pair_db, 98, 99, 960)[0] == "venue"
+    assert msg._pair_role(pair_db, 98, 99, 961)[0] == "artist"
+    _both_sides(pair_db)
+    assert msg._pair_role(pair_db, 98, 99, 960)[0] == "venue", (
+        "venue first, because that is the side that starts these threads")
+
+
+def test_a_stranger_is_refused_whatever_they_ask_to_be(pair_db):
+    from fastapi import HTTPException
+    for want in (None, "venue", "artist", "admin", ""):
+        with pytest.raises(HTTPException) as e:
+            msg._pair_role(pair_db, 98, 99, 962, prefer=want)
+        assert e.value.status_code == 403
+
+
+def test_reading_as_the_artist_marks_the_venues_messages_read(pair_db):
+    """The consequence that never settles on its own: resolved to the wrong
+    side, this marks the reader's OWN messages read and leaves the ones
+    they just looked at unread forever."""
+    _both_sides(pair_db)
+    _send(pair_db, "from the venue", sender="venue", uid=960)
+    _send(pair_db, "from the artist", sender="artist", uid=960,
+          name="Test Artist New")
+
+    msg.mark_pair_read(98, 99, as_side="artist", user=_U(960), db=pair_db)
+    rows = dict(pair_db.execute(text(
+        "SELECT sender_type, SUM(is_read) FROM venue_artist_messages "
+        "GROUP BY sender_type")).all())
+    assert rows.get("venue") == 1, "the venue's message should now be read"
+    assert rows.get("artist") == 0, (
+        "the reader's own message must not be marked read")
+
+
+def test_the_inbox_names_whoever_actually_sent_it(pair_db):
+    """What the owner saw: the From column said the venue for a message the
+    artist had sent. `sender_name` is resolved live from `sender_type`, so
+    it is only ever as right as that column."""
+    _send(pair_db, "from the artist", sender="artist", uid=961,
+          name="Test Artist New")
+    r = _inbox(pair_db, 961)[0]
+    assert r["sender_type"] == "artist"
+    assert r["sender_name"] == "Test Artist New", (
+        "the inbox credited the wrong party: %r" % r["sender_name"])
+
+
 # ── the shape the inbox depends on ─────────────────────────────────────
 def test_only_the_latest_message_in_a_thread_is_listed(pair_db):
     """The inbox is a list of threads, not of messages."""

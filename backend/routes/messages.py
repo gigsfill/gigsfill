@@ -1329,7 +1329,8 @@ def _ensure_pair_messages_table(db):
         _PAIR_TABLE_READY = True
 
 
-def _pair_role(db, venue_id: int, artist_id: int, user_id: int):
+def _pair_role(db, venue_id: int, artist_id: int, user_id: int,
+               prefer: str = None):
     """('venue'|'artist', display_name) for this user on this pair, or 403.
 
     Both sides of the pair may read and write the one thread. Checked against
@@ -1337,10 +1338,32 @@ def _pair_role(db, venue_id: int, artist_id: int, user_id: int):
     endpoint does it -- a band member and a second venue manager are real
     users here, and a thread only one of them can answer is worse than none.
 
-    The venue side is checked first only because it is the side that starts
-    these conversations; a user who somehow holds both gets 'venue', which
-    is the role the UI would have sent them in with.
+    `prefer` is the side the CALLER says it is acting as, and it is honored
+    whenever the user really holds that side.
+
+    2026-11-20, the owner, reading their own reply back: *"i'm on Test
+    Artist New messages popup, replied to it and it shows: ... The Aztec
+    Shawnee Theater | The Aztec Shawnee Theater | Direct | Message back
+    from Test Artist New"*
+
+    The reply was filed as the VENUE's. This function used to resolve the
+    side by looking the user up, venue first, and one user can hold both
+    sides -- which is not an edge case here: multi-entity accounts are the
+    product, and the owner's own account holds venues and artists. For such
+    a user every message in the thread became the venue's, whichever page
+    they sent it from. That is three wrong answers, not one: the sender
+    name and bubble side in the UI, `mark_pair_read` clearing the wrong
+    side so neither unread count ever settles, and
+    `_notify_pair_counterparty` emailing the side that just spoke.
+
+    Guessing cannot be made right -- the user is genuinely both. Only the
+    context knows, so the UI passes it and this trusts it exactly as far as
+    access allows.
     """
+    want = (prefer or "").strip().lower() or None
+    if want not in (None, "venue", "artist"):
+        want = None
+
     v = db.execute(
         text("""SELECT v.venue_name FROM venues v
                  WHERE v.id = :vid AND (
@@ -1350,8 +1373,6 @@ def _pair_role(db, venue_id: int, artist_id: int, user_id: int):
                                  AND eu.user_id=:uid))"""),
         {"vid": venue_id, "uid": user_id}
     ).first()
-    if v:
-        return "venue", (v[0] or "Venue")
     a = db.execute(
         text("""SELECT a.name FROM artists a
                  WHERE a.id = :aid AND (
@@ -1361,17 +1382,32 @@ def _pair_role(db, venue_id: int, artist_id: int, user_id: int):
                                  AND eu.user_id=:uid))"""),
         {"aid": artist_id, "uid": user_id}
     ).first()
+
+    # The caller's own answer first, where they hold that side.
+    if want == "artist" and a:
+        return "artist", (a[0] or "Artist")
+    if want == "venue" and v:
+        return "venue", (v[0] or "Venue")
+    # No preference, or a preference for a side this user does not hold:
+    # fall back to whichever they do. Venue first, because that is the side
+    # that starts these conversations.
+    if v:
+        return "venue", (v[0] or "Venue")
     if a:
         return "artist", (a[0] or "Artist")
     raise HTTPException(403, "You are not part of this conversation")
 
 
 @router.get("/api/venues/{venue_id}/artists/{artist_id}/messages")
-def get_pair_messages(venue_id: int, artist_id: int,
+def get_pair_messages(venue_id: int, artist_id: int, as_side: str = None,
                       user=Depends(get_current_user), db=Depends(get_db)):
-    """The pre-booking thread between one venue and one artist."""
+    """The pre-booking thread between one venue and one artist.
+
+    `as_side` is which side the reader is sitting on, so a user who holds
+    both gets their own bubbles on the right side of the thread.
+    """
     _ensure_pair_messages_table(db)
-    role, _name = _pair_role(db, venue_id, artist_id, user.id)
+    role, _name = _pair_role(db, venue_id, artist_id, user.id, prefer=as_side)
 
     rows = db.execute(
         text("""SELECT id, sender_user_id, sender_type, sender_name, body,
@@ -1410,7 +1446,10 @@ def send_pair_message(request: Request, venue_id: int, artist_id: int,
     without a cap this is a way to grief someone's inbox.
     """
     _ensure_pair_messages_table(db)
-    role, sender_name = _pair_role(db, venue_id, artist_id, user.id)
+    # `as` is the side the sender is writing from, which the page knows and
+    # a lookup cannot (see `_pair_role`).
+    role, sender_name = _pair_role(db, venue_id, artist_id, user.id,
+                                   prefer=data.get("as"))
 
     body = str(data.get("body", "")).strip()[:3000]
     if not body:
@@ -1501,11 +1540,17 @@ def send_pair_message(request: Request, venue_id: int, artist_id: int,
 
 
 @router.put("/api/venues/{venue_id}/artists/{artist_id}/messages/read")
-def mark_pair_read(venue_id: int, artist_id: int,
+def mark_pair_read(venue_id: int, artist_id: int, as_side: str = None,
                    user=Depends(get_current_user), db=Depends(get_db)):
-    """Mark the other side's messages in this thread as read."""
+    """Mark the other side's messages in this thread as read.
+
+    `as_side` matters here as much as anywhere: resolved to the wrong side
+    this marks the reader's OWN messages read and leaves the ones they just
+    looked at unread forever.
+    """
     _ensure_pair_messages_table(db)
-    role, _name = _pair_role(db, venue_id, artist_id, user.id)
+    role, _name = _pair_role(db, venue_id, artist_id, user.id,
+                             prefer=as_side)
     other_role = "artist" if role == "venue" else "venue"
     db.execute(
         text("""UPDATE venue_artist_messages SET is_read = 1
