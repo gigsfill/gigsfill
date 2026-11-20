@@ -130,6 +130,9 @@ def lineup_choices(gig_id: int, request: Request,
     means auto-select and stay one-click, which is the common case (every
     full-band-only and solo-only act). Returns `ask: false` then.
     """
+    # 2026-11-20 draft sweep: the lineup menu for a gig the artist cannot book.
+    from backend.services.gig_visibility import block_if_draft
+    block_if_draft(db, gig_id, audience="artist")
     slot_id = request.query_params.get("slot_id")
     artist_id = request.query_params.get("artist_id")
 

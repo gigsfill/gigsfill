@@ -212,6 +212,15 @@ def get_gig_modal_data(
         raise HTTPException(400, "viewer_id required")
     viewer_id = int(viewer_id)
 
+    # 2026-11-20 draft sweep. ARTIST viewers only: the venue opens this
+    # same endpoint for its own modal, and a draft is FOR the venue --
+    # hiding it from them is the one thing this feature must not do.
+    # `block_if_draft` already no-ops for a non-artist audience, so the
+    # audience is passed through rather than branched on here.
+    from backend.services.gig_visibility import block_if_draft
+    block_if_draft(db, gig_id,
+                   audience=("artist" if viewer_type == "artist" else "venue"))
+
     # ── Auth check ────────────────────────────────────────────────────────
     if viewer_type == "artist":
         ok = db.execute(text("""

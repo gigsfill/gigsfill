@@ -365,6 +365,18 @@ const _NOTIF_ID_MAP = {
 
 function _el(id) { return id ? document.getElementById(id) : null; }
 
+// 2026-11-20: flash EVERY save confirmation, not the one by id. Booking
+// Policies moved into its own sub-tab, and the original indicator stayed
+// in #ec-notifications -- so those saves confirmed themselves inside a
+// hidden pane. Each pane carries one now; the one on screen is the one
+// seen.
+function _flashSaved() {
+  document.querySelectorAll('.gf-save-indicator').forEach(el => {
+    el.style.opacity = '1';
+    setTimeout(() => { el.style.opacity = '0'; }, 2000);
+  });
+}
+
 async function loadVenueEmailNotifications(venueId) {
   // Block saves during load so onchange handlers don't overwrite DB values
   window._emailNotifLoaded = false;
@@ -431,7 +443,7 @@ async function loadVenueEmailNotifications(venueId) {
           : !!parseInt(v.require_same_day_approval, 10);
       }
       // 2026-11-20 (Phase 1): booking mode. Absent or anything
-      // unrecognised reads as OFF, matching `booking_mode.normalize` on
+      // unrecognized reads as OFF, matching `booking_mode.normalize` on
       // the server -- a venue must never find itself switched into a mode
       // where its artists cannot book because of a value nobody set.
       const _bmEl = _el('venue_books_own_lineup');
@@ -508,11 +520,7 @@ async function saveVenueRequireSameDayApproval() {
       body: JSON.stringify({ require_same_day_approval: el.checked ? 1 : 0 })
     });
     if (res.ok) {
-      const indicator = document.getElementById('emailNotifSaveIndicator');
-      if (indicator) {
-        indicator.style.opacity = '1';
-        setTimeout(() => { indicator.style.opacity = '0'; }, 2000);
-      }
+      _flashSaved();
     } else {
       console.error('Save require_same_day_approval failed:', res.status, await res.text());
     }
@@ -525,7 +533,7 @@ window.saveVenueRequireSameDayApproval = saveVenueRequireSameDayApproval;
 // 2026-11-20 (Phase 1): how this venue fills its dates. Sends the MODE
 // STRING, not a boolean -- the column is TEXT because a third mode is
 // foreseeable, and `venue_books=0` would then mean two different things.
-// The server normalises whatever arrives, so a typo here cannot store a
+// The server normalizes whatever arrives, so a typo here cannot store a
 // value that reads as neither mode.
 async function saveVenueBookingMode() {
   if (!window._emailNotifLoaded) return;
@@ -543,11 +551,7 @@ async function saveVenueBookingMode() {
       })
     });
     if (res.ok) {
-      const indicator = document.getElementById('emailNotifSaveIndicator');
-      if (indicator) {
-        indicator.style.opacity = '1';
-        setTimeout(() => { indicator.style.opacity = '0'; }, 2000);
-      }
+      _flashSaved();
     } else {
       console.error('Save booking_mode failed:', res.status, await res.text());
     }
@@ -575,11 +579,7 @@ async function saveVenueAbsorbsArtistFee() {
       body: JSON.stringify({ absorbs_artist_fee: el.checked ? 1 : 0 })
     });
     if (res.ok) {
-      const indicator = document.getElementById('emailNotifSaveIndicator');
-      if (indicator) {
-        indicator.style.opacity = '1';
-        setTimeout(() => { indicator.style.opacity = '0'; }, 2000);
-      }
+      _flashSaved();
     } else {
       console.error('Save absorbs_artist_fee failed:', res.status, await res.text());
     }
@@ -641,11 +641,7 @@ async function saveVenueEmailNotifications() {
 
       if (response.ok) {
         // Show save indicator
-        const indicator = document.getElementById('emailNotifSaveIndicator');
-        if (indicator) {
-          indicator.style.opacity = '1';
-          setTimeout(() => { indicator.style.opacity = '0'; }, 2000);
-        }
+        _flashSaved();
         // Refresh blink settings then immediately re-render calendar
         try {
           const blinkRes = await fetch(`/api/venues/${vid}/email-notifications`, { credentials: 'include' });

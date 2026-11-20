@@ -12,7 +12,7 @@ A draft gig is `gigs.is_draft = 1`. The venue sees and edits it; nothing
 artist-facing surfaces it and no artist-side action succeeds against it.
 
 The test worth reading first is `test_every_artist_visibility_filter_also_excludes_drafts`.
-The rest check behaviour; that one checks that the rule has not been
+The rest check behavior; that one checks that the rule has not been
 copied into a sixth place and forgotten in a seventh -- which is how
 `date('now')` silently stopped warning artists about suspended venues,
 and how the Styles list ended up in six files.
@@ -938,7 +938,7 @@ def _contrast(a, b):
 
 def test_the_contrast_helper_matches_known_values():
     """The thresholds below are only as good as this. Black on white is
-    21:1 by definition and a colour against itself is 1:1 -- if those
+    21:1 by definition and a color against itself is 1:1 -- if those
     drift, every assertion in the next test is meaningless."""
     assert round(_contrast("#000000", "#ffffff"), 1) == 21.0
     assert round(_contrast("#64748b", "#64748b"), 2) == 1.0
@@ -949,13 +949,13 @@ CELL_BG = "#080b16"        # .day — rgba(8,11,22,0.97) over near-black
 STARTED_BG = "#19212e"     # .gig.started — mid-point of its gradient
 
 
-def test_the_draft_bubble_does_not_depend_on_colour():
+def test_the_draft_bubble_does_not_depend_on_color():
     """2026-11-20, the owner: *"I'm a little concerned that we chose black
     for draft gigs, but I'm not sure what other color it would make
     sense. Remember, I'm colorblind."*
 
     Three redundant channels, none of them hue, all pinned here so a
-    later restyle cannot quietly fall back to colour alone:
+    later restyle cannot quietly fall back to color alone:
 
       1. TEXT -- the bubble reads DRAFT where every other state names an
          artist or says OPEN. Load-bearing rather than decorative:
@@ -991,11 +991,11 @@ def test_the_draft_bubble_does_not_depend_on_colour():
 
     # Six-digit alternative FIRST: regex alternation is ordered, so
     # `{3}|{6}` matches "#647" out of "#64748b" and the contrast maths
-    # then runs on the wrong colour. It failed CLOSED -- reported a
+    # then runs on the wrong color. It failed CLOSED -- reported a
     # contrast problem that did not exist -- which is the safe direction,
     # but still the wrong answer.
     fills = _re.findall(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})", decl("background"))
-    assert fills, f"the draft fill is not an opaque colour: {decl('background')}"
+    assert fills, f"the draft fill is not an opaque color: {decl('background')}"
     assert "rgba(" not in decl("background"), (
         "a translucent fill over the near-black cell is what made the first "
         "version invisible (1.41:1 against the empty cell)")
@@ -1013,7 +1013,7 @@ def test_the_draft_bubble_does_not_depend_on_colour():
 
     # Text has to be legible on whatever that fill became.
     text = _re.search(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})", decl("color"))
-    assert text, f"no text colour: {decl('color')}"
+    assert text, f"no text color: {decl('color')}"
     worst = min(_contrast(text.group(0), f) for f in fills)
     assert worst >= 4.5, (
         f"text at {worst:.2f}:1 on the fill is below the 4.5:1 minimum — "
@@ -1021,7 +1021,7 @@ def test_the_draft_bubble_does_not_depend_on_colour():
 
     # 3. texture, visible against the fill.
     assert "dashed" in decl("border"), (
-        "the dashed edge is one of the three non-colour channels")
+        "the dashed edge is one of the three non-color channels")
     edge = _re.search(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})", decl("border"))
     if edge:
         c = min(_contrast(edge.group(0), f) for f in fills)
@@ -1064,7 +1064,7 @@ def test_the_draft_bubble_does_not_depend_on_colour():
     i2 = js.index("div.textContent = _isDraft")
     assert "DRAFT" in js[i2:i2 + 200], (
         "the bubble no longer says DRAFT, which is the one cue that works "
-        "for any colour vision — and the only one that separates draft "
+        "for any color vision — and the only one that separates draft "
         "from open, whose green no grey can be told apart from by lightness")
 
 
@@ -1089,13 +1089,13 @@ def test_the_draft_surfaces_share_one_cue():
 
     def edge_of(block):
         m = _re.search(r"border:\s*1px dashed\s*(#[0-9a-fA-F]{6})", block)
-        assert m, f"no dashed edge colour here: {block[:200]}"
+        assert m, f"no dashed edge color here: {block[:200]}"
         return m.group(1).lower()
 
     i = html.index(".calendar .gig.draft {")
     bubble = html[i:html.index("}", i)]
     # Two slices per surface: the OPENING tag, where its own fill and edge
-    # live, and the WHOLE block, for the text colours inside it. A single
+    # live, and the WHOLE block, for the text colors inside it. A single
     # window cannot do both -- 400 chars from the opening tag lands in the
     # explanatory comment, and a window big enough to reach the text also
     # picks up the list divider's dashed border.
@@ -1106,7 +1106,7 @@ def test_the_draft_surfaces_share_one_cue():
     notice_tag = html[k:html.index(">", k)]
     notice = html[k:html.index("</div>", k)]
 
-    # The bubble is FILLED with the shared colour.
+    # The bubble is FILLED with the shared color.
     fill = _re.search(r"background:\s*(#[0-9a-fA-F]{6})", bubble)
     assert fill, f"the bubble lost its opaque fill: {bubble}"
     shared = fill.group(1).lower()
@@ -1117,19 +1117,19 @@ def test_the_draft_surfaces_share_one_cue():
         assert edge_of(block) == shared, (
             f"#{name} is outlined in {edge_of(block)} but the bubble is "
             f"{shared} — the one cue tying these three together is that "
-            f"they share a colour")
+            f"they share a color")
         bg = _re.search(r"background:\s*([^;]+);", block)
         assert bg, f"#{name} has no background declaration"
         assert "rgba(" in bg.group(1), (
             f"#{name} is filled solid ({bg.group(1).strip()}). The owner "
             f"asked for an outline instead: a pale full-width block "
             f"dominates an otherwise dark page, and filling it also forces "
-            f"every text colour inside it to be hand-managed.")
+            f"every text color inside it to be hand-managed.")
 
     # And the banners keep the theme's text, which is the payoff of not
     # filling them.
     assert "var(--text)" in banner or "var(--text-gray)" in banner, (
-        "the banner is using hand-picked text colours again, which is what "
+        "the banner is using hand-picked text colors again, which is what "
         "the solid fill forced and the outline avoids")
 
 
@@ -1167,9 +1167,9 @@ def test_the_page_serves_the_new_copy():
     caches."""
     html = VCG_HTML.read_text()
     m = re.search(r"venue\.create-gigs\.js\?v=(\d+)", html)
-    assert m and int(m.group(1)) >= 294, (
+    assert m and int(m.group(1)) >= 296, (
         f"stale cache-buster ({m.group(0) if m else 'none'}): the draft UI "
-        f"landed at v=294")
+        f"landed at v=296")
     m2 = re.search(r"admin-templates\.js\?v=(\d+)", (ROOT / "app/admin.html").read_text())
     assert m2, "admin.html does not cache-bust admin-templates.js"
 

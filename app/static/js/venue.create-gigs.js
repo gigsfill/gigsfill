@@ -2738,7 +2738,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         row.type = 'button';
         row.title = 'Open this gig';
         row.style.cssText = 'display:flex; gap:10px; align-items:baseline;'
-          + 'padding:5px 0; font-size:0.78rem; width:100%;'
+          + 'padding:4px 0; font-size:0.7rem; width:100%;'
           + 'background:none; border:0; text-align:left; font:inherit;'
           + 'cursor:pointer; color:inherit;'
           + 'border-bottom:1px solid rgba(255,255,255,0.05);';
@@ -2757,7 +2757,7 @@ document.addEventListener("DOMContentLoaded", async () => {
           catch (e) { console.error('open draft gig', e); }
         });
         const when = document.createElement('span');
-        when.style.cssText = 'min-width:150px; color:var(--text);';
+        when.style.cssText = 'min-width:124px; color:var(--text);';
         when.textContent = _fmt(g.date);
         const what = document.createElement('span');
         what.style.cssText = 'color:var(--text-gray); flex:1;';
@@ -2770,10 +2770,10 @@ document.addEventListener("DOMContentLoaded", async () => {
         what.textContent = bits.join(' \u00b7 ') || 'Open gig';
         const past = document.createElement('span');
         if (String(g.date || '') < today) {
-          // Bold rather than coloured. The owner is colour-blind, so an
+          // Bold rather than colored. The owner is color-blind, so an
           // amber accent is the weakest channel available -- the words
           // "date passed" carry it, and the weight draws the eye.
-          past.style.cssText = 'color:var(--text); font-size:0.72rem;'
+          past.style.cssText = 'color:var(--text); font-size:0.66rem;'
             + 'font-weight:700; white-space:nowrap;';
           past.textContent = 'date passed';
         }
@@ -3450,7 +3450,7 @@ async function renderCalendar() {
             div.setAttribute("data-contract-status", g.contract_status || "");
             const start = formatTime12Hour(g.start_time);
             const artist = g.artist_name || 'OPEN';
-            // The label says it too, not just the colour: a venue scanning
+            // The label says it too, not just the color: a venue scanning
             // a month of dates reads text faster than it decodes a palette,
             // and the whole failure mode here is not noticing.
             div.textContent = _isDraft

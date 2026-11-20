@@ -592,16 +592,16 @@
        (`linear-gradient(#1f2937,#111827)` at 0.6 opacity): two dark-grey
        nothings separable only by a dashed edge and a strikethrough.
 
-       For colour blindness the answer is not a better hue, it is not
+       For color blindness the answer is not a better hue, it is not
        depending on hue. Three redundant channels here, none of them
-       colour:
+       color:
 
          1. TEXT -- the bubble reads "DRAFT" where every other state names
-            an artist or OPEN. Strongest channel, and immune to any colour
+            an artist or OPEN. Strongest channel, and immune to any color
             vision.
          2. LIGHTNESS -- a flat mid grey, measurably above both the
             near-black cell and `.gig.started`. Lightness discrimination
-            is unaffected by colour blindness; hue is the part that is
+            is unaffected by color blindness; hue is the part that is
             not. `.day.today` only changes the CELL border, so this
             cannot be mistaken for that either.
          3. TEXTURE -- flat fill plus a dashed outline, against
@@ -628,7 +628,7 @@
             from "already started".
          v2 #f8fafc -> #e2e8f0    -- vs cell ~17:1, text ~16:1
             Correct by the numbers and rejected on sight: *"that pale
-            colour is too bright"*. A cue nobody wants to look at is not
+            color is too bright"*. A cue nobody wants to look at is not
             a cue.
          v3 #64748b               -- vs cell 4.1:1, white text 4.8:1
             Clears everything, and was still a shade dark on sight.
@@ -653,7 +653,7 @@
        where a pale fill dominates an otherwise dark page. So the shared
        cue is the dashed #7c8ba1 EDGE -- filled on the bubble, outline
        only on `#venueDraftBanner` and `#gigDraftNotice` -- which also
-       lets those two keep the theme's own text colours instead of a
+       lets those two keep the theme's own text colors instead of a
        hand-managed set.
 
        One pair stays weak and it is worth naming rather than hiding:
@@ -774,7 +774,7 @@
     /* =========================================
        BUBBLE BORDERS (2026-10-04)
        =========================================
-       Matches the artist calendar: each state's own colour, two steps
+       Matches the artist calendar: each state's own color, two steps
        brighter. See the longer note on that page — mixing the hue with white
        desaturates towards grey and every edge ends up looking the same.
 
@@ -1558,7 +1558,7 @@
   }
   /* Each fee is the SAME green box as the slot's own pay field -- the venue:
      "wrap the prices the same as the default pay, green box etc". The rung
-     carries `.slot-pay-pill` itself so the colours, border, radius and
+     carries `.slot-pay-pill` itself so the colors, border, radius and
      focus-within treatment cannot drift from the pay pill above it; the
      rules below only make it narrower. The `$` and the input need their own
      copies because `.slot-pay-pill input.slot-pay-amount` is keyed to that
@@ -2535,7 +2535,7 @@
 @media (max-width: 640px) { .gf-tip-body { left: auto; right: 0; } }
 
 /* The confirmation. Left-aligned and scrollable, because it carries a list
-   of money consequences and a centred paragraph cannot. */
+   of money consequences and a centered paragraph cannot. */
 .gf-bm-scrim {
   position: fixed; inset: 0; background: rgba(0,0,0,0.65); z-index: 10001;
   display: flex; align-items: center; justify-content: center; padding: 16px;
@@ -2604,7 +2604,12 @@
   <button class="tab active" onclick="switchTab('calendar', this)">Calendar</button>
   <button class="tab" onclick="switchTab('activity', this)">Activity Center <span id="activityBadge">(0)</span></button>
   <button class="tab" onclick="switchTab('artists', this)">My Artists <span id="artistsBadge">(0)</span></button>
-  <button class="tab" onclick="switchTab('emailcenter', this)">Email Center</button>
+  <!-- 2026-11-20: label only. The id stays `emailcenter` because that is
+       what `?tab=` deep links and the init JS address, and renaming it
+       would break both for no visible gain. The tab had outgrown "Email
+       Center" anyway: it holds booking policy, fee absorption and the
+       invite tools. -->
+  <button class="tab" onclick="switchTab('emailcenter', this)">Settings</button>
   <button class="tab" onclick="switchTab('payments', this)">Payments</button>
   <button class="tab" onclick="switchTab('users', this)">Users <span id="usersBadge">(0)</span></button>
   <button class="tab" onclick="switchTab('analytics', this)">Analytics</button>
@@ -2944,19 +2949,24 @@
 <section class="panel">
   <!-- Sub-tabs -->
   <div class="ec-subtabs">
-    <button class="ec-subtab active" onclick="switchEmailSubTab('notifications', this)">Email Notifications</button>
+    <!-- 2026-11-20: Preferences, leftmost and therefore the default --
+         every other tab bar on this page opens on its first tab, and a
+         leftmost tab that is not the active one reads as a mistake. -->
+    <button class="ec-subtab active" onclick="switchEmailSubTab('preferences', this)">Preferences</button>
+    <button class="ec-subtab" onclick="switchEmailSubTab('notifications', this)">Email Notifications</button>
     <button class="ec-subtab" onclick="switchEmailSubTab('sendemail', this)">Send Email</button>
     <button class="ec-subtab" onclick="switchEmailSubTab('inviteartists', this)">Invite Artists</button>
   </div>
 
   <!-- SUB-TAB 1: Email Notifications -->
-  <div class="ec-subtab-content active" id="ec-notifications">
-    <div class="content-card" style="background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px 24px;">
+  <!-- Preferences: the venue-level policies that are not email at all.
+       Moved out of Email Notifications 2026-11-20. -->
+  <div class="ec-subtab-content active" id="ec-preferences">
+      <div class="content-card" style="background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px 24px;">
       <div style="margin-bottom: 16px;">
-        <span class="section-header gradient-title" style="font-size: 1rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;">Automated Gig Emails</span>
-        <span style="font-size: 0.8rem; color: var(--text-gray); font-style: italic; margin-left: 10px;">(Configure automatic emails sent to artists about upcoming gigs at this venue.)</span>
+        <span class="section-header gradient-title" style="font-size: 1rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;">Preferences</span>
+        <span style="font-size: 0.8rem; color: var(--text-gray); font-style: italic; margin-left: 10px;">How this venue takes bookings.</span>
       </div>
-
       <!-- ─── Booking Policies — venue-level, apply to this venue only ── -->
       <!-- 2026-08-10: same-day approval gate moved from a per-user email
            pref to a per-venue booking policy. Owner used to control this
@@ -2984,7 +2994,7 @@
       <div class="setting-row" style="padding: 10px 14px; margin-bottom: 6px;">
         <div style="display: flex; align-items: flex-start; gap: 10px; flex: 1;">
           <label class="toggle-switch" style="flex-shrink: 0; margin-top: 2px;"><input type="checkbox" id="venue_books_own_lineup" onchange="saveVenueBookingMode()"><span class="toggle-slider"></span></label>
-          <span style="flex: 1; min-width: 0; color: var(--text-gray); font-size: 0.8rem; line-height: 1.4;">I book my own line-up &mdash; artists tell me when they&rsquo;re available instead of booking <em style="color: var(--cyan);">(When ON: artists cannot book your gigs. They mark themselves available for the dates they can play, you see who is available for each night, and you choose who plays. Nobody is emailed or booked until you decide. The approval setting below does not apply, because there are no artist-initiated bookings to approve. When OFF: artists book your open slots directly, which is the normal GigsFill behaviour.)</em></span>
+          <span style="flex: 1; min-width: 0; color: var(--text-gray); font-size: 0.8rem; line-height: 1.4;">I book my own line-up &mdash; artists tell me when they&rsquo;re available instead of booking <em style="color: var(--cyan);">(When ON: artists cannot book your gigs. They mark themselves available for the dates they can play, you see who is available for each night, and you choose who plays. Nobody is emailed or booked until you decide. The approval setting below does not apply, because there are no artist-initiated bookings to approve. When OFF: artists book your open slots directly, which is the normal GigsFill behavior.)</em></span>
         </div>
       </div>
 
@@ -3015,6 +3025,22 @@
           <span style="flex: 1; min-width: 0; color: var(--text-gray); font-size: 0.8rem; line-height: 1.4;">Cover the artist's share of the GigsFill fee <em style="color: var(--cyan);">(When ON: you pay the full platform fee and the artist receives 100% of the listed pay. Your gigs show a "Venue covers all fees — artist keeps 100%" badge to artists browsing, which tends to attract more and better applicants. When OFF: the fee is split between you and the artist, the platform default. Either way GigsFill's total fee is the same — this only changes who pays it.)</em></span>
         </div>
       </div>
+      <!-- 2026-11-20: this pane's own save confirmation. The original
+           lives in #ec-notifications, so after Booking Policies moved
+           here its three toggles were flashing "Saved" inside a hidden
+           pane -- no feedback at all. Shared class, flashed by
+           `_flashSaved()`. -->
+      <div style="text-align: center; margin-top: 8px; color: var(--cyan); font-weight: 600; opacity: 0; transition: opacity 0.3s; font-size: 0.8rem;" class="gf-save-indicator">✓ Settings Saved</div>
+      </div>
+  </div>
+
+  <div class="ec-subtab-content" id="ec-notifications">
+    <div class="content-card" style="background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px 24px;">
+      <div style="margin-bottom: 16px;">
+        <span class="section-header gradient-title" style="font-size: 1rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;">Automated Gig Emails</span>
+        <span style="font-size: 0.8rem; color: var(--text-gray); font-style: italic; margin-left: 10px;">(Configure automatic emails sent to artists about upcoming gigs at this venue.)</span>
+      </div>
+
       <!-- ─── Gig Confirmation ─────────────────────────────────────────── -->
       <div style="font-size: 0.75rem; font-weight: 700; color: var(--cyan); text-transform: uppercase; letter-spacing: 0.05em; margin: 14px 0 4px 0; padding-bottom: 6px; border-bottom: 1px solid var(--border);">Gig Confirmation Reminder</div>
             <div class="setting-row" style="padding: 10px 14px; margin-bottom: 6px;">
@@ -3205,7 +3231,7 @@
       <!-- End Jul 2026 hidden legacy sections -->
 
       <!-- Save indicator -->
-      <div style="text-align: center; margin-top: 8px; color: var(--cyan); font-weight: 600; opacity: 0; transition: opacity 0.3s; font-size: 0.8rem;" id="emailNotifSaveIndicator">✓ Settings Saved</div>
+      <div style="text-align: center; margin-top: 8px; color: var(--cyan); font-weight: 600; opacity: 0; transition: opacity 0.3s; font-size: 0.8rem;" id="emailNotifSaveIndicator" class="gf-save-indicator">✓ Settings Saved</div>
     </div>
   </div>
 
@@ -4493,7 +4519,7 @@
      artist page deliberately does not load it. -->
 <script src="/app/static/js/venue-relineup.js?v=2"></script>
 <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-<script src="/app/static/js/venue.create-gigs.js?v=294"></script>
+<script src="/app/static/js/venue.create-gigs.js?v=296"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/venue.contracts.js?v=4" defer></script>
 <script src="/app/static/js/flyer-editor.js?v=42" defer></script>
@@ -4511,7 +4537,7 @@
 </footer>
 
 <script src="/app/static/js/vanity-url-editor.js?v=4"></script>
-<script src="/app/static/js/venue-create-gigs-init.js?v=19"></script>
+<script src="/app/static/js/venue-create-gigs-init.js?v=20"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=5"></script>
 <script src="/app/static/js/maintenance-banner.js"></script>
 <script src="/app/static/js/gig-hover-card.js?v=25"></script>

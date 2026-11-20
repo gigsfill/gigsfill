@@ -46,13 +46,13 @@ def _user(uid):
     ("nonsense", bm.ARTIST_BOOKS),
     (0, bm.ARTIST_BOOKS),
 ])
-def test_anything_unrecognised_reads_as_the_ordinary_mode(stored, expected):
+def test_anything_unrecognized_reads_as_the_ordinary_mode(stored, expected):
     """The conservative direction, and it is not symmetric.
 
     Reading an unknown value as `venue_books` would switch a venue into a
     mode where its artists can no longer book -- which looks to everyone
     involved like the platform is broken, and the venue has no way to
-    tell why. Reading it as `artist_books` keeps today's behaviour.
+    tell why. Reading it as `artist_books` keeps today's behavior.
     """
     assert bm.normalize(stored) == expected
 
@@ -313,7 +313,7 @@ def test_the_artist_modal_is_told_which_mode_it_is_in():
 
 def test_the_venue_can_change_its_own_mode():
     """GET already returns it (`SELECT v.*`); the PUT has to accept it,
-    normalised, and must not reset it when an older client omits it."""
+    normalized, and must not reset it when an older client omits it."""
     src = (ROOT / "backend/routes/venues.py").read_text()
     assert "_bm_normalize(data.get(\"booking_mode\"))" in src, (
         "the PUT stores whatever string arrives, so a typo would read as "
@@ -325,3 +325,101 @@ def test_the_venue_can_change_its_own_mode():
     js = (ROOT / "app/static/js/venue-create-gigs-init.js").read_text()
     assert "saveVenueBookingMode" in js and "booking_mode:" in js
     assert "venue_books_own_lineup" in js, "the toggle never loads its value"
+
+
+@pytest.fixture(scope="module")
+def real_schema_venue():
+    """A venue in a database built by production's own `setup_database()`.
+
+    `update_venue` writes ~60 columns in one UPDATE, so the
+    hand-maintained fixture schema is not enough -- the same reason the
+    draft tests build a real schema in a subprocess.
+    """
+    import os
+    import subprocess
+    import sys
+    import tempfile
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    root = pathlib.Path(__file__).resolve().parent.parent
+    tmp = tempfile.mkdtemp(prefix="gigsfill-bmode-")
+    path = os.path.join(tmp, "bmode.db")
+    r = subprocess.run(
+        [sys.executable, "-c",
+         "import os, sys; sys.path.insert(0, %r); "
+         "os.environ['GIGSFILL_DB_PATH'] = %r; "
+         "from backend.db import setup_database; setup_database()"
+         % (str(root), path)],
+        cwd=str(root), capture_output=True, text=True, timeout=600)
+    assert r.returncode == 0, r.stdout + r.stderr
+    engine = create_engine("sqlite:///" + path)
+    db = sessionmaker(bind=engine)()
+    db.execute(text("""
+        INSERT INTO users (id, first_name, last_name, email, password)
+        VALUES (8400, 'Mode', 'Owner', 'mode@bm.test', 'h')"""))
+    db.execute(text("""
+        INSERT INTO venues (id, user_id, venue_name, city, state)
+        VALUES (8401, 8400, 'Mode Room', 'Nashville', 'TN')"""))
+    db.commit()
+    yield db
+    db.close()
+    engine.dispose()
+
+
+def test_the_put_actually_persists_the_mode(real_schema_venue):
+    """Driven for real, because "the PUT accepts the field" was asserted
+    from source and the toggle still did not save.
+
+    The actual cause was client-side -- the page requested
+    `venue-create-gigs-init.js?v=19`, which predates
+    `saveVenueBookingMode`, so the inline `onchange` hit a
+    ReferenceError and died silently. But the source-level test could
+    not have told the difference, so this one closes the server half for
+    good.
+    """
+    import types as _types
+
+    from starlette.requests import Request as _SReq
+
+    from backend.routes.venues import update_venue
+
+    db = real_schema_venue
+    req = _SReq({
+        "type": "http", "method": "PUT", "path": "/api/venues/8401",
+        "headers": [], "query_string": b"",
+        "client": ("127.0.0.1", 0),
+        "app": _types.SimpleNamespace(state=_types.SimpleNamespace()),
+    })
+    user = _types.SimpleNamespace(id=8400, is_admin="false")
+
+    def mode():
+        return db.execute(text(
+            "SELECT booking_mode FROM venues WHERE id = 8401")).scalar()
+
+    assert mode() == "artist_books", "fixture did not start in the default"
+
+    update_venue(8401, {"booking_mode": "venue_books"}, req, user=user, db=db)
+    assert mode() == "venue_books", "the PUT did not persist venue_books"
+    assert bm.venue_books(db, 8401) is True
+
+    update_venue(8401, {"booking_mode": "artist_books"}, req, user=user, db=db)
+    assert mode() == "artist_books", "the PUT cannot switch it back"
+
+    # An unrecognised value must not be stored raw -- `normalize` would
+    # then read it as artist_books and the toggle would look broken.
+    update_venue(8401, {"booking_mode": "VENUE_BOOKS "}, req, user=user, db=db)
+    assert mode() == "venue_books", (
+        f"a differently-cased value was not normalised on the way in: "
+        f"{mode()!r}")
+    update_venue(8401, {"booking_mode": "nonsense"}, req, user=user, db=db)
+    assert mode() == "artist_books", (
+        f"garbage was stored raw instead of normalised: {mode()!r}")
+
+    # And a client that omits the field must not reset it.
+    update_venue(8401, {"booking_mode": "venue_books"}, req, user=user, db=db)
+    update_venue(8401, {"venue_name": "Renamed Room"}, req, user=user, db=db)
+    assert mode() == "venue_books", (
+        "an unrelated save wiped the mode — the COALESCE is missing, so "
+        "every older client would silently reset it")

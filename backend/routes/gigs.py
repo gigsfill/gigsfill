@@ -336,11 +336,11 @@ def _apply_fee_split(total_fee_cents: int, fee_split: str, venue_absorbs: bool,
     artist's share covers it even if the platform default later changes.
 
     Integer division with the remainder going to the venue matches the
-    existing production behaviour (`total // 2` then `total - venue`).
+    existing production behavior (`total // 2` then `total - venue`).
     """
     from backend.services import platform_fees
     # Callers that hand over the live settings get the two-sided percentages.
-    # Callers that only know the legacy mode still get the legacy behaviour:
+    # Callers that only know the legacy mode still get the legacy behavior:
     # split_total cares about the ratio, so venue_only resolves to (10, 0) and
     # puts everything on the venue exactly as before.
     settings_for_split = _settings if _settings else {"platform_fee_split": fee_split}
@@ -2373,6 +2373,9 @@ def list_venue_gigs(venue_id: int, user=Depends(get_current_user), db=Depends(ge
 @router.get("/api/gigs/{gig_id}/detail")
 def get_gig_detail(gig_id: int, user=Depends(get_current_user), db=Depends(get_db)):
     """Return full gig detail for deep-link fallback when gig isn't in artist's calendar view."""
+    # 2026-11-20 draft sweep: artist-facing only (artist.book-gigs.js is its sole caller).
+    from backend.services.gig_visibility import block_if_draft
+    block_if_draft(db, gig_id, audience="artist")
     row = db.execute(text("""
         SELECT g.id, g.date, g.start_time, g.end_time, g.pay, g.notes,
                g.title, g.artist_type, g.band_formats, g.styles, g.repertoire,
@@ -2435,6 +2438,9 @@ def get_gig_detail(gig_id: int, user=Depends(get_current_user), db=Depends(get_d
 @router.get("/api/gigs/{gig_id}/effective-pay")
 def get_gig_effective_pay(gig_id: int, artist_id: int = None, user=Depends(get_current_user), db=Depends(get_db)):
     """Return effective pay for a gig (published pay or venue override for artist). Requires venue access."""
+    # 2026-11-20 draft sweep: the pay for a night that has not been announced.
+    from backend.services.gig_visibility import block_if_draft
+    block_if_draft(db, gig_id, audience="artist")
     from backend.utils import check_venue_access
     gig = db.execute(
         text("SELECT id, venue_id, artist_id, pay FROM gigs WHERE id = :gid"),
@@ -2587,6 +2593,9 @@ def booking_precheck(gig_id: int, artist_id: int, slot_id: int = None,
     Does NOT mutate any state — purely informational. The real overlap
     enforcement happens inside the book_gig / book_slot / book_with_contract
     endpoints, so a malicious caller can't skip the precheck."""
+    # 2026-11-20 draft sweep: it answers 'may I book this?' for a gig that is not bookable.
+    from backend.services.gig_visibility import block_if_draft
+    block_if_draft(db, gig_id, audience="artist")
     from backend.utils import check_artist_access
     check_artist_access(db, artist_id, user.id)
 
@@ -5833,6 +5842,9 @@ def get_gig_slots_public(gig_id: int, request: Request, db=Depends(get_db)):
     Anonymous viewers should never see actual cash receipts from a
     venue's door.
     """
+    # 2026-11-20 draft sweep: anonymous. Per-slot times and pay for a gig nobody should know of.
+    from backend.services.gig_visibility import block_if_draft
+    block_if_draft(db, gig_id, audience="artist")
     try:
         slots = db.execute(
             text("""
@@ -7940,7 +7952,7 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
         # Jul 2026 audit (B-H1): use the VENUE's timezone, not the
         # platform's. A Hawaii venue near local midnight can otherwise
         # land in the wrong owning window (36h vs 1w) → wrong
-        # cancel_notify_preferred/all/waive_frequency behaviour and
+        # cancel_notify_preferred/all/waive_frequency behavior and
         # possibly wrong recipient set.
         try:
             import pytz as _blast_pytz
@@ -9331,6 +9343,9 @@ def get_public_flyer(gig_id: int, db=Depends(get_db)):
     Priority: thumbnail_data > canvas_data from saved flyer > canvas_data from venue template
     Always returns canvas_data + gig_info when no thumbnail so client can render live.
     """
+    # 2026-11-20 draft sweep: anonymous. A flyer for an unannounced date is the date, announced.
+    from backend.services.gig_visibility import block_if_draft
+    block_if_draft(db, gig_id, audience="artist")
     def get_gig_info(gid):
         row = db.execute(text("""
             SELECT g.id, g.date, g.start_time, g.end_time,
@@ -9916,7 +9931,7 @@ def artist_ical(artist_id: int, token: str = None,
     """iCal of an artist's booked/pending gigs.
 
     Two ways in. A logged-in owner gets it as a download, which is the
-    original behaviour. A signed `token` gets it without a session, which
+    original behavior. A signed `token` gets it without a session, which
     is what makes it subscribable: a calendar app polls this URL on its own
     schedule and sends no cookies.
     """
