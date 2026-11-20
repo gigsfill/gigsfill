@@ -2703,9 +2703,12 @@ document.addEventListener("DOMContentLoaded", async () => {
       }
       if (!bits.length) {
         bits.push('Nothing is sent and nobody can book these until you '
-                  + 'press Publish.');
+                  + 'press Publish');
       }
-      detail.textContent = bits.join('. ') + (bits.length > 1 ? '.' : '');
+      // Say the rows open: a list of dates does not look clickable, and
+      // the whole feature is useless if nobody tries.
+      detail.textContent = bits.join('. ') + '. '
+        + 'Open the list and click any date to see that gig.';
     }
     box.hidden = false;
 
@@ -2728,10 +2731,31 @@ document.addEventListener("DOMContentLoaded", async () => {
         String(a.date || '').localeCompare(String(b.date || '')));
       list.innerHTML = '';
       rows.forEach(g => {
-        const row = document.createElement('div');
+        // A real <button>: keyboard-reachable and announced, same reason
+        // the headline toggle is one. All the resets are needed because a
+        // button inherits none of them.
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.title = 'Open this gig';
         row.style.cssText = 'display:flex; gap:10px; align-items:baseline;'
-          + 'padding:5px 0; font-size:0.78rem;'
+          + 'padding:5px 0; font-size:0.78rem; width:100%;'
+          + 'background:none; border:0; text-align:left; font:inherit;'
+          + 'cursor:pointer; color:inherit;'
           + 'border-bottom:1px solid rgba(255,255,255,0.05);';
+        // Hover affordance, inline because this element is built in JS and
+        // the page's stylesheet has no hook for it.
+        row.addEventListener('mouseenter', () => {
+          row.style.background = 'rgba(124,139,161,0.18)';
+        });
+        row.addEventListener('mouseleave', () => {
+          row.style.background = 'none';
+        });
+        // The same call a calendar bubble makes, on the same cache object,
+        // so the row cannot open a different modal than the bubble does.
+        row.addEventListener('click', () => {
+          try { openGigModal(g); }
+          catch (e) { console.error('open draft gig', e); }
+        });
         const when = document.createElement('span');
         when.style.cssText = 'min-width:150px; color:var(--text);';
         when.textContent = _fmt(g.date);

@@ -69,10 +69,18 @@ global.fetch = async (url, opts) => {
   return { ok: true, json: async () => ({ published: published.body.gig_ids.length }) };
 };
 
+// `openGigModal` MUST be stubbed here. The row handler wraps the call in
+// try/catch, so without a stub the click throws a ReferenceError, the
+// catch swallows it, and a test that only checked "the click did not
+// blow up" would pass having verified nothing. The spy below is what
+// makes the assertion real.
+let opened = [];
+const openGigModal = (g) => { opened.push(g); };
+
 // eslint-disable-next-line no-new-func
 const make = new Function(
   'document', 'window', 'venueId', 'formatTime12Hour', 'venueGigsCache',
-  'invalidateGigs', 'renderCalendar', 'showAlert', 'fetch',
+  'invalidateGigs', 'renderCalendar', 'showAlert', 'fetch', 'openGigModal',
   FN + '; return _renderDraftBanner;');
 
 const today = new Date();
@@ -88,7 +96,7 @@ const GIGS = [
 venueGigsCache = GIGS;
 const render = make(document, dom.window, venueId, formatTime12Hour,
                     venueGigsCache, invalidateGigs, renderCalendar,
-                    showAlert, global.fetch);
+                    showAlert, global.fetch, openGigModal);
 render(GIGS);
 
 const banner = document.getElementById('venueDraftBanner');
@@ -124,6 +132,39 @@ check('published gig is NOT listed', !text.includes('Published'), text);
 check('a past-dated draft is flagged', text.includes('date passed'), text);
 check('rows are date-ordered (oldest first)',
       rows[0].textContent.includes('Gone By'), rows[0].textContent);
+
+// ── 3b. each row opens that gig (2026-11-20) ─────────────────────────
+//
+// The owner: *"make them each clickable and if the user clicks one of
+// them open up the gig bubble or model so they can see that gig."*
+check('rows are real buttons (keyboard-reachable)',
+      Array.from(rows).every(r => r.tagName === 'BUTTON'),
+      Array.from(rows).map(r => r.tagName).join(','));
+check('rows look clickable', rows[0].style.cursor === 'pointer',
+      rows[0].style.cursor);
+
+opened = [];
+rows[1].dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+check('clicking a row opens a gig', opened.length === 1, 'got ' + opened.length);
+check('it opens THAT row\'s gig, by identity not by copy',
+      opened[0] === GIGS.find(g => g.title === 'Friday Night'),
+      opened[0] && opened[0].title);
+
+// Every row, so none is inert.
+opened = [];
+Array.from(rows).forEach(r =>
+  r.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })));
+check('every row opens its own gig', opened.length === rows.length
+      && new Set(opened.map(g => g.id)).size === rows.length,
+      'opened ' + opened.length + ' of ' + rows.length);
+
+// Hover affordance, since these are built in JS with no stylesheet hook.
+rows[0].dispatchEvent(new dom.window.MouseEvent('mouseenter', { bubbles: true }));
+const hovered = rows[0].style.background;
+rows[0].dispatchEvent(new dom.window.MouseEvent('mouseleave', { bubbles: true }));
+check('rows highlight on hover and clear after',
+      hovered !== 'none' && hovered !== '' && rows[0].style.background === 'none',
+      JSON.stringify([hovered, rows[0].style.background]));
 
 // ── 4. clicking again closes it ────────────────────────────────────────
 toggle.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
