@@ -416,34 +416,127 @@ def test_signup_collects_it_too():
     assert "payload.repertoire" in src
 
 
-def test_a_gigs_repertoire_is_OPTIONAL():
-    """2026-11-19, the owner: *"trying to delete a test gig on wolfe
-    canyon...brings up 'Pick at least one repertoire option (Covers /
-    Originals / Tribute).'...i'm deleting gig, shouldn't need this, just
-    delete it!"*
+def test_a_gigs_repertoire_is_required_to_SAVE_it():
+    """2026-11-20, the owner: *"new gigs, no they shouldn't be pre
+    selected. but, the user should be forced to choose at least one like
+    the other options."*
 
-    My regression, from collapsing a distinction. "Required" was asked for
-    on the ARTIST editor, where repertoire is a fact about the act and
-    "we don't know what you play" is useless. On a GIG it is what the
-    venue is ASKING FOR, and "no preference" is a real answer -- already
-    exactly how `repertoire_overlaps` reads an empty value.
+    This requirement was added, removed, and added back inside a day, so
+    the history is worth keeping: it was removed because it fired on every
+    gig created before the column existed -- which was all of them -- and
+    the owner met it while trying to DELETE a gig. What makes it safe now
+    is that every Live Band gig and slot has been backfilled to `Covers`,
+    so an existing gig opens with an answer already ticked and the
+    requirement only governs gigs written from here on.
 
-    And every gig created before the column existed has it blank, so the
-    requirement fired on gigs nobody was editing: gig 763 was in a
-    recurring series, so Delete opened the series modal, whose handler
-    calls `validateSlots()`, which refused. The modal then stayed open
-    over the calendar, which is why the same session also could not click
-    anything underneath it.
+    Three sites, matching Lineup and Styles: the inline per-row hint, the
+    save-time alert, and the hold-readiness check.
     """
     src = (ROOT / "app" / "static" / "js" / "venue.create-gigs.js").read_text()
-    # The pills stay -- a venue can still say what it wants.
-    assert ".slot-rep-cb" in src
-    # But nothing refuses on their account.
-    assert "at least one Repertoire" not in src
-    assert "at least one repertoire option" not in src
-    # Including the hold-readiness check, which had its own copy.
-    i = src.index("function _gigReadyForHold()")
-    assert "slot-rep-cb" not in src[i:i + 900]
+
+    # 1. the inline hint
+    i = src.index("function _updateLiveBandSlotError(")
+    window = src[i:i + 1600]
+    assert "at least one repertoire option" in window, (
+        "the row no longer says what is missing")
+    # In the order the groups are displayed: Lineup, Repertoire, Styles.
+    assert (window.index("lineup option")
+            < window.index("repertoire option")
+            < window.index("one style")), (
+        "the hint must name the first gap reading DOWN the row, or it "
+        "sends the venue to the wrong pill group")
+
+    # 2. the save-time alert, in the same order
+    j = src.index("function validateSlotArtistTypes()")
+    alerts = src[j:j + 2600]
+    assert "at least one Repertoire" in alerts
+    assert (alerts.index("at least one Lineup")
+            < alerts.index("at least one Repertoire")
+            < alerts.index("at least one Style")), (
+        "this function used to ask for Styles before Lineup, so with the "
+        "top group also empty it sent the venue to the bottom one")
+
+    # 3. hold readiness
+    k = src.index("function _gigReadyForHold()")
+    assert "slot-rep-cb" in src[k:k + 1900], (
+        "the Hold toggle has its own copy of the readiness rules")
+
+
+def test_the_requirement_is_guarded_on_the_pills_being_present():
+    """A row rendered by a stale cached page has no repertoire pills on
+    screen. Requiring an answer there is unsatisfiable: the venue cannot
+    tick what is not drawn, and every save fails with no way out."""
+    src = (ROOT / "app" / "static" / "js" / "venue.create-gigs.js").read_text()
+    i = src.index("function _updateLiveBandSlotError(")
+    assert "s.has_rep_pills && !s.repertoire" in src[i:i + 1600], (
+        "the inline hint dropped its has_rep_pills guard")
+    j = src.index("function validateSlotArtistTypes()")
+    assert "row.querySelector('.slot-rep-cb') && checkedRep.length === 0" in \
+        src[j:j + 2600], "the save alert dropped its guard"
+    k = src.index("function _gigReadyForHold()")
+    assert "!row.querySelector('.slot-rep-cb')" in src[k:k + 1900], (
+        "hold readiness dropped its guard")
+
+
+def test_a_new_slot_starts_with_NOTHING_ticked():
+    """The owner, explicitly: *"new gigs, no they shouldn't be pre
+    selected."* And there is a reason beyond preference -- a default
+    nobody chose would quietly filter the blast. A gig tagged `Covers`
+    stops reaching an originals-only act, and the venue never picked it.
+    """
+    src = (ROOT / "app" / "static" / "js" / "venue.create-gigs.js").read_text()
+    i = src.index("function addSlotRow(")
+    sig = src[i:src.index(")", i)]
+    assert "slotRepertoire = ''" in sig, (
+        f"a new slot row must default to no repertoire; signature: {sig}")
+
+
+def test_repertoire_is_NOT_in_the_hard_click_LOCK():
+    """The trap that must not come back, and the reason it is a separate
+    test from the requirement above.
+
+    `_isLiveBandSlotValid` feeds a capture-phase `mousedown` listener that
+    calls `preventDefault()` + `stopPropagation()` on every click outside
+    an invalid slot -- its own comment says *"Save button, Cancel, other
+    modals - all dead."* So a field in there does not merely warn: it
+    makes the **Delete button stop working**, with no message saying why
+    Delete in particular did nothing. That is the literal mechanism behind
+    the owner's *"i can't delete the gig"*.
+
+    Repertoire is therefore required to SAVE and deliberately absent from
+    the LOCK. Anyone tidying up the apparent inconsistency between
+    `_isLiveBandSlotValid` and `_updateLiveBandSlotError` will trip this
+    test, which is the point.
+    """
+    src = (ROOT / "app" / "static" / "js" / "venue.create-gigs.js").read_text()
+    i = src.index("function _isLiveBandSlotValid(")
+    body = src[i:src.index("\n  }", i)]
+    assert "repertoire" not in body.lower(), (
+        "repertoire is in the hard lock, which kills the Delete button on "
+        f"any gig that has not answered it: {body}")
+    assert "band_formats" in body and "styles" in body, (
+        "this test is stale -- the lock no longer checks what it used to")
+
+
+def test_the_delete_button_does_not_validate():
+    """Delete must never run slot validation, whatever the rules say.
+
+    The two validators are called from the save paths only. Pinned by
+    name, because the failure is silent: a Delete that validates refuses
+    on a gig the venue is trying to get rid of, which is the one moment
+    the state of its pills cannot matter.
+    """
+    src = (ROOT / "app" / "static" / "js" / "venue.create-gigs.js").read_text()
+    i = src.index("const bookedCount = parseInt(deleteBtn.dataset.bookedCount")
+    # To the end of the handler: the next top-level function declaration.
+    end = min(x for x in (src.find("\n  function ", i),
+                          src.find("\n  async function ", i)) if x > 0)
+    handler = src[i:end]
+    assert "with-slots" in handler, "this is not the delete handler any more"
+    for v in ("validateSlots(", "validateSlotArtistTypes("):
+        assert v not in handler, (
+            f"the delete handler calls {v} -- a gig with an unanswered "
+            f"pill group can no longer be deleted")
 
 
 def test_the_artist_editor_still_requires_it():
@@ -511,9 +604,37 @@ def test_all_three_outcomes_are_still_offered():
 
 def test_the_confirm_button_names_the_outcome():
     """"Confirm" on a dialog whose default is now destructive says nothing
-    about what is being confirmed."""
+    about what is being confirmed -- and "Delete Gig" one click after
+    "Delete Event" says almost as little.
+
+    2026-11-20, the owner: *"clicking Delete button first time, nothing
+    happens, i have to click it a second time for it to delete."* The
+    label was the only feedback the first click gave, because the panel
+    it opens was rendering inside a hidden container.
+    """
     src = (ROOT / "app" / "static" / "js" / "venue.create-gigs.js").read_text()
-    assert 'bookedCount > 0 ? "Confirm Cancel Gig" : "Delete Gig"' in src
+    assert 'bookedCount > 0 ? "Confirm Cancel Gig" : "Confirm Delete"' in src
+
+
+def test_the_delete_confirmation_panel_is_actually_visible():
+    """`#gigArtistInfo` is `display:none` in the page and is set back to
+    `none` by the open-gig modal path, which has no booked artists to
+    describe. The delete handler appends its confirmation panel there, so
+    on an UNBOOKED gig the whole dialog -- radios, warning, reason box --
+    rendered invisibly, and the button looked dead.
+
+    The radios still worked in there (`:checked` ignores visibility), so
+    the second click really did delete the right thing. Nobody could see
+    what they were confirming.
+    """
+    src = (ROOT / "app" / "static" / "js" / "venue.create-gigs.js").read_text()
+    i = src.index("gigArtistInfo.insertAdjacentHTML('beforeend', cancellationHTML)")
+    after = src[i:i + 1400]
+    assert 'gigArtistInfo.style.display = "block"' in after, (
+        "the panel is appended to a container that is display:none")
+    assert "scrollIntoView" in after, (
+        "a panel below the fold and a panel that never rendered look the "
+        "same from the chair, and the modal is taller than the screen")
 
 
 def test_existing_gigs_were_defaulted_to_covers():

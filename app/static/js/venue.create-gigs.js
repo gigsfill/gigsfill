@@ -446,7 +446,10 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (type === 'Live Band') {
         const hasFormat = row.querySelectorAll('.slot-lineup-cb:checked').length > 0;
         const hasStyle = row.querySelectorAll('.slot-style-cb:checked').length > 0;
-        if (!hasFormat || !hasStyle) return false;
+        // Same guard as the save path: no pills on screen, no requirement.
+        const hasRep = !row.querySelector('.slot-rep-cb')
+                    || row.querySelectorAll('.slot-rep-cb:checked').length > 0;
+        if (!hasFormat || !hasStyle || !hasRep) return false;
       }
     }
     return true;
@@ -1807,9 +1810,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     const lineup = Array.from(row.querySelectorAll('.slot-lineup-cb:checked')).map(c => c.value).join(',');
     const styles = Array.from(row.querySelectorAll('.slot-style-cb:checked')).map(c => c.value).join(',');
     const repertoire = Array.from(row.querySelectorAll('.slot-rep-cb:checked')).map(c => c.value).join(',');
-    // `has_rep_pills` is no longer read -- it existed to gate a
-    // requirement that is gone -- but the shape stays so callers reading
-    // `repertoire` keep working.
+    // `has_rep_pills` so a row rendered before the repertoire pills
+    // existed -- a stale cached page -- is not held hostage by a
+    // requirement whose controls are not on screen to satisfy.
     return { artist_type: at, band_formats: lineup, styles, repertoire,
              has_rep_pills: !!row.querySelector('.slot-rep-cb') };
   }
@@ -1824,15 +1827,13 @@ document.addEventListener("DOMContentLoaded", async () => {
     const s = _readSlotLiveBand(row);
     let msg = '';
     if (s.artist_type === 'Live Band') {
+      // In the order the three pill groups are displayed -- Lineup,
+      // Repertoire, Styles -- so the hint names the first gap the venue
+      // would see reading down the row, not the last.
       if (!s.band_formats) msg = 'Pick at least one lineup option (Solo / Duo / Trio / Full Band).';
+      else if (s.has_rep_pills && !s.repertoire)
+        msg = 'Pick at least one repertoire option (Covers / Originals / Tribute).';
       else if (!s.styles)  msg = 'Pick at least one style (Country, Pop, Rock, etc).';
-      // NOT repertoire (2026-11-19): on a GIG an empty repertoire means
-      // "no preference", which is a real answer and already how
-      // `gig_pay.repertoire_overlaps` reads it -- it matches everybody.
-      // Requiring it here fired on every gig created before the column
-      // existed, so clicking away from a slot raised an error on a gig
-      // nobody was editing, and Delete surfaced it. Required stays on the
-      // ARTIST editor, where "we don't know what you play" is useless.
     }
     if (!msg) {
       // Valid (or not Live Band) — always clear stale error.
@@ -5684,19 +5685,25 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
         return false;
       }
       if (type === 'Live Band') {
-        // No repertoire check here (2026-11-19). See
-        // `_updateLiveBandSlotError` for why: blank means "no
-        // preference" on a gig, every pre-existing gig is blank, and
-        // requiring it blocked Save and Delete on gigs that predate the
-        // field.
-        const checkedStyles = row.querySelectorAll('.slot-style-cb:checked');
-        if (checkedStyles.length === 0) {
-          showAlert(`Slot ${i+1}: Please select at least one Style.`);
-          return false;
-        }
+        // Lineup, then Repertoire, then Styles -- the order the groups
+        // are displayed in. This asked for Styles first, so with the top
+        // group also empty it sent the venue to the bottom one.
         const checkedLineup = row.querySelectorAll('.slot-lineup-cb:checked');
         if (checkedLineup.length === 0) {
           showAlert(`Slot ${i+1}: Please select at least one Lineup option.`);
+          return false;
+        }
+        // 2026-11-19, the owner: *"the user should be forced to choose at
+        // least one like the other options."* Guarded on the pills being
+        // present, so a stale cached page without them can still save.
+        const checkedRep = row.querySelectorAll('.slot-rep-cb:checked');
+        if (row.querySelector('.slot-rep-cb') && checkedRep.length === 0) {
+          showAlert(`Slot ${i+1}: Please select at least one Repertoire option (Covers, Originals or Tribute).`);
+          return false;
+        }
+        const checkedStyles = row.querySelectorAll('.slot-style-cb:checked');
+        if (checkedStyles.length === 0) {
+          showAlert(`Slot ${i+1}: Please select at least one Style.`);
           return false;
         }
       }
@@ -6554,9 +6561,40 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
       `;
 
       gigArtistInfo.insertAdjacentHTML('beforeend', cancellationHTML);
-      // Name the outcome. "Confirm" on a dialog whose default is now
-      // destructive says nothing about what is being confirmed.
-      deleteBtn.textContent = bookedCount > 0 ? "Confirm Cancel Gig" : "Delete Gig";
+
+      // 2026-11-19, the owner: *"clicking Delete button first time,
+      // nothing happens, i have to click it a second time for it to
+      // delete."*
+      //
+      // `#gigArtistInfo` is `display:none` in the page and is set back to
+      // `none` by the open-gig modal path, which has no booked artists to
+      // describe. The booked-gig paths flip it to `block`; this handler
+      // appended into it without checking. So the confirmation panel was
+      // invisible on exactly the gigs that have nothing booked -- which is
+      // why every cancellation of a BOOKED gig has always shown it, and
+      // why this went unnoticed.
+      //
+      // The radios themselves worked fine in there (`:checked` does not
+      // care about visibility), so the second click really did delete the
+      // right thing. Nobody could see what they were confirming.
+      gigArtistInfo.style.display = "block";
+      const _cancelPanel = document.getElementById("cancellationSection");
+      if (_cancelPanel && _cancelPanel.scrollIntoView) {
+        // A panel below the fold and a panel that never rendered look
+        // identical from the chair. The modal is taller than the screen as
+        // soon as a gig has a few slots.
+        try {
+          _cancelPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        } catch (_) {
+          _cancelPanel.scrollIntoView();
+        }
+      }
+
+      // Name the outcome, and name it as a CONFIRMATION. This said
+      // "Delete Gig" where the button had read "Delete Event" -- two words
+      // apart, which with an invisible panel was the whole of the feedback
+      // for the first click.
+      deleteBtn.textContent = bookedCount > 0 ? "Confirm Cancel Gig" : "Confirm Delete";
       deleteBtn.style.background = "#dc3545";
       if (cancelGigBtn) cancelGigBtn.textContent = "Close";
       return;
