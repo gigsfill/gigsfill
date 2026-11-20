@@ -119,15 +119,35 @@ async function _loadMessages(gigId) {
 
 // ── RENDER A SINGLE MESSAGE ────────────────────────────────────────────────
 
+/* `esc` is a global from `security.js`, which every page carrying this file
+ * loads -- but this bubble is now shared by the gig thread AND the
+ * pre-booking thread, so a page that loads one without the other would
+ * throw here instead of rendering a message. Escaping is the one thing
+ * that must not depend on load order. */
+function _msgEsc(v) {
+  if (typeof window.esc === 'function') return window.esc(v);
+  return String(v === null || v === undefined ? '' : v)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
 function _renderMessage(m) {
   const isMine = m.is_mine === 1 || m.is_mine === true;
-  const time = m.created_at ? new Date(m.created_at + 'Z').toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
-  const date = m.created_at ? new Date(m.created_at + 'Z').toLocaleDateString([], { month: 'short', day: 'numeric' }) : '';
+  /* SQLite hands back "2026-11-20 23:14:53". A space instead of a T is
+   * not an ISO datetime and Safari returns Invalid Date for it, so the
+   * separator is normalized here rather than at each call site -- the
+   * pre-booking thread had its own copy of this line for that reason, and
+   * now shares this renderer instead. */
+  const _at = m.created_at
+    ? new Date(String(m.created_at).replace(' ', 'T') + 'Z') : null;
+  const _ok = _at && !isNaN(_at.getTime());
+  const time = _ok ? _at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+  const date = _ok ? _at.toLocaleDateString([], { month: 'short', day: 'numeric' }) : '';
 
   return `
     <div style="display:flex;flex-direction:column;align-items:${isMine ? 'flex-end' : 'flex-start'};">
       <div style="max-width:75%;">
-        ${!isMine ? `<div style="font-size:0.68rem;color:var(--text-gray);margin-bottom:2px;padding-left:4px;">${esc(m.sender_name)}</div>` : ''}
+        ${!isMine ? `<div style="font-size:0.68rem;color:var(--text-gray);margin-bottom:2px;padding-left:4px;">${_msgEsc(m.sender_name)}</div>` : ''}
         <div style="
           background:${isMine ? 'var(--cyan)' : 'var(--card)'};
           color:${isMine ? '#fff' : 'var(--text)'};
@@ -135,7 +155,7 @@ function _renderMessage(m) {
           border-radius:${isMine ? '12px 12px 4px 12px' : '12px 12px 12px 4px'};
           padding:8px 12px;font-size:0.82rem;line-height:1.5;
           word-break:break-word;
-        ">${esc(m.body).replace(/\n/g, '<br>')}</div>
+        ">${_msgEsc(m.body).replace(/\n/g, '<br>')}</div>
         <div style="font-size:0.65rem;color:var(--text-gray);margin-top:2px;padding:0 4px;">${date} ${time}</div>
       </div>
     </div>
@@ -514,12 +534,19 @@ window.openInboxModal = async function({ side = 'venue', artistId = null, venueI
       });
 
       const mkArrow = c => c !== col ? ' <span style="opacity:0.3;">↕</span>' : (dir === -1 ? ' ▼' : ' ▲');
-      const th = (c, label) => `<th style="${c===col?hdrActive:hdrStyle}" onclick="window._msgInboxSort('${c}')">${label}${mkArrow(c)}</th>`;
+      const th = (c, label, extra) => `<th style="${c===col?hdrActive:hdrStyle}${extra||''}" onclick="window._msgInboxSort('${c}')">${label}${mkArrow(c)}</th>`;
 
       let h = `<table style="width:100%;border-collapse:collapse;" id="msgInboxTable">
         <thead><tr>
           ${th('msg_date','Msg Date')}
-          ${th('to', side === 'venue' ? 'Artist' : 'Venue')}
+          <!-- A little wider than it needs to be (2026-11-20, the owner:
+               "make the Artist or Venue column a little wider to handle
+               longer names"). The cell is nowrap, so a long name was never
+               cut -- it just pushed the next column against it. The
+               min-width and the right padding keep the gap even whether
+               the name is "DJ Kay" or "Classic Rock Revival Band". -->
+          ${th('to', side === 'venue' ? 'Artist' : 'Venue',
+               'min-width:190px;padding-right:20px;')}
           ${th('gig_date','Gig Date')}
           ${th('msg','Latest Message')}
           <th style="${hdrStyle}"></th>
@@ -629,7 +656,7 @@ window.openInboxModal = async function({ side = 'venue', artistId = null, venueI
           : `openMessageModal(${_gigIdSafe}, '${_jsAttr(toName)}', ${_artistIdSafe || 'null'})`;
         h += `<tr style="${rowStyle}" onclick="document.getElementById('msgInboxModal').remove(); ${_openCall}" onmouseover="this.style.background='rgba(255,255,255,0.04)'" onmouseout="this.style.background=''">
           <td style="${td}white-space:nowrap;font-size:0.75rem;">${msgDt}</td>
-          <td style="${td}white-space:nowrap;">${toCell}${unread}${gigTitle}</td>
+          <td style="${td}white-space:nowrap;min-width:190px;padding-right:20px;">${toCell}${unread}${gigTitle}</td>
           <td style="${td}white-space:nowrap;">${gigDate}</td>
           <td style="${td}width:100%;color:var(--text-muted,#aaa);font-style:italic;">${esc(preview)}</td>
           ${trashCell}
@@ -874,25 +901,29 @@ async function _pairLoad(venueId, artistId, markRead) {
   if (newest === _pairLastId && !markRead) return;
   _pairLastId = newest;
 
+  /* 2026-11-20, the owner: *"in the message popup that user types
+   * messages, do it similar to the other place we do this, can't remember
+   * where, but it looks like text messages...messages that the user types
+   * are in blue bubbles, the received messages are like now, black"*
+   *
+   * The other place is the gig thread, and `_renderMessage` is its bubble:
+   * a solid accent fill with white text for yours, a bordered card for
+   * theirs, and the corner nearest the sender squared off. This modal had
+   * its own faint tinted version, so the two conversations looked like
+   * different products -- which is the opposite of why it reuses the
+   * modal chrome. ONE renderer now, for the same reason the taxonomy
+   * lists live in one file.
+   *
+   * The pair API answers `sender_type` + `my_role`, the gig API answers
+   * `is_mine`; translated here rather than in either API, since both
+   * shapes are already stored and read elsewhere. */
   list.innerHTML = msgs.length
-    ? msgs.map(m => {
-        const mine = String(m.sender_type) === String(data.my_role);
-        const bg = mine ? 'rgba(6,182,212,0.12)' : 'rgba(255,255,255,0.04)';
-        const border = mine ? 'rgba(6,182,212,0.3)' : 'var(--border)';
-        let when = '';
-        try {
-          when = new Date(String(m.created_at).replace(' ', 'T') + 'Z')
-            .toLocaleString(undefined, { month: 'short', day: 'numeric',
-                                         hour: 'numeric', minute: '2-digit' });
-        } catch (e) { when = ''; }
-        return `<div style="align-self:${mine ? 'flex-end' : 'flex-start'};max-width:80%;
-                     background:${bg};border:1px solid ${border};border-radius:10px;
-                     padding:8px 11px;">
-          <div style="font-size:0.68rem;color:var(--text-muted);margin-bottom:3px;">
-            ${_pairEsc(m.sender_name)} · ${_pairEsc(when)}</div>
-          <div style="font-size:0.82rem;color:var(--text);white-space:pre-wrap;">${_pairEsc(m.body)}</div>
-        </div>`;
-      }).join('')
+    ? msgs.map(m => _renderMessage({
+        body: m.body,
+        sender_name: m.sender_name,
+        created_at: m.created_at,
+        is_mine: String(m.sender_type) === String(data.my_role),
+      })).join('')
     : '<div style="color:var(--text-gray);font-size:0.8rem;text-align:center;">' +
       'No messages yet. Say hello.</div>';
   list.scrollTop = list.scrollHeight;

@@ -34,6 +34,16 @@ const { JSDOM } = require('jsdom');
 
 const SRC = fs.readFileSync(
   path.resolve(__dirname, '../../app/static/js/messages.js'), 'utf8');
+/* `esc` is a global that `security.js` installs, and every page carrying
+   messages.js loads it. Reproduced here in one line rather than evaluating
+   that file, which installs timers and would keep node alive after the
+   checks finish. `_msgEsc` in messages.js makes the shared bubble work
+   without it either way -- escaping must not depend on load order -- but
+   the inbox table itself still renders through the global, so the harness
+   provides it the way the page does. */
+const ESC = (v) => String(v === null || v === undefined ? '' : v)
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 let failed = 0;
 const ok = (name, cond, extra) => {
@@ -92,6 +102,8 @@ function boot(rows, unread) {
     }
     return { ok: true, json: async () => ({}) };
   };
+  w.esc = ESC;
+  w.escAttr = ESC;
   w.eval(SRC);
   return w;
 }
@@ -199,7 +211,92 @@ const cellText = (w, rowIdx) => Array.from(cells(w, rowIdx))
      cellText(w).some(c => c.indexOf('2026-12-05') !== -1),
      '| ' + cellText(w).join(' | '));
 
-  // ── 5. the badge: the number AND the button ────────────────────────
+  // ── 5. the pre-booking thread looks like the gig thread ────────────
+  // 2026-11-20, the owner: *"in the message popup that user types
+  // messages, do it similar to the other place we do this, can't remember
+  // where, but it looks like text messages...messages that the user types
+  // are in blue bubbles, the received messages are like now, black"*
+  //
+  // The other place is the gig thread, and `_renderMessage` is its bubble.
+  // This modal had its own faint tinted copy, so the two conversations
+  // looked like different products -- the opposite of why it reuses the
+  // modal chrome. One renderer now, so the look cannot drift again.
+  w = boot([]);
+  w.fetch = async (url, opts) => {
+    w.calls.push({ url: String(url), method: (opts && opts.method) || 'GET' });
+    if (String(url).indexOf('/artists/38/messages') !== -1) {
+      return { ok: true, json: async () => ({
+        my_role: 'artist',
+        messages: [
+          { id: 3, sender_type: 'venue', sender_name: 'The Aztec Shawnee Theater',
+            body: 'Test Message to Test Artist New',
+            created_at: '2026-11-20 23:13:38' },
+          { id: 4, sender_type: 'artist', sender_name: 'Test Artist New',
+            body: 'Message back to Aztec',
+            created_at: '2026-11-20 23:14:53' },
+        ] }) };
+    }
+    return { ok: true, json: async () => ({ unread: 0 }) };
+  };
+  w.openArtistChatModal(21, 38, 'The Aztec Shawnee Theater', 'artist');
+  await settle();
+
+  const bubbles = Array.from(
+    w.document.querySelectorAll('#pairMsgList > div'));
+  ok('both messages render as bubbles', bubbles.length === 2,
+     '| ' + bubbles.length);
+
+  /* The bubble is the div that carries the fill, inside a width wrapper
+     that also holds the sender name and the timestamp. Found by the
+     property that makes it the bubble rather than by position. */
+  const inner = (i) => Array.from(bubbles[i].querySelectorAll('div'))
+    .find(d => /border-radius/.test(d.getAttribute('style') || ''));
+  const styleOf = (i) => (inner(i).getAttribute('style') || '').replace(/\s+/g, '');
+  ok('the received message keeps the bordered card',
+     /background:var\(--card\)/.test(styleOf(0)) &&
+     /border:1pxsolidvar\(--border\)/.test(styleOf(0)),
+     '| ' + styleOf(0).slice(0, 110));
+  ok('the one you sent is a solid accent bubble with white text',
+     /background:var\(--cyan\)/.test(styleOf(1)) &&
+     /color:#fff/.test(styleOf(1)),
+     '| ' + styleOf(1).slice(0, 110));
+  ok('yours sits on the right, theirs on the left',
+     /align-items:flex-start/.test(bubbles[0].getAttribute('style') || '') &&
+     /align-items:flex-end/.test(bubbles[1].getAttribute('style') || ''));
+  ok('the corner nearest the sender is squared off, as in the gig thread',
+     /border-radius:12px12px12px4px/.test(styleOf(0)) &&
+     /border-radius:12px12px4px12px/.test(styleOf(1)),
+     '| ' + styleOf(1).slice(0, 110));
+  ok('the sender is named on theirs and not on yours',
+     bubbles[0].textContent.indexOf('Aztec') !== -1 &&
+     bubbles[1].textContent.indexOf('Test Artist New') === -1,
+     '| ' + bubbles[1].textContent.replace(/\s+/g, ' ').trim());
+  // SQLite's "2026-11-20 23:13:38" is not an ISO datetime; a Date built
+  // from it with the space left in returns Invalid Date on Safari.
+  ok('the timestamp parsed rather than reading "Invalid Date"',
+     !/Invalid/.test(bubbles[0].textContent) &&
+     /\d/.test(bubbles[0].textContent),
+     '| ' + bubbles[0].textContent.replace(/\s+/g, ' ').trim());
+
+  // The modal polls every 15s while it is open; closing it clears that,
+  // or node never exits and this file looks like a hang rather than a
+  // result.
+  w.closeArtistChatModal();
+
+  // ── 6. the name column has room for a long name ────────────────────
+  w = boot([Object.assign({}, DIRECT_FROM_VENUE, {
+    artist_name: 'Classic Rock Revival Band' })]);
+  await w.openInboxModal({ side: 'venue', venueId: 21 });
+  await settle();
+  const nameCell = cells(w)[1];
+  ok('the name column reserves width for a long name',
+     /min-width:\s*190px/.test(nameCell.getAttribute('style') || ''),
+     '| ' + (nameCell.getAttribute('style') || '').slice(-60));
+  ok('and the long name is not cut',
+     nameCell.textContent.indexOf('Classic Rock Revival Band') !== -1,
+     '| ' + nameCell.textContent.trim());
+
+  // ── 7. the badge: the number AND the button ────────────────────────
   w = boot([], 2);
   await w.updateUnreadBadge({ venue_id: 21 });
   await settle();
@@ -235,4 +332,10 @@ const cellText = (w, rowIdx) => Array.from(cells(w, rowIdx))
   ok('and it re-asks at the scope this page polls with',
      w.calls.some(c => c.url.indexOf('artist_id=38') !== -1),
      '| ' + JSON.stringify(w.calls.map(c => c.url)));
+
+  // Explicit, because anything in this file that opens a modal starts a
+  // poller: a stray timer would leave node running and the suite would
+  // read it as a 120s hang instead of a pass. `process.on('exit')` still
+  // fires, so a failure still prints its count.
+  process.exit(failed ? 1 : 0);
 })();

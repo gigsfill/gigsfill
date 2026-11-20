@@ -8,6 +8,25 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-20aa (the pre-booking thread looks like the gig thread):**
+
+  > *"now, make the Artist or Venue column a little wider to handle longer names. And, in the message popup that user types messages, do it similar to the other place we do this, can't remember where, but it looks like text messages...messages that the user types are in blue bubbles, the received messages are like now, black"*
+
+  The other place is the gig thread, and `_renderMessage` is its bubble: a solid accent fill with white text for yours, a bordered card for theirs, and the corner nearest the sender squared off. The pre-booking modal had its own faint tinted copy (`rgba(6,182,212,0.12)` either side), so the two conversations looked like different products — the opposite of why that modal deliberately reuses the gig modal's chrome. **One renderer now**, the same instinct as the taxonomy lists living in one file. The pair API answers `sender_type` + `my_role` and the gig API answers `is_mine`; the translation happens at the call site, since both shapes are already stored and read elsewhere.
+
+  Two things fell out of sharing it:
+
+  * `_renderMessage` built its Date as `created_at + 'Z'`, and SQLite hands back `"2026-11-20 23:14:53"` — a space instead of a `T` is not an ISO datetime and Safari returns `Invalid Date` for it. The pair modal had its own `.replace(' ', 'T')` for exactly that reason, so the normalization moved into the renderer and the gig thread quietly got the fix too.
+  * `_renderMessage` escaped through `esc`, a global from `security.js`. Every page carrying `messages.js` loads it, so this worked — but a bubble shared by two features must not throw on load order, so it goes through a local `_msgEsc` that falls back to its own escaping.
+
+  The name column got `min-width:190px` and a wider right gutter. The cell was already `nowrap`, so a long name was never cut — it just pushed the next column into it, and the gap now reads the same whether the act is "DJ Kay" or "Classic Rock Revival Band".
+
+  `tests/js/inbox_table_dom.js` grew to 34 checks, covering the bubbles by the properties that make them bubbles (fill, text color, border, which corner is squared, which side each sits on) and that a timestamp does not read "Invalid Date". Two notes for anyone extending that file: the pair modal starts a 15-second poller, so a test that opens it must close it, and the script ends with an explicit `process.exit` — otherwise one stray timer leaves node running and the suite reads a pass as a 120-second hang. (That is what happened on the first run, along with `security.js` itself keeping node alive when the harness tried to evaluate it; the harness supplies `esc` in one line instead.)
+
+  The Aztec ↔ Test Artist New thread was deleted again at the owner's request, four messages this time. `venue_artist_messages` is empty.
+
+  Doc sections updated: this changelog.
+
 - **2026-11-20z (the header badge, and two columns that said the same name):**
 
   > *"Messages in the header doesn't show the (1) and light up like we had it before, so the user can easily see something is there...do this on artist and venue side"*
