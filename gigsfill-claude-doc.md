@@ -8,6 +8,24 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-20x (a pre-booking message had no reader):**
+
+  > *"Messages in header, I sent Test Artist New a Message from the Activity Center alert when they asked for preferred status. it sent, but Test Artist New did not receive it in the Messages."* / *"i sent this message from Aztec page"*
+
+  It really had sent. `venue_artist_messages` row 1 was there, correctly addressed — venue 21 → artist 38, `sender_type='venue'`, unread. The defect was on the reading side and it was **total**:
+
+  * `GET /api/me/messages` — everything behind the header Messages button — reads only `gig_messages`. A thread with no gig between the two sides was in **nobody's** list, on either side.
+  * The only reader for these threads was `openArtistChatModal`, wired to buttons on the venue's Activity Center and My Artists tab. The artist was never given a door to it at all. The pre-booking chat shipped 2026-11-17 as a venue-side feature and the other half was never built.
+  * And `/api/me/messages/unread-count` **did** count them, and always has. So the artist could see a badge saying something had arrived, with nothing to open. That is worse than silence, and it is why the report reads as a message that vanished.
+
+  The inbox now merges pair threads: a second query, joined in Python rather than another leg on the existing CTE, which is a 14-way UNION of *gig-access* rules that these rows have no gig to satisfy. Same keys as a gig row with `gig_id` NULL and `is_direct: 1`, so one renderer handles both; the merge is wrapped so a fault in the new half degrades to the old behavior instead of emptying the inbox (pinned by a test that makes it throw). Access is the same shape as `_pair_role`: owner or `entity_users` on either side.
+
+  In the inbox table a direct row shows **Direct** in the Gig Date column and opens the pair modal, titled with the counterparty, so the artist reading it sees the venue's name. No trashcan on those rows: `gig_message_hides` is keyed (user, gig, artist) and there is no gig to key a hide on, so a trash there would silently do nothing — `is_hidden` is set to False explicitly rather than left absent, because absent is `undefined` in JS and would render the restore arrow.
+
+  `tests/test_direct_messages_reach_the_inbox.py` pins the half that was missing — the ARTIST side of a thread the venue started — plus one test comparing the badge's number against the list's, which is the exact inconsistency that produced the report. Note for future tests: `_ensure_pair_messages_table` goes through `backend.db.get_db_connection()`, the real database file, so a test must create that table in its own session and set `_PAIR_TABLE_READY`.
+
+  Doc sections updated: this changelog.
+
 - **2026-11-20w (a trashcan on a settled preferred record; Tribute needs a name):**
 
   ### Aztec / Fridays Past, reset

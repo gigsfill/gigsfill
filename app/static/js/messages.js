@@ -490,7 +490,18 @@ window.openInboxModal = async function({ side = 'venue', artistId = null, venueI
                   d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
         }
 
-        const gigDate = m.gig_date ? m.gig_date.slice(0,10) : '—';
+        /* A direct (pre-booking) thread has no gig (2026-11-20). The
+         * owner: *"I sent Test Artist New a Message from the Activity
+         * Center alert when they asked for preferred status. it sent, but
+         * Test Artist New did not receive it in the Messages."* It had
+         * sent; this inbox read only `gig_messages`, so a thread with no
+         * gig between the two sides appeared in nobody's list -- while the
+         * header badge counted it all along, so the artist could see that
+         * something had arrived with no way to open it. */
+        const _isDirect = !m.gig_id;
+        const gigDate = _isDirect
+          ? '<span style="font-size:0.7rem;color:#a78bfa;" title="A direct conversation, not about a booking">Direct</span>'
+          : (m.gig_date ? m.gig_date.slice(0,10) : '—');
         const preview = (m.body||'').length > 90 ? m.body.slice(0,90)+'…' : (m.body||'');
         const unread  = (m.unread_count > 0)
           ? `<span style="display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;background:#635bff;border-radius:9999px;font-size:0.65rem;font-weight:700;color:#fff;margin-left:6px;">${m.unread_count}</span>`
@@ -513,7 +524,13 @@ window.openInboxModal = async function({ side = 'venue', artistId = null, venueI
         const _gigIdSafe    = parseInt(m.gig_id, 10)    || 0;
         const _artistIdSafe = parseInt(m.artist_id, 10) || 0;
         let trashCell;
-        if (m.is_hidden) {
+        if (_isDirect) {
+          /* The hide-for-me table is keyed (user, gig, artist), and this
+           * row has no gig -- so there is nothing to key a hide on. An
+           * empty cell rather than a trash that would silently do
+           * nothing. */
+          trashCell = `<td style="${td}text-align:right;padding:6px 4px;"></td>`;
+        } else if (m.is_hidden) {
           trashCell = `<td style="${td}text-align:right;padding:6px 4px;">
             <button onclick="event.stopPropagation();window._msgInboxRestoreThread(${_gigIdSafe}, ${_artistIdSafe})"
                     title="Restore this conversation to your inbox"
@@ -534,7 +551,15 @@ window.openInboxModal = async function({ side = 'venue', artistId = null, venueI
         const rowStyle = m.is_hidden
           ? 'cursor:pointer;opacity:0.55;'
           : 'cursor:pointer;';
-        h += `<tr style="${rowStyle}" onclick="document.getElementById('msgInboxModal').remove(); openMessageModal(${_gigIdSafe}, '${_jsAttr(toName)}', ${_artistIdSafe || 'null'})" onmouseover="this.style.background='rgba(255,255,255,0.04)'" onmouseout="this.style.background=''">
+        // A direct row opens the pair thread, which is keyed on
+        // (venue, artist) rather than a gig. `toName` is the
+        // counterparty either way, so the modal is titled correctly for
+        // the artist reading it as well as the venue.
+        const _venueIdSafe = parseInt(m.venue_id, 10) || 0;
+        const _openCall = _isDirect
+          ? `openArtistChatModal(${_venueIdSafe}, ${_artistIdSafe}, '${_jsAttr(toName)}')`
+          : `openMessageModal(${_gigIdSafe}, '${_jsAttr(toName)}', ${_artistIdSafe || 'null'})`;
+        h += `<tr style="${rowStyle}" onclick="document.getElementById('msgInboxModal').remove(); ${_openCall}" onmouseover="this.style.background='rgba(255,255,255,0.04)'" onmouseout="this.style.background=''">
           <td style="${td}white-space:nowrap;font-size:0.75rem;">${msgDt}</td>
           <td style="${td}white-space:nowrap;">${esc(fromName)}${unread}</td>
           <td style="${td}">${toCell}${gigTitle}</td>

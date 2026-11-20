@@ -766,6 +766,90 @@ def get_inbox(artist_id: int = None, venue_id: int = None,
             except Exception as _he:
                 logger.warning(f"is_hidden flag lookup failed: {_he}")
 
+        # ── PRE-BOOKING PAIR THREADS ────────────────────────────────
+        # 2026-11-20, the owner: *"Messages in header, I sent Test Artist
+        # New a Message from the Activity Center alert when they asked for
+        # preferred status. it sent, but Test Artist New did not receive it
+        # in the Messages."*
+        #
+        # It had sent. `venue_artist_messages` held the row, correctly
+        # addressed, unread. But this inbox -- everything behind the header
+        # Messages -- reads **only** `gig_messages`, so a thread with no
+        # gig between the two sides appeared in nobody's list. The
+        # pre-booking chat shipped on 2026-11-17 as a venue-side modal
+        # opened from Activity Center and My Artists, and the artist was
+        # never given a door to it: the unread badge
+        # (`/api/me/messages/unread-count`) has counted these all along, so
+        # the artist could see that something had arrived and had no way to
+        # open it.
+        #
+        # A separate query merged in Python rather than another leg on the
+        # CTE above: that query is a 14-way UNION of gig-access rules and
+        # these rows have no gig at all. Same keys as a gig row, with
+        # `gig_id` NULL and `is_direct` set, so one renderer handles both.
+        try:
+            _ensure_pair_messages_table(db)
+            pair_rows = db.execute(
+                text("""
+                    SELECT
+                        m.id, NULL AS gig_id, m.body, m.sender_type,
+                        CASE WHEN m.sender_type = 'venue' THEN v.venue_name
+                             ELSE a.name END AS sender_name,
+                        m.is_read, m.created_at,
+                        NULL AS gig_date, NULL AS start_time,
+                        NULL AS end_time, NULL AS gig_title,
+                        v.id AS venue_id, v.venue_name,
+                        a.id AS artist_id, a.name AS artist_name,
+                        1 AS is_direct,
+                        (SELECT COUNT(*) FROM venue_artist_messages um
+                          WHERE um.venue_id = m.venue_id
+                            AND um.artist_id = m.artist_id
+                            AND um.sender_user_id != :uid
+                            AND um.is_read = 0) AS unread_count
+                      FROM venue_artist_messages m
+                      JOIN venues  v ON v.id = m.venue_id
+                      JOIN artists a ON a.id = m.artist_id
+                     WHERE m.id = (
+                            SELECT MAX(m2.id) FROM venue_artist_messages m2
+                             WHERE m2.venue_id = m.venue_id
+                               AND m2.artist_id = m.artist_id)
+                       AND (
+                         -- the venue side: owner or a venue team member
+                         v.user_id = :uid
+                         OR EXISTS (SELECT 1 FROM entity_users eu
+                                     WHERE eu.entity_type = 'venue'
+                                       AND eu.entity_id = v.id
+                                       AND eu.user_id = :uid)
+                         -- the artist side, which is the half that was
+                         -- missing entirely
+                         OR a.user_id = :uid
+                         OR EXISTS (SELECT 1 FROM entity_users eu
+                                     WHERE eu.entity_type = 'artist'
+                                       AND eu.entity_id = a.id
+                                       AND eu.user_id = :uid)
+                       )
+                       AND (:artist_id IS NULL OR a.id = :artist_id)
+                       AND (:venue_id IS NULL OR v.id = :venue_id)
+                     ORDER BY m.created_at DESC
+                     LIMIT 200
+                """),
+                {"uid": user.id, "artist_id": artist_id, "venue_id": venue_id}
+            ).mappings().all()
+            for pr in pair_rows:
+                row = dict(pr)
+                # The hide-for-me table is keyed (user, gig, artist) and a
+                # direct thread has no gig, so these are never hidden. The
+                # flag is set explicitly rather than left absent, because
+                # the inbox reads it to choose trash vs restore.
+                row["is_hidden"] = False
+                results.append(row)
+            # One list, newest first, as the UI expects.
+            results.sort(key=lambda r: str(r.get("created_at") or ""),
+                         reverse=True)
+        except Exception as _pe:
+            # A broken pair query must not empty the gig inbox.
+            logger.warning(f"get_inbox pair-thread merge failed: {_pe}")
+
         return results
     except Exception as e:
         logger.error(f"get_inbox error: {e}")
