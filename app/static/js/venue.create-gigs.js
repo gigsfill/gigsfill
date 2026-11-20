@@ -2757,7 +2757,22 @@ document.addEventListener("DOMContentLoaded", async () => {
           catch (e) { console.error('open draft gig', e); }
         });
         const when = document.createElement('span');
-        when.style.cssText = 'min-width:116px; color:var(--text);';
+        // 2026-11-20, the owner: *"make the date same size as unpublished
+        // word above it too"*. Read off the headline rather than hardcoded
+        // to 0.84rem, so the two cannot drift: there is one declared size
+        // and the date inherits it. Falls back to the row's own size if
+        // the headline is missing or the browser reports nothing, which
+        // keeps a stale cached page readable rather than unstyled.
+        const _headSize = (() => {
+          const h = document.getElementById('venueDraftHeadline');
+          if (!h) return '';
+          try {
+            return (h.style && h.style.fontSize)
+                || window.getComputedStyle(h).fontSize || '';
+          } catch (_) { return ''; }
+        })();
+        when.style.cssText = 'min-width:116px; color:var(--text);'
+          + (_headSize ? `font-size:${_headSize};` : '');
         when.textContent = _fmt(g.date);
         const what = document.createElement('span');
         // Smaller than the date above it: the date is what the venue

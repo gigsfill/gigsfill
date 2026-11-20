@@ -423,3 +423,164 @@ def test_the_put_actually_persists_the_mode(real_schema_venue):
     assert mode() == "venue_books", (
         "an unrelated save wiped the mode — the COALESCE is missing, so "
         "every older client would silently reset it")
+
+
+# ══════════════════════════════════════════════════════════════════════
+# Phase 2: the venue sees who is available (2026-11-20)
+#
+# The owner: *"he then needs to go through each date and select which
+# band for each night."* This is the read half.
+# ══════════════════════════════════════════════════════════════════════
+
+@pytest.fixture
+def availability_board(real_schema_venue):
+    """One venue, four gigs, every kind of waitlist row.
+
+    Dates are seeded +/-10 days or more from real today on purpose. The
+    endpoint resolves today in the VENUE's timezone and this test cannot
+    inject that clock, so the margin has to be far wider than any
+    timezone offset -- otherwise it would pass at noon and fail for eight
+    hours a night, which is the exact trap CLAUDE.md records three tests
+    falling into.
+    """
+    import datetime as _dt
+
+    db = real_schema_venue
+    for t in ("gig_waitlist", "gig_slots", "gigs", "preferred_artists"):
+        db.execute(text(f"DELETE FROM {t} WHERE 1=1"))
+    db.execute(text("DELETE FROM artists WHERE id BETWEEN 8410 AND 8419"))
+    db.execute(text("UPDATE venues SET booking_mode='venue_books' WHERE id=8401"))
+
+    today = _dt.date.today()
+    d = {"soon": (today + _dt.timedelta(days=10)).isoformat(),
+         "later": (today + _dt.timedelta(days=40)).isoformat(),
+         "past": (today - _dt.timedelta(days=10)).isoformat(),
+         "draft": (today + _dt.timedelta(days=20)).isoformat()}
+
+    for i, name in ((8410, "Available Act"), (8411, "Second Act"),
+                    (8412, "Declined Act"), (8413, "Cancellation Act")):
+        db.execute(text("""
+            INSERT INTO artists (id, user_id, name, city, state, artist_type,
+                                 band_formats, styles, repertoire)
+            VALUES (:i, 8400, :n, 'Nashville', 'TN', 'Live Band',
+                    'Trio,Full Band', 'Rock,Pop', 'Covers')"""),
+            {"i": i, "n": name})
+
+    gigs = [(9010, d["soon"], 0), (9011, d["later"], 0),
+            (9012, d["past"], 0), (9013, d["draft"], 1)]
+    for gid, date, draft in gigs:
+        db.execute(text("""
+            INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
+                              status, is_multi_slot, artist_type, is_draft)
+            VALUES (:g, 8401, :d, '19:00', '22:00', 200, 'open', 1,
+                    'Live Band', :dr)"""),
+            {"g": gid, "d": date, "dr": draft})
+        db.execute(text("""
+            INSERT INTO gig_slots (id, gig_id, slot_number, start_time,
+                                   end_time, pay, status, artist_type)
+            VALUES (:s, :g, 1, '19:00', '22:00', 200, 'open', 'Live Band')"""),
+            {"s": gid * 10 + 1, "g": gid})
+
+    def wl(gig, artist, source, declined=0):
+        db.execute(text("""
+            INSERT INTO gig_waitlist (gig_id, artist_id, source, offer_declined)
+            VALUES (:g, :a, :s, :d)"""),
+            {"g": gig, "a": artist, "s": source, "d": declined})
+
+    wl(9010, 8410, "availability")
+    wl(9010, 8411, "availability")
+    wl(9010, 8412, "availability", declined=1)   # said no later
+    wl(9010, 8413, "cancellation")               # a different kind of waiting
+    wl(9011, 8410, "availability")
+    wl(9012, 8410, "availability")               # past date
+    wl(9013, 8410, "availability")               # unpublished gig
+    db.execute(text("""
+        INSERT INTO preferred_artists (venue_id, artist_id, status)
+        VALUES (8401, 8411, 'approved')"""))
+    db.commit()
+    return db
+
+
+def _board(db):
+    import types as _types
+
+    from backend.routes.waitlist import get_venue_availability
+    return get_venue_availability(
+        8401, days=400, user=_types.SimpleNamespace(id=8400), db=db)
+
+
+def test_the_venue_sees_who_is_available_grouped_by_date(availability_board):
+    out = _board(availability_board)
+    assert out["mode"] == bm.VENUE_BOOKS
+    ids = [g["gig_id"] for g in out["gigs"]]
+    assert ids == [9010, 9011], (
+        f"expected the two published upcoming gigs, soonest first; got {ids}")
+    assert out["gig_count"] == 2
+    first = out["gigs"][0]
+    names = sorted(a["artist_name"] for a in first["available"])
+    assert names == ["Available Act", "Second Act"], names
+    # The act's own details, so the venue can choose without opening
+    # every profile.
+    a = first["available"][0]
+    for k in ("artist_type", "band_formats", "repertoire", "styles",
+              "is_preferred", "already_on_this_gig", "marked_at"):
+        assert k in a, f"{k} missing from the act's row"
+
+
+def test_it_shows_only_availability_rows(availability_board):
+    """The discriminator doing its job. A `cancellation` row on the same
+    gig is a different kind of waiting and belongs to the auto-offer
+    queue, not to the venue's picking list."""
+    out = _board(availability_board)
+    names = {a["artist_name"] for g in out["gigs"] for a in g["available"]}
+    assert "Cancellation Act" not in names, (
+        "a cancellation-waitlist row leaked into the availability board")
+    assert "Declined Act" not in names, (
+        "an act that later declined is still being offered to the venue")
+
+
+def test_it_hides_past_dates_and_unpublished_gigs(availability_board):
+    """Two separate reasons a gig must not appear: the date is gone, or
+    the venue has not published it (so nobody could have marked
+    availability for it legitimately -- `block_if_draft` gates the join,
+    and a row only exists here because this test wrote it directly)."""
+    out = _board(availability_board)
+    ids = {g["gig_id"] for g in out["gigs"]}
+    assert 9012 not in ids, "a past date is still on the board"
+    assert 9013 not in ids, "an unpublished gig is on the board"
+
+
+def test_preferred_status_is_marked(availability_board):
+    out = _board(availability_board)
+    by_name = {a["artist_name"]: a
+               for g in out["gigs"] for a in g["available"]}
+    assert by_name["Second Act"]["is_preferred"] is True
+    assert by_name["Available Act"]["is_preferred"] is False
+
+
+def test_an_act_already_booked_on_the_gig_is_flagged(availability_board):
+    """So the venue is not offered someone it has already picked."""
+    db = availability_board
+    db.execute(text("""UPDATE gig_slots SET artist_id = 8410, status = 'booked'
+                       WHERE gig_id = 9010"""))
+    db.commit()
+    out = _board(db)
+    first = next(g for g in out["gigs"] if g["gig_id"] == 9010)
+    flagged = {a["artist_name"]: a["already_on_this_gig"]
+               for a in first["available"]}
+    assert flagged["Available Act"] is True
+    assert flagged["Second Act"] is False
+    assert first["open_slots"] == 0, (
+        "open_slots should reflect the booking, or the venue cannot see "
+        "the night is full")
+
+
+def test_another_venue_cannot_read_the_board(availability_board):
+    from fastapi import HTTPException
+    import types as _types
+
+    from backend.routes.waitlist import get_venue_availability
+    with pytest.raises(HTTPException):
+        get_venue_availability(8401, days=400,
+                               user=_types.SimpleNamespace(id=999999),
+                               db=availability_board)

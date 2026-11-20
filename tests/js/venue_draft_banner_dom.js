@@ -133,6 +133,19 @@ check('a past-dated draft is flagged', text.includes('date passed'), text);
 check('rows are date-ordered (oldest first)',
       rows[0].textContent.includes('Gone By'), rows[0].textContent);
 
+// The date matches the headline's size, read off it rather than
+// duplicated -- so the two cannot drift (2026-11-20).
+const _headEl = document.getElementById('venueDraftHeadline');
+check('headline still declares a size', !!_headEl.style.fontSize,
+      _headEl.style.fontSize);
+check('the row date matches the headline size',
+      rows[0].firstChild.style.fontSize === _headEl.style.fontSize,
+      rows[0].firstChild.style.fontSize + ' vs ' + _headEl.style.fontSize);
+check('the detail stays smaller than the date',
+      parseFloat(rows[0].children[1].style.fontSize)
+        < parseFloat(_headEl.style.fontSize),
+      rows[0].children[1].style.fontSize);
+
 // ── 3b. each row opens that gig (2026-11-20) ─────────────────────────
 //
 // The owner: *"make them each clickable and if the user clicks one of

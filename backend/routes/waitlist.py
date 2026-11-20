@@ -20,6 +20,8 @@ from backend.routes.auth import get_current_user
 from backend.db import get_db
 from backend.rate_limiter import limiter
 
+from backend.services import booking_mode as _bm
+from backend.services.gig_visibility import published_sql as _gv_published
 logger = logging.getLogger("gigsfill.waitlist")
 
 from backend.services import gig_pay as _gp
@@ -1417,3 +1419,146 @@ def _blast_waitlist_and_nearby(db, gig_id: int, gig, hours_until: float):
     except Exception as e:
         logger.error(f"_blast_waitlist_and_nearby error for gig {gig_id}: {e}")
 
+
+
+# ══════════════════════════════════════════════════════════════════════
+# VENUE: WHO IS AVAILABLE (Phase 2, 2026-11-20)
+#
+# For the hand-booking mode. The owner, after the venue meeting: *"he
+# then needs to go through each date and select which band for each
+# night."* This is the read half -- the venue sees every upcoming date
+# with the acts that raised their hand for it. Picking and finalising
+# come in Phase 3.
+#
+# Separate from `get_gig_waitlist` above on purpose. That endpoint
+# deliberately serves only `source = 'cancellation'` rows (its own
+# comment explains why hold history must not leak into it), and
+# availability is a third kind of waiting. Widening it would have put
+# availability rows into the venue's "View Waitlist (N)" bubbles, which
+# are about something else.
+# ══════════════════════════════════════════════════════════════════════
+
+
+@router.get("/api/venues/{venue_id}/availability")
+def get_venue_availability(venue_id: int, days: int = 400,
+                           user=Depends(get_current_user), db=Depends(get_db)):
+    """Every upcoming gig of this venue, with who said they can play it.
+
+    Read-only. Returns gigs that have at least one availability row,
+    soonest first, each with its acts.
+
+    **The clock.** `gigs.date` is venue-local naive text and this server
+    runs UTC, 5-8 hours ahead of every US venue -- so `date('now')` would
+    drop the gigs dated *tomorrow local* for part of every day. All the
+    rows here belong to ONE venue, so the venue's own clock is the
+    correct one (CLAUDE.md), and today is computed in Python and BOUND
+    rather than asked of SQL. Note the direction: an under-inclusive
+    window silently shows a venue fewer dates than it has, and an empty
+    list is indistinguishable from nobody being available.
+
+    `days` is wide by default because the whole premise is a venue
+    publishing a year at once.
+    """
+    from backend.utils import check_venue_access, get_venue_timezone_str
+    check_venue_access(db, venue_id, user.id)
+
+    try:
+        days = max(1, min(800, int(days)))
+    except (TypeError, ValueError):
+        days = 400
+
+    from datetime import datetime as _dt, timedelta as _td
+    try:
+        from zoneinfo import ZoneInfo
+        _tz = ZoneInfo(get_venue_timezone_str(db, venue_id))
+        today = _dt.now(_tz).date()
+    except Exception:
+        # Falling back to the process clock is UTC, i.e. up to a day
+        # AHEAD of the venue -- so widen by one day rather than risk
+        # hiding tonight's date from them.
+        today = (_dt.utcnow() - _td(days=1)).date()
+    start, end = today.isoformat(), (today + _td(days=days)).isoformat()
+
+    rows = db.execute(
+        text(f"""
+            SELECT g.id   AS gig_id,
+                   g.date, g.start_time, g.end_time, g.title, g.pay,
+                   g.artist_type AS gig_artist_type,
+                   COALESCE(g.is_multi_slot, 0) AS is_multi_slot,
+                   w.id   AS waitlist_id,
+                   w.artist_id, w.created_at AS marked_at,
+                   a.name AS artist_name,
+                   a.artist_type, a.band_formats, a.styles, a.repertoire,
+                   a.city, a.state,
+                   -- Useful at the moment of choosing, and cheap here.
+                   EXISTS (SELECT 1 FROM preferred_artists pa
+                            WHERE pa.venue_id = :vid
+                              AND pa.artist_id = w.artist_id
+                              AND pa.status = 'approved') AS is_preferred,
+                   -- Has this act already got a slot on this gig? A venue
+                   -- picking from the list should not be offered someone
+                   -- it has already booked.
+                   EXISTS (SELECT 1 FROM gig_slots gs
+                            WHERE gs.gig_id = g.id
+                              AND gs.artist_id = w.artist_id
+                              AND gs.status IN ('booked','pending_contract',
+                                                'awaiting_venue_contract',
+                                                'pending_venue_approval'))
+                     AS already_on_this_gig,
+                   (SELECT COUNT(*) FROM gig_slots gs2
+                     WHERE gs2.gig_id = g.id AND gs2.status = 'open')
+                     AS open_slots
+            FROM gig_waitlist w
+            JOIN gigs g   ON g.id = w.gig_id
+            JOIN artists a ON a.id = w.artist_id
+            WHERE g.venue_id = :vid
+              AND w.source = :src
+              AND (w.offer_declined = 0 OR w.offer_declined IS NULL)
+              AND a.deleted_at IS NULL
+              AND g.date >= :start
+              AND g.date <= :end
+              AND g.status != 'cancelled'
+              {_gv_published('g')}
+            ORDER BY g.date ASC, g.start_time ASC, w.id ASC
+        """),
+        {"vid": venue_id, "src": _bm.SOURCE_AVAILABILITY,
+         "start": start, "end": end}
+    ).mappings().all()
+
+    # Grouped by gig, because that is the unit the venue decides in.
+    out, index = [], {}
+    for r in rows:
+        gid = r["gig_id"]
+        if gid not in index:
+            index[gid] = {
+                "gig_id": gid, "date": r["date"],
+                "start_time": r["start_time"], "end_time": r["end_time"],
+                "title": r["title"], "pay": r["pay"],
+                "artist_type": r["gig_artist_type"],
+                "is_multi_slot": bool(r["is_multi_slot"]),
+                "open_slots": r["open_slots"],
+                "available": [],
+            }
+            out.append(index[gid])
+        index[gid]["available"].append({
+            "waitlist_id": r["waitlist_id"],
+            "artist_id": r["artist_id"],
+            "artist_name": r["artist_name"],
+            "artist_type": r["artist_type"],
+            "band_formats": r["band_formats"],
+            "repertoire": r["repertoire"],
+            "styles": r["styles"],
+            "city": r["city"], "state": r["state"],
+            "marked_at": r["marked_at"],
+            "is_preferred": bool(r["is_preferred"]),
+            "already_on_this_gig": bool(r["already_on_this_gig"]),
+        })
+
+    return {
+        "venue_id": venue_id,
+        "mode": _bm.mode_of(db, venue_id),
+        "from": start, "to": end,
+        "gig_count": len(out),
+        "artist_count": len({r["artist_id"] for r in rows}),
+        "gigs": out,
+    }
