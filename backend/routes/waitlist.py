@@ -171,6 +171,16 @@ def join_waitlist(gig_id: int, artist_id: int, user=Depends(get_current_user), d
     # of a multi-user artist account can join. Owner-only check rejected them.
     from backend.utils import check_artist_access
     check_artist_access(db, artist_id, user.id)
+
+    # 2026-11-20: not for a gig the venue has not published. This matters
+    # more here than on the booking doors, because signalling interest in a
+    # date the venue is still deciding about is the exact thing the draft
+    # feature exists to prevent -- the owner's *"an artist is right on top
+    # of it and says they are available for a date, then he deletes it 5
+    # minutes later"*.
+    from backend.services.gig_visibility import block_if_draft
+    block_if_draft(db, gig_id, audience="artist")
+
     artist = db.execute(
         text("SELECT id, name FROM artists WHERE id = :aid"),
         {"aid": artist_id}

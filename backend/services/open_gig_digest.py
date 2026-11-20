@@ -44,6 +44,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 
+from backend.services.gig_visibility import published_sql as _gv_pub
 logger = logging.getLogger("gigsfill.open_gig_digest")
 
 
@@ -488,6 +489,7 @@ def _fetch_artist_open_gigs_live(cursor, artist_id: int, window_days: int = 28,
           AND g.date >= date('now')
           AND g.date <= date('now', '+{int(window_days)} days')
           AND (g.hold_status IS NULL OR g.hold_status NOT IN ('active','exhausted'))
+          {_gv_pub('g')}
           AND COALESCE(v.payment_status, 'active') != 'suspended'
           AND EXISTS (
               SELECT 1 FROM gig_slots gs WHERE gs.gig_id = g.id AND gs.status = 'open'

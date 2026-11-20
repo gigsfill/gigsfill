@@ -887,6 +887,27 @@ def setup_database():
         # is venue-configurable (default 24).
         "hold_status TEXT",
         "hold_offer_window_hours INTEGER DEFAULT 24",
+        # 2026-11-20: draft gigs. A venue can build a calendar and curate it
+        # before anyone sees it. The owner's reason, which is the whole
+        # feature: *"it's a bad look if he publishes dates, an artist is
+        # right on top of it and says they are available for a date, then he
+        # deletes it 5 minutes later because he's still curating."*
+        #
+        # `DEFAULT 0` is load-bearing, not incidental. SQLite's ALTER TABLE
+        # ADD COLUMN fills existing rows with the default, so every gig
+        # already in the database is published the moment this deploys and
+        # there is no backfill to get wrong. The alternative shape --
+        # `published_at` with NULL meaning draft -- would have turned every
+        # existing gig into a draft and emptied the artist calendar.
+        #
+        # Which direction a mistake runs also follows from it: a query that
+        # forgets the filter is over-inclusive (shows a draft), while one
+        # reading a missing/NULL value still sees 0 and shows the gig. The
+        # dangerous failure for a visibility rule is the under-inclusive one
+        # that silently shows nobody anything, and this shape cannot produce
+        # it. The rule itself lives in exactly one place:
+        # `services/gig_visibility.py`.
+        "is_draft INTEGER DEFAULT 0",
         # Same-day / non-preferred booking approval. 2026-11-16: these three
         # were declared NOWHERE but `gigs._ensure_approval_columns`, whose
         # own docstring says "the canonical schema declarations live in

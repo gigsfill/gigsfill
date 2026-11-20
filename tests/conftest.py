@@ -255,6 +255,10 @@ def _create_fixture_tables(session):
             pay_trio INTEGER,
             pay_full_band INTEGER,
             status VARCHAR DEFAULT 'open',
+            -- 2026-11-20: draft gigs. `DEFAULT 0` here for the same reason
+            -- as in db.py -- every gig any other test seeds is published,
+            -- so adding this column changes no existing test's meaning.
+            is_draft INTEGER DEFAULT 0,
             title VARCHAR,
             notes TEXT,
             is_multi_slot BOOLEAN DEFAULT 0,
@@ -648,6 +652,12 @@ def _create_fixture_tables(session):
         "UNIQUE(gig_id, artist_id))",
         "CREATE TABLE gig_cancelled_artists (id INTEGER PRIMARY KEY AUTOINCREMENT, "
         "gig_id INTEGER NOT NULL, artist_id INTEGER NOT NULL)",
+        # 2026-11-20: `/api/gigs/public` sub-selects a vanity slug per
+        # venue/artist, so driving that endpoint from a test needs the
+        # table. Mirrors production's shape (slug/entity_type/entity_id).
+        "CREATE TABLE vanity_urls (slug TEXT PRIMARY KEY, "
+        "entity_type TEXT, entity_id INTEGER, "
+        "created_at DATETIME, updated_at DATETIME)",
         "CREATE TABLE venue_email_notifications (id INTEGER PRIMARY KEY AUTOINCREMENT, "
         "venue_id INTEGER, notification_key TEXT, enabled INTEGER DEFAULT 1, "
         "time_value INTEGER, time_unit TEXT, waive_frequency INTEGER, "

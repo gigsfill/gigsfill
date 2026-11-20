@@ -1237,10 +1237,87 @@ def _rep_of(slot):
     return ",".join(picked) or None
 
 
+
+def fire_catchup_blasts(gig_id: int, venue_id: int):
+    """Fire any open-gig blast window that has already passed, in a thread.
+
+    Lifted out of `create_gig` unchanged (2026-11-20) so PUBLISHING a
+    draft can run it too. A gig drafted and published inside one of the
+    1w/2w/4w windows would otherwise never get that blast: the scheduler
+    only fires windows still ahead of it, and the catch-up used to exist
+    only on the creation path. That is the under-notification failure
+    CLAUDE.md warns about -- it tells nobody anything and raises nothing.
+
+    The body is the original closure verbatim; only its two captured
+    names became parameters. Daemon thread, own SQLite connection, every
+    failure swallowed to a warning -- a blast must never fail the write
+    that triggered it.
+    """
+    import threading as _th
+
+    def _catchup_notifications():
+        try:
+            from backend.db import DB_PATH as _DB
+            from backend.scheduler import process_open_gig_notifications, get_smtp_settings
+            from backend.db import get_db_connection as _gigs_raw_conn
+            from datetime import date as _date, datetime as _dt
+            conn = _gigs_raw_conn()
+            cur = conn.cursor()
+            smtp = get_smtp_settings(cur)
+            if not smtp.get("smtp_user"):
+                conn.close(); return
+            gig_row = conn.execute(
+                "SELECT date FROM gigs WHERE id=?", (gig_id,)
+            ).fetchone()
+            if not gig_row: conn.close(); return
+            # TZ FIX: use the VENUE's timezone (gig.date is venue-local).
+            # Falls back to platform tz, then to a UTC date as last resort.
+            try:
+                from zoneinfo import ZoneInfo as _cup_zi
+                _vrow = conn.execute("SELECT timezone, state FROM venues WHERE id=?", (venue_id,)).fetchone()
+                _vtz_str = (_vrow[0] if _vrow and _vrow[0] else None)
+                if not _vtz_str:
+                    from backend.utils import US_STATE_TIMEZONES as _ust
+                    _st = (_vrow[1] if _vrow and _vrow[1] else '').strip().upper()
+                    _vtz_str = _ust.get(_st)
+                if not _vtz_str:
+                    _pf = conn.execute("SELECT setting_value FROM platform_settings WHERE setting_key='platform_timezone'").fetchone()
+                    _vtz_str = (_pf[0] if _pf else None) or "America/Los_Angeles"
+                _cup_today = __import__('datetime').datetime.now(_cup_zi(_vtz_str)).date()
+            except Exception:
+                _cup_today = _date.today()
+            days_until = (_dt.strptime(gig_row["date"], "%Y-%m-%d").date() - _cup_today).days
+            # For each window that has already closed, fire now if not already sent
+            # 2026-08-24: added open_gig_36h to the catch-up. A venue creating a
+            # gig for tonight (or tomorrow) was missing the same-day blast until
+            # the next hourly scheduler tick — up to 60 min of dead air on a gig
+            # the venue clearly wants filled now. 36h window = today or tomorrow.
+            for notif_key, window_days in [("open_gig_4w",28),("open_gig_2w",14),("open_gig_1w",7),("open_gig_36h",1)]:
+                if days_until <= window_days:
+                    already = conn.execute(
+                        "SELECT 1 FROM gig_email_log WHERE gig_id=? AND notification_key=?",
+                        (gig_id, notif_key)
+                    ).fetchone()
+                    if not already:
+                        process_open_gig_notifications(cur, smtp, notif_key)
+            conn.close()
+        except Exception as _ce:
+            logger.warning(f"Catch-up notification error: {_ce}")
+    _th.Thread(target=_catchup_notifications, daemon=True).start()
+
 @router.post("/venues/{venue_id}/gigs")
 def create_gig(venue_id: int, data: dict, user=Depends(get_current_user), db=Depends(get_db)):
     from backend.utils import check_venue_access
     check_venue_access(db, venue_id, user.id)
+
+    # 2026-11-20: create this gig unpublished. Read once, here, because two
+    # places downstream need the same answer -- the INSERT and the
+    # catch-up-blast skip -- and a draft that blasts is the whole feature
+    # defeated. Absent means published, which keeps every existing caller
+    # (and every cached copy of the venue page) behaving exactly as before.
+    from backend.services.gig_visibility import _truthy as _gv_truthy
+    _is_draft_req = _gv_truthy(data.get("is_draft"))
+
     from backend.services.venue_suspension import block_if_suspended
     # The suspension is enforced server side, not just by the modal on
     # venue-create-gigs.html. See services/venue_suspension.py for what
@@ -1354,14 +1431,15 @@ def create_gig(venue_id: int, data: dict, user=Depends(get_current_user), db=Dep
                 INSERT INTO gigs
                     (venue_id, artist_id, date, start_time, end_time, title, pay, notes, status, artist_type, band_formats, styles, repertoire,
                      is_recurring, recurring_group_id, recurring_interval_weeks, recurring_days_of_week,
-                     recurring_end_type, recurring_end_after, recurring_end_by_date, is_multi_slot)
+                     recurring_end_type, recurring_end_after, recurring_end_by_date, is_multi_slot, is_draft)
                 VALUES
                     (:venue_id, NULL, :date, :start_time, :end_time, :title, :pay, :notes, 'open', :artist_type, :band_formats, :styles, :repertoire,
                      :is_recurring, :recurring_group_id, :recurring_interval_weeks, :recurring_days_of_week,
-                     :recurring_end_type, :recurring_end_after, :recurring_end_by_date, 1) RETURNING id
+                     :recurring_end_type, :recurring_end_after, :recurring_end_by_date, 1, :is_draft) RETURNING id
             """),
             {
                 "venue_id": venue_id,
+                "is_draft": 1 if _is_draft_req else 0,
                 "date": data["date"],
                 "start_time": start_time,
                 "end_time": end_time,
@@ -1473,61 +1551,12 @@ def create_gig(venue_id: int, data: dict, user=Depends(get_current_user), db=Dep
             except Exception:
                 pass
 
+        # 2026-11-20: body lifted to `fire_catchup_blasts` so publish can
+        # reuse it. A draft fires nothing -- that is the point of a draft.
         try:
-            if skip_catchup:
+            if skip_catchup or _is_draft_req:
                 raise StopIteration  # skip the thread entirely
-            import threading as _th
-            _gig_id_cu  = gig_id
-            _venue_id_cu = venue_id
-            def _catchup_notifications():
-                try:
-                    from backend.db import DB_PATH as _DB
-                    from backend.scheduler import process_open_gig_notifications, get_smtp_settings
-                    from backend.db import get_db_connection as _gigs_raw_conn
-                    from datetime import date as _date, datetime as _dt
-                    conn = _gigs_raw_conn()
-                    cur = conn.cursor()
-                    smtp = get_smtp_settings(cur)
-                    if not smtp.get("smtp_user"):
-                        conn.close(); return
-                    gig_row = conn.execute(
-                        "SELECT date FROM gigs WHERE id=?", (_gig_id_cu,)
-                    ).fetchone()
-                    if not gig_row: conn.close(); return
-                    # TZ FIX: use the VENUE's timezone (gig.date is venue-local).
-                    # Falls back to platform tz, then to a UTC date as last resort.
-                    try:
-                        from zoneinfo import ZoneInfo as _cup_zi
-                        _vrow = conn.execute("SELECT timezone, state FROM venues WHERE id=?", (_venue_id_cu,)).fetchone()
-                        _vtz_str = (_vrow[0] if _vrow and _vrow[0] else None)
-                        if not _vtz_str:
-                            from backend.utils import US_STATE_TIMEZONES as _ust
-                            _st = (_vrow[1] if _vrow and _vrow[1] else '').strip().upper()
-                            _vtz_str = _ust.get(_st)
-                        if not _vtz_str:
-                            _pf = conn.execute("SELECT setting_value FROM platform_settings WHERE setting_key='platform_timezone'").fetchone()
-                            _vtz_str = (_pf[0] if _pf else None) or "America/Los_Angeles"
-                        _cup_today = __import__('datetime').datetime.now(_cup_zi(_vtz_str)).date()
-                    except Exception:
-                        _cup_today = _date.today()
-                    days_until = (_dt.strptime(gig_row["date"], "%Y-%m-%d").date() - _cup_today).days
-                    # For each window that has already closed, fire now if not already sent
-                    # 2026-08-24: added open_gig_36h to the catch-up. A venue creating a
-                    # gig for tonight (or tomorrow) was missing the same-day blast until
-                    # the next hourly scheduler tick — up to 60 min of dead air on a gig
-                    # the venue clearly wants filled now. 36h window = today or tomorrow.
-                    for notif_key, window_days in [("open_gig_4w",28),("open_gig_2w",14),("open_gig_1w",7),("open_gig_36h",1)]:
-                        if days_until <= window_days:
-                            already = conn.execute(
-                                "SELECT 1 FROM gig_email_log WHERE gig_id=? AND notification_key=?",
-                                (_gig_id_cu, notif_key)
-                            ).fetchone()
-                            if not already:
-                                process_open_gig_notifications(cur, smtp, notif_key)
-                    conn.close()
-                except Exception as _ce:
-                    logger.warning(f"Catch-up notification error: {_ce}")
-            _th.Thread(target=_catchup_notifications, daemon=True).start()
+            fire_catchup_blasts(gig_id, venue_id)
         except StopIteration:
             pass  # intentionally skipped for recurring children
         except Exception:
@@ -1914,6 +1943,7 @@ def list_public_gigs(request: Request, db=Depends(get_db),
     Also rate-limited to 30 req/min per IP since the endpoint is anonymous.
     """
     from backend.services import gig_pay as _gp
+    from backend.services.gig_visibility import published_sql as _gv_pub
 
     try:
         rows = db.execute(
@@ -2059,6 +2089,11 @@ def list_public_gigs(request: Request, db=Depends(get_db),
                   -- They become visible (and bookable) only after the
                   -- venue resolves the hold (accept → 'booked', open → NULL).
                   AND (g.hold_status IS NULL OR g.hold_status NOT IN ('active','exhausted'))
+                  -- Drafts too (2026-11-20). Same reason the line
+                  -- above exists: a gig the venue has not published yet
+                  -- must not reach an artist. One definition, in
+                  -- services/gig_visibility.py.
+                  """ + _gv_pub("g") + """
                 -- 2026-09-10: cancelled gigs ARE returned here so the venue's
                 -- public calendar can render them with a CANCELLED badge.
                 -- Artist search filters status='open' on its side, so
@@ -2990,6 +3025,13 @@ def book_gig(
     # page or a direct POST.
     from backend.services.venue_suspension import block_gig_if_suspended
     block_gig_if_suspended(db, gig_id, audience="artist")
+    # 2026-11-20: and refuse a gig the venue has not published.
+    # Beside the suspension gate deliberately -- these two answer the
+    # same question (may this artist commit to this gig at all?) and
+    # keeping them adjacent is what stops the next one being added to
+    # only some of the doors.
+    from backend.services.gig_visibility import block_if_draft
+    block_if_draft(db, gig_id, audience="artist")
 
     # CRITICAL FIX: Get artist_id from query params
     artist_id = request.query_params.get('artist_id')
@@ -5060,6 +5102,23 @@ def update_recurring_series(venue_id: int, recurring_group_id: str, data: dict, 
       # and blocked the artist_matches gate. Existing gigs on the
       # existing weekdays kept their fields, so the mixed-type state
       # was silently created.
+      # 2026-11-20: a date added to an existing series inherits whether that
+      # series is published. MAX, so if ANY gig in the series is still a
+      # draft the new dates are drafts too -- the venue then publishes them
+      # deliberately. That is the recoverable direction: the alternative
+      # leaks a date from a calendar the venue is still curating, which is
+      # the exact thing the feature exists to stop.
+      #
+      # NOT read through `_fld`/`_series_defaults` below, for two reasons:
+      # that lookup is filtered to rows with a non-empty `artist_type` and
+      # can return nothing (which would read as published), and `_fld`
+      # treats a legitimate 0 as "missing".
+      _series_is_draft = db.execute(
+          text("""SELECT COALESCE(MAX(is_draft), 0) FROM gigs
+                  WHERE recurring_group_id = :rgid"""),
+          {"rgid": recurring_group_id}
+      ).scalar() or 0
+
       _series_defaults = db.execute(
           text("""SELECT artist_type, band_formats, styles, repertoire
                   FROM gigs
@@ -5118,16 +5177,17 @@ def update_recurring_series(venue_id: int, recurring_group_id: str, data: dict, 
                          artist_type, band_formats, styles, repertoire, is_recurring, is_multi_slot,
                          recurring_group_id,
                          recurring_interval_weeks, recurring_days_of_week,
-                         recurring_end_type, recurring_end_after, recurring_end_by_date)
+                         recurring_end_type, recurring_end_after, recurring_end_by_date, is_draft)
                     VALUES
                         (:venue_id, :date, :start_time, :end_time, :title, :pay, :notes, 'open',
                          :artist_type, :band_formats, :styles, :repertoire, 1, 1,
                          :recurring_group_id,
                          :recurring_interval_weeks, :recurring_days_of_week,
-                         :recurring_end_type, :recurring_end_after, :recurring_end_by_date) RETURNING id
+                         :recurring_end_type, :recurring_end_after, :recurring_end_by_date, :is_draft) RETURNING id
             """),
             {
                 "venue_id": venue_id,
+                "is_draft": int(_series_is_draft or 0),
                 "date": date_str,
                 "start_time": data.get("start_time"),
                 "end_time": data.get("end_time"),
@@ -5809,6 +5869,13 @@ def book_slot(
     """Book a specific slot within a multi-slot gig"""
     from backend.services.venue_suspension import block_gig_if_suspended
     block_gig_if_suspended(db, gig_id, audience="artist")
+    # 2026-11-20: and refuse a gig the venue has not published.
+    # Beside the suspension gate deliberately -- these two answer the
+    # same question (may this artist commit to this gig at all?) and
+    # keeping them adjacent is what stops the next one being added to
+    # only some of the doors.
+    from backend.services.gig_visibility import block_if_draft
+    block_if_draft(db, gig_id, audience="artist")
     artist_id = request.query_params.get('artist_id')
     
     if not artist_id:
@@ -12197,3 +12264,188 @@ def sync_venue_defaults_to_gigs(venue_id: int, payload: dict,
     n = copy_venue_defaults_to(db, venue_id, ids)
     db.commit()
     return {"ok": True, "updated": n}
+
+
+# ══════════════════════════════════════════════════════════════════════
+# Draft → Publish (2026-11-20)
+#
+# The owner, after a venue meeting: *"maybe he curiates his calendar
+# before 'publishing' it to the world. ...it's a bad look if he publishes
+# dates, an artist is right on top of it and says they are available for
+# a date, then he deletes it 5 minutes later because he's still curating
+# the calendar?"*
+#
+# A draft gig is `gigs.is_draft = 1`: the venue sees and edits it, and
+# nothing artist-facing surfaces it or lets anyone act on it. The rule
+# lives in `services/gig_visibility.py`; these two endpoints are the only
+# way a gig leaves that state.
+# ══════════════════════════════════════════════════════════════════════
+
+
+def _publish_gig_ids(db, venue_id: int, gig_ids: list) -> int:
+    """Flip the given drafts to published and fire their catch-up blasts.
+
+    Returns how many rows actually changed.
+
+    Scoped to `venue_id` in the UPDATE itself, not just by a prior access
+    check, so a caller passing another venue's gig ids changes nothing
+    rather than being trusted to have passed its own.
+
+    `AND COALESCE(is_draft, 0) = 1` makes it idempotent and makes the
+    count meaningful: publishing an already-published gig is a no-op, so a
+    double-clicked Publish button cannot re-blast.
+
+    The blast matters and is easy to miss. `create_gig` fires a catch-up
+    for any blast window already in the past, and a draft deliberately
+    fires nothing -- so a gig drafted and published inside the 1w/2w/4w
+    window would never get that blast at all, because the scheduler only
+    fires windows still ahead of it. It runs here instead, per gig, after
+    the commit.
+    """
+    from backend.services.gig_visibility import published_sql  # noqa: F401
+    if not gig_ids:
+        return 0
+    changed = []
+    for gid in gig_ids:
+        res = db.execute(
+            text("""UPDATE gigs SET is_draft = 0
+                     WHERE id = :gid AND venue_id = :vid
+                       AND COALESCE(is_draft, 0) = 1"""),
+            {"gid": int(gid), "vid": venue_id}
+        )
+        if (res.rowcount or 0) > 0:
+            changed.append(int(gid))
+    if changed:
+        db.commit()
+    # After the commit, never inside the loop: the blast opens its own
+    # connection and would not see uncommitted rows.
+    for gid in changed:
+        try:
+            fire_catchup_blasts(gid, venue_id)
+        except Exception as e:
+            logger.warning(f"[PUBLISH] catch-up blast failed gig={gid}: {e}")
+    return len(changed)
+
+
+@router.post("/api/gigs/{gig_id}/publish")
+def publish_gig(gig_id: int, user=Depends(get_current_user), db=Depends(get_db)):
+    """Publish one draft gig."""
+    from backend.utils import check_venue_access
+    row = db.execute(
+        text("SELECT venue_id FROM gigs WHERE id = :gid"), {"gid": gig_id}
+    ).mappings().first()
+    if not row:
+        raise HTTPException(404, "Gig not found")
+    check_venue_access(db, row["venue_id"], user.id)
+
+    # Publishing is what makes a gig solicit artists, so it is gated like
+    # posting one. A suspended venue must not be able to route around
+    # `create_gig`'s gate by drafting while suspended and publishing later.
+    from backend.services.venue_suspension import block_if_suspended
+    block_if_suspended(db, row["venue_id"], "publish gigs")
+
+    n = _publish_gig_ids(db, row["venue_id"], [gig_id])
+    return {"ok": True, "published": n,
+            "already_published": n == 0}
+
+
+@router.post("/api/venues/{venue_id}/gigs/publish")
+def publish_venue_gigs(venue_id: int, data: dict = None,
+                       user=Depends(get_current_user), db=Depends(get_db)):
+    """Publish a venue's drafts -- the "Publish Calendar" action.
+
+    With `{"gig_ids": [...]}` publishes exactly those; with no body,
+    every draft the venue has. The explicit-ids form is what the UI
+    should send, because "every draft" is ambiguous the moment a venue
+    starts a second calendar while the first is still unpublished.
+
+    Capped at 500 ids per call, matching `copy_venue_defaults_to` above.
+    A year of weekly dates is 52, so the cap is generous; it exists so one
+    request cannot spawn an unbounded number of blast threads.
+    """
+    from backend.utils import check_venue_access
+    check_venue_access(db, venue_id, user.id)
+    from backend.services.venue_suspension import block_if_suspended
+    block_if_suspended(db, venue_id, "publish gigs")
+
+    data = data or {}
+    ids = data.get("gig_ids")
+    if ids is None:
+        ids = [r["id"] for r in db.execute(
+            text("""SELECT id FROM gigs
+                     WHERE venue_id = :vid AND COALESCE(is_draft, 0) = 1
+                     ORDER BY date ASC"""),
+            {"vid": venue_id}
+        ).mappings().all()]
+    if not isinstance(ids, list):
+        raise HTTPException(400, "gig_ids must be a list")
+    if len(ids) > 500:
+        raise HTTPException(400, "Too many gigs in one request")
+    try:
+        ids = [int(i) for i in ids]
+    except (TypeError, ValueError):
+        raise HTTPException(400, "gig_ids must be integers")
+
+    n = _publish_gig_ids(db, venue_id, ids)
+    return {"ok": True, "published": n}
+
+
+@router.post("/api/gigs/{gig_id}/unpublish")
+def unpublish_gig(gig_id: int, user=Depends(get_current_user), db=Depends(get_db)):
+    """Pull a published gig back to draft -- only while nobody has engaged.
+
+    Refused once an artist is involved, because un-publishing is not a
+    cancellation: it would make a gig vanish from the calendar of someone
+    who had booked or signalled availability for it, with no notice and no
+    cancellation email. A venue that wants a booked gig gone has three
+    cancellation endpoints for that, all of which tell the artist.
+
+    "Engaged" is any slot held in a committed state, a single-slot winner
+    on `gigs.artist_id`, or any `gig_waitlist` row -- the last because
+    availability rows are the whole point of the new booking mode, and
+    silently retracting a date somebody raised their hand for is the
+    original complaint in reverse.
+    """
+    from backend.utils import check_venue_access
+    row = db.execute(
+        text("SELECT venue_id, artist_id FROM gigs WHERE id = :gid"),
+        {"gid": gig_id}
+    ).mappings().first()
+    if not row:
+        raise HTTPException(404, "Gig not found")
+    check_venue_access(db, row["venue_id"], user.id)
+
+    if row["artist_id"]:
+        raise HTTPException(
+            409, "This gig has a booked artist. Cancel it instead, so the "
+                 "artist is told -- un-publishing would just make it "
+                 "disappear from their calendar.")
+    taken = db.execute(
+        text("""SELECT 1 FROM gig_slots
+                 WHERE gig_id = :gid AND artist_id IS NOT NULL
+                   AND status IN ('booked','pending_contract',
+                                  'awaiting_venue_contract',
+                                  'pending_venue_approval')
+                 LIMIT 1"""),
+        {"gid": gig_id}
+    ).first()
+    if taken:
+        raise HTTPException(
+            409, "An artist is already on this gig. Cancel it instead, so "
+                 "they are told.")
+    waiting = db.execute(
+        text("SELECT COUNT(*) FROM gig_waitlist WHERE gig_id = :gid"),
+        {"gid": gig_id}
+    ).scalar() or 0
+    if waiting:
+        raise HTTPException(
+            409, f"{waiting} artist(s) have already responded to this gig. "
+                 f"Un-publishing would remove it from their calendar with "
+                 f"no explanation — cancel it instead.")
+
+    db.execute(
+        text("UPDATE gigs SET is_draft = 1 WHERE id = :gid AND venue_id = :vid"),
+        {"gid": gig_id, "vid": row["venue_id"]}
+    )
+    db.commit()
+    return {"ok": True}

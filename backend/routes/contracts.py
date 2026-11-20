@@ -2680,6 +2680,14 @@ def book_with_contract(gig_id: int, data: dict, request: Request, user=Depends(g
     """
     from datetime import timedelta
 
+    # 2026-11-20: an unpublished gig is not bookable. This is the third of
+    # the three booking doors CLAUDE.md names, and the one it records as
+    # having been missed before -- it does not carry
+    # `block_gig_if_suspended`, so a gate added by following that call
+    # would have skipped it. Same shared function as the other two.
+    from backend.services.gig_visibility import block_if_draft
+    block_if_draft(db, gig_id, audience="artist")
+
     artist_id = data.get("artist_id") or request.query_params.get("artist_id")
     if not artist_id:
         raise HTTPException(400, "artist_id required")

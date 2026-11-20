@@ -221,6 +221,13 @@ class Gig(Base):
     repertoire = Column(String)
 
     status = Column(String, default="open")
+    # 2026-11-20: draft gigs. 0 = published, 1 = the venue is still
+    # curating and nothing artist-facing may show it. Mirrored here by
+    # hand, per CLAUDE.md -- this file tracks db.py:setup_database()
+    # manually and the two drift silently when only one is updated.
+    # `default=0` matches the DDL, so a row created through the ORM is
+    # published, exactly like one created by the raw INSERT.
+    is_draft = Column(Integer, default=0)
 
     artist_type = Column(String)
     band_formats = Column(String)

@@ -17,6 +17,7 @@ from pathlib import Path
 from backend.services.notification_service import format_time_12hr
 from backend.services.email_dispatch import format_email_date
 from backend.email_service import BLAST_OFF_DEFAULTS
+from backend.services.gig_visibility import published_sql as _gv_pub
 logger = logging.getLogger("gigsfill.scheduler")
 
 DB_PATH = Path(__file__).parent.parent / "backend.db"
@@ -820,6 +821,10 @@ def process_open_gig_notifications(cursor, smtp_config, notification_key):
               -- release or exhaustion → Open to All), hold_status is
               -- NULL again and blasts can fire normally.
               AND (g.hold_status IS NULL OR g.hold_status NOT IN ('active', 'exhausted'))
+              -- And drafts (2026-11-20): an unpublished gig must not
+              -- be blasted to anybody. Rule lives in
+              -- services/gig_visibility.py.
+              """ + _gv_pub("g") + """
               AND g.id NOT IN (
                   SELECT gig_id FROM gig_email_log
                   WHERE notification_key = ?
@@ -1430,6 +1435,10 @@ def process_radius_blast(cursor, smtp_config):
               -- their still-open slots need to be radius-blasted.
               -- Skip held gigs — see explanation in process_open_gig_notifications.
               AND (g.hold_status IS NULL OR g.hold_status NOT IN ('active', 'exhausted'))
+              -- And drafts (2026-11-20): an unpublished gig must not
+              -- be blasted to anybody. Rule lives in
+              -- services/gig_visibility.py.
+              """ + _gv_pub("g") + """
               AND g.id NOT IN (
                   SELECT gig_id FROM gig_email_log WHERE notification_key = 'radius_blast'
               )
