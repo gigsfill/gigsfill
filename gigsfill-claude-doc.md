@@ -8,6 +8,22 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-20a (the Delete confirmation was rendering inside a hidden container; Repertoire is required to save a gig):**
+
+  **1. *"clicking Delete button first time, nothing happens, i have to click it a second time for it to delete."*** Delete is a two-click confirm by design — the first click injects a panel (what happens afterwards, a reason box, and who gets notified when anyone is booked), the second applies it. That panel is appended to **`#gigArtistInfo`**, which is `display:none` in the page and is set back to `none` by the open-gig modal path, because there are no booked artists to describe. The booked-gig paths flip it to `block`; the delete handler appended into it without checking. So on an **unbooked** gig the whole dialog rendered invisibly and the button read as dead — and that is also why every cancellation of a *booked* gig has always shown it correctly.
+
+  The only feedback the first click gave was the button label, which had just become "Delete Event" → "Delete Gig": two words apart. The container is now shown, the panel is scrolled into view (a panel below the fold and one that never rendered are indistinguishable from the chair, and the modal is taller than the screen as soon as a gig has a few slots), and the second click reads "Confirm Delete".
+
+  Nothing was wrong with the mechanism underneath: `:checked` ignores visibility, so the pre-checked "Delete Gig Entirely" was read correctly and the gig really was deleted. Nobody could see what they were confirming.
+
+  **2. Repertoire is required to SAVE a gig, and is not pre-ticked.** The owner: *"new gigs, no they shouldn't be pre selected. but, the user should be forced to choose at least one like the other options."* Three sites, the same three Lineup and Styles use — the inline per-row hint, the save-time alert, and `_gigReadyForHold`. Both requirement sites keep a **`has_rep_pills` guard**: a row drawn by a stale cached page has no repertoire pills on screen, and requiring an answer there is unsatisfiable. Not pre-selected for a reason beyond preference — a default nobody chose would quietly filter the blast, since a gig tagged `Covers` stops reaching an originals-only act. This requirement was added, removed and reinstated inside a day; what makes it safe now is the backfill, so an existing gig opens with an answer already ticked.
+
+  **3. A correction worth recording, because it changes how this file should be read.** Earlier the same day I wrote that the repertoire message the owner hit while deleting was an inline hint and *"never blocked anything"*. That was wrong, and the mechanism is the useful part: **`_isLiveBandSlotValid` feeds a capture-phase `mousedown` listener that calls `preventDefault()` + `stopPropagation()` on every click outside an invalid slot** — its own comment says *"Save button, Cancel, other modals — all dead."* A field in that predicate does not warn; it makes the **Delete button stop working**, with no message explaining why Delete in particular did nothing. That is the literal cause of *"i can't delete the gig"*.
+
+  So Repertoire is required to save and **deliberately absent from that lock**. `tests/test_repertoire.py:test_repertoire_is_NOT_in_the_hard_click_LOCK` fails for anyone who tidies up the apparent inconsistency between `_isLiveBandSlotValid` and `_updateLiveBandSlotError`, and a sibling test pins that neither validator is reachable from the delete handler. **Still latent and not fixed here:** a gig with no lineup or no styles traps Delete the same way. Not reachable today (both have been required since before any gig existed, so every stored gig has them), but the lock is the blunt instrument to watch.
+
+  Four mutants, all caught: repertoire into the lock, the panel left hidden, the pills guard dropped, the hint order regressed. Full suite 2796 passed. `venue.create-gigs.js?v=285`.
+
 - **2026-11-19q (Edit Gig never showed the Repertoire it had saved; deleting an empty gig is not a cancellation):**
 
   Two reports from the owner while Brittney was working on Wolfe Canyon, and they are the same mistake twice: a side effect scoped on one side of a feature and not the other.
