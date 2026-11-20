@@ -386,6 +386,92 @@ def test_finalize_can_be_limited_to_some_gigs(db, aztec, no_mail):
     assert _rows(db, id=960)[0]["source"] == "availability"
 
 
+def test_a_second_finalize_revives_an_exhausted_hold(db, aztec, monkeypatch):
+    """The ordinary second move at a hand-booking venue, and it used to end
+    in an offer nobody could accept.
+
+    Venue finalizes -> the act declines -> `send_next_hold_offer` finds no
+    other `source='hold'` candidate and marks the gig `'exhausted'` -> the
+    venue picks its second choice and finalizes again. The `hold_status`
+    UPDATE guarded on `COALESCE(hold_status,'') = ''`, so it matched
+    nothing, the gig stayed `'exhausted'`, and the offer email went out
+    anyway. Every acceptance path requires `'active'`: the email's Accept
+    link renders "Offer no longer active", the in-app banner returns no
+    card, and the modal's Book button refuses. The venue's report said "1
+    offer sent".
+
+    A live `'active'` hold is still never clobbered -- that is what the
+    guard is for, and resetting it would restart a countdown the artist is
+    watching. The test after this one covers that side."""
+    import backend.services.gig_hold as gh
+    sent = []
+    monkeypatch.setattr(gh, "_send_hold_offer_email",
+                        lambda *a, **k: sent.append(k.get("artist_id")))
+
+    vid, gid, sid = aztec["venue"], 901, 952
+    a1, a2 = aztec["head"], aztec["open"]
+    # Both acts must match slot 952 for the second pick to be legal.
+    db.execute(text("""UPDATE gig_slots SET band_formats = 'Duo,Trio,Full Band'
+                       WHERE id = 952"""))
+    db.execute(text("""INSERT INTO gig_waitlist
+                          (id, gig_id, artist_id, source, position)
+                       VALUES (964, 901, :a, 'availability', 0)"""),
+               {"a": a2})
+    db.commit()
+
+    vl.pick(db, vid, gid, a1, slot_id=sid)
+    r1 = vl.finalize(db, vid, gig_ids=[gid])
+    assert len(r1["sent"]) == 1, r1
+    assert db.execute(text("SELECT hold_status FROM gigs WHERE id = :g"),
+                      {"g": gid}).scalar() == "active"
+
+    # The act declines and nobody else is holding, so the gig is exhausted.
+    db.execute(text("""UPDATE gigs SET hold_status = 'exhausted'
+                       WHERE id = :g"""), {"g": gid})
+    db.execute(text("""UPDATE gig_waitlist SET offer_declined = 1
+                       WHERE gig_id = :g AND artist_id = :a"""),
+               {"g": gid, "a": a1})
+    db.commit()
+
+    # Second choice, same slot.
+    vl.pick(db, vid, gid, a2, slot_id=sid)
+    r2 = vl.finalize(db, vid, gig_ids=[gid])
+    assert len(r2["sent"]) == 1, r2
+    assert sent[-1] == a2
+
+    status = db.execute(text("SELECT hold_status FROM gigs WHERE id = :g"),
+                        {"g": gid}).scalar()
+    assert status == "active", (
+        f"hold_status is {status!r}, so the offer that was just sent cannot "
+        f"be accepted by any path -- email link, banner or modal")
+
+
+def test_a_second_finalize_does_not_restart_a_live_offer(db, aztec, monkeypatch):
+    """The other side of the same guard. A gig with an offer in flight keeps
+    `hold_status = 'active'` and its countdown; nothing about the revive
+    above may reach into a hold that is still running."""
+    import backend.services.gig_hold as gh
+    monkeypatch.setattr(gh, "_send_hold_offer_email", lambda *a, **k: None)
+
+    vid, gid, sid = aztec["venue"], 901, 952
+    a1 = aztec["head"]
+    vl.pick(db, vid, gid, a1, slot_id=sid)
+    vl.finalize(db, vid, gig_ids=[gid])
+
+    before = db.execute(
+        text("SELECT hold_status, offer_expires_at FROM gigs g "
+             "JOIN gig_waitlist w ON w.gig_id = g.id "
+             "WHERE g.id = :g AND w.artist_id = :a"),
+        {"g": gid, "a": a1}).mappings().first()
+    vl.finalize(db, vid, gig_ids=[gid])
+    after = db.execute(
+        text("SELECT hold_status, offer_expires_at FROM gigs g "
+             "JOIN gig_waitlist w ON w.gig_id = g.id "
+             "WHERE g.id = :g AND w.artist_id = :a"),
+        {"g": gid, "a": a1}).mappings().first()
+    assert dict(before) == dict(after), (before, after)
+
+
 def test_finalizing_twice_sends_nothing_the_second_time(db, aztec, no_mail):
     """Idempotent by construction: the flip removes the row from
     `picks_for_venue`'s own predicate, so a double-click or two venue

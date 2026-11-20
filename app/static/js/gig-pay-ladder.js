@@ -489,11 +489,47 @@
      gig_pay.save_slot_ladder), which is what keeps that push working. */
   function payload() {
     var rows = document.querySelectorAll("#slotList .slot-row");
+    var sawBoxes = false;
     for (var i = 0; i < rows.length; i++) {
+      if (!rows[i].querySelector(".slot-pay-rung[data-rung]")) continue;
+      /* THE FIRST ROW THAT SHOWS BOXES DECIDES, even when it prices
+         nothing. This used to be "the first row that HAS a ladder", and
+         once a row could abstain (2026-11-20: an all-mirror row returns
+         null), the gig's ladder started coming from whichever LATER row
+         answered -- the headliner's.
+
+         What that cost, on a cardless two-slot night both priced at $150
+         where the venue types $400 into slot 2's Full Band box: the gig
+         ladder became Solo/Duo/Trio $150 + Full Band $400, slot 1 stored
+         no rungs of its own, and `gig_pay.ladder_for` fell back to the
+         gig's -- so a full band booking the OPENER was paid $400. It is
+         the 2026-11-16 two-band bug inverted: `save_slot_ladder` protects
+         the headliner from the opener, and nothing protected the opener
+         from the headliner.
+
+         Slot 2 keeps its figures regardless: `getSlotData` attaches each
+         row's own `rowLadder` and `save_slot_ladder` stores whatever
+         differs from the gig's. */
+      sawBoxes = true;
       var ladder = rowLadder(rows[i]);
-      if (ladder) return { pay_ladder: ladder };
+      return ladder ? { pay_ladder: ladder } : { pay_ladder: {} };
     }
-    return {};
+    /* Fee boxes on screen that price NOTHING is a statement: the venue has
+       cleared the ladder, or every box is only mirroring the flat pay. Send
+       the empty dict so `gig_pay.save_ladder` writes NULLs.
+
+       2026-11-20, the owner: *"Draft gig on Dec 1, can't change pay to TBD,
+       doesn't save values when reopening..."* Returning a bare {} here --
+       which is what this did -- meant "say nothing", so the backend left
+       the old rungs in place and the gig went on quoting them. There was no
+       way to un-price a gig from this form at all.
+
+       A form showing NO boxes still says nothing, and that distinction is
+       the reason this is not simply always `{pay_ladder: ...}`: a DJ slot,
+       a Door Split slot, or a slot with no lineup ticked has no opinion
+       about the ladder, and must not wipe one the venue set on a day when
+       the slot looked different. */
+    return sawBoxes ? { pay_ladder: {} } : {};
   }
 
   /* Fill the rungs from a gig being edited, so opening an existing tiered

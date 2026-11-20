@@ -324,10 +324,20 @@ def test_the_modal_collects_a_ladder_per_slot():
         {{Trio: "300", "Full Band": "400"}},
       ].map(function (ladder) {{
         return {{
+          // `querySelector` because `payload()` asks each row whether it is
+          // SHOWING fee boxes at all (2026-11-20): boxes that price nothing
+          // mean "clear the ladder", while no boxes mean "say nothing". A
+          // fake that cannot answer that makes this test fail for the wrong
+          // reason -- the same way the missing `removeAttribute` did.
+          querySelector: function (sel) {{
+            if (sel.indexOf("slot-pay-rung") === -1) return null;
+            return Object.keys(ladder).length ? {{}} : null;
+          }},
           querySelectorAll: function (sel) {{
             if (sel.indexOf("slot-pay-rung") === -1) return [];
             return Object.keys(ladder).map(function (k) {{
-              return {{ value: ladder[k], getAttribute: function () {{ return k; }} }};
+              return {{ value: ladder[k], getAttribute: function () {{ return k; }},
+                        removeAttribute: function () {{}} }};
             }});
           }}
         }};
@@ -342,7 +352,8 @@ def test_the_modal_collects_a_ladder_per_slot():
       console.log(JSON.stringify({{
         gig: w.payload(),
         perSlot: rows.map(w.rowLadder),
-        noRungs: w.rowLadder({{querySelectorAll: function () {{ return []; }}}})
+        noRungs: w.rowLadder({{querySelector: function () {{ return null; }},
+                               querySelectorAll: function () {{ return []; }}}})
       }}));
     """
     res = subprocess.run(["node", "-e", script], capture_output=True,

@@ -460,9 +460,34 @@ def finalize(db, venue_id, gig_ids=None):
                 # running". Same predicate, and it keeps the drift guard
                 # from having to learn an exception -- loosening that
                 # test to accommodate one line is how it stops working.
+                # `'exhausted'` is included on purpose, and leaving it out
+                # was a silent dead end (2026-11-20). The sequence is the
+                # ordinary second move at a hand-booking venue: the venue
+                # finalizes, the act declines, `send_next_hold_offer` finds
+                # no other `source='hold'` candidate and marks the gig
+                # `'exhausted'`, and the venue picks its second choice and
+                # finalizes again. This UPDATE then matched nothing, so the
+                # gig stayed `'exhausted'` while the offer email went out --
+                # and EVERY acceptance path requires `'active'`: the email's
+                # Accept link renders "Offer no longer active", the in-app
+                # banner returns no card, and the modal's Book button
+                # refuses. The report said "1 offer sent", which it had
+                # been, to an artist who could not take it.
+                #
+                # The guard is now belt-and-braces rather than
+                # load-bearing, and that is worth saying so nobody hunts
+                # for the test: `hold_status` only ever holds '', 'active'
+                # or 'exhausted', and all three want to end up 'active'
+                # here. Dropping the WHERE clause entirely is an EQUIVALENT
+                # mutant -- it survives `tests/test_venue_lineup.py` because
+                # there is no observable difference, not because the suite
+                # is thin. It stays because it states the intent, and
+                # because a fourth value (a cancelled or completed hold)
+                # would make it load-bearing again.
                 text("""UPDATE gigs SET hold_status = 'active'
                         WHERE id = :gid
-                          AND COALESCE(hold_status, '') = ''"""),
+                          AND (COALESCE(hold_status, '') = ''
+                               OR hold_status = 'exhausted')"""),
                 {"gid": p["gig_id"]}
             )
             db.commit()

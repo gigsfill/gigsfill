@@ -1219,6 +1219,19 @@ def _send_hold_offer_email(db, gig_id: int, artist_id: int, token: str, is_remin
         if (slot.get("deal_type") or "flat").lower() == "door":
             pct = int(slot.get("door_pct") or 0)
             return f"{eff_fmt} + {pct}% door"
+        # TBD when nothing states a figure (2026-11-20). This is the one
+        # email the whole pick-then-finalize feature exists to send -- the
+        # venue's private invitation to an act it chose by hand -- and it
+        # was quoting "$0" for a gig with no price set, because
+        # `_effective_pay_for_artist` ends in `float(slot.pay or 0)` like
+        # every other money path.
+        #
+        # Checked BEFORE `quote_for_artist`, not after: that function
+        # returns None on a gig with no ladder, and the `or eff_fmt`
+        # fallback below is exactly what turned the absence into "$0".
+        if (_gp.flat_cents_or_none(dict(gig), dict(slot)) is None
+                and not _gp.has_ladder(dict(gig), dict(slot))):
+            return _gp.PAY_TBD
         # Per-lineup pricing: this is an offer addressed to ONE artist, so
         # quote the rung they would be paid rather than the gig's flat
         # figure. The override is recovered the same way the blast does it
@@ -1228,6 +1241,9 @@ def _send_hold_offer_email(db, gig_id: int, artist_id: int, token: str, is_remin
         _q_pay, _ = _gp.quote_for_artist(
             dict(gig), dict(artist or {}), slot_row=dict(slot),
             override_dollars=(eff if eff > _base else None))
+        # `_q_pay` may itself be PAY_TBD -- a gig that prices only Full
+        # Band quotes TBD to a solo act -- and that must survive, which
+        # `or` does since it is a non-empty string.
         return _q_pay or eff_fmt
 
     # Build the slots table rows for the offer card

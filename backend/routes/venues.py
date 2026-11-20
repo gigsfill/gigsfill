@@ -39,7 +39,18 @@ def create_venue(data: dict, user=Depends(get_current_user), db=Depends(get_db))
     try:
         default_pay_float = float(default_pay_str)
         default_pay_dollars = int(default_pay_float)
-        default_pay_cents = int((default_pay_float - default_pay_dollars) * 100)
+        # `round`, not `int` (2026-11-20). Binary float is already short of
+        # the decimal the venue typed -- 300.07 arrives as 300.0699999... --
+        # so truncating the cents stored 6 instead of 7. Verified against the
+        # real schema: $300.07 in, 300/6 out; $250.29 -> 28; $100.57 -> 56.
+        # The PUT path binds the two integers the form already sends and has
+        # always been right, so creation and editing disagreed about the
+        # figure that then prefills every gig this venue posts.
+        default_pay_cents = round((default_pay_float - default_pay_dollars) * 100)
+        # A rounded 100 is a whole dollar, not a hundred cents.
+        if default_pay_cents >= 100:
+            default_pay_dollars += default_pay_cents // 100
+            default_pay_cents = default_pay_cents % 100
     except:
         default_pay_dollars = 0
         default_pay_cents = 0

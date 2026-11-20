@@ -1113,6 +1113,40 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   // Format a (dollars, cents) pair into the "X,XXX.YY" string shown in
   // the slot-pay-amount input.
+  /* A stored pay figure, split into the (dollars, cents) STRINGS that
+     `addSlotRow` passes to `_formatPayAmount` -- or a pair of EMPTY strings
+     when nothing is stored, which is what puts TBD in the field.
+
+     2026-11-20, the owner: *"Draft gig on Dec 1, can't change pay to TBD,
+     doesn't save values when reopening..."* -- and they were right twice
+     over. Four call sites each opened with `parseFloat(slot.pay) || 0`, and
+     `parseFloat(null)` is NaN, so a slot with NO price stored arrived here
+     as a hard zero. `_formatPayAmount` never saw the absence, rendered
+     "0.00", and the venue read that as their clearing having been thrown
+     away. It had not been: the NULL was in the database the whole time.
+     Only the way back in was lying.
+
+     Zero stays zero -- a charity night is a real price. Only the ABSENCE
+     becomes empty. */
+  function _payParts(value) {
+    // `null`, not '': `addSlotRow`'s own defaults are '' and mean "the
+    // caller said nothing, so prefill from the venue's Default Pay". An
+    // existing slot stored as TBD is saying something -- it is saying
+    // there is no price -- and must NOT be re-prefilled from a standing
+    // rate it was deliberately cleared of. '' and null look alike and are
+    // opposite instructions; see the `_given` check in `addSlotRow`.
+    if (value === null || value === undefined || value === '') {
+      return { dollars: null, cents: null };
+    }
+    const n = parseFloat(value);
+    if (isNaN(n)) return { dollars: null, cents: null };
+    const whole = Math.floor(n);
+    return {
+      dollars: formatWithCommas(whole.toString()),
+      cents: Math.round((n - whole) * 100).toString().padStart(2, '0')
+    };
+  }
+
   function _formatPayAmount(dollars, cents) {
     // NOTHING GIVEN is the only empty answer, and it is not the same as a
     // zero. 2026-11-20, the owner: "for blank pay fields show TBD" --
@@ -1212,8 +1246,15 @@ document.addEventListener("DOMContentLoaded", async () => {
       }
     }
     
-    const useDollars = payDollars || defaultPay.dollars;
-    const useCents = payCents || defaultPay.cents;
+    // '' means the caller said NOTHING (a brand-new slot) -> prefill from
+    // the venue's standing Default Pay. `null` means the caller said there
+    // is NO price (an existing slot stored as TBD) -> leave it empty. And
+    // '0' is a figure, which is why this is not a truthiness test: `'0' ||
+    // default` keeps the zero only because the string is truthy, and that
+    // has been load-bearing by accident since the pill took one input.
+    const _given = v => v !== '' && v !== undefined;
+    const useDollars = _given(payDollars) ? payDollars : defaultPay.dollars;
+    const useCents = _given(payCents) ? payCents : defaultPay.cents;
     // Pay pill now uses ONE input ("X,XXX.YY"). Build initial value from
     // the dollars/cents pair the caller passed in.
     const useAmount = _formatPayAmount(useDollars, useCents);
@@ -4903,9 +4944,8 @@ async function renderCalendar() {
             slots.forEach(s => { if (s.id == null && s.slot_id != null) s.id = s.slot_id; });
             if (slots && slots.length > 0) {
               for (const slot of slots) {
-                const payVal = parseFloat(slot.pay) || 0;
-                const payD = formatWithCommas(Math.floor(payVal).toString());
-                const payC = Math.round((payVal % 1) * 100).toString().padStart(2, '0');
+                const _pp = _payParts(slot.pay);
+                const payD = _pp.dollars, payC = _pp.cents;
                 addSlotRow(slot.start_time, slot.end_time, payD, payC,
                            slot.artist_type || '',
                            slot.band_formats || '',
@@ -5152,9 +5192,8 @@ async function renderCalendar() {
 
     // Helper: for booked slots, lock artist type/styles/lineup — only time+pay editable
     function addBookedSlotRow(slot) {
-      const pay = parseFloat(slot.pay) || 0;
-      const payD = Math.floor(pay).toString();
-      const payC = Math.round((pay - Math.floor(pay)) * 100).toString().padStart(2, '0');
+      const _pp = _payParts(slot.pay);
+      const payD = _pp.dollars, payC = _pp.cents;
       addSlotRow(slot.start_time, slot.end_time, payD, payC,
         slot.artist_type || gig.artist_type || '',
         slot.band_formats || gig.band_formats || '',
@@ -5228,9 +5267,8 @@ async function renderCalendar() {
           addBookedSlotRow(slot);
         } else {
           // Open slot: full editable
-          const pay = parseFloat(slot.pay) || 0;
-          const payD = Math.floor(pay).toString();
-          const payC = Math.round((pay - Math.floor(pay)) * 100).toString().padStart(2, '0');
+          const _pp = _payParts(slot.pay);
+          const payD = _pp.dollars, payC = _pp.cents;
           addSlotRow(slot.start_time, slot.end_time, payD, payC,
             slot.artist_type || gig.artist_type || '',
             slot.band_formats || gig.band_formats || '',
@@ -5244,9 +5282,8 @@ async function renderCalendar() {
         }
       });
     } else {
-      const pay = parseFloat(gig.pay) || 0;
-      const payD = Math.floor(pay).toString();
-      const payC = Math.round((pay - Math.floor(pay)) * 100).toString().padStart(2, '0');
+      const _pp = _payParts(gig.pay);
+      const payD = _pp.dollars, payC = _pp.cents;
       addSlotRow(gig.start_time, gig.end_time, payD, payC, gig.artist_type || '', gig.band_formats || '', gig.styles || '',
                  'flat', 0, 0, 0, null, gig.repertoire || '');
     }

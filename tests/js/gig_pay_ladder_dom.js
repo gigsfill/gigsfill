@@ -237,8 +237,12 @@ process.on('exit', () => {
   ok('card off: the flat pay field is still the one editable price',
      payBox(w4).shown === '200' && payBox(w4).editable === true,
      JSON.stringify(payBox(w4)));
+  // `{pay_ladder:{}}`, not a bare `{}`: both mean the gig stores no rungs,
+  // but the empty dict CLEARS any it already had, which is what lets a
+  // venue get back to one flat price. A bare {} means "say nothing" and was
+  // the reason a ladder could not be un-priced at all.
   ok('card off: mirrored fees are not a ladder',
-     JSON.stringify(w4.gfGigPay.payload()) === '{}',
+     JSON.stringify(w4.gfGigPay.payload()) === '{"pay_ladder":{}}',
      JSON.stringify(w4.gfGigPay.payload()));
 
   // 6a. editing the flat pay moves the mirrored boxes with it -- or the
@@ -250,7 +254,8 @@ process.on('exit', () => {
      rungs(w4).join(' ') === 'Solo=350 Duo=350 Trio=350 Full Band=350',
      rungs(w4).join(' '));
   ok('card off: still no ladder after editing the flat pay',
-     JSON.stringify(w4.gfGigPay.payload()) === '{}');
+     JSON.stringify(w4.gfGigPay.payload()) === '{"pay_ladder":{}}',
+     JSON.stringify(w4.gfGigPay.payload()));
 
   // 6a2. typing into ONE box ends the mirroring for the row: from there it
   //      behaves exactly as a rate-card venue's has since 2026-11-15.
@@ -388,7 +393,7 @@ process.on('exit', () => {
      ph(wz).join(' ') === 'Solo=TBD Duo=TBD Trio=TBD Full Band=TBD',
      ph(wz).join(' '));
   ok('nothing set: nothing is saved as a price',
-     JSON.stringify(wz.gfGigPay.payload()) === '{}',
+     JSON.stringify(wz.gfGigPay.payload()) === '{"pay_ladder":{}}',
      JSON.stringify(wz.gfGigPay.payload()));
   ok('nothing set: the flat field stays editable, not a $0 range',
      wz.document.querySelector('.slot-pay-range') === null &&
@@ -411,8 +416,9 @@ process.on('exit', () => {
      rungs(wc).join(' ') === 'Solo=0 Duo=0 Trio=0 Full Band=0',
      rungs(wc).join(' '));
   ok('a charity night is still one flat price, not a ladder',
-     JSON.stringify(wc.gfGigPay.payload()) === '{}' &&
-     payBox(wc).editable === true, JSON.stringify(payBox(wc)));
+     JSON.stringify(wc.gfGigPay.payload()) === '{"pay_ladder":{}}' &&
+     payBox(wc).editable === true,
+     JSON.stringify(wc.gfGigPay.payload()) + ' ' + JSON.stringify(payBox(wc)));
 
   // 6h. A rate-card cell of zero is a fee the venue SET -- "I pay solos
   //     nothing" is a policy, however unusual -- so it shows, and it is not
@@ -464,6 +470,96 @@ process.on('exit', () => {
        a.dispatchEvent(new wz4.Event('input', { bubbles: true }));
        return rungs(wz4).join(' ') === 'Solo=300 Full Band=300';
      })(), rungs(wz4).join(' '));
+
+  // ── clearing the ladder ──────────────────────────────────────────────
+  //
+  // 2026-11-20, the owner: "Draft gig on Dec 1, can't change pay to TBD,
+  // doesn't save values when reopening..." `payload()` returned a bare {}
+  // when no row priced anything, and {} means "say nothing" to
+  // `gig_pay.save_ladder` -- which then left the old rungs in place. There
+  // was no way to un-price a gig from this form.
+  //
+  // So: boxes on screen that price nothing -> {pay_ladder: {}} (clear).
+  // No boxes at all -> {} (say nothing).
+  let wc1 = await boot('Live Band', ['Solo', 'Full Band'], '200', CARD);
+  ok('a priced row still sends its rungs',
+     JSON.stringify(wc1.gfGigPay.payload()) ===
+       '{"pay_ladder":{"Solo":"200","Full Band":"400"}}',
+     JSON.stringify(wc1.gfGigPay.payload()));
+
+  // Clear both boxes by hand, the way a venue would.
+  Array.from(wc1.document.querySelectorAll('.slot-pay-rung')).forEach(i => {
+    i.value = '';
+    i.dispatchEvent(new wc1.Event('input', { bubbles: true }));
+  });
+  ok('emptying every box clears the ladder',
+     JSON.stringify(wc1.gfGigPay.payload()) === '{"pay_ladder":{}}',
+     JSON.stringify(wc1.gfGigPay.payload()));
+
+  // A row whose boxes only MIRROR the flat pay is not a ladder either, and
+  // saying so is how a venue gets back to one flat price.
+  let wc2 = await boot('Live Band', LINEUPS, '200', OFF_CARD);
+  ok('a row of mirrors clears the ladder',
+     JSON.stringify(wc2.gfGigPay.payload()) === '{"pay_ladder":{}}',
+     JSON.stringify(wc2.gfGigPay.payload()));
+
+  // No boxes on screen: the form has no opinion. This is the case that
+  // must NOT send an empty ladder, or a DJ slot would wipe the rungs a
+  // venue set while the slot was a band.
+  let wc3 = await boot('DJ', [], '200', CARD);
+  ok('a slot with no fee boxes says nothing',
+     JSON.stringify(wc3.gfGigPay.payload()) === '{}',
+     JSON.stringify(wc3.gfGigPay.payload()));
+  let wc4 = await boot('Live Band', [], '200', CARD);
+  ok('a band slot with no lineup ticked says nothing',
+     JSON.stringify(wc4.gfGigPay.payload()) === '{}',
+     JSON.stringify(wc4.gfGigPay.payload()));
+
+  // ── the opener must not inherit the headliner's fee ──────────────────
+  //
+  // The money bug this suite exists to stop, in its newest form. `payload()`
+  // used to return the first row that HAD a ladder; once an all-mirror row
+  // could abstain (the 2026-11-20 mirroring rule), the GIG's ladder started
+  // coming from whichever later row answered -- the headliner's -- and the
+  // opener, storing no rungs of its own, fell back to it. A full band
+  // booking a $150 opener was paid the headliner's $400.
+  let wo = await boot('Live Band', LINEUPS, '150', OFF_CARD);
+  const listO = wo.document.getElementById('slotList');
+  const extraO = wo.document.createElement('div');
+  extraO.innerHTML = rowHtml('Live Band', LINEUPS, '150');
+  listO.appendChild(extraO.firstChild);
+  await new Promise(r => setTimeout(r, 10));
+  const rowsO = wo.document.querySelectorAll('.slot-row');
+  ok('two cardless rows: both start as mirrors',
+     rowsO.length === 2 &&
+     wo.document.querySelectorAll('.slot-pay-rung').length === 8,
+     rowsO.length + ' rows');
+
+  // The venue prices ONLY the headliner's full band.
+  const hdr = rowsO[1].querySelector('.slot-pay-rung[data-rung="Full Band"]');
+  hdr.value = '400';
+  hdr.dispatchEvent(new wo.Event('input', { bubbles: true }));
+
+  ok('the gig ladder comes from slot 1, which prices nothing',
+     JSON.stringify(wo.gfGigPay.payload()) === '{"pay_ladder":{}}',
+     JSON.stringify(wo.gfGigPay.payload()));
+  ok('and the headliner keeps its own figures',
+     JSON.stringify(wo.gfGigPay.rowLadder(rowsO[1])) ===
+       '{"Solo":"150","Duo":"150","Trio":"150","Full Band":"400"}',
+     JSON.stringify(wo.gfGigPay.rowLadder(rowsO[1])));
+  ok('the opener still prices nothing of its own',
+     wo.gfGigPay.rowLadder(rowsO[0]) === null,
+     JSON.stringify(wo.gfGigPay.rowLadder(rowsO[0])));
+
+  // And when slot 1 IS the priced one, the gig takes its ladder as before.
+  let wo2 = await boot('Live Band', LINEUPS, '150', OFF_CARD);
+  const op = wo2.document.querySelector('.slot-pay-rung[data-rung="Trio"]');
+  op.value = '275';
+  op.dispatchEvent(new wo2.Event('input', { bubbles: true }));
+  ok('slot 1 pricing something still sets the gig ladder',
+     JSON.stringify(wo2.gfGigPay.payload()) ===
+       '{"pay_ladder":{"Solo":"150","Duo":"150","Trio":"275","Full Band":"150"}}',
+     JSON.stringify(wo2.gfGigPay.payload()));
 
   // ── the hover text ───────────────────────────────────────────────────
   //

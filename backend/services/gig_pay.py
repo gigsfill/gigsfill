@@ -1314,7 +1314,26 @@ def save_ladder(db, gig_id, venue_id, data, artist_type=None):
     Precedence: an explicit `pay_ladder` in the payload, else a snapshot of
     the venue's rate card, else nothing at all -- which leaves a flat gig
     priced by `pay`, exactly as before this existed.
+
+    **An explicitly EMPTY `pay_ladder` CLEARS the rungs** (2026-11-20). The
+    owner: *"Draft gig on Dec 1, can't change pay to TBD, doesn't save
+    values when reopening..."* -- and the ladder was the half of that no
+    amount of work on the pay field could have fixed. This function
+    early-returned on an empty ladder, so emptying every fee box ran no
+    UPDATE at all: a silent no-op, and the gig kept rungs it had been given
+    by an earlier version of the editor. Gig 775 sat on four $800 rungs with
+    `pay IS NULL`, so `has_ladder` was true and `range_text` answered
+    "$800.00" for a night the venue had cleared.
+
+    The key's PRESENCE is the signal, not its truthiness:
+      * absent  -> "I am not talking about the ladder", so a create
+                   snapshots the rate card and an edit leaves it alone.
+      * {}      -> "there is no ladder", so all four rungs go to NULL.
+    `gig-pay-ladder.js:payload()` sends the empty dict only when the form
+    is SHOWING fee boxes that price nothing; a form with no boxes at all
+    (not a Live Band slot, or Door Split) still says nothing.
     """
+    explicit = isinstance(data, dict) and "pay_ladder" in data
     ladder = clean_payload(data if isinstance(data, dict) else {})
     if ladder:
         # Every rung priced, so no lineup has to be re-derived later from a
@@ -1322,6 +1341,11 @@ def save_ladder(db, gig_id, venue_id, data, artist_type=None):
         # a complete ladder (blanks from the venue's Default Pay), which is
         # the same reading applied one layer up.
         ladder = complete_ladder(ladder)
+    elif explicit:
+        # Clear. NULL and not 0: NULL is the absence of a price, 0 is a
+        # charity night, and writing zeros here would leave the gig
+        # claiming to price every lineup at free.
+        ladder = {col: None for col in LADDER_COLUMNS}
     else:
         at = artist_type
         if at is None and isinstance(data, dict):

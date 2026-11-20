@@ -388,6 +388,47 @@ function _flashSaved() {
   });
 }
 
+/* Show or hide the Line-up tab (Phase 3). The tab exists only for a venue
+   that books its own line-up -- hidden rather than disabled, because for
+   every other venue there is nothing to pick: artists book directly and no
+   availability rows are ever written.
+
+   2026-11-20: this used to live INSIDE `loadVenueEmailNotifications`, which
+   is called from exactly one place -- the `tabName === 'emailcenter'` branch
+   of `switchTab`. So on a fresh page load the button stayed `display:none`,
+   and the only way to reach the screen Phase 3 was built for was to open
+   Settings in that same pageload and come back. A reload hid it again. The
+   hands-on venue the whole phase exists for could not find it.
+
+   Called from three places now, which is the point: page load (so it is
+   there without a detour), the Settings load (so it agrees with the toggle
+   it is driven from), and the toggle's own save (so turning the preference
+   on reveals the tab immediately instead of after a reload). */
+function _revealLineupTab(show) {
+  const el = _el('lineupTabBtn');
+  if (el) el.style.display = show ? '' : 'none';
+}
+
+/* Ask the server, once, on page load. Deliberately its own tiny fetch
+   rather than piggy-backing on the Settings payload: the whole defect was
+   that the reveal depended on a screen the venue had not opened. */
+async function _syncLineupTabOnLoad() {
+  const vid = window.venueId
+    || new URLSearchParams(window.location.search).get('venue_id');
+  if (!vid) return;
+  try {
+    const v = await fetch(`/api/venues/${vid}`, { credentials: 'include' });
+    if (!v.ok) return;
+    const data = await v.json();
+    _revealLineupTab(String(data.booking_mode || '') === 'venue_books');
+  } catch (e) {
+    // Leave it hidden. A venue that books its own line-up sees the tab a
+    // moment later from Settings; a venue that does not must never see it.
+    console.error('lineup tab sync failed:', e);
+  }
+}
+document.addEventListener('DOMContentLoaded', _syncLineupTabOnLoad);
+
 async function loadVenueEmailNotifications(venueId) {
   // Block saves during load so onchange handlers don't overwrite DB values
   window._emailNotifLoaded = false;
@@ -467,8 +508,7 @@ async function loadVenueEmailNotifications(venueId) {
       // hidden rather than disabled, because for every other venue
       // there is nothing to pick: artists book directly and no
       // availability rows are ever written.
-      const _ltab = _el('lineupTabBtn');
-      if (_ltab) _ltab.style.display = _vbooks ? '' : 'none';
+      _revealLineupTab(_vbooks);
       // Fee absorption defaults OFF — opting in costs the venue money,
       // so it must be an explicit choice, never a default they inherit.
       const _abs = _el('venue_absorbs_artist_fee');
@@ -570,6 +610,10 @@ async function saveVenueBookingMode() {
     });
     if (res.ok) {
       _flashSaved();
+      // Reveal (or hide) the tab now, not on the next reload. Before this
+      // the venue ticked "Book my own line-up", saw "Saved", and had no new
+      // screen to go to.
+      _revealLineupTab(el.checked);
     } else {
       console.error('Save booking_mode failed:', res.status, await res.text());
     }

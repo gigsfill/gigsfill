@@ -400,3 +400,298 @@ def test_both_slot_time_sync_sites_are_fixed():
     for expr in sites:
         assert expr.strip() == "times[2]", (
             f"a coercion crept back into the slot-time sync: {expr!r}")
+
+
+def test_an_unpriced_slot_reopens_empty_not_as_zero():
+    """2026-11-20, the owner: *"Draft gig on Dec 1, can't change pay to TBD,
+    doesn't save values when reopening..."*
+
+    Both halves of that were one defect, and it was on the way IN, not the
+    way out. The save had been storing NULL correctly all along; four
+    `addSlotRow` call sites each opened with `parseFloat(slot.pay) || 0`,
+    and `parseFloat(null)` is NaN, so a slot with no price arrived as a hard
+    zero. `_formatPayAmount` never saw the absence, rendered "0.00", and the
+    venue read that as their clearing having been thrown away.
+
+    Four sites is the number CLAUDE.md warns about for this feature, so they
+    now share one `_payParts`, and this test drives it for every shape a
+    stored figure can take."""
+    import json
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        pytest.skip("node not available")
+    probe = r"""
+      const fs = require('fs');
+      const src = fs.readFileSync('app/static/js/venue.create-gigs.js', 'utf8');
+      const grab = (n) => {
+        const i = src.indexOf('function ' + n);
+        if (i < 0) { console.error(n + ' is gone'); process.exit(2); }
+        return src.slice(i, src.indexOf('\n  }', i) + 4);
+      };
+      const pre = 'function formatWithCommas(x){return String(x)'
+        + '.replace(/\\B(?=(\\d{3})+(?!\\d))/g,",");}';
+
+      // The composition is EXTRACTED, not reimplemented. The first version
+      // of this probe hardcoded its own copy of addSlotRow's `_given` test
+      // and of the venue default, so two mutations of the real code
+      // survived: the test could not see them. Pull the actual statements
+      // out of the file instead.
+      const pick = (startPat, endPat) => {
+        const i = src.indexOf(startPat);
+        if (i < 0) { console.error('missing: ' + startPat); process.exit(2); }
+        const j = src.indexOf(endPat, i);
+        if (j < 0) { console.error('unterminated: ' + startPat); process.exit(2); }
+        return src.slice(i, j + endPat.length);
+      };
+      // addSlotRow's own three lines that choose stored-vs-default.
+      const chooser = pick('const _given =', 'defaultPay.cents;');
+      // getDefaultSlotPay, which decides whether a venue HAS a default.
+      const defaults = grab('getDefaultSlotPay');
+
+      const mk = (venueData) => new Function(
+        pre + grab('_payParts') + grab('_formatPayAmount') + defaults
+        + 'var venueData=' + JSON.stringify(venueData) + ';'
+        + ';return function(stored, isNew){'
+        + ' var defaultPay = getDefaultSlotPay();'
+        + ' var p = isNew ? {dollars:"",cents:""} : _payParts(stored);'
+        + ' var payDollars = p.dollars, payCents = p.cents;'
+        + ' ' + chooser
+        + ' return _formatPayAmount(useDollars, useCents);};')();
+      const noDefault = mk({default_pay_dollars: 0, default_pay_cents: 0});
+      const withDefault = mk({default_pay_dollars: 200, default_pay_cents: 0});
+      const probeOne = (f) => ({
+        new_slot:    f(null, true),
+        stored_tbd:  f(null, false),
+        stored_zero: f(0, false),
+        stored_str0: f('0', false),
+        stored_800:  f(800, false),
+        stored_cents: f(200.5, false),
+        stored_big:  f(10000, false),
+        stored_junk: f('abc', false),
+      });
+      console.log(JSON.stringify({
+        no_default: probeOne(noDefault),
+        with_default: probeOne(withDefault),
+      }));
+    """
+    res = subprocess.run(["node", "-e", probe], capture_output=True,
+                         text=True, timeout=60)
+    assert res.returncode == 0, res.stderr
+    got = json.loads(res.stdout)
+    nd, wd = got["no_default"], got["with_default"]
+
+    # A brand-new slot takes the venue's standing Default Pay, or nothing
+    # when the venue has none. This is the case '' is reserved for.
+    assert nd["new_slot"] == "", nd
+    assert wd["new_slot"] == "200.00", wd
+
+    # A slot STORED as unpriced stays unpriced -- at BOTH venues. The
+    # stored absence has to beat the standing default, or a venue with a
+    # Default Pay could never clear one gig: every reopen would put the
+    # figure back and the venue would be right to call that "doesn't save".
+    assert nd["stored_tbd"] == "", nd
+    assert wd["stored_tbd"] == "", wd
+
+    # A stored ZERO is a price (a charity night) and survives as one.
+    for d in (nd, wd):
+        assert d["stored_zero"] == "0.00", d
+        assert d["stored_str0"] == "0.00", d
+
+    # Real figures round-trip unchanged, commas and cents included.
+    for d in (nd, wd):
+        assert d["stored_800"] == "800.00", d
+        assert d["stored_cents"] == "200.50", d
+        assert d["stored_big"] == "10,000.00", d
+        # Unparseable reads as absent rather than as the junk itself.
+        assert d["stored_junk"] == "", d
+
+
+def _js_code_lines(src):
+    """`src` with comment-only lines dropped.
+
+    Because a grep over a 252KB file matches the CODE and the PROSE ABOUT
+    the code equally well, and the prose here quotes the exact defect by
+    name. This is the fifth test in this repo to have matched its own
+    documentation; `tests/test_booking_mode.py:_code_only` is the Python
+    equivalent and exists for the same reason.
+
+    LINE-based, deliberately. The first attempt was a character scanner
+    that also stripped string literals, and it desynced on the first JS
+    regex literal containing a quote (`/'/`) -- it then ate real code and
+    reported every pattern absent, which is a test that passes by being
+    blind. Line filtering cannot do that: the worst it can do is leave a
+    comment in, which fails loudly instead.
+    """
+    kept, in_block = [], False
+    for line in src.splitlines():
+        t = line.strip()
+        if in_block:
+            # A /* ... */ block's continuation lines are indented prose and
+            # start with no marker at all, which is how the first version of
+            # this filter kept them -- and the block right above `_payParts`
+            # quotes the defect verbatim, so the test matched its own
+            # explanation.
+            if "*/" in t:
+                in_block = False
+            continue
+        if t.startswith("//"):
+            continue
+        if t.startswith("/*") or t.startswith("*"):
+            if t.startswith("/*") and "*/" not in t:
+                in_block = True
+            continue
+        kept.append(line)
+    return "\n".join(kept)
+
+
+def test_every_slot_row_reopen_site_goes_through_one_helper():
+    """There were four, which is the number CLAUDE.md names for this
+    feature's write sites, and all four had the same coercion. A fifth
+    added later with the same shape would reintroduce the bug on one path
+    only -- the hardest kind to notice."""
+    js = _js_code_lines(
+        (ROOT / "app/static/js/venue.create-gigs.js").read_text())
+    assert "parseFloat(slot.pay) || 0" not in js, (
+        "a slot-pay read still coerces an absent figure to zero")
+    assert "parseFloat(gig.pay) || 0" not in js, (
+        "a gig-pay read still coerces an absent figure to zero")
+    # Every addSlotRow call that passes a stored figure uses the helper.
+    assert js.count("_payParts(") >= 5, (
+        "expected the four reopen sites plus the definition")
+
+
+# ── clearing a ladder ─────────────────────────────────────────────────
+
+def test_an_empty_ladder_clears_the_rungs(db):
+    """2026-11-20, the owner: *"Draft gig on Dec 1, can't change pay to TBD,
+    doesn't save values when reopening..."*
+
+    The ladder was the half of that no amount of work on the pay field could
+    have fixed. `save_ladder` early-returned on an empty ladder, so emptying
+    every fee box ran no UPDATE at all -- a silent no-op. Gig 775 sat on
+    four $800 rungs with `pay IS NULL`, so `has_ladder` was true and
+    `range_text` answered "$800.00" for a night the venue had cleared. There
+    was no way to un-price a gig from the form.
+
+    The key's PRESENCE is the signal, not its truthiness. Absent means "I am
+    not talking about the ladder"; `{}` means "there is no ladder"."""
+    db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
+                    "email, password_hash, is_admin) VALUES "
+                    "(9930, 'C', 'L', 'clear@example.com', 'x', 'false')"))
+    db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name) "
+                    "VALUES (9930, 9930, 'Clearable Room')"))
+    db.execute(text("""INSERT INTO gigs (id, venue_id, date, pay, status,
+                              is_multi_slot, artist_type, band_formats,
+                              pay_solo, pay_duo, pay_trio, pay_full_band)
+                       VALUES (9930, 9930, '2099-08-08', NULL, 'open', 1,
+                               'Live Band', 'Solo,Duo,Trio,Full Band',
+                               80000, 80000, 80000, 80000)"""))
+    db.commit()
+
+    cols = "pay_solo, pay_duo, pay_trio, pay_full_band"
+    read = lambda: dict(db.execute(  # noqa: E731
+        text(f"SELECT {cols} FROM gigs WHERE id = 9930")).mappings().first())
+
+    # Gig 775's exact shape: rungs with no flat figure behind them.
+    before = read()
+    assert before["pay_full_band"] == 80000
+    assert gp.has_ladder(before) is True
+    assert gp.range_text({**before, "artist_type": "Live Band",
+                          "band_formats": "Solo,Duo,Trio,Full Band",
+                          "pay": None}) == "$800.00"
+
+    # NO key: says nothing. The rungs must survive -- an edit that never
+    # mentions the ladder must not wipe one.
+    gp.save_ladder(db, 9930, 9930, {"title": "unrelated edit"})
+    db.commit()
+    assert read() == before, "an edit that said nothing about pay wiped it"
+
+    # EMPTY key: says there is no ladder.
+    gp.save_ladder(db, 9930, 9930, {"pay_ladder": {}})
+    db.commit()
+    after = read()
+    assert all(v is None for v in after.values()), after
+    # NULL, not 0: zeros would leave the gig pricing every lineup at free.
+    assert gp.has_ladder(after) is False
+    assert gp.range_text({**after, "artist_type": "Live Band",
+                          "band_formats": "Solo,Duo,Trio,Full Band",
+                          "pay": None}) is None
+    row = {**after, "pay": None}
+    assert format_pay_summary_with_sign(row) == gp.PAY_TBD
+
+    # And a real ladder still writes.
+    gp.save_ladder(db, 9930, 9930, {"pay_ladder": {"Full Band": "500"}})
+    db.commit()
+    assert read()["pay_full_band"] == 50000
+
+
+def test_the_editor_sends_an_empty_ladder_only_when_it_shows_empty_boxes():
+    """The backend reads the key's presence, so the form has to be precise
+    about when it sends one. A slot showing NO fee boxes -- a DJ, a Door
+    Split slot, a slot with no lineup ticked -- has no opinion about the
+    ladder and must not wipe one the venue set on a day the slot looked
+    different."""
+    import json
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        pytest.skip("node not available")
+    script = ROOT / "tests/js/gig_pay_ladder_dom.js"
+    res = subprocess.run(["node", str(script)], capture_output=True,
+                         text=True, timeout=120)
+    if "Cannot find module 'jsdom'" in (res.stderr or ""):
+        pytest.skip("jsdom not installed")
+    assert res.returncode == 0, res.stdout[-3000:] + res.stderr[-2000:]
+    # The DOM suite owns the cases; this just refuses to let it be skipped
+    # silently, which is how a vacuous pass would look.
+    assert "clears the ladder" in res.stdout, (
+        "the DOM suite no longer covers clearing a ladder")
+
+
+# ── the cents a venue typed ───────────────────────────────────────────
+
+@pytest.mark.parametrize("typed,dollars,cents", [
+    # The reported shapes: binary float arrives short of the decimal, so
+    # `int()` truncated the cents by one. 300.07 is 300.0699999... in
+    # binary, and `int(0.0699999 * 100)` is 6.
+    ("300.07", 300, 7),
+    ("250.29", 250, 29),
+    ("100.57", 100, 57),
+    # Unchanged cases.
+    ("0", 0, 0),
+    ("200", 200, 0),
+    ("200.5", 200, 50),
+    ("150.00", 150, 0),
+    ("1234.99", 1234, 99),
+    # A rounded 100 is a whole dollar, not a hundred cents.
+    ("99.995", 100, 0),
+])
+def test_a_venues_default_pay_keeps_the_cents_it_typed(typed, dollars, cents):
+    """Both creation paths truncated instead of rounding, so a venue that
+    typed $300.07 was stored at $300.06 -- and that figure then prefills
+    every gig they post, which is what the artist is advertised and what the
+    venue is charged. The PUT path binds the two integers the form already
+    sends and has always been right, so creation and editing disagreed.
+
+    The arithmetic is tested rather than the route, because both routes run
+    the same three lines and the next copy should fail this too."""
+    import re as _re
+    srcs = {
+        "auth.signup": (ROOT / "backend/routes/auth.py").read_text(),
+        "venues.create_venue": (ROOT / "backend/routes/venues.py").read_text(),
+    }
+    for name, src in srcs.items():
+        assert "default_pay_cents = round(" in src, (
+            f"{name} no longer rounds the cents")
+        assert "default_pay_cents = int((default_pay_float" not in src, (
+            f"{name} truncates the cents again")
+
+    # And the arithmetic itself, exactly as both paths run it.
+    f = float(typed)
+    d = int(f)
+    c = round((f - d) * 100)
+    if c >= 100:
+        d += c // 100
+        c = c % 100
+    assert (d, c) == (dollars, cents), f"{typed} -> {d}/{c}"

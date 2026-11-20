@@ -8,6 +8,57 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-20n (five audits; a money regression from the same day, and the Line-up tab nobody could reach):**
+
+  Five parallel audits of Phases 0–3, signup, and the TBD work. Everything below was reproduced by running the real functions, not by reading them. The fixes in this entry are the subset that was blocking or costing money; **the rest is listed at the end and is not fixed.**
+
+  ### The worst of it was my own, from earlier the same day
+
+  **A cardless two-slot night paid the opener the headliner's fee.** `gig-pay-ladder.js:payload()` returned "the first row that HAS a ladder". 20j made an all-mirror row return `null`, so once row 1 could abstain, the GIG's ladder started coming from whichever later row answered — the headliner's — and the opener, storing no rungs of its own, fell back to it through `ladder_for`. Two slots both at $150, venue types $400 into slot 2's Full Band box: the opener was advertised "$150.00 – $400.00" and **a full band booking it was paid $400**. It is the 2026-11-16 two-band bug inverted — `save_slot_ladder` protects the headliner from the opener and nothing protected the opener from the headliner. Now **the first row that SHOWS boxes decides, even when it prices nothing**; slot 2 keeps its own figures via `save_slot_ladder` regardless. Unreachable before 15:24 that day, reachable at every cardless venue after it, which the code's own comment says is nearly every new one.
+
+  ### Two things made the feature unusable
+
+  **The Line-up tab was effectively unreachable.** `#lineupTabBtn` was revealed inside `loadVenueEmailNotifications`, which is called from exactly one place: the `tabName === 'emailcenter'` branch of `switchTab`. So on a fresh load the button stayed `display:none`, and the only route to Phase 3's screen was to open **Settings** in that same pageload and come back — a reload hid it again. The hands-on venue the whole phase exists for could not find it. Now `_revealLineupTab` is called from three places: page load (its own small fetch, deliberately not piggy-backed on a screen the venue may never open), the Settings load, and the toggle's own save — so ticking "Book my own line-up" reveals the tab immediately instead of after a reload.
+
+  **A second Finalize sent an offer nobody could accept.** The ordinary second move at a hand-booking venue: finalize → the act declines → `send_next_hold_offer` finds no other `source='hold'` candidate and marks the gig `hold_status='exhausted'` → the venue picks its second choice and finalizes again. The UPDATE guarded on `COALESCE(hold_status,'') = ''`, matched nothing, and the gig stayed `'exhausted'` while the email went out — and **every** acceptance path requires `'active'`: the email's Accept link renders "Offer no longer active", the in-app banner returns no card, the modal's Book button refuses. The report said "1 offer sent", which it had been, to an artist who could not take it. Now `'exhausted'` revives. Noted in the code: with only three possible values the guard is belt-and-braces, and dropping the WHERE clause entirely is an **equivalent** mutant — it survives the suite because there is no observable difference, not because the suite is thin.
+
+  ### The rest of this entry's fixes
+
+  * **A gig's ladder could not be cleared.** `save_ladder` early-returned on an empty ladder, so emptying every fee box ran no UPDATE: a silent no-op. Gig 775 sat on four $800 rungs with `pay IS NULL`, so `has_ladder` was true and `range_text` answered "$800.00" for a night the venue had cleared. **This was the real half of the owner's report** — *"Draft gig on Dec 1, can't change pay to TBD"* — and no amount of work on the pay field could have fixed it. The key's PRESENCE is the signal now: absent means "I am not talking about the ladder" (a create still snapshots the rate card), `{}` means "there is no ladder". `payload()` sends the empty dict only when the form is SHOWING boxes that price nothing; a form with no boxes (a DJ slot, Door Split, no lineup ticked) still says nothing and cannot wipe rungs set on a day the slot looked different.
+  * **An unpriced slot reopened as $0.00** — the other half of the same report, and the reason the owner read their clearing as not having saved. The NULL was in the database the whole time; only the way back in was lying. Four `addSlotRow` call sites each opened with `parseFloat(slot.pay) || 0`, and `parseFloat(null)` is NaN, so an unpriced slot arrived as a hard zero. All four share one `_payParts` now, which returns `null` (not `''`) for an absence — because `''` is `addSlotRow`'s own "the caller said nothing, prefill from Default Pay", and a slot stored as TBD is saying the opposite. Without that distinction a venue WITH a Default Pay could never clear one gig.
+  * **The hold offer email quoted $0** for a gig with no price — the one email the pick-then-finalize feature exists to send. `gig_hold._pay_label` now answers TBD, checked *before* `quote_for_artist` because that returns None on a laddered-less gig and the `or eff_fmt` fallback is exactly what produced the "$0".
+  * **Both venue-creation paths truncated the cents a venue typed.** `int((f - int(f)) * 100)`: $300.07 stored 300/**06**, $250.29 → 28, $100.57 → 56, because binary float arrives short of the decimal. The PUT path binds the two integers the form already sends and had always been right, so creation and editing disagreed about the figure that prefills every gig. `round` now, with a carry for a rounded 100.
+
+  ### Found, verified, and NOT fixed — the backlog, worst first
+
+  Each was reproduced by running code. None is fixed in this entry.
+
+  1. **`contracts.py:_get_effective_pay_str`** prints `$0` for a NULL pay *and* for a real zero, and three of its five call sites pass no `lineup`, so on a laddered gig the stored, signed body says `$0` while the preview says `$800.00`. It also never reads `slot.pay` — only `gig["pay"]` — so on a multi-slot gig the contract states the headliner's fee on the opener's contract. Worst remaining item: it is a signed document.
+  2. **A date added to a recurring series never gets the gig's ladder.** The series-extend INSERT has no rung columns and `save_ladder` loops only the gigs read *before* the new rows exist, so the ladder lands on slot 1 — where it permanently shadows the rate-card push, which is verbatim the failure `save_slot_ladder`'s docstring forbids. Reachable at Wolfe Canyon (16 recurring laddered gigs).
+  3. **A typed ZERO rung poisons `complete_ladder`** (`min()` picks it as the base, then the `base <= 0` guard fills nothing), so the gig stores a PARTIAL ladder — the one shape the surfaces disagree about: `range_text` says TBD, the modal says `$0.00`, the contract says `$0`.
+  4. **`gig_modal.py:832/1044`** still price through `base_pay_cents`, so the TBD branches added to `gig-modal.js` are dead code and the modal says `$0.00` one click from a blast that says TBD. Backend-only fix: `rung_cents_or_none`.
+  5. **Every artist-facing blast says `$0`** for a TBD gig: `scheduler.py:1114`, `gigs.py:8264`, `open_gig_digest.py:838/980`. And `scheduler.py:296` / `payout_scheduler.py:2297` have **no `$`-eating rule**, so fixing those senders without adding it converts five `$0.00`s into five `$TBD`s.
+  6. **`waitlist.py:853/1343`** hand `format_slot_pay_summary` a pre-coerced `float(gig.pay or 0)`, which defeats the chokepoint — the only call sites of eight that do.
+  7. **`email_dispatch`** booking / gig-edited / approval emails print `$0.00`, and several fall a charity slot's zero through to the gig figure (`float(slot['pay'] or gig['pay'] or 0)`) — telling an artist $200 for a free night. `:1303` hardcodes the `$` inside `slots_html`, which is HTML-safe and so unreachable by the strip.
+  8. **`pick`'s clash guard is blind to a finalized pick** (`AND w.source='availability'`), so two acts can hold live offers for one slot. The natural trigger is finalize → silence → pick someone else.
+  9. **`leave_waitlist` fires the cancellation blast** and tells the venue its waitlist is exhausted when an artist withdraws *availability* — the gate/sender shape again, one frame further out.
+  10. **No sender consults `booking_mode`**, so a hand-booking venue's dates are blasted with a "Book This Gig Now" CTA that `block_direct_booking` then refuses.
+  11. **An artist who marks availability can never un-mark it** — the button renders disabled and the row is filtered out of "My Waitlists".
+  12. **`scheduler.py:2375`** deletes tonight-local waitlist rows from ~16:00 Pacific (UTC `date('now','localtime')` on a UTC droplet), including a finalized offer's row and the venue's `picked_at` decisions. Its sibling 480 lines up does it correctly.
+  13. **Queue position and total count rows the sender will never offer** — four copies (`waitlist.py:125/426`, `gig_modal.py:619/629`) missed by the Jun 2026 fix.
+  14. **`_flag_zero_pay_booking`'s flat-$0 branch is dead code** — `gigs.py:797` returns before the flag at `:807`, so the "flat $0 pay" reason is unreachable and **20m's claim that it covers this case is false**. Second consequence: a flat TBD booking at a full-service venue creates no transaction row at all, so GigsFill collects $0 rather than the $10 minimum its own comment promises.
+  15. **`finalize` reports "sent" on the DB flip, not delivery**, and a delivery failure is unrecoverable: the row is already flipped, so `picks_for_venue` no longer matches it and the UI's "Try Finalize again" is false.
+  16. **`_why_not_sendable` omits the `artists.deleted_at` check its own docstring and 20i both claim.**
+  17. **`apply_card_to_open_gigs` filters on `date('now')`** — UTC, so saving a rate card after ~4pm Pacific silently skips the gig playing tonight local.
+  18. **`band_splits.py:122` reads `slot["lineup"]`; the column is `booked_lineup`.** `SELECT *`, so `.get` returns None and the ledger divides the gig's base instead of the booked rung ($300 not $400).
+  19. **A Live Band can be created via the API with no `repertoire`**, and the client-side lock meant to be the backstop toggles CSS classes (`page-locked`, `blink`) **no stylesheet defines** — so the artist ticks a box, nothing saves, and nothing tells them why.
+  20. **Stripe Connect is required to accept a hold offer**, unconditionally, with no free-trial or self-pay exemption — so a ticketing venue's hand-picked act must open a bank account to accept an offer that moves $0.
+  21. **A 409 in `create_gig` is re-raised as a 500** (`"500: Failed to create gig: 409: ..."`).
+  22. **Two comments in `gig-pay-ladder.js` (`_rungsOf`, `load`) still assert 20k's reversed "a zero rung is absent" rule** above code that correctly treats zero as a price.
+  23. `picks_for_venue` has no date/status/deleted filter, so the confirm dialog can name a passed date with no row on screen to un-pick. `unapplied_gigs` is counted while the card is switched off. `backend/routes/scheduler.py` is still a dead 164KB duplicate that doubles every grep hit.
+
+  Doc sections updated: this changelog.
+
 - **2026-11-20m (TBD reaches the artist: "pay everywhere just says tbd"; plus the nginx advisory):**
 
   The owner, asked whether a figure-less gig should be bookable:
