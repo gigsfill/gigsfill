@@ -8,6 +8,35 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-20f (no ACH venue could ever be charged; and a platform bug was striking the venue for it):**
+
+  From production, reported as a side note: *"venue demo is using bank account, not credit card"* — with Stripe's `The PaymentMethod provided (us_bank_account) is not allowed for this PaymentIntent`.
+
+  **The cause.** `ach.payment_method_types(db)` existed, was documented as *"to offer a venue on a SetupIntent"*, and was called from exactly one place — that SetupIntent. All **five** `PaymentIntent.create` calls in the backend passed nothing, and **Stripe defaults that to `["card"]`**. So the platform let a venue attach a bank account and then refused to charge it, by every path.
+
+  Worth being precise about why this survived: everything *downstream* of the charge had been built and tested — the `charge_processing` hold, the `payment_intent.succeeded` settlement webhook, the payout gate, `ach.py` itself and its test file. The charge was the single step a bank account had never actually reached. This is the shape the "untested branches in the money paths" note already describes: the code was written, reviewed and documented, and the first real user to take the path found it.
+
+  One list now serves **both** ends, which is the only thing that stops them drifting apart again. With ACH off the helper returns `["card"]`, byte-identical to Stripe's default — which is what made it safe to fix all five sites at once rather than one.
+
+  **The worse bug, found while fixing the first.** That `InvalidRequestError` fell into the generic `except Exception`, which calls `_handle_charge_failure` — so it **bumped the venue's strike counter**. Venue Demo sat at 1 of 3, two nightly retries from being suspended and having its artists emailed that its payment had bounced, over a configuration mistake on this side.
+
+  The existing split was already half right — `CardError` is the venue's problem, and `APIConnectionError`/`RateLimitError`/`APIError` are transient and deliberately bump nothing — but the third category was missing: errors that mean **we** sent Stripe something wrong. `InvalidRequestError`, `AuthenticationError` and `PermissionError` are not fixable by a venue, so none may count toward suspending one, and the **operator** is who needs telling (`_send_admin_alert`, the one sender in that module exempt from the template rule because it mails the operator).
+
+  They bump the new **`transactions.platform_error_attempts`** instead, which is also a dimension of the idempotency key. That matters: Stripe caches a failed response under a key for 24h (this module's own Refire note records a `CardError` being replayed), so a retry that bumped *no* counter would reuse the key, replay the cached failure, and the fix would appear not to work.
+
+  Two formatting details that cost time and are worth knowing:
+
+  - The key is built **above** the call, not inline. A parenthesised multi-line value ends with `),`, and `tests/test_statement_descriptor.py` locates charge sites with a non-greedy `PaymentIntent.create\((.*?)\n\s*\)` — so an inner closing paren truncated its view of the call and it reported a missing statement descriptor that was in fact present. A test failing for the wrong reason is one that eventually gets muted.
+  - `payout_scheduler` imports `ach`, not `_ach`. The first cut of the fix used the wrong alias and would have been a `NameError` on the one code path that actually fires.
+
+  **No supported way to clear a wrongful strike.** `POST /api/admin/payments/{txn_id}/refire` *increments* `charge_attempts` (deliberately — it is what freshens the idempotency key). There is no admin action that resets it, so a strike recorded by a platform bug has to be cleared by hand. It stopped mattering here because the deployed fix makes the next retry succeed, so the counter never reaches 3 — but the gap is real and worth an admin control if it recurs.
+
+  **Also fixed, from two reports on the draft work:** a draft gig no longer brings up the blast prompt (*"we don't want to blast anybody cause it's just a draft gig"*) — worse than cosmetic, since that prompt's purpose is to email nearby artists about a gig they cannot see or book, and the server already refused to send it, so the prompt offered an impossible action. Applied to **both** create paths, because the identical fix for HELD gigs had to be applied twice (its own comment: *"same gap as the recurring-create path"*). And the pencil icon left the reminder email's subject and heading.
+
+  **Tests** (in `tests/test_ach.py`): an AST walk asserting **every** `PaymentIntent.create` passes `payment_method_types` — the test that would have caught this, and the one that stops a sixth site shipping with the same hole; another asserting each takes the list from the single helper rather than hard-coding `["card", "us_bank_account"]`, because five copies of a payment-rail list is the Styles-list bug with money attached; one that platform errors never reach `_handle_charge_failure`; one that a card decline still *does* (or nothing ever suspends a dead card); and a handler-ordering check, since a bare `except Exception` above would swallow the new branch. Four mutants caught, including the original bug reintroduced at one site. Full suite **2851 passed**.
+
+  **Still to verify in production:** this will be the first ACH charge the platform has ever actually attempted. On the next sweep the parent should land in `charge_processing` (not `charged`), the child payouts should stay `scheduled`, and the artists should be paid only after the `payment_intent.succeeded` webhook flips the parent — which is the designed behaviour but has never run end to end.
+
 - **2026-11-20e (Phase 0's venue UI, and the forgotten-draft alert):**
 
   The other half of 20d, plus something the owner asked for unprompted while it was being built: *"also think about alerting venue user if they forget they put gigs draft and never published"*. That failure is silent and expensive — a venue believes its calendar is live while every artist sees nothing, and finds out when the room is empty.
