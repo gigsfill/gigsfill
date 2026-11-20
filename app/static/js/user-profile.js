@@ -1489,9 +1489,20 @@ function closeAddArtistModal() {
  * refuses to save anything while it is unset) or `has_own_equipment`.
  */
 function _modalTaxonomyBox(name, value, label) {
-  return '<label style="display:flex;align-items:center;gap:6px;'
-    + 'cursor:pointer;"><input type="checkbox" name="' + name + '" value="'
-    + String(value).replace(/"/g, '&quot;') + '"><span>'
+  /* The gig modals' pill, shared as `.gf-pill` in `gf-pills.css`.
+   *
+   * 2026-11-20, the owner: *"Let's use the same bubbles we use on the Gig
+   * modals, so user clicks and highlights each bubble, so the look is
+   * consistent, it'll look better on this page too."*
+   *
+   * Same markup as `#slotList .slot-pill`: a label wrapping the checkbox,
+   * selected via `:has(input:checked)`. The input keeps its name and
+   * value, so `submitArtistModal`'s `querySelectorAll('[name=...]:checked')`
+   * reads it exactly as it read the plain boxes -- the save path does not
+   * know this changed. It is visually hidden rather than `display:none`,
+   * which keeps the field tabbable; see the note in `gf-pills.css`. */
+  return '<label class="gf-pill"><input type="checkbox" name="' + name
+    + '" value="' + String(value).replace(/"/g, '&quot;') + '"><span>'
     + String(label).replace(/</g, '&lt;') + '</span></label>';
 }
 

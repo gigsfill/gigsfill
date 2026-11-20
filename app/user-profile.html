@@ -15,6 +15,9 @@
 
   <link href="/app/static/css/mobile.css" rel="stylesheet">
   <link href="/app/static/css/modals.css?v=4" rel="stylesheet">
+  <!-- The gig modals' option pills, shared (2026-11-20). AFTER
+       gigsfill.css, whose `.field label` rule it has to undo. -->
+  <link href="/app/static/css/gf-pills.css?v=1" rel="stylesheet">
   <style>
     .profile-container {
       max-width: var(--container-max);
@@ -799,7 +802,11 @@
 
   <!-- ADD ARTIST MODAL -->
   <div id="addArtistModal" class="modal-overlay" style="display: none;">
-    <div class="modal-content" style="max-width: 550px;">
+    <!-- 700px, not 550: the owner asked for the Styles row to sit on one
+         line ("If you need to widen this modal to fit the Styles on one
+         line, do it"), and eight pills measure ~540px against the 486px
+         the old width left inside .modal-content's 32px padding. -->
+    <div class="modal-content" style="max-width: 700px;">
       <div class="modal-header">
         <h3>Add New Artist</h3>
         <button class="modal-close" onclick="closeAddArtistModal()">&times;</button>
@@ -843,13 +850,11 @@
              Order is the platform's: Lineup -> Repertoire -> Styles. -->
         <div id="modal_lineupField" class="field" style="display: none;">
           <label class="required">Lineup (select at least one)</label>
-          <div id="modal_lineupOptions"
-               style="display:flex;gap:16px;flex-wrap:wrap;margin-top:8px;"></div>
+          <div id="modal_lineupOptions" class="gf-pill-row"></div>
         </div>
         <div id="modal_repertoireField" class="field" style="display: none;">
           <label class="required">Repertoire (select at least one)</label>
-          <div id="modal_repertoireOptions"
-               style="display:flex;gap:16px;flex-wrap:wrap;margin-top:8px;"></div>
+          <div id="modal_repertoireOptions" class="gf-pill-row"></div>
           <div id="modal_tributeToWrap" class="field"
                style="display:none;margin-top:8px;">
             <input type="text" id="modal_tributeTo" maxlength="120"
@@ -858,13 +863,12 @@
         </div>
         <div id="modal_bandFormatsField" class="field" style="display: none;">
           <label class="required">Styles (select at least one)</label>
-          <div id="modal_stylesOptions"
-               style="display:flex;gap:16px;flex-wrap:wrap;margin-top:8px;"></div>
+          <div id="modal_stylesOptions" class="gf-pill-row"></div>
         </div>
         <div class="field">
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
             <input type="checkbox" id="modal_hasOwnEquipment">
-            <span>We bring our own PA / equipment</span>
+            <span>We have our own sound equipment</span>
           </label>
           <!-- Unreachable from this modal until 2026-11-20, while the
                signup page had it. A venue slot with
@@ -1127,7 +1131,7 @@
        client. Must load BEFORE user-profile.js, which renders the
        Add Artist modal's checkboxes from it. -->
   <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-  <script src="/app/static/js/user-profile.js?v=33"></script>
+  <script src="/app/static/js/user-profile.js?v=34"></script>
   <script src="/app/static/js/user-affiliate.js?v=14"></script>
   <script src="/app/static/js/band-calendar.js?v=43"></script>
   <script>

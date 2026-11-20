@@ -286,7 +286,79 @@ function fillArtist(win, name) {
       .every(id => w.document.getElementById(id).style.display === 'none');
   })());
 
+  // 8. The pills: the gig modals' bubble, and the SAME save path.
+  //
+  //    2026-11-20, the owner: *"Let's use the same bubbles we use on the
+  //    Gig modals, so user clicks and highlights each bubble, so the look
+  //    is consistent."*
+  //
+  //    What matters here is that the markup changed and the read did not:
+  //    `submitArtistModal` finds the ticked values with
+  //    `querySelectorAll('[name=...]:checked')`, which works on a hidden
+  //    input inside a label exactly as it worked on a visible box. So this
+  //    ticks pills and then checks what is POSTED.
+  const pills = (id) => Array.from(
+    w.document.querySelectorAll('#' + id + ' label'));
+  ok('every option is a .gf-pill, like the gig modal',
+     ['modal_lineupOptions', 'modal_repertoireOptions', 'modal_stylesOptions']
+       .every(id => pills(id).length > 0 &&
+                    pills(id).every(l => l.className === 'gf-pill')),
+     '| ' + pills('modal_stylesOptions').map(l => l.className).join(','));
+  ok('each pill wraps its own checkbox, so the label toggles it',
+     pills('modal_stylesOptions').every(l => {
+       const cb = l.querySelector('input[type="checkbox"]');
+       return cb && cb.name === 'modal_artist_style' && !!cb.value;
+     }));
+  ok('the three rows are .gf-pill-row',
+     ['modal_lineupOptions', 'modal_repertoireOptions', 'modal_stylesOptions']
+       .every(id => w.document.getElementById(id).className === 'gf-pill-row'));
+  ok('the page loads the shared pill stylesheet', (() => {
+    const hrefs = Array.from(w.document.querySelectorAll('link[rel=stylesheet]'))
+      .map(l => l.getAttribute('href') || '');
+    return hrefs.some(h => h.indexOf('gf-pills.css') !== -1);
+  })());
+
+  //    Tick three pills and create: the values have to arrive.
+  //    Back to Live Band first -- the check above left the type on DJ, and
+  //    `submitArtistModal` only collects these three for a Live Band.
+  w.document.getElementById('modal_artistType').value = 'Live Band';
+  w.toggleModalBandFormats();
+  w.document.getElementById('modal_artistName').value = 'The Pill Test';
+  w.document.getElementById('modal_artistCity').value = 'Overland Park';
+  w.document.getElementById('modal_artistState').value = 'KS';
+  const tick = (id, value) => {
+    const cb = Array.from(w.document.querySelectorAll(
+      '#' + id + ' input[type="checkbox"]')).find(c => c.value === value);
+    cb.checked = true;
+    cb.dispatchEvent(new w.Event('change', { bubbles: true }));
+  };
+  tick('modal_lineupOptions', 'Duo');
+  tick('modal_repertoireOptions', 'Covers');
+  tick('modal_stylesOptions', 'Country');
+  w.document.getElementById('modal_hasOwnEquipment').checked = true;
+  await w.submitArtistModal();
+  await wait(10);
+  const posted = w.calls.filter(c => c.url === '/api/artists').pop();
+  ok('a pill-built artist really posts', !!posted,
+     JSON.stringify(w.calls.map(c => c.url)));
+  const body = posted ? JSON.parse(posted.body) : {};
+  ok('the ticked Lineup pill arrives', body.band_formats === 'Duo', '| ' + body.band_formats);
+  ok('the ticked Repertoire pill arrives', body.repertoire === 'Covers', '| ' + body.repertoire);
+  ok('the ticked Styles pill arrives', body.styles === 'Country', '| ' + body.styles);
+  ok('and the equipment answer still rides along',
+     body.has_own_equipment === true, '| ' + body.has_own_equipment);
+
+  // 9. The equipment checkbox says what the owner asked it to say.
+  //    *"change 'We bring our own PA / equipment' to 'We have our own
+  //    sound equipment'"*
+  const page = fs.readFileSync(PAGE, 'utf8');
+  ok('the equipment checkbox reads "We have our own sound equipment"',
+     page.indexOf('We have our own sound equipment') !== -1 &&
+     page.indexOf('We bring our own PA') === -1);
+
   // The tribute free text follows the tick, as it does in artist.edit.js.
+  w = boot(DEFAULT_ROUTES);
+  await w.openAddArtistModal();
   w.document.getElementById('modal_artistType').value = 'Live Band';
   w.toggleModalBandFormats();
   const trib = Array.from(w.document.querySelectorAll(

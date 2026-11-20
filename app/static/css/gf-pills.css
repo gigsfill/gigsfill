@@ -1,0 +1,111 @@
+/* gf-pill — the click-to-highlight option pill used on the gig modals,
+   available to any page that loads this file.
+
+   2026-11-20, the owner, about the Add New Artist modal: *"Let's use the
+   same bubbles we use on the Gig modals, so user clicks and highlights
+   each bubble, so the look is consistent, it'll look better on this page
+   too."*
+
+   The gig modal's own copy is `#slotList .slot-pill` in
+   `app/venue-create-gigs.html`, where it shares a rule with the recurring
+   day/end-type pills. That block is scoped to ids on that page and is
+   entangled with `modals-legacy.css`'s overrides, so it is left where it
+   is; `tests/test_pill_look_is_one_look.py` pins the figures here against
+   it, so the two cannot drift apart unnoticed.
+
+   SHAPE: `<label class="gf-pill"><input type="checkbox" value="X" hidden>
+   <span>X</span></label>` inside a `.gf-pill-row`. The selected state is
+   `:has(input:checked)`, so toggling is native <label>→<input> behavior
+   with no JS handler, and the hidden checkbox keeps whatever save path
+   already reads `querySelectorAll(':checked')`.
+
+   THE RESETS ARE LOAD-BEARING. `gigsfill.css` gives every `.field label`
+   `display:block`, uppercase and letter-spacing (it is written for the
+   caption above an input), and every bare `input` `width:100%`. A pill is
+   a label and contains an input, so without these it renders as a
+   full-width uppercase block with a styled checkbox leaking out of it.
+   The hard `display:none !important` on the nested input is for the same
+   reason it is in the gig modal: some browsers let the `appearance:none`
+   box win against the `hidden` attribute. */
+
+.gf-pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+  line-height: 1;
+}
+
+.gf-pill {
+  display: inline-flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  justify-content: center;
+  gap: 0 !important;
+  margin: 0 !important;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-muted);
+  font-size: 0.7rem;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  box-sizing: border-box;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+  /* Undo the `.field label` caption styling described above. */
+  text-transform: none !important;
+  letter-spacing: normal !important;
+  width: auto !important;
+}
+
+.gf-pill > span { line-height: 1; }
+
+/* Visually hidden but still FOCUSABLE, which is the one place this file
+   deliberately differs from `#slotList .slot-pill`: that one sets
+   `display:none` on the input, and an input that is not in the layout
+   cannot be tabbed to or toggled with Space. Plain checkboxes could be,
+   so going to pills there quietly cost keyboard users the field. A 1px
+   transparent box cannot leak visibly the way an `appearance:none` box
+   can, so this keeps the look and keeps the keyboard. The gig modal can
+   adopt the same two lines whenever it is next touched. */
+.gf-pill input[type="checkbox"],
+.gf-pill input[type="radio"] {
+  position: absolute !important;
+  opacity: 0 !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  pointer-events: none;
+  appearance: none !important;
+  -webkit-appearance: none !important;
+}
+
+.gf-pill:hover {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.gf-pill:has(input:checked) {
+  background: rgba(124, 107, 255, 0.22);
+  border-color: rgba(124, 107, 255, 0.55);
+  color: #c4b5fd;
+}
+
+/* The focus ring goes on the PILL, because the input it belongs to is the
+   1px box above. Without this a keyboard user can tab through the row with
+   nothing on screen moving. */
+.gf-pill:has(input:focus-visible) {
+  outline: 2px solid rgba(124, 107, 255, 0.75);
+  outline-offset: 1px;
+}
+
+/* The pill is `position:relative` so the 1px input is clipped to it rather
+   than escaping to the nearest positioned ancestor. */
+.gf-pill { position: relative; }

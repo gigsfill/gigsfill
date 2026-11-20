@@ -8,6 +8,24 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-20v (the Add Artist modal uses the gig modals' pills):**
+
+  > *"New artist sign up popup....Let's use the same bubbles we use on the Gig modals, so user clicks and highlights each bubble, so the look is consistent, it'll look better on this page too. If you need to widen this modal to fit the Styles on one line, do it. Then, change 'We bring our own PA / equipment' to 'We have our own sound equipment'"*
+
+  The modal's Lineup / Repertoire / Styles lists were plain checkboxes; they are the gig modals' pill now — a `<label>` wrapping its own hidden checkbox, selected through `:has(input:checked)`, so clicking the bubble toggles it with no JS handler and **the save path is untouched**: `submitArtistModal` finds the ticked values with `querySelectorAll('[name=...]:checked')`, which reads a hidden input inside a label exactly as it read a visible box.
+
+  **Two definitions of the pill, on purpose, and a test holding them together.** The original is `#slotList .slot-pill` in `app/venue-create-gigs.html`: it shares one rule with the recurring day/end-type pills, is scoped to ids on that page, and its `!important` resets are aimed at `modals-legacy.css`. Moving it would mean re-testing the largest surface in the app. The shared one is `.gf-pill` in the new `app/static/css/gf-pills.css`, whose resets are aimed at `gigsfill.css` instead — that file styles every `.field label` as the uppercase caption above an input and every bare `input` at `width:100%`, so without them a pill renders as a full-width uppercase block with a checkbox leaking out of it.
+
+  The resets differ because the two pages inherit from different stylesheets. The **look** must not, and that is what the owner can see, so `tests/test_pill_look_is_one_look.py` pins height, padding, radius, border, background, color, type size and weight — plus the selected purple and the hover — between the two rules, and fails naming both values when one moves. (Confirmed to bite in both directions before it was committed.)
+
+  One deliberate difference: the gig modal sets `display:none` on the nested input, and an input outside the layout cannot be tabbed to or toggled with Space. Plain checkboxes could be, so pills would have quietly cost keyboard users the field. `.gf-pill` hides the input as a 1px transparent box instead — which cannot leak visibly the way an `appearance:none` box can — and puts the focus ring on the pill via `:has(input:focus-visible)`. The gig modal can take the same two lines whenever it is next touched.
+
+  The modal went **550px → 700px**: eight Styles pills measure ~540px, and `.modal-content` spends 32px of padding per side, so 550px left 486px and the row wrapped. The figure is pinned by a test, because a later nudge back down would wrap it again with nothing else looking wrong. Note what no test here can do: jsdom has no layout engine, so that arithmetic was checked in a browser, not asserted.
+
+  The equipment checkbox now reads **"We have our own sound equipment"**.
+
+  Doc sections updated: this changelog.
+
 - **2026-11-20u (the venue can see who it revoked; the Add Artist modal's option lists were empty; Enegren Brewing is gone):**
 
   ### "Preferred Status Revoked/Banned"
