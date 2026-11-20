@@ -6,7 +6,7 @@
  * profile deliberately do not reach it — what the gig advertised stays what it
  * advertised.
  *
- * That is the right behaviour and a silent trap. A venue that buys a PA and
+ * That is the right behavior and a silent trap. A venue that buys a PA and
  * updates its profile has no way to know that next month's residency still
  * says "bring your own", until an artist turns up expecting the old setup.
  * So after a venue saves its room settings, this tells them which upcoming

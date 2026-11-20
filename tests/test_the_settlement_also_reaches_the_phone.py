@@ -768,7 +768,7 @@ def test_the_started_text_rides_the_charge_preference_not_one_of_its_own(night):
 
 
 def test_pref_type_defaults_to_the_templates_own_key(fresh, fanout):
-    """So every existing caller keeps the behaviour it had."""
+    """So every existing caller keeps the behavior it had."""
     db = _session(fresh)
     try:
         svc = ss.SmsService(db)

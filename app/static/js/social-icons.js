@@ -1,7 +1,7 @@
 /**
- * Shared social brand icons + colours.
+ * Shared social brand icons + colors.
  * ===================================
- * 2026-10-01. These SVGs and brand colours lived inline inside
+ * 2026-10-01. These SVGs and brand colors lived inline inside
  * artist-profile.html, which meant venue-profile.html and the redesign
  * prototype each needed their own copy. Extracted so there's one set.
  *
@@ -46,7 +46,7 @@
     var u = String(url || '').trim();
     if (!u) return '';
     // If it already declares a scheme, that scheme must be http(s). Naively
-    // prepending https:// to anything unrecognised turns `javascript:alert(1)`
+    // prepending https:// to anything unrecognized turns `javascript:alert(1)`
     // into `https://javascript:alert(1)` — a safe scheme wrapping a payload,
     // which is not the same as rejecting it.
     if (/^[a-z][a-z0-9+.\-]*:/i.test(u)) {

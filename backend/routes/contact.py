@@ -325,7 +325,7 @@ def _render_thread_for_reply_page(row: dict) -> str:
     as a threaded read-only view above the reply textarea. Rendered
     **newest-first** so the message being responded to sits right
     above the textarea — no scrolling to find what to reply to.
-    Prospect messages are cyan, admin replies are purple; same colour
+    Prospect messages are cyan, admin replies are purple; same color
     coding the admin panel uses."""
     import html as _h
     try:

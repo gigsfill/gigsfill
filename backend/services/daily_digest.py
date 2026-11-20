@@ -124,7 +124,7 @@ def has_anything(d):
     return bool(d["visits"] or d["notify"] or d["leads"] or d["demo_requests"])
 
 
-def _stat(label, value, colour="#111827", note=""):
+def _stat(label, value, color="#111827", note=""):
     """One stat per ROW, number first, then the label.
 
     Was a single-row four-column table with the number stacked over its label.
@@ -138,7 +138,7 @@ def _stat(label, value, colour="#111827", note=""):
     starts at the same x. Left-aligning the figures would stagger the labels
     by the width of the number.
     """
-    dim = "#9ca3af" if not value else colour
+    dim = "#9ca3af" if not value else color
     return (f'<tr>'
             f'<td width="52" style="padding:7px 12px 7px 0;border-bottom:1px solid #f0f1f4;'
             f'text-align:right;font-size:20px;font-weight:700;color:{dim};'
@@ -149,10 +149,10 @@ def _stat(label, value, colour="#111827", note=""):
             + f'</td></tr>')
 
 
-def _section(title, colour, body, footnote=""):
+def _section(title, color, body, footnote=""):
     return (f'<div style="margin:24px 0 0;">'
             f'<div style="font-size:11px;letter-spacing:.07em;text-transform:uppercase;'
-            f'color:{colour};font-weight:700;margin-bottom:8px;">{title}</div>'
+            f'color:{color};font-weight:700;margin-bottom:8px;">{title}</div>'
             f'{body}'
             + (f'<div style="font-size:12px;color:#6b7280;margin-top:7px;line-height:1.5;">'
                f'{footnote}</div>' if footnote else "")
@@ -169,7 +169,7 @@ def build_html(d, site_url="https://gigsfill.com"):
     """The email. Light card in the house style, one stat per line.
 
     Everything readable on a white background: the dark panel this used to
-    use is the one thing mail clients mangle most, inverting some colours and
+    use is the one thing mail clients mangle most, inverting some colors and
     not others, and it was the reason the numbers were unreadable.
     """
     parts = []
@@ -261,7 +261,7 @@ def build_html(d, site_url="https://gigsfill.com"):
 
 <!-- Button: the shape the demo-request emails already use, which renders
      correctly in Zoho. The anchor carries its own background — there is no
-     table and no cell colour — so the coloured area IS the link's padding
+     table and no cell color — so the colored area IS the link's padding
      box and nothing can enlarge it or shift the label inside it. Three
      table-wrapped "bulletproof" variants failed here first: a cell with
      zeroed metrics clipped the label, a height attribute with an ignored

@@ -14,7 +14,7 @@
  * already knew the filter; nothing turned it on and there was no bubble to
  * turn it on with. The two activity rows are the venue's notification and
  * the artist's own, which share a notification_type AND a venue_id -- so
- * the venue centre's filter, which excluded artist-side rows by TYPE, let
+ * the venue center's filter, which excluded artist-side rows by TYPE, let
  * the artist's through and rendered it with Approve/Deny.
  *
  * Run: node tests/js/preferred_request_ui_dom.js   (needs jsdom)

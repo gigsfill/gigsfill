@@ -132,7 +132,7 @@ def request_preferred_artist(
         #
         # 2026-11-17: both rows now carry `entity_type` + `entity_id`, which
         # is what tells the two Activity Centers apart. They share a
-        # `notification_type` AND a `venue_id`, so the venue centre's filter
+        # `notification_type` AND a `venue_id`, so the venue center's filter
         # -- which excluded artist-side rows by TYPE -- let this one through
         # and rendered Approve/Deny on it. A user who owns both sides (the
         # demo venue and a test artist) saw one action as two events, both

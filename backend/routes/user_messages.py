@@ -56,8 +56,8 @@ def body_to_html(text_body: str, color: str = "#4b5563", size: int = 15) -> str:
     a message written with blank lines between paragraphs arrived as one
     run-on block. Real `<p>` and `<br>` survive every client.
 
-    `color`/`size` are arguments because the colour has to live on the
-    `<p>` itself — an inline colour on the paragraph beats anything set on
+    `color`/`size` are arguments because the color has to live on the
+    `<p>` itself — an inline color on the paragraph beats anything set on
     the block around it, so quoted history could not be darkened from the
     outside.
     """

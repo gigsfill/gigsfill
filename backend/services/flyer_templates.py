@@ -30,21 +30,21 @@ W, H = 416, 520
 # sidebar's background presets do, so it stays a normal `_isBg` object the
 # user can swap or clear.
 #
-# A flat colour is the right answer for Poster: it is a printed poster, and
+# A flat color is the right answer for Poster: it is a printed poster, and
 # the thing printed posters have instead of a photograph is one loud ink.
 BG = "/app/static/img/flyer-bg/%s.jpg"
 
 # Palettes kept deliberately few and far apart, so the gallery reads as
-# different *designs* rather than one design in several colours.
+# different *designs* rather than one design in several colors.
 INK = "#0b0d14"
 PAPER = "#f4f1ea"
 ACCENT_VIOLET = "#8b5cf6"
 ACCENT_CYAN = "#06b6d4"
 ACCENT_AMBER = "#f59e0b"
 
-# Two colours per design, and the second one does all the work: a rule, a
+# Two colors per design, and the second one does all the work: a rule, a
 # date, a block, and the tone the photograph is pulled toward. Posters that
-# commit to two colours read from across a room; posters that use five read
+# commit to two colors read from across a room; posters that use five read
 # as a slide. These are far enough apart that the gallery looks like seven
 # designs rather than one design seven times.
 ACID = "#e4ff3d"
@@ -92,7 +92,7 @@ def _text(var, text, *, top, left=0, width=W, size=28, family="Trebuchet MS",
                     "affectStroke": False, "nonScaling": False} if shadow else None),
         # Fabric passes this straight to the 2D context. `screen` makes white
         # type lift off a dark photograph instead of sitting on top of it;
-        # `multiply` lets a block of colour take the photograph's texture
+        # `multiply` lets a block of color take the photograph's texture
         # rather than cover it. It is the difference between layers that have
         # been composited and layers that have been stacked.
         "globalCompositeOperation": blend or "source-over",
@@ -116,11 +116,11 @@ def _text(var, text, *, top, left=0, width=W, size=28, family="Trebuchet MS",
     if var:
         o["_tplVar"] = var
     if var in ("artist_name", "bill"):
-        # The hydrator's legacy behaviour is to swap an `artist_name` textbox
+        # The hydrator's legacy behavior is to swap an `artist_name` textbox
         # for the artist's photo, because in the old single template that one
         # slot meant both, and to force it white with a black outline because
         # old placeholders were faded. These designs declare their photo zones
-        # explicitly and chose their own colours — black type on the amber
+        # explicitly and chose their own colors — black type on the amber
         # poster is the point of the amber poster. This flag opts out of both.
         o["_tplTextOnly"] = True
     if slot is not None:
@@ -301,7 +301,7 @@ def spotlight():
 
     The shape most gig posters take, and the one the whole rebuild was for.
     Three things make it a poster rather than a photo with a caption: the
-    picture is reduced to two colours so the type can sit on it; the name is
+    picture is reduced to two colors so the type can sit on it; the name is
     set in condensed display type large enough to read across a room; and
     everything hangs off one hard left margin.
     """
@@ -492,7 +492,7 @@ def split():
             # fitted into it covers 43% and `markFillsSlot` rejects it, so
             # the one design that could show a band's mark beside their
             # photograph showed type instead. The mark gets a slot its own
-            # shape, centred in the band; the name is positioned separately.
+            # shape, centered in the band; the name is positioned separately.
             _mark("hero", top=160, left=206, width=192, height=86),
             _text("bill", "ARTIST NAME", top=286, left=204, width=196,
                   size=52, family=DISPLAY, fill="#ffffff", align="left",

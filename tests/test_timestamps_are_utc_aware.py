@@ -57,7 +57,7 @@ def test_the_shared_helper_still_handles_every_stored_shape():
     src = UTIL.read_text(encoding="utf-8")
     assert re.search(r"\^\\d\{4\}-\\d\{2\}-\\d\{2\}\$", src), \
         "parseUTC must special-case a bare date so the day cannot shift"
-    assert "'T'" in src or '"T"' in src, "must normalise the space separator"
+    assert "'T'" in src or '"T"' in src, "must normalize the space separator"
     assert "'Z'" in src or '"Z"' in src, "must mark the value as UTC"
 
 

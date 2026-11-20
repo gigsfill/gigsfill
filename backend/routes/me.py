@@ -892,7 +892,7 @@ def _invite_render_email(invitee_email, inviter_first_name, venues, message, sig
     # the platform, it is that a venue they already play is now booking through
     # it — the one fact in this email they can check for themselves.
     #
-    # Nothing here claims a catalogue of venues. There are two at the time of
+    # Nothing here claims a catalog of venues. There are two at the time of
     # writing, so "get discovered by venues near you" would be a promise the
     # product cannot keep, and these go to artists the sender actually knows.
     if is_existing_user:
@@ -981,7 +981,7 @@ def _invite_render_email(invitee_email, inviter_first_name, venues, message, sig
 </table>
 </td></tr></table>
 </body></html>'''
-    # The person and the room together are what an artist recognises — a venue
+    # The person and the room together are what an artist recognizes — a venue
     # name alone could be anyone on staff, and a first name alone could be
     # anyone at all.
     _who = inviter_first_name or "A venue"

@@ -85,7 +85,7 @@
   // ── LOAD ────────────────────────────────────────────────────────────
   async function loadExternalGigs() {
     if (!_artistId) return;
-    // Both at once. The showcases are needed at BUBBLE time -- to colour
+    // Both at once. The showcases are needed at BUBBLE time -- to color
     // the gig and to put the headcount in the hover card -- so fetching
     // them per gig when a modal opens is too late. One request covers the
     // whole calendar; most artists have a handful of showcases.
@@ -189,8 +189,8 @@
     // A showcase that has not found a room yet is NOT a booked gig, and
     // the calendar must not imply it is. It gets its own class -- violet,
     // dashed, pulsing -- plus the word SHOWCASE in the bubble itself.
-    // The word is the part that actually works: colour alone is no use to
-    // a colourblind artist, and this calendar already spends green, red,
+    // The word is the part that actually works: color alone is no use to
+    // a colorblind artist, and this calendar already spends green, red,
     // cyan, blue and amber on other states.
     const gathering = !!sc && sc.status !== 'confirmed';
     d.className = 'gig ext-gig-bubble ' +
@@ -904,7 +904,7 @@
   // would not have been true.
   //
   // Now the server does the matching: `?q=` returns a capped set of
-  // name matches and nothing else, so no page ever holds the catalogue.
+  // name matches and nothing else, so no page ever holds the catalog.
   // Cached per query rather than globally, since each one is small.
   const _venueQueryCache = new Map();
 
@@ -1296,7 +1296,7 @@
     let who = (_artistName || '').trim();
     if (who === 'This artist' || who === '—') who = '';
     // A showcase has no venue, so the TOWN is the title: "Cannons in
-    // Ventura" is what a fan recognises in a text message.
+    // Ventura" is what a fan recognizes in a text message.
     const town = (payload.venue_city || '').trim();
     const title = who ? (town ? `${who} in ${town}` : who) : town;
     const r = await fetch('/api/showcases', {

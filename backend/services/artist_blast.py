@@ -10,7 +10,7 @@ THE RISK, STATED PLAINLY
     carries contracts, verification links and payout notices, and its
     reputation is a shared resource the whole platform depends on. The
     people receiving it never signed up with GigsFill and will not
-    recognise the sender, so a list of strangers would earn spam
+    recognize the sender, so a list of strangers would earn spam
     complaints against everyone.
 
     Hence, in order of importance:
@@ -157,7 +157,7 @@ def default_subject(artist_name):
     """What goes out when the artist does not type one.
 
     The band's name first: it is the only word in the inbox list the
-    recipient recognises. The question last, so it is what survives being
+    recipient recognizes. The question last, so it is what survives being
     truncated on a phone.
     """
     return f"{artist_name} New Gig - Can You Make It?"

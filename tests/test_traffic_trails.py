@@ -241,7 +241,7 @@ def _trails(**kw):
 
 def test_filtering_by_event_type_returns_the_whole_visit(activity):
     """Opening "Gig Clicks" must show the search that led to the click, not
-    the click alone — the surrounding behaviour is the entire point."""
+    the click alone — the surrounding behavior is the entire point."""
     activity.add("s1", "page_view")
     activity.add("s1", "city_search")
     activity.add("s1", "gig_click", data={"venue_name": "The Deck"})

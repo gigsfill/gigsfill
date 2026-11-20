@@ -77,7 +77,7 @@ ended up with `TRIM` on the Python side and not the SQL side.
    both pay and the contract term.
 
 Narrow tables, **not** a JSON column. Reason is specific to this codebase:
-`_PgCompatConn` only rewrites `?` → `%s`; it does not normalise JSON
+`_PgCompatConn` only rewrites `?` → `%s`; it does not normalize JSON
 functions, so SQLite's `json_extract` and Postgres's `->>` would diverge the
 day the Postgres port happens.
 

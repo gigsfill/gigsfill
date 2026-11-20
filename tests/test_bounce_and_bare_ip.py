@@ -83,7 +83,7 @@ def test_a_real_homepage_view_is_untouched():
 
 # ── arriving on a bare IP is never a person ───────────────────────────────
 
-def test_a_literal_address_is_recognised():
+def test_a_literal_address_is_recognized():
     for host in ["64.23.226.121", "151.241.154.238", "127.0.0.1",
                  "::1", "[2001:db8::1]"]:
         assert _is_bare_ip(host), host

@@ -5,7 +5,7 @@
 buttons look uniform and like the rest of the website?"*
 
 They had drifted a long way. Across 68 buttons there were **fourteen**
-background colours (#1a1a2e, #8b5cf6, #059669, #16a34a, #dc2626, #f59e0b,
+background colors (#1a1a2e, #8b5cf6, #059669, #16a34a, #dc2626, #f59e0b,
 #06b6d4, #1d4ed8, #635bff, #7c6bff, #0ea5e9, #7c3aed, #d97706, #f3f4f6),
 seven paddings, two radii, two font weights and three font sizes — every
 template styled its own, because each was written on the day it was needed.
@@ -22,7 +22,7 @@ Two details that are easy to lose:
 * `background-color` is set BEFORE `background-image`, so a client that drops
   CSS gradients (Outlook's Word engine; Gmail in some views) still renders
   brand purple rather than an unstyled link.
-* the primary carries a 1px border in its own gradient-start colour. It is
+* the primary carries a 1px border in its own gradient-start color. It is
   invisible, and it is there so that a primary and a back-out button sitting
   in one row are the same height to the pixel — which is the specific thing
   that made the Accept/Decline pair look homemade.
@@ -87,7 +87,7 @@ def test_the_two_styles_are_byte_identical_everywhere():
             "; ".join(f"{sorted(set(v))[:3]}" for v in variants.values()))
 
 
-def test_a_gradient_that_fails_still_shows_the_brand_colour():
+def test_a_gradient_that_fails_still_shows_the_brand_color():
     """Outlook's Word engine drops background-image. Without a
     background-color BEFORE it, the button renders as plain text on white."""
     for key, style, label in buttons():
@@ -95,7 +95,7 @@ def test_a_gradient_that_fails_still_shows_the_brand_colour():
             continue
         assert "background-color:#8b5cf6" in style, key
         assert style.index("background-color") < style.index("background-image"), \
-            f"{key}: the fallback colour must come first"
+            f"{key}: the fallback color must come first"
 
 
 def test_both_buttons_are_the_same_height():

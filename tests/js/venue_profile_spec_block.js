@@ -60,7 +60,7 @@ console.log('— Arrival: the enum must never reach the page —');
      f({ arrival_time_type: 'no_earlier_than',
          arrival_no_earlier_than_hour: 2,
          arrival_no_earlier_than_period: 'PM' }), 'No Earlier Than 2 PM');
-  eq('a lowercase period is normalised',
+  eq('a lowercase period is normalized',
      f({ arrival_time_type: 'no_earlier_than',
          arrival_no_earlier_than_hour: 3,
          arrival_no_earlier_than_period: 'pm' }), 'No Earlier Than 3 PM');

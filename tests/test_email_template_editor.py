@@ -214,7 +214,7 @@ def test_the_shield_is_loaded_before_the_editor_that_uses_it():
 
 def test_every_template_is_in_canonical_row_order():
     """`tools/normalize_template_rows.py --check` is the authority. It sorts
-    only consecutive runs of recognised detail rows, so an unranked row
+    only consecutive runs of recognized detail rows, so an unranked row
     (`Gig Pay`, `Reason`, `Total Charged`) anchors its neighbours."""
     r = subprocess.run(
         [str(ROOT / "venv" / "bin" / "python"),
@@ -288,7 +288,7 @@ def test_styles_sits_with_type_and_lineup_not_after_the_slot_table():
 
 
 def test_the_detail_rows_never_run_backwards():
-    """Every recognised label appears in canonical relative order. Rules are
+    """Every recognized label appears in canonical relative order. Rules are
     excluded here -- the band test below owns those."""
     ranks = _ranks()
     bad = {}
@@ -355,7 +355,7 @@ def test_address_is_in_the_first_band_with_the_venue():
 # figures and support-ticket fields, which belong after the gig details and
 # whose order is the email's own business. Listed so that a RENAMED detail
 # row shows up here as a new entry rather than silently escaping the
-# ordering tests, which only constrain labels they recognise.
+# ordering tests, which only constrain labels they recognize.
 UNRANKED = {
     "Artist Payout", "Artist paid", "Category", "Door receipts",
     "Email", "Final payout", "From", "Gig Pay", "Guarantee (floor)",
@@ -391,7 +391,7 @@ def test_every_detail_row_label_is_one_we_know_about():
         seen.update(l for l in seq if l != "----")
     unknown = seen - ranked - UNRANKED
     assert not unknown, (
-        f"unrecognised detail-row labels: {sorted(unknown)}. Add to "
+        f"unrecognized detail-row labels: {sorted(unknown)}. Add to "
         f"tools/normalize_template_rows.py ORDER if they belong in the gig "
         f"details, or to UNRANKED here if their position is the email's own.")
 
@@ -419,7 +419,7 @@ def test_text_placeholders_are_made_atomic_for_the_editor():
     editor wrap a <span> around half of it, `render_template` then failed its
     literal match, and the raw placeholder went out in the email. TinyMCE 6
     treats `.mceNonEditable` as one unit in core, so a formatter cannot get
-    inside one. Behaviour is driven in tests/js/email_template_shield.js."""
+    inside one. Behavior is driven in tests/js/email_template_shield.js."""
     src = SHIELD.read_text(encoding="utf-8")
     assert "mceNonEditable" in src
     assert "data-gf-var" in src

@@ -435,7 +435,7 @@ try {
   .v2-social a:hover { border-color: var(--cyan); color: var(--cyan); }
 
   /* 2026-10-09: left-aligned, like every other content section. This was
-     the one block on the page whose text was centred, which is what made
+     the one block on the page whose text was centered, which is what made
      the profile read as inconsistently aligned. Widget-level centring —
      date chips, star ratings, QR cards — is deliberate and stays: those
      are objects, not prose. Centring the content sections was tried and
@@ -588,7 +588,7 @@ try {
      whole point of drawing it (2026-11-11, owner: "show the bubbles in
      these blackened dates", then "keep the days blackened").
 
-     The blackening moves from `opacity` to the colours themselves: an
+     The blackening moves from `opacity` to the colors themselves: an
      opacity on the cell takes the bubble down with it, and nothing can
      lift a child back out of it. rgb(12,17,27) and rgb(16,20,31) are what
      this page's own dimmed cell composites to -- cell #182031 and its
@@ -618,7 +618,7 @@ try {
   /* A showcase the band is still counting heads for. Dashed and violet,
      the same two cues it carries on the artist's own calendar -- and the
      word SHOWCASE is in the text itself, which is the cue that works for
-     a colourblind reader. Same 1px border and same padding as its
+     a colorblind reader. Same 1px border and same padding as its
      neighbours, so it is exactly the same size. */
   .v2-cal-gig.showcase {
     background: rgba(168,85,247,0.55);
@@ -651,7 +651,7 @@ try {
   .v2-chip-row { display: flex; flex-wrap: wrap; gap: 7px; }
   .v2-chip-row + .v2-chip-row { margin-top: 7px; }
 
-  /* Badge rides beside the name, vertically centred against it. baseline
+  /* Badge rides beside the name, vertically centered against it. baseline
      would hang it off the cap-height of a 3rem display face and read as
      misaligned. */
   .v2-name-line {
@@ -661,10 +661,10 @@ try {
   .v2-name-line .v2-name { margin-bottom: 0; }
   .v2-name-badge {
     display: inline-flex; align-items: center; gap: 6px;
-    /* Flex centres the pill against the h1's LINE BOX. The name is
+    /* Flex centers the pill against the h1's LINE BOX. The name is
        uppercase Oswald, so its glyphs occupy only the cap height and sit
-       high in that box — a box-centred pill reads as floating above the
-       letters. 2px aligns the pill to the rendered glyph centre; measured
+       high in that box — a box-centered pill reads as floating above the
+       letters. 2px aligns the pill to the rendered glyph center; measured
        off the screenshot, not guessed (4px overshot by the same margin
        the original undershot). */
     transform: translateY(2px);
@@ -704,7 +704,7 @@ try {
     }
   }
 
-  /* Brand marks rather than plain text. Colour on hover only — seven
+  /* Brand marks rather than plain text. Color on hover only — seven
      saturated logos at rest would out-shout the content they point to. */
   .v2-social-tile {
     display: inline-flex; align-items: center; gap: 9px;

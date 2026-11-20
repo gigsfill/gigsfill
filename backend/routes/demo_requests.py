@@ -3256,7 +3256,7 @@ def send_admin_imminent_demo_reminders(cursor) -> int:
         # clients drop the margin and the two ran together as
         # "Open in Teams app →Join in browser".
         if join:
-            # Bulletproof button: bgcolor ON THE CELL, solid colour, no
+            # Bulletproof button: bgcolor ON THE CELL, solid color, no
             # gradient. A background declared in the <a> style was being
             # dropped and both arrived as plain text links. `bgcolor` is the
             # attribute email clients have honoured for twenty years.

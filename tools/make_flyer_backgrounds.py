@@ -3,9 +3,9 @@
 
 **Why generated and not photographed.** A gig flyer wants a room behind
 it — a dark club, the warm end of a bar — and the obvious way to get one
-is stock photography, which means a licence per image, per use, forever,
+is stock photography, which means a license per image, per use, forever,
 on an asset that ships inside flyers our venues then post publicly. These
-are made from noise, gradients and blur instead: no licence, no
+are made from noise, gradients and blur instead: no license, no
 attribution, no takedown, and they regenerate identically from the seed.
 
 **What they have to survive.** Every one of these sits under type that
@@ -52,9 +52,9 @@ def fbm(rng, octaves=6, base=3, persistence=0.55, w=W, h=H):
 
 
 def tint(mask, lo, hi):
-    """Map a greyscale mask onto a colour ramp, `lo` where black, `hi` where
-    white. Doing the colour this way keeps every image to two deliberate
-    colours instead of whatever a random RGB walk produces."""
+    """Map a greyscale mask onto a color ramp, `lo` where black, `hi` where
+    white. Doing the color this way keeps every image to two deliberate
+    colors instead of whatever a random RGB walk produces."""
     out = Image.new("RGB", mask.size)
     bands = []
     for i in range(3):
@@ -65,7 +65,7 @@ def tint(mask, lo, hi):
 
 def vignette(img, strength=0.75, softness=1.35):
     """Darken the edges. Does most of the work of making a flat texture look
-    like a lit room, and pushes contrast out of the centre where type goes."""
+    like a lit room, and pushes contrast out of the center where type goes."""
     w, h = img.size
     g = Image.radial_gradient("L").resize((int(w * softness), int(h * softness)), Image.BICUBIC)
     g = g.crop((((g.width - w) // 2), ((g.height - h) // 2),
@@ -80,14 +80,14 @@ def grain(img, rng, amount=9):
     return ImageChops.overlay(img, Image.merge("RGB", (n, n, n)))
 
 
-def glow(size, cx, cy, r, colour, falloff=2.2):
+def glow(size, cx, cy, r, color, falloff=2.2):
     """A soft ball of light, drawn as a blurred disc. Several of these at
     different sizes is what fog and bokeh actually look like."""
     m = Image.new("L", size, 0)
     d = ImageDraw.Draw(m)
     d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=255)
     m = m.filter(ImageFilter.GaussianBlur(r / falloff))
-    return ImageChops.multiply(Image.new("RGB", size, colour), Image.merge("RGB", (m, m, m)))
+    return ImageChops.multiply(Image.new("RGB", size, color), Image.merge("RGB", (m, m, m)))
 
 
 def add(base, *layers):
@@ -96,7 +96,7 @@ def add(base, *layers):
     return base
 
 
-def crowd(size, rng, baseline, scale=1.0, colour=(0, 0, 0)):
+def crowd(size, rng, baseline, scale=1.0, color=(0, 0, 0)):
     """Heads and shoulders along the bottom edge.
 
     The single cheapest thing that turns "a dark blue gradient" into "a
@@ -123,9 +123,9 @@ def crowd(size, rng, baseline, scale=1.0, colour=(0, 0, 0)):
                                Image.merge("RGB", (m, m, m))), m
 
 
-def darken_by(img, mask, colour=(0, 0, 0)):
-    """Paint `colour` through `mask` — used to drop a silhouette in front."""
-    return Image.composite(Image.new("RGB", img.size, colour), img, mask)
+def darken_by(img, mask, color=(0, 0, 0)):
+    """Paint `color` through `mask` — used to drop a silhouette in front."""
+    return Image.composite(Image.new("RGB", img.size, color), img, mask)
 
 
 # ── the rooms ───────────────────────────────────────────────────────────
@@ -155,7 +155,7 @@ def club_haze(rng):
                                          Image.merge("RGB", (beams, beams, beams))))
     for apex, _, _ in rig:                   # the lamps themselves
         base = add(base, glow((W, H), apex, 10, 150, (84, 72, 120), falloff=1.7))
-    base = add(base,                          # colour spill off the back wall
+    base = add(base,                          # color spill off the back wall
                glow((W, H), 180, int(H * .52), 460, (40, 16, 64)),
                glow((W, H), 1030, int(H * .40), 420, (8, 40, 62)))
     for _ in range(40):                      # dust caught in the beams
@@ -186,7 +186,7 @@ def bar_bokeh(rng):
 
 
 def stage_wash(rng):
-    """Colour wash off the back wall of a stage — magenta one side, cyan the
+    """Color wash off the back wall of a stage — magenta one side, cyan the
     other, through fog. The loudest backdrop in the set; for a rock bill."""
     base = tint(fbm(rng, octaves=4, base=2), (5, 5, 12), (18, 16, 34))
     base = add(base,
@@ -204,7 +204,7 @@ def stage_wash(rng):
 
 def brick_dark(rng):
     """A back wall. Running bond, mortar you can see, every brick a slightly
-    different colour, and one raking light from the upper left — which is
+    different color, and one raking light from the upper left — which is
     the whole difference between a wall and a pattern swatch."""
     bw, bh, gap = 150, 62, 9
     face = Image.new("RGB", (W, H), (26, 20, 19))
@@ -221,7 +221,7 @@ def brick_dark(rng):
             x += bw
         y += bh
         row += 1
-    # Pitting and colour drift, so no two bricks read as copies.
+    # Pitting and color drift, so no two bricks read as copies.
     face = ImageChops.overlay(face, tint(fbm(rng, octaves=6, base=6), (90, 90, 90), (170, 170, 170)))
     face = ImageChops.multiply(face, tint(fbm(rng, octaves=3, base=2), (120, 120, 125), (255, 255, 255)))
     # Raking light from a lamp off the upper left. An earlier version rotated

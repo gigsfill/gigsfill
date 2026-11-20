@@ -21,7 +21,7 @@ WHY A CLICK DOES NOT RECORD THE ANSWER BY ITSELF
     So the button lands on the ordinary showcase page carrying `?a=` and
     `?t=`, and the PAGE's JavaScript posts the answer. Scanners do not run
     JavaScript. The person sees the page confirm it and can change their
-    mind in the same breath, which is the behaviour we want anyway.
+    mind in the same breath, which is the behavior we want anyway.
 
 WHY THE TOKEN
     Without one the page would have to ask for an email address that the
@@ -107,11 +107,11 @@ def answer_buttons(rsvp_url, token, intro=None):
     touching. The spacer cells are fixed-width <td>s for the same reason.
     """
     cells = []
-    for i, (answer, label, colour) in enumerate(ANSWER_LABELS):
+    for i, (answer, label, color) in enumerate(ANSWER_LABELS):
         if i:
             cells.append('<td style="width:8px;font-size:0;line-height:0;">&nbsp;</td>')
         cells.append(
-            f'<td style="background:{colour};border-radius:6px;" align="center">'
+            f'<td style="background:{color};border-radius:6px;" align="center">'
             f'<a href="{_esc(answer_url(rsvp_url, answer, token))}" target="_blank" '
             f'style="display:block;padding:13px 10px;color:#ffffff;'
             f'text-decoration:none;font-size:14px;font-weight:600;'

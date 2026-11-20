@@ -94,8 +94,8 @@ class EntityUsersManager {
       else if (mins < 60 * 24 * 30) label = Math.floor(mins / 1440) + 'd ago';
       else label = dt.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
       // Anything inside a week is current activity; older fades back.
-      const colour = mins < 60 * 24 * 7 ? 'var(--text)' : 'var(--text-gray)';
-      return `<span style="color: ${colour}; font-size: 0.8rem;" title="${_e(dt.toLocaleString())}">${_e(label)}</span>`;
+      const color = mins < 60 * 24 * 7 ? 'var(--text)' : 'var(--text-gray)';
+      return `<span style="color: ${color}; font-size: 0.8rem;" title="${_e(dt.toLocaleString())}">${_e(label)}</span>`;
     };
     const _e = (s) => (typeof esc === 'function' ? esc(s) : String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'));
     // Email Clicked (2026-11-16). The owner wanted to see "who is poking

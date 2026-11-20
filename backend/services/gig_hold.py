@@ -636,7 +636,7 @@ def respond_to_hold_offer(db, token: str, action: str, slot_id: Optional[int] = 
         # 'booked' and clear hold_status.
         # Clear ancillary state on the parent gig so a held gig that
         # had previous radius-blast / cancellation history doesn't
-        # leak that into the booking. Mirrors book_slot's behaviour.
+        # leak that into the booking. Mirrors book_slot's behavior.
         db.execute(
             text("""UPDATE gigs
                     SET radius_blast_token = NULL,

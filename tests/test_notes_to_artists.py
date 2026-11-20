@@ -363,7 +363,7 @@ def test_the_editor_prefills_only_a_note_that_was_never_set():
 
 def test_the_show_hide_button_is_a_site_button_and_reverts_on_failure():
     """Two things a venue notices: the button has to be readable (bare
-    `.btn` is transparent with inherited colour, so it rendered as dark
+    `.btn` is transparent with inherited color, so it rendered as dark
     letters on a dark card), and it must not claim a switch that never
     reached the server."""
     html = open(os.path.join(ROOT, "app", "venue-edit.html")).read()

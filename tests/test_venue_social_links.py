@@ -164,13 +164,13 @@ def test_the_public_profile_renders_the_link(brand, col, label):
     assert f'"{brand}"' in block and f'"{col}"' in block and f'"{label}"' in block
 
 
-def test_the_icons_and_brand_colours_already_exist():
+def test_the_icons_and_brand_colors_already_exist():
     """They do, because the artist profile has rendered these two for a
     while — so this is a check that the shared helper really is shared,
     not that icons were added."""
     src = (ROOT / "app" / "static" / "js" / "social-icons.js").read_text()
     for brand in ("youtube", "tiktok"):
-        assert f"{brand}:" in src, f"no icon/colour for {brand}"
+        assert f"{brand}:" in src, f"no icon/color for {brand}"
 
 
 def test_the_helper_is_loaded_on_the_venue_profile_page():

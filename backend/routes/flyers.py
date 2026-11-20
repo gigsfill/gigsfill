@@ -334,7 +334,7 @@ async def get_gig_info_for_flyer(venue_id: int, gig_id: int, user=Depends(get_cu
                         #
                         # This is what separates a logo from a photograph of
                         # a logo. A wordmark is cut out, so it can sit on any
-                        # colour; a JPEG of the sign above the door is a
+                        # color; a JPEG of the sign above the door is a
                         # rectangle, and dropped into a layout it reads as a
                         # pasted screenshot. Both arrive here as media_type
                         # 'profile', and nothing but the alpha channel tells
@@ -676,7 +676,7 @@ async def list_builtin_designs(user=Depends(get_current_user)):
             "needs_photo": t["needs_photo"],
             "min_acts": t["min_acts"],
             # The room this design stands in, cover-fitted behind everything
-            # by the editor. None means the design is a flat colour on purpose.
+            # by the editor. None means the design is a flat color on purpose.
             "background_image": t["canvas"].get("background_image"),
             "size_preset": "instagram_post",
             "width": 1080,

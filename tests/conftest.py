@@ -117,7 +117,7 @@ def _create_fixture_tables(session):
             -- Soft delete. Production has had this for a long time and most
             -- real queries filter on it, so leaving it out meant any test
             -- touching one of those queries failed on the schema rather than
-            -- on the behaviour it was written to check.
+            -- on the behavior it was written to check.
             deleted_at DATETIME,
             -- Mirrors backend/db.py. A demo artist exists to be shown in a
             -- demo; a test VENUE may only ever solicit these, never a real
@@ -642,7 +642,7 @@ def _create_fixture_tables(session):
     # governs that gig. Kept in sync by hand.
     # Small exclusion tables the reminder's recipient query joins against.
     # Mirrors backend/db.py; without them the query fails on the schema
-    # rather than on the behaviour a test is checking.
+    # rather than on the behavior a test is checking.
     for _ddl in (
         "CREATE TABLE venue_artist_bans (id INTEGER PRIMARY KEY AUTOINCREMENT, "
         "venue_id INTEGER NOT NULL, artist_id INTEGER NOT NULL)",

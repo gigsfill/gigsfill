@@ -5,7 +5,7 @@
 
 Google's Lyria is on this API key and would do this better, but the free
 tier's quota for it is **limit: 0** -- not a daily cap, simply off until
-billing is enabled on the project. A library track means a licence to
+billing is enabled on the project. A library track means a license to
 read and honour, and most "royalty free" ones want an attribution card
 that would be the only credit in a 68-second video.
 

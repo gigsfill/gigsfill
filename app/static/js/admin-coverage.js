@@ -100,7 +100,7 @@
         ' <span style="color:var(--text-muted);">' + esc(when(r.created_at)) + "</span>" +
         "</span>" +
         // Visible, not a bare glyph. The first version was a grey × the
-        // colour of the surrounding muted text and it could not be found on
+        // color of the surrounding muted text and it could not be found on
         // the page. 2026-10-15.
         '<button type="button" class="cov-del" data-id="' + Number(r.id) + '"' +
         ' data-email="' + esc(r.email) + '" title="Remove this entry"' +

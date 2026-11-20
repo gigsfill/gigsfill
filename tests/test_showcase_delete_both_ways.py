@@ -181,7 +181,7 @@ def test_a_confirmed_showcase_goes_too_from_this_end(db):
 def test_a_missing_gig_still_404s_and_touches_nothing(db):
     """The purge runs after the row count, so a DELETE for a gig that is
     already gone cannot reach into artist_showcases on its way to the
-    404 -- which is where an orphaned showcase from the old behaviour
+    404 -- which is where an orphaned showcase from the old behavior
     would be sitting."""
     a, user = mk_artist(db)
     ext, sc = mk_showcase_with_gig(db, a, date="2026-12-10")

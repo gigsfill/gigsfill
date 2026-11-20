@@ -138,7 +138,7 @@ def test_the_checklist_row_is_a_reminder_not_the_gate():
 
 def test_an_artist_with_no_w9_never_completes_the_checklist(db):
     """The flip side of 'it only reminds': it reminds forever. This is the
-    behaviour to look at if artists report the popup is relentless."""
+    behavior to look at if artists report the popup is relentless."""
     from backend.routes.onboarding import _check_artist_mandatory
     from tests.conftest import create_real_table
     create_real_table(db, "w9_forms")

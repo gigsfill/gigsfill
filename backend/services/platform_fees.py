@@ -19,7 +19,7 @@ express something like 7% venue and 3% artist. The old keys are still written
 — `platform_fee_percent` is maintained as the sum — because roughly twenty
 call sites legitimately only want "what is the total fee", and rewriting them
 all would have been a much larger blast radius across payment code for no
-behavioural gain.
+behavioral gain.
 """
 
 DEFAULT_VENUE_PCT = 5.0
@@ -96,7 +96,7 @@ def split_total(total_fee_cents, venue_pct, artist_pct, venue_absorbs=False):
     `transactions.venue_absorbed_artist_fee`.
 
     The venue side floors and the artist absorbs the remainder, matching the
-    `total // 2` / `total - venue` behaviour this replaces, so a 50/50 config
+    `total // 2` / `total - venue` behavior this replaces, so a 50/50 config
     produces byte-identical numbers to the old code.
     """
     total_fee_cents = int(total_fee_cents or 0)

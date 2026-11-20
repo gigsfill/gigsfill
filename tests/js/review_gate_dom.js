@@ -90,7 +90,7 @@ async function run(responses) {
           JSON.stringify(calls));
   }
 
-  // 3. Played here and already reviewed: relabelled, which is the behaviour
+  // 3. Played here and already reviewed: relabelled, which is the behavior
   //    that existed before the gate and must survive it.
   {
     const { btn } = await run([

@@ -26,7 +26,7 @@ def venues_db(db):
         except Exception:
             db.rollback()
     # The in-memory fixture schema predates `is_admin`; the flag's own
-    # behaviour doesn't depend on it, so just make sure the column exists.
+    # behavior doesn't depend on it, so just make sure the column exists.
     try:
         db.execute(text("ALTER TABLE users ADD COLUMN is_admin TEXT"))
     except Exception:

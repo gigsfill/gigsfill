@@ -11,7 +11,7 @@ The canonical order is the one the templates already mostly agree on: the
 amenity block appears as Notes/Capacity/Arrival/Bar Tab/Food Tab/Stage/Sound/
 Engineer/Lighting in 9 templates, against 3 and 1 for the alternatives.
 
-Only CONSECUTIVE runs of recognised detail rows are sorted, so a row this
+Only CONSECUTIVE runs of recognized detail rows are sorted, so a row this
 script does not know -- `Gig Pay`, `Your Payout`, `Reason`, `Total Charged` --
 anchors the rows around it and nothing is ever moved across it. The sort is
 stable, so equally-ranked rows (Venue/Artist) keep the order they had.

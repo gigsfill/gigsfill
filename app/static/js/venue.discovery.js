@@ -156,7 +156,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     // Minimum pay, which came along with Row 2. A venue's typical pay is
     // one of the few numbers on these cards, so it is worth filtering on.
     // A venue that has not set one is kept: "unknown" is not "too low",
-    // and dropping them would hide most of the catalogue on any value
+    // and dropping them would hide most of the catalog on any value
     // above zero.
     const _minPay = parseFloat((document.getElementById("minPay") || {}).value || "0") || 0;
     if (_minPay > 0) {
@@ -270,7 +270,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
           <!-- The description is gone (2026-11-19): *"the Description for
                each venue is bright white, just remove this all together,
-               no need for this line."* It was coloured with
+               no need for this line."* It was colored with
                --text-secondary, a token nothing defines, so it fell back
                to full brightness and dominated the card. The room's own
                description belongs on the profile this card links to. -->

@@ -62,7 +62,7 @@ _STATE_ABBR = {
 
 # Networks that serve machines, not households. A hit from one of these is a
 # crawler, a preview fetcher or someone on a VPN — never a venue owner
-# browsing from the bar. Matched on the ASN organisation name, which is the
+# browsing from the bar. Matched on the ASN organization name, which is the
 # only hosting signal the Lite database carries.
 _DATACENTER_RE = re.compile(
     r"\b(amazon|aws|google llc|google cloud|microsoft|azure|facebook|meta platforms|"

@@ -519,7 +519,7 @@ def test_the_whole_run_end_to_end(db):
 # ── the reason it is monthly at all ───────────────────────────────────────
 
 def test_batching_is_what_makes_the_fee_worth_collecting():
-    """Not a behaviour test — the arithmetic that chose monthly billing, kept
+    """Not a behavior test — the arithmetic that chose monthly billing, kept
     here so a future change to per-booking charging has to argue with it.
 
     Stripe: 2.9% + 30c per charge."""

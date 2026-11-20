@@ -35,7 +35,7 @@ def _default_booking_contact(db, user_id: int) -> str:
 # CREATE (WITH ARTIST TYPE)
 # -----------------------------
 def _clean_repertoire(repertoire, tribute_to):
-    """Normalise a repertoire payload to `(repertoire, tribute_to)`.
+    """Normalize a repertoire payload to `(repertoire, tribute_to)`.
 
     Three jobs. It canonicalises against `gig_pay.REPERTOIRE_OPTIONS`, so
     a stray value cannot be stored and then silently fail to match on the

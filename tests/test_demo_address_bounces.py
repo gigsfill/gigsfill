@@ -57,7 +57,7 @@ def msg(to):
 
 # ── recognising the address ───────────────────────────────────────────────
 
-def test_the_demo_domain_is_recognised():
+def test_the_demo_domain_is_recognized():
     doms = {"demo.gigsfill.com"}
     assert demo_mail.is_demo_address("wolfecanyon@demo.gigsfill.com", doms)
     assert demo_mail.is_demo_address("Wolfe <enegren@DEMO.GigsFill.com>", doms)

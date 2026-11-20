@@ -35,7 +35,7 @@ console.log('flyer: the full lineup is an offered variable');
 check("the Gig Variables menu offers it",
   /addGigVar\('bill'\)/.test(SRC));
 
-check("the menu calls it something a venue would recognise",
+check("the menu calls it something a venue would recognize",
   /addGigVar\('bill'\)[^<]*>\s*Full Lineup \(all acts\)/.test(SRC));
 
 check("addGigVar has a defs row for it, so the button adds an object",

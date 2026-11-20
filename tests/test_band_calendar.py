@@ -369,7 +369,7 @@ def test_every_list_row_emits_all_three_cells():
 
 
 def test_each_member_gets_their_own_square():
-    """One marker per member on a day, carrying their initials in a colour
+    """One marker per member on a day, carrying their initials in a color
     that stays the same for them across months."""
     js = JS.read_text()
     rule = js[js.index('".gfbc-dot {'):][:260]
@@ -514,16 +514,16 @@ def test_marks_are_cleared_calendar_wide_before_reinjecting():
 
 def test_the_booking_calendar_marks_are_red_for_everyone():
     """On the booking calendar the question is "can we take this gig", so the
-    marks use the same red as "cannot play" elsewhere rather than a colour per
+    marks use the same red as "cannot play" elsewhere rather than a color per
     member — per-member hues read as decoration, and the darker ones looked
-    black at 16px. The band calendar keeps its per-member colours, where
+    black at 16px. The band calendar keeps its per-member colors, where
     telling members apart is the point."""
     js = MARKS.read_text()
     assert "hueFor" not in js, "per-member hues are back on the booking calendar"
     rule = _css_rule(js, 'MARK + " b {')
     assert "background:#ef4444" in rule and "color:#fff" in rule
     band = (ROOT / "app" / "static" / "js" / "band-calendar.js").read_text()
-    assert "(Number(id) * 47) % 360" in band, "band calendar lost its per-member colours"
+    assert "(Number(id) * 47) % 360" in band, "band calendar lost its per-member colors"
 
 
 def test_a_crowded_day_collapses_to_a_count():
@@ -622,7 +622,7 @@ def test_the_instruction_sits_against_the_grid():
     js = JS.read_text()
     assert "gfbc-banner" in js
     assert "can\\u2019t</b> play" in js or "can’t</b> play" in js
-    # Red, matching the colour a marked day takes — instruction and result
+    # Red, matching the color a marked day takes — instruction and result
     # should not say different things.
     rule = js[js.index(".gfbc-banner {"):][:260]
     assert "239,68,68" in rule, "banner is not red"
@@ -888,7 +888,7 @@ def test_the_profile_calendar_clears_a_band_scoped_day_in_one_click(db):
 
 
 def test_a_mixed_day_left_by_the_old_code_clears_in_one_click(db):
-    """Production carried days holding both rows, written by the behaviour
+    """Production carried days holding both rows, written by the behavior
     this replaces. They have to clear like any other day."""
     from backend.routes.availability import _toggle_day
     f = _toggle_fixture(db)
@@ -904,17 +904,17 @@ def test_a_mixed_day_left_by_the_old_code_clears_in_one_click(db):
     assert _rows(db, f["user"], day) == []
 
 
-def test_the_booking_bubble_is_centred_in_the_day_square():
+def test_the_booking_bubble_is_centered_in_the_day_square():
     """Measured: left/right 5px and top/bottom 25px inside a 96.6x62 cell.
 
     The row holding the bubble is a flex item in a column cell with
     align-items:flex-start, so while it stayed in flow it was only as wide and
-    tall as its content — justify-content had nothing to centre within, and
-    `margin:auto` only centred it in the space left under the day number."""
+    tall as its content — justify-content had nothing to center within, and
+    `margin:auto` only centered it in the space left under the day number."""
     js = JS.read_text()
     rule = _css_rule(js, '".gfbc-dots-mid {')
     assert "position:absolute" in rule and "inset:0" in rule, \
-        "the row is back in flow, so it can only centre against its own content"
+        "the row is back in flow, so it can only center against its own content"
     assert "justify-content:center" in rule and "align-items:center" in rule
     # Two chips can share a day; without this the pair aligns to the top of
     # the square instead of centring as a group.
@@ -924,7 +924,7 @@ def test_the_booking_bubble_is_centred_in_the_day_square():
     assert "box-sizing:border-box" in rule
 
 
-def test_both_calendars_centre_their_cell_content():
+def test_both_calendars_center_their_cell_content():
     """The band grid kept its squares hard left so they lined up down a
     column; that left the BOOKED badge pinned to a corner, and the two
     calendars laid out the same content differently. Asked for directly."""
@@ -977,7 +977,7 @@ def test_the_band_panel_knows_the_viewers_other_bands_rows():
 
 def test_a_band_click_is_not_limited_to_that_band():
     """The endpoint is per-artist but the mark is not, and the docstring said
-    otherwise for long enough to be quoted back as the intended behaviour."""
+    otherwise for long enough to be quoted back as the intended behavior."""
     src = ROUTES.read_text()
     fn = _func(src, "toggle_band_day_off")
     assert "mark_scope=0" in fn
@@ -1061,7 +1061,7 @@ def test_member_squares_sit_in_the_corner_the_booking_calendar_uses():
     booking = _css_rule(marks_js, 'MARK + " { position:absolute;')
     for prop in ("left:4px", "bottom:3px"):
         assert prop in booking, "the booking calendar moved; these must stay matched"
-    # Above the centred layer, or the per-member hover titles are unreachable.
+    # Above the centered layer, or the per-member hover titles are unreachable.
     assert "z-index:3" in rule
     assert "z-index:1" in _css_rule(js, '".gfbc-dots-mid {')
 

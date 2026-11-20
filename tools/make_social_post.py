@@ -1,14 +1,14 @@
 #!/opt/gigsfill/venv/bin/python
 """Instagram-square cards with the logo across the middle.
 
-1080x1080, the full wordmark centred, generous dead space above and below —
+1080x1080, the full wordmark centered, generous dead space above and below —
 the brief for a first post, where the logo IS the content.
 
 The logo used is `gigsfill-logo.png`, the dark-background version: its "GIGS"
 is white and only "FILL" is purple. The `_light` file is the inverse and
 vanishes on black, which is what the version pasted into chat appeared to do.
 
-Photographs are darkened hard and faded toward the centre so the wordmark sits
+Photographs are darkened hard and faded toward the center so the wordmark sits
 on near-black whatever is behind it. A logo competing with a busy photo is a
 logo nobody reads.
 """
@@ -35,7 +35,7 @@ def logo_img(width_frac=0.80, alpha=1.0):
     return lg
 
 
-def paste_centre(canvas, img, cy):
+def paste_center(canvas, img, cy):
     canvas.alpha_composite(img, ((SIZE - img.width) // 2, cy - img.height // 2))
 
 
@@ -57,7 +57,7 @@ def cover(path, box_w, box_h, y0=0.0, y1=1.0):
 
 
 def fade_to_black(tile, from_top, run_frac=0.68):
-    """Fade a tile into black at the edge nearest the centre of the card."""
+    """Fade a tile into black at the edge nearest the center of the card."""
     mask = Image.new("L", tile.size, 255)
     d = ImageDraw.Draw(mask)
     run = int(tile.height * run_frac)
@@ -71,16 +71,16 @@ def fade_to_black(tile, from_top, run_frac=0.68):
 
 def option_black():
     c = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 255))
-    paste_centre(c, logo_img(0.80), SIZE // 2)
+    paste_center(c, logo_img(0.80), SIZE // 2)
     return c
 
 
 def option_ghost():
     c = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 255))
     big = logo_img(1.45, alpha=0.11)
-    paste_centre(c, big, int(SIZE * 0.17))
-    paste_centre(c, big, int(SIZE * 0.83))
-    paste_centre(c, logo_img(0.80), SIZE // 2)
+    paste_center(c, big, int(SIZE * 0.17))
+    paste_center(c, big, int(SIZE * 0.83))
+    paste_center(c, logo_img(0.80), SIZE // 2)
     return c
 
 
@@ -91,7 +91,7 @@ def option_glow():
     g.ellipse([SIZE * 0.08, SIZE * 0.34, SIZE * 0.92, SIZE * 0.66], fill=(139, 92, 246, 70))
     glow = glow.filter(ImageFilter.GaussianBlur(110))
     c.alpha_composite(glow)
-    paste_centre(c, logo_img(0.80), SIZE // 2)
+    paste_center(c, logo_img(0.80), SIZE // 2)
     return c
 
 
@@ -108,7 +108,7 @@ def option_photos(darken=0.24, fade=0.68, half_frac=0.42):
     bot = fade_to_black(bot, from_top=False, run_frac=fade)
     c.paste(top, (0, 0))
     c.paste(bot, (0, SIZE - half))
-    paste_centre(c, logo_img(0.80), SIZE // 2)
+    paste_center(c, logo_img(0.80), SIZE // 2)
     return c
 
 

@@ -19,7 +19,7 @@ WHAT GETS UNDONE, and why each one matters once the venue is public:
 
   * `pro_certified`. This is not a badge. The checkbox behind it is a
     representation and warranty that the venue holds active ASCAP / BMI /
-    SESAC / GMR licences, and it publishes "Status: PRO Certified" on the
+    SESAC / GMR licenses, and it publishes "Status: PRO Certified" on the
     public profile (venue-profile-v2.js:354). Nobody can give that
     warranty on a venue's behalf. Cleared, for them to tick themselves.
 

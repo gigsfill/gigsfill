@@ -47,7 +47,7 @@ log_buffer = _LogBuffer(_BUFFER_SIZE)
 class _RingBufferHandler(logging.Handler):
     """Logging handler that writes formatted records into log_buffer."""
 
-    # Colour-free level tag so the admin UI can filter by text
+    # Color-free level tag so the admin UI can filter by text
     LEVEL_TAG = {
         logging.DEBUG:    "DEBUG",
         logging.INFO:     "INFO",

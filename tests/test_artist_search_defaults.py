@@ -113,7 +113,7 @@ def test_an_artist_with_no_type_yet_is_left_alone():
     assert "if (!type) return;" in fn
 
 
-def test_the_blocking_behaviour_this_fixes_is_still_there():
+def test_the_blocking_behavior_this_fixes_is_still_there():
     """Pinning WHY the default mattered: an empty Type set does not mean
     "no filter", it means an empty calendar. If that ever changes, the
     seeding becomes a preference rather than a fix."""
@@ -335,7 +335,7 @@ DISC_JS = ROOT / "app" / "static" / "js" / "venue.discovery.js"
 # Four tests lived here pinning the per-act SUBMENU on the Find Venues
 # entry. The owner removed that design on sight -- *"It should never
 # expand to show users' artists like it currently does, this is
-# confusing"* -- so they were asserting the wrong behaviour and are gone.
+# confusing"* -- so they were asserting the wrong behavior and are gone.
 # Section 7 below pins what replaced it: the link follows the artist the
 # page is already showing.
 
@@ -418,7 +418,7 @@ def test_the_lookup_failure_does_not_strand_the_page():
 # every other page loads `gigsfill.css` with `--card` / `--border` /
 # `--cyan` / `--text` / `--text-gray`. And the page's own CSS referenced
 # a THIRD set -- `--text-primary`, `--accent-cyan`, `--glass-border`,
-# `--text-muted` -- defined in neither, so most of its colours fell back
+# `--text-muted` -- defined in neither, so most of its colors fell back
 # to browser defaults.
 
 DISCOVERY_CSS_TOKENS = ("--card", "--border", "--cyan", "--text", "--text-gray")
@@ -613,7 +613,7 @@ def test_view_gigs_scopes_the_calendar_to_that_venue():
 
 def test_the_description_line_is_gone():
     """*"the Description for each venue is bright white, just remove this
-    all together."* It was coloured with --text-secondary, which nothing
+    all together."* It was colored with --text-secondary, which nothing
     defines, so it fell back to full brightness."""
     import re as _re
 
@@ -1006,7 +1006,7 @@ def test_the_header_suite_runs_against_a_real_dom():
     assert r.returncode == 0, r.stdout + r.stderr
 
 
-# ── 12. nobody is handed the catalogue ────────────────────────────────
+# ── 12. nobody is handed the catalog ────────────────────────────────
 #
 # 2026-11-19, the owner: *"i don't want anyone to see all venues no
 # matter what. they can search by city and that's it. if city is blank,
@@ -1025,7 +1025,7 @@ def test_a_blank_search_returns_nothing_not_everything(db):
 
 
 def test_an_unplaceable_city_returns_nothing(db):
-    """A typo must not fall back to the catalogue -- which is exactly the
+    """A typo must not fall back to the catalog -- which is exactly the
     shape of bug that would make all of this pointless."""
     _seed_venues(db)
     assert _names(db, _U(7703), city="Zzzznotacity") == set()
@@ -1064,7 +1064,7 @@ def test_a_venue_with_no_coordinates_is_not_offered(db):
 def test_the_radius_is_clamped_on_the_server(db):
     """`max="100"` in the markup is a hint a browser enforces and a curl
     does not. The point of this endpoint is that no caller can widen its
-    way to the catalogue."""
+    way to the catalog."""
     _seed_venues(db)
     src = VENUES_PY.read_text()
     i = src.index("def list_public_venues")
@@ -1075,7 +1075,7 @@ def test_the_radius_is_clamped_on_the_server(db):
 
 
 def test_a_name_search_is_capped(db):
-    """`q=a` must not be a way to walk the catalogue a letter at a time."""
+    """`q=a` must not be a way to walk the catalog a letter at a time."""
     _seed_venues(db)
     src = VENUES_PY.read_text()
     i = src.index("def list_public_venues")

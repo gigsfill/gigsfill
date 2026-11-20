@@ -242,7 +242,7 @@
     "  background:linear-gradient(135deg,#6ee7b7,#10b981); border-style:solid; }"
   ].join("\n");
 
-  /* Each number sits centred OVER its word -- the label is what the
+  /* Each number sits centered OVER its word -- the label is what the
      number means, so they belong in one column. */
   function tallyHtml(tally, showcaseId) {
     var c = counts(tally);
@@ -327,7 +327,7 @@
     }).join("");
   }
 
-  /* `answer` is which tab opens. Anything unrecognised falls back to
+  /* `answer` is which tab opens. Anything unrecognized falls back to
      "yes" rather than showing an empty modal. */
   async function showReplies(showcaseId, answer) {
     var d;

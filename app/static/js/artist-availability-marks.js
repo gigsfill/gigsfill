@@ -7,7 +7,7 @@
  * idea until after you applied.
  *
  * Draws a small square per absent member in the bottom-left of each day cell,
- * carrying their initials in the same per-person colour the band calendar
+ * carrying their initials in the same per-person color the band calendar
  * uses, so the two read as one thing.
  *
  * Injected rather than built into renderCalendar(): artist.book-gigs.js is
@@ -163,7 +163,7 @@
 
         // Two initials then a count: three 14px squares already crowd a cell
         // that may also be carrying gig bubbles.
-        // Red for everyone, not a colour per member. On this calendar the
+        // Red for everyone, not a color per member. On this calendar the
         // question is "can we take this gig", and red is the same "cannot
         // play" the availability calendar uses. Per-member hues made the
         // marks read as decoration and the darker ones looked black at 16px.

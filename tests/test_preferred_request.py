@@ -15,7 +15,7 @@ platform's SMTP latency, and a venue with several users would have waited a
 multiple of it.
 
 The two rows are the venue's notification and the artist's own. They share a
-`notification_type` *and* a `venue_id`, and the venue centre's filter
+`notification_type` *and* a `venue_id`, and the venue center's filter
 excluded artist-side rows by TYPE — so the artist's "Preferred Status
 Requested" passed it and was rendered with Approve/Deny. Whoever owns both
 sides (the demo venue and a test artist) saw one action as two events, both

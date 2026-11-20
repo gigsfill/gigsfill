@@ -107,7 +107,7 @@
         </div>
         <div style="font-size:0.72rem;color:var(--text-muted);">Most recent first</div>
       </div>
-      <!-- 2026-10-05: left-aligned, not centred. Centring filled the row
+      <!-- 2026-10-05: left-aligned, not centered. Centring filled the row
            from the middle outward, which looked deliberate on its own but
            made this the one section on the profile whose content did not
            start at the same left edge as every heading above it — an artist

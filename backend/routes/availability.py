@@ -464,7 +464,7 @@ def _toggle_day(db, user_id: int, artist_id: int, day: str, mark_scope=None):
     A click does what it looks like it does, in one click. Because a fresh mark
     covers every band, clearing one covers every band too: the day goes away
     wherever it was showing. Converting the global row into rows for the
-    member's other bands was the earlier behaviour, and it is what left days
+    member's other bands was the earlier behavior, and it is what left days
     held by a global row AND a band row at once — so the screen still said
     "off" after the click meant to clear it, which read as having to click
     twice. Narrowing a day to some bands is now only ever a deliberate choice

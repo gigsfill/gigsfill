@@ -411,7 +411,7 @@ def test_the_modal_payload_describes_the_night_when_given_a_gig(db, artist_user)
     out = _public(db, artist_user, gig_id=GIG_OVR)
     assert out["viewer_is_artist"] is True
     assert out["gig_spec_applied"] is True
-    # The venue says no PA; this night has one. The old behaviour told the
+    # The venue says no PA; this night has one. The old behavior told the
     # artist to bring their own.
     assert out["has_sound_equipment"] in (1, True)
     assert out["sound_equipment_description"] == "Full PA + 4 monitors"

@@ -152,9 +152,9 @@ def test_the_venue_email_still_spells_both_figures_out():
     assert "replies" in fn
 
 
-def test_the_number_is_centred_over_its_word():
+def test_the_number_is_centered_over_its_word():
     """Asked for explicitly. text-align on the cell, not the number, so
-    both the figure and the label share one centre line."""
+    both the figure and the label share one center line."""
     css = SHARED.read_text()
     block = css[css.index("var TALLY_CSS"):css.index("function tallyHtml(")]
     assert "text-align:center" in block.replace(" ", "")

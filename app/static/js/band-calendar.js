@@ -57,7 +57,7 @@
     return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
   }
 
-  // Stable per-person colour so the same member reads the same across months.
+  // Stable per-person color so the same member reads the same across months.
   function hueFor(id) { return (Number(id) * 47) % 360; }
 
   // The BOOKED badge, built once for both calendars. The member page labels it
@@ -141,7 +141,7 @@
       "  width:16px; height:16px; box-sizing:border-box; border:1px solid #555;",
       "  border-radius:4px; background:#0f1116; cursor:pointer; flex-shrink:0;",
       /* Grid rather than absolute offsets. The tick is a rotated L, so its
-         visual centre is not its box centre — hand-tuned top/left values
+         visual center is not its box center — hand-tuned top/left values
          looked fine at one size and sat high-left here. place-content does
          the centring and the small nudge corrects for the rotation. */
       "  display:inline-grid; place-content:center; margin:0; }",
@@ -195,27 +195,27 @@
       /* The day the panel below belongs to. 2026-11-17: `selected` was
          tracked but never drawn, so a click left nothing on screen saying
          which day was "in" -- reported as "clicking a day, doesn't lock that
-         day in". An inset ring rather than a border colour, because
+         day in". An inset ring rather than a border color, because
          `:hover` already takes the border and the pinned day has to stay
          distinguishable from the one under the pointer. */
       ".gfbc-cell.gfbc-sel { box-shadow:inset 0 0 0 2px var(--cyan); }",
       ".gfbc-cell.gfbc-sel .gfbc-num { color:var(--cyan); font-weight:800; }",
       ".gfbc-dots { display:flex; flex-wrap:wrap; gap:2px; margin-top:auto;",
       "  min-width:0; max-width:100%; }",
-      /* Centred in the whole square on the personal calendar, where the row
+      /* Centered in the whole square on the personal calendar, where the row
          carries the BOOKED bubble and reads as a label for the day rather than
          a list of members. The band calendar keeps its member squares
          left-aligned so they line up down a column.
          Taken out of flow to do it: as a flex item in a column cell with
          align-items:flex-start it was only as wide and tall as its content, so
-         justify-content had nothing to centre within and `margin:auto` only
-         centred it in the space left under the day number. inset:0 makes the
-         row the square, so both axes centre against the square itself. The day
+         justify-content had nothing to center within and `margin:auto` only
+         centered it in the space left under the day number. inset:0 makes the
+         row the square, so both axes center against the square itself. The day
          number stays in flow above it. */
       /* Bottom-left, matching artist-availability-marks.js on the booking
          calendar exactly — same corner, same 4px/3px offsets, same 16px
          square — so one member is one mark across the whole app. Above the
-         centred layer so the per-member hover titles stay reachable. */
+         centered layer so the per-member hover titles stay reachable. */
       /* The other-band chip. Outline, not a badge: this band is NOT booked
          that day, one of the viewer\'s other bands is, and the two must not
          look alike at a glance. */
@@ -238,7 +238,7 @@
       "  padding:3px 4px; margin:0; justify-content:center; align-items:center;",
       "  align-content:center; }",
       /* One small square per member, carrying their initials in their own
-         colour, so a day's line-up reads at a glance. */
+         color, so a day's line-up reads at a glance. */
       ".gfbc-dot { width:16px; height:16px; border-radius:4px; font-size:0.52rem; font-weight:700;",
       "  display:flex; align-items:center; justify-content:center; color:#0b0f17; letter-spacing:-0.02em; }",
       ".gfbc-more { font-size:0.56rem; color:var(--text-gray); align-self:center; }",
@@ -436,7 +436,7 @@
         // Two separate layers, not one row. The member squares belong in the
         // bottom-left corner, the same place and size the booking calendar
         // puts them, so a member reads as the same mark wherever they appear;
-        // the BOOKED badge is centred like the member's own calendar. Sharing
+        // the BOOKED badge is centered like the member's own calendar. Sharing
         // one flex row meant centring the badge dragged the squares off the
         // corner with it.
         // 2026-11-18, the owner, looking at Fifty Proof's calendar: *"i see
@@ -500,7 +500,7 @@
 
       cells += '<button type="button" class="' + cls + '" data-day="' + day + '">' +
                  '<span class="gfbc-num">' + d + "</span>" +
-                 // Centred on both calendars. The band grid used to keep its
+                 // Centered on both calendars. The band grid used to keep its
                  // member squares hard left so they lined up down a column,
                  // but that left the BOOKED badge pinned to a corner and the
                  // two screens laid out differently for the same content.
@@ -510,8 +510,8 @@
     }
 
     // Legend removed 2026-10-08. Its "a member is off" swatch was a fixed
-    // blue, but member squares are coloured per person via hueFor(), so no
-    // square was ever reliably that colour — it taught a code that did not
+    // blue, but member squares are colored per person via hueFor(), so no
+    // square was ever reliably that color — it taught a code that did not
     // exist. Its only real content, "booking still allowed", is already said
     // in the paragraph above the calendar and again in the day panel.
 
@@ -574,7 +574,7 @@
         if (Date.now() - (self._lpAt || 0) < 700) return;
         // A past day cannot be marked: saying you were unavailable last
         // Tuesday changes nothing for anyone, and a click that silently
-        // wrote a row nobody would ever read was the previous behaviour.
+        // wrote a row nobody would ever read was the previous behavior.
         // Still selectable, so the panel can be read for a night that has
         // already happened. (2026-10-05)
         if (c.dataset.day < iso(new Date())) {
@@ -1043,7 +1043,7 @@
       //
       // What used to be here as well — the band's "Unavailable:" name chips
       // and the "bookings still go through" note — is gone from this panel.
-      // Who else is out is still on the grid itself, one coloured square per
+      // Who else is out is still on the grid itself, one colored square per
       // member with their name on hover, which is where it is readable while
       // scanning a month rather than one day at a time.
       var self3 = this;

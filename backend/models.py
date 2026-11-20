@@ -74,7 +74,7 @@ class Artist(Base):
     # 2026-10-01 — mirrors backend/db.py. Which artist_media picture fills
     # the profile hero; NULL falls back to the first picture.
     hero_media_id = Column(Integer)
-    # Focal point percentages for the hero crop; NULL = centred.
+    # Focal point percentages for the hero crop; NULL = centered.
     hero_focal_x = Column(Float)
     hero_focal_y = Column(Float)
     hero_zoom = Column(Float)
@@ -122,7 +122,7 @@ class Venue(Base):
     longitude = Column(Float)
 
     venue_size = Column(String)
-    # 2026-11-20: 'artist_books' (default, today's behaviour) or
+    # 2026-11-20: 'artist_books' (default, today's behavior) or
     # 'venue_books' (artists mark availability; the venue picks who
     # plays). Mirrored by hand per CLAUDE.md -- this file tracks
     # db.py:setup_database() manually and the two drift silently.

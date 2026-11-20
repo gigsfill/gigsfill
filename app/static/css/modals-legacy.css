@@ -181,16 +181,16 @@ position: relative;
 background-color: #2563eb;
 border-color: #2563eb;
 
-/* 2026-11-20: the tick is a centred background image, not a rotated
+/* 2026-11-20: the tick is a centered background image, not a rotated
    pseudo-element placed with hardcoded offsets.
-   `background-position: center` is defined to centre the image in the
+   `background-position: center` is defined to center the image in the
    positioning area, so there is no arithmetic to get wrong -- which
    matters, because the previous version had four interacting things to
    get right at once (the input is border-box but its ::after is not,
    since `*` does not match pseudo-elements; the containing block is the
    PADDING box; `rotate()` places the pivot rather than the mark; and the
-   mark is not centred in its own box). The viewBox is drawn tight around
-   the stroke, so the image's centre IS the ink's centre. */
+   mark is not centered in its own box). The viewBox is drawn tight around
+   the stroke, so the image's center IS the ink's center. */
 background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2013%2010.5'%3E%3Cpath%20d='M1.5%205.5L5%209l6.5-7.5'%20fill='none'%20stroke='%23ffffff'%20stroke-width='3'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E");
 background-repeat: no-repeat;
 background-position: center;
@@ -223,16 +223,16 @@ flex-shrink: 0;
 background-color: #2563eb;
 border-color: #2563eb;
 
-/* 2026-11-20: the tick is a centred background image, not a rotated
+/* 2026-11-20: the tick is a centered background image, not a rotated
    pseudo-element placed with hardcoded offsets.
-   `background-position: center` is defined to centre the image in the
+   `background-position: center` is defined to center the image in the
    positioning area, so there is no arithmetic to get wrong -- which
    matters, because the previous version had four interacting things to
    get right at once (the input is border-box but its ::after is not,
    since `*` does not match pseudo-elements; the containing block is the
    PADDING box; `rotate()` places the pivot rather than the mark; and the
-   mark is not centred in its own box). The viewBox is drawn tight around
-   the stroke, so the image's centre IS the ink's centre. */
+   mark is not centered in its own box). The viewBox is drawn tight around
+   the stroke, so the image's center IS the ink's center. */
 background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2013%2010.5'%3E%3Cpath%20d='M1.5%205.5L5%209l6.5-7.5'%20fill='none'%20stroke='%23ffffff'%20stroke-width='3'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E");
 background-repeat: no-repeat;
 background-position: center;

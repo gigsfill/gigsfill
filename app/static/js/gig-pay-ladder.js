@@ -169,7 +169,7 @@
       var v = (cents === null || cents === undefined) ? fallback : _money(cents);
       // The same green box as the slot's own pay field, per the venue:
       // "wrap the prices the same as the default pay, green box etc". It
-      // reuses `.slot-pay-pill` itself rather than copying its colours, so
+      // reuses `.slot-pay-pill` itself rather than copying its colors, so
       // the two cannot drift apart; `.slot-rung-pill` only narrows it.
       box = document.createElement("span");
       box.className = "slot-pay-pill slot-rung-pill";

@@ -680,7 +680,7 @@ def test_the_contract_states_the_booked_lineup_not_the_declared_formats():
         "the contract's lineup clause must come from the booking")
 
 
-# ── the venue's post-show correction, behaviourally ───────────────────────
+# ── the venue's post-show correction, behaviorally ───────────────────────
 
 def _booked_laddered_gig(db):
     """A tiered gig with a flexible act booked as a full band at $400."""
@@ -748,7 +748,7 @@ def test_a_stranger_cannot_rewrite_someone_elses_booking(db):
 
 
 def test_the_correction_is_refused_once_the_money_has_moved(db):
-    """The gate that protects the books, asserted behaviourally.
+    """The gate that protects the books, asserted behaviorally.
 
     A structural test that the right strings appear in the function does not
     prove the branch fires — a mutation replacing the condition with `False`
@@ -1513,7 +1513,7 @@ def test_display_lineup_is_the_same_rule_server_side():
     assert gp.display_lineup({}, {"band_formats": "Solo,Full Band"}) \
         == "Solo, Full Band"
     assert gp.display_lineup(None, None) == ""
-    # An unrecognised stored value is still what the artist agreed to.
+    # An unrecognized stored value is still what the artist agreed to.
     assert gp.display_lineup({"booked_lineup": " Quintet ",
                               "band_formats": "Solo"}) == "Quintet"
 
@@ -1745,7 +1745,7 @@ def test_templates_that_prepend_a_dollar_sign_still_render_a_range():
 
 
 def test_the_scheduler_blast_quotes_each_recipient():
-    """Behavioural, against a real sqlite3 cursor: this is the builder the
+    """Behavioral, against a real sqlite3 cursor: this is the builder the
     scheduled open-gig blast and the digest queue both render through."""
     import sqlite3
     import tempfile
@@ -1899,7 +1899,7 @@ def test_slots_are_priced_against_their_gigs_ladder():
            "pay_trio": 30000, "pay_full_band": 40000}
     slots = [{"id": 9, "pay": 200, "band_formats": "Solo,Duo,Trio,Full Band"}]
 
-    # No gig passed: the old behaviour, which is the bug.
+    # No gig passed: the old behavior, which is the bug.
     plain = _enrich_pay_summary([dict(s) for s in slots],
                                 viewer_formats="Full Band")
     assert plain[0].get("pay_lineup") is None

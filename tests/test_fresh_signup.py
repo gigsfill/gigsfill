@@ -211,7 +211,7 @@ def test_the_user_row_carries_what_the_rest_of_the_platform_keys_on(signup, fres
     assert u["email"] == "venue2@example.test"
     assert u["password"] and u["password"] != "Sup3rSecret!99", "password stored in clear"
     assert u["password"].startswith("$2"), "not a bcrypt hash"
-    # Phone normalised to one shape, from "805-555-1234".
+    # Phone normalized to one shape, from "805-555-1234".
     assert u["phone"] == "(805) 555-1234", u["phone"]
     # Every user can recommend from day one; without a code the recommend
     # emails have nothing to attribute.

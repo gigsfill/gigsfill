@@ -191,7 +191,7 @@ def test_the_day_view_does_not_name_a_venue_that_does_not_exist(db):
 
 
 def test_the_cell_is_styled_but_not_resized(db):
-    """Same border width and padding as its neighbours; only the colour
+    """Same border width and padding as its neighbours; only the color
     and the dash change."""
     css = ARTIST_PAGE.read_text()
     block = css[css.index(".v2-cal-gig.showcase {"):]
@@ -267,7 +267,7 @@ def test_a_spill_over_day_with_a_gig_opens_like_any_other():
 @pytest.mark.parametrize("page", [ARTIST_PAGE, VENUE_PAGE])
 def test_the_blackened_days_stay_blackened(page):
     """"keep the days blackened". The dimming had to move from `opacity`
-    to the colours: an opacity on the cell takes the bubble down with it
+    to the colors: an opacity on the cell takes the bubble down with it
     and nothing can lift a child back out of it. The numbers below are
     what the dimmed cell composites to, so a cell with a gig is
     pixel-identical to the empty ones beside it -- confirmed by sampling
@@ -283,7 +283,7 @@ def test_the_blackened_days_stay_blackened(page):
 
 
 @pytest.mark.parametrize("page", [ARTIST_PAGE, VENUE_PAGE])
-def test_those_colours_still_match_the_tokens_they_came_from(page):
+def test_those_colors_still_match_the_tokens_they_came_from(page):
     """They are a composite of three values on this page. If any of them
     changes, these two are wrong and nothing else would say so."""
     css = page.read_text()

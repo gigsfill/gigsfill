@@ -2,7 +2,7 @@
 
 The artist's calendar already spends green on open, red on booked, cyan
 on booked-by-me, blue on a pending contract and amber on a blast. The
-owner is colourblind, so a sixth hue on its own would be asking them to
+owner is colorblind, so a sixth hue on its own would be asking them to
 tell violet from blue in a 0.65rem bubble.
 
 Hence three signals, any one of which carries on its own:
@@ -37,7 +37,7 @@ def test_a_gathering_showcase_gets_its_own_bubble_class():
 
 
 def test_the_bubble_says_the_word():
-    """The one signal that survives both colourblindness and a reader who
+    """The one signal that survives both colorblindness and a reader who
     has never been told what violet means here."""
     assert "'SHOWCASE · '" in _bubble_fn()
 
@@ -150,7 +150,7 @@ def test_the_modal_has_somewhere_to_put_it():
 
 
 def test_the_calendar_fetches_showcases_with_the_gigs():
-    """Per-gig lookups at modal-open time are too late to colour a bubble
+    """Per-gig lookups at modal-open time are too late to color a bubble
     or fill a hover card."""
     src = EXTJS.read_text()
     fn = src[src.index("async function loadExternalGigs()"):]

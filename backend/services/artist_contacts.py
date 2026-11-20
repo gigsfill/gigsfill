@@ -16,7 +16,7 @@ WHOSE LIST THIS IS
 THE RISK THIS MODULE CARRIES
     Mail to these addresses leaves GigsFill's domain — the same domain that
     carries contracts and payout notices. People on this list never signed
-    up with GigsFill and will not recognise the sender, so a pasted list of
+    up with GigsFill and will not recognize the sender, so a pasted list of
     strangers would earn spam complaints against the whole platform. Hence:
     every contact can unsubscribe, every unsubscribe is permanent, a bounce
     retires an address, and the import refuses sizes no local act plausibly

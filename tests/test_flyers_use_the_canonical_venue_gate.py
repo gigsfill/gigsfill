@@ -44,7 +44,7 @@ def test_flyers_does_not_define_its_own_gate():
 
 
 def test_the_canonical_gate_still_rejects_a_tombstoned_venue():
-    """And the behavioural half, on the real helper — because deleting the
+    """And the behavioral half, on the real helper — because deleting the
     copy only helps if the survivor actually carries the clause."""
     src = (ROOT / "backend/utils.py").read_text()
     body = src.partition("def check_venue_access")[2].partition("\ndef ")[0]

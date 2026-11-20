@@ -130,11 +130,11 @@ check('...and still shows their Last Login', /5m ago/.test(owner));
 
 const quiet = cellFor('quiet@x.com');
 check('an untouched invitation reads "Not yet"', /Not yet/.test(quiet));
-check('...and is not coloured as activity', !/#22c55e/.test(quiet.slice(0, quiet.indexOf('Pending'))));
+check('...and is not colored as activity', !/#22c55e/.test(quiet.slice(0, quiet.indexOf('Pending'))));
 
 const once = cellFor('once@x.com');
 check('one open shows the time with no multiplier', /1h ago/.test(once) && !/1&times;/.test(once));
-check('...and is coloured as activity', /#22c55e/.test(once));
+check('...and is colored as activity', /#22c55e/.test(once));
 check('...with the exact stamp on hover', /title="Opened once/.test(once));
 
 const keen = cellFor('keen@x.com');

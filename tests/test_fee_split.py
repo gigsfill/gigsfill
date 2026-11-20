@@ -8,7 +8,7 @@ path (`_create_booking_transaction`) and the recompute path
 logic, which is exactly how the two drift apart and start disagreeing
 about what an artist is owed.
 
-Integer-cents behaviour is pinned deliberately: the venue absorbs the
+Integer-cents behavior is pinned deliberately: the venue absorbs the
 odd cent (`total // 2`, then `total - venue`), matching what production
 already did before the shared helper existed.
 """

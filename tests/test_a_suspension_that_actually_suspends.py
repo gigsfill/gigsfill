@@ -1312,7 +1312,7 @@ def test_tomorrows_gig_is_warned_about_on_the_platform_clock(fresh, db,
 
 def test_the_warning_query_does_not_ask_sqlite_for_the_time():
     """A `date('now')` anywhere in this function is the bug returning.
-    Asserted on the source because the behavioural test above can only
+    Asserted on the source because the behavioral test above can only
     prove the comparison it does make, not the absence of the other one.
     """
     import ast as _ast
@@ -1560,7 +1560,7 @@ def test_nothing_new_reactivates_a_venue_without_scoping_the_reason():
 
 
 def test_the_failed_charge_reason_cannot_match_the_no_card_whitelist():
-    """The behavioural half of the test above, and the part that is easy to
+    """The behavioral half of the test above, and the part that is easy to
     get wrong: the scheduler calls `_handle_charge_failure` with the literal
     reason "No payment card on file", which IS in
     `NO_CARD_SUSPENSION_REASONS`. It is only the stored `"Payment failed: "`
@@ -1739,7 +1739,7 @@ def test_the_button_says_it_requeues_as_well_as_lifts():
     block = code[i:i + 2600]
     assert "re-queues" in block or "re-queue" in block
     assert "does not reset" in block, (
-        "the attempt counter behaviour is the surprising part and belongs "
+        "the attempt counter behavior is the surprising part and belongs "
         "in the confirmation")
 
 

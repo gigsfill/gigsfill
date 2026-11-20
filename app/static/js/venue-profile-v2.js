@@ -12,7 +12,7 @@
  *
  * It stays behind the existing artist-only gate in
  * /api/venues/{id}/public. That gate is a deliberate audit fix (an
- * anonymous scraper could otherwise harvest every venue's ops catalogue),
+ * anonymous scraper could otherwise harvest every venue's ops catalog),
  * so this renders what the server chose to send rather than asking for
  * more.
  */
@@ -113,7 +113,7 @@
       $("v2HeroBg").style.backgroundPosition = fx + "% " + fy + "%";
       // Zoom via transform with the focal point as origin, so pushing in
       // keeps the chosen subject where the user put it instead of drifting
-      // toward the centre. 1 = exactly "cover", so the default is a no-op.
+      // toward the center. 1 = exactly "cover", so the default is a no-op.
       $("v2HeroBg").style.transformOrigin = fx + "% " + fy + "%";
       $("v2HeroBg").style.transform = (z > 1) ? "scale(" + z + ")" : "none";
       // Chosen hero height, as width/height. Lower is taller.
@@ -144,7 +144,7 @@
             ? 0.46 : Math.max(0.15, Math.min(1, Number(v.hero_logo_scale)));
           ov.style.maxWidth = Math.round(_ls * 100) + "%";
           ov.style.maxHeight = Math.round(_ls * 135) + "%";
-          // Placement, defaulting to centre. A wordmark often reads better
+          // Placement, defaulting to center. A wordmark often reads better
           // off to one side of whatever the photo's subject is.
           var _lx = (v.hero_logo_x == null) ? 50 : Math.max(0, Math.min(100, Number(v.hero_logo_x)));
           var _ly = (v.hero_logo_y == null) ? 50 : Math.max(0, Math.min(100, Number(v.hero_logo_y)));
@@ -301,7 +301,7 @@
     // Every venue in the database stores one of those two, so the row
     // has never once rendered correctly.
     //
-    // Underscores are normalised rather than compared exactly, so a
+    // Underscores are normalized rather than compared exactly, so a
     // legacy row holding "No earlier than" reads the same.
     var t = (v.arrival_time_type || "").trim().toLowerCase().replace(/_/g, " ");
     if (!t) return "";

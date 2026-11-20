@@ -9,7 +9,7 @@ wants to book for each night."*
 Two modes on `venues.booking_mode`:
 
   ARTIST_BOOKS (default, every existing venue)
-      Today's behaviour. Artists book open slots directly, subject to the
+      Today's behavior. Artists book open slots directly, subject to the
       approval / preferred / frequency gates that already exist.
 
   VENUE_BOOKS
@@ -67,7 +67,7 @@ SOURCE_AVAILABILITY = "availability"
 def normalize(value) -> str:
     """Any stored or submitted value, mapped onto a known mode.
 
-    Anything unrecognised reads as `ARTIST_BOOKS`. That is the
+    Anything unrecognized reads as `ARTIST_BOOKS`. That is the
     conservative answer: an unknown string must not silently switch a
     venue into a mode where its artists can no longer book, which would
     look to everyone involved like the platform had broken.

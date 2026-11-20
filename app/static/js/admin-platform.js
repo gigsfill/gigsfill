@@ -1083,7 +1083,7 @@ window._adminConfirm = function(opts) {
         selfpay:'flex:0 0 auto;width:214px;text-align:left;',
         status: 'flex:0 0 auto;width:104px;text-align:left;',
         // COL.action is worn by the button itself, not a wrapper, so
-        // text-align here is the LABEL's alignment: centred. The button
+        // text-align here is the LABEL's alignment: centered. The button
         // lands on the row's right edge because the spacer precedes it.
         action: 'flex:0 0 auto;width:128px;text-align:center;',
       };
@@ -1822,8 +1822,8 @@ window._togglePw = function (id, btn) {
           'color:var(--text-gray);font-weight:600;white-space:nowrap;">' + x + "</th>";
       };
       var td = function (x, col) {
-        // Right, not centred: these are columns of money and the digits must
-        // line up. Only the fee-schedule inputs are centred.
+        // Right, not centered: these are columns of money and the digits must
+        // line up. Only the fee-schedule inputs are centered.
         return '<td style="text-align:right;padding:4px 6px;border-bottom:1px solid rgba(255,255,255,.05);' +
           (col ? "color:" + col + ";" : "") + 'white-space:nowrap;">' + x + "</td>";
       };

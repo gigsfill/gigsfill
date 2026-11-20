@@ -365,7 +365,7 @@
     if (!_pageMarkup) return;
     try {
       // Class-based, not geometry-based: a hidden dialog has no size yet, so
-      // looksLikeModalOverlay() would not recognise it at this point.
+      // looksLikeModalOverlay() would not recognize it at this point.
       var nodes = document.querySelectorAll(
         '.modal-overlay, .gf-cover-modal, [class*="modal"], dialog');
       for (var i = 0; i < nodes.length; i++) _pageMarkup.add(nodes[i]);

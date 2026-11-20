@@ -43,11 +43,11 @@ def test_a_lineup_off_the_profile_is_greyed_name_and_figure():
     green, not as unavailable."""
     fn = _ladder_fn()
     assert "var nameColor = canTake ? 'var(--text-muted, #64748b)' : '#4b5563';" in fn
-    assert "opacity:0.45" not in fn, "one mechanism: a colour, not a fade"
+    assert "opacity:0.45" not in fn, "one mechanism: a color, not a fade"
     assert 'title="Not on your profile"' in fn
 
 
-def test_the_modal_never_asks_for_an_undefined_colour():
+def test_the_modal_never_asks_for_an_undefined_color():
     """`--text-muted` is defined in no stylesheet this modal loads, so every
     `var(--text-muted)` fell through to the inherited `--text` (#f8fafc) --
     which is why eleven "muted" things in this modal, the greyed lineups

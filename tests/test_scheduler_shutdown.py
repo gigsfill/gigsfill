@@ -39,7 +39,7 @@ def _run(body, timeout=25):
 # ── the property the fix depends on ───────────────────────────────────────
 
 def test_time_sleep_ignores_a_signal_handler_that_returns():
-    """Pins the PEP 475 behaviour the original code was written against.
+    """Pins the PEP 475 behavior the original code was written against.
 
     If this ever fails, Python changed and the comment in scheduler_main
     needs revisiting — but `Event` is correct either way.
@@ -58,7 +58,7 @@ def test_time_sleep_ignores_a_signal_handler_that_returns():
     """)
     assert p.returncode == 0
     assert elapsed > 4, (
-        f"time.sleep returned early ({elapsed:.2f}s) — PEP 475 behaviour changed")
+        f"time.sleep returned early ({elapsed:.2f}s) — PEP 475 behavior changed")
 
 
 def test_event_wait_returns_as_soon_as_the_handler_sets_it():

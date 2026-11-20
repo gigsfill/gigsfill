@@ -84,7 +84,7 @@ class Stage:
         self.page.mouse.move(x, y, steps=steps)
         self.beat(0.08)
 
-    def _centre(self, selector):
+    def _center(self, selector):
         el = self.page.wait_for_selector(selector, state="visible", timeout=15000)
         el.scroll_into_view_if_needed()
         box = el.bounding_box()
@@ -93,7 +93,7 @@ class Stage:
         return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
 
     def point_at(self, selector, seconds=0.5):
-        x, y = self._centre(selector)
+        x, y = self._center(selector)
         self.glide(x, y, seconds)
         return x, y
 
@@ -614,7 +614,7 @@ def main():
         if not body.exists():
             sys.exit(f"no body to re-cut: {body}")
         # Cards older than cards.html are cards from before the last edit.
-        # A colour change sat unrendered through three re-cuts because
+        # A color change sat unrendered through three re-cuts because
         # --from-body only re-joins, and nothing said so (2026-11-12).
         design = (ROOT / "cards.html").stat().st_mtime
         stale = [k for k in ("open", "close")

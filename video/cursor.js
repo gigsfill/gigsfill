@@ -20,7 +20,7 @@
     dot.innerHTML =
       '<svg width="26" height="34" viewBox="0 0 26 34">' +
       // Black fill, white edge: legible on the app's dark UI and on a
-      // white modal, which a single-colour cursor is not.
+      // white modal, which a single-color cursor is not.
       '<path d="M2 1 L2 25 L8.6 19.2 L12.6 28.6 L16.9 26.8 L13 17.7 L21.6 17.2 Z"' +
       ' fill="#0b0b12" stroke="#ffffff" stroke-width="1.6" stroke-linejoin="round"/>' +
       "</svg>";

@@ -1014,7 +1014,7 @@ def _render_digest_email_live(*, salutation: str, rows: list[dict],
             label, bg, fg = "Awaiting Venue Countersign", "#dbeafe", "#1d4ed8"
         elif s == "pending_venue_approval":
             label, bg, fg = "Awaiting Venue Approval", "#fef3c7", "#b45309"
-        # Violet, the colour a showcase wears everywhere else on the
+        # Violet, the color a showcase wears everywhere else on the
         # site -- the calendar bubble, the gig modal's banner, the badge
         # on the Showcases page.
         elif s == "showcase":

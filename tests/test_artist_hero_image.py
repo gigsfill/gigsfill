@@ -98,8 +98,8 @@ def test_focal_columns_in_schema_and_orm():
         assert col in (ROOT / "backend" / "models.py").read_text(), col
 
 
-def test_focal_defaults_to_centre_when_unset():
-    """Most artists will never touch this, so NULL must render as centred
+def test_focal_defaults_to_center_when_unset():
+    """Most artists will never touch this, so NULL must render as centered
     rather than as 0% (which would pin every hero to the top-left)."""
     js = (ROOT / "app" / "static" / "js" / "artist-profile-v2.js").read_text()
     idx = js.index("hero_focal_x == null")
@@ -164,7 +164,7 @@ def test_zoom_rejects_non_numeric():
 
 
 def test_zoom_uses_the_focal_point_as_origin():
-    """Scaling from the centre would drag the chosen subject out of frame
+    """Scaling from the center would drag the chosen subject out of frame
     as you zoom, which defeats having picked it."""
     for name in ("artist-profile-v2.js", "venue-profile-v2.js"):
         js = (ROOT / "app" / "static" / "js" / name).read_text()

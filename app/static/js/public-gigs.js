@@ -919,7 +919,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   // Turn "0 results" into the one ask that matters.
   //
-  // While the catalogue is thin, an empty search is the most common thing a
+  // While the catalog is thin, an empty search is the most common thing a
   // first-time visitor sees, and an empty calendar reads as "this site is
   // dead" — which is a conclusion about GigsFill, not about their town.
   // Naming the city makes it a fact about one place, and puts the only
@@ -948,7 +948,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       title.textContent = `No gigs in ${pretty} yet.`;
       // Two asks, because two different people hit this screen: the venue
       // who can post a gig, and the artist who already has the relationship
-      // with the room that we don't. Same size and colour — neither ask is
+      // with the room that we don't. Same size and color — neither ask is
       // a footnote to the other. Static strings, so innerHTML is safe here;
       // `pretty` is the one piece of user input and it stays in textContent.
       body.innerHTML =

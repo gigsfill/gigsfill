@@ -4,7 +4,7 @@
  * 252KB file: each lineup pill gets wrapped in a column so its fee can sit
  * underneath it. Get the wrapping wrong and the venue cannot pick lineups
  * at all -- the hidden checkbox inside each <label> is what toggles them,
- * and `.slot-pill:has(input:checked)` is what colours them. String
+ * and `.slot-pill:has(input:checked)` is what colors them. String
  * assertions over the source cannot see any of that.
  *
  * The slot-row markup below mirrors venue.create-gigs.js:1282 class for

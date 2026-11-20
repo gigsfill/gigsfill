@@ -1,4 +1,4 @@
-"""The modal's checkmark is centred by the browser, not by arithmetic.
+"""The modal's checkmark is centered by the browser, not by arithmetic.
 
 2026-11-20, the owner: *"make sure the checkmark is centered inside the
 checkmark box, it's a little left justified now...do this for all
@@ -19,13 +19,13 @@ getting four interacting things right at once:
     plus 2px right/bottom borders = a 6x10 border box);
   * the containing block for the absolute ::after is the input's PADDING
     box, not its border box;
-  * `rotate()` turns about the element's own centre, so the offsets place
+  * `rotate()` turns about the element's own center, so the offsets place
     the pivot, not the mark;
-  * and the mark is not centred in its own box -- the ink is an L, so
-    after rotating, its span sits low and right of the box centre.
+  * and the mark is not centered in its own box -- the ink is an L, so
+    after rotating, its span sits low and right of the box center.
 
 The mark is now an inline SVG background with `background-position:
-center`, which is *defined* to centre the image in the positioning area.
+center`, which is *defined* to center the image in the positioning area.
 Nothing is computed here.
 
 **Why this file does not assert pixels.** There is no browser in this
@@ -57,7 +57,7 @@ def _checked_rules():
                         src, re.S)]
 
 
-def test_the_mark_is_centred_by_the_browser():
+def test_the_mark_is_centered_by_the_browser():
     """Both `:checked` rules -- the file defines one for radio alone and
     one for checkbox+radio -- and neither may go back to placing the mark
     itself."""
@@ -65,7 +65,7 @@ def test_the_mark_is_centred_by_the_browser():
     assert len(rules) == 2, f"expected two :checked rules, found {len(rules)}"
     for i, body in enumerate(rules):
         assert "background-position: center" in body, (
-            f"rule {i} no longer lets the browser centre the mark: {body}")
+            f"rule {i} no longer lets the browser center the mark: {body}")
         assert "background-repeat: no-repeat" in body, f"rule {i}"
         assert not re.search(r"\b(top|left)\s*:", body), (
             f"rule {i} is placing the mark by hand again: {body}")
@@ -81,7 +81,7 @@ def test_nothing_draws_the_mark_by_hand_any_more():
 
 
 def test_the_svg_viewbox_is_tight_around_the_ink():
-    """This is what makes `background-position: center` centre the MARK
+    """This is what makes `background-position: center` center the MARK
     rather than some padded box around it. Computed rather than trusted,
     because it is the one piece of geometry that still has to be right --
     and it is geometry that does not need a browser: round caps extend
@@ -117,7 +117,7 @@ def test_the_svg_viewbox_is_tight_around_the_ink():
     actual = [float(v) for v in root.get("viewBox").split()]
     assert actual == expected, (
         f"viewBox {actual} is not tight around the stroked path "
-        f"(should be {expected}), so centring the image does not centre "
+        f"(should be {expected}), so centring the image does not center "
         f"the mark")
 
 
@@ -125,7 +125,7 @@ def test_display_is_not_touched_on_these_inputs():
     """A different hazard, still decidable without rendering.
 
     `display: inline-grid; place-content: center` on the input would be
-    the tidy way to centre a pseudo-element, and is how
+    the tidy way to center a pseudo-element, and is how
     `gigsfill-modern.css` does its own. Here it is a bug: these selectors
     are `.modal-clean input[type="checkbox"]`, the pill toggles on
     `venue-create-gigs.html` hide their real inputs with the `hidden`
@@ -144,14 +144,14 @@ def test_display_is_not_touched_on_these_inputs():
 
 def test_the_unchecked_background_is_not_reset_by_a_shorthand():
     """The base rule sets `background: #0f1116` for the unchecked box. The
-    `:checked` rules use longhands so they override only the colour and
+    `:checked` rules use longhands so they override only the color and
     add the image -- a `background:` shorthand there would be fine for the
-    colour and silently blow away `background-image` depending on order.
+    color and silently blow away `background-image` depending on order.
     """
     for body in _checked_rules():
         assert not re.search(r"^\s*background\s*:", body, re.M), (
             f"a background shorthand in a :checked rule: {body}")
-        assert "background-color:" in body, f"no checked fill colour: {body}"
+        assert "background-color:" in body, f"no checked fill color: {body}"
 
 
 def test_the_pages_that_load_it_ask_for_the_new_copy():
@@ -165,7 +165,7 @@ def test_the_pages_that_load_it_ask_for_the_new_copy():
         m = re.search(r"modals-legacy\.css\?v=(\d+)", html)
         assert m, f"{page}.html loads modals-legacy.css without a version"
         assert int(m.group(1)) >= 4, (
-            f"{page}.html still asks for {m.group(0)}; the centred mark "
+            f"{page}.html still asks for {m.group(0)}; the centered mark "
             f"landed at v=4")
 
 

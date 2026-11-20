@@ -237,7 +237,7 @@
     // The label says what the button DOES, not what state it reports. On a
     // row using the platform-wide link, "URL (default)" read like a setting
     // rather than an action — the button's purpose there is to give this one
-    // demo its own link. Colour still carries the state: green once any link
+    // demo its own link. Color still carries the state: green once any link
     // will be sent, amber when none will.
     var mtgLabel = r.meeting_url
       ? '🎥 URL (Custom)'
@@ -260,7 +260,7 @@
     // 2026-10-07: demo message thread. Shown on every row, not just
     // scheduled ones — a prospect can write in before a time is agreed, and
     // that is exactly when it matters. Unread count is the whole point of
-    // the badge, so it carries the colour.
+    // the badge, so it carries the color.
     var msgN = Number(r.message_count || 0);
     var msgUnread = Number(r.unread_message_count || 0);
     var msgBorder = msgUnread ? 'rgba(245,158,11,0.55)' : 'rgba(255,255,255,0.18)';

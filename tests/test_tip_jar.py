@@ -8,7 +8,7 @@ from backend.routes.artists import tip_qr
 from backend.services import tip_jar
 
 
-# ---------------------------------------------------------------- normalise
+# ---------------------------------------------------------------- normalize
 
 @pytest.mark.parametrize("raw,expected", [
     # The shapes an artist actually pastes off their phone.

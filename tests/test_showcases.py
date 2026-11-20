@@ -1273,7 +1273,7 @@ def test_a_signed_token_answers_without_an_email_address(db, artists):
     got = db.execute(text("SELECT email, name, answer FROM showcase_rsvps "
                           "WHERE showcase_id = :s"),
                      {"s": row["id"]}).mappings().first()
-    assert got["email"] == "jo@example.com"      # normalised
+    assert got["email"] == "jo@example.com"      # normalized
     assert got["name"] == "Jo Blog"              # carried by the token
     assert got["answer"] == "maybe"
 

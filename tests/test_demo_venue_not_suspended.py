@@ -28,7 +28,7 @@ is also a real venue that owes nothing, so the server now answers one
 question, `card_required`, that covers demos and trials together -- and
 five tests failed over a rule they all still obeyed. A test that reads
 source cannot tell a passing branch from a failing one, which is the
-same lesson the lineup-row bug taught twice. The behaviour is now driven
+same lesson the lineup-row bug taught twice. The behavior is now driven
 through the shipped guard under node and through the real endpoint, and
 `tests/js/free_trial_card_gates.js` holds the browser half.
 """

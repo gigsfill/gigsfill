@@ -114,7 +114,7 @@ def test_a_bigger_configured_margin_is_honoured():
 
 
 def test_a_per_venue_override_is_still_protected():
-    """An override is an explicit deal, but not a licence to lose money."""
+    """An override is an explicit deal, but not a license to lose money."""
     assert net(5000, fee(5000, TIERED, fee_pct=0.01)) > 0
 
 
@@ -192,7 +192,7 @@ def test_a_blank_schedule_would_turn_shares_back_into_rates():
 
     With no tiers, `resolve_percents` treats the SUM of the two boxes as the
     rate — so 100/0 means the fee IS the gig pay. This test documents the
-    hazard the validation exists to prevent; it is not desired behaviour.
+    hazard the validation exists to prevent; it is not desired behavior.
     """
     unsafe = dict(TIERED, platform_fee_tiers="",
                   platform_fee_venue_percent="100", platform_fee_artist_percent="0")

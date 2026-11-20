@@ -304,7 +304,7 @@ class ZohoMailTransport:
         """Send a `email.message.Message` through the Zoho Mail API.
 
         Returns True on success; raises on failure so callers keep their
-        existing try/except behaviour around SMTP errors.
+        existing try/except behavior around SMTP errors.
         """
         to_addrs = self._addr_list(msg.get("To"))
         if not to_addrs:

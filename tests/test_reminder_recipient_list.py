@@ -97,7 +97,7 @@ def test_a_band_with_several_members_is_one_row_and_a_count(db, stage):
 
 def test_preferred_acts_are_listed_before_strangers(db, stage):
     """Radius recipients are people the venue has never approved; its own
-    list is the part it will recognise."""
+    list is the part it will recognize."""
     out = call(db)
     auds = [a["audience"] for a in out["artists"]]
     assert auds == sorted(auds, key=lambda x: x != "preferred")

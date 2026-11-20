@@ -1367,7 +1367,7 @@ async def update_payment_settings(request: Request, admin=Depends(check_admin), 
             if not (0.0 <= f <= 100.0):
                 raise HTTPException(400, f"{key} must be between 0 and 100")
         elif key == 'self_pay_fee_type':
-            # Only two modes, and an unrecognised value must not silently
+            # Only two modes, and an unrecognized value must not silently
             # become a percentage of a figure GigsFill cannot verify.
             if s not in ('flat', 'percent'):
                 raise HTTPException(400, "self_pay_fee_type must be 'flat' or 'percent'")

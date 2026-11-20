@@ -1,7 +1,7 @@
 """Tell me when GigsFill reaches my town.
 
 A search that finds nothing is the most common thing a first-time visitor
-sees while the catalogue is thin, and until now it was a dead end — the
+sees while the catalog is thin, and until now it was a dead end — the
 logs show people re-running the same empty search two and three times
 before giving up. This captures them instead.
 
@@ -73,7 +73,7 @@ async def request_coverage(request: Request, body: CoverageRequest, db=Depends(g
 
     email = str(body.email).strip().lower()
 
-    # Normalised so "Thousand Oaks" and "thousand oaks" are one town on the
+    # Normalized so "Thousand Oaks" and "thousand oaks" are one town on the
     # map rather than two.
     existing = db.execute(text(
         "SELECT id FROM coverage_requests "

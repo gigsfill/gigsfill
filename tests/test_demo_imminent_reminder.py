@@ -2,7 +2,7 @@
 
 Lives on the scheduler's 10-minute loop rather than the hourly email run,
 because an hourly cadence cannot place an email 30 minutes before anything.
-These tests pin the window edges and the fire-once behaviour; everything
+These tests pin the window edges and the fire-once behavior; everything
 here turns on arithmetic against `scheduled_at`, which is naive Pacific.
 """
 

@@ -470,7 +470,7 @@
     // line length to the alignment gutter and another slice to the
     // rounded padding, which is the wrong trade for correspondence that
     // runs to paragraphs rather than one-liners. Who sent it is carried
-    // by the name and the colour of the header line instead of by which
+    // by the name and the color of the header line instead of by which
     // side of the panel it sits on.
     const bubble = (m) => {
       const mine = m.kind === 'admin';

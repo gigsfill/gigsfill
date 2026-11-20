@@ -97,7 +97,7 @@ def platform_today(tz=None, now=None):
     when they do not, or as its fallback. See the "three clocks" note in
     CLAUDE.md.
 
-    `now` is injectable so the behaviour can be pinned at every hour of the
+    `now` is injectable so the behavior can be pinned at every hour of the
     day rather than only at whatever time the suite happens to run -- the
     failure mode this exists to prevent is an 8-hour-a-night bug that a
     daytime test run never sees.

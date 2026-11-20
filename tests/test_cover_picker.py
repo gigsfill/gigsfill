@@ -36,7 +36,7 @@ def test_old_per_card_buttons_are_gone():
 
 
 def test_edit_pages_only_supply_values_and_endpoints():
-    """All the behaviour lives in the module; the pages hand over state."""
+    """All the behavior lives in the module; the pages hand over state."""
     for js in ("artist.edit.js", "venue.edit.js"):
         src = (ROOT / "app" / "static" / "js" / js).read_text()
         assert "gfCoverPicker.setState" in src, js
@@ -288,7 +288,7 @@ def test_logo_position_resets_with_everything_else():
 
 
 def test_logo_position_is_editable_and_resettable():
-    """Drag has no undo and nudging a logo back to dead centre by hand is
+    """Drag has no undo and nudging a logo back to dead center by hand is
     near impossible, so the numbers are editable fields and re-centring is
     one click."""
     for page in ("artist-edit.html", "venue-edit.html"):
@@ -303,8 +303,8 @@ def test_logo_position_is_editable_and_resettable():
         assert row.index("gfCoverLogoY") < row.index("gfCoverLogoCenter"), page
 
     src = JS.read_text()
-    centre = src[src.index('t.closest("#gfCoverLogoCenter")'):][:300]
-    assert "state.logoX = 50" in centre and "state.logoY = 50" in centre
+    center = src[src.index('t.closest("#gfCoverLogoCenter")'):][:300]
+    assert "state.logoX = 50" in center and "state.logoY = 50" in center
 
 
 def test_typed_position_is_clamped_and_tolerates_mid_edit():

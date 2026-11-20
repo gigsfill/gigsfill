@@ -16,7 +16,7 @@
  * because it asked venues to learn a control they see nowhere else, to solve
  * a problem they do not have. The cost is that an overridden gig is a
  * snapshot: later edits to the venue profile do not reach it. For a gig whose
- * details artists have already seen, that is arguably the safer behaviour.
+ * details artists have already seen, that is arguably the safer behavior.
  *
  * window.gfGigSpec.mount({ venue })  — venue row, used to prefill
  * window.gfGigSpec.load(gig)         — fill from a gig being edited

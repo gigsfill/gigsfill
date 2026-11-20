@@ -555,13 +555,13 @@ def setup_database():
     # 2026-10-01: focal point for the hero image, as percentages. The hero
     # is a wide band and uploads are usually 4:3 or 3:2, so `cover` crops
     # top and bottom -- which is how heads get cut off. These let the artist
-    # say which part must stay visible. NULL = 50/50 (centre).
+    # say which part must stay visible. NULL = 50/50 (center).
     "hero_focal_x REAL",
     "hero_focal_y REAL",
     # 2026-10-01: hero zoom as a multiplier (1.0 = exactly "cover"). Lets
     # the user push in past the default crop. Applied as a transform on the
     # hero background, with the focal point as the transform origin so
-    # zooming keeps the chosen subject centred rather than drifting.
+    # zooming keeps the chosen subject centered rather than drifting.
     "hero_zoom REAL",
     # 2026-10-01: how tall the hero band is, stored as width/height. The
     # default 64/21 (~3.05) is a wide letterbox; lower is taller. NULL uses
@@ -579,7 +579,7 @@ def setup_database():
     # well over the same photo.
     "hero_logo_scale REAL",
     # 2026-10-01: where the overlay logo sits, as percentages of the hero
-    # box. Centre is the sensible default, but a wordmark often reads
+    # box. Center is the sensible default, but a wordmark often reads
     # better off to one side of whatever the photo's subject is.
     "hero_logo_x REAL",
     "hero_logo_y REAL",
@@ -733,7 +733,7 @@ def setup_database():
     # 2026-10-01: hero zoom as a multiplier (1.0 = exactly "cover"). Lets
     # the user push in past the default crop. Applied as a transform on the
     # hero background, with the focal point as the transform origin so
-    # zooming keeps the chosen subject centred rather than drifting.
+    # zooming keeps the chosen subject centered rather than drifting.
     "hero_zoom REAL",
     # 2026-10-01: how tall the hero band is, stored as width/height. The
     # default 64/21 (~3.05) is a wide letterbox; lower is taller. NULL uses
@@ -751,7 +751,7 @@ def setup_database():
     # well over the same photo.
     "hero_logo_scale REAL",
     # 2026-10-01: where the overlay logo sits, as percentages of the hero
-    # box. Centre is the sensible default, but a wordmark often reads
+    # box. Center is the sensible default, but a wordmark often reads
     # better off to one side of whatever the photo's subject is.
     "hero_logo_x REAL",
     "hero_logo_y REAL",
@@ -816,7 +816,7 @@ def setup_database():
         #
         # The trade is that the gig becomes a snapshot: later edits to the
         # venue profile do not reach it. For a gig that has already been
-        # advertised with these details that is arguably the safer behaviour.
+        # advertised with these details that is arguably the safer behavior.
         "ovr_enabled INTEGER DEFAULT 0",
         "ovr_has_stage INTEGER",
         "ovr_stage_width_ft REAL",
@@ -975,7 +975,7 @@ def setup_database():
         # venue-controlled booking mode, for a venue that books every night
         # by hand rather than letting artists claim slots.
         #
-        #   'artist_books' (default) — today's behaviour: artists book open
+        #   'artist_books' (default) — today's behavior: artists book open
         #                              slots directly, subject to the
         #                              approval / preferred / frequency
         #                              gates that already exist.
@@ -987,7 +987,7 @@ def setup_database():
         #
         # TEXT with an explicit default rather than a boolean, because a
         # third mode is foreseeable and `is_venue_books=0` would then mean
-        # two different things. The default is the current behaviour, so
+        # two different things. The default is the current behavior, so
         # every existing venue and every un-updated client keeps working
         # exactly as before. The rule lives in ONE place:
         # `services/booking_mode.py`.
@@ -2392,7 +2392,7 @@ def setup_database():
                 )
     except Exception:
         # Never block startup on this; the resolver falls back to the legacy
-        # keys, which is the behaviour that was already in production.
+        # keys, which is the behavior that was already in production.
         pass
 
     # Commit the settings NOW rather than relying on the commit at the end of
@@ -3826,7 +3826,7 @@ def setup_database():
     # with the same `notification_type` AND the same `venue_id`. New rows
     # carry `entity_type`/`entity_id` so the two Activity Centers can tell
     # them apart; every row written before that carries NULL, and the venue's
-    # centre showed BOTH, each with Approve/Deny. Reported twice, the second
+    # center showed BOTH, each with Approve/Deny. Reported twice, the second
     # time after the stamping was already live -- because stamping only fixes
     # rows written after it.
     #

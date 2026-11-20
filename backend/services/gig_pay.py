@@ -1038,7 +1038,7 @@ def display_lineup(slot_row=None, gig_row=None):
     and is returned unchanged.
 
     The stored value is used as-is rather than run through
-    `canonical_lineup`, which returns None for anything unrecognised: a
+    `canonical_lineup`, which returns None for anything unrecognized: a
     lineup nobody expected is still what the artist agreed to, and dropping
     it silently back to all four would be the bug this exists to fix.
     """
@@ -1120,7 +1120,7 @@ def complete_ladder(cols, base_cents=None):
     the fix: it is the SAME number the fallback produced a moment earlier,
     recorded while the column it comes from still means what it says.
 
-    Behaviour-preserving by construction on every surface -- the editor
+    Behavior-preserving by construction on every surface -- the editor
     already keeps the hidden pay field equal to the lowest rung
     (gig-pay-ladder.js `syncRangePill`), so a blank rung resolved to that
     figure before and resolves to it now, and `published_range_cents` spans

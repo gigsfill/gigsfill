@@ -114,14 +114,14 @@
       $("v2HeroBg").style.backgroundImage = 'url("' + heroSrc + '")';
       // The hero is a wide band and uploads are usually 4:3, so `cover`
       // crops top and bottom -- which is how heads get cut off. The focal
-      // point says which part has to stay in frame. Unset = centred.
+      // point says which part has to stay in frame. Unset = centered.
       var fx = (a.hero_focal_x == null) ? 50 : Number(a.hero_focal_x);
       var fy = (a.hero_focal_y == null) ? 50 : Number(a.hero_focal_y);
       var z = (a.hero_zoom == null) ? 1 : Math.max(1, Math.min(4, Number(a.hero_zoom)));
       $("v2HeroBg").style.backgroundPosition = fx + "% " + fy + "%";
       // Zoom via transform with the focal point as origin, so pushing in
       // keeps the chosen subject where the user put it instead of drifting
-      // toward the centre. 1 = exactly "cover", so the default is a no-op.
+      // toward the center. 1 = exactly "cover", so the default is a no-op.
       $("v2HeroBg").style.transformOrigin = fx + "% " + fy + "%";
       $("v2HeroBg").style.transform = (z > 1) ? "scale(" + z + ")" : "none";
       // Chosen hero height, as width/height. Lower is taller.
@@ -152,7 +152,7 @@
             ? 0.46 : Math.max(0.15, Math.min(1, Number(a.hero_logo_scale)));
           ov.style.maxWidth = Math.round(_ls * 100) + "%";
           ov.style.maxHeight = Math.round(_ls * 135) + "%";
-          // Placement, defaulting to centre. A wordmark often reads better
+          // Placement, defaulting to center. A wordmark often reads better
           // off to one side of whatever the photo's subject is.
           var _lx = (a.hero_logo_x == null) ? 50 : Math.max(0, Math.min(100, Number(a.hero_logo_x)));
           var _ly = (a.hero_logo_y == null) ? 50 : Math.max(0, Math.min(100, Number(a.hero_logo_y)));
@@ -1055,7 +1055,7 @@
 
   // Make the email and phone inside a freeform contact string tappable.
   // It's one field the artist types however they like, so this matches
-  // rather than parses — anything unrecognised is left as escaped text.
+  // rather than parses — anything unrecognized is left as escaped text.
   function linkifyContact(raw) {
     var out = esc(raw);
     out = out.replace(/([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})/gi, function (m) {
@@ -1097,7 +1097,7 @@
     $("v2NavInner").innerHTML = html;
 
     // Highlight whichever section is in view. Cheap scroll handler rather
-    // than IntersectionObserver so behaviour is obvious when debugging.
+    // than IntersectionObserver so behavior is obvious when debugging.
     var links = Array.prototype.slice.call($("v2NavInner").querySelectorAll("a"))
       .filter(function (l) {
         var h = l.getAttribute("href") || "";

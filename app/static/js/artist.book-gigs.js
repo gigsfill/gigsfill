@@ -261,7 +261,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     // The button is ON only while nothing is excluded -- it is a
     // statement of fact, not a mode. Unclicking it is what OPENS the
     // list (see the handler below), which is the owner's asked-for
-    // behaviour: *"user clicks arrow, or unclicks the button 'Show All
+    // behavior: *"user clicks arrow, or unclicks the button 'Show All
     // Venues', we should open another line below."*
     // 2026-11-19, the owner: *"when unchecking a venue, just un highlight
     // the 'Show All Venues' button, don't change it's text."* So the

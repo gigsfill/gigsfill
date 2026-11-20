@@ -8,7 +8,7 @@ what an artist decides on.
 Critically it stays behind the existing artist-only gate in
 /api/venues/{id}/public. That gate is a deliberate 2026-08-08 audit fix —
 without it an anonymous scraper could enumerate every venue's operations
-catalogue — so the redesign renders what the server chose to send rather
+catalog — so the redesign renders what the server chose to send rather
 than asking for more.
 """
 
@@ -21,7 +21,7 @@ PAGE_JS = ROOT / "app" / "static" / "js" / "venue-profile-v2.js"
 
 def test_artist_only_gate_still_strips_the_spec_fields():
     """The single most important assertion here. If this ever passes
-    vacuously the venue ops catalogue is public."""
+    vacuously the venue ops catalog is public."""
     src = VENUES.read_text()
     idx = src.index("if not viewer_is_artist:")
     block = src[idx:idx + 900]
@@ -168,7 +168,7 @@ def test_spec_body_text_is_one_treatment():
     assert ".v2-spec-sub" not in html, "second body style still defined"
     idx = html.index(".v2-spec-value {")
     block = html[idx:idx + 420]
-    # One colour for the whole block. The specific value is a design choice
+    # One color for the whole block. The specific value is a design choice
     # and may be tuned; what matters is that exactly one is declared and
     # nothing overrides it per-row.
     assert "color:" in block

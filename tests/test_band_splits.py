@@ -248,7 +248,7 @@ def test_seeding_happens_once(seeded):
 
 def test_a_band_that_removed_everyone_is_not_re_seeded(seeded):
     """Seeding runs on an EMPTY roster, and removing a member only
-    deactivates them -- so it runs again, and has to recognise the rows
+    deactivates them -- so it runs again, and has to recognize the rows
     already there. Without that, every read after a clear-out doubles the
     table and resurrects people the band deliberately took off."""
     members = bs.list_band_members(artist_id=ARTIST, user=MGR,
@@ -1210,7 +1210,7 @@ def test_the_fill_costs_no_query_when_every_line_has_a_handle(seeded):
 
 # ── the tips box ──────────────────────────────────────────────────────────
 
-def test_the_tips_box_is_centred():
+def test_the_tips_box_is_centered():
     """2026-11-19: *"center the example text 'tips' and also center the
     digits the user enters"*. One `text-align` covers both, since the
     placeholder and the value share it. It was `right`, which left the word

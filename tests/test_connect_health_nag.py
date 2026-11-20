@@ -51,7 +51,7 @@ def test_a_key_we_have_no_words_for_is_counted_not_printed():
                    "a few more details.")
 
 
-def test_nothing_recognised_at_all_yields_no_sentence():
+def test_nothing_recognized_at_all_yields_no_sentence():
     """So the caller can fall back to the generic line rather than send
     "Stripe still needs ." to a real person."""
     assert ch._requirements_sentence(["relationship.title"]) == ""

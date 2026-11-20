@@ -474,7 +474,7 @@ def test_cancelling_a_change_restores_the_saved_method():
 
 
 def test_cancel_uses_the_shared_button_class_and_sits_at_the_foot():
-    """Solid-red `btn danger-solid` rather than inline colours, and placed
+    """Solid-red `btn danger-solid` rather than inline colors, and placed
     below the panes so it reads as "back out of this section"."""
     html = (Path(__file__).resolve().parents[1] / "app" / "venue-create-gigs.html").read_text()
     i = html.index('id="venueCancelChangeBtn"')
@@ -483,7 +483,7 @@ def test_cancel_uses_the_shared_button_class_and_sits_at_the_foot():
     # rest, highlighting on hover. Plain `.btn.ghost` is borderless outside a
     # modal, which is why this needs its own class.
     assert 'class="btn ghost-outline"' in btn
-    assert "#ef4444" not in btn, "colours belong in the stylesheet, not inline"
+    assert "#ef4444" not in btn, "colors belong in the stylesheet, not inline"
     # Below both panes, not up in the select row.
     assert html.index('id="venueBankPane"') < html.index('id="venueCancelChangeRow"')
     assert html.index('id="venuePmChoice"') < html.index('id="venueCancelChangeRow"')
@@ -577,7 +577,7 @@ def test_solid_danger_button_is_a_shared_class_not_inline_styles():
     html = (root / "app" / "venue-create-gigs.html").read_text()
     # The page must actually load the sheet that defines it.
     assert "css/gigsfill.css" in html
-    # Both buttons use the class; neither re-pastes the colours inline.
+    # Both buttons use the class; neither re-pastes the colors inline.
     # Remove keeps the solid-red treatment; Cancel is not destructive.
     assert html.count('class="btn danger-solid"') == 1
     assert "background:#ef4444;border:1px solid #ef4444" not in html

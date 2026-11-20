@@ -220,7 +220,7 @@ def list_public_venues(request: Request, city: str = None, state: str = None,
     rather than restated: admins see everything, a demo venue's own
     people see their own venue, and nobody else sees it at all.
 
-    **2026-11-19: this no longer returns the catalogue.** The owner: *"i
+    **2026-11-19: this no longer returns the catalog.** The owner: *"i
     don't want anyone to see all venues no matter what. they can search
     by city and that's it. if city is blank, just return blank results."*
 
@@ -235,7 +235,7 @@ def list_public_venues(request: Request, city: str = None, state: str = None,
         used to pull the whole list to match names in the browser.
 
     An unknown city returns empty rather than falling back to everything:
-    a typo must not open the catalogue.
+    a typo must not open the catalog.
     """
     from backend.us_cities import find_city as _find_city
 
@@ -246,14 +246,14 @@ def list_public_venues(request: Request, city: str = None, state: str = None,
         # page asks on first load, before anyone has typed anything.
         return []
 
-    _centre = None
+    _center = None
     if _city:
         try:
-            _centre = _find_city(_city, (state or "").strip() or None)
+            _center = _find_city(_city, (state or "").strip() or None)
         except Exception as _ce:
             logger.warning("venue search: city lookup failed for %r: %s", _city, _ce)
-            _centre = None
-        if not _centre:
+            _center = None
+        if not _center:
             # A city we cannot place. Empty, never everything.
             return []
     rows = db.execute(
@@ -301,20 +301,20 @@ def list_public_venues(request: Request, city: str = None, state: str = None,
     for r in rows:
         d = dict(r)
         lat, lon = d.pop("latitude", None), d.pop("longitude", None)
-        if _centre:
+        if _center:
             if lat is None or lon is None:
                 continue                      # cannot place it, so do not offer it
             # Same haversine as the radius blast in routes/gigs.py.
             _r = 3958.8
-            p1, p2 = math.radians(_centre["lat"]), math.radians(lat)
+            p1, p2 = math.radians(_center["lat"]), math.radians(lat)
             dp = p2 - p1
-            dl = math.radians(lon - _centre["lon"])
+            dl = math.radians(lon - _center["lon"])
             a = (math.sin(dp / 2) ** 2
                  + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2)
             # Clamped here, not trusted from the query string: `max="100"`
             # in the markup is a hint a browser enforces and a curl does
             # not, and the whole point of this endpoint is that no caller
-            # can widen its way to the catalogue (2026-11-19).
+            # can widen its way to the catalog (2026-11-19).
             _miles = min(100, max(0, int(radius or 20)))
             if _r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a)) > max(1, _miles):
                 continue
@@ -323,8 +323,8 @@ def list_public_venues(request: Request, city: str = None, state: str = None,
         out.append(d)
 
     # A name search is a lookup, not a listing: cap it so `q=a` cannot be
-    # used to walk the catalogue a letter at a time.
-    if _q and not _centre:
+    # used to walk the catalog a letter at a time.
+    if _q and not _center:
         out = out[:25]
     return out
 
@@ -864,7 +864,7 @@ def update_venue(venue_id: int, data: dict, request: Request,
         # venue's Email Notifications tab.
         "require_same_day_approval": data.get("require_same_day_approval"),
         # 2026-11-20 (Phase 1): how this venue fills its dates.
-        # NORMALISED, never passed through: an unrecognised string would
+        # NORMALISED, never passed through: an unrecognized string would
         # otherwise sit in the column, and `booking_mode.normalize` reads
         # anything unknown as `artist_books` -- so a typo here would look
         # like the toggle silently not working rather than like bad data.
@@ -1483,7 +1483,7 @@ def delete_venue(venue_id: int, user=Depends(get_current_user), db=Depends(get_d
 # so a venue could make an artist preferred without asking or telling them —
 # granting a booking-approval bypass and whatever pay_*_override and
 # frequency_days_override that venue had set. The sibling endpoint had the
-# same behaviour removed on 2026-09-29 (see the docstring on
+# same behavior removed on 2026-09-29 (see the docstring on
 # artists/{artist_id}/make-preferred in preferred_artists.py, which explains
 # the reasoning); this one was missed.
 #

@@ -87,8 +87,8 @@ def test_a_select_is_left_aligned_like_every_other_field(page):
     other fields."*
 
     Blink paints a closed select's value from the SELECTED OPTION's style,
-    so `select option { text-align: center }` centred State while City,
-    the field directly above it, stayed left. The deliberately centred
+    so `select option { text-align: center }` centered State while City,
+    the field directly above it, stayed left. The deliberately centered
     dropdowns (.tight-select, .arrival-select) set text-align on the
     SELECT and are untouched.
     """
@@ -99,7 +99,7 @@ def test_a_select_is_left_aligned_like_every_other_field(page):
         assert "text-align" not in b, f"{page}: {b}"
 
 
-def test_the_deliberately_centred_dropdowns_are_still_centred():
+def test_the_deliberately_centered_dropdowns_are_still_centered():
     css = pathlib.Path(ROOT, "app/user-profile.html").read_text()
     for cls in (".tight-select", ".arrival-select"):
         block = re.search(re.escape(cls) + r"\s*\{[^}]*\}", css)
