@@ -45,6 +45,32 @@ def _cents(raw):
 
 # ── the venue's rate card ─────────────────────────────────────────────────
 
+@router.get("/api/rate-card/options")
+def get_rate_card_options(user=Depends(get_current_user)):
+    """The lineups and act types a rate card is made of, with no venue.
+
+    Added 2026-11-20 for the venue-CREATION form, which needs these
+    before a venue row exists. The owner: *"I thought on creation we
+    capture all that, including the new pay fields for solo, duo,
+    etc."* -- it did not, and the fields had to come from somewhere.
+
+    Server-supplied rather than typed into the modal, because CLAUDE.md
+    is explicit that these lists live in `services/gig_pay.py` and
+    `gf-taxonomy.js` and nowhere else -- and `gf-taxonomy.js` carries
+    only Styles and Repertoire, so a hand-written copy in the creation
+    form would be a third home for them. The venue EDIT page already
+    takes them from the server the same way (`lineups` / `artist_types`
+    on the rate-card GET); this is that, minus the venue.
+    """
+    return {
+        "lineups": list(gp.LINEUPS),
+        "artist_types": list(gp.ARTIST_TYPES),
+        "multi_lineup_type": gp.MULTI_LINEUP_TYPE,
+        "single_types": [at for at in gp.ARTIST_TYPES
+                         if at != gp.MULTI_LINEUP_TYPE],
+    }
+
+
 @router.get("/api/venues/{venue_id}/rate-card")
 def get_rate_card(venue_id: int, user=Depends(get_current_user), db=Depends(get_db)):
     """The venue's standing fees. Shape mirrors what the form renders."""

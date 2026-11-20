@@ -146,7 +146,22 @@ def create_venue(data: dict, user=Depends(get_current_user), db=Depends(get_db))
                     notes_to_artists = COALESCE(:notes_to_artists, :notes_default),
                     notes_to_artists_visible = 1,
                     pro_certified = :pro_cert,
-                    pro_certified_at = :pro_cert_at
+                    pro_certified_at = :pro_cert_at,
+                    -- 2026-11-20: the links. Absent from creation since the
+                    -- modal was cloned from signup in May, so a venue had
+                    -- to re-enter all nine on the edit page afterwards --
+                    -- which is exactly what happened with Aztec, and two
+                    -- of them (YouTube, TikTok) were added the day before.
+                    -- COALESCE so a client that omits one does not blank it.
+                    website_url      = COALESCE(:website_url, website_url),
+                    facebook_url     = COALESCE(:facebook_url, facebook_url),
+                    instagram_url    = COALESCE(:instagram_url, instagram_url),
+                    twitter_url      = COALESCE(:twitter_url, twitter_url),
+                    youtube_url      = COALESCE(:youtube_url, youtube_url),
+                    tiktok_url       = COALESCE(:tiktok_url, tiktok_url),
+                    yelp_url         = COALESCE(:yelp_url, yelp_url),
+                    google_maps_url  = COALESCE(:google_maps_url, google_maps_url),
+                    address_line_2   = COALESCE(:address_line_2, address_line_2)
                 WHERE id = :vid
             """),
             {
@@ -177,6 +192,13 @@ def create_venue(data: dict, user=Depends(get_current_user), db=Depends(get_db))
                 "food_tab": food_tab_details,
                 "pro_cert": pro_certified,
                 "pro_cert_at": pro_certified_at,
+                # Empty string -> None, so a blank input is "not given"
+                # rather than a stored empty link.
+                **{k: ((data.get(k) or "").strip() or None)
+                   for k in ("website_url", "facebook_url", "instagram_url",
+                             "twitter_url", "youtube_url", "tiktok_url",
+                             "yelp_url", "google_maps_url",
+                             "address_line_2")},
                 "vid": venue.id
             }
         )
@@ -184,6 +206,54 @@ def create_venue(data: dict, user=Depends(get_current_user), db=Depends(get_db))
     except Exception as e:
         raise HTTPException(500, "Failed to save venue details. Please try again.")
     
+    # ── the rate card (2026-11-20) ────────────────────────────────────
+    #
+    # The owner expected creation to capture *"the new pay fields for
+    # solo, duo, etc"*. It did not -- the modal only ever sent one flat
+    # Default Pay.
+    #
+    # Through `gig_pay.set_rate_card`, the same function the venue edit
+    # page's PUT calls, so the two surfaces cannot price a venue
+    # differently. Shape matches that PUT: {live_band: {...},
+    # single: {...}} with blank meaning "not set".
+    #
+    # A blank cell stays blank on purpose. `get_rate_card`'s comment is
+    # explicit that blank MEANS "use Default Pay", and that filling every
+    # cell with that figure "would say nothing while looking like a
+    # decision" -- so an all-blank card writes nothing at all and the
+    # venue keeps the fallback.
+    _card = data.get("rate_card") or {}
+    if isinstance(_card, dict):
+        try:
+            from backend.services import gig_pay as _gp_rc
+
+            def _cents(v):
+                if v is None or str(v).strip() == "":
+                    return None
+                try:
+                    return int(round(float(str(v).replace(",", "").strip()) * 100))
+                except (TypeError, ValueError):
+                    return None
+
+            cells = []
+            for lineup, val in (_card.get("live_band") or {}).items():
+                c = _cents(val)
+                if c is not None:
+                    cells.append((_gp_rc.MULTI_LINEUP_TYPE, lineup, c))
+            for at, val in (_card.get("single") or {}).items():
+                c = _cents(val)
+                if c is not None:
+                    cells.append((at, None, c))
+            if cells:
+                _gp_rc.set_rate_card(db, venue.id, cells)
+                db.commit()
+        except Exception as _rc_err:
+            # Never fail the whole creation over the rate card: the venue
+            # exists by now, and it can be set on the edit page. Logged
+            # rather than swallowed so it is not invisible.
+            logger.warning(f"[CREATE_VENUE] rate card skipped for "
+                           f"venue {venue.id}: {_rc_err}")
+
     # Add creator as owner in entity_users
     db.execute(
         text("""

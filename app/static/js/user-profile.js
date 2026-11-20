@@ -1602,6 +1602,11 @@ let currentModalVenueStep = 1;
 function openAddVenueModal() {
   resetCreateButton('addVenueModal', 'Create Venue');
   populateModalStates();
+  // 2026-11-20: build the rate-card cells. Fire-and-forget -- it is one
+  // small GET and the cells live on step 2, so there is no race with a
+  // venue that reaches them. Guarded by `dataset.built`, so reopening
+  // the modal does not duplicate them.
+  try { _loadModalRateCardCells(); } catch (_) {}
   currentModalVenueStep = 1;
   document.getElementById('addVenueModal').style.display = 'flex';
   
@@ -1792,6 +1797,63 @@ async function submitVenueModal() {
   const hasSound = parseInt(document.getElementById('modal_venueHasSoundEquipment').value) || 0;
   
   // Build payload EXACTLY like signup completeSignup()
+// ── rate card on the venue-creation modal (2026-11-20) ──────────────
+//
+// The owner expected creation to capture *"the new pay fields for solo,
+// duo, etc"*. It did not. These cells are built from
+// `/api/rate-card/options` rather than a list written here, because
+// CLAUDE.md keeps the lineups and act types in `services/gig_pay.py` and
+// `gf-taxonomy.js` and nowhere else -- and this page does not load the
+// latter, so a hand-written copy would be a third home for them.
+//
+// Called when the modal opens. Silent on failure: a venue that cannot
+// reach the options still gets the whole rest of the form, and the rate
+// card is settable afterwards on the venue edit page.
+async function _loadModalRateCardCells() {
+  const live = document.getElementById('modal_venueRateCardLive');
+  const single = document.getElementById('modal_venueRateCardSingle');
+  if (!live || !single || live.dataset.built) return;
+  let opts;
+  try {
+    const r = await fetch('/api/rate-card/options', { credentials: 'include' });
+    if (!r.ok) return;
+    opts = await r.json();
+  } catch (_) { return; }
+
+  const cell = (key, label) =>
+    '<label style="display:flex; flex-direction:column; gap:3px;'
+    + ' font-size:0.72rem; color:var(--text-gray);">'
+    + '<span>' + label.replace(/[<&>]/g, '') + '</span>'
+    + '<span style="display:flex; align-items:center; gap:3px;">'
+    + '<span style="color:var(--text-gray);">$</span>'
+    + '<input type="text" inputmode="decimal" data-rc="' + key + '"'
+    + ' placeholder="—" style="width:100%; min-width:0;">'
+    + '</span></label>';
+
+  live.innerHTML = (opts.lineups || [])
+    .map(l => cell('live:' + l, l)).join('');
+  single.innerHTML = (opts.single_types || [])
+    .map(at => cell('single:' + at, at)).join('');
+  live.dataset.built = '1';
+}
+window._loadModalRateCardCells = _loadModalRateCardCells;
+
+// Whatever the venue typed, in the shape the rate-card PUT already uses
+// ({live_band, single}) so creation and the edit page cannot price a
+// venue differently. A blank cell is omitted entirely -- blank MEANS
+// "use Default Pay", and sending "" would be a decision nobody made.
+function _collectModalRateCard() {
+  const out = { live_band: {}, single: {} };
+  document.querySelectorAll('[data-rc]').forEach(inp => {
+    const v = (inp.value || '').trim();
+    if (!v) return;
+    const [kind, name] = inp.dataset.rc.split(':');
+    if (kind === 'live') out.live_band[name] = v;
+    else out.single[name] = v;
+  });
+  return out;
+}
+
   const payload = {
     venue_name: document.getElementById('modal_venueName').value,
     address_line_1: document.getElementById('modal_venueAddress').value,
@@ -1800,6 +1862,29 @@ async function submitVenueModal() {
     zip_code: document.getElementById('modal_venueZip').value,
     description: document.getElementById('modal_venueDescription').value,
     default_pay: defaultPayDollars, // Send as dollars (e.g., 200.50)
+    // 2026-11-20: the per-lineup fees, and the links. Both were missing
+    // because this payload was cloned from signup in May and never
+    // tracked a field added since -- the owner had to re-enter nine
+    // links on the edit page after creating Aztec.
+    rate_card: _collectModalRateCard(),
+    ...(() => {
+      const links = {};
+      [['website_url', 'modal_venueWebsite'],
+       ['facebook_url', 'modal_venueFacebook'],
+       ['instagram_url', 'modal_venueInstagram'],
+       ['twitter_url', 'modal_venueTwitter'],
+       ['youtube_url', 'modal_venueYouTube'],
+       ['tiktok_url', 'modal_venueTikTok'],
+       ['yelp_url', 'modal_venueYelp'],
+       ['google_maps_url', 'modal_venueGoogleMaps'],
+       ['address_line_2', 'modal_venueAddress2']].forEach(([k, id]) => {
+        const el = document.getElementById(id);
+        // Only fields the modal actually has. Several of these inputs do
+        // not exist yet; sending undefined would blank the column.
+        if (el && (el.value || '').trim()) links[k] = el.value.trim();
+      });
+      return links;
+    })(),
     performance_frequency_days: parseInt(frequency) || 0,
     capacity: parseInt(capacityStr) || 0,
     

@@ -972,6 +972,32 @@
             <input type="text" id="modal_venueDefaultPayCents" class="pay-cents" value="00" maxlength="2" oninput="formatModalPayCents(this)">
           </div>
         </div>
+        <!-- ── PAY BY LINEUP (2026-11-20) ─────────────────────────────
+             The owner: *"I thought on creation we capture all that,
+             including the new pay fields for solo, duo, etc."* It did
+             not -- this modal only ever sent the single Default Pay
+             above, because it was cloned from signup in May and never
+             tracked a field added since.
+
+             Optional, and blank MEANS "use Default Pay" -- the same rule
+             the venue edit page's rate card follows, whose own comment
+             says prefilling every cell with that figure "would say
+             nothing while looking like a decision". So an untouched
+             block stores nothing and the venue keeps the fallback.
+
+             The lineups and act types are fetched from
+             `/api/rate-card/options`, not written here: CLAUDE.md keeps
+             those lists in `services/gig_pay.py` and `gf-taxonomy.js`
+             and nowhere else, and this page does not even load the
+             latter. -->
+        <div class="field">
+          <label>Pay by Lineup <span class="helper-text">Optional &mdash; leave any blank to use your Default Pay above</span></label>
+          <div id="modal_venueRateCardLive" class="rate-card-grid"
+               style="display:grid; grid-template-columns:repeat(auto-fit, minmax(118px, 1fr)); gap:8px;"></div>
+          <label style="margin-top:10px;">Pay by Act Type <span class="helper-text">For acts that don&rsquo;t have a lineup</span></label>
+          <div id="modal_venueRateCardSingle" class="rate-card-grid"
+               style="display:grid; grid-template-columns:repeat(auto-fit, minmax(118px, 1fr)); gap:8px;"></div>
+        </div>
         <div class="section-divider"></div>
         <div class="field">
           <label class="required">Performance Frequency <span class="helper-text">How often can the same artist perform? (0 = unlimited)</span></label>
@@ -1101,7 +1127,7 @@
   <script src="/app/static/js/gf-modals.js?v=14"></script>
   <script src="/app/static/js/city-autocomplete.js?v=3"></script>
   <script src="/app/static/js/gf-date-picker.js?v=1"></script>
-  <script src="/app/static/js/user-profile.js?v=28"></script>
+  <script src="/app/static/js/user-profile.js?v=29"></script>
   <script src="/app/static/js/user-affiliate.js?v=14"></script>
   <script src="/app/static/js/band-calendar.js?v=42"></script>
   <script>
