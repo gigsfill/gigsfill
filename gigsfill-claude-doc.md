@@ -8,6 +8,33 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-20b (the cancellation panel reads as one line; the tick sat 1px left of centre):**
+
+  **1. The outcome panel.** 12.5px instead of 14px, after *"make these fonts a little smaller, so the Show as Cancelled...line can fit on one line."* The arithmetic, since the next person will want it: the modal is 680px with 20px of padding and the panel another 16px, leaving ~584px beside the radio; "Show as Cancelled on Calendar? (keep visible with CANCELLED badge — not bookable)" is ~81 characters, needing roughly 567px at 14px — and the parenthetical is `font-weight:600`, which pushes it past and wraps it. ~505px at 12.5px. It still wraps below 600px where the modal clamps to the viewport, which is correct rather than a regression.
+
+  **Delete Gig Entirely** is now listed above **Show as Cancelled**, per the owner; it also puts the destructive option next to the button about to perform it. The heading is **conditional**, not renamed: on a BOOKED gig the button says "Cancel Gig" and artists are being told the night is off, so "After Cancelling:" is the accurate word there — it read oddly only where nothing is booked and nothing is being cancelled, so it follows the button ("After Removing:"). Title Case both ways.
+
+  One structural change nobody asked for, and the reason the above was safe to make: the three rows were separately hand-written `<table>` strings carrying their font sizes and paddings inline, so *"a little smaller"* meant editing the same numbers in three places and hoping. A single **`_optRow`** builder emits all three now, the booked-only "Keep Gig Open" included.
+
+  **2. The checkmark.** `modals-legacy.css` draws it itself — its inputs are `appearance:none`, so there is no native checkmark — as a 4×8 box showing only its right and bottom borders, rotated 45°, placed with `top: 2px; left: 5px`. `rotate()` turns about the element's centre, so the tick sat centred on **(7, 6)** inside a box whose centre is (8, 8): 1px left and 2px high, the horizontal pixel being the one that reads because it is the asymmetric error. It centres off the box now (`top/left: 50%` + `translate(-50%, -50%)`), in **both** of the two places this file defines the tick — once for `input[type="radio"]` alone and again for checkbox+radio, with identical offsets.
+
+  **Deliberately not done with `display: inline-grid; place-content: center`**, which is the tidier mechanism and is how `gigsfill-modern.css` centres its own. These selectors are `.modal-clean input[type=...]`; the pill toggles on `venue-create-gigs.html` hide their real inputs with the **`hidden` attribute**, and an author `display` declaration beats the UA stylesheet's `[hidden] { display: none }`. So it would draw a styled 16px box inside every lineup / repertoire / styles pill. That page is armed against exactly this — there is a `display: none !important` block whose own comment names this stylesheet as the reason it is load-bearing — but `artist-book-gigs.html` and `public-gigs.html` load it with no such guard. `tests/test_checkmark_centering.py` fails for anyone who tidies it up.
+
+  The `-1px` in the transform is arithmetic, not a fudge: the tick's visible ink is an L (the 2px right border plus the 2px bottom border) whose centroid sits ~(0.6, 0.6) off its own box centre, and rotating that 45° clockwise gives (0, +0.85) — so the ink lands just under centre even in a perfectly centred box. Transform lists apply right to left, so the translate happens after the rotation, in screen space.
+
+  `modals-legacy.css` had sat at **`?v=1` on all three pages** that load it. CSS caches as hard as JS, so the bump went to every one of them, and the test asserts that per page.
+
+  **3. Asked and answered: is a booked gig the same process?** The owner: *"this is the same process for Booked gigs correct? only difference is the artists get an email letting them know gig is cancelled."* Same endpoint and the same three outcomes, but the email is one of six differences, recorded here because the next person will assume the same thing:
+
+  - a **third option appears and is the default** — "Keep Gig Open (re-list as available to book)". An unbooked gig defaults to Delete Entirely, because nobody is relying on the date.
+  - a **reason box** appears, and the reason travels into both the artists' email and their notification.
+  - a red warning **names the artists** who will be told.
+  - each artist gets an **email and an in-app notification**; the venue's own users get an in-app notification too (and only then — see 2026-11-19q).
+  - **money and paperwork are cleaned up** per artist via `cleanup_gig_records`: scheduled payout rows, contracts, the artist's logo stripped from the flyer, `pending_approval_tokens`, and `last_cancelled_artist_id` recorded so a reopen blast does not invite back the act that just lost the date.
+  - it **refuses outright** if a charge has already cleared (`assert_no_charged_transactions`) — that goes through the refund flow instead.
+
+  Eight mutants, all caught. Full suite 2805 passed. `venue.create-gigs.js?v=286`, `modals-legacy.css?v=2`.
+
 - **2026-11-20a (the Delete confirmation was rendering inside a hidden container; Repertoire is required to save a gig):**
 
   **1. *"clicking Delete button first time, nothing happens, i have to click it a second time for it to delete."*** Delete is a two-click confirm by design — the first click injects a panel (what happens afterwards, a reason box, and who gets notified when anyone is booked), the second applies it. That panel is appended to **`#gigArtistInfo`**, which is `display:none` in the page and is set back to `none` by the open-gig modal path, because there are no booked artists to describe. The booked-gig paths flip it to `block`; the delete handler appended into it without checking. So on an **unbooked** gig the whole dialog rendered invisibly and the button read as dead — and that is also why every cancellation of a *booked* gig has always shown it correctly.
