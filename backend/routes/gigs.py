@@ -105,8 +105,20 @@ def _enrich_pay_summary(rows, viewer_formats=None, gig_row=None):
                 r['pay_lineup'] = lineup
                 r['pay_lineup_cents'] = cents
                 if lineup:
-                    r['pay'] = cents / 100.0
-                    r['pay_summary'] = f"${cents / 100.0:,.2f}"
+                    # TBD for a lineup nothing prices (2026-11-20). On a gig
+                    # that prices only Full Band and states no flat figure,
+                    # `best_for` answers 0 for a solo act -- because
+                    # `base_pay_cents` ends in `float(flat or 0)` and must,
+                    # since every charge goes through it. `rung_cents_or_none`
+                    # is the display-side twin that can say "nothing states
+                    # this", and the card then matches what the blast and the
+                    # modal say about the same gig.
+                    _c = _gp.rung_cents_or_none(r, lineup)
+                    if _c is None:
+                        r['pay_summary'] = _gp.PAY_TBD
+                    else:
+                        r['pay'] = cents / 100.0
+                        r['pay_summary'] = f"${cents / 100.0:,.2f}"
             else:
                 # One formatting of a range for the whole product:
                 # gig_pay.range_text. This branch used to render
@@ -4653,7 +4665,11 @@ def update_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=Depen
         if times and times[0]:
             db.execute(
                 text("UPDATE gigs SET start_time = :st, end_time = :et, pay = :pay WHERE id = :gid"),
-                {"gid": gig_id, "st": times[0], "et": times[1], "pay": (times[2] if times[2] is not None else 0)}
+                # `MAX(pay)` is NULL only when EVERY slot is unpriced, which is a
+                # TBD gig -- so it rides through as NULL (2026-11-20). Coercing
+                # it to 0 here turned "no price set" into "agreed free" on the
+                # one path the venue cannot see: a slot-time edit.
+                {"gid": gig_id, "st": times[0], "et": times[1], "pay": times[2]}
             )
 
     # Spec overrides for this gig. Sent only when the venue actually changed
@@ -4863,7 +4879,11 @@ def booked_edit_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=
     if times and times[0]:
         db.execute(
             text("UPDATE gigs SET start_time = :st, end_time = :et, pay = :pay WHERE id = :gid"),
-            {"gid": gig_id, "st": times[0], "et": times[1], "pay": (times[2] if times[2] is not None else 0)}
+            # `MAX(pay)` is NULL only when EVERY slot is unpriced, which is a
+                # TBD gig -- so it rides through as NULL (2026-11-20). Coercing
+                # it to 0 here turned "no price set" into "agreed free" on the
+                # one path the venue cannot see: a slot-time edit.
+                {"gid": gig_id, "st": times[0], "et": times[1], "pay": times[2]}
         )
 
     # Audit fix (May 2026 part 9): when slot pay changes, the artist_payout

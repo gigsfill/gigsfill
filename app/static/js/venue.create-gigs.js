@@ -1769,8 +1769,18 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (_endEl)   _slotNormalizeInput(_endEl);
       const start = _slot24Get(_startEl);
       const end   = _slot24Get(_endEl);
-      const amountRaw = (row.querySelector('.slot-pay-amount')?.value || '0').replace(/,/g, '');
-      const pay = parseFloat(amountRaw) || 0;
+      // AN EMPTY FIELD IS null, NOT 0 (2026-11-20). The owner: "i think 0
+      // should be a legitimate value. maybe charity gig so both agree on 0
+      // gig fee... TBD means artist knows no price set yet."
+      //
+      // `|| '0'` here was the line that threw the distinction away: the
+      // venue cleared the box to say "not decided", the save stored a zero,
+      // and the gig reopened reading "$0.00" -- their open question turned
+      // into an agreement they never made. A real zero still arrives as
+      // "0.00" from the live formatter and still parses to 0.
+      const amountRaw = (row.querySelector('.slot-pay-amount')?.value || '').replace(/,/g, '').trim();
+      const payParsed = parseFloat(amountRaw);
+      const pay = (amountRaw === '' || isNaN(payParsed)) ? null : payParsed;
       const artistType = row.querySelector('.slot-artist-type')?.value || null;
       let bandFormats = null;
       let styles = null;

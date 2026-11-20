@@ -49,6 +49,25 @@ from sqlalchemy import text
 
 logger = logging.getLogger("gigsfill.gig_pay")
 
+#: What every surface says when a gig has no pay figure yet. 2026-11-20, the
+#: owner: *"it should behave like any other pay. pay everywhere just says tbd
+#: instead of dollar amt. this is an understanding between venue and artists.
+#: aztec for example everyone knows uses ticjketing so no price set at
+#: booking."*
+#:
+#: Three states on every pay column, and the two that look alike are the ones
+#: that must stay apart: NULL is "no price set yet", 0 is a night both sides
+#: agreed is free, and anything else is a figure. `float(x or 0)` is the
+#: idiom that collapsed the first two for years, and it is why this constant
+#: exists rather than each caller inventing its own word.
+#:
+#: Carries no "$". A gig with no figure has no amount, so "$TBD" would be a
+#: currency with a name -- see `email_service.render_template`, which eats
+#: the "$" in front of a placeholder whose value is exactly this.
+#: `app/static/js/api-globals.js` holds the frontend's copy as
+#: `window.GF_PAY_TBD`; `tests/test_pay_tbd.py` fails if the two drift.
+PAY_TBD = "TBD"
+
 # The lineup vocabulary, in ascending order of size. Order matters: it is the
 # order the rate card renders in, and `best_for` relies on it to pick the
 # highest-paying lineup an artist qualifies for.
@@ -580,6 +599,45 @@ def best_for(gig_row, artist_row, slot_row=None):
     return best, base_pay_cents(gig_row, best, slot_row=slot_row)
 
 
+def flat_cents_or_none(gig_row, slot_row=None):
+    """The flat figure in cents, or None when neither row states one.
+
+    `base_pay_cents` answers the same question with `float(flat or 0)`, and
+    that `or 0` is the line that has always turned "no price set" into
+    "free". It cannot change: every money path calls it and a None would
+    propagate into a Stripe amount. So the distinction lives here, in a
+    function only DISPLAY calls, and the three states stay apart without
+    putting a None anywhere near a charge.
+    """
+    for row in (slot_row, gig_row):
+        if not row:
+            continue
+        v = row.get("pay") if hasattr(row, "get") else None
+        if v is None:
+            continue
+        try:
+            return int(round(float(v) * 100))
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def rung_cents_or_none(gig_row, lineup, slot_row=None):
+    """What `lineup` is worth here, or None when nothing states a figure.
+
+    The display-side twin of `base_pay_cents`, and the case it exists for is
+    narrow but reachable: a venue with no Default Pay who prices ONE lineup.
+    The editor's other boxes stay blank, so the gig carries a partial ladder
+    and no flat figure -- and `base_pay_cents` resolved the blank rungs to
+    $0.00, quoting "free" for three lineups whose price nobody had set.
+    """
+    ladder = ladder_for(gig_row, slot_row)
+    canon = canonical_lineup(lineup)
+    if ladder and canon in ladder:
+        return int(ladder[canon])
+    return flat_cents_or_none(gig_row, slot_row)
+
+
 def published_range_cents(gig_row, slot_row=None):
     """(low, high) for a caller with no viewer to resolve against.
 
@@ -820,8 +878,16 @@ def quote_for_artist(gig_row, artist_row, slot_row=None,
         ov = int(round(float(override_dollars or 0) * 100))
     except (TypeError, ValueError):
         ov = 0
-    cents = [max(base_pay_cents(gig_row, l, slot_row=slot_row), ov)
-             for l in choices]
+    # TBD is per-ARTIST here, and that precision is the point: on a gig that
+    # prices only Full Band and states no flat figure, a full band gets
+    # "$500.00" and a solo act gets "TBD" -- because for the solo act that
+    # is the true answer, and "$0.00" was the old one. An override cannot
+    # rescue an absent rung: it is a MAX over a base figure, and there is no
+    # base figure to raise.
+    raw = [rung_cents_or_none(gig_row, l, slot_row=slot_row) for l in choices]
+    if any(c is None for c in raw):
+        return PAY_TBD, list(choices)
+    cents = [max(c, ov) for c in raw]
     lo, hi = min(cents), max(cents)
 
     def _d(c):
@@ -849,6 +915,15 @@ def range_text(gig_row, slot_row=None):
         return None
     if slot_row is not None and row_says_booked(slot_row):
         return None
+    # With no artist to resolve against, a range is a claim about the WHOLE
+    # gig -- so one unpriced lineup makes the whole claim untrue. A gig
+    # pricing only Full Band, with no flat figure, published "$500.00" as
+    # though that were the answer for a solo act too. `published_range_cents`
+    # cannot see this: `ladder_for` drops the absent rungs, so the range is
+    # built from the priced ones and looks complete.
+    if any(rung_cents_or_none(gig_row, l, slot_row=slot_row) is None
+           for l in accepted_lineups(gig_row, slot_row=slot_row)):
+        return PAY_TBD
     lo, hi = published_range_cents(gig_row, slot_row=slot_row)
     if lo == hi:
         return f"${lo / 100:,.2f}"

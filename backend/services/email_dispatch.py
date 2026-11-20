@@ -10,6 +10,10 @@ from sqlalchemy import text
 
 from backend.services import gig_pay as _gp
 from backend.services import gig_artists as _ga
+# One word for "no price set yet", defined in gig_pay beside the three-state
+# rule it belongs to. Imported rather than restated: this module and
+# api-globals.js are the two places that render it to a human.
+from backend.services.gig_pay import PAY_TBD
 from backend.services.notification_service import format_time_12hr
 
 logger = logging.getLogger("gigsfill.services.email_dispatch")
@@ -97,6 +101,19 @@ def format_slot_pay_summary(slot_or_gig, fallback_pay=None):
     pay_raw = _get('pay')
     if pay_raw is None:
         pay_raw = fallback_pay
+    # NO FIGURE AT ALL is its own answer, and it is not zero. 2026-11-20,
+    # the owner: *"i think 0 should be a legitimate value. maybe charity gig
+    # so both agree on 0 gig fee... TBD means artist knows no price set yet,
+    # or venue uses ticket system so nobody lnows until show is over and
+    # they count the door"* -- and, on what TBD should do: *"it should
+    # behave like any other pay. pay everywhere just says tbd instead of
+    # dollar amt. this is an understanding between venue and artists."*
+    #
+    # Checked BEFORE the float coercion, because `float(None or 0)` is the
+    # line that has always turned the absence into $0.00. The door branch
+    # still gets first refusal below: a door deal is not an unknown price,
+    # it is a known formula, and it says so.
+    tbd = pay_raw is None and not slot_has_door_terms(slot_or_gig)
     try:
         pay_f = float(pay_raw or 0)
     except (TypeError, ValueError):
@@ -117,6 +134,13 @@ def format_slot_pay_summary(slot_or_gig, fallback_pay=None):
             # Returns e.g. "50.00 guarantee + 20% of door" → template adds
             # the "$": "$50.00 guarantee + 20% of door"
             return f"{gua_dollars:,.2f} guarantee + {pct}% of door"
+    if tbd:
+        # The one return from this function that must NOT read as money
+        # after the "$" every gig email template prepends to it. That is
+        # `email_service.render_template`'s job: a value of PAY_TBD eats the
+        # "$" in front of its placeholder, so "${{pay}}" renders "TBD" and
+        # not "$TBD". Nine templates write that shape today.
+        return PAY_TBD
     return f"{pay_f:,.2f}"
 
 
@@ -126,8 +150,14 @@ def format_pay_summary_with_sign(slot_or_gig, fallback_pay=None) -> str:
     SMS strings, anywhere outside of "${{pay}}" template substitution.
 
     Returns "$60.00" for flat or "$50.00 guarantee + 20% of door" for door deals.
+
+    "TBD" comes back WITHOUT a "$" (2026-11-20): a gig with no figure set
+    has no amount to sign, and "$TBD" is not a thing.
     """
-    return "$" + format_slot_pay_summary(slot_or_gig, fallback_pay)
+    inner = format_slot_pay_summary(slot_or_gig, fallback_pay)
+    if inner == PAY_TBD:
+        return PAY_TBD
+    return "$" + inner
 
 
 def slot_has_door_terms(slot_or_gig) -> bool:

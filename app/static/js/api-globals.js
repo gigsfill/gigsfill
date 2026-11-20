@@ -203,6 +203,15 @@
   window.apiPutSafe    = apiPutSafe;
   window.apiDeleteSafe = apiDeleteSafe;
 
+  /* "No price set yet", as every surface renders it. The backend's copy is
+     `gig_pay.PAY_TBD`, defined beside the three-state rule it belongs to;
+     `tests/test_pay_tbd.py` fails if the two drift.
+
+     Carries no "$": a gig with no figure has no amount, and "$TBD" reads as
+     a currency with a name. */
+  var GF_PAY_TBD = 'TBD';
+  window.GF_PAY_TBD = GF_PAY_TBD;
+
   // ── window.formatPaySummary(slotOrGig) ────────────────────────────────
   // Single source of truth for rendering a slot/gig's pay amount with
   // door-split awareness. Mirrors backend/services/email_dispatch.py's
@@ -246,7 +255,21 @@
       }
     }
     if (typeof slot.pay_summary === 'string' && slot.pay_summary) return slot.pay_summary;
-    const pay = Number(slot.pay) || 0;
+    // NO FIGURE is its own answer, and `Number(null) || 0` is the line that
+    // made it "$0.00" (2026-11-20). The owner: "it should behave like any
+    // other pay. pay everywhere just says tbd instead of dollar amt. this
+    // is an understanding between venue and artists."
+    //
+    // Three states on this one value: null/undefined is TBD, 0 is a night
+    // both sides agreed is free, anything else is a figure. Most rows
+    // arrive with `pay_summary` already computed by the backend's
+    // `format_pay_summary_with_sign`, which says TBD too -- this is the
+    // fallback for rows that carry none, and the two have to agree.
+    if (slot.pay === null || slot.pay === undefined || slot.pay === '') {
+      return GF_PAY_TBD;
+    }
+    const pay = Number(slot.pay);
+    if (isNaN(pay)) return GF_PAY_TBD;
     return '$' + pay.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
   window.formatPaySummary = formatPaySummary;

@@ -29,6 +29,16 @@ BLAST_OFF_DEFAULTS = frozenset({
     'venue_open_gig_2w',
 })
 
+# "No price set yet", as every surface renders it. Defined in
+# `services.gig_pay` beside the three-state rule (NULL = unknown, 0 = free,
+# else a figure); imported here because `render_template` has to recognize
+# it to strip the "$" a template puts in front of it. A literal copy would
+# be a fourth definition of the same word.
+try:
+    from backend.services.gig_pay import PAY_TBD as _PAY_TBD
+except Exception:  # pragma: no cover - import cycle safety at boot
+    _PAY_TBD = "TBD"
+
 def _html_to_text(html: str) -> str:
     """A plain-text alternative for an HTML email.
 
@@ -580,6 +590,25 @@ class EmailService:
             val = variables.get(key, '')
             return inner if val else ''
         result = re.sub(r'\{\{#(\w+)\}\}(.*?)\{\{/\1\}\}', _replace_block, result, flags=re.DOTALL)
+
+        # "TBD" EATS THE "$" IN FRONT OF IT (2026-11-20).
+        #
+        # Every gig email template writes the currency symbol itself --
+        # "${{pay}}" is the convention, which is why
+        # `email_dispatch.format_slot_pay_summary` deliberately returns
+        # "200.00" and not "$200.00". A gig with no figure set now renders
+        # that variable as `gig_pay.PAY_TBD`, and "$TBD" is a currency with
+        # a name. Nine templates carry that shape today and more will;
+        # fixing it here rather than in them is the difference between one
+        # rule and an editing pass that a new template can forget.
+        #
+        # Deliberately not limited to `pay`: `{{pay}}`, `{{total}}`,
+        # `{{amount}}` and the per-lineup rows all reach this loop, and any
+        # of them can be the absent one.
+        for key, value in variables.items():
+            if str(value or '') == _PAY_TBD:
+                result = result.replace("$" + f"{{{{{key}}}}}", _PAY_TBD)
+
         # Then replace plain {{variable}} placeholders
         for key, value in variables.items():
             placeholder = f"{{{{{key}}}}}"

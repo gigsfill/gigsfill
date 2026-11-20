@@ -8,6 +8,37 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-20m (TBD reaches the artist: "pay everywhere just says tbd"; plus the nginx advisory):**
+
+  The owner, asked whether a figure-less gig should be bookable:
+
+  > *"it should behave like any other pay. pay everywhere just says tbd instead of dollar amt. this is an understanding between venue and artists. aztec for example everyone knows uses ticjketing so no price set at booking."*
+
+  So TBD is **artist-facing and publishable**, and it needs no settlement machinery of its own — the money paths already treat an absent figure as zero, which is what "the venue pays off-platform via ticketing" means, and `_flag_zero_pay_booking` already exists to tell admin that is happening.
+
+  **One word, defined twice and pinned.** `gig_pay.PAY_TBD` and `window.GF_PAY_TBD` (api-globals.js); `tests/test_pay_tbd.py` fails if they drift. It carries no `$`, because a gig with no figure has no amount.
+
+  **The two idioms that destroyed the distinction** were `float(x or 0)` in Python and `Number(x) || 0` in JS, and they are in every money path. Rather than teach the charge path about `None` — a `None` out of `base_pay_cents` would reach a Stripe amount — the display side got its own resolvers: **`flat_cents_or_none`** and **`rung_cents_or_none`**. `base_pay_cents` is deliberately unchanged and still answers 0.
+
+  Sites changed, all of which now answer TBD / $0.00 / $N.NN:
+
+  * `email_dispatch.format_slot_pay_summary` — the chokepoint. Checked *before* the float coercion. The door branch still gets first refusal: a door deal is not an unknown price, it is a known formula, and it says so. A door slot with *no* terms does state nothing, so it is TBD.
+  * `format_pay_summary_with_sign` — returns TBD without a `$`.
+  * **`email_service.render_template`** — every gig email template writes the currency symbol itself (`${{pay}}`), which is why the formatter returns `200.00` and not `$200.00`. A variable whose value is exactly `PAY_TBD` now **eats the `$` in front of its placeholder**, so nine existing templates and every future one render `TBD`, not `$TBD`. Fixed there rather than in the templates: one rule versus an editing pass a new template can forget. `test_every_template_that_prints_pay_puts_the_sign_outside_it` holds the `${{pay}}` convention in both directions.
+  * `gig_pay.range_text` / `quote_for_artist` — the narrow but squarely reachable case: a venue with no Default Pay who prices **one** lineup. The gig then carries a partial ladder and no flat figure, and `ladder_for` drops the absent rungs so the range looks complete. It published `$500.00` as though that were the answer for a solo act. With no artist to resolve against, one unpriced lineup now makes the whole range TBD; **per artist it stays precise** — a full band gets `$500.00`, a solo act gets TBD, which is where precision actually matters.
+  * `routes/gigs.py:_enrich_pay_summary` — the one place the artist calendar and the public feed both pass rows through, so the first place a disagreement with the modal would show.
+  * `api-globals.js:formatPaySummary` and `gig-modal.js:_money2` + its slot range.
+
+  **Storage.** `getSlotData` posted `value || '0'`; an empty field is `null` now. `data.get("pay", 0)` only defaults when the KEY is absent, so an explicit null already reached the column as NULL — easy to break by "tidying" it to `data.get("pay") or 0`. The two **slot-time sync** sites in `update_gig` and `booked_edit_gig` re-derive `gigs.pay` from `MAX(pay)` over the slots, which is NULL only when every slot is unpriced; both coerced it to 0, turning "no price set" into "agreed free" on a path that never touched the pay field. Caught behaviorally, not by grep — a grep-only pin let a `times[2] or 0` mutant survive.
+
+  **Twelve mutants run, all caught.** Two survived the first pass, both where I had asserted on source text instead of behavior: the slot-time sync and `formatPaySummary`. Both now have tests that execute the thing.
+
+  **Data:** Aztec's slot 1 carried `pay = 0` from the era when a blank field saved a zero; set to NULL with the owner's approval. Slot 2's `800` was left alone — it is a figure they typed, and the approval predated it.
+
+  **Unrelated, same morning — nginx.** DigitalOcean advisory for CVE-2026-123007 and CVE-2026-123633 (both critical, both requiring HTTP/2). **Not exposed, on two independent counts:** HTTP/2 is off (no `http2` parameter on either `listen 443 ssl`, no `http2 on;`, and an h2-only ALPN offer gets "No ALPN negotiated" at the wire), *and* the installed `1.24.0-2ubuntu7.20` already carried both patches — `nginx -v` says only "1.24.0", which is exactly the caveat the advisory itself raises about distro backports. Upgraded anyway to `1.24.0-2ubuntu7.21` (released 2026-11-19), which fixes two *different* issues: CVE-2026-123640 (`ssl_preread`, not applicable — no `stream` block) and CVE-2026-125283 (DoS via `try_files` with `alias` and `map` captures, where we match the `try_files`+`alias` half at `location /app/` but our `map $uri $gf_cache_control` has no capture groups). Effective config byte-identical after the upgrade (same `nginx -T` md5, 398 lines), configtest clean, master restarted onto the new binary, site 200.
+
+  Doc sections updated: this changelog.
+
 - **2026-11-20l (zero is a price, TBD is the absence of one — reversing 20k's conflation):**
 
   The owner, hours after 20k shipped:

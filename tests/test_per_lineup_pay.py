@@ -1165,34 +1165,22 @@ def test_a_pay_field_says_TBD_only_when_nothing_is_set():
     assert got["typing_resumes"] == "0.08", got
 
 
-def test_a_cleared_pay_field_still_saves_as_zero_for_now():
-    """A KNOWN GAP, pinned so it cannot be closed by accident or left
-    unnoticed.
+def test_a_cleared_pay_field_is_stored_as_unset_not_as_free():
+    """This replaces a pin that recorded the gap as open for about an hour.
 
-    Since 2026-11-20 an empty pay field means TBD -- no price set yet -- and
-    a zero means $0, a night both sides agreed is free. The SAVE path does
-    not know that yet: every reader of the input does `|| '0'`, so clearing
-    the box stores a zero, and the gig reopens showing "$0.00". The venue's
-    "not decided" silently becomes "agreed free".
+    An empty pay field means TBD and a zero means $0, and until the save
+    path knew that, clearing the box stored a zero and the gig reopened
+    reading "$0.00" -- the venue's "not decided" becoming "agreed free".
+    The owner closed it: *"it should behave like any other pay. pay
+    everywhere just says tbd instead of dollar amt."*
 
-    It is pinned rather than fixed because closing it is not a formatting
-    change. Storing NULL is behaviorally identical to storing 0 for every
-    money path -- they all coerce through `base_pay_cents`'s `float(flat or
-    0)`, and `_flag_zero_pay_booking` keys off the computed cents, so it
-    still fires -- but a NULL-pay gig that PUBLISHES would quote "$0.00" to
-    artists in the blast and in the contract, which is worse than today.
-    What an artist may do with a TBD gig (see it, book it, sign for it) is a
-    product rule, and the owner has it."""
+    The whole three-state rule lives in `tests/test_pay_tbd.py`; this is
+    only the editor's end of it, kept here beside the fee boxes."""
     import pathlib
-    import re as _re
     js = pathlib.Path("app/static/js/venue.create-gigs.js").read_text()
-    reads = _re.findall(
-        r"querySelector\('\.slot-pay-amount'\)\?\.value \|\| '0'", js)
-    assert len(reads) >= 2, (
-        f"expected every read of the pay input to default to '0'; "
-        f"found {len(reads)} -- if this dropped because blank now saves as "
-        f"NULL, this test is the one to rewrite, together with what the "
-        f"blast and the contract say about a gig with no figure")
+    assert ("const pay = (amountRaw === '' || isNaN(payParsed)) "
+            "? null : payParsed;") in js, (
+        "getSlotData must post null for an empty pay field")
 
 
 def test_a_four_figure_fee_reads_as_money_in_a_column_that_cannot_widen():

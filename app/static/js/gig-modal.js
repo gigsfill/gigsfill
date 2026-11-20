@@ -51,6 +51,13 @@ async function fetchModalData(gigId, viewerType, viewerId) {
 }
 
 /* ── Main renderer ────────────────────────────────────────────────────────── */
+/* "No price set yet". `window.GF_PAY_TBD` (api-globals.js) is the shared
+   definition; the literal is the fallback for the one page that renders this
+   modal without that file loaded. */
+function _tbd() {
+  return (typeof window !== 'undefined' && window.GF_PAY_TBD) || 'TBD';
+}
+
 function _money2(cents) {
   /* Two decimals, always. `formatPaySummary` renders every other pay figure
      in this modal as "$200.00", and a ladder reading "$200" beside a pill
@@ -60,7 +67,13 @@ function _money2(cents) {
      ask ("so it look nice always"): `formatPaySummary` has always used
      `toLocaleString`, so this was the one pay figure in the modal that
      printed "$10000.00" where every other one printed "$10,000.00". */
-  return '$' + (Number(cents || 0) / 100).toLocaleString('en-US', {
+  // NULL is "no price set yet", 0 is a night agreed free (2026-11-20).
+  // `Number(cents || 0)` collapsed the two, so an unpriced rung printed
+  // "$0.00" in the Lineup row beside rungs that had real figures.
+  if (cents === null || cents === undefined || cents === '') return _tbd();
+  var n = Number(cents);
+  if (isNaN(n)) return _tbd();
+  return '$' + (n / 100).toLocaleString('en-US', {
     minimumFractionDigits: 2, maximumFractionDigits: 2
   });
 }
@@ -113,7 +126,15 @@ function _ladderPayStr(slot, data, isVenue) {
   // really can only pay that rung.
   var rungs = _ladderRungsFor(slot, data, true);
   if (!rungs.length) return '';
-  var cents = rungs.map(function (r) { return Number(r.pay_cents || 0); });
+  // One unpriced rung makes the whole range untrue, the same rule
+  // `gig_pay.range_text` applies server-side: a range is a claim about what
+  // this slot could settle at, and "$0.00 - $500.00" claims a solo act
+  // plays for nothing when nobody has said what a solo act gets.
+  if (rungs.some(function (r) {
+    return r.pay_cents === null || r.pay_cents === undefined ||
+           isNaN(Number(r.pay_cents));
+  })) return _tbd();
+  var cents = rungs.map(function (r) { return Number(r.pay_cents); });
   var lo = Math.min.apply(null, cents);
   var hi = Math.max.apply(null, cents);
   return lo === hi ? _money2(lo) : _money2(lo) + ' – ' + _money2(hi);
