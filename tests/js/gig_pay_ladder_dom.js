@@ -361,70 +361,109 @@ process.on('exit', () => {
   ok('real cents survive the reformat',
      rungs(w9).join(' ') === 'Full Band=7,500.50', rungs(w9).join(' '));
 
-  // ── TBD: a blank pay field, and a zero, are the same thing ───────────
+  // ── TBD is the ABSENCE of a price. $0 is a price. ────────────────────
   //
-  // 2026-11-20, the owner: "for blank pay fields show TBD." Aztec has no
-  // Default Pay, so every box read "0" -- a decided price of nothing rather
-  // than a price nobody has set. The server has always agreed it is not a
-  // price: `gig_pay.ladder_from_row` drops a zero rung as absent. The word
-  // is a PLACEHOLDER, so it never reaches the save and never has to be
-  // parsed back out.
+  // 2026-11-20, the owner: "for blank pay fields show TBD" -- then, the
+  // same day, the correction that defines the whole feature: "i think 0
+  // should be a legitimate value. maybe charity gig so both agree on 0 gig
+  // fee... TBD means artist knows no price set yet, or venue uses ticket
+  // system so nobody lnows until show is over and they count the door."
+  //
+  // So these are three states, not two, and the first version of this block
+  // tested the wrong rule -- it folded a charity night in with a night
+  // nobody has priced, which are the two things a venue most needs told
+  // apart. Every check below is about keeping them separate.
   const ph = w => Array.from(w.document.querySelectorAll('.slot-pay-rung'))
     .map(i => i.getAttribute('data-rung') + '=' + (i.getAttribute('placeholder') || ''));
 
-  // 6g. Aztec's shape exactly: card off, no Default Pay.
-  let wz = await boot('Live Band', LINEUPS, '0.00',
+  // 6g. NOTHING SET. Aztec's shape: card off, and no Default Pay, so the
+  //     flat field itself arrives empty (that is `getDefaultSlotPay`).
+  let wz = await boot('Live Band', LINEUPS, '',
                       {configured: false, default_pay_cents: 0,
                        live_band: {}, single: {}});
-  ok('no Default Pay: the boxes are empty, not zero',
-     rungs(wz).join(' ') ===
-       'Solo= Duo= Trio= Full Band=', rungs(wz).join(' '));
-  ok('no Default Pay: and they say TBD',
+  ok('nothing set: the boxes are empty',
+     rungs(wz).join(' ') === 'Solo= Duo= Trio= Full Band=',
+     rungs(wz).join(' '));
+  ok('nothing set: and they say TBD',
      ph(wz).join(' ') === 'Solo=TBD Duo=TBD Trio=TBD Full Band=TBD',
      ph(wz).join(' '));
-  ok('no Default Pay: nothing is saved as a price',
+  ok('nothing set: nothing is saved as a price',
      JSON.stringify(wz.gfGigPay.payload()) === '{}',
      JSON.stringify(wz.gfGigPay.payload()));
-  ok('no Default Pay: the flat field stays editable, not a $0 range',
+  ok('nothing set: the flat field stays editable, not a $0 range',
      wz.document.querySelector('.slot-pay-range') === null &&
      payBox(wz).editable === true, JSON.stringify(payBox(wz)));
   // And it fills in the moment there IS a figure.
   const amtz = wz.document.querySelector('.slot-pay-amount');
   amtz.value = '250';
   amtz.dispatchEvent(new wz.Event('input', { bubbles: true }));
-  ok('a real Default Pay fills every box',
+  ok('nothing set: a figure typed into the flat field fills every box',
      rungs(wz).join(' ') === 'Solo=250 Duo=250 Trio=250 Full Band=250',
      rungs(wz).join(' '));
 
-  // 6h. a rate-card cell of zero is absent too, not "this lineup is free".
+  // 6g2. A CHARITY NIGHT. The flat field says zero, and zero is an answer,
+  //      so the boxes say zero too -- not TBD. This is the case the first
+  //      version of this suite got backwards.
+  let wc = await boot('Live Band', LINEUPS, '0.00',
+                      {configured: false, default_pay_cents: 0,
+                       live_band: {}, single: {}});
+  ok('a charity night shows $0, not TBD',
+     rungs(wc).join(' ') === 'Solo=0 Duo=0 Trio=0 Full Band=0',
+     rungs(wc).join(' '));
+  ok('a charity night is still one flat price, not a ladder',
+     JSON.stringify(wc.gfGigPay.payload()) === '{}' &&
+     payBox(wc).editable === true, JSON.stringify(payBox(wc)));
+
+  // 6h. A rate-card cell of zero is a fee the venue SET -- "I pay solos
+  //     nothing" is a policy, however unusual -- so it shows, and it is not
+  //     a mirror of anything. A cell left blank falls back to Default Pay.
   let wz2 = await boot('Live Band', ['Solo', 'Trio'], '0.00', {
     configured: true, default_pay_cents: 0,
     live_band: {Solo: 0, Duo: 0, Trio: 30000, 'Full Band': 0}, single: {}});
-  ok('a zero rate-card cell shows TBD, a real one shows its figure',
-     rungs(wz2).join(' ') === 'Solo= Trio=300', rungs(wz2).join(' '));
+  ok('a zero rate-card cell shows its figure, like any other',
+     rungs(wz2).join(' ') === 'Solo=0 Trio=300', rungs(wz2).join(' '));
+  ok('and it is a real rung, so the gig prices by lineup',
+     JSON.stringify(wz2.gfGigPay.payload()) ===
+       '{"pay_ladder":{"Solo":"0","Trio":"300"}}',
+     JSON.stringify(wz2.gfGigPay.payload()));
 
-  // 6i. a gig that stored a zero rung must not come back showing it. This
-  //     is the editor agreeing with `ladder_from_row`; disagreeing would
-  //     mean the screen prices a lineup the server treats as unpriced.
+  // 6i. A gig that STORED zero rungs reopens showing them, and the flat pay
+  //     must not overwrite them. This is the editor agreeing with
+  //     `gig_pay.ladder_from_row`, where NULL is the absence and 0 is free;
+  //     disagreeing in this direction silently re-prices a charity night at
+  //     the venue's standing rate.
   let wz3 = await boot('Live Band', ['Solo', 'Full Band'], '0.00', OFF_CARD);
   wz3.gfGigPay.load({pay_solo: 0, pay_duo: 0, pay_trio: 0, pay_full_band: 0});
   await new Promise(r => setTimeout(r, 5));
-  ok('a stored zero rung reopens as TBD, not as $0',
-     rungs(wz3).join(' ') === 'Solo= Full Band=', rungs(wz3).join(' '));
-  ok('and it is not mistaken for a price somebody set',
-     JSON.stringify(wz3.gfGigPay.payload()) === '{}',
+  ok('a stored zero rung reopens as $0',
+     rungs(wz3).join(' ') === 'Solo=0 Full Band=0', rungs(wz3).join(' '));
+  ok('and re-saving keeps it',
+     JSON.stringify(wz3.gfGigPay.payload()) ===
+       '{"pay_ladder":{"Solo":"0","Full Band":"0"}}',
      JSON.stringify(wz3.gfGigPay.payload()));
-  // The damage a zero rung does if the editor treats it as a figure is not
-  // in the payload -- an empty box writes nothing either way -- it is that
-  // the box stops MIRRORING. `_fillRows` clears `data-derived` on anything
-  // it writes, so a gig full of stored zeros would reopen with boxes that
-  // no longer follow the flat pay, and typing a Default Pay would leave
-  // them blank with no way to see why.
   const amtz3 = wz3.document.querySelector('.slot-pay-amount');
   amtz3.value = '300';
   amtz3.dispatchEvent(new wz3.Event('input', { bubbles: true }));
-  ok('a stored zero still leaves the box following the flat pay',
-     rungs(wz3).join(' ') === 'Solo=300 Full Band=300', rungs(wz3).join(' '));
+  ok('the flat pay does not overwrite a rung the venue set to zero',
+     rungs(wz3).join(' ') === 'Solo=0 Full Band=0', rungs(wz3).join(' '));
+
+  // 6j. An ABSENT rung (NULL, which is what every gig in the database
+  //     actually carries) with nothing in the flat field: TBD, and no
+  //     ladder. The one case that must not be confused with 6i.
+  let wz4 = await boot('Live Band', ['Solo', 'Full Band'], '', OFF_CARD);
+  wz4.gfGigPay.load({pay_solo: null, pay_duo: null,
+                     pay_trio: null, pay_full_band: null});
+  await new Promise(r => setTimeout(r, 5));
+  ok('an absent rung with no flat pay stays TBD',
+     rungs(wz4).join(' ') === 'Solo= Full Band=' &&
+     ph(wz4).join(' ') === 'Solo=TBD Full Band=TBD', rungs(wz4).join(' '));
+  ok('and it is still following the flat pay, so a figure reaches it',
+     (function () {
+       const a = wz4.document.querySelector('.slot-pay-amount');
+       a.value = '300';
+       a.dispatchEvent(new wz4.Event('input', { bubbles: true }));
+       return rungs(wz4).join(' ') === 'Solo=300 Full Band=300';
+     })(), rungs(wz4).join(' '));
 
   // ── the hover text ───────────────────────────────────────────────────
   //

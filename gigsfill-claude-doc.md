@@ -8,6 +8,34 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-20l (zero is a price, TBD is the absence of one — reversing 20k's conflation):**
+
+  The owner, hours after 20k shipped:
+
+  > *"i think 0 should be a legitimate value. maybe charity gig so both agree on 0 gig fee… TBD means artist knows no price set yet, or venue uses ticket system so nobody lnows until show is over and they count the door"*
+
+  20k had folded zero in with absent — in the backend resolver and in the editor. That is wrong, and it is wrong in the most expensive direction available: **a charity night and a night nobody has priced are the two things a venue most needs told apart**, because one is an agreement and the other is an open question. Three states now, everywhere:
+
+  | stored | means | shows |
+  |---|---|---|
+  | NULL / empty | no price set yet | **TBD** |
+  | 0 | agreed free (the charity night) | **$0** |
+  | > 0 | a figure | **$N** |
+
+  **`gig_pay.ladder_from_row`** looks only for NULL again (negatives still dropped — nothing writes one, and a ladder carrying one would quote a negative fee). Worth recording *why* the zero rule got written, because the reasoning was wrong rather than merely superseded: it was aimed at a real complaint — a gig reading "$0 under Full Band" after the venue switched its rate card off — but the figure on that screen never came from the gig's stored rungs. `gig-pay-ladder.js` was reading `default_pay_cents` off a card the GET returns even while disabled, which is where it was actually fixed. **No gig in the database carries a zero rung**, so the rule only ever had the power to mislabel a future charity night as unpriced. `tests/test_rate_card_switch.py`'s zero-rung block is rewritten to the three states, including the slot-level case that costs money if it goes the other way: an opener booked for nothing on a $200 night, re-priced at $200 because its zero read as "says nothing".
+
+  **The editor** (`_feeText`, `_isFigure`) separates a value from the absence of one, which is not the same question as "is it more than zero". A stored zero rung is a rung the venue set, so it shows, it is not a mirror, and the flat pay does not overwrite it.
+
+  **`_formatPayAmount`** goes empty only when NOTHING was passed. The distinction rests on something load-bearing and easy to break by tidying: an existing slot arrives as the *strings* `"0"`/`"00"`, which are truthy, so a charity slot's zero survives `payDollars || default` at the call site. `getDefaultSlotPay` is where venue-level zero is read as *unset* — `venues.default_pay_dollars` is `DEFAULT 0`, so a venue that never touched it cannot be told from one that typed a zero, and a standing rate of free is not a thing a venue has while a free *night* is.
+
+  **The field is clearable now.** The owner: *"slot 2 had 800 entered. erasing it to empty the default pay on slot to shows 8."* That is `_liveFormatPayAmount`: select-all-delete emptied the box and the next keystroke refilled it with `"0.00"`, while backspacing walked 800.00 → 80.00 → 8.00 → 0.80 → 0.08 → 0.00 and stuck, because the cursor parks at the right edge and each keystroke re-reads the whole field. Neither gesture could reach empty — invisible while `"0.00"` was the resting state, and a defect the moment an empty field started meaning something. Both land somewhere deliberate now: **select-all-delete clears to TBD, backspacing all the way down lands on $0.** Leading zeros are deliberately *not* stripped, precisely so that second one stays reachable.
+
+  **KNOWN GAP, pinned not fixed** (`test_a_cleared_pay_field_still_saves_as_zero_for_now`): the save path still does `|| '0'`, so clearing the box stores a zero and the gig reopens as "$0.00" — the venue's "not decided" becoming "agreed free". Storing NULL instead would be behaviorally identical for every money path (they all coerce through `base_pay_cents`'s `float(flat or 0)`, and `_flag_zero_pay_booking` keys off the computed cents so it still fires), but a NULL-pay gig that PUBLISHES would quote "$0.00" to artists in the blast and in the contract, which is worse than today. What an artist may do with a TBD gig — see it, book it, sign for it — is a product rule and it is with the owner. The owner's second case, *"venue uses ticket system so nobody knows until show is over"*, is already Door Split, which carries a guarantee, a percentage and real settlement.
+
+  Tests: `tests/js/gig_pay_ladder_dom.js` 72 → 77 checks, with the TBD block rewritten around the three states (the first version tested the wrong rule); `test_per_lineup_pay.py` now drives the live ATM formatter as well as the prefill, because the clearability fix lives in the one and not the other.
+
+  Doc sections updated: this changelog.
+
 - **2026-11-20k (an unset pay says TBD, and the fee boxes explain themselves):**
 
   **"$0.00" was a decided price of nothing.** The owner: *"for blank pay fields show TBD."* Aztec has no Default Pay, so every slot opened reading `$0.00` in the pay field and `0` in each lineup fee box — a figure nobody had set, printed as a figure. The server has never agreed it was one: `ladder_from_row` drops a zero rung as absent, and the zero-pay booking flag exists precisely because $0 is an exception rather than a rate.

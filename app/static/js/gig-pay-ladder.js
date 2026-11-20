@@ -61,42 +61,46 @@
     return _feeText((Number(cents) / 100).toFixed(2).replace(/\.00$/, ""));
   }
 
-  /* What a fee box shows, or "" for a figure that is not a figure.
+  /* What a fee box shows: the figure, or "" when there is no figure.
      2026-11-20, the owner: *"for blank pay fields show TBD."*
 
-     ZERO counts as blank here, and that is not this function's invention:
-     `gig_pay.ladder_from_row` already drops a zero rung as "an absent
-     price, not a free one", so a box printing "0" was showing the venue a
-     number the server would never charge anyone. Blanking it lets the
-     `TBD` placeholder through, which is the honest answer for a venue that
-     has set no pay at all -- Aztec's whole calendar, where "$0" read as a
-     decision nobody had made.
+     ZERO IS A FIGURE and shows as "0". Corrected the same day, by the
+     owner: *"i think 0 should be a legitimate value. maybe charity gig so
+     both agree on 0 gig fee... TBD means artist knows no price set yet, or
+     venue uses ticket system so nobody lnows until show is over and they
+     count the door."*
 
-     Only ever applied to a figure this module WRITES (a rate-card cell, a
-     stored rung, a mirror of the flat pay). A zero the venue typed itself
-     is theirs and is left on screen -- see `_liveFormatPayAmount`, which
-     this does not touch. */
+     So the two states this function separates are a value and the absence
+     of one, and they are NOT the same question as "is it more than zero".
+     Blanking a zero here folded a charity night in with a night nobody has
+     priced -- and those are the two things the venue most needs told apart,
+     because one is an agreement and the other is an open question.
+
+     `_commas` already answers it: it returns "" for null, undefined and
+     empty, and a formatted figure for everything else, zero included. This
+     wrapper exists only so the intent has a name at the call sites, and so
+     a NaN (a half-typed value reaching a prefill path) reads as absent
+     rather than as the string the venue was in the middle of typing. */
   function _feeText(v) {
     var s = _commas(v);
     if (s === "") return "";
-    var n = parseFloat(s.replace(/,/g, ""));
-    return (!isNaN(n) && n === 0) ? "" : s;
+    return isNaN(parseFloat(s.replace(/,/g, ""))) ? "" : s;
   }
 
   /* Is this stored value a figure at all? The same question `_feeText`
      answers for display, asked of a value BEFORE it is formatted -- and the
-     same answer `gig_pay.ladder_from_row` gives server-side.
+     same answer `gig_pay.ladder_from_row` gives server-side, where NULL is
+     the absence and 0 is free.
 
-     Every reader of a stored rung has to agree on it, and they did not: the
-     damage a zero does here is not in what gets saved (an empty box writes
+     Every reader of a stored rung has to agree on it. The damage a
+     disagreement does is not in what gets saved (an empty box writes
      nothing either way) but in `_fillRows`, which clears `data-derived` on
-     anything it writes. A gig full of stored zeros would reopen with boxes
-     that had stopped mirroring the flat pay, so typing a Default Pay left
-     them blank with nothing on screen to say why. */
+     anything it writes: a rung this says yes to stops mirroring the flat
+     pay. So it has to say yes to a stored zero -- a charity rung is a rung
+     the venue set, and the flat pay must not overwrite it. */
   function _isFigure(v) {
     if (v === null || v === undefined || String(v).trim() === "") return false;
-    var n = parseFloat(String(v).replace(/[$,\s]/g, ""));
-    return !isNaN(n) && n !== 0;
+    return !isNaN(parseFloat(String(v).replace(/[$,\s]/g, "")));
   }
 
   /* A dollars string as a fee box shows it: thousands separated, and no

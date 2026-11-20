@@ -888,12 +888,26 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
   
   function getDefaultSlotPay() {
-    if (venueData) {
-      const dollars = venueData.default_pay_dollars || 0;
-      const cents = venueData.default_pay_cents || 0;
-      return { dollars: formatWithCommas(dollars.toString()), cents: cents.toString().padStart(2, '0') };
-    }
-    return { dollars: '0', cents: '00' };
+    /* The venue's standing Default Pay, as the strings the pay input shows
+       -- or EMPTY strings when the venue has not set one, which is what
+       puts TBD in a new slot's pay field.
+
+       `venues.default_pay_dollars` is `DEFAULT 0`, so a venue that never
+       touched it is indistinguishable from one that typed a zero. Zero is
+       read as unset HERE, and as a real price on a gig, and the asymmetry
+       is deliberate: a standing rate of free is not a thing a venue has,
+       while a free NIGHT is -- the owner's charity gig. A venue that wants
+       one types the zero on that gig, where it means what it says.
+
+       Returning '' rather than '0' is the whole mechanism; a zero here
+       would prefill every new slot at Aztec with a price nobody set. */
+    const _dollars = venueData ? (venueData.default_pay_dollars || 0) : 0;
+    const _cents = venueData ? (venueData.default_pay_cents || 0) : 0;
+    if (!_dollars && !_cents) return { dollars: '', cents: '' };
+    return {
+      dollars: formatWithCommas(_dollars.toString()),
+      cents: _cents.toString().padStart(2, '0')
+    };
   }
 
   // Convert between the input's display format (mm/dd/yyyy) and the
@@ -1100,26 +1114,29 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Format a (dollars, cents) pair into the "X,XXX.YY" string shown in
   // the slot-pay-amount input.
   function _formatPayAmount(dollars, cents) {
+    // NOTHING GIVEN is the only empty answer, and it is not the same as a
+    // zero. 2026-11-20, the owner: "for blank pay fields show TBD" --
+    // corrected the same day to "i think 0 should be a legitimate value.
+    // maybe charity gig so both agree on 0 gig fee... TBD means artist
+    // knows no price set yet".
+    //
+    // So "0.00" is a price again, and the field goes empty (letting the TBD
+    // placeholder through) only when no figure was passed at all: a new
+    // slot at a venue that has set no Default Pay. `getDefaultSlotPay` is
+    // what reports that, and the reason venue-level zero reads as unset
+    // while gig-level zero reads as free is written there.
+    //
+    // An existing slot always arrives as a STRING ("0", "00"), which is
+    // truthy, so a charity slot's zero survives `payDollars || default` at
+    // the call site. That is load-bearing and easy to break by "tidying"
+    // those strings into numbers.
+    const _blank = v => v === '' || v === null || v === undefined;
+    if (_blank(dollars) && _blank(cents)) return '';
     const dollarsClean = (dollars || '0').toString().replace(/,/g, '');
     const dollarsNum = parseInt(dollarsClean, 10) || 0;
     const dollarsFmt = dollarsNum.toLocaleString('en-US');
-    const centsStr = (cents == null ? '00' : cents.toString()).padStart(2, '0').slice(0, 2);
-    // Nothing, rather than "0.00", so the TBD placeholder shows through.
-    // 2026-11-20, the owner: "for blank pay fields show TBD."
-    //
-    // A venue with no Default Pay set -- Aztec, whose whole calendar this
-    // is -- had every slot open reading "$0.00", which looks like a decided
-    // price of nothing rather than a price nobody has set. The backend has
-    // always agreed that it is not a price: `gig_pay.ladder_from_row` drops
-    // a zero rung as absent, and the zero-pay booking flag exists because
-    // $0 is an exception, not a rate.
-    //
-    // This is the PREFILL only. `_liveFormatPayAmount` still writes "0.00"
-    // for a zero the venue types, because that one is theirs. And an empty
-    // field parses to 0 everywhere it is read (`getSlotData`,
-    // `_gigReadyForHold`, the save path all do `|| '0'`), so nothing about
-    // what gets stored changes.
-    if (dollarsNum === 0 && centsStr === '00') return '';
+    const centsStr = (cents == null || cents === ''
+                      ? '00' : cents.toString()).padStart(2, '0').slice(0, 2);
     return dollarsFmt + '.' + centsStr;
   }
 
@@ -1130,7 +1147,24 @@ document.addEventListener("DOMContentLoaded", async () => {
   function _liveFormatPayAmount(input) {
     const digits = input.value.replace(/\D/g, '').slice(0, 9); // cap so we don't explode on paste
     if (!digits) {
-      input.value = '0.00';
+      // EMPTY STAYS EMPTY, so the TBD placeholder shows (2026-11-20). The
+      // owner: "slot 2 had 800 entered. erasing it to empty the default pay
+      // on slot to shows 8."
+      //
+      // That is this branch plus the ATM walk. Select-all-delete emptied the
+      // box and this line immediately refilled it with "0.00"; backspacing
+      // instead walked 800.00 -> 80.00 -> 8.00 -> 0.80 -> 0.08 -> 0.00 and
+      // stuck there, because the cursor parks at the right edge and each
+      // keystroke re-reads the whole field. Either way the field could not
+      // be emptied, which did not matter while "0.00" was the resting state
+      // and matters now that an empty field MEANS something.
+      //
+      // Both gestures now land somewhere deliberate: select-all-delete
+      // clears to TBD (no price set), and backspacing all the way down
+      // lands on 0.00, which is a real price -- a charity night where both
+      // sides agreed on nothing. Leading zeros are NOT stripped, precisely
+      // so that second one stays reachable.
+      input.value = '';
     } else {
       const padded = digits.padStart(3, '0');
       const dollarsPart = padded.slice(0, -2);

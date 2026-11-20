@@ -177,6 +177,26 @@ def ladder_from_row(gig_row):
 
     Empty dict is meaningful and distinct from "every lineup is free": it
     means this gig has no ladder, so `band_formats` and the flat `pay` govern.
+
+    NULL is the absence of a price; ZERO is a price (2026-11-20, and this
+    reverses a rule written earlier the same day). The owner:
+
+        *"i think 0 should be a legitimate value. maybe charity gig so both
+        agree on 0 gig fee... TBD means artist knows no price set yet, or
+        venue uses ticket system so nobody lnows until show is over and
+        they count the door"*
+
+    So the three states are NULL -> unknown, 0 -> free, >0 -> a figure, and
+    this function distinguishes them by looking only for NULL.
+
+    The rule it replaces dropped a zero rung as "an absent price, not a free
+    one". That was aimed at a real complaint -- a gig showing "$0 under Full
+    Band" after the venue switched its rate card off -- but at the wrong
+    level. The figure on that screen was never coming from the gig's stored
+    rungs: `gig-pay-ladder.js` was reading `default_pay_cents` off a card the
+    GET returns even while disabled, which is fixed where it happened. No gig
+    in the database carries a zero rung, so this rule only ever had the power
+    to mislabel a future charity night as unpriced.
     """
     gig_row = gig_row or {}
     out = {}
@@ -188,32 +208,9 @@ def ladder_from_row(gig_row):
             value = int(cents)
         except (TypeError, ValueError):
             continue
-        # 2026-11-20: a ZERO rung is not a price, it is an absent one.
-        #
-        # The owner: *"i turned the other pay fields off, unchecked
-        # option, but the draft gig i set up before this, still shows the
-        # $0 under Full Band, no matter what i do...clearly, this
-        # shouldn't show that since we don't use those values."*
-        #
-        # They had set the cells to 0 while testing, and a gig SNAPSHOTS
-        # the card at creation (the module docstring explains why editing
-        # the card must never re-price a published gig) -- so switching
-        # the venue's card off could not reach a gig that already carried
-        # `pay_full_band = 0`. It would have advertised "Full Band: $0"
-        # forever.
-        #
-        # Fixed here rather than by migrating those rows, because this is
-        # the ONE reader every pricing surface goes through -- `range_text`,
-        # `_enrich_pay_summary`, `quote_for_artist`, the gig modal's
-        # rungs, and `_slot_ladder`, which delegates here. So every
-        # existing gig with a stored zero becomes inert at once, and no
-        # future one can display it either.
-        #
-        # This is consistent with what this function's docstring already
-        # claimed: an empty dict is "no ladder", explicitly NOT "every
-        # lineup is free". A zero rung was the one way to say "free",
-        # which is not a thing a venue pays an act.
-        if value <= 0:
+        # Negative is neither a price nor an absence -- nothing writes one,
+        # and a ladder carrying one would quote a negative fee.
+        if value < 0:
             continue
         out[lineup] = value
     return out

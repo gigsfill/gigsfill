@@ -1069,20 +1069,26 @@ def test_each_price_sits_under_its_own_lineup():
             f"a second `display:` overrides the column stacking: {style}")
 
 
-def test_a_pay_field_with_no_figure_in_it_says_TBD():
-    """2026-11-20, the owner: *"for blank pay fields show TBD."*
+def test_a_pay_field_says_TBD_only_when_nothing_is_set():
+    """2026-11-20, the owner: *"for blank pay fields show TBD"* -- then,
+    the same day: *"i think 0 should be a legitimate value. maybe charity
+    gig so both agree on 0 gig fee... TBD means artist knows no price set
+    yet, or venue uses ticket system so nobody lnows until show is over and
+    they count the door."*
 
-    Aztec has no Default Pay, so every slot opened reading "$0.00" -- which
-    looks like a decided price of nothing rather than a price nobody has
-    set. The server has never agreed it was a price: `ladder_from_row` drops
-    a zero rung as absent, and the zero-pay booking flag exists because $0
-    is an exception rather than a rate.
+    So three states on one field, and the two that look alike are the ones
+    that must not be confused: a charity night both sides agreed on, and a
+    night nobody has priced. `_formatPayAmount` goes empty only when NOTHING
+    was passed -- a new slot at a venue with no standing Default Pay.
 
-    `_formatPayAmount` is the PREFILL, and only the prefill: a zero the
-    venue types goes through `_liveFormatPayAmount`, which still writes
-    "0.00" because that one is theirs. The function is extracted and run
-    rather than string-matched -- venue.create-gigs.js is 252KB of IIFE that
-    cannot be loaded without a whole page around it, but one function can."""
+    An existing slot always arrives here as STRINGS ("0", "00"), which are
+    truthy, so a charity slot's zero survives `payDollars || default` at the
+    call site. That is load-bearing and easy to break by tidying those
+    strings into numbers, which is why the string cases are pinned too.
+
+    The function is extracted and run rather than string-matched:
+    venue.create-gigs.js is 252KB of IIFE that cannot be loaded without a
+    whole page around it, but one function can."""
     import json
     import pathlib
     import shutil
@@ -1091,27 +1097,41 @@ def test_a_pay_field_with_no_figure_in_it_says_TBD():
         pytest.skip("node not available")
     js = pathlib.Path("app/static/js/venue.create-gigs.js").read_text()
 
-    # Both pay inputs in a slot row, and the door guarantee is one too: it
-    # shares this formatter, and `_gigReadyForHold` requires it to be > 0,
-    # so a blank one is an unset one there as well.
+    # Both pay inputs in a slot row, and the door guarantee is one too.
     assert js.count('placeholder="TBD"') == 2, (
         "the slot pay field and the door guarantee both take the placeholder")
-    assert 'class="slot-pay-amount" value="${useAmount}"' in js
 
     probe = r"""
       const fs = require('fs');
       const src = fs.readFileSync('app/static/js/venue.create-gigs.js', 'utf8');
-      const i = src.indexOf('function _formatPayAmount');
-      if (i < 0) { console.error('_formatPayAmount is gone'); process.exit(2); }
-      const body = src.slice(i, src.indexOf('\n  }', i) + 4);
-      const f = new Function(body + '; return _formatPayAmount;')();
+      const grab = (name) => {
+        const i = src.indexOf('function ' + name);
+        if (i < 0) { console.error(name + ' is gone'); process.exit(2); }
+        return src.slice(i, src.indexOf('\n  }', i) + 4);
+      };
+      const f = new Function(grab('_formatPayAmount')
+                             + '; return _formatPayAmount;')();
+      // The live ATM formatter, which is a different question: can the
+      // venue REACH the empty state by editing the field?
+      const live = new Function(
+        'function formatWithCommas(x){return x;}'
+        + grab('_liveFormatPayAmount')
+        + '; return _liveFormatPayAmount;')();
+      const typed = (v) => { const el = {value: v,
+        setSelectionRange: () => {}}; live(el); return el.value; };
       console.log(JSON.stringify({
-        no_pay_at_all:  f(0, '00'),
-        null_pay:       f(null, null),
-        cents_only:     f(0, '50'),
-        a_real_figure:  f(200, '00'),
-        four_figures:   f('10000', '00'),
-        one_dollar:     f(1, '00'),
+        nothing_passed:   f('', ''),
+        nulls:            f(null, null),
+        a_charity_slot:   f('0', '00'),
+        numeric_zero:     f(0, 0),
+        cents_only:       f('0', '50'),
+        a_real_figure:    f('200', '00'),
+        four_figures:     f('10000', '00'),
+        cleared:          typed(''),
+        all_erased:       typed('   '),
+        backspaced_to_nil: typed('0.0'),
+        a_typed_zero:     typed('0'),
+        typing_resumes:   typed('8'),
       }));
     """
     res = subprocess.run(["node", "-e", probe], capture_output=True,
@@ -1119,22 +1139,50 @@ def test_a_pay_field_with_no_figure_in_it_says_TBD():
     assert res.returncode == 0, res.stderr
     got = json.loads(res.stdout)
 
-    # Nothing, so the TBD placeholder shows through.
-    assert got["no_pay_at_all"] == "", got
-    assert got["null_pay"] == "", got
-    # Everything else is untouched -- including 50 cents with no dollars,
-    # which IS a figure, and the thousands separator.
+    # TBD: nothing was passed at all.
+    assert got["nothing_passed"] == "", got
+    assert got["nulls"] == "", got
+    # $0: a price, and the string form is the one that comes off a slot.
+    assert got["a_charity_slot"] == "0.00", got
+    assert got["numeric_zero"] == "0.00", got
+    # Everything else untouched.
     assert got["cents_only"] == "0.50", got
     assert got["a_real_figure"] == "200.00", got
     assert got["four_figures"] == "10,000.00", got
-    assert got["one_dollar"] == "1.00", got
+
+    # The owner: *"slot 2 had 800 entered. erasing it to empty the default
+    # pay on slot to shows 8."* Clearing the box used to refill it with
+    # "0.00" on the next keystroke, so the empty state was unreachable --
+    # which did not matter until an empty field started MEANING something.
+    assert got["cleared"] == "", got
+    assert got["all_erased"] == "", got
+    # Backspacing down lands on $0, which is a real price. Both gestures
+    # now end somewhere deliberate, and leading zeros are deliberately NOT
+    # stripped so that this one stays reachable.
+    assert got["backspaced_to_nil"] == "0.00", got
+    assert got["a_typed_zero"] == "0.00", got
+    # And typing into a cleared box picks up where it left off.
+    assert got["typing_resumes"] == "0.08", got
 
 
-def test_a_blank_pay_field_still_saves_as_zero():
-    """The display change must not become a data change. Every reader of
-    that input defaults it to '0', so an empty field and a "0.00" field
-    reach the backend as the same number -- which is what makes blanking the
-    prefill safe to do at all."""
+def test_a_cleared_pay_field_still_saves_as_zero_for_now():
+    """A KNOWN GAP, pinned so it cannot be closed by accident or left
+    unnoticed.
+
+    Since 2026-11-20 an empty pay field means TBD -- no price set yet -- and
+    a zero means $0, a night both sides agreed is free. The SAVE path does
+    not know that yet: every reader of the input does `|| '0'`, so clearing
+    the box stores a zero, and the gig reopens showing "$0.00". The venue's
+    "not decided" silently becomes "agreed free".
+
+    It is pinned rather than fixed because closing it is not a formatting
+    change. Storing NULL is behaviorally identical to storing 0 for every
+    money path -- they all coerce through `base_pay_cents`'s `float(flat or
+    0)`, and `_flag_zero_pay_booking` keys off the computed cents, so it
+    still fires -- but a NULL-pay gig that PUBLISHES would quote "$0.00" to
+    artists in the blast and in the contract, which is worse than today.
+    What an artist may do with a TBD gig (see it, book it, sign for it) is a
+    product rule, and the owner has it."""
     import pathlib
     import re as _re
     js = pathlib.Path("app/static/js/venue.create-gigs.js").read_text()
@@ -1142,9 +1190,9 @@ def test_a_blank_pay_field_still_saves_as_zero():
         r"querySelector\('\.slot-pay-amount'\)\?\.value \|\| '0'", js)
     assert len(reads) >= 2, (
         f"expected every read of the pay input to default to '0'; "
-        f"found {len(reads)}")
-    # And the one that is spelled differently.
-    assert "(row.querySelector('.slot-pay-amount')?.value || '0')" in js
+        f"found {len(reads)} -- if this dropped because blank now saves as "
+        f"NULL, this test is the one to rewrite, together with what the "
+        f"blast and the contract say about a gig with no figure")
 
 
 def test_a_four_figure_fee_reads_as_money_in_a_column_that_cannot_widen():

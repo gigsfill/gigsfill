@@ -37,44 +37,86 @@ from backend.services import gig_pay as gp
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
-# ── a zero rung is an absent rung ─────────────────────────────────────
+# ── NULL is the absence of a price; ZERO is a price ───────────────────
+#
+# 2026-11-20, the owner, reversing a rule written earlier the same day:
+#
+#   *"i think 0 should be a legitimate value. maybe charity gig so both
+#   agree on 0 gig fee... TBD means artist knows no price set yet, or venue
+#   uses ticket system so nobody lnows until show is over and they count
+#   the door"*
+#
+# The rule these tests replace treated a zero rung as absent. It was aimed
+# at a real complaint -- a gig reading "$0 under Full Band" after the venue
+# switched its rate card off -- but the figure on that screen never came
+# from the gig's stored rungs: `gig-pay-ladder.js` was reading
+# `default_pay_cents` off a card the GET returns even while disabled. Fixed
+# where it happened. No gig in the database carries a zero rung, so the rule
+# only ever had the power to mislabel a future charity night as unpriced.
 
 @pytest.mark.parametrize("row,expected", [
-    ({"pay_solo": 0, "pay_duo": 0, "pay_trio": 0, "pay_full_band": 0}, {}),
+    # A free night, priced by lineup. Unusual, and the venue's to make.
+    ({"pay_solo": 0, "pay_duo": 0, "pay_trio": 0, "pay_full_band": 0},
+     {"Solo": 0, "Duo": 0, "Trio": 0, "Full Band": 0}),
+    # Zero beside real figures: one lineup plays for nothing, two are
+    # priced, one has no answer yet. All three states on one gig.
     ({"pay_solo": 20000, "pay_duo": 0, "pay_trio": None,
-      "pay_full_band": 40000}, {"Solo": 20000, "Full Band": 40000}),
-    ({"pay_full_band": 0}, {}),
+      "pay_full_band": 40000},
+     {"Solo": 20000, "Duo": 0, "Full Band": 40000}),
+    ({"pay_full_band": 0}, {"Full Band": 0}),
+    # NULL is the absence, and it is what every gig in the database
+    # actually carries.
+    ({"pay_solo": None, "pay_duo": None}, {}),
+    ({}, {}),
+    # Negative is neither a price nor an absence. Nothing writes one; a
+    # ladder carrying one would quote a negative fee.
     ({"pay_solo": -100}, {}),
 ])
-def test_a_zero_rung_is_not_a_price(row, expected):
-    """`ladder_from_row`'s own docstring already said an empty dict means
-    "no ladder" and explicitly NOT "every lineup is free" -- a zero rung
-    was the one way left to say free, which is not something a venue pays
-    an act."""
+def test_zero_is_a_price_and_null_is_not(row, expected):
     assert gp.ladder_from_row(row) == expected
 
 
-def test_an_all_zero_gig_advertises_nothing():
-    """The reported symptom, at every surface that reads a ladder. They
-    all go through `ladder_from_row`, which is why one gate fixed them."""
+def test_a_free_gig_still_advertises_itself_as_free():
+    """A charity night has a ladder and a range, and both say zero. The
+    alternative -- treating it as unpriced -- tells an artist "no price set
+    yet" about a gig whose price both sides agreed on."""
     zero = {"pay_solo": 0, "pay_duo": 0, "pay_trio": 0,
             "pay_full_band": 0, "pay": 0}
-    assert gp.has_ladder(zero) is False, (
-        "the gig still claims to price by lineup, so the modal shows rungs")
-    assert gp.range_text(zero) is None, (
-        "the gig still publishes a pay range built from zeros")
-    assert gp.ladder_for(zero) == {}
+    assert gp.has_ladder(zero) is True
+    assert gp.ladder_for(zero) == {
+        "Solo": 0, "Duo": 0, "Trio": 0, "Full Band": 0}
+    assert gp.range_text(zero) is not None, (
+        "a free gig that publishes no range reads as one with no price set")
 
 
-def test_a_slot_zero_rung_is_absent_too():
-    """`_slot_ladder` delegates to `ladder_from_row`, so it inherits this
-    -- asserted rather than assumed, because a slot that prices itself is
-    the shape that keeps being missed in this module."""
+def test_a_gig_that_prices_nothing_has_no_ladder():
+    """The other side of the same rule: NULL rungs mean the flat `pay`
+    governs, which is every gig that existed before any of this."""
+    nulls = {"pay_solo": None, "pay_duo": None, "pay_trio": None,
+             "pay_full_band": None, "pay": 200}
+    assert gp.has_ladder(nulls) is False
+    assert gp.range_text(nulls) is None
+    assert gp.ladder_for(nulls) == {}
+
+
+def test_a_slot_that_prices_itself_at_zero_keeps_that_price():
+    """`_slot_ladder` delegates to `ladder_from_row`, so it inherits this --
+    asserted rather than assumed, because a slot that prices itself is the
+    shape that keeps being missed in this module.
+
+    This is the one that costs money if it goes the other way: an opener
+    booked for nothing on a night whose headliner gets $200, re-priced at
+    $200 because the slot's zero read as "says nothing"."""
     slot = {"pay_solo": 0, "pay_duo": 0, "pay_trio": 0, "pay_full_band": 0}
     gig = {"pay_solo": 20000, "pay_duo": 20000,
            "pay_trio": 20000, "pay_full_band": 20000}
-    # The slot prices nothing, so the GIG's ladder governs.
     assert gp.ladder_for(gig, slot) == {
+        "Solo": 0, "Duo": 0, "Trio": 0, "Full Band": 0}
+
+    # And a slot that genuinely prices nothing still defers to the gig.
+    silent = {"pay_solo": None, "pay_duo": None,
+              "pay_trio": None, "pay_full_band": None}
+    assert gp.ladder_for(gig, silent) == {
         "Solo": 20000, "Duo": 20000, "Trio": 20000, "Full Band": 20000}
 
 
