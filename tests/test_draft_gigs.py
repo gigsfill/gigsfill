@@ -832,9 +832,9 @@ def test_the_page_serves_the_new_copy():
     caches."""
     html = VCG_HTML.read_text()
     m = re.search(r"venue\.create-gigs\.js\?v=(\d+)", html)
-    assert m and int(m.group(1)) >= 288, (
+    assert m and int(m.group(1)) >= 289, (
         f"stale cache-buster ({m.group(0) if m else 'none'}): the draft UI "
-        f"landed at v=288")
+        f"landed at v=289")
     m2 = re.search(r"admin-templates\.js\?v=(\d+)", (ROOT / "app/admin.html").read_text())
     assert m2, "admin.html does not cache-bust admin-templates.js"
 
@@ -862,3 +862,49 @@ def test_the_banner_runs_against_a_real_dom():
                          cwd=str(ROOT))
     assert res.returncode == 0, res.stdout + res.stderr
     assert "FAIL" not in res.stdout, res.stdout
+
+
+def test_a_draft_never_offers_a_blast():
+    """2026-11-20, the owner: *"I created a gig and chose to set it as
+    draft. I clicked create gig and it brought up the blast option. This
+    shouldn't happen because we don't want to blast anybody cause it's
+    just a draft gig."*
+
+    Worse than cosmetic: the prompt's purpose is to email nearby artists
+    about a gig they cannot see and cannot book. The server already
+    refused to send it (`skip_catchup || _is_draft_req`), so the prompt
+    offered an action that could not happen.
+
+    BOTH create paths, because the identical fix for HELD gigs had to be
+    applied twice -- its own comment reads *"same gap as the
+    recurring-create path"* -- and the recurring one matters more here,
+    since the workflow is "build the whole year, then curate": 52 drafts
+    at once.
+    """
+    src = VCG_JS.read_text()
+    for fn, flag in (("createSingleGig", "_saveAsDraft"),
+                     ("createRecurringGigs", "_draftSeries")):
+        i = src.index(f"function {fn}(")
+        nxt = min(x for x in (src.find("\n  async function ", i + 10),
+                              src.find("\n  function ", i + 10)) if x > 0)
+        body = src[i:nxt]
+        assert "_showNewGigBlastPrompt" in body, (
+            f"{fn} no longer prompts at all -- this test is stale")
+        # The draft check must be reached BEFORE the blast prompt.
+        assert flag in body, f"{fn} does not test for a draft"
+        assert body.index(flag) < body.index("_showNewGigBlastPrompt"), (
+            f"{fn} decides to blast before it checks for a draft")
+        # And it must be an `if` that short-circuits, not a note.
+        assert f"if ({flag})" in body or f"if ({flag} " in body, (
+            f"{fn}: the draft flag is read but does not gate the branch")
+
+
+def test_the_reminder_email_has_no_pencil():
+    """2026-11-20, the owner: *"yes, pencil icon in subject."* -- drop it
+    there too, for the same reason it left the banner and the bubble."""
+    import backend.email_templates as et
+    tpls = next(v for v in vars(et).values()
+                if isinstance(v, dict) and "venue_unpublished_drafts" in v)
+    tpl = tpls["venue_unpublished_drafts"]
+    assert "✏" not in tpl["subject"], tpl["subject"]
+    assert "✏" not in tpl["body"], "pencil survives in the body"

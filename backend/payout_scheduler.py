@@ -534,6 +534,37 @@ def process_payouts_now():
                 except Exception as _e:
                     logger.warning(f"Txn {txn_id}: statement descriptor skipped - {_e}")
 
+                # Platform-side failures so far on this row, kept apart from
+                # `attempts` (the venue's). See the except branch below.
+                _platform_errs = 0
+                try:
+                    _pe_row = conn.execute(
+                        "SELECT COALESCE(platform_error_attempts, 0) FROM "
+                        "transactions WHERE id = ?", (txn_id,)).fetchone()
+                    _platform_errs = int(_pe_row[0]) if _pe_row else 0
+                except Exception:
+                    # Column missing on an un-migrated database: 0 keeps the
+                    # key shape stable rather than failing the charge.
+                    _platform_errs = 0
+
+                # `_pe{n}` so a PLATFORM-side failure also yields a fresh
+                # key. Stripe caches a failed response under an idempotency
+                # key for 24h (see the Refire note below), and a platform
+                # error deliberately does NOT bump `attempts` -- so without
+                # this second dimension the retry after the fix would replay
+                # the cached error and the fix would look like it had not
+                # worked.
+                #
+                # Built here rather than inline: a parenthesised multi-line
+                # value inside the call below ends with `),`, and
+                # `test_statement_descriptor.py` locates charge sites with a
+                # non-greedy `PaymentIntent.create\((.*?)\n\s*\)` regex, so
+                # an inner closing paren truncates its view of the call and
+                # it reports a missing statement descriptor that is really
+                # there.
+                _idem_key = (f"gig_{txn['gig_id']}_txn_{txn_id}_charge"
+                             f"_attempt_{attempts + 1}_pe{_platform_errs}")
+
                 payment_intent_id = None
                 try:
                     pi = stripe.PaymentIntent.create(
@@ -541,6 +572,16 @@ def process_payouts_now():
                         currency="usd",
                         customer=venue_settings["stripe_customer_id"],
                         payment_method=venue_settings["stripe_payment_method_id"],
+                        # 2026-11-20: THE bug this was all found from. Omitting
+                        # `payment_method_types` defaults the intent to
+                        # card-only, so Venue Demo's attached bank account was
+                        # refused every night: "The PaymentMethod provided
+                        # (us_bank_account) is not allowed for this
+                        # PaymentIntent." `ach.payment_method_types` is the same
+                        # list the SetupIntent offers -- the rails a venue may
+                        # set up are now the rails we can charge. Takes the raw
+                        # connection; `ach.is_enabled` accepts either.
+                        payment_method_types=ach.payment_method_types(conn),
                         off_session=True,
                         confirm=True,
                         # Audit fix (Jul 2026 full-site audit — M-H2): include the
@@ -551,7 +592,7 @@ def process_payouts_now():
                         # card was NOT re-charged. Admin saw "refired" but nothing
                         # moved. Attempt-scoped key means each retry is a fresh
                         # PaymentIntent write while still deduping true replays.
-                        idempotency_key=f"gig_{txn['gig_id']}_txn_{txn_id}_charge_attempt_{attempts + 1}",
+                        idempotency_key=_idem_key,
                         metadata={
                             "gig_id": str(txn["gig_id"]),
                             "transaction_id": str(txn_id),
@@ -592,11 +633,72 @@ def process_payouts_now():
                         f"reaper reclaim under same idempotency key: {e}"
                     )
                     continue
+                except (stripe.error.InvalidRequestError,
+                        stripe.error.AuthenticationError,
+                        stripe.error.PermissionError) as e:
+                    # 2026-11-20: OUR fault, not the venue's. A bad parameter,
+                    # a payment method type we failed to allow, a revoked API
+                    # key -- none of it is fixable by the venue, so none of it
+                    # may count toward suspending them.
+                    #
+                    # This is not hypothetical. Every PaymentIntent.create in
+                    # this codebase omitted `payment_method_types`, Stripe
+                    # defaults that to card-only, and a venue paying by bank
+                    # was refused nightly with
+                    # "The PaymentMethod provided (us_bank_account) is not
+                    # allowed for this PaymentIntent." It landed in the generic
+                    # handler below, bumped `charge_attempts`, and was two
+                    # nightly retries from suspending that venue and telling
+                    # its artists the payment had bounced.
+                    #
+                    # `charge_attempts` and the row status are untouched, so
+                    # the ordinary retry picks it up next tick.
+                    # `platform_error_attempts` bumps instead, which both
+                    # records it and freshens the idempotency key.
+                    reason = str(e)[:200]
+                    logger.error(
+                        f"[payout] PLATFORM-side Stripe error on txn {txn_id} "
+                        f"(venue {venue_id}, not counted against the venue): "
+                        f"{type(e).__name__}: {reason}"
+                    )
+                    try:
+                        conn.execute(
+                            "UPDATE transactions SET platform_error_attempts = "
+                            "COALESCE(platform_error_attempts, 0) + 1, "
+                            "charge_failure_reason = ? WHERE id = ?",
+                            (reason, txn_id))
+                        getattr(conn, "connection", conn).commit()
+                    except Exception as _ue:
+                        logger.warning(f"[payout] txn {txn_id}: could not record "
+                                       f"platform error: {_ue}")
+                    # The operator is the one who can fix this, so the operator
+                    # is who gets told. `_send_admin_alert` mails the operator,
+                    # which is why it is the one sender in this module exempt
+                    # from the template rule.
+                    try:
+                        _send_admin_alert(
+                            conn,
+                            f"GigsFill: charge blocked by a PLATFORM error "
+                            f"(txn {txn_id}, venue {venue_id})",
+                            f"<p>A venue charge could not be attempted because "
+                            f"Stripe rejected <strong>our</strong> request. The "
+                            f"venue has NOT been charged, NOT been warned and "
+                            f"NOT had a strike recorded against it.</p>"
+                            f"<p><strong>{type(e).__name__}:</strong> "
+                            f"{_esc(reason)}</p>"
+                            f"<p>Transaction {txn_id}, venue {venue_id}, "
+                            f"${venue_charge / 100:.2f}. It will retry on the "
+                            f"next sweep once the cause is fixed.</p>")
+                    except Exception as _ae:
+                        logger.warning(f"[payout] txn {txn_id}: admin alert "
+                                       f"failed: {_ae}")
+                    continue
                 except Exception as e:
-                    # Non-CardError, non-network exceptions (e.g. AuthenticationError,
-                    # PermissionError, unexpected shape). These are unlikely to
-                    # have half-committed a charge, so we take the retry path
-                    # (bump attempts, fresh idempotency key next tick).
+                    # Non-CardError, non-network, non-platform exceptions (an
+                    # unexpected shape, a bug in our own handling). These are
+                    # unlikely to have half-committed a charge, so we take the
+                    # retry path (bump attempts, fresh idempotency key next
+                    # tick).
                     reason = str(e)[:200]
                     _handle_charge_failure(conn, txn, venue_id, attempts, reason, tz)
                     continue

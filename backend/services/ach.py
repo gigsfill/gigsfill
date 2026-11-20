@@ -76,7 +76,27 @@ def is_enabled(db) -> bool:
 
 
 def payment_method_types(db) -> list:
-    """Payment method types to offer a venue on a SetupIntent."""
+    """Payment method types a venue may pay with.
+
+    Used for BOTH ends of the rail, and that is the point.
+
+    2026-11-20: this was documented as "to offer a venue on a SetupIntent"
+    and was called from exactly one place -- the SetupIntent. Every
+    `PaymentIntent.create` in the codebase (five of them) passed no
+    `payment_method_types` at all, and Stripe defaults that to `["card"]`.
+
+    So setup let a venue attach a bank account and the charge then refused
+    it: *"The PaymentMethod provided (us_bank_account) is not allowed for
+    this PaymentIntent."* No ACH venue could ever be charged by any path,
+    which is why this surfaced the first time a real one tried --
+    everything downstream of the charge (the `charge_processing` hold, the
+    settlement webhook, the payout gate) had been built and tested, and
+    the charge itself had never been reached.
+
+    One list for both ends is what stops that recurring. When ACH is off
+    this returns `["card"]`, which is byte-identical to Stripe's default,
+    so passing it explicitly changes nothing for a card-only platform.
+    """
     return ["card", PM_TYPE] if is_enabled(db) else ["card"]
 
 

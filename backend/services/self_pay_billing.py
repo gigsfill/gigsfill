@@ -471,11 +471,16 @@ def charge_invoice(db, invoice, stripe=None):
                        "skipped — %s", inv_id, e)
 
     try:
+        from backend.services import ach as _ach_pmt
         pi = stripe.PaymentIntent.create(
             amount=amount,
             currency="usd",
             customer=card["stripe_customer_id"],
             payment_method=card["stripe_payment_method_id"],
+            # 2026-11-20: see services/ach.payment_method_types -- omitting
+            # this defaults the intent to card-only and refuses a bank
+            # account the venue was allowed to attach.
+            payment_method_types=_ach_pmt.payment_method_types(db),
             off_session=True,
             confirm=True,
             # Attempt-scoped, for the same reason the gig charge's key is:

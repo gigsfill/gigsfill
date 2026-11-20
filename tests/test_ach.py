@@ -671,3 +671,203 @@ def test_microdeposit_flow_points_the_venue_at_stripes_own_page():
     assert "hosted_verification_url" in js
     src = STRIPE_CONNECT.read_text()
     assert "hosted_verification_url" in src
+
+
+# ══════════════════════════════════════════════════════════════════════
+# The charge side had never allowed the rail the setup side offered
+# (2026-11-20)
+#
+# From production: *"venue demo is using bank account, not credit card ...
+# The PaymentMethod provided (us_bank_account) is not allowed for this
+# PaymentIntent."*
+#
+# `ach.payment_method_types()` existed, was documented as "to offer a
+# venue on a SetupIntent", and was called from exactly one place -- the
+# SetupIntent. All FIVE `PaymentIntent.create` calls passed nothing, and
+# Stripe defaults that to `["card"]`.
+#
+# So the platform let a venue attach a bank account and then refused to
+# charge it, by every path. Everything downstream of the charge -- the
+# `charge_processing` hold, the settlement webhook, the payout gate --
+# had been built and tested; the charge itself had never been reached
+# with a bank account, which is why a real venue found it.
+# ══════════════════════════════════════════════════════════════════════
+
+import ast as _ast
+
+BACKEND = Path(__file__).resolve().parents[1] / "backend"
+
+
+def _payment_intent_creates():
+    """Every `*.PaymentIntent.create(...)` call in the backend.
+
+    Yields (path, lineno, set-of-keyword-names).
+    """
+    for path in sorted(BACKEND.rglob("*.py")):
+        try:
+            tree = _ast.parse(path.read_text())
+        except SyntaxError:                      # pragma: no cover
+            continue
+        for node in _ast.walk(tree):
+            if not isinstance(node, _ast.Call):
+                continue
+            f = node.func
+            if not (isinstance(f, _ast.Attribute) and f.attr == "create"):
+                continue
+            if not (isinstance(f.value, _ast.Attribute)
+                    and f.value.attr == "PaymentIntent"):
+                continue
+            kw = {k.arg for k in node.keywords if k.arg}
+            yield path, node.lineno, kw
+
+
+def test_every_payment_intent_allows_the_venues_rails():
+    """The test that would have caught this, and the one that keeps a
+    sixth call site from shipping with the same hole.
+
+    Omitting `payment_method_types` is not a neutral default -- Stripe
+    reads it as card-only, so the failure is invisible until a venue
+    without a card tries to pay.
+    """
+    sites = list(_payment_intent_creates())
+    assert len(sites) >= 5, (
+        f"expected at least the five known charge sites, found {len(sites)}")
+    offenders = [f"{p.relative_to(BACKEND.parent)}:{ln}"
+                 for p, ln, kw in sites
+                 if "payment_method_types" not in kw
+                 and "automatic_payment_methods" not in kw]
+    assert not offenders, (
+        "these PaymentIntents default to CARD-ONLY, so a venue paying by "
+        "bank is refused with 'The PaymentMethod provided "
+        "(us_bank_account) is not allowed for this PaymentIntent':\n  "
+        + "\n  ".join(offenders)
+        + "\n\nPass `payment_method_types=ach.payment_method_types(<db>)`.")
+
+
+def test_every_payment_intent_takes_the_list_from_the_one_helper():
+    """Not a hand-written `["card", "us_bank_account"]` at each site.
+
+    Five copies of a payment-rail list is the Styles-list bug with money
+    attached: the setup side and the charge side disagreeing is exactly
+    what produced this outage, and they can only agree if there is one
+    list.
+    """
+    bad = []
+    for path, ln, _ in _payment_intent_creates():
+        tree = _ast.parse(path.read_text())
+        for node in _ast.walk(tree):
+            if not (isinstance(node, _ast.Call) and node.lineno == ln):
+                continue
+            for k in node.keywords:
+                if k.arg != "payment_method_types":
+                    continue
+                # Must be a call, not a literal list.
+                if not isinstance(k.value, _ast.Call):
+                    bad.append(f"{path.relative_to(BACKEND.parent)}:{ln} "
+                               f"hard-codes the list")
+                elif getattr(k.value.func, "attr", "") != "payment_method_types":
+                    bad.append(f"{path.relative_to(BACKEND.parent)}:{ln} "
+                               f"calls something else")
+    assert not bad, "\n  ".join(bad)
+
+
+def test_the_helper_serves_setup_and_charge():
+    """It is used on both ends now. A helper named for one end and used
+    only there is how the two drifted for as long as they did."""
+    src = (BACKEND / "services" / "ach.py").read_text()
+    fn = src[src.index("def payment_method_types("):]
+    fn = fn[:fn.index("\n\n\n")] if "\n\n\n" in fn else fn
+    assert "SetupIntent" in fn and "PaymentIntent" in fn, (
+        "the docstring must name both ends, or the next person uses it for "
+        "one of them again")
+
+
+# ── our failures must not count as the venue's ────────────────────────
+
+def test_a_platform_error_is_not_a_venue_strike():
+    """`charge_attempts` reaching MAX suspends the venue and tells its
+    artists the payment bounced, so only a failure the venue can FIX
+    belongs in it.
+
+    The ACH bug above landed in the generic `except Exception`, which
+    calls `_handle_charge_failure` -- so it bumped the venue's counter and
+    was two nightly retries from suspending a venue over a configuration
+    mistake on this side.
+    """
+    src = (BACKEND / "payout_scheduler.py").read_text()
+    tree = _ast.parse(src)
+    fn = next(f for f in _ast.walk(tree)
+              if isinstance(f, _ast.FunctionDef)
+              and f.name == "process_payouts_now")
+
+    platform = None
+    generic = None
+    for h in _ast.walk(fn):
+        if not isinstance(h, _ast.ExceptHandler):
+            continue
+        names = _ast.dump(h.type) if h.type else ""
+        if "InvalidRequestError" in names:
+            platform = h
+        elif h.type is not None and "Exception" in names and "stripe" not in names:
+            generic = h
+
+    assert platform is not None, (
+        "no handler for stripe.error.InvalidRequestError -- a payment "
+        "method type we failed to allow, a bad parameter or a revoked key "
+        "would be charged against the venue")
+    for name in ("AuthenticationError", "PermissionError"):
+        assert name in _ast.dump(platform.type), (
+            f"{name} is also ours, not the venue's")
+
+    body = _ast.dump(platform)
+    assert "_handle_charge_failure" not in body, (
+        "the platform handler calls _handle_charge_failure, which bumps "
+        "charge_attempts and walks the venue toward suspension")
+    assert "platform_error_attempts" in body, (
+        "a platform error must still be recorded somewhere")
+    assert "_send_admin_alert" in body, (
+        "the operator is the only one who can fix a platform error, so the "
+        "operator has to be told -- otherwise it retries silently forever")
+
+    # Ordering: a bare `except Exception` above it would swallow these.
+    assert generic is not None
+    assert platform.lineno < generic.lineno, (
+        "the platform handler sits below the generic `except Exception`, "
+        "which catches first -- so it never runs")
+
+
+def test_a_card_decline_is_still_the_venues(ate=None):
+    """The other direction, which matters just as much: a real decline
+    must still count, or nothing ever suspends a venue whose card is
+    dead."""
+    src = (BACKEND / "payout_scheduler.py").read_text()
+    tree = _ast.parse(src)
+    fn = next(f for f in _ast.walk(tree)
+              if isinstance(f, _ast.FunctionDef)
+              and f.name == "process_payouts_now")
+    card = next(h for h in _ast.walk(fn)
+                if isinstance(h, _ast.ExceptHandler) and h.type is not None
+                and "CardError" in _ast.dump(h.type))
+    assert "_handle_charge_failure" in _ast.dump(card), (
+        "a card decline no longer counts against the venue, so a dead card "
+        "never leads to suspension")
+
+
+def test_the_idempotency_key_moves_on_a_platform_error():
+    """Stripe caches a failed response under an idempotency key for 24h
+    (this module's own Refire note says so). A platform error deliberately
+    does not bump `attempts`, so without a second dimension the retry
+    after the fix replays the cached error and the fix looks broken."""
+    src = (BACKEND / "payout_scheduler.py").read_text()
+    # Built above the call rather than inline -- see the comment there:
+    # a parenthesised value inside the call confuses
+    # test_statement_descriptor.py's regex into reporting a missing
+    # statement descriptor.
+    i = src.index("_idem_key = (")
+    key = src[i:src.index("\n\n", i)]
+    assert "_platform_errs" in key and "_pe" in key, (
+        f"the key has no platform-error dimension: {key}")
+    assert "attempts + 1" in key, (
+        "the key lost the venue-attempt dimension, so an ordinary retry "
+        "would replay Stripe's cached decline")
+    assert "idempotency_key=_idem_key" in src, "the key is not passed"

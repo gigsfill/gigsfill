@@ -5999,12 +5999,28 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
       if (typeof window.refreshVenueHoldOffersBanner === 'function') {
         try { window.refreshVenueHoldOffersBanner(); } catch (_) {}
       }
-      showGigSuccess(`Gig created on hold for ${holdArtistIds.length} artist${holdArtistIds.length !== 1 ? 's' : ''}.`);
+      showGigSuccess(_saveAsDraft
+        ? `Draft saved. The hold list is staged but nothing goes out until `
+          + `you publish.`
+        : `Gig created on hold for ${holdArtistIds.length} artist${holdArtistIds.length !== 1 ? 's' : ''}.`);
       return;
     }
     // Held gigs are PRIVATE while the rotation runs — skip the blast
     // prompt (Jul 2026 fix: same gap as the recurring-create path).
-    if (holdEnabled && holdArtistIds.length > 0) {
+    if (_saveAsDraft) {
+      // 2026-11-20, the owner: *"I created a gig and chose to set it as
+      // draft. I clicked create gig and it brought up the blast option.
+      // This shouldn't happen because we don't want to blast anybody
+      // cause it's just a draft gig."*
+      //
+      // Same reasoning as the held-gig branch below, only stronger: a
+      // blast emails nearby artists about a gig they cannot see and
+      // cannot book. The server already refuses to send it
+      // (`skip_catchup || _is_draft_req` in create_gig), so the prompt
+      // was offering an action that could not happen.
+      showGigSuccess(`Draft saved with ${slots.length} slot${slots.length > 1 ? 's' : ''}. `
+        + `Nobody has been notified — publish it when the calendar is ready.`);
+    } else if (holdEnabled && holdArtistIds.length > 0) {
       showGigSuccess(`Gig created with ${slots.length} slot${slots.length > 1 ? 's' : ''}! Hold offer is going out to your artist list now.`);
     } else if (newGig && daysUntil >= 0) {
       // Show blast prompt immediately — it IS the success confirmation
@@ -6212,7 +6228,15 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
     // the hold rotation runs, so a blast email asking "Open these to
     // all artists?" is contradictory. Skip the blast prompt entirely
     // when the series ships with a hold (Jul 2026 fix).
-    if (_holdEnabledR && _holdArtistIdsR.length > 0) {
+    // A draft series blasts nobody either -- and this is the path that
+    // matters most, since the workflow is "build the whole year, then
+    // curate", i.e. 52 drafts at once.
+    const _draftSeries = !!(document.getElementById('gigSaveAsDraft')
+                            && document.getElementById('gigSaveAsDraft').checked);
+    if (_draftSeries) {
+      showGigSuccess(`${_createdGigEntries.length || dates.length} draft gig(s) saved. `
+        + `Nobody has been notified — publish them when the calendar is ready.`);
+    } else if (_holdEnabledR && _holdArtistIdsR.length > 0) {
       showGigSuccess("Recurring gigs created! Hold offers are going out to your artist list now.");
     } else if (_createdGigEntries.length > 0) {
       // Show blast prompt immediately — skip success modal so it isn't hidden behind blast

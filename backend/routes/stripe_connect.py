@@ -1666,6 +1666,13 @@ def cancel_gig_payment(data: dict, user=Depends(get_current_user), db=Depends(ge
                     currency="usd",
                     customer=venue_settings["stripe_customer_id"],
                     payment_method=venue_settings["stripe_payment_method_id"],
+                    # 2026-11-20: the rails a venue is allowed to SET UP must be
+                    # the rails we can CHARGE. Omitting this defaulted the
+                    # intent to card-only, so an attached bank account was
+                    # refused: "The PaymentMethod provided (us_bank_account) is
+                    # not allowed for this PaymentIntent." Returns ["card"]
+                    # when ACH is off, which is Stripe's own default.
+                    payment_method_types=ach.payment_method_types(db),
                     off_session=True,
                     confirm=True,
                     idempotency_key=f"gig_{gig_id}_cancel_fee",
@@ -1983,6 +1990,13 @@ def cancel_slot_payment(data: dict, user=Depends(get_current_user), db=Depends(g
                     currency="usd",
                     customer=venue_settings["stripe_customer_id"],
                     payment_method=venue_settings["stripe_payment_method_id"],
+                    # 2026-11-20: the rails a venue is allowed to SET UP must be
+                    # the rails we can CHARGE. Omitting this defaulted the
+                    # intent to card-only, so an attached bank account was
+                    # refused: "The PaymentMethod provided (us_bank_account) is
+                    # not allowed for this PaymentIntent." Returns ["card"]
+                    # when ACH is off, which is Stripe's own default.
+                    payment_method_types=ach.payment_method_types(db),
                     off_session=True,
                     confirm=True,
                     idempotency_key=f"gig_{slot['gig_id']}_slot_{slot_id}_cancel_fee",
@@ -2494,6 +2508,8 @@ def reinstate_gig_payment(data: dict, user=Depends(get_current_user), db=Depends
                 currency="usd",
                 customer=venue_settings["stripe_customer_id"],
                 payment_method=venue_settings["stripe_payment_method_id"],
+                # See services/ach.payment_method_types (2026-11-20).
+                payment_method_types=ach.payment_method_types(db),
                 off_session=True,
                 confirm=True,
                 idempotency_key=f"txn_{txn['id']}_reinstate",

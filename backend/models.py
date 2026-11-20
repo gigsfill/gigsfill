@@ -681,6 +681,10 @@ class Transaction(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
     charge_attempts = Column(Integer, default=0)
+    # 2026-11-20: platform-side failures, counted apart from the venue's.
+    # Mirrored by hand per CLAUDE.md -- this file tracks
+    # db.py:setup_database() manually and the two drift silently.
+    platform_error_attempts = Column(Integer, default=0)
     last_charge_attempt_at = Column(DateTime)
     charge_failure_reason = Column(Text)
     cancel_reason = Column(Text)

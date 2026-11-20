@@ -40,7 +40,7 @@ TEMPLATES = {
     # users should be in email templates so I can always see what is going
     # out to all the users of gigsfill."*
     "venue_unpublished_drafts": {
-        "subject": '\u270F\uFE0F {{draft_count}} unpublished gig(s) — artists cannot see them yet',
+        "subject": '{{draft_count}} unpublished gig(s) — artists cannot see them yet',
         "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
 <tbody>
 <tr>
@@ -52,7 +52,7 @@ TEMPLATES = {
 </tr>
 <tr>
 <td style="padding: 32px 40px;">
-<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">\u270F\uFE0F Your calendar has unpublished dates</h1>
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Your calendar has unpublished dates</h1>
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{venue_name}}, you saved <strong>{{draft_count}}</strong> gig(s) as drafts and they have not been published. Artists cannot see them and cannot book them.</p>
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;"><strong>{{soon_count}}</strong> of them fall within the next four weeks \u2014 the soonest is <strong>{{soonest_date}}</strong>. We send your open gigs to nearby artists four weeks, two weeks, one week and 36 hours before the date, so publishing late means fewer artists hear about it.</p>
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f9fafb; border-radius: 6px; margin: 0 0 24px 0;">

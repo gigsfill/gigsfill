@@ -1889,6 +1889,24 @@ def setup_database():
         "external_transaction_id VARCHAR",
         "artist_id INTEGER",
         "charge_attempts INTEGER DEFAULT 0",
+        # 2026-11-20: failures that are OURS, counted apart from the
+        # venue's. `charge_attempts` reaching MAX_CHARGE_ATTEMPTS suspends
+        # the venue and tells its artists the payment bounced, so only a
+        # failure the venue can actually fix belongs in it.
+        #
+        # Found the hard way: every `PaymentIntent.create` omitted
+        # `payment_method_types`, which Stripe defaults to card-only, so a
+        # venue paying by bank got "The PaymentMethod provided
+        # (us_bank_account) is not allowed for this PaymentIntent" every
+        # night. That is a configuration bug on this side, and it was two
+        # daily retries away from suspending a venue over it.
+        #
+        # Also a dimension of the idempotency key. The key is attempt
+        # scoped, and Stripe caches a failed response under a key for 24h
+        # (see the Refire note at the PaymentIntent call), so a retry that
+        # bumped no counter would replay the cached error and the fix
+        # would not take effect.
+        "platform_error_attempts INTEGER DEFAULT 0",
         "last_charge_attempt_at DATETIME",
         "charge_failure_reason TEXT",
         "cancel_reason TEXT",
