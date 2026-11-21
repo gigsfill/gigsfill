@@ -2102,7 +2102,56 @@ window._gmMarkAvailable = async function (gigId, artistId, date) {
 
   const booked = c.booked || [];
   const avail = c.available || [];
-  if (!booked.length && !avail.length) { go(); return; }
+  const off = c.members_off || [];
+  const nobodyFree = !!c.everyone_off;
+
+  /* 2026-11-21, the owner: *"we need to check availability with bands. Bands
+   * override everything."*
+   *
+   * The hard case first, and it does NOT fall through to `go()`:
+   * `join_waitlist` refuses this with a 409, so offering "I'm Available
+   * Anyway" would be a button that can only fail. The server is still the
+   * gate -- a failed lookup above leaves `c` null and this whole block is
+   * skipped, which is why the refusal lives there and not only here.
+   *
+   * Everything else is a warning the act confirms through, because a
+   * four-piece whose drummer is away is still a trio (2026-10-05). */
+  if (nobodyFree) {
+    if (typeof showStyledModal !== 'function') { go(); return; }
+    const solo = off.length === 1 && off[0].is_self;
+    const btns = [{ text: 'OK', style: 'ghost' }];
+    if (typeof switchTab === 'function') {
+      const toAvail = () => {
+        /* Both overlays that can be on top of this: the bulk list draws its
+         * own, and the gig modal is the shared one. Named explicitly rather
+         * than guessed, so the tab the artist lands on is actually visible. */
+        const bulk = document.getElementById('artistAvailBulkOverlay');
+        if (bulk) bulk.remove();
+        const ov = document.getElementById('modalOverlay');
+        if (ov) ov.classList.add('hidden');
+        switchTab('availability', null);
+      };
+      btns.push({ text: 'Open My Availability', style: 'primary',
+                  onClick: toAvail, action: toAvail });
+    }
+    showStyledModal(
+      solo ? 'You Marked That Date Off' : 'Nobody In Your Line-Up Is Free',
+      '<p style="margin:0;line-height:1.6;">'
+      + (solo
+          ? 'You have marked that date off on your availability calendar, so '
+            + 'you cannot be offered as available for it.'
+          : 'Everyone in your line-up has marked that date off, so there is '
+            + 'nobody free to play it.')
+      + '</p>'
+      + (off.length ? _offList(off) : '')
+      + '<p style="margin:10px 0 0;line-height:1.6;color:var(--text-muted,#94a3b8);'
+      + 'font-size:0.88rem;">Clear the date on your Availability calendar '
+      + 'first if that has changed.</p>',
+      btns, { tone: 'warning' });
+    return;
+  }
+
+  if (!booked.length && !avail.length && !off.length) { go(); return; }
 
   const when = (r) => r.start_time
     ? ' (' + _fmtT(r.start_time) + (r.end_time ? '\u2013' + _fmtT(r.end_time) : '') + ')'
@@ -2129,12 +2178,46 @@ window._gmMarkAvailable = async function (gigId, artistId, date) {
       + 'of them may book you, so only hold the night open if you can play it.</p>';
   }
 
+  if (off.length) {
+    if (msg) msg += '<div style="height:10px;"></div>';
+    msg += '<p style="margin:0 0 4px;line-height:1.6;"><strong>'
+      + (off.length > 1 ? 'Some of your line-up is' : 'Someone in your line-up is')
+      + ' away that night:</strong></p>'
+      + _offList(off)
+      + '<p style="margin:10px 0 0;line-height:1.6;color:var(--text-muted,#94a3b8);font-size:0.88rem;">'
+      + 'Fine if the line-up still works without them \u2014 that call is '
+      + 'yours, not ours. Otherwise clear the date from your Availability '
+      + 'calendar instead.</p>';
+  }
+
   if (typeof showStyledModal !== 'function') { go(); return; }
-  showStyledModal('You Already Have Something That Night', msg, [
+  /* The title has to match what is actually in the message: a band member
+   * being away is not "something that night", and the old fixed title read
+   * as a non sequitur the moment this dialog grew a third reason. */
+  const title = (booked.length || avail.length)
+    ? 'You Already Have Something That Night'
+    : (off.length > 1 ? 'Some Of Your Line-Up Is Away'
+                      : 'Someone In Your Line-Up Is Away');
+  showStyledModal(title, msg, [
     { text: 'Never Mind', style: 'ghost' },
     { text: "I'm Available Anyway", style: 'primary', onClick: go, action: go },
   ], { tone: 'warning' });
 };
+
+
+/* Who is away, as a list. `is_self` is "You" rather than their own name --
+ * `members_off` marks it for exactly this, and reading your own name in the
+ * third person in a warning about your own calendar is confusing. `locked`
+ * rows are members DERIVED as busy with another band; the reason is not shown
+ * here, because a band is told that its singer is unavailable and never who
+ * with (see `_member_blackouts_for_gig`). */
+function _offList(off) {
+  return '<ul style="margin:6px 0 0;padding-left:20px;line-height:1.6;">'
+    + (off || []).map(m => '<li>'
+        + (m.is_self ? 'You' : _esc(m.name || 'A member'))
+        + '</li>').join('')
+    + '</ul>';
+}
 
 
 /* The other direction. Confirmed first, because the venue may already have

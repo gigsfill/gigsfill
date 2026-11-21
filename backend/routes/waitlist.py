@@ -269,6 +269,47 @@ def join_waitlist(gig_id: int, artist_id: int, user=Depends(get_current_user), d
         from backend.services.venue_suspension import block_if_suspended
         block_if_suspended(db, gig["venue_id"],
                            action="take availability", audience="artist")
+
+        # 2026-11-21, the owner: *"we need to check availability with bands.
+        # Bands override everything."*
+        #
+        # The band's own calendar beats the button. This refusal is harder
+        # than the BOOKING doors, which only warn and let the act confirm
+        # through (`member_blackouts` in `check_artist_conflict`), and that is
+        # deliberate: a booking is decided in the moment by someone looking at
+        # the warning, while an availability is an answer the venue PLANS on
+        # for weeks before `finalize` turns it into anything.
+        #
+        # Only `everyone_off` -- the 2026-10-05 rule stands, that a four-piece
+        # whose drummer is away is still a trio, so a partial absence is a
+        # warning on the way in (see `date-conflicts`) and never a refusal.
+        # Same resolver the blasts, the digest and the hold offers suppress
+        # on, so the two can never disagree about what "nobody is free" means.
+        from backend.services.member_availability import (
+            everyone_off as _all_members_off, members_off as _which_off)
+        if _all_members_off(db, artist_id, gig["date"]):
+            # Names only decide the WORDING (a solo act reads the first
+            # person), so a failure here must not turn a 409 into a 500 --
+            # the refusal itself is already decided.
+            try:
+                _off = _which_off(db, artist_id, gig["date"])
+            except Exception as _we:
+                logger.warning("[AVAIL] refusal wording lookup failed "
+                               "artist=%s: %s", artist_id, _we)
+                _off = []
+            if len(_off) == 1:
+                raise HTTPException(
+                    409,
+                    "You have marked that date off on your availability "
+                    "calendar. Clear it there first if you can play after "
+                    "all."
+                )
+            raise HTTPException(
+                409,
+                "Every member of your line-up has marked that date off, so "
+                "there is nobody free to play it. Clear the date on your "
+                "availability calendar first if that has changed."
+            )
     elif gig["status"] not in ("booked", "pending_contract", "awaiting_venue_contract", "pending_venue_approval"):
         # For multi-slot gigs, also allow waitlist join when some slots are taken
         has_taken_slot = db.execute(
@@ -793,7 +834,46 @@ def get_artist_date_conflicts(artist_id: int, date: str,
         raise HTTPException(400, "date must be YYYY-MM-DD")
     booked, available = _artist_date_conflicts(db, artist_id, day,
                                                exclude_gig_id)
-    return {"date": day, "booked": booked, "available": available}
+
+    # 2026-11-21: who in the band cannot play that night, and whether that
+    # leaves anybody at all. One endpoint for both availability surfaces --
+    # the gig modal's button and the bulk list, which calls the same
+    # `_gmMarkAvailable` -- so neither can be fixed without the other.
+    #
+    # `members_off` is the richer list (it also names members derived as busy
+    # with another band, which `everyone_off`'s SQL does not consider), so the
+    # two keys can disagree: four names listed and `everyone_off` false. That
+    # is the safe direction -- the dialog warns, the server allows -- and it
+    # keeps the refusal on the one resolver the blasts and the digest use.
+    #
+    # Two guards, not one: `members_off` reaches further (it derives members
+    # busy with another band), and folding them together would let its
+    # failure take `everyone_off` down with it -- and that key is the one
+    # deciding whether the dialog offers an "available anyway" button at all.
+    # Not knowing is a reason to say nothing, never to refuse: the real gate
+    # is the 409 in `join_waitlist`.
+    from backend.services.member_availability import (
+        everyone_off as _all_off, members_off as _off)
+    try:
+        members = [{"name": m.get("name") or "A member",
+                    "scope": m.get("scope") or "band",
+                    "is_self": bool(m.get("is_self")),
+                    "locked": bool(m.get("locked"))}
+                   for m in _off(db, artist_id, day,
+                                 current_user_id=user.id)]
+    except Exception as _me:
+        logger.warning("[AVAIL] date-conflicts members_off failed "
+                       "artist=%s day=%s: %s", artist_id, day, _me)
+        members = []
+    try:
+        nobody = bool(_all_off(db, artist_id, day))
+    except Exception as _ne:
+        logger.warning("[AVAIL] date-conflicts everyone_off failed "
+                       "artist=%s day=%s: %s", artist_id, day, _ne)
+        nobody = False
+
+    return {"date": day, "booked": booked, "available": available,
+            "members_off": members, "everyone_off": nobody}
 
 
 @router.get("/api/artists/{artist_id}/waitlist")

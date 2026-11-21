@@ -448,6 +448,24 @@ def _why_not_sendable(db, p, today_iso):
         return "the gig is still a draft — publish it first"
     if str(p["date"] or "") < today_iso:
         return "the date has passed"
+    # 2026-11-21: the band overrides the pick. An availability can be weeks
+    # old by the time Finalize runs, and `member_days_off` moves in between --
+    # `recheck_standing_availability` withdraws a fully-unavailable row at the
+    # moment it goes stale, so reaching this is the case that slipped past it
+    # (a row written before that shipped, a member marked off by a door that
+    # somehow skipped the recheck). Finalize is the last gate before an offer
+    # email, and `gig_reminders` already treats this exact state as not worth
+    # sending. Names nobody: who is away is the band's business, and the venue
+    # needs only that the night will not work.
+    try:
+        from backend.services.member_availability import everyone_off
+        if everyone_off(db, int(p["artist_id"]), str(p["date"] or "")[:10]):
+            return "nobody in that act's line-up is free that night"
+    except Exception as e:
+        # Falls OPEN, like the suspension gate: not knowing is no reason to
+        # withhold an offer the venue has decided to send.
+        logger.warning("_why_not_sendable: member lookup failed gig=%s "
+                       "artist=%s: %s", p["gig_id"], p["artist_id"], e)
     if not p["picked_slot_id"]:
         return "no slot was recorded for the pick"
     if (p["slot_status"] or "") != "open":

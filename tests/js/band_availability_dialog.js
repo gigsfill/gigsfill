@@ -1,0 +1,204 @@
+/* The band overrides "I'm Available This Date".
+ *
+ * 2026-11-21, the owner: *"we need to check availability with bands. Bands
+ * override everything."*
+ *
+ * `_gmMarkAvailable` is the one door for BOTH availability surfaces -- the
+ * gig modal's button and the bulk list, which calls it per row -- so the
+ * branch below is the whole client side of this.
+ *
+ * What makes it worth a test rather than reading the diff: in the
+ * `everyone_off` case the function must NOT reach `go()`. `join_waitlist`
+ * answers that case with a 409, so an "I'm Available Anyway" button there is
+ * one that can only fail. That is a gate, and the pattern this repo keeps
+ * getting wrong in the other direction is a client gate on something the
+ * server allows -- so the partial case is asserted just as hard: one member
+ * away still has to be able to answer.
+ *
+ * The real function is sliced out of the real file, so a change to it is a
+ * change to this test.
+ *
+ * Run: node tests/js/band_availability_dialog.js
+ */
+const fs = require('fs');
+const path = require('path');
+
+const SRC = fs.readFileSync(
+  path.resolve(__dirname, '../../app/static/js/gig-modal.js'), 'utf8');
+
+let failed = 0;
+const ok = (name, cond, extra) => {
+  if (!cond) failed++;
+  console.log((cond ? 'PASS  ' : 'FAIL  ') + name +
+              (extra === undefined ? '' : '  ' + extra));
+};
+process.on('exit', () => {
+  if (failed) { console.log(failed + ' FAILED'); process.exitCode = 1; }
+});
+
+function sliceAssign(src, name) {
+  /* `window._gmMarkAvailable = async function (...) { ... };` */
+  const at = src.indexOf('window.' + name + ' =');
+  if (at === -1) throw new Error('no ' + name);
+  let i = src.indexOf('{', at), depth = 0;
+  for (let j = i; j < src.length; j++) {
+    if (src[j] === '{') depth++;
+    else if (src[j] === '}') { depth--; if (!depth) return src.slice(at, j + 1); }
+  }
+  throw new Error('unbalanced ' + name);
+}
+
+function sliceFn(src, name) {
+  const at = src.indexOf('function ' + name + '(');
+  if (at === -1) throw new Error('no ' + name);
+  let i = src.indexOf('{', at), depth = 0;
+  for (let j = i; j < src.length; j++) {
+    if (src[j] === '{') depth++;
+    else if (src[j] === '}') { depth--; if (!depth) return src.slice(at, j + 1); }
+  }
+  throw new Error('unbalanced ' + name);
+}
+
+/* One run of the dialog. `payload` is what `/date-conflicts` answered. */
+async function run(payload, opts) {
+  opts = opts || {};
+  const calls = { joined: 0, modals: [], tabs: [] };
+  const win = {
+    _gmCbs: { joinWaitlist: () => { calls.joined++; } },
+  };
+  const sb = {
+    window: win,
+    document: {
+      getElementById: () => null,
+    },
+    fetch: async () => ({
+      ok: payload !== null,
+      json: async () => payload,
+    }),
+    showStyledModal: (title, html, btns, o) => {
+      calls.modals.push({ title: title, html: html, btns: btns, tone: o });
+      /* The viewer's own click, if the case asks for one. */
+      if (opts.press) {
+        const b = (btns || []).find(x => x.text === opts.press);
+        if (b && b.onClick) b.onClick();
+      }
+    },
+    switchTab: opts.noSwitchTab ? undefined : ((t) => calls.tabs.push(t)),
+    _esc: (s) => String(s === undefined || s === null ? '' : s),
+    _fmtT: (t) => String(t),
+    console: console,
+    encodeURIComponent: encodeURIComponent,
+    parseInt: parseInt,
+  };
+  const body = sliceAssign(SRC, '_gmMarkAvailable') + ';\n'
+             + sliceFn(SRC, '_offList') + ';\n'
+             + 'return window._gmMarkAvailable;';
+  const names = Object.keys(sb);
+  // eslint-disable-next-line no-new-func
+  const fn = new Function(...names, body)(...names.map(n => sb[n]));
+  await fn(970, 10, '2099-07-04');
+  return calls;
+}
+
+const CLEAR = { booked: [], available: [], members_off: [], everyone_off: false };
+const ONE_AWAY = {
+  booked: [], available: [], everyone_off: false,
+  members_off: [{ name: 'Scott Drums', scope: 'all', is_self: false }],
+};
+const NOBODY = {
+  booked: [], available: [], everyone_off: true,
+  members_off: [
+    { name: 'Alice Artist', scope: 'all', is_self: true },
+    { name: 'Scott Drums', scope: 'all', is_self: false },
+    { name: 'Jim Bass', scope: 'all', is_self: false },
+  ],
+};
+const SOLO = {
+  booked: [], available: [], everyone_off: true,
+  members_off: [{ name: 'Charlie Both', scope: 'all', is_self: true }],
+};
+
+(async () => {
+  // ── nobody is free: refuse, and never reach the POST ──────────────────
+  let c = await run(NOBODY);
+  ok('a fully-unavailable band is not marked available',
+     c.joined === 0, 'joined=' + c.joined);
+  ok('and it is told why', c.modals.length === 1
+     && /Nobody In Your Line-Up Is Free/.test(c.modals[0].title),
+     JSON.stringify(c.modals.map(m => m.title)));
+  ok('with no "available anyway" button, because the server 409s it',
+     !(c.modals[0].btns || []).some(b => /Anyway/i.test(b.text)),
+     JSON.stringify((c.modals[0].btns || []).map(b => b.text)));
+  ok('and a way to go fix it',
+     (c.modals[0].btns || []).some(b => /Availability/i.test(b.text)));
+
+  c = await run(NOBODY, { press: 'Open My Availability' });
+  ok('that button opens the Availability tab',
+     c.tabs.length === 1 && c.tabs[0] === 'availability',
+     JSON.stringify(c.tabs));
+
+  c = await run(NOBODY, { noSwitchTab: true });
+  ok('and is left out where switchTab does not exist, rather than throwing',
+     c.modals.length === 1
+     && !(c.modals[0].btns || []).some(b => /Availability/i.test(b.text)));
+
+  // ── a solo act reads the first person ────────────────────────────────
+  c = await run(SOLO);
+  ok('a solo act is not told "everyone in your line-up"',
+     /You Marked That Date Off/.test(c.modals[0].title)
+     && !/Everyone in your line-up/.test(c.modals[0].html),
+     c.modals[0].title);
+
+  // ── one member away: warn, and still let them answer ─────────────────
+  c = await run(ONE_AWAY);
+  ok('one member away does not mark it on its own',
+     c.joined === 0, 'joined=' + c.joined);
+  ok('it warns instead', c.modals.length === 1
+     && /Someone In Your Line-Up Is Away/.test(c.modals[0].title),
+     c.modals[0].title);
+  ok('naming who', /Scott Drums/.test(c.modals[0].html));
+  c = await run(ONE_AWAY, { press: "I'm Available Anyway" });
+  ok('and the band can go ahead -- a trio is still a trio',
+     c.joined === 1, 'joined=' + c.joined);
+
+  // ── the asker reads "You", not their own name back ───────────────────
+  c = await run({
+    booked: [], available: [], everyone_off: false,
+    members_off: [{ name: 'Alice Artist', scope: 'all', is_self: true }],
+  });
+  ok('the asker is "You"',
+     /<li>You<\/li>/.test(c.modals[0].html) && !/Alice/.test(c.modals[0].html),
+     c.modals[0].html);
+
+  // ── nothing wrong: no dialog at all ──────────────────────────────────
+  c = await run(CLEAR);
+  ok('a clear night is marked with no dialog',
+     c.joined === 1 && c.modals.length === 0,
+     'joined=' + c.joined + ' modals=' + c.modals.length);
+
+  // ── the lookup failing must not refuse the answer ────────────────────
+  c = await run(null);
+  ok('a failed lookup marks it anyway and lets the server decide',
+     c.joined === 1 && c.modals.length === 0,
+     'joined=' + c.joined + ' modals=' + c.modals.length);
+
+  // ── the other-venue warning still works, and keeps its own title ─────
+  c = await run({
+    booked: [{ venue_name: 'Other Room', start_time: '20:00' }],
+    available: [], members_off: [], everyone_off: false,
+  });
+  ok('a same-night booking still warns under its own title',
+     /You Already Have Something That Night/.test(c.modals[0].title),
+     c.modals[0].title);
+  c = await run({
+    booked: [{ venue_name: 'Other Room', start_time: '20:00' }],
+    available: [], everyone_off: false,
+    members_off: [{ name: 'Scott Drums', scope: 'all', is_self: false }],
+  }, { press: "I'm Available Anyway" });
+  ok('both reasons land in one dialog',
+     /Other Room/.test(c.modals[0].html) && /Scott Drums/.test(c.modals[0].html));
+  ok('and that dialog still goes through',
+     c.joined === 1, 'joined=' + c.joined);
+
+  if (!failed) console.log('\nALL PASS');
+})();

@@ -8,6 +8,26 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-21g (the band overrides "I'm available this date"):**
+
+  > *"yes, we need to check availability with bands. Bands override everything."*
+
+  At a `venue_books` venue the act's only move is to say which nights it can play, and that answer is **not** a booking: the row sits in `gig_waitlist` with `source='availability'` until Finalize, which can be weeks later. Nothing connected it to `member_days_off`. Three holes, every one of them silent — and the first is the one that makes the shape clear: **the BOOKING doors have warned since 2026-10-05** (`check_artist_conflict` returns `member_blackouts`, and `artist.book-gigs.js` shows *"Scott is away that night — book anyway?"*). The availability door, added 2026-11-20, asked the band nothing. The same "a new surface has to opt in by name" trap that `source='availability'` itself hit four reads deep.
+
+  **The rule, and what it deliberately is not.** The 2026-10-05 decision stands unchanged: a four-piece whose drummer is away is still a trio, so a **partial** absence only ever warns and the band decides. `everyone_off` is the one hard case, and it is the one resolver — **not** a count of the names `members_off()` returns, which also carries members *derived* as busy with another band and which `SQL_NO_MEMBER_FREE` does not consider. Two resolvers is the `gig_spec` lesson, and here they would drift in the destructive direction: a count would delete answers `everyone_off` keeps. Note the two keys can therefore disagree in one payload — four names listed, `everyone_off` false — which is the safe direction: the dialog warns, the server allows.
+
+  **Declaring.** `join_waitlist`'s `venue_books` branch refuses with a 409 when nobody is free, and the refusal says where to clear it, because the day off lives on a different screen. A solo act reads the first person (*"You have marked that date off"*); "every member of your line-up" is nonsense to one person looking at their own calendar. `GET /api/artists/{id}/date-conflicts` carries `members_off` + `everyone_off`, so the gig modal's button and the bulk list — which calls the same `_gmMarkAvailable` per row — cannot be fixed one without the other. Two separate try/excepts there on purpose: `members_off` reaches further, and folding them would let its failure take `everyone_off` down with it, and that key is what decides whether the dialog offers an "I'm Available Anyway" button at all. In the hard case `_gmMarkAvailable` does **not** fall through to the POST — the server 409s it, so that button could only fail — and offers "Open My Availability" instead, which closes both overlays by name before switching tabs.
+
+  **Finalize.** `_why_not_sendable` re-checked the gig, the slot and the date but never the act, so it would email a booking offer to a band where nobody was free — the exact state `gig_reminders` already treats as not worth sending. It skips with a reason now, and the reason **names nobody**: the owner chose to show the venue nothing about member availability, and the venue needs only that the night will not work. The gate falls OPEN on a lookup failure, like the suspension gate.
+
+  **A standing answer going stale, which nothing handled at all.** A member could mark Friday off the day after the band said it could play Friday. `services/member_availability.recheck_standing_availability` runs after the write: partial absence notifies the *other* members (telling the clicker what they just did is noise) and keeps the row; everybody off withdraws it and notifies **everyone including the clicker**, because a row was deleted on their behalf and re-marking is the only way back. The venue hears only if it had already picked them — same rule as a manual withdrawal, because a pick is its working note and Finalize would otherwise be the moment it found out. In-app only, deliberately: this is a nudge about a date, not a promise about one.
+
+  **Three doors write `member_days_off`, not one**: `_toggle_day` (both toggle endpoints), `set_weekday_occurrences` (a "repeat weekly" can mark a year of Saturdays) and `set_day_scope` (widening a day to "all" brings bands under it that were not covered a moment ago). All three call the recheck, **after** their own commit, because it reads the table back to work out which bands the mark covers. A fourth door is the live failure mode and `tests/test_bands_override_availability.py` section 5 fails if one appears.
+
+  A **finalized** row is never touched: by then it is a booking with a contract, possibly a charge, and its own cancellation rules. That is also the gap this does not close — a member marking off after a *booking* exists is the same class of problem and still goes unnoticed. Logged, not fixed. Also found: nothing in the suite had ever run `_member_blackouts_for_gig` against a database (only source checks), which is why both new call sites needed their own guards and why the fixture creates `artist_external_gigs` from production's DDL.
+
+  Not built, on the owner's answer: the venue's pick list shows **nothing** about member availability. It is a cross-party disclosure, and the auto-withdrawal plus the Finalize gate already keep a band that cannot play off the list.
+
 - **2026-11-21f (no email or screen tells a hand-booking venue's artists to book):**
 
   > *"get rid of the book this gig now language when it doesn't make sense."*
@@ -8300,8 +8320,8 @@ The full payment plumbing.
   - `artist_only`: artist's payout = listed pay - full fee
 - `artist_payout_cents = max(0, amount_cents - artist_fee_share)` — never negative.
 
-### `routes/availability.py` (6 endpoints)
-Member days off, as a clickable band calendar. Artist-level blackouts were removed — see Changelog 2026-10-06. A day off **never hard-blocks a booking**; it warns and names who is away.
+### `routes/availability.py` (8 endpoints)
+Member days off, as a clickable band calendar. Artist-level blackouts were removed — see Changelog 2026-10-06. A day off **never hard-blocks a booking**; it warns and names who is away. It *does* override a standing **availability** at a hand-booking venue — see "Three write doors" below.
 
 - `GET  /api/artists/{artist_id}/calendar?start=&end=` — a band's month: `days` (iso → members off), `members` (roster), `my_bands`, `artist_id`. Also feeds the red marks on the artist booking calendar.
 - `POST /api/artists/{artist_id}/days-off/toggle` — toggle the caller's day from a band calendar
@@ -8316,7 +8336,9 @@ Member days off, as a clickable band calendar. Artist-level blackouts were remov
 
 **Cross-band conflicts are derived, not stored.** If a member is booked with band A, band B's calendar shows them unavailable — computed at read time from the bookings, so the three cancellation endpoints in `gigs.py` cannot leave a stale row behind.
 
-`_member_blackouts_for_gig` is imported by `gigs.py` inside a `try/except` for the booking warning, so deleting it fails silently. `tests/test_band_calendar.py` drives `_toggle_day` against a real table — the source-text assertions there did not catch a clear path that left a row behind.
+`_member_blackouts_for_gig` is imported by `gigs.py` inside a `try/except` for the booking warning, so deleting it fails silently. `tests/test_band_calendar.py` drives `_toggle_day` against a real table — the source-text assertions there did not catch a clear path that left a row behind. Note that nothing drove `_member_blackouts_for_gig` itself against a database until 2026-11-21: it reaches `artist_external_gigs`, which the fixture schema did not create.
+
+**Three write doors, and every one of them must recheck (2026-11-21).** `member_days_off` is written by `_toggle_day` (both toggle endpoints), `set_weekday_occurrences` ("repeat weekly", up to a year of one weekday in a single call) and `set_day_scope` (which can *widen* a day from one band to all of them, bringing bands under it that were not covered a moment ago). Each calls `_recheck_availability` → `services/member_availability.recheck_standing_availability`, **after** its own commit, because the service reads the table back to decide which bands the mark covers. What it reacts to is a standing *"we can play that date"* row at a `venue_books` venue: some members off warns the rest of the band and keeps the row, **everybody** off withdraws it and tells everyone including whoever clicked. A finalized row is never touched — that is a booking. A fourth write door that skips the recheck is the live failure mode; `tests/test_bands_override_availability.py` section 5 fails if one appears.
 
 ### `routes/notifications.py` (5 endpoints)
 - `GET /api/notifications?limit=` — list
@@ -8419,9 +8441,11 @@ because an inline color on the `<p>` beats anything set on the block around it;
 it also sets the font stack, since nothing in the send path does and a client
 without its own default renders the message in Times.
 
-### `routes/waitlist.py` (7 endpoints)
+### `routes/waitlist.py` (10 endpoints)
 The sequential-offer waitlist. See section 4 for the data model. Key endpoints:
-- `POST /api/gigs/{gig_id}/waitlist/join` (and the legacy `POST /api/gigs/{gig_id}/waitlist`) — artist joins
+- `POST /api/gigs/{gig_id}/waitlist/join` (and the legacy `POST /api/gigs/{gig_id}/waitlist`) — artist joins. At a `venue_books` venue the gate **inverts** (an open gig is exactly what an act raises its hand for) and the row is written `source='availability'`. That branch also refuses with a 409 when `member_availability.everyone_off` — the band's own calendar overrides the button, and only when there is no line-up left; a partial absence warns via `date-conflicts` and never refuses.
+- `GET /api/artists/{artist_id}/date-conflicts?date=&exclude_gig_id=` — what else this act has that night (`booked`, `available`) **plus** `members_off` / `everyone_off`. Informational except for that last key, which is the one the server also enforces. Feeds both availability surfaces through `_gmMarkAvailable`.
+- `DELETE /api/gigs/{gig_id}/availability?artist_id=N` — withdraw an availability (its own door, not `leave_waitlist`; see Changelog 2026-11-21d)
 - `DELETE /api/gigs/{gig_id}/waitlist?artist_id=N` — leave
 - `GET /api/gigs/{gig_id}/waitlist/status?artist_id=N`
 - `GET /api/venues/{venue_id}/gigs/{gig_id}/waitlist` — venue view of the line

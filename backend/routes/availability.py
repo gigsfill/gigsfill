@@ -454,6 +454,26 @@ def _reject_past(day_iso: str):
         raise HTTPException(400, "That day has already passed.")
 
 
+def _recheck_availability(db, user_id: int, days):
+    """Standing "we can play that date" answers this mark may have invalidated.
+
+    Thin on purpose: the rule lives in
+    `services/member_availability.recheck_standing_availability`, so the three
+    doors that write `member_days_off` cannot each grow their own version of
+    it. The service already swallows per-row failures; this catches the import
+    and anything above it, because a day off is the member's own record and
+    saving it must never depend on the notification layer.
+    """
+    try:
+        from backend.services.member_availability import (
+            recheck_standing_availability)
+        return recheck_standing_availability(db, user_id, days)
+    except Exception as e:  # pragma: no cover - defensive
+        logger.warning("[AVAIL] recheck_standing_availability failed "
+                       "user=%s days=%s: %s", user_id, days, e, exc_info=True)
+        return {"withdrawn": [], "warned": []}
+
+
 def _toggle_day(db, user_id: int, artist_id: int, day: str, mark_scope=None):
     """Toggle a day, acting on whatever is actually making it unavailable.
 
@@ -540,6 +560,12 @@ def _toggle_day(db, user_id: int, artist_id: int, day: str, mark_scope=None):
     # after one more lapse.
     _touch_reminder()
     db.commit()
+    # 2026-11-21: the band overrides a standing "we can play that date".
+    # AFTER the commit, because the recheck reads `member_days_off` back to
+    # work out which bands this mark covers -- see
+    # services/member_availability.recheck_standing_availability. Only on the
+    # MARK path: clearing a day frees people up and has nothing to withdraw.
+    _recheck_availability(db, user_id, [d])
     return True
 
 
@@ -812,6 +838,7 @@ def set_weekday_occurrences(payload: dict, user=Depends(get_current_user), db=De
         scopes = [0]
 
     added = removed = 0
+    added_days = []
     for d in window:
         if d < today:
             continue
@@ -826,6 +853,7 @@ def set_weekday_occurrences(payload: dict, user=Depends(get_current_user), db=De
                     VALUES (:u, :a, :d)
                 """), {"u": user.id, "a": sc, "d": d})
             added += 1
+            added_days.append(d)
         elif d not in wanted and present:
             db.execute(text("""
                 DELETE FROM member_days_off
@@ -838,6 +866,10 @@ def set_weekday_occurrences(payload: dict, user=Depends(get_current_user), db=De
         ON CONFLICT(user_id) DO UPDATE SET send_count = 0
     """), {"u": user.id})
     db.commit()
+    # Every day this call newly marked -- a "repeat weekly" can cover a year,
+    # and a standing availability on any of those Wednesdays is just as stale
+    # as one a single click would have hit.
+    _recheck_availability(db, user.id, added_days)
     return {"ok": True, "weekday": start.strftime("%A"),
             "added": added, "removed": removed, "marked": len(wanted)}
 
@@ -908,4 +940,9 @@ def set_day_scope(payload: dict, user=Depends(get_current_user), db=Depends(get_
         else:
             scope = "band" if ids else "none"
     db.commit()
+    # Widening a day from one band to several (or to "all") brings bands under
+    # it that were not covered a moment ago, so this door needs the recheck as
+    # much as a fresh click does. Narrowing cannot make a band newly off, and
+    # the recheck is a no-op for a band whose row this call removed.
+    _recheck_availability(db, user.id, [d])
     return {"ok": True, "day": d, "scope": scope}
