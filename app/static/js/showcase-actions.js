@@ -191,6 +191,13 @@
     ".gfsc-tally .yes .n { color:#34d399; }",
     ".gfsc-tally .maybe .n { color:#fbbf24; }",
     ".gfsc-tally .no .n { color:#94a3b8; }",
+    /* The split, when anybody has walked up off the public page. Quiet by
+       design: it is a qualification on the number above it, not a fourth
+       figure competing with the three squares. */
+    ".gfsc-split { margin-top:7px; font-size:0.72rem; color:#94a3b8;",
+    "  line-height:1.45; }",
+    ".gfsc-split strong { color:#e2e8f0; font-weight:700; }",
+    ".gfsc-split-why { color:#64748b; }",
     /* A clickable square has to look clickable. Buttons reset their own
        chrome because a <button> inherits none of the <div> styling the
        hover card's static version gets. */
@@ -263,6 +270,35 @@
       cell("yes", c.yes, "Yes") +
       cell("maybe", c.maybe, "Maybe") +
       cell("no", c.no, "No") +
+      "</div>" + walkupLine(tally);
+  }
+
+  /* Where the heads came from, when any of them walked up.
+   *
+   * 2026-11-21: the public profile's gig modal takes replies from anyone
+   * who finds the page, and those are filed `source='public'` so they can
+   * be counted apart. Counting them apart only helps if the artist can SEE
+   * the split -- the number is what they carry to a venue, and *"40 from my
+   * list, 12 off my page"* is a claim they can defend while *"52"* is not
+   * once a stranger can add to it.
+   *
+   * Absent entirely when nobody has walked up, which is every showcase
+   * that predates this. A line reading "0 from the public page" on every
+   * one of them would be noise about a thing that has not happened.
+   */
+  function walkupLine(tally) {
+    var by = (tally || {}).by_source || {};
+    var pub = by.public || {};
+    var list = by.list || {};
+    var pubHeads = ((pub.yes || {}).heads || 0);
+    var pubReplies = ((pub.yes || {}).replies || 0);
+    if (!pubReplies) return "";
+    var listHeads = ((list.yes || {}).heads || 0);
+    return '<div class="gfsc-split">' +
+      '<strong>' + listHeads + '</strong> from your list &middot; ' +
+      '<strong>' + pubHeads + '</strong> from your public page' +
+      '<span class="gfsc-split-why"> &mdash; a venue will ask, so keep ' +
+      'the two apart when you quote a number</span>' +
       "</div>";
   }
 

@@ -8,6 +8,22 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-21w (the tally on the artist's public calendar, and a reply form for anyone who finds it):**
+
+  > *"use same gig bubble styling. when hovered or clicked on, show whocount tally, on gig modal allow random people to enter name email and choose yes/maybe/no"*
+
+  **A scoped reversal of 2026-11-11, and the scope is the whole of why it is safe.** That day unconfirmed showcases came off the city-wide calendar and the tally stayed off public surfaces, for one reason: *who would be looking*. A stranger browsing a town either pads the headcount an artist carries to a venue or reads an advert for a gig that may never happen. What changed is not that reasoning but where it applies — these surfaces are on **one artist's own page**, reached from a link that artist handed out. The city-wide calendar still excludes unconfirmed showcases entirely.
+
+  **The padding objection is answered rather than dropped.** `showcase_rsvps.source` (`'list'` | `'public'`), and `_tally` keeps the two apart for good, so the artist quotes *"40 from my list, 12 from my public page"* instead of one figure a stranger can inflate. The source is decided by **which door the reply came through** — `POST /api/public/artists/{id}/gigs/{gid}/rsvp` is its own endpoint for exactly that reason, because a `source` in the request body is a claim the client makes about itself and this is the one field worth lying about. Somebody the artist *did* ask keeps their `'list'` source when they happen to answer here; and whether a replier is new has to be decided **before** delegating to `public_rsvp`, which upserts — afterwards there is a row either way, and the column defaults to `'list'`, so a post-hoc `WHERE source IS NULL` would match nothing and file every walk-up as somebody the artist had asked.
+
+  Counting apart only helps if the artist can see it, so `showcase-actions.js` renders the split under the three squares — absent entirely when nobody has walked up, since a line reading "0 from the public page" on every older showcase is noise about a thing that has not happened.
+
+  **The counts ride on the external-gigs feed**, not a per-bubble fetch: a hover that goes to the network first shows an empty tooltip for as long as the round trip takes, which on the surface whose whole job is a *number* reads as "nobody". Heads, not replies, is the figure named first — a yes from somebody bringing three is four people in the room. The half of the 2026-11-11 rule that does **not** bend: counts only, never a name or an address, and the **slug stays off both public surfaces** — `_public_view` names it because it serves the page the slug reaches, but republishing it on the profile turns a channel the artist chose to distribute into one any passer-by can forward.
+
+  `tests/test_mutating_routes_are_gated.py` gained a `PUBLIC_BY_DESIGN` category, because an unauthenticated route has no caller to authorize and so cannot have the gate that test looks for. What it must have instead is a **scope**: `_showcase_for_public_gig` requires the showcase *and* its calendar gig to belong to the artist named in the path. The honesty test fails if one of those routes grows a `get_current_user` dependency (it then has a caller and owes a real gate), loses the scope, or **writes before scoping** — ordering, not presence, because the route reads the scope again at the end for the fresh tally, so merely finding the call proves nothing.
+
+  42 mutants across the four halves, all caught. Two lessons worth keeping. **A brace in a SQL *comment* inside an f-string query is still interpolated**: documenting the endpoint path with its usual `{placeholders}` threw `NameError` and 500'd a public endpoint — twice, once for the path and once for the sentence explaining it. And a slice from one JS definition to the *next* definition silently widens when a function is inserted between them, so `test_the_tally_is_yes_maybe_no_and_nothing_else` started reading the new neighbour's body; the file has a brace-matching `_fn()` helper now, and three over-wide slices in it were corrected.
+
 - **2026-11-21v (a showcase belongs to an ARTIST, not to whichever of a user's artists came back first):**
 
   > *"artist public calendar, show if a gig is a showcase, now it just says TBD."*

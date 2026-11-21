@@ -3129,6 +3129,23 @@ def setup_database():
             FOREIGN KEY (showcase_id) REFERENCES artist_showcases(id)
         )
     """)
+    _add_columns(c2, "showcase_rsvps", [
+        # WHERE this reply came from, which the artist has to be able to
+        # separate (2026-11-21, the owner: the public profile's gig modal
+        # now takes replies from anyone who finds the page).
+        #
+        #   'list'   -- the artist asked them: a blast link, a one-tap
+        #               token, or the share URL they handed out
+        #   'public' -- a walk-up off the artist's public calendar
+        #
+        # Not one number, because the number is the whole product: it is
+        # what an artist carries to a venue, and "40 people who know us
+        # said yes" is a claim they can defend while "52 replies" is not
+        # once a stranger can add to it. Written by the ENDPOINT, never
+        # from the request body -- a client-supplied source is a claim the
+        # client makes about itself.
+        "source TEXT DEFAULT 'list'",
+    ])
     c2.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_rsvp_unique "
                "ON showcase_rsvps(showcase_id, email)")
     c2.execute("CREATE INDEX IF NOT EXISTS idx_rsvp_showcase "

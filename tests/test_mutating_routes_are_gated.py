@@ -59,6 +59,30 @@ OWN_ROW_ONLY = {
     "restore_thread": "deletes gig_message_hides WHERE user_id = caller",
 }
 
+# Routes with NO caller to authorize. There is nobody signed in, so an
+# authorization check is not a thing they can have -- what they must have
+# instead is a scope: the path's own ids, required to agree with each other,
+# answering 404 rather than acting when they do not.
+#
+# Listed by name with the reason, like OWN_ROW_ONLY, and held honest by
+# `test_the_public_exemptions_stay_public_and_scoped` below, which fails if
+# one of them ever grows a `get_current_user` dependency (at which point it
+# has a caller and owes a real gate) or loses its scope helper.
+PUBLIC_BY_DESIGN = {
+    # 2026-11-21, the owner: *"on gig modal allow random people to enter
+    # name email and choose yes/maybe/no"*. A walk-up reply to a showcase
+    # from the artist's own public calendar -- the point is that a stranger
+    # with no account can answer.
+    #
+    # Scoped by `_showcase_for_public_gig`, which requires the showcase AND
+    # its calendar gig to belong to the artist named in the path, and to be
+    # uncancelled. External gig ids are sequential and guessable, so without
+    # that agreement any artist's page would be a door onto every other
+    # artist's showcases.
+    "public_gig_rsvp": ("no account by design; scoped by "
+                        "_showcase_for_public_gig on (artist_id, gig_id)"),
+}
+
 
 def _module_functions(src, tree):
     out = {}
@@ -179,7 +203,7 @@ def test_the_scan_sees_the_routes_it_is_meant_to():
 def test_every_mutating_entity_route_has_a_gate():
     ungated = []
     for fname, method, path, func, body in _routes():
-        if func in OWN_ROW_ONLY:
+        if func in OWN_ROW_ONLY or func in PUBLIC_BY_DESIGN:
             continue
         if not GATE.search(body):
             ungated.append(f"{method} {path}  ({fname}:{func})")
@@ -208,6 +232,66 @@ def test_the_two_gets_the_sweep_found_stay_gated():
     i = src.index("def get_gig_transaction_status")
     fn = src[i:src.index("\n@router.", i)]
     assert "check_venue_access(db, int(_row[\"venue_id\"]), user.id)" in fn
+
+
+def test_the_public_exemptions_stay_public_and_scoped():
+    """An unauthenticated route is exempt only while it really has no
+    caller and really has a scope.
+
+    Two ways the exemption could rot. It grows a `get_current_user`
+    dependency, at which point it HAS a caller and owes a real
+    authorization check rather than a line in this list. Or it keeps the
+    dependency-free signature and quietly drops the scope that stands in
+    for one, which is worse -- the route then writes to whatever ids the
+    request names.
+    """
+    src = (ROUTES / "showcases.py").read_text()
+
+    def _to_next(text_, start, marker):
+        """From `start` to the next `marker`, or to end of file.
+
+        `src.index` raises when the function under test is the LAST route
+        in the module, which this one currently is -- so a bare index()
+        turns "the route is where I left it" into a ValueError that reads
+        like a broken test rather than a passing one.
+        """
+        j = text_.find(marker, start + 1)
+        return text_[start:] if j < 0 else text_[start:j]
+
+    for func, reason in PUBLIC_BY_DESIGN.items():
+        i = src.index(f"def {func}(")
+        body = _to_next(src, i, "\n@router.")
+        assert "get_current_user" not in body, (
+            f"{func} is in PUBLIC_BY_DESIGN but now takes a signed-in "
+            f"caller -- it owes a real gate, not an exemption")
+        # The scope named in the reason has to actually be called...
+        at = body.find("_showcase_for_public_gig(db, artist_id, external_gig_id)")
+        assert at >= 0, (
+            f"{func} lost the scope that stands in for a gate: {reason}")
+        # ...and BEFORE anything is written. The route reads the scope
+        # again at the end to report the fresh tally, so merely finding the
+        # call proves nothing -- a route that scoped only afterwards would
+        # satisfy that and still write first. Ordering is also the exact
+        # shape of two real bugs this week, where a generic branch sat
+        # above the logic meant to gate it.
+        writes = [w for w in ("public_rsvp(", "db.execute(") if w in body]
+        assert writes, f"{func} writes nothing; is it still a mutating route?"
+        first_write = min(body.index(w) for w in writes)
+        assert at < first_write, (
+            f"{func} writes before it scopes: scope at {at}, "
+            f"first write at {first_write}")
+        # And a miss must refuse rather than fall through to a write.
+        assert "raise HTTPException(404" in body, func
+
+    # The scope itself: both ids in the predicate, and the gig/showcase
+    # artist agreement. Dropping either one is what makes a guessable id
+    # into a door.
+    i = src.index("def _showcase_for_public_gig(")
+    scope = _to_next(src, i, "\ndef ")
+    assert "s.artist_id = :a" in scope, scope
+    assert "s.external_gig_id = :e" in scope, scope
+    assert "e.artist_id = s.artist_id" in scope, scope
+    assert "status != 'cancelled'" in scope, scope
 
 
 def test_the_exemption_list_stays_honest():

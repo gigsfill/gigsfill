@@ -94,6 +94,10 @@ def mk_showcase(db, artist_id, ext_id, status="gathering"):
         "'CA', :e, :st)"),
         {"a": artist_id, "s": uuid.uuid4().hex[:10], "e": ext_id, "st": status})
     db.commit()
+    # The id, so a test can hang replies off it (2026-11-21). It returned
+    # nothing before, which no caller noticed because none needed it.
+    return db.execute(text("SELECT id FROM artist_showcases "
+                           "ORDER BY id DESC LIMIT 1")).scalar()
 
 
 def feed(db, artist_id):
@@ -158,12 +162,106 @@ def test_the_feed_still_filters_by_date(db):
     assert [r["date"] for r in got] == ["2026-12-02"]
 
 
-def test_the_feed_publishes_neither_the_slug_nor_the_headcount(db):
+def test_the_feed_still_publishes_no_slug(db):
+    """The share link is the artist's to hand out.
+
+    Half of what this test used to assert. The other half -- no headcount --
+    was reversed on purpose on 2026-11-21: the owner asked for the tally on
+    hover and a reply form in the day view, so the counts now ride along
+    (see `test_the_feed_publishes_counts_but_never_people`). The slug does
+    not, and nothing needs it to: the public reply door is gig-scoped, at
+    `/api/public/artists/<id>/gigs/<gid>/rsvp`.
+    """
     a = mk_artist(db)
     mk_showcase(db, a, mk_external(db, a))
     row = feed(db, a)[0]
-    for leak in ("slug", "share_url", "tally", "yes", "rsvp"):
+    for leak in ("slug", "share_url"):
         assert not any(leak in k for k in row), (leak, sorted(row))
+
+
+def test_the_feed_publishes_counts_but_never_people(db):
+    """2026-11-21, the owner: *"when hovered or clicked on, show whocount
+    tally"*. The counts are on the feed so a hover answers instantly --
+    fetching per bubble would show an empty tooltip for as long as the
+    round trip takes, which on the one surface whose job is a NUMBER reads
+    as "nobody".
+
+    The half of the 2026-11-11 rule that does NOT bend: the people on an
+    artist's list are not public. A feed that carried an email or a name
+    would be a mailing list anyone could scrape, so this asserts the
+    counts are there AND that nothing identifying came with them.
+    """
+    import json as _json
+    a = mk_artist(db)
+    sc = mk_showcase(db, a, mk_external(db, a))
+    from backend.routes import showcases as scm
+    db.execute(text("""INSERT INTO showcase_rsvps
+                         (showcase_id, name, email, answer, party_size)
+                       VALUES (:s, 'Jo Public', 'jo@example.com', 'yes', 3)"""),
+               {"s": sc})
+    # TWO maybes against ONE yes, so every figure is a different number:
+    # with 1 and 1, a maybe count that secretly answered 'yes' was
+    # indistinguishable from the right one.
+    db.execute(text("""INSERT INTO showcase_rsvps
+                         (showcase_id, email, answer)
+                       VALUES (:s, 'mb@example.com', 'maybe'),
+                              (:s, 'mb2@example.com', 'maybe')"""),
+               {"s": sc})
+    db.execute(text("""INSERT INTO showcase_rsvps
+                         (showcase_id, email, answer)
+                       VALUES (:s, 'no@example.com', 'no')"""),
+               {"s": sc})
+    db.commit()
+
+    row = feed(db, a)[0]
+    assert row["showcase_yes_replies"] == 1, row
+    assert row["showcase_yes_heads"] == 3, row
+    assert row["showcase_maybe_replies"] == 2, row
+    # Everyone who answered, a `no` included: the artist needs to know the
+    # difference between silence and a decline.
+    assert row["showcase_total_replies"] == 4, row
+
+    blob = _json.dumps(row, default=str)
+    assert "jo@example.com" not in blob, blob
+    assert "Jo Public" not in blob, blob
+
+
+def test_a_cancelled_showcases_replies_are_not_counted_on_the_date(db):
+    """The status filter has to apply to the COUNTS too, not only to
+    `showcase_status`. A cancelled showcase leaves the date alone, so a
+    date still reporting its old headcount would be advertising demand for
+    a night nobody is working on."""
+    a = mk_artist(db)
+    gid = mk_external(db, a)
+    sc = mk_showcase(db, a, gid, status="cancelled")
+    db.execute(text("""INSERT INTO showcase_rsvps
+                         (showcase_id, email, answer, party_size)
+                       VALUES (:s, 'x@example.com', 'yes', 4)"""),
+               {"s": sc})
+    db.commit()
+    row = feed(db, a)[0]
+    assert row["showcase_status"] is None, row
+    assert row["showcase_yes_replies"] == 0, row
+    assert row["showcase_yes_heads"] == 0, row
+
+
+def test_another_artists_replies_never_land_on_this_date(db):
+    """The counts are scoped by the same gig/artist agreement
+    `showcase_status` is. Without it, a showcase whose artist disagrees
+    with its calendar row -- the production bug fixed this same day --
+    would publish its headcount onto the wrong artist's date."""
+    a = mk_artist(db)
+    b = mk_artist(db, "Fifty Proof")
+    gid = mk_external(db, a)
+    sc = mk_showcase(db, b, gid)
+    db.execute(text("""INSERT INTO showcase_rsvps
+                         (showcase_id, email, answer, party_size)
+                       VALUES (:s, 'y@example.com', 'yes', 9)"""),
+               {"s": sc})
+    db.commit()
+    row = feed(db, a)[0]
+    assert row["showcase_status"] is None, row
+    assert row["showcase_yes_heads"] == 0, row
 
 
 # ── the page ──────────────────────────────────────────────────────────────
@@ -418,3 +516,29 @@ def test_the_change_your_mind_buttons_say_the_same_words():
     opts = opts[:opts.index("]];") + 3]
     for word in ("I’m In", "Maybe", "Can’t Go"):
         assert word in opts, word
+
+
+def test_the_reply_form_under_node():
+    """Drives tests/js/showcase_rsvp_on_the_public_profile.js, which slices
+    the REAL `showcaseCount`, `calTitleExt`, `showcaseBlock` and
+    `v2ShowcaseReply` out of artist-profile-v2.js and runs them in jsdom.
+
+    2026-11-21, the owner: *"when hovered or clicked on, show whocount
+    tally, on gig modal allow random people to enter name email and choose
+    yes/maybe/no"*.
+
+    Covers the half the Python tests cannot see: that the hover text names
+    HEADS rather than replies, that all three answers are reachable, that
+    the request goes to the gig-scoped public door (which is what files the
+    reply as a walk-up rather than as somebody the artist asked), and that
+    the tally repaints from the server's answer instead of a local guess.
+    """
+    import os
+    import subprocess
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    res = subprocess.run(
+        ["node", os.path.join("tests", "js",
+                              "showcase_rsvp_on_the_public_profile.js")],
+        cwd=root, capture_output=True, text=True, timeout=180)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "FAIL" not in res.stdout, res.stdout

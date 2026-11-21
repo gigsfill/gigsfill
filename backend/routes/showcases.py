@@ -45,6 +45,21 @@ from backend.utils import check_artist_access
 
 logger = logging.getLogger("gigsfill.showcases")
 
+# Where a reply came from. One list, because the tally, the writer and the
+# artist's own view all have to agree about the vocabulary -- and because a
+# third value added in one place and not the others is how a reply stops
+# being counted at all.
+#
+#   'list'   -- the artist asked them: a blast link, a one-tap email token,
+#               or the share URL they handed out themselves
+#   'public' -- a walk-up off the artist's public calendar
+#
+# Always written by the ENDPOINT, never taken from the request body: a
+# client-supplied source is a claim the client makes about itself, and the
+# entire value of the split is that it cannot be gamed into the number the
+# artist shows a venue.
+RSVP_SOURCES = ("list", "public")
+
 router = APIRouter(tags=["showcases"])
 
 ANSWERS = ("yes", "no", "maybe")
@@ -175,17 +190,42 @@ def share_url(db, artist_id, slug, base="https://gigsfill.com"):
 def _tally(db, showcase_id):
     """Counts the way they must always be presented: by answer, with the
     party sizes added up separately from the number of people who replied.
+
+    Also split by WHERE the reply came from (2026-11-21). The totals keep
+    their old shape and meaning, so every existing caller is unaffected;
+    `by_source` is additive.
+
+    The split is load-bearing rather than decorative. The number is the
+    whole product here -- it is what an artist carries to a venue -- and
+    once a stranger off the public calendar can add to it, one combined
+    figure stops being a claim the artist can defend. *"40 from my list,
+    12 from the public page"* is honest; *"52 replies"* is not.
     """
     rows = db.execute(
-        text("SELECT answer, COUNT(*) AS n, SUM(COALESCE(party_size, 1)) AS heads "
-             "FROM showcase_rsvps WHERE showcase_id = :s GROUP BY answer"),
+        text("SELECT answer, COALESCE(source, 'list') AS src, "
+             "       COUNT(*) AS n, SUM(COALESCE(party_size, 1)) AS heads "
+             "  FROM showcase_rsvps WHERE showcase_id = :s "
+             " GROUP BY answer, COALESCE(source, 'list')"),
         {"s": showcase_id}).mappings().all()
     out = {a: {"replies": 0, "heads": 0} for a in ANSWERS}
+    by_source = {s: {a: {"replies": 0, "heads": 0} for a in ANSWERS}
+                 for s in RSVP_SOURCES}
     for r in rows:
-        if r["answer"] in out:
-            out[r["answer"]] = {"replies": int(r["n"] or 0),
-                                "heads": int(r["heads"] or 0)}
+        if r["answer"] not in out:
+            continue
+        n, heads = int(r["n"] or 0), int(r["heads"] or 0)
+        out[r["answer"]]["replies"] += n
+        out[r["answer"]]["heads"] += heads
+        # An unknown source counts towards the artist's own list, which is
+        # where every row written before this column existed came from.
+        bucket = r["src"] if r["src"] in by_source else "list"
+        by_source[bucket][r["answer"]]["replies"] += n
+        by_source[bucket][r["answer"]]["heads"] += heads
     out["total_replies"] = sum(out[a]["replies"] for a in ANSWERS)
+    for s in RSVP_SOURCES:
+        by_source[s]["total_replies"] = sum(
+            by_source[s][a]["replies"] for a in ANSWERS)
+    out["by_source"] = by_source
     return out
 
 
@@ -891,3 +931,152 @@ def _last_recipient_ids(db, artist_id, showcase_id, mailable):
     # Everybody picked has since gone. Offering an empty picker would be
     # a dialog with nothing to send to; "everyone" is the honest default.
     return live or None
+
+
+# ─── public: the artist's own calendar ───────────────────────────────────
+#
+# 2026-11-21, the owner: *"artist public calendar, show if a gig is a
+# showcase... when hovered or clicked on, show whocount tally, on gig modal
+# allow random people to enter name email and choose yes/maybe/no"*.
+#
+# This REVERSES part of a decision from 2026-11-11, and the reversal is
+# deliberate and scoped. That day unconfirmed showcases came OFF the
+# city-wide public calendar and the tally stayed off the public page, for
+# one reason: *who would be looking*. A stranger browsing a town either
+# pads the headcount an artist carries to a venue or reads an advert for a
+# gig that may never happen.
+#
+# What has changed is not that reasoning but where it applies. These two
+# endpoints are reachable only from ONE artist's own public page, which a
+# visitor arrives at from a link that artist handed out -- someone who came
+# looking for this band, not someone browsing a map. The city-wide calendar
+# still excludes unconfirmed showcases, and nothing here is reachable from
+# it.
+#
+# The padding objection is answered rather than ignored: a reply from here
+# is written `source='public'` BY THE ENDPOINT, and `_tally` keeps the two
+# apart for good, so the artist shows a venue "40 from my list, 12 from the
+# public page" rather than one figure a stranger can inflate.
+
+def _showcase_for_public_gig(db, artist_id, external_gig_id):
+    """The showcase on one of this artist's calendar gigs, or None.
+
+    Scoped by BOTH ids, and the artist id comes from the URL the visitor is
+    already on. External gig ids are sequential and guessable, so without
+    the artist in the predicate this would be a way to walk every artist's
+    showcases from any artist's page.
+    """
+    return db.execute(
+        text("""SELECT s.* FROM artist_showcases s
+                  JOIN artist_external_gigs e
+                    ON e.id = s.external_gig_id AND e.artist_id = s.artist_id
+                 WHERE s.external_gig_id = :e AND s.artist_id = :a
+                   AND s.status != 'cancelled'
+                 ORDER BY s.id DESC LIMIT 1"""),
+        {"e": external_gig_id, "a": artist_id}).mappings().first()
+
+
+def _public_gig_showcase_payload(db, row):
+    """What a visitor to the artist's page may see about a showcase.
+
+    `_public_view` plus the split, minus nothing: it already omits who
+    replied, because the people on an artist's list are not public and a
+    page that showed them would be a mailing list anyone could scrape.
+    That holds here too -- this returns COUNTS, never a name or an address.
+    """
+    t = _tally(db, row["id"])
+    out = _public_view(db, row)
+    # `_public_view` serves the showcase's OWN page, which is reached by
+    # the slug and so may as well name it. Here the visitor arrived at the
+    # artist's profile, and the share link is the artist's to hand out --
+    # republishing it to every passer-by makes a channel they chose to
+    # distribute into one anybody can forward. The feed leaves it out for
+    # the same reason, and the two public surfaces must not disagree.
+    #
+    # Nothing here needs it: the reply door is gig-scoped, under
+    # /api/public/artists/<id>/gigs/<gid>/rsvp.
+    out.pop("slug", None)
+    out.pop("share_url", None)
+    out["tally"] = {
+        a: {"replies": t[a]["replies"], "heads": t[a]["heads"]}
+        for a in ANSWERS
+    }
+    out["tally"]["total_replies"] = t["total_replies"]
+    # The split, so the page can show what the artist can defend. Public
+    # walk-ups are named as such on the artist's own surfaces; a visitor
+    # does not need the breakdown, but it costs nothing and showing it is
+    # more honest than a single number that hides where it came from.
+    out["from_list"] = t["by_source"]["list"]
+    out["from_public"] = t["by_source"]["public"]
+    out["external_gig_id"] = row["external_gig_id"]
+    return out
+
+
+@router.get("/api/public/artists/{artist_id}/gigs/{external_gig_id}/showcase")
+@limiter.limit("240/hour")
+def public_gig_showcase(artist_id: int, external_gig_id: int,
+                        request: Request, db=Depends(get_db)):
+    """Is this date a showcase, and how many have said yes?
+
+    `{"showcase": null}` when it is not, because every bubble on the
+    calendar asks and most are ordinary gigs -- the caller is asking a
+    question, not fetching a thing it believes exists.
+    """
+    row = _showcase_for_public_gig(db, artist_id, external_gig_id)
+    if not row:
+        return {"showcase": None}
+    return {"showcase": _public_gig_showcase_payload(db, row)}
+
+
+@router.post("/api/public/artists/{artist_id}/gigs/{external_gig_id}/rsvp")
+@limiter.limit("20/hour")
+def public_gig_rsvp(artist_id: int, external_gig_id: int, request: Request,
+                    payload: dict = Body(...), db=Depends(get_db)):
+    """A walk-up reply, from the artist's own public calendar.
+
+    Its own endpoint rather than a `source` field on `public_rsvp`, and
+    that is the whole design: the source is what keeps the artist's number
+    defensible, so it must be decided by WHICH DOOR the reply came through
+    and never by what the request says about itself. A client-supplied
+    `source` is a claim the client makes, and this one would be worth
+    lying about.
+
+    Everything else -- the answer vocabulary, one row per person,
+    changing your mind, the party size, joining the artist's list, the
+    deadline being advisory -- is `public_rsvp`'s, by delegation. A second
+    copy of those rules is how a reply comes to be counted on one surface
+    and not the other.
+    """
+    row = _showcase_for_public_gig(db, artist_id, external_gig_id)
+    if not row:
+        raise HTTPException(404, "This date isn't taking replies")
+
+    # Whether this person is NEW has to be decided before delegating,
+    # because `public_rsvp` upserts: afterwards there is a row either way
+    # and no way to tell which. The column defaults to 'list', so a
+    # post-hoc `WHERE source IS NULL` would match nothing and every
+    # walk-up would be filed as somebody the artist had asked -- the exact
+    # inflation the split exists to prevent.
+    #
+    # Someone the artist DID ask keeps their 'list' source when they
+    # happen to answer here: they do not become a stranger by using a
+    # different page, and re-filing them would quietly shrink the number
+    # the artist can defend.
+    email = contacts.normalise_email(payload.get("email")) or ""
+    was_known = bool(email) and bool(db.execute(
+        text("""SELECT 1 FROM showcase_rsvps
+                 WHERE showcase_id = :s AND email = :e"""),
+        {"s": row["id"], "e": email}).first())
+
+    out = public_rsvp(slug=row["slug"], request=request, payload=payload,
+                      db=db)
+
+    if email and not was_known:
+        db.execute(
+            text("""UPDATE showcase_rsvps SET source = 'public'
+                     WHERE showcase_id = :s AND email = :e"""),
+            {"s": row["id"], "e": email})
+        db.commit()
+    fresh = _showcase_for_public_gig(db, artist_id, external_gig_id)
+    out["showcase"] = _public_gig_showcase_payload(db, fresh) if fresh else None
+    return out

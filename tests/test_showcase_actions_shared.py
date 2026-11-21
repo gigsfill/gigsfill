@@ -117,17 +117,67 @@ def test_an_error_clears_when_the_artist_starts_fixing_it():
     assert src.count('fail("gfsc-err", "");') >= 3
 
 
+def _fn(src, name):
+    """One JS function, sliced to its own braces.
+
+    "From this definition to the NEXT definition" is the obvious slice and
+    it is wrong in a way that only shows up later: inserting a function in
+    between silently widens the region, so a test asserting a word is
+    ABSENT starts reading the new neighbour's body. That is exactly what
+    happened when `walkupLine` landed between `tallyHtml` and `badgeHtml`
+    (2026-11-21) -- and the same shape as two fixed-size windows corrected
+    in the Python tests the same day.
+    """
+    at = src.index("function %s(" % name)
+    i, depth = src.index("{", at), 0
+    for j in range(i, len(src)):
+        if src[j] == "{":
+            depth += 1
+        elif src[j] == "}":
+            depth -= 1
+            if depth == 0:
+                return src[at:j + 1]
+    raise AssertionError("unbalanced braces in %s" % name)
+
+
 # ── the headcount, as it is shown ─────────────────────────────────────────
 
 def test_the_tally_is_yes_maybe_no_and_nothing_else():
     """"Heads" used to sit beside "said yes" as a fourth figure and
     nobody could say what it was without being told."""
     src = SHARED.read_text()
-    fn = src[src.index("function tallyHtml("):src.index("function badgeHtml(")]
+    fn = _fn(src, "tallyHtml")
     for label in ('"Yes"', '"Maybe"', '"No"'):
         assert label in fn, label
     assert "heads" not in fn.lower()
     assert "said yes" not in fn.lower()
+    # Exactly three squares, so a fourth figure cannot creep back in as a
+    # `cell(...)` rather than as the word "Heads".
+    import re as _re
+    assert len(_re.findall(r"cell\(", fn)) == 3, fn
+
+
+def test_the_split_appears_only_once_somebody_has_walked_up():
+    """Counting public replies apart only helps if the artist can see the
+    split -- the number is what they carry to a venue, and "40 from my
+    list, 12 off my page" is a claim they can defend while "52" is not once
+    a stranger can add to it.
+
+    And it must be ABSENT when nobody has: every showcase that predates
+    this would otherwise carry a line reading "0 from the public page",
+    which is noise about a thing that has not happened.
+    """
+    src = SHARED.read_text()
+    fn = _fn(src, "walkupLine")
+    assert "if (!pubReplies) return \"\";" in fn, fn
+    # It reads the SERVER's split, not a figure of its own.
+    assert "by_source" in fn, fn
+    assert "by.public" in fn and "by.list" in fn, fn
+    # Heads on both sides: a venue is told how many people, not how many
+    # emails, and the two halves must be the same kind of number.
+    assert fn.count(".heads") >= 2, fn
+    # And the tally renders it.
+    assert "walkupLine(tally)" in _fn(src, "tallyHtml")
 
 
 def test_yes_counts_the_guests_and_no_does_not():
@@ -135,7 +185,7 @@ def test_yes_counts_the_guests_and_no_does_not():
     the number the artist quotes to a venue. Three people did not say NO
     because one person did, so NO counts replies."""
     src = SHARED.read_text()
-    fn = src[src.index("function counts("):src.index("var TALLY_CSS")]
+    fn = _fn(src, "counts")
     assert "yes: y.heads" in fn
     assert "maybe: m.heads" in fn
     assert "no: n.replies" in fn
@@ -269,7 +319,7 @@ def test_a_tally_square_is_a_button_only_when_it_can_open_something():
     """The hover card is a tooltip. Squares that look clickable there
     would be offering a click that does nothing."""
     js = SHARED.read_text()
-    fn = js[js.index("function tallyHtml("):js.index("  /* One delegated")]
+    fn = _fn(js, "tallyHtml")
     assert "var live = showcaseId != null;" in fn
     assert "if (!live) return '<div" in fn
     assert 'data-sc="' in fn and 'data-a="' in fn

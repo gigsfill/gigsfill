@@ -328,7 +328,62 @@ def public_list_external_gigs(artist_id: int, from_date: str = "",
                  WHERE s.external_gig_id = e.id
                    AND s.artist_id = e.artist_id
                    AND s.status != 'cancelled'
-                 ORDER BY s.id ASC LIMIT 1) AS showcase_status
+                 ORDER BY s.id ASC LIMIT 1) AS showcase_status,
+               -- 2026-11-21, the owner: *"when hovered or clicked on, show
+               -- whocount tally"*. Carried on the LIST rather than fetched
+               -- per bubble: the calendar already makes this one request,
+               -- and a hover that has to go to the network first shows an
+               -- empty tooltip for as long as the round trip takes.
+               --
+               -- This is a scoped reversal of 2026-11-11, which kept the
+               -- tally off public surfaces. That decision was about who
+               -- would be looking -- strangers browsing a town, on the
+               -- CITY calendar, which still excludes unconfirmed showcases
+               -- entirely. This endpoint serves one artist's own page,
+               -- reached from a link that artist handed out.
+               --
+               -- Counts only, never a name or an address: the people on an
+               -- artist's list are not public, and that half of the rule
+               -- does not bend. The slug is also deliberately absent --
+               -- the share link is the artist's to hand out, and the
+               -- public RSVP door here is gig-scoped, under
+               -- /api/public/artists/.../gigs/.../rsvp, so nothing needs
+               -- it.
+               --
+               -- NB: this query is an f-string (it interpolates
+               -- `where_e`), so a brace in a COMMENT is interpolated too.
+               -- Spelling that path with its usual curly placeholders
+               -- threw NameError and 500d a public endpoint twice -- once
+               -- for the path, once for the sentence explaining it.
+               (SELECT COUNT(*) FROM showcase_rsvps r
+                 JOIN artist_showcases s2 ON s2.id = r.showcase_id
+                WHERE s2.external_gig_id = e.id
+                  AND s2.artist_id = e.artist_id
+                  AND s2.status != 'cancelled'
+                  AND r.answer = 'yes') AS showcase_yes_replies,
+               (SELECT COALESCE(SUM(COALESCE(r.party_size, 1)), 0)
+                  FROM showcase_rsvps r
+                  JOIN artist_showcases s2 ON s2.id = r.showcase_id
+                 WHERE s2.external_gig_id = e.id
+                   AND s2.artist_id = e.artist_id
+                   AND s2.status != 'cancelled'
+                   AND r.answer = 'yes') AS showcase_yes_heads,
+               (SELECT COUNT(*) FROM showcase_rsvps r
+                 JOIN artist_showcases s2 ON s2.id = r.showcase_id
+                WHERE s2.external_gig_id = e.id
+                  AND s2.artist_id = e.artist_id
+                  AND s2.status != 'cancelled'
+                  AND r.answer = 'maybe') AS showcase_maybe_replies,
+               (SELECT COUNT(*) FROM showcase_rsvps r
+                 JOIN artist_showcases s2 ON s2.id = r.showcase_id
+                WHERE s2.external_gig_id = e.id
+                  AND s2.artist_id = e.artist_id
+                  AND s2.status != 'cancelled') AS showcase_total_replies,
+               (SELECT s3.rsvp_deadline FROM artist_showcases s3
+                 WHERE s3.external_gig_id = e.id
+                   AND s3.artist_id = e.artist_id
+                   AND s3.status != 'cancelled'
+                 ORDER BY s3.id ASC LIMIT 1) AS showcase_deadline
         FROM artist_external_gigs e
         {where_e}
         ORDER BY e.date ASC, e.start_time ASC

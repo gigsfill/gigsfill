@@ -563,6 +563,43 @@
            "SHOWCASE \u00b7 " + (g.venue_city || "TBD");
   }
 
+  /* How many have said yes, for the bubble's hover text (2026-11-21, the
+   * owner: *"when hovered or clicked on, show whocount tally"*).
+   *
+   * The counts ride along on the gigs the calendar already fetched, so a
+   * hover answers instantly. Fetching per bubble would show an empty
+   * tooltip for as long as the round trip takes, which on the one surface
+   * whose job is a NUMBER reads as "nobody".
+   *
+   * HEADS, not replies, is the figure named first: a yes from somebody
+   * bringing three people is four people in the room, and the room is
+   * what the number is about. The reply count is still there in the
+   * parenthetical, because "12 heads" from 2 replies and from 12 replies
+   * are different kinds of evidence.
+   */
+  function showcaseCount(g) {
+    var heads = Number(g.showcase_yes_heads || 0);
+    var replies = Number(g.showcase_yes_replies || 0);
+    var maybe = Number(g.showcase_maybe_replies || 0);
+    if (!replies && !maybe) return "no replies yet";
+    var bits = [];
+    if (replies) {
+      bits.push(heads + (heads === 1 ? " person" : " people") + " coming"
+                + (heads !== replies
+                    ? " (" + replies + (replies === 1 ? " reply" : " replies") + ")"
+                    : ""));
+    }
+    if (maybe) bits.push(maybe + " maybe");
+    return bits.join(", ");
+  }
+
+  function calTitleExt(g) {
+    var label = calLabelExt(g);
+    if (!isGathering(g)) return label;
+    return label + " \u2014 " + showcaseCount(g)
+         + ". Click the day to reply.";
+  }
+
   // The public feed needs no credential -- it carries exactly what this page
   // already shows, minus pay. So the "subscribe" affordance is just the URL,
   // offered the two ways calendars actually take one.
@@ -641,8 +678,10 @@
       // visual languages in one grid just read as a rendering bug.
       extDay.forEach(function (g) {
         var label = calLabelExt(g);
+        // The TITLE says more than the label: the cell truncates, and the
+        // count is what the owner asked to see on hover.
         out += '<div class="v2-cal-gig' + (isGathering(g) ? " showcase" : "") +
-               '" title="' + esc(label) + '">' + esc(label) + "</div>";
+               '" title="' + esc(calTitleExt(g)) + '">' + esc(label) + "</div>";
       });
       return out + "</div>";
     }
@@ -698,10 +737,146 @@
       // confirmed showcase is just a gig by then, so only the gathering
       // ones are marked.
       _gathering: isGathering(x),
+      // The tally and the reply form both live in the day view now, so
+      // the counts have to survive this mapping -- the day renderer reads
+      // this shape and not the raw external-gig row.
+      _extId: x.id,
+      _scYesReplies: Number(x.showcase_yes_replies || 0),
+      _scYesHeads: Number(x.showcase_yes_heads || 0),
+      _scMaybe: Number(x.showcase_maybe_replies || 0),
+      _scTotal: Number(x.showcase_total_replies || 0),
+      _scDeadline: x.showcase_deadline || "",
       // Nothing to fetch: the artist whose page this is, is the act.
       _slots: []
     };
   }
+
+  /* The tally and the reply form, for a showcase still counting heads.
+   *
+   * 2026-11-21, the owner: *"when hovered or clicked on, show whocount
+   * tally, on gig modal allow random people to enter name email and choose
+   * yes/maybe/no"*.
+   *
+   * Only on a GATHERING showcase. A confirmed one has a room and a date
+   * and is an ordinary gig by then -- a reply form on it would be asking
+   * people to RSVP to something that is simply happening. And nothing at
+   * all on a real booking, which is not the band's to take replies for.
+   *
+   * Replies from here are counted APART from the artist's own list (the
+   * server files them `source='public'`), so the figure the band carries
+   * to a venue stays one they can defend. The page does not belabor that
+   * to the visitor -- it is the artist's distinction, not theirs.
+   */
+  function showcaseBlock(g) {
+    if (!g._gathering) return "";
+    var id = "scR" + g._extId;
+    return '<div class="v2-sc-rsvp" id="' + id + '">' +
+      '<div class="v2-sc-tally">' + esc(showcaseCount({
+        showcase_yes_heads: g._scYesHeads,
+        showcase_yes_replies: g._scYesReplies,
+        showcase_maybe_replies: g._scMaybe
+      })) + '</div>' +
+      '<div class="v2-sc-ask">The band is looking for a room for this ' +
+        'night. Saying you would come is what gets it booked.</div>' +
+      '<div class="v2-sc-form">' +
+        '<input id="' + id + 'n" type="text" placeholder="Your name" ' +
+          'maxlength="80" autocomplete="name">' +
+        '<input id="' + id + 'e" type="email" placeholder="Your email" ' +
+          'maxlength="120" autocomplete="email" inputmode="email">' +
+        '<select id="' + id + 'p" aria-label="How many of you">' +
+          '<option value="1">Just me</option>' +
+          '<option value="2">2 of us</option>' +
+          '<option value="3">3 of us</option>' +
+          '<option value="4">4 of us</option>' +
+          '<option value="6">5+ of us</option>' +
+        '</select>' +
+      '</div>' +
+      '<div class="v2-sc-btns">' +
+        '<button type="button" class="v2-sc-btn yes" ' +
+          'onclick="v2ShowcaseReply(' + Number(g._extId) + ",'yes')\">" +
+          "I'm in</button>" +
+        '<button type="button" class="v2-sc-btn maybe" ' +
+          'onclick="v2ShowcaseReply(' + Number(g._extId) + ",'maybe')\">" +
+          "Maybe</button>" +
+        '<button type="button" class="v2-sc-btn no" ' +
+          'onclick="v2ShowcaseReply(' + Number(g._extId) + ",'no')\">" +
+          "Can't make it</button>" +
+      '</div>' +
+      '<div class="v2-sc-msg" id="' + id + 'm" role="status"></div>' +
+    '</div>';
+  }
+
+  /* Send one reply. The email is the only required field -- the artist has
+   * to be able to tell them where and when, and everything else is a
+   * nicety. A `no` is sent like any other answer: the difference between
+   * "nobody answered" and "they answered and cannot come" is exactly the
+   * information the band needs.
+   *
+   * The buttons are disabled for the round trip, because two clicks would
+   * be two requests against a 20/hour limit, and the second would come
+   * back refused and read as the first having failed.
+   */
+  window.v2ShowcaseReply = async function (extId, answer) {
+    var id = "scR" + extId;
+    var box = $(id);
+    var msg = $(id + "m");
+    var say = function (t, bad) {
+      if (!msg) return;
+      msg.textContent = t;
+      msg.className = "v2-sc-msg" + (bad ? " bad" : "");
+    };
+    var emailEl = $(id + "e");
+    var email = (emailEl && emailEl.value || "").trim();
+    if (!email || email.indexOf("@") < 1) {
+      say("We need an email so the band can tell you where and when.", true);
+      if (emailEl) emailEl.focus();
+      return;
+    }
+    var btns = box ? box.querySelectorAll("button") : [];
+    for (var i = 0; i < btns.length; i++) btns[i].disabled = true;
+    say("Sending\u2026");
+    try {
+      var r = await fetch("/api/public/artists/" + Number(artistId) +
+                          "/gigs/" + Number(extId) + "/rsvp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: email,
+          name: ($(id + "n") && $(id + "n").value || "").trim(),
+          answer: answer,
+          party_size: Number(($(id + "p") && $(id + "p").value) || 1)
+        })
+      });
+      var out = await r.json().catch(function () { return {}; });
+      if (!r.ok) throw new Error(out.detail || "Could not send that.");
+      /* Repaint the tally from the SERVER's answer rather than adding one
+         locally: a visitor changing a previous reply moves a count without
+         adding to it, and guessing would show them a number that is wrong
+         until they reload. */
+      var sc = out.showcase || {};
+      var t = sc.tally || {};
+      var tallyEl = box && box.querySelector(".v2-sc-tally");
+      if (tallyEl) {
+        tallyEl.textContent = showcaseCount({
+          showcase_yes_heads: (t.yes || {}).heads,
+          showcase_yes_replies: (t.yes || {}).replies,
+          showcase_maybe_replies: (t.maybe || {}).replies
+        });
+      }
+      var form = box && box.querySelector(".v2-sc-form");
+      if (form) form.style.display = "none";
+      var btnRow = box && box.querySelector(".v2-sc-btns");
+      if (btnRow) btnRow.style.display = "none";
+      say(answer === "no"
+            ? "Thanks for letting them know."
+            : answer === "maybe"
+              ? "Noted as a maybe \u2014 they will email you when there is a room."
+              : "You are on the list. They will email you when there is a room.");
+    } catch (e) {
+      for (var j = 0; j < btns.length; j++) btns[j].disabled = false;
+      say((e && e.message) || "Could not send that.", true);
+    }
+  };
 
   window.v2OpenDay = async function (ds) {
     var dayGigs = calGigs.filter(function (g) { return String(g.date) === ds; })
@@ -770,6 +945,7 @@
             (fmt ? esc(fmt) : "") +
             (who.length ? (fmt ? '<span class="v2-day-sep">·</span>' : "") + who.join(", ") : "") +
           "</div>" +
+          showcaseBlock(g) +
         "</div></div>";
     }).join("");
 

@@ -633,6 +633,69 @@ try {
     letter-spacing: 0.06em; text-transform: uppercase; vertical-align: 1px;
   }
   .v2-day-tbc { color: var(--v2-dim); font-weight: 400; }
+  /* A showcase still counting heads, in the day view: the tally, and the
+     form a visitor replies through (2026-11-21).
+
+     Violet, dashed, same as the bubble and the Showcase chip, so the three
+     surfaces read as one thing. Sits inside the existing day row rather
+     than beside it, because it belongs to that night and a panel of its
+     own would read as a second gig.
+
+     Stacks to one column at phone width -- this is the one control on a
+     public page a stranger is most likely to reach on a phone, and three
+     inputs on one line at 380px is three unusable inputs. */
+  .v2-sc-rsvp {
+    margin-top: 10px; padding: 11px 13px;
+    border: 1px dashed rgba(216, 180, 254, 0.45);
+    border-radius: 9px; background: rgba(168, 85, 247, 0.10);
+  }
+  .v2-sc-tally {
+    font-family: 'Oswald', sans-serif; font-size: 0.86rem;
+    letter-spacing: 0.02em; color: #e9d5ff; margin-bottom: 3px;
+  }
+  .v2-sc-ask {
+    font-size: 0.76rem; line-height: 1.45; color: var(--v2-dim);
+    margin-bottom: 9px;
+  }
+  .v2-sc-form { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 8px; }
+  .v2-sc-form input, .v2-sc-form select {
+    flex: 1 1 150px; min-width: 0;
+    background: rgba(7, 10, 17, 0.55);
+    border: 1px solid var(--v2-line);
+    border-radius: 6px; color: var(--text);
+    font-family: inherit; font-size: 0.8rem; padding: 7px 9px;
+  }
+  .v2-sc-form select { flex: 0 1 120px; }
+  .v2-sc-form input:focus, .v2-sc-form select:focus {
+    outline: none; border-color: rgba(216, 180, 254, 0.65);
+  }
+  .v2-sc-btns { display: flex; flex-wrap: wrap; gap: 7px; }
+  /* One button shape, three tints -- the same rule the app's other button
+     rows follow, so "I'm in" and "Maybe" cannot end up different heights. */
+  .v2-sc-btn {
+    font: 600 0.78rem/1 'Barlow', 'Inter', sans-serif;
+    padding: 8px 15px; border-radius: 6px; cursor: pointer;
+    border: 1px solid transparent; color: #fff;
+    background: rgba(148, 163, 184, 0.18);
+    border-color: rgba(148, 163, 184, 0.3);
+  }
+  .v2-sc-btn.yes {
+    background: linear-gradient(135deg, #a855f7, #06b6d4);
+    border-color: #c4b5fd;
+  }
+  .v2-sc-btn.maybe {
+    background: rgba(168, 85, 247, 0.22); border-color: rgba(216, 180, 254, 0.4);
+  }
+  .v2-sc-btn:disabled { opacity: 0.55; cursor: default; }
+  .v2-sc-msg {
+    font-size: 0.76rem; color: #86efac; margin-top: 8px; min-height: 1em;
+  }
+  .v2-sc-msg.bad { color: #fca5a5; }
+  @media (max-width: 520px) {
+    .v2-sc-form input, .v2-sc-form select { flex: 1 1 100%; }
+    .v2-sc-btn { flex: 1 1 auto; text-align: center; }
+  }
+
   .v2-cal-legend { display: flex; gap: 16px; margin-top: 14px; font-size: 0.74rem; color: var(--v2-dim); }
   .v2-cal-key { display: inline-block; width: 11px; height: 11px; border-radius: 3px;
                 background: rgba(139,92,246,0.45); margin-right: 6px; vertical-align: -1px; }
@@ -1019,7 +1082,7 @@ try {
 <script src="/app/static/js/gf-hero-video.js?v=2"></script>
 <!-- gf-analytics defines gfTrackPageView, which the profile script calls as soon as it resolves the entity id — it must load first. -->
 <script src="/app/static/js/gf-analytics.js?v=2"></script>
-<script src="/app/static/js/artist-profile-v2.js?v=55"></script>
+<script src="/app/static/js/artist-profile-v2.js?v=56"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/gf-logo-link.js?v=1"></script>
 <script src="/app/static/js/maintenance-banner.js"></script>

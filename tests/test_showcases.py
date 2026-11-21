@@ -1920,3 +1920,313 @@ def test_one_artist_still_needs_no_artist_id(db, artists):
     out = sc.list_showcases(user=artists[0]["user"], db=db)
     assert [s["title"] for s in out["showcases"]] == ["Solo account"], out
     assert out["showcases"][0]["id"] == row["id"]
+
+
+# ══ a walk-up off the artist's own public calendar ═════════════════════
+#
+# 2026-11-21, the owner: *"on gig modal allow random people to enter name
+# email and choose yes/maybe/no"*, and the tally on hover or click.
+#
+# This reverses PART of 2026-11-11, when unconfirmed showcases came off the
+# city-wide calendar and the tally stayed off the public page because of
+# *who would be looking*: a stranger browsing a town pads the headcount an
+# artist carries to a venue. The reversal is scoped to ONE artist's own
+# page, reached from a link that artist handed out, and the padding
+# objection is answered rather than dropped -- a reply from here is filed
+# `source='public'` BY THE ENDPOINT and counted apart for good.
+#
+# The two things these tests are really for: the source cannot be claimed
+# by the caller, and the two numbers never merge.
+
+def _sc_on_calendar(db, artist, date="2027-04-04"):
+    from backend.routes import showcases as sc
+    gid = calgig(db, artist["artist_id"], date=date)
+    row = sc.create_showcase(
+        payload={"city": "Ventura", "state": "CA", "target_date": date,
+                 "external_gig_id": gid, "title": "Ventura run"},
+        user=artist["user"], db=db)
+    return gid, row
+
+
+def test_a_stranger_can_reply_from_the_artists_calendar(db, artists):
+    from backend.routes import showcases as sc
+    a = artists[0]
+    gid, row = _sc_on_calendar(db, a)
+    out = sc.public_gig_rsvp(artist_id=a["artist_id"], external_gig_id=gid,
+                             request=None,
+                             payload={"email": "walkup@example.com",
+                                      "name": "Walk Up", "answer": "yes"},
+                             db=db)
+    assert out["showcase"]["tally"]["yes"]["replies"] == 1, out
+    saved = db.execute(text("SELECT name, answer, source FROM showcase_rsvps "
+                            "WHERE email = 'walkup@example.com'")
+                       ).mappings().first()
+    assert saved["name"] == "Walk Up" and saved["answer"] == "yes"
+    assert saved["source"] == "public", dict(saved)
+
+
+def test_maybe_and_no_are_both_accepted_from_the_public_page(db, artists):
+    """All three answers, because a `no` is information the artist needs
+    as much as a yes -- it is the difference between 'nobody answered' and
+    'they answered and cannot come'."""
+    from backend.routes import showcases as sc
+    a = artists[0]
+    gid, row = _sc_on_calendar(db, a)
+    for i, ans in enumerate(("yes", "maybe", "no")):
+        sc.public_gig_rsvp(artist_id=a["artist_id"], external_gig_id=gid,
+                           request=None,
+                           payload={"email": f"p{i}@example.com",
+                                    "answer": ans}, db=db)
+    t = sc.public_gig_showcase(artist_id=a["artist_id"], external_gig_id=gid,
+                               request=None, db=db)["showcase"]["tally"]
+    assert (t["yes"]["replies"], t["maybe"]["replies"], t["no"]["replies"]) \
+        == (1, 1, 1), t
+    assert t["total_replies"] == 3, t
+
+
+def test_walkups_are_counted_apart_from_the_artists_own_list(db, artists):
+    """The number is the whole product: it is what the artist carries to a
+    venue. *"40 from my list, 12 from the public page"* is a claim they can
+    defend; *"52 replies"* is not, once a stranger can add to it."""
+    from backend.routes import showcases as sc
+    a = artists[0]
+    gid, row = _sc_on_calendar(db, a)
+    # Two the artist asked (the share link / blast door).
+    rsvp(db, row["slug"], "asked1@example.com", answer="yes", party_size=3)
+    rsvp(db, row["slug"], "asked2@example.com", answer="yes")
+    # One walk-up.
+    sc.public_gig_rsvp(artist_id=a["artist_id"], external_gig_id=gid,
+                       request=None,
+                       payload={"email": "stranger@example.com",
+                                "answer": "yes", "party_size": 2}, db=db)
+
+    full = sc.showcase_rsvps(showcase_id=row["id"], user=a["user"], db=db)
+    t = full["tally"]
+    assert t["yes"]["replies"] == 3 and t["yes"]["heads"] == 6, t
+    assert t["by_source"]["list"]["yes"]["replies"] == 2, t["by_source"]
+    assert t["by_source"]["list"]["yes"]["heads"] == 4, t["by_source"]
+    assert t["by_source"]["public"]["yes"]["replies"] == 1, t["by_source"]
+    assert t["by_source"]["public"]["yes"]["heads"] == 2, t["by_source"]
+
+
+def test_the_caller_cannot_claim_its_own_source(db, artists):
+    """The whole reason this is a separate endpoint. A `source` in the body
+    is a claim the client makes about itself, and this is the one field
+    worth lying about -- it decides which number the artist shows a
+    venue."""
+    from backend.routes import showcases as sc
+    a = artists[0]
+    gid, row = _sc_on_calendar(db, a)
+    sc.public_gig_rsvp(artist_id=a["artist_id"], external_gig_id=gid,
+                       request=None,
+                       payload={"email": "liar@example.com", "answer": "yes",
+                                "source": "list"}, db=db)
+    got = db.execute(text("SELECT source FROM showcase_rsvps "
+                          "WHERE email = 'liar@example.com'")).scalar()
+    assert got == "public", got
+
+    # And the other way: the share-link door cannot be talked into
+    # filing somebody as a walk-up either.
+    rsvp(db, row["slug"], "honest@example.com", answer="yes", source="public")
+    got2 = db.execute(text("SELECT source FROM showcase_rsvps "
+                           "WHERE email = 'honest@example.com'")).scalar()
+    assert got2 == "list", got2
+
+
+def test_somebody_the_artist_asked_stays_on_their_list(db, artists):
+    """They do not become a stranger by answering on a different page, and
+    re-filing them would quietly shrink the number the artist can
+    defend."""
+    from backend.routes import showcases as sc
+    a = artists[0]
+    gid, row = _sc_on_calendar(db, a)
+    rsvp(db, row["slug"], "known@example.com", answer="maybe")
+    sc.public_gig_rsvp(artist_id=a["artist_id"], external_gig_id=gid,
+                       request=None,
+                       payload={"email": "known@example.com",
+                                "answer": "yes"}, db=db)
+    got = db.execute(text("SELECT answer, source FROM showcase_rsvps "
+                          "WHERE email = 'known@example.com'")).mappings().first()
+    # The answer changed; where they came from did not.
+    assert got["answer"] == "yes", dict(got)
+    assert got["source"] == "list", dict(got)
+    # One person, one row.
+    n = db.execute(text("SELECT COUNT(*) FROM showcase_rsvps "
+                        "WHERE showcase_id = :s"), {"s": row["id"]}).scalar()
+    assert n == 1, n
+
+
+def test_rows_written_before_the_column_existed_count_as_the_list(db, artists):
+    """Every reply that predates the split came in through a link the
+    artist handed out. Bucketing an unknown source as a walk-up would
+    retroactively strip an artist's real numbers out of the figure they
+    show a venue."""
+    from backend.routes import showcases as sc
+    a = artists[0]
+    gid, row = _sc_on_calendar(db, a)
+    rsvp(db, row["slug"], "old@example.com", answer="yes")
+    db.execute(text("UPDATE showcase_rsvps SET source = NULL "
+                    "WHERE email = 'old@example.com'"))
+    db.commit()
+    t = sc.showcase_rsvps(showcase_id=row["id"], user=a["user"],
+                          db=db)["tally"]
+    assert t["by_source"]["list"]["yes"]["replies"] == 1, t["by_source"]
+    assert t["by_source"]["public"]["yes"]["replies"] == 0, t["by_source"]
+
+    # A value that is neither, which is a different branch: the SQL
+    # COALESCEs NULL, and the Python fallback is what catches anything
+    # else. Both have to land on the artist's own list, because a reply
+    # whose provenance we cannot read is one we must not use to pad the
+    # figure -- and must not strip out of it either.
+    rsvp(db, row["slug"], "weird@example.com", answer="yes")
+    db.execute(text("UPDATE showcase_rsvps SET source = 'from-a-future-door' "
+                    "WHERE email = 'weird@example.com'"))
+    db.commit()
+    t2 = sc.showcase_rsvps(showcase_id=row["id"], user=a["user"],
+                           db=db)["tally"]
+    assert t2["yes"]["replies"] == 2, t2
+    assert t2["by_source"]["list"]["yes"]["replies"] == 2, t2["by_source"]
+    assert t2["by_source"]["public"]["yes"]["replies"] == 0, t2["by_source"]
+    # And nothing is lost: the two buckets add up to the total.
+    assert (t2["by_source"]["list"]["total_replies"]
+            + t2["by_source"]["public"]["total_replies"]) \
+        == t2["total_replies"], t2
+
+
+def test_the_public_payload_never_names_who_replied(db, artists):
+    """The 2026-11-11 rule that does NOT get reversed: the people on an
+    artist's list are not public, and a page that showed them would be a
+    mailing list anyone could scrape. Counts only."""
+    from backend.routes import showcases as sc
+    a = artists[0]
+    gid, row = _sc_on_calendar(db, a)
+    rsvp(db, row["slug"], "private@example.com", answer="yes")
+    out = sc.public_gig_showcase(artist_id=a["artist_id"],
+                                 external_gig_id=gid, request=None, db=db)
+    import json as _json
+    blob = _json.dumps(out, default=str)
+    assert "private@example.com" not in blob, blob
+    assert "rsvps" not in out["showcase"], out["showcase"].keys()
+    # Nor the share link. It is the artist's to hand out; republishing it
+    # to every visitor turns a channel they chose to distribute into one
+    # anybody can forward, and the feed leaves it out for the same reason.
+    # Nothing on this surface needs it -- the reply door is gig-scoped.
+    assert "slug" not in out["showcase"], out["showcase"].keys()
+    assert "share_url" not in out["showcase"], out["showcase"].keys()
+    assert row["slug"] not in blob, blob
+
+
+def test_an_ordinary_gig_answers_null_rather_than_404ing(db, artists):
+    """Every bubble on the calendar asks, and most are ordinary gigs."""
+    from backend.routes import showcases as sc
+    a = artists[0]
+    gid = calgig(db, a["artist_id"], date="2027-05-05", venue="The Mint")
+    out = sc.public_gig_showcase(artist_id=a["artist_id"],
+                                 external_gig_id=gid, request=None, db=db)
+    assert out == {"showcase": None}, out
+
+
+def test_another_artists_page_cannot_read_or_write_this_showcase(db, artists):
+    """External gig ids are sequential and guessable. Without the artist in
+    the predicate, any artist's public page would be a door onto every
+    other artist's showcases -- and onto adding replies to them."""
+    from backend.routes import showcases as sc
+    mine, theirs = artists[0], artists[1]
+    gid, row = _sc_on_calendar(db, mine, date="2027-06-06")
+
+    out = sc.public_gig_showcase(artist_id=theirs["artist_id"],
+                                 external_gig_id=gid, request=None, db=db)
+    assert out == {"showcase": None}, out
+
+    with pytest.raises(HTTPException) as e:
+        sc.public_gig_rsvp(artist_id=theirs["artist_id"],
+                           external_gig_id=gid, request=None,
+                           payload={"email": "x@example.com",
+                                    "answer": "yes"}, db=db)
+    assert status_of(e) == 404, status_of(e)
+    assert db.execute(text("SELECT COUNT(*) FROM showcase_rsvps "
+                           "WHERE showcase_id = :s"),
+                      {"s": row["id"]}).scalar() == 0
+
+
+def test_a_mismatched_pair_is_refused_by_the_public_lookup(db, artists):
+    """Defense in depth against the bug this session fixed one layer up.
+
+    `create_showcase` now takes the artist from the GIG row so the two can
+    no longer disagree. The public lookup joins on that agreement anyway,
+    because the rows it serves predate the fix and because the agreement is
+    the only thing that makes "this artist's page shows this artist's
+    showcases" true. Constructed directly, since the endpoint can no longer
+    produce it.
+    """
+    from backend.routes import showcases as sc
+    mine, theirs = artists[0], artists[1]
+    gid, row = _sc_on_calendar(db, mine, date="2027-10-10")
+    # The gig stays mine; the showcase is moved to the other artist, which
+    # is exactly the shape production had.
+    db.execute(text("UPDATE artist_showcases SET artist_id = :o WHERE id = :i"),
+               {"o": theirs["artist_id"], "i": row["id"]})
+    db.commit()
+
+    # Neither artist's page serves it: mine because the showcase is not
+    # mine, theirs because the gig is not theirs.
+    assert sc.public_gig_showcase(artist_id=mine["artist_id"],
+                                  external_gig_id=gid, request=None,
+                                  db=db) == {"showcase": None}
+    assert sc.public_gig_showcase(artist_id=theirs["artist_id"],
+                                  external_gig_id=gid, request=None,
+                                  db=db) == {"showcase": None}
+    with pytest.raises(HTTPException):
+        sc.public_gig_rsvp(artist_id=theirs["artist_id"],
+                           external_gig_id=gid, request=None,
+                           payload={"email": "x@example.com",
+                                    "answer": "yes"}, db=db)
+
+
+def test_a_cancelled_showcase_takes_no_walkups(db, artists):
+    from backend.routes import showcases as sc
+    a = artists[0]
+    gid, row = _sc_on_calendar(db, a, date="2027-07-07")
+    db.execute(text("UPDATE artist_showcases SET status = 'cancelled' "
+                    "WHERE id = :i"), {"i": row["id"]})
+    db.commit()
+    assert sc.public_gig_showcase(artist_id=a["artist_id"],
+                                  external_gig_id=gid, request=None,
+                                  db=db) == {"showcase": None}
+    with pytest.raises(HTTPException):
+        sc.public_gig_rsvp(artist_id=a["artist_id"], external_gig_id=gid,
+                           request=None,
+                           payload={"email": "x@example.com",
+                                    "answer": "yes"}, db=db)
+
+
+def test_a_late_walkup_is_still_counted(db, artists):
+    """The 2026-11-21 rule, which applies to this door too: the deadline is
+    the artist's planning signal, not a gate. A head is a head whenever it
+    arrives."""
+    from backend.routes import showcases as sc
+    a = artists[0]
+    gid = calgig(db, a["artist_id"], date="2027-08-08")
+    row = sc.create_showcase(
+        payload={"city": "Ventura", "target_date": "2027-08-08",
+                 "rsvp_deadline": "2020-01-01", "external_gig_id": gid},
+        user=a["user"], db=db)
+    out = sc.public_gig_rsvp(artist_id=a["artist_id"], external_gig_id=gid,
+                             request=None,
+                             payload={"email": "late@example.com",
+                                      "answer": "yes"}, db=db)
+    assert out["showcase"]["tally"]["yes"]["replies"] == 1, out
+    assert out["showcase"]["closed"] is True, out["showcase"]
+
+
+def test_a_walkup_with_no_email_is_refused(db, artists):
+    """The artist has to be able to tell them where and when."""
+    from backend.routes import showcases as sc
+    a = artists[0]
+    gid, row = _sc_on_calendar(db, a, date="2027-09-09")
+    for bad in ({}, {"email": ""}, {"email": "not-an-address"}):
+        with pytest.raises(HTTPException) as e:
+            sc.public_gig_rsvp(artist_id=a["artist_id"], external_gig_id=gid,
+                               request=None,
+                               payload=dict(bad, answer="yes"), db=db)
+        assert status_of(e) == 400, (bad, status_of(e))
