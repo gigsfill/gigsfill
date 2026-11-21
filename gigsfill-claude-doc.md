@@ -2,11 +2,35 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** November 20, 2026.
+**Last updated:** November 21, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-11-21f (no email or screen tells a hand-booking venue's artists to book):**
+
+  > *"get rid of the book this gig now language when it doesn't make sense."*
+
+  The three automatic blasts were gated the day before; this is the copy on everything a hand-booking venue still reaches. A survey first, because the earlier note named the wrong target: **the Email Center carries no booking copy at all** — `venue_message_to_artists` is a pass-through shell around a body the venue types, so there was nothing there to fix. The multi-date blast was real.
+
+  **Emails.** `new_gigs_batch_blast` (the blast `POST /api/venues/{id}/batch-blast` sends when a venue bulk-creates dates) said *"you're invited to book one that works for you"* and *"Book fast - these fill up quickly!"*. Deliberately **not** gated like the automatic three: this one the venue presses itself, so removing it would take away a tool it chose. Branched instead, with `booking_vars` resolved once per fan-out rather than per recipient. `cancelled_gig_preferred_blast` is branched too — it is `batch_blast`'s fallback template when the batch row is missing.
+
+  The real gap was **`artist_preferred_approved`**, the one email in the preferred set with no mode branch — and the one sent at the moment the relationship becomes real. Its sender already supplied `venue_books` / `artist_books` (2026-11-20 did four of the five); only the body was missed. So the first thing a hand-booking venue's best artists were told about the relationship was *"You can now book available gigs at this venue without waiting for approval"*, which `block_direct_booking` refuses. Both W-9 notes lost *"before you can book"* for *"before your first gig there"*, true in either mode.
+
+  **Two traps in branching a template, and this change hit both.**
+
+  *Nesting is not supported.* `EmailService.render_template` and `batch_blast._render` each do a single `re.sub` over `{{#k}}...{{/k}}`, and `re.sub` never rescans its own replacement — so a section inside a **kept** section is delivered to the reader as literal `{{#waive_frequency}}` text. The first draft of the `cancelled_gig_preferred_blast` edit did exactly that. Flattened to siblings, with the mode AND-ed into `waive_frequency` in the sender instead, since that is now the only place it can be decided. `tests/test_book_language_matches_the_mode.py` section 2 pins the invariant for every template in the file — and immediately found **two pre-existing instances**: `artist_venue_payment_issue` and `hold_decline_venue` both nested the Lineup and Repertoire rows inside `{{#artist_type}}`, so every artist whose venue's card failed read `Live Band{{#band_formats}} &middot; Full Band{{/band_formats}}`. Both flattened. Live since the rows were added and never noticed, because the templates look correct in the editor.
+
+  *A missing variable renders a section EMPTY.* So adding `{{#artist_books}}` to a template whose sender does not supply the variable **deletes** the sentence for every ordinary venue — the silent, under-notifying direction. Both keys are always supplied, and the sender list is pinned.
+
+  **The gig modal.** Three slot rows (`already_have_slot`, `freq_blocked`, `not_preferred`) still rendered a greyed `Book` button; only `open_bookable` had ever been branched. Two of those tooltips also named a gate that does not exist here — availability is not gated on preferred status, and `venue_lineup.finalize` has no frequency gate at all, so the venue may pick an act however recently it played. `Same-Day Booking`, `Booking Requires Venue Approval` and `Frequency Rule Lifted` are suppressed rather than reworded: none has a true counterpart in this mode.
+
+  **And the preferred-status gate was swallowing the modal.** `pref === null && !isBlastOpen` ends in `return _commit(...)`, so a non-preferred act at a hand-booking venue opened a date it *can* answer, was told *"You need Preferred Artist status at X to book gigs here"*, and got no button above a modal that stopped rendering. `declare_availability` checks the gig's state and the venue's suspension and nothing else. The mode branch now sits first in that ladder and deliberately does **not** return; "Ask Venue for Preferred Status" moved to the footer, because it still has a job — preferred lifts the venue's frequency limit on *picking* the act.
+
+  **The calendar, where the same bug was not cosmetic.** `getGigClass` returned `"blocked"` for a revoked/denied preferred status and for the frequency limit. The bulk availability list reads that same function for its per-row state, so a wrong `blocked` **refuses a date the server would have accepted** — and the revoked case contradicted mail already sent: `venue_preferred_revoked` tells the venue *"they can still mark themselves available for your dates."* Both reasons now skip at a hand-booking venue. Type and lineup mismatch still block, and so does a ban: those are the venue's own stated requirements rather than artifacts of a mechanism it does not use.
+
+  Worth knowing, found while checking what the server really gates: `getGigClass` has **no** branch for a ban or a type mismatch — both live only in `getGigHoverTitle`'s `blocked` case, and nothing routes a ban there, so that reason text is reachable only as the caption of an already-blocked bubble. Also `declare_availability` does not check `venue_artist_bans`, so a banned act could POST availability; the modal early-returns for `is_banned` so no button offers it. Logged, not fixed — the venue simply would not pick them.
 
 - **2026-11-21e (a hand-booking venue stops being sent the other mode's machinery; the artist gets a way back out):**
 
@@ -36,7 +60,7 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   **And the Edit Gig modal is 880px wide**, page-scoped. The shared `.modal` rule is 720px for every modal on every page including confirmation dialogs that are correctly narrow; this one form carries four taxonomy rows per slot (type, lineup, repertoire since 2026-11-19, styles) and the Styles pills had started wrapping. The rule sits above the phone clamp, which still wins at equal specificity by source order.
 
-  Not done, and worth a decision: the **manual** Email Center blast and the multi-date blast still offer "Book This Gig Now" copy at these venues. Those are the venue choosing to email its own artists, and the templates already support `{{#venue_books}}` sections — so the fix is wording, not a gate.
+  *(Done in 2026-11-21f below, and the Email Center turned out to carry no such copy of its own.)*
 
   **One bug found in review, worth recording because it is a known sink.** All three new inline handlers passed the venue name through `esc()`. That turns `'` into `&#39;`, the browser decodes the attribute *before* parsing the JS inside it, and the apostrophe comes back as a bare quote that closes the string — so a venue called "Joe's Bar" gave a SyntaxError and a button that silently did nothing, on the one screen whose whole job is a list of venues. `security.js` calls this *"the recurring XSS sink across the codebase"* and has carried `jsAttr` since May 2026; the first fix added three LOCAL copies of the escaper, which is the other mistake CLAUDE.md warns about, so they now call the shared one. `tests/js/onclick_venue_name_escaping.js` round-trips nine names through the real `jsAttr` the way a browser does, and asserts that bare `esc()` still FAILS the same trip so the test cannot stop distinguishing them.
 

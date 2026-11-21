@@ -838,7 +838,7 @@ TEMPLATES = {
 <tr>
 <td style="padding: 14px 16px; background-color: #fffbeb; border: 1px solid #fde68a; border-radius: 6px;">
 <p style="margin: 0 0 6px 0; font-size: 14px; font-weight: 600; color: #92400e;">Worth knowing: {{venue_name}} requires a W-9</p>
-<p style="margin: 0; font-size: 13px; line-height: 1.6; color: #78350f;">They need an up-to-date W-9 on file before you can book with them, so they can issue your 1099 at year end. It&#39;s on your <strong>Legal/Taxes</strong> tab and takes a couple of minutes &mdash; once a year. Not every venue asks for one.</p>
+<p style="margin: 0; font-size: 13px; line-height: 1.6; color: #78350f;">They need an up-to-date W-9 on file before your first gig there, so they can issue your 1099 at year end. It&#39;s on your <strong>Legal/Taxes</strong> tab and takes a couple of minutes &mdash; once a year. Not every venue asks for one.</p>
 </td>
 </tr>
 </tbody>
@@ -873,18 +873,18 @@ TEMPLATES = {
 <td style="padding: 32px 40px;">
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">You&#39;re Approved!</h1>
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Great news, {{artist_name}} - <strong>{{venue_name}}</strong> has approved you as a preferred artist.</p>
-<p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">You can now book available gigs at this venue without waiting for approval.&#160; Some Venues have frequency limitations...</p>
+<p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">{{#artist_books}}You can now book available gigs at this venue without waiting for approval.&#160; Some Venues have frequency limitations...{{/artist_books}}{{#venue_books}}{{venue_name}} books its own line-up, so this doesn&#39;t let you book their dates &mdash; it means you&#39;re on their short list, and their frequency limit no longer applies to you. Mark the nights you can play and they pick who plays.{{/venue_books}}</p>
 {{#requires_w9}}<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin: 0 0 24px 0;">
 <tbody>
 <tr>
 <td style="padding: 14px 16px; background-color: #fffbeb; border: 1px solid #fde68a; border-radius: 6px;">
 <p style="margin: 0 0 6px 0; font-size: 14px; font-weight: 600; color: #92400e;">One thing first: {{venue_name}} requires a W-9</p>
-<p style="margin: 0; font-size: 13px; line-height: 1.6; color: #78350f;">They need an up-to-date W-9 on file before you can book, so they can issue your 1099 at year end. It&#39;s on your <strong>Legal/Taxes</strong> tab and takes a couple of minutes &mdash; once a year. Not every venue asks for one.</p>
+<p style="margin: 0; font-size: 13px; line-height: 1.6; color: #78350f;">They need an up-to-date W-9 on file before your first gig there, so they can issue your 1099 at year end. It&#39;s on your <strong>Legal/Taxes</strong> tab and takes a couple of minutes &mdash; once a year. Not every venue asks for one.</p>
 </td>
 </tr>
 </tbody>
 </table>
-{{/requires_w9}}<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Open Gigs</a></td>
+{{/requires_w9}}<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">{{#artist_books}}View Open Gigs{{/artist_books}}{{#venue_books}}Mark Your Available Dates{{/venue_books}}</a></td>
 </tr>
 <tr>
 <td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
@@ -2932,7 +2932,7 @@ TEMPLATES = {
 <td style="padding: 32px 24px;">
 <h2 style="margin: 0 0 16px 0; font-size: 18px; color: #dc2626;">&#9888;&#65039; Payment Issue</h2>
 <p style="margin: 0 0 16px 0; font-size: 14px; color: #374151; line-height: 1.6;">Hi {{artist_name}},</p>
-{{#artist_type}}<p style="margin: 0 0 16px 0; font-size: 14px; color: #6b7280; line-height: 1.6;">{{artist_type}}{{#band_formats}} &middot; {{band_formats}}{{/band_formats}}{{#repertoire}} &middot; {{repertoire}}{{/repertoire}}</p>{{/artist_type}}
+<p style="margin: 0 0 16px 0; font-size: 14px; color: #6b7280; line-height: 1.6;">{{#artist_type}}{{artist_type}}{{/artist_type}}{{#band_formats}} &middot; {{band_formats}}{{/band_formats}}{{#repertoire}} &middot; {{repertoire}}{{/repertoire}}</p>
 <p style="margin: 0 0 16px 0; font-size: 14px; color: #374151; line-height: 1.6;">We&#39;re reaching out because <strong>{{venue_name}}</strong> no longer has a valid payment method on file with GigsFill. Your booked gig on <strong>{{date}}</strong> ({{slot_times}}) may be affected.</p>
 <div style="background: #fef2f2; border: 1px solid #fca5a5; border-radius: 8px; padding: 16px; margin: 16px 0;">
 <p style="margin: 0; color: #991b1b; font-size: 14px; line-height: 1.6;">We&#39;ve notified the venue and are working to resolve this. Your gig is still on the calendar. If the venue does not resolve the payment issue, we will notify you of any changes.</p>
@@ -3364,7 +3364,7 @@ TEMPLATES = {
 <tr>
 <td style="padding: 32px 40px;">
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #f59e0b;">Gig Just Opened Up!&#160;</h1>
-<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}}, a gig at <strong>{{venue_name}}</strong> just became available after a cancellation. As a preferred artist, you have first access to book it{{#waive_frequency}} — the venue has waived its frequency limit for this reminder, so you can book even inside your usual frequency window{{/waive_frequency}}.</p>
+<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}}, a gig at <strong>{{venue_name}}</strong> just became available after a cancellation. {{#artist_books}}As a preferred artist, you have first access to book it.{{/artist_books}}{{#waive_frequency}} The venue has waived its frequency limit for this reminder, so you can book even inside your usual frequency window.{{/waive_frequency}}{{#venue_books}}{{venue_name}} books its own line-up, so there is nothing to claim — tell them you can play this date and they pick who plays.{{/venue_books}}</p>
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #fffbeb; border: 1px solid #fcd34d; border-radius: 6px; margin-bottom: 24px;">
 <tbody>
 <tr>
@@ -3907,7 +3907,7 @@ TEMPLATES = {
 <tr><td style="padding: 32px 40px;">
 <h1 style="margin: 0 0 8px 0; font-size: 22px; font-weight: 600; color: #f59e0b;">New Gigs Available!</h1>
 <p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">
-Hi {{artist_name}}, <strong>{{venue_name}}</strong> has just added new gig dates and you're invited to book one that works for you!
+Hi {{artist_name}}, <strong>{{venue_name}}</strong> has just added new gig dates{{#artist_books}} and you're invited to book one that works for you!{{/artist_books}}{{#venue_books}}. They book their own line-up, so you can't claim one yourself &mdash; mark the nights you can play and they'll pick who plays.{{/venue_books}}
 </p>
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #fffbeb; border: 1px solid #fcd34d; border-radius: 6px; margin-bottom: 24px;">
 <tbody><tr><td style="padding: 20px;">
@@ -3934,9 +3934,9 @@ Hi {{artist_name}}, <strong>{{venue_name}}</strong> has just added new gig dates
 </table>
 </td></tr></tbody>
 </table>
-<a href="{{booking_url}}" target="_blank" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Open Gigs</a>
+<a href="{{booking_url}}" target="_blank" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">{{#artist_books}}View Open Gigs{{/artist_books}}{{#venue_books}}Mark Your Available Dates{{/venue_books}}</a>
 <p style="margin: 0; font-size: 13px; color: #6b7280; line-height: 1.6;">
-You're receiving this because you're a preferred artist at {{venue_name}} or within their blast radius. Book fast - these fill up quickly!
+You're receiving this because you're a preferred artist at {{venue_name}} or within their blast radius.{{#artist_books}} Book fast - these fill up quickly!{{/artist_books}}{{#venue_books}} The sooner they know you're free, the sooner they can build the schedule.{{/venue_books}}
 </p>
 </td></tr>
 <tr><td style="padding: 20px 40px; background-color: #f9fafb; border-top: 1px solid #eee; border-radius: 0 0 8px 8px;">
@@ -4362,7 +4362,7 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 <tr><td style="padding: 32px 40px;">
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #6b7280;">Offer Declined</h1>
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;"><strong>{{artist_name}}</strong> {{decline_reason_phrase}} the private offer for the gig on <strong>{{date}}</strong>.</p>
-{{#artist_type}}<p style="margin: 0 0 16px 0; font-size: 14px; color: #6b7280; line-height: 1.6;">{{artist_type}}{{#band_formats}} &middot; {{band_formats}}{{/band_formats}}{{#repertoire}} &middot; {{repertoire}}{{/repertoire}}</p>{{/artist_type}}
+<p style="margin: 0 0 16px 0; font-size: 14px; color: #6b7280; line-height: 1.6;">{{#artist_type}}{{artist_type}}{{/artist_type}}{{#band_formats}} &middot; {{band_formats}}{{/band_formats}}{{#repertoire}} &middot; {{repertoire}}{{/repertoire}}</p>
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">{{next_step_note}}</p>
 <a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Calendar</a>
 </td></tr>

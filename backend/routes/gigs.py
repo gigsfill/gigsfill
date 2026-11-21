@@ -8063,6 +8063,15 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
         # every cancellation blast on the platform is an outage.
         logger.warning("[BLAST] booking_mode check fell open for gig %s: %s",
                        gig_id, _bme)
+    # Wording vars for the two blast templates, resolved ONCE rather than
+    # per recipient -- a blast fans out to every preferred artist and every
+    # artist in the radius. Normally this is `artist_books`, because the
+    # gate above returned for the other mode; it is here for the case the
+    # gate FELL OPEN, where the mail must at least not promise a booking
+    # the venue does not offer. Both keys are always supplied: a template
+    # section whose variable is missing renders EMPTY, so an unsupplied
+    # `artist_books` would silently delete the sentence it wraps.
+    _blast_mode_vars = _booking_mode.booking_vars(db, venue_id)
     # Always read last_cancelled_artist_id from the gig — excludes canceller from ALL blast paths
     if exclude_artist_id is None:
         try:
@@ -8688,6 +8697,7 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
             continue
 
         variables = {
+            **_blast_mode_vars,
             "artist_name": artist["name"],
             "artist_id": str(artist["id"]),
             "venue_name": gig["venue_name"],
@@ -8711,7 +8721,17 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
             # limitation" language was hardcoded, which confused artists
             # who wouldn't have hit a freq conflict anyway. "1" is truthy;
             # empty string is falsy for render_template's {{#var}}...{{/var}}.
-            "waive_frequency": "1" if waive_freq_own else "",
+            # AND-ed with the mode (2026-11-21). The sentence this flag
+            # unwraps is "...so you can book even inside your usual
+            # frequency window", which is now its own sibling section
+            # rather than nested inside {{#artist_books}} -- both
+            # renderers do a single pass over {{#k}}...{{/k}}, so a
+            # nested section would have been delivered as literal
+            # {{#waive_frequency}} text. Flat sections mean this one
+            # needs the mode applied here instead.
+            "waive_frequency": ("1" if (waive_freq_own
+                                        and _blast_mode_vars.get("artist_books"))
+                                else ""),
             # Venue detail fields
             "venue_address":        _venue_address,
             "venue_address_link":   _venue_address_link,
@@ -8924,6 +8944,7 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
             continue
 
         variables = {
+            **_blast_mode_vars,
             "artist_name":    ra["name"],
             "artist_id":      str(ra["id"]),
             "venue_name":     gig["venue_name"],
@@ -9107,6 +9128,12 @@ def batch_blast(request: Request, venue_id: int, data: dict, background_tasks: B
 
     venue_vars = _fetch_venue_detail_vars(db, venue_id)
     booking_url = f"{base_url}/app/artist-book-gigs.html"
+
+    # How this venue fills its dates, for the template's wording. One
+    # lookup for the whole fan-out. Both keys always present: a section
+    # whose variable is missing renders empty, so omitting `artist_books`
+    # would delete the sentence it wraps for every ordinary venue.
+    _bb_mode_vars = _booking_mode.booking_vars(db, venue_id)
 
     # A blast email lists SEVERAL dates under one venue-detail block, so
     # there is no single gig to resolve the room spec against -- the block
@@ -9345,7 +9372,15 @@ def batch_blast(request: Request, venue_id: int, data: dict, background_tasks: B
             "venue_id": str(venue_id),
             "gigs_list_html": gigs_html,
             "booking_url": artist_booking_url,
-            **_venue_vars_for(gig_subset),
+            # 2026-11-21, the owner: *"get rid of the book this gig now
+            # language when it doesn't make sense."* This is the one blast
+            # a hand-booking venue still sends -- the automatic three are
+            # gated on the mode, but this one the venue presses itself
+            # when it bulk-creates dates, so gating it would take away a
+            # tool the venue chose to use. Wording, not a gate: the
+            # template carries both sentences behind {{#artist_books}} /
+            # {{#venue_books}}. Resolved once above, not per recipient.
+            **_bb_mode_vars,
         }
         subject = _render(tpl["subject"], variables)
         body    = _render(tpl["body"], variables)

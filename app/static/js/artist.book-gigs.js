@@ -891,12 +891,33 @@ document.addEventListener("DOMContentLoaded", async () => {
       // blast-open removed — all open gigs show as green regardless of blast status
     }
 
-    if (venueStatus && (venueStatus.status === "revoked" || venueStatus.status === "denied")) {
+    /* Two booking gates that are not gates here (2026-11-21).
+     *
+     * `blocked` means "this date is not available to you", and the bulk
+     * availability list reads this same function for its per-row state --
+     * so a wrong `blocked` does not merely mislabel a bubble, it refuses
+     * a date the server would accept. At a venue that books its own
+     * line-up neither of these reasons holds:
+     *
+     *   - revoked/denied preferred status: `declare_availability` never
+     *     looks at it, and `venue_preferred_revoked` tells the venue in
+     *     as many words that *"they can still mark themselves available
+     *     for your dates -- revoking preferred status doesn't hide your
+     *     calendar from them."* The calendar was contradicting that mail.
+     *   - the frequency limit (below): it governs artist self-booking,
+     *     and `venue_lineup.finalize` has no frequency gate -- the venue
+     *     may pick whoever it likes, however recently they played.
+     *
+     * Type and lineup mismatch still block, and so does a ban: those are
+     * the venue's own stated requirements, not artifacts of a booking
+     * mechanism this venue does not use. */
+    if (venueStatus && !gig.venue_books
+        && (venueStatus.status === "revoked" || venueStatus.status === "denied")) {
       return "blocked";
     }
 
     if (gig.status === "open") {
-      if (venueStatus && venueStatus.status === "approved") {
+      if (venueStatus && venueStatus.status === "approved" && !gig.venue_books) {
         // Check freq exemption — multiple sources:
         // 1. gig.frequency_exempt: set when a blast email fired for this gig
         // 2. gig.is_blast_open: radius blast token present
@@ -957,7 +978,15 @@ document.addEventListener("DOMContentLoaded", async () => {
         return `🔴 This gig is booked by ${artistName}`;
       }
       case 'open':
-        return '🟢 This gig is Open — book it now!';
+        /* 2026-11-21, the owner: *"get rid of the book this gig now
+         * language when it doesn't make sense."* At a venue that books its
+         * own line-up this bubble is the one an act has NOT answered yet,
+         * and "book it now" is the single thing it cannot do -- all three
+         * booking doors 409. The action is the "I'm Available" button
+         * inside the modal this bubble opens. */
+        return g.venue_books
+          ? '🟢 Open — this venue picks its own line-up. Click to tell them you can play.'
+          : '🟢 This gig is Open — book it now!';
       case 'started':
         return '⏱️ This gig has already started';
       case 'pending-venue-approval':
@@ -991,7 +1020,9 @@ document.addEventListener("DOMContentLoaded", async () => {
         // Determine WHY it's blocked
         const venueStatus = preferredVenues.find(v => v.venue_id === g.venue_id);
         if (venueStatus && venueStatus.status === 'banned') {
-          return `🚫 You are not permitted to book at this venue`;
+          return g.venue_books
+            ? `🚫 You are not permitted to perform at this venue`
+            : `🚫 You are not permitted to book at this venue`;
         }
         if (venueStatus && (venueStatus.status === 'revoked' || venueStatus.status === 'denied')) {
           return `⛔ ${venueStatus.status === 'revoked' ? 'Your preferred status was revoked' : 'Your preferred status request was denied'} at this venue`;
@@ -1029,7 +1060,14 @@ document.addEventListener("DOMContentLoaded", async () => {
             }
           }
           if (_gigFE || _blastWE) {
-            return `🟢 Frequency limits waived — book this gig now!`;
+            // Unreachable at a venue_books venue now that `getGigClass`
+            // stops returning "blocked" for a frequency reason there, but
+            // worded for the mode anyway: this switch is also the bulk
+            // list's reason text, and a tooltip that outlives its branch
+            // is how the wrong word gets back in.
+            return g.venue_books
+              ? `🟢 Open — tell this venue you can play it; they pick the line-up.`
+              : `🟢 Frequency limits waived — book this gig now!`;
           }
           const freqCheck = isGigBlockedByFrequency(g);
           if (freqCheck && freqCheck.blocked === true) {
@@ -1469,18 +1507,24 @@ document.addEventListener("DOMContentLoaded", async () => {
             let hoverTitle;
             if (g.is_blast_open) {
               const radius = g.blast_radius_miles || (bs.radius_blast && bs.radius_blast.blast_all_radius) || 20;
-              hoverTitle = `⚡ Blasted to all artists within ${radius} miles — book now!`;
+              hoverTitle = g.venue_books
+                ? `⚡ Blasted to all artists within ${radius} miles — tell them you can play!`
+                : `⚡ Blasted to all artists within ${radius} miles — book now!`;
             } else {
               const isPreferredHere = preferredVenues.some(pv => pv.venue_id === g.venue_id && pv.status === 'approved');
               if (isPreferredHere) {
-                hoverTitle = `📢 You were notified as a Preferred Artist — frequency limits waived, book now!`;
+                hoverTitle = g.venue_books
+                  ? `📢 You were notified as a Preferred Artist — tell them you can play!`
+                  : `📢 You were notified as a Preferred Artist — frequency limits waived, book now!`;
               } else {
                 let blastRadius = null;
                 for (const key of ['open_gig_36h', 'open_gig_1w']) {
                   const s = bs[key]; if (s && s.blast_all_enabled) { blastRadius = s.blast_all_radius || 20; break; }
                 }
                 hoverTitle = blastRadius
-                  ? `📢 Blasted to all artists within ${blastRadius} miles — book now!`
+                  ? (g.venue_books
+                      ? `📢 Blasted to all artists within ${blastRadius} miles — tell them you can play!`
+                      : `📢 Blasted to all artists within ${blastRadius} miles — book now!`)
                   : `📢 Open gig — notification sent to Preferred Artists`;
               }
             }

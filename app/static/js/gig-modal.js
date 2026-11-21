@@ -468,7 +468,50 @@ async function renderGigModal(data, callbacks = {}) {
     const pref = data.preferred_status;
     const isBlastOpen = data.is_blast_open || data.frequency_exempt;
 
-    if (pref === null && !isBlastOpen) {
+    /* ── A venue that books its own line-up gates NONE of this ──────────
+     *
+     * 2026-11-21, the owner: *"get rid of the book this gig now language
+     * when it doesn't make sense."*
+     *
+     * The three branches below are the booking gates, and each of them
+     * `return`s -- so at a hand-booking venue a non-preferred act opened a
+     * date it CAN answer and was told "You need Preferred Artist status at
+     * X to book gigs here", with no button, above a modal that stopped
+     * rendering. Both halves were wrong. The copy describes a mechanism
+     * that does not exist there, and the early return took away the one
+     * action that does: `routes/waitlist.declare_availability` checks the
+     * gig's state and the venue's suspension and nothing else -- not
+     * preferred status, not the frequency limit. The emails already say
+     * so; `venue_preferred_revoked` tells the venue in as many words that
+     * *"they can still mark themselves available for your dates"*, so the
+     * modal was contradicting mail we had already sent.
+     *
+     * So: state the relationship, then fall through to the slots and the
+     * date-wide "I'm Available" footer. Informational, not a gate.
+     * `isBlastOpen` is not consulted -- it governs whether an act may book
+     * without preferred status, and nobody books here. */
+    if (data.venue_books) {
+      if (pref === null) {
+        html += _banner('purple', '🎵 Not On Their Short List Yet',
+          `${_esc(data.venue_name)} books its own line-up, so there is nothing to
+           claim here — you tell them the nights you can play and they choose who
+           plays. Preferred status doesn't change that; it puts you on their short
+           list and lifts the limit on how often they can pick you.`);
+      } else if (pref === 'pending') {
+        html += _banner('yellow', '⏳ Preferred Status Pending',
+          `Your request is awaiting a response. You can tell them you're available
+           for this date either way — ${_esc(data.venue_name)} picks the line-up.`);
+      } else if (pref === 'revoked' || pref === 'denied') {
+        html += _banner('red',
+          `⛔ Preferred Status ${pref === 'revoked' ? 'Revoked' : 'Denied'}`,
+          `${pref === 'revoked'
+              ? `${_esc(data.venue_name)} has revoked your preferred status.`
+              : 'This venue denied your preferred artist request.'}
+           You can still tell them you're available for their dates — they book
+           their own line-up, and this never hid their calendar from you.`);
+      }
+
+    } else if (pref === null && !isBlastOpen) {
       // Not preferred and not a blast — only show request button, no slots
       html += _banner('purple', '🎵 Preferred Status Required',
         `You need Preferred Artist status at ${_esc(data.venue_name)} to book gigs here.`);
@@ -479,16 +522,14 @@ async function renderGigModal(data, callbacks = {}) {
         ${_closeBtn(close)}
       </div>`;
       return _commit(html, actionsHtml);
-    }
 
-    if (pref === 'pending' && !isBlastOpen) {
+    } else if (pref === 'pending' && !isBlastOpen) {
       html += _banner('yellow', '⏳ Preferred Status Pending',
         'Your request is awaiting venue response. You can book once approved.');
       actionsHtml = `<div class="_gig-btn-row" style="justify-content:flex-end;">${_closeBtn(close)}</div>`;
       return _commit(html, actionsHtml);
-    }
 
-    if ((pref === 'revoked' || pref === 'denied') && !isBlastOpen) {
+    } else if ((pref === 'revoked' || pref === 'denied') && !isBlastOpen) {
       const label = pref === 'revoked' ? 'Revoked' : 'Denied';
       const msg   = pref === 'revoked'
         ? `${_esc(data.venue_name)} has revoked your preferred status.`
@@ -510,7 +551,13 @@ async function renderGigModal(data, callbacks = {}) {
     if (pref === null && isBlastOpen
         && (!data.freq_waiver || data.freq_waiver.reason !== 'blast')) {
       const _openTitle = '🎉 Open to All Artists';
-      const _openMsg = data.frequency_exempt
+      /* A hand-booking venue can still press its own blast when it bulk-
+       * creates dates, so this banner is reachable there -- but "you don't
+       * need Preferred Artist status to book it" names the wrong act.
+       * Nobody books; the venue picks. (2026-11-21) */
+      const _openMsg = data.venue_books
+        ? `${_esc(data.venue_name)} has opened this date to all nearby artists — you don't need Preferred Artist status to tell them you can play it.`
+        : data.frequency_exempt
         ? `${_esc(data.venue_name)} marked this gig frequency-exempt — you don't need Preferred Artist status to book it.`
         : `${_esc(data.venue_name)} has opened this gig to all nearby artists — you don't need Preferred Artist status to book it.`;
       html += _banner('green', _openTitle, _openMsg);
@@ -543,7 +590,15 @@ async function renderGigModal(data, callbacks = {}) {
     // approval requirement now uses `data.will_require_venue_approval`.
     // Skipped for the artist's own booked slot (they've already booked,
     // no new context needed).
-    if (!isPast && !isInProgress) {
+    /* `data.venue_books` skips the two booking banners below (2026-11-21).
+     * "Booking Requires Venue Approval" and "Same-Day Booking -- Book now
+     * if you can perform on this short notice" both describe a booking
+     * this artist cannot make: `block_direct_booking` refuses all three
+     * doors at a hand-booking venue. Venue approval is not a step there
+     * because picking IS the venue's approval, and a same-day nudge to
+     * book is an instruction that 409s. Suppressed rather than reworded:
+     * neither sentence has a true counterpart in this mode. */
+    if (!isPast && !isInProgress && !data.venue_books) {
       const _mySlot = (data.slots || []).find(s => s && s.is_my_slot);
       const _isPreferred = pref === 'approved';
       if (!_mySlot) {
@@ -567,7 +622,12 @@ async function renderGigModal(data, callbacks = {}) {
     // state) still see the "Frequency Rule Lifted" notice. The same
     // banner block lower in this file is unreachable when a hold panel
     // takes the early-return path.
-    if (vType === 'artist' && data.freq_waiver) {
+    /* Frequency limits govern artist self-booking, and `venue_lineup.
+     * finalize` has no frequency gate -- the venue may pick whoever it
+     * likes, as often as it likes. So at a hand-booking venue there is no
+     * rule to lift and "You can book this one" is doubly untrue.
+     * (2026-11-21) */
+    if (vType === 'artist' && data.freq_waiver && !data.venue_books) {
       const fw = data.freq_waiver;
       // daysBetween = current_gig_date - last_gig_date. Positive means
       // current gig is AFTER last gig → last gig was BEFORE this one.
@@ -941,8 +1001,25 @@ async function renderGigModal(data, callbacks = {}) {
              \u{1F4C5} All Dates Here
            </button>`
         : '';
-      actionsHtml = (_availBtn || _bulkBtn)
-        ? `<div class="_gig-btn-row" style="justify-content:flex-end;">${_bulkBtn}${_availBtn}${_closeBtn(close)}</div>`
+      /* Ask for preferred status from here too (2026-11-21). At a
+       * hand-booking venue the "Preferred Status Required" gate no longer
+       * early-returns -- it is not a gate on availability -- so this is
+       * now the only place that button can live, and it still has a job:
+       * preferred lifts the venue's frequency limit on picking this act.
+       * Same callback and the same `reqPref_<gig id>` element id the gate
+       * branch uses, because `requestPref` writes its result into that
+       * node by id. */
+      const _vbPrefId = `reqPref_${data.id}`;
+      const _vbPrefBtn = (data.venue_books && data.preferred_status === null
+                          && onRequestPreferred)
+        ? `<button id="${_vbPrefId}" class="_gig-btn _gig-btn-cyan"
+             style="font-size:0.8rem;padding:4px 12px;"
+             onclick="window._gmCbs&&window._gmCbs.requestPref&&window._gmCbs.requestPref(${data.venue_id}, '${_vbPrefId}')">
+             Ask Venue for Preferred Status
+           </button>`
+        : '';
+      actionsHtml = (_availBtn || _bulkBtn || _vbPrefBtn)
+        ? `<div class="_gig-btn-row" style="justify-content:flex-end;">${_vbPrefBtn}${_bulkBtn}${_availBtn}${_closeBtn(close)}</div>`
         : `<div class="_gig-btn-row" style="justify-content:flex-end;">${_closeBtn(close)}</div>`;
     }
   } else {
@@ -1466,19 +1543,47 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
         break;
       }
 
+      /* The three booking-gate rows (2026-11-21). Each rendered a greyed
+       * `Book` button whose tooltip named the gate -- which at a venue
+       * that books its own line-up is a button for an action nobody
+       * performs, captioned with a rule that does not apply. Only
+       * `open_bookable` had a `venue_books` branch, so these three leaked
+       * the word straight through.
+       *
+       * `freq_blocked` and `not_preferred` are the clearer case: neither
+       * is a gate on availability -- `declare_availability` checks the
+       * gig's state and the venue's suspension and nothing else, and
+       * `venue_lineup.finalize` has no frequency gate at all, so the
+       * venue may pick this act for this night however recently it
+       * played. Saying "Preferred status required" there would send the
+       * act off to ask for something it does not need.
+       *
+       * `already_have_slot` is simply the wrong tense: the act is already
+       * on this night, so the row says so.
+       *
+       * `Open` matches what the `open_bookable` branch renders in this
+       * mode, because from the act's side these rows are the same thing:
+       * a slot the venue has not filled, and the answer is the date-wide
+       * "I'm Available" button in the footer. */
       case 'already_have_slot':
-        rightHtml = `<button class="_gig-btn" disabled
+        rightHtml = data.venue_books
+          ? `<span style="color:#6b7280;font-size:0.72rem;">You're on this date</span>`
+          : `<button class="_gig-btn" disabled
           style="font-size:0.8rem;padding:4px 12px;opacity:0.4;cursor:not-allowed;">Book</button>`;
         break;
 
       case 'freq_blocked':
-        rightHtml = `<button class="_gig-btn" disabled
+        rightHtml = data.venue_books
+          ? `<span style="color:#6b7280;font-size:0.72rem;">Open</span>`
+          : `<button class="_gig-btn" disabled
           style="font-size:0.8rem;padding:4px 12px;opacity:0.4;cursor:not-allowed;background:#333;"
           title="Frequency limit at this venue">Book</button>`;
         break;
 
       case 'not_preferred':
-        rightHtml = `<button class="_gig-btn" disabled
+        rightHtml = data.venue_books
+          ? `<span style="color:#6b7280;font-size:0.72rem;">Open</span>`
+          : `<button class="_gig-btn" disabled
           style="font-size:0.8rem;padding:4px 12px;opacity:0.4;cursor:not-allowed;background:#333;"
           title="Preferred status required">Book</button>`;
         break;
@@ -1495,7 +1600,9 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
         // the artist knows the gig needs the venue's attention.
         const _slotType = (slot.artist_type || data.artist_type || '').trim();
         if (_slotType) {
-          rightHtml = `<span title="This slot is for ${_esc(_slotType)}, so it isn't bookable by you."
+          rightHtml = `<span title="${data.venue_books
+              ? `This slot is for ${_esc(_slotType)}, so it isn't one you'd be picked for.`
+              : `This slot is for ${_esc(_slotType)}, so it isn't bookable by you.`}"
             style="padding:4px 12px;font-size:0.72rem;color:#94a3b8;background:rgba(148,163,184,0.10);border:1px solid rgba(148,163,184,0.25);border-radius:4px;font-weight:600;white-space:nowrap;">
             ${_esc(_slotType)} only
           </span>`;
