@@ -1319,6 +1319,14 @@ document.addEventListener("DOMContentLoaded", async () => {
   /* ---------------- RENDER CALENDAR ---------------- */
 
   function renderCalendar() {
+    // Reveal (or hide) the "Mark Available Dates" header button for the
+    // gigs now loaded. Here rather than in the init file because this is
+    // the one function that runs after every load, filter and refresh;
+    // the init file runs once, before any gig exists. See
+    // artist-availability-bulk.js.
+    if (typeof window._abgSyncAvailBulkBtn === 'function') {
+      try { window._abgSyncAvailBulkBtn(); } catch (_) {}
+    }
     calendarEl.innerHTML = "";
 
     const year = currentDate.getFullYear();
@@ -1485,7 +1493,32 @@ document.addEventListener("DOMContentLoaded", async () => {
             openGigModal(g);
           };
           if (typeof window.attachGigHoverCard === 'function') {
-            window.attachGigHoverCard(div, g);
+            /* 2026-11-21, the owner: *"'You responded you can play'... Let's
+             * add this to the top of the Hover modal that comes up too."*
+             *
+             * `gig-hover-card.js` renders `bannerHtml` above the header and
+             * does NOT escape it -- that is its documented contract, the
+             * caller escapes. Nothing user-typed is in this string.
+             *
+             * A shallow COPY, not a mutation of `g`: `g` is a row in the
+             * `allGigs` array the whole page renders from, and a key added
+             * here would travel into the gig modal, the day modal and the
+             * filters. Cheap -- `slots` and the rest ride along by
+             * reference, and the card only reads. */
+            /* `gigClass`, not the id set directly: `isMyGig` is local to
+             * `getGigClass` and reading it here would be a ReferenceError
+             * that kills the whole render loop. `available-mine` IS that
+             * function's answer to this question, already computed. */
+            const _declaredHere = (gigClass === 'available-mine');
+            window.attachGigHoverCard(div, _declaredHere
+              ? Object.assign({}, g, { bannerHtml:
+                  '<div style="display:flex;align-items:center;gap:6px;'
+                  + 'font-size:0.78rem;font-weight:700;color:#5eead4;">'
+                  + '\u2713 You responded you can play</div>'
+                  + '<div style="margin-top:3px;font-size:0.7rem;'
+                  + 'line-height:1.4;color:#94a3b8;">This venue picks its own '
+                  + 'line-up. Nothing is booked until they confirm it.</div>' })
+              : g);
           }
           gigsContainer.appendChild(div);
         });
@@ -3269,6 +3302,25 @@ document.addEventListener("DOMContentLoaded", async () => {
   window.loadHoldOfferGigIds = loadHoldOfferGigIds;
   // Expose gigs array so waitlist functions (defined on window) can access it
   Object.defineProperty(window, '_abgGigs', { get: () => gigs, configurable: true });
+  /* The UNFILTERED list, and the eligibility rule that paints the
+   * calendar. Both for the bulk "mark my available dates" screen
+   * (2026-11-21, the owner: *"like a simple list showing the dates from a
+   * particular venue, line by line, with the I'm Available button, or the
+   * button to turn it off again"*).
+   *
+   * `_abgGigs` above is the SEARCH-FILTERED copy -- an artist who had
+   * typed a city into the filter would have got a bulk list missing the
+   * dates they came to mark, with nothing on screen saying why. And the
+   * list reuses `getGigClass` rather than re-deciding who may mark what:
+   * a second copy of that rule is how the bulk screen and the calendar
+   * would start disagreeing about the same night. */
+  Object.defineProperty(window, '_abgAllGigs', { get: () => allGigs, configurable: true });
+  window._abgGigClass = getGigClass;
+  /* The same sentence the calendar bubble's tooltip carries. Exposed so the
+     bulk list can say WHY a date it is showing cannot be marked -- "wrong
+     type of artist for this gig", "your preferred status was revoked" --
+     instead of a bare greyed row the artist has to guess at. */
+  window._abgGigHoverTitle = getGigHoverTitle;
 
   // Auto-refresh gig data every 60s so waitlist changes, cancellations, and new bookings
   // are reflected without requiring a manual page refresh.
@@ -4029,8 +4081,23 @@ window.joinWaitlist = async function(gigId, artistId) {
         await window.loadArtistAvailability();
         if (typeof renderCalendar === 'function') renderCalendar();
       }
-      // Re-open the gig modal to reflect updated state (modal fetches fresh waitlist status on open)
-      if (typeof window.openGigFromDayModal === 'function') window.openGigFromDayModal(gigId);
+      /* Re-open the gig modal to reflect updated state (it re-fetches
+       * modal-data on open) -- but ONLY if that is where this started.
+       * 2026-11-21: the bulk-availability list calls the same mark path,
+       * and re-opening the gig modal from there stacks an overlay on top
+       * of the list the artist is working through. Asked of the DOM, not
+       * passed in, so a third call site cannot forget. */
+      const _ovJW = document.getElementById('modalOverlay');
+      if (_ovJW && !_ovJW.classList.contains('hidden')
+          && typeof window.openGigFromDayModal === 'function') {
+        window.openGigFromDayModal(gigId);
+      }
+      if (typeof window._abgAvailBulkRefresh === 'function') {
+        window._abgAvailBulkRefresh();
+      }
+      if (typeof window._abgRefreshAvailabilityLists === 'function') {
+        window._abgRefreshAvailabilityLists();
+      }
       if (typeof window.loadArtistWaitlists === 'function') window.loadArtistWaitlists();
       if (window.myVenuesRedesign) { await window.myVenuesRedesign.loadVenues(); window.myVenuesRedesign.render(); }
     } else {

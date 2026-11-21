@@ -262,3 +262,38 @@ def block_direct_booking(db, gig_id, hold_token=None):
             "directly. Mark yourself available for this date and the venue "
             "will be in touch if they pick you."
         )
+
+
+def venue_books_sql(alias: str = "v") -> str:
+    """`1` / `0` for the venue joined as `alias`, as a SQL expression.
+
+    For the payloads a page branches on, and for the sweeps that must
+    skip these venues wholesale. `mode_of` is a second query per venue,
+    which a list endpoint or an hourly sweep over every venue cannot
+    afford -- but the RULE has to stay in one place, so the expression
+    is built here and not typed into each query.
+
+    It is `normalize` in SQL, and only agrees with it because of the
+    `LOWER(TRIM(...))`: a venue saved as `'Venue_Books'` is VENUE_BOOKS
+    to Python and would be `artist_books` to a bare `=` comparison --
+    which is the direction that hurts, since it would blast a
+    hand-booking venue's artists after the UI had stopped offering to.
+    """
+    a = str(alias or "v").strip() or "v"
+    return ("CASE WHEN LOWER(TRIM(COALESCE({a}.booking_mode, ''))) = '{m}' "
+            "THEN 1 ELSE 0 END").format(a=a, m=VENUE_BOOKS)
+
+
+def not_venue_books_sql(alias: str = "v") -> str:
+    """The predicate form: true for every venue that is NOT hand-booked.
+
+    A sweep that mails artists "come book this gig" has no business at a
+    hand-booking venue -- 2026-11-21, the owner: *"Since this venue is
+    using the different process, these blasts should not be sent out."*
+    Written as its own function rather than `NOT (venue_books_sql())` so
+    the sweeps read as what they are and so one grep finds every gated
+    one.
+    """
+    a = str(alias or "v").strip() or "v"
+    return "LOWER(TRIM(COALESCE({a}.booking_mode, ''))) != '{m}'".format(
+        a=a, m=VENUE_BOOKS)

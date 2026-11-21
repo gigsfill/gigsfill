@@ -1441,6 +1441,22 @@
     outline-offset: 2px;
   }
 
+  /* 2026-11-21, the owner: *"the Edit Gig modal, looks like the width is
+     different, the Styles lines are on two lines now, they were on one
+     before, so let's widen this modal a little."*
+
+     Page-scoped, not the shared `.modal` rule in gigsfill-modern.css --
+     that 720px is every modal on every page, and widening it there moves
+     confirmation dialogs and the artist-side modals that are correctly
+     narrow. This one form has four taxonomy rows per slot (type, lineup,
+     repertoire since 2026-11-19, styles) and genuinely needs the room.
+
+     The phone clamp below still wins, because it comes LATER in this
+     stylesheet at equal specificity -- so keep this rule above it. */
+  #gigModal .modal.modal-clean {
+    max-width: 880px;
+  }
+
   /* Mobile: gig modal blocks horizontal scrolling. Two issues addressed:
      1) Slot header row was flex-wrap:nowrap which overflows on 390px
         phones — allow wrapping below 600px so the X button can drop to
@@ -3092,7 +3108,14 @@
         </div>
       </div>
 
-      <div class="setting-row" style="padding: 10px 14px; margin-bottom: 6px;">
+      <!-- 2026-11-21: hidden at a venue_books venue. Its own copy used to
+           say the setting "does not apply" and stay visible, on the
+           principle that hiding a setting is how a venue ends up unable to
+           find why something is off. The owner asked for the inverse here
+           ("everything neat and clean"), and the note that replaces the
+           blast block below names the switch responsible -- which keeps
+           the discoverability the old approach was protecting. -->
+      <div class="setting-row" id="venueSameDayApprovalRow" style="padding: 10px 14px; margin-bottom: 6px;">
         <div style="display: flex; align-items: flex-start; gap: 10px; flex: 1;">
           <label class="toggle-switch" style="flex-shrink: 0; margin-top: 2px;"><input type="checkbox" id="venue_require_same_day_approval" onchange="saveVenueRequireSameDayApproval()"><span class="toggle-slider"></span></label>
           <span style="flex: 1; min-width: 0; color: var(--text-gray); font-size: 0.8rem; line-height: 1.4;">Require my approval for bookings by non-preferred artists <em style="color: var(--cyan);">(When ON: any booking by a non-preferred artist — including via a cancellation blast — is held pending your approval and every venue team member gets an email with Approve / Decline links. Preferred artists still book directly with no approval step. If you don't act, GigsFill will re-send the approval request at 3 days, 2 days, and 1 day before the gig — nothing auto-approves, so the gig stays unbooked until you decide. When OFF: bookings by non-preferred artists auto-confirm silently, no approval email.)</em></span>
@@ -3145,6 +3168,22 @@
         </div>
       </div>
 
+      <!-- 2026-11-21, the owner: *"The preferences in Settings should also
+           be hidden if the venue user chooses this option, they are in
+           control of booking, not auto-booking. so, let's put this all
+           behind this setting also, so everything is neat and clean."*
+
+           Every row in here configures an email that says "this date is
+           open -- book it now", and all three sweeps behind them now skip
+           a venue_books venue (scheduler.process_open_gig_notifications,
+           process_radius_blast, routes/gigs.fire_cancelled_gig_blast). So
+           these are settings for machinery that no longer runs.
+
+           HIDDEN, with a replacement note rather than silence -- see
+           `venueOpenGigBlastOff` below. The Gig Confirmation Reminder
+           above stays: it mails the artist the venue BOOKED, which is
+           exactly as useful whoever did the booking. -->
+      <div id="venueOpenGigBlastSection">
       <!-- ─── Open Gig Notifications ──────────────────────────────────── -->
       <div style="font-size: 0.75rem; font-weight: 700; color: var(--cyan); text-transform: uppercase; letter-spacing: 0.05em; margin: 14px 0 4px 0; padding-bottom: 6px; border-bottom: 1px solid var(--border);">Open Gig Notifications <em style="color: var(--cyan); font-weight: 400; text-transform: none; letter-spacing: 0; font-size: 0.7rem;">(Email Artists about open or cancelled gigs and lift frequency limitations if desired.)</em></div>
 
@@ -3282,6 +3321,17 @@
           <span>miles of venue.</span>
           <div style="margin-top:4px; white-space:nowrap; overflow-x:auto; color:#fbbf24; font-style:italic;">⚠ Non-preferred artists auto-book unless your 'Require my approval for bookings by non-preferred artists' toggle above is ON — with the toggle ON their booking is held pending your approval.</div>
         </div>
+      </div>
+
+      </div><!-- /#venueOpenGigBlastSection -->
+
+      <!-- Shown in its place. A settings pane that simply loses a block
+           leaves the venue hunting for a toggle they remember; one line
+           saying which switch took it away is the difference between
+           "neat" and "broken". -->
+      <div id="venueOpenGigBlastOff" style="display: none; padding: 12px 14px; margin: 14px 0 4px; background: rgba(13,148,136,0.08); border: 1px solid rgba(94,234,212,0.3); border-radius: 8px;">
+        <div style="font-size: 0.8rem; font-weight: 700; color: #5eead4;">Open-gig blasts are off for this venue</div>
+        <p style="margin: 5px 0 0; font-size: 0.78rem; color: var(--text-gray); line-height: 1.5;">You book your own line-up, so GigsFill does not email artists asking them to book your dates &mdash; they tell you when they are available and you pick. Turn <em>&ldquo;I book my own line-up&rdquo;</em> off under Booking Policies above to get these settings back.</p>
       </div>
 
       <!-- Jul 2026: Cancelled Gig Blast + Radius Blast sections folded into the
@@ -4572,7 +4622,7 @@
 <script src="/app/static/js/review-modal.js?v=3"></script>
 <script src="/app/static/js/artist-reviews.js?v=2"></script>
 <script src="/app/static/js/gig-lineup-text.js?v=4"></script>
-<script src="/app/static/js/gig-modal.js?v=60"></script>
+<script src="/app/static/js/gig-modal.js?v=61"></script>
 <script src="/app/static/js/venue-gig-details-modal.js?v=7"></script>
 <script src="/app/static/js/gf-modals.js?v=15"></script>
 <script src="/app/static/js/hold-mgmt.js?v=13"></script>
@@ -4586,12 +4636,12 @@
      artist page deliberately does not load it. -->
 <script src="/app/static/js/venue-relineup.js?v=2"></script>
 <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-<script src="/app/static/js/venue.create-gigs.js?v=306"></script>
+<script src="/app/static/js/venue.create-gigs.js?v=307"></script>
 <script src="/app/static/js/venue-lineup.js?v=1"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/venue.contracts.js?v=4" defer></script>
 <script src="/app/static/js/flyer-editor.js?v=43" defer></script>
-<script src="/app/static/js/gig-reminder.js?v=21" defer></script>
+<script src="/app/static/js/gig-reminder.js?v=22" defer></script>
 
 <script src="/app/static/js/activity-center.js?v=110"></script>
 
@@ -4607,10 +4657,10 @@
 </footer>
 
 <script src="/app/static/js/vanity-url-editor.js?v=4"></script>
-<script src="/app/static/js/venue-create-gigs-init.js?v=23"></script>
+<script src="/app/static/js/venue-create-gigs-init.js?v=24"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=5"></script>
 <script src="/app/static/js/maintenance-banner.js"></script>
-<script src="/app/static/js/gig-hover-card.js?v=25"></script>
+<script src="/app/static/js/gig-hover-card.js?v=27"></script>
 <script src="/app/static/js/public-gigs-list-modal.js?v=12"></script>
 <script>
   // "Show All Gigs" launcher for the venue create-gigs page. Reads

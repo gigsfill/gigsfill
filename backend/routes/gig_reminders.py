@@ -303,6 +303,23 @@ async def send_reminder(venue_id: int, gig_id: int, body: RemindBody,
         raise HTTPException(
             400, "This gig is still a draft, so artists cannot see or book "
                  "it yet. Publish it first and the reminder will reach them.")
+    # 2026-11-21, the owner: *"Since this venue is using the different
+    # process, these blasts should not be sent out, they should not be on
+    # the gig modals, etc."* The reminder's text is "this date is still
+    # open -- book it", which at a hand-booking venue is an instruction
+    # the platform then refuses: `block_direct_booking` returns 409.
+    #
+    # `gig-reminder.js` returns early on `gig.venue_books` so the button
+    # never appears, but a hidden button is not a gate -- same split as
+    # the draft check directly above, where the comment says so. This is
+    # the enforced half.
+    from backend.services import booking_mode as _bm_remind
+    if _bm_remind.venue_books(db, venue_id):
+        raise HTTPException(
+            400, "You book your own line-up, so artists cannot book this "
+                 "date — there is nothing for a reminder to ask them to "
+                 "do. Open the gig to see who has told you they are "
+                 "available, and pick from there.")
     # No `and is_multi_slot` qualifier: every gig has slot rows post-
     # backfill (verified — zero gigs without them), so a gig with nothing
     # open has nothing to advertise whatever shape it is. The qualifier

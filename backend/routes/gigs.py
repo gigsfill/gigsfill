@@ -26,6 +26,11 @@ from backend.services.email_dispatch import (
 # `mode_sql` — one definition of the rule, shared with the modal, the
 # emails and the contract rather than a second copy in raw SQL.
 from backend.services import billing_mode as _billing_mode
+# Module level because `list_gigs` builds its SELECT at call time from
+# `venue_books_sql` -- a function-local import there would be re-run on
+# every calendar load, and the sweeps that gate on the same rule need the
+# one definition of it. See `services/booking_mode`.
+from backend.services import booking_mode as _booking_mode
 from backend.rate_limiter import limiter
 
 
@@ -1727,6 +1732,16 @@ def list_gigs(request: Request, user=Depends(get_current_user), db=Depends(get_d
                     v.state,
                     v.latitude as venue_lat,
                     v.longitude as venue_lon,
+                    -- How this venue fills its dates (2026-11-21). The artist
+                    -- calendar needs it SYNCHRONOUSLY: the bulk "mark my
+                    -- available dates" list has to know which venues take
+                    -- availability rather than bookings, and a second fetch
+                    -- would race the first bubble click. The rule comes from
+                    -- `booking_mode.venue_books_sql` and is never typed out
+                    -- here -- a bare `= 'venue_books'` would disagree with
+                    -- `normalize` on any stored value that is not already
+                    -- lower-case, and it is the blasts that read it.
+                    """ + _booking_mode.venue_books_sql("v") + """ AS venue_books,
                     -- Resolved per gig: an override wins over the venue
                     -- default. Artist search filters on these, so reading
                     -- v.* directly drops overridden gigs from results.
@@ -2354,9 +2369,28 @@ def list_venue_gigs(venue_id: int, user=Depends(get_current_user), db=Depends(ge
             for s in slot_rows:
                 slots_by_gig.setdefault(s["gig_id"], []).append(dict(s))
 
+        # One lookup for the whole list -- every row here belongs to the
+        # same venue. Stamped on each gig rather than returned beside them
+        # because the consumers are per-gig: `GigReminder.sync(gig)` and
+        # the blast banner each decide from the gig object they are handed,
+        # and the venue calendar paints bubbles before any page-level fetch
+        # of the mode could have resolved. 2026-11-21, the owner: *"Still
+        # seeing the 'Remind Artists Now' button at the top, and the Next
+        # Blast: 1 week notice banner."*
+        try:
+            _vbooks = 1 if _booking_mode.venue_books(db, venue_id) else 0
+        except Exception as _bme:          # pragma: no cover - defensive
+            # Falls to 0 = artist_books, matching `normalize`. The cost that
+            # way is a banner shown where it should not be; the other way a
+            # venue that does take bookings loses the controls it uses.
+            logger.warning("booking_mode lookup failed for venue %s: %s",
+                           venue_id, _bme)
+            _vbooks = 0
+
         result = []
         for row in rows:
             gig = dict(row)
+            gig["venue_books"] = _vbooks
             gig["slots"] = _enrich_pay_summary(slots_by_gig.get(gig["id"], []),
                                                gig_row=gig)
             # The lineups to NAME, resolved server side: the venue's public
@@ -8005,6 +8039,30 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
     from email.mime.multipart import MIMEMultipart
 
     logger.info(f"[BLAST] fire_cancelled_gig_blast called: gig_id={gig_id}, venue_id={venue_id}, skip_waitlist_check={skip_waitlist_check}")
+    # 2026-11-21, the owner: *"Since this venue is using the different
+    # process, these blasts should not be sent out."* The blast's whole
+    # message is "this date just opened -- book it now", and at a
+    # hand-booking venue nobody can: `block_direct_booking` refuses them
+    # and the date is filled from availability rows the venue already has.
+    #
+    # FIRST, before the waitlist check. `_has_active_waitlist` excludes
+    # availability rows on purpose (see `services/booking_mode`), so
+    # without this gate a cancellation at a venue_books venue fell
+    # straight through to the blast rather than to `notify_waitlist` --
+    # the acts who had said they were free got nothing, and every
+    # preferred artist in range got an invitation to book.
+    try:
+        if _booking_mode.venue_books(db, venue_id):
+            logger.info("[BLAST] gig %s is at a venue_books venue "
+                        "(%s); no blast -- the venue picks from its "
+                        "availability list", gig_id, venue_id)
+            return
+    except Exception as _bme:
+        # Falls OPEN, like `block_direct_booking`: one blast too many at a
+        # hand-booking venue is recoverable, a lookup failure silencing
+        # every cancellation blast on the platform is an outage.
+        logger.warning("[BLAST] booking_mode check fell open for gig %s: %s",
+                       gig_id, _bme)
     # Always read last_cancelled_artist_id from the gig — excludes canceller from ALL blast paths
     if exclude_artist_id is None:
         try:

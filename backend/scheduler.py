@@ -18,6 +18,10 @@ from backend.services.notification_service import format_time_12hr
 from backend.services.email_dispatch import format_email_date
 from backend.email_service import BLAST_OFF_DEFAULTS
 from backend.services.gig_visibility import published_sql as _gv_pub
+# 2026-11-21: and the same shape of rule for how a venue fills its dates.
+# A sweep that mails "this gig is still open -- book it now" has no
+# business at a venue whose artists cannot book. See `booking_mode`.
+from backend.services.booking_mode import not_venue_books_sql as _bm_not_vb
 logger = logging.getLogger("gigsfill.scheduler")
 
 DB_PATH = Path(__file__).parent.parent / "backend.db"
@@ -771,6 +775,13 @@ def process_open_gig_notifications(cursor, smtp_config, notification_key):
             ON ven.venue_id = v.id AND ven.notification_key = ?
         WHERE COALESCE(ven.enabled, 1) = 1
           AND COALESCE(v.payment_status, 'active') != 'suspended'
+          -- 2026-11-21: and not a venue that books its own line-up. The
+          -- email says "still open -- book it now"; there, nobody can.
+          -- Gated on the VENUE, which takes the daily digest with it:
+          -- this function is the only thing that enqueues an open gig
+          -- into artist_email_digest_queue, so one clause covers both
+          -- the per-gig send and the 6am bundle.
+          AND """ + _bm_not_vb("v") + """
     """, (waive_freq_default, notification_key))
     venue_settings = cursor.fetchall()
 
@@ -1413,6 +1424,11 @@ def process_radius_blast(cursor, smtp_config):
             ON ven.venue_id = v.id AND ven.notification_key = 'radius_blast'
         WHERE COALESCE(ven.enabled, 1) = 1
           AND COALESCE(v.payment_status, 'active') != 'suspended'
+          -- 2026-11-21: see process_open_gig_notifications. The widest
+          -- blast on the platform -- every artist within N miles, with
+          -- frequency limits waived -- is the worst one to send about a
+          -- date whose venue intends to fill it by hand.
+          AND """ + _bm_not_vb("v") + """
     """)
     venue_settings = cursor.fetchall()
 

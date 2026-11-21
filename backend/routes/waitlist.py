@@ -387,6 +387,127 @@ def leave_waitlist(gig_id: int, artist_id: int, user=Depends(get_current_user), 
     return {"status": "removed", "had_offer": bool(had_active_offer)}
 
 
+@router.delete("/api/gigs/{gig_id}/availability")
+def withdraw_availability(gig_id: int, artist_id: int,
+                          user=Depends(get_current_user), db=Depends(get_db)):
+    """Take back "I can play this date".
+
+    2026-11-21, the owner: *"the artist needs to be able to mark this as
+    UnAvailable also. So, maybe instead of blackening out the I'm Available
+    button, turn it into a RED 'Mark as Un-Available Now'."*
+
+    Its own door, not `leave_waitlist`. That one is about the cancellation
+    queue: it writes `waitlist_offered`, can leave an `offer_declined = 1`
+    tombstone so a blast skips the artist, and ends by calling
+    `advance_waitlist_offer`. None of those mean anything for an
+    availability row, and the tombstone means the WRONG thing -- an act
+    that changed its mind about one date would be marked as having
+    declined an offer it was never made.
+
+    **Scoped to `source = 'availability'` and `finalized_at IS NULL`.**
+    Once the venue has finalized the line-up the row is a `'hold'` with a
+    real offer behind it, and withdrawing is cancelling a booking -- which
+    has a contract, possibly a charge, and its own endpoints. Refused with
+    a 409 that says so rather than silently deleting half of a booking.
+
+    `picked_at` is NOT a reason to refuse. Phase 1's rule is that nothing
+    reaches the act until `finalize`, so a picked artist does not know they
+    were picked and cannot be held to it; the pick is the venue's working
+    note. But the venue HAS built a plan around them, so that one case
+    notifies the venue -- see below.
+
+    Idempotent: nothing to withdraw returns 200, because the button that
+    calls this is drawn from a payload that may be a few seconds stale and
+    "you were not available anyway" is not an error the artist can act on.
+    """
+    from backend.utils import check_artist_access
+    check_artist_access(db, artist_id, user.id)
+
+    from backend.services import booking_mode as _bm_w
+
+    row = db.execute(
+        text("""SELECT w.id, w.picked_at, g.venue_id, g.date,
+                       v.venue_name
+                  FROM gig_waitlist w
+                  JOIN gigs g ON g.id = w.gig_id
+                  LEFT JOIN venues v ON v.id = g.venue_id
+                 WHERE w.gig_id = :gid
+                   AND w.artist_id = :aid
+                   AND w.source = :src
+                   AND w.finalized_at IS NULL"""),
+        {"gid": gig_id, "aid": artist_id, "src": _bm_w.SOURCE_AVAILABILITY}
+    ).mappings().first()
+
+    if not row:
+        # Finalized, or never declared. Tell those two apart: the first
+        # needs a different action from the artist, the second needs none.
+        _final = db.execute(
+            text("""SELECT 1 FROM gig_waitlist
+                     WHERE gig_id = :gid AND artist_id = :aid
+                       AND finalized_at IS NOT NULL"""),
+            {"gid": gig_id, "aid": artist_id}
+        ).first()
+        if _final:
+            raise HTTPException(
+                409,
+                "This venue has already confirmed you for this date, so it "
+                "is a booking now rather than an availability. Cancel it "
+                "from the gig itself if you cannot play."
+            )
+        logger.info("[AVAIL] withdraw: nothing to withdraw for artist=%s "
+                    "gig=%s", artist_id, gig_id)
+        return {"status": "not_declared"}
+
+    was_picked = bool(row["picked_at"])
+
+    db.execute(
+        text("""DELETE FROM gig_waitlist
+                 WHERE id = :rid AND source = :src AND finalized_at IS NULL"""),
+        {"rid": row["id"], "src": _bm_w.SOURCE_AVAILABILITY}
+    )
+    db.commit()
+    logger.info("[AVAIL] withdraw: artist=%s gig=%s (was_picked=%s)",
+                artist_id, gig_id, was_picked)
+
+    # Only when the venue had already picked them. An unpicked withdrawal
+    # is nobody's news -- the venue has not acted on it, and a message per
+    # change of mind would make the list noise instead of information.
+    # A picked one is different: the venue's working line-up for that night
+    # just lost a name, silently, and `finalize` would otherwise be the
+    # moment it found out.
+    #
+    # In-app only, deliberately. The owner's standing rule is that every
+    # EMAIL to a user is a template they can read in admin; this stays a
+    # notification rather than becoming a template-shaped promise that the
+    # date is in trouble, which it usually is not.
+    if was_picked:
+        try:
+            from backend.services.notification_service import create_notification
+            from backend.utils import get_all_entity_users
+            _aname = db.execute(
+                text("SELECT name FROM artists WHERE id = :aid"),
+                {"aid": artist_id}
+            ).scalar() or "An artist"
+            for _u in get_all_entity_users(db, "venue", int(row["venue_id"])):
+                create_notification(
+                    db, _u["user_id"], "availability_withdrawn",
+                    "Picked act is no longer available",
+                    f"{_aname} has withdrawn their availability for "
+                    f"{row['date']}, and you had picked them for that night. "
+                    f"Open the date to pick someone else.",
+                    gig_id=gig_id, venue_id=int(row["venue_id"]),
+                    artist_id=artist_id)
+            db.commit()
+        except Exception as _ne:
+            # Never let the notification cost the artist their withdrawal:
+            # the DELETE is already committed above.
+            logger.warning("[AVAIL] withdraw notification failed gig=%s: %s",
+                           gig_id, _ne)
+
+    return {"status": "withdrawn", "was_picked": was_picked,
+            "venue_name": row["venue_name"] or "the venue"}
+
+
 # ─── STATUS ───────────────────────────────────────────────────────────────────
 
 @router.get("/api/gigs/{gig_id}/waitlist/status")
@@ -523,7 +644,7 @@ def get_artist_availability(artist_id: int, user=Depends(get_current_user),
                    w.picked_at,
                    g.date, g.start_time, g.end_time, g.pay, g.title,
                    g.status AS gig_status, COALESCE(g.is_draft, 0) AS is_draft,
-                   v.id AS venue_id, v.venue_name
+                   v.id AS venue_id, v.venue_name, v.city, v.state
               FROM gig_waitlist w
               JOIN gigs g   ON g.id = w.gig_id
               LEFT JOIN venues v ON v.id = g.venue_id
@@ -544,6 +665,11 @@ def get_artist_availability(artist_id: int, user=Depends(get_current_user),
             "gig_id": int(r["gig_id"]),
             "venue_id": r["venue_id"],
             "venue_name": r["venue_name"] or "Venue",
+            # For the artist's own "All Booked Gigs" table, which shows a
+            # City / State column and would otherwise print an availability
+            # row with it blank beside booked rows that have it.
+            "city": r["city"],
+            "state": r["state"],
             "date": r["date"],
             "start_time": r["start_time"],
             "end_time": r["end_time"],

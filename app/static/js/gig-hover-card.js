@@ -362,6 +362,14 @@
     const titleText = (g.title && String(g.title).trim()) || '';
     return {
       __card: true,
+      // Rendered above the header by `renderCard`, UNESCAPED -- see the
+      // contract written there. The caller escapes. 2026-11-21 this gained
+      // its second producer: the artist calendar passes "you responded you
+      // can play" through here (the owner: *"Let's add this to the top of
+      // the Hover modal that comes up too"*), which is why it is read off
+      // the gig-shaped object instead of the module asking a page-level
+      // global -- this file is shared by seven pages and knows none of them.
+      bannerHtml: g.bannerHtml || g.banner_html || '',
       title: titleText,
       headerPrefix: header,           // e.g. "Booked — " or "Open"
       artistChips: artistChips,       // [{id, name}] — render as links once resolved

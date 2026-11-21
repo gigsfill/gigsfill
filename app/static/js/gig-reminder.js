@@ -76,6 +76,25 @@
     // refuses it as well; this just stops offering it.
     if (Number(gig.is_draft) === 1) return;
 
+    /* 2026-11-21, the owner: *"Still seeing the 'Remind Artists Now'
+     * button at the top... Since this venue is using the different
+     * process, these blasts should not be sent out, they should not be on
+     * the gig modals, etc."*
+     *
+     * The reminder's whole message is "this date is still open -- book
+     * it", and at a hand-booking venue the platform then refuses to let
+     * them: `block_direct_booking` answers 409. The venue fills the date
+     * from the availability list on this same modal instead.
+     *
+     * Read off the gig, like the draft check above, and for the same
+     * reason: `GET /api/venues/{id}/gigs` stamps `venue_books` on every
+     * row, so the decision is made before the first paint. A page-level
+     * fetch would race the first bubble click, and the failure would be
+     * the button flashing up on exactly the venue that complained about
+     * it. `POST .../remind` refuses it too; this half just stops
+     * offering. */
+    if (Number(gig.venue_books) === 1) return;
+
     // Shown on EVERY open gig. A cooldown is reported inside the dialog,
     // never by hiding the control: a button that is sometimes missing
     // teaches people it is unreliable, where one that opens and says

@@ -4644,8 +4644,17 @@ async function renderCalendar() {
         // unpublished gig -- and "Next scheduled blast: 36 hours notice"
         // on one is false in exactly the way that comment describes. The
         // banner returns the moment it is published.
+        // 2026-11-21: and a venue that books its own line-up. "Next
+        // scheduled blast: 1 week notice" promises an email that no
+        // longer fires -- `process_open_gig_notifications` and
+        // `process_radius_blast` both skip these venues now, and
+        // `fire_cancelled_gig_blast` returns early -- so the banner would
+        // be describing a sweep that has been gated off. Same shape as
+        // the draft case directly below: the statement was false in
+        // exactly the way these comments keep describing.
         if (gig.hold_status === 'active' || gig.hold_status === 'exhausted'
-            || Number(gig.is_draft) === 1) {
+            || Number(gig.is_draft) === 1
+            || Number(gig.venue_books) === 1) {
           // Fall through past the blast-banner section entirely.
         } else {
 

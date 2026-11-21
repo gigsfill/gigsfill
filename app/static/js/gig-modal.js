@@ -928,8 +928,21 @@ async function renderGigModal(data, callbacks = {}) {
       // `venue_books` venue there is nothing to claim per slot and one
       // date-wide "I'm Available" sits here instead (2026-11-21).
       const _availBtn = data.venue_books ? _availabilityBtn(data) : '';
-      actionsHtml = _availBtn
-        ? `<div class="_gig-btn-row" style="justify-content:flex-end;">${_availBtn}${_closeBtn(close)}</div>`
+      /* The bulk list, from the night the artist already has open. The
+       * owner's *"simple list showing the dates from a particular venue"*
+       * -- and this is the moment they are most likely to want it, having
+       * just answered one date at a venue that posted fifty. Only where
+       * the module is loaded (the artist calendar); the modal is shared. */
+      const _bulkBtn = (data.venue_books && typeof window._abgAvailBulkOpen === 'function')
+        ? `<button class="_gig-btn _gig-btn-ghost"
+             title="Go through this venue's other posted dates and mark the ones you can play."
+             style="font-size:0.8rem;padding:4px 12px;"
+             onclick="window._gmClose && window._gmClose(); window._abgAvailBulkOpen(${parseInt(data.venue_id, 10) || 0}, ${jsAttr(data.venue_name || '')})">
+             \u{1F4C5} All Dates Here
+           </button>`
+        : '';
+      actionsHtml = (_availBtn || _bulkBtn)
+        ? `<div class="_gig-btn-row" style="justify-content:flex-end;">${_bulkBtn}${_availBtn}${_closeBtn(close)}</div>`
         : `<div class="_gig-btn-row" style="justify-content:flex-end;">${_closeBtn(close)}</div>`;
     }
   } else {
@@ -1690,10 +1703,24 @@ function _banner(color, title, body) {
  * line-up it picked before anything is booked, and the artist still signs
  * a contract, so there is a door out; a per-slot availability would need
  * `slot_id` in that UNIQUE key, which is Phase 4's work. */
+/* Inline-handler arguments go through the SHARED `jsAttr` from
+ * security.js, never the HTML escaper.
+ *
+ * `esc()` turns `'` into `&#39;`, the browser decodes the attribute
+ * BEFORE parsing the JS inside it, and the apostrophe comes back as a
+ * bare quote that closes the string -- so a venue called "Joe's Bar"
+ * gave a SyntaxError and a button that silently did nothing. security.js
+ * calls this *"the recurring XSS sink across the codebase"* and has
+ * carried the fix since May 2026; three local copies of it were the
+ * wrong answer (CLAUDE.md: a local copy of a rule is correct exactly
+ * until the real one is tightened). `jsAttr` INCLUDES its own quotes, so
+ * it is used as the whole token: `fn(${jsAttr(name)})`, never
+ * `fn('${jsAttr(name)}')`.
+ */
+
 function _availabilityBtn(data) {
   const openBookable = (data.slots || []).filter(
     s => s.relationship === 'open_bookable');
-  if (!openBookable.length) return '';
   /* 2026-11-21, the owner: *"artist clicks 'I'm Available This Date', and
    * nothing happens. Clicked it twice, something happened, then the modal
    * just sits there."*
@@ -1709,20 +1736,37 @@ function _availabilityBtn(data) {
   const _av = data.availability_status || {};
   const already = !!(_av.declared || (data.waitlist_status || {}).on_waitlist);
   const multi = openBookable.length > 1;
+  /* The no-open-slots guard applies to the OFFER, never to the withdrawal.
+     It used to sit at the top of this function, which meant a venue that
+     filled every slot with other acts left this artist still on its
+     availability list, still told "you responded you can play" by the
+     banner, and with no button to take it back -- the one state where
+     getting out matters most, since the night is gone. */
+  if (!already && !openBookable.length) return '';
   const gigId = parseInt(data.id, 10) || 0;
   const viewerId = parseInt(data.viewer_id, 10) || 0;
   if (already) {
-    return `<button class="_gig-btn" disabled
-      title="The venue can see that you are available for this date. Nothing is booked until they confirm the line-up."
-      style="font-size:0.8rem;padding:4px 12px;opacity:0.55;cursor:default;">
-      \u2713 You said you're available${multi ? ' this date' : ''}
+    /* 2026-11-21, the owner: *"the artist needs to be able to mark this as
+     * UnAvailable also. So, maybe instead of blackening out the I'm
+     * Available button, turn it into a RED 'Mark as Un-Available Now'."*
+     *
+     * Right -- the greyed button said the state and then dead-ended. An
+     * act whose Friday fills up has to be able to take the night back, and
+     * the only other way out was asking the venue. The banner in the body
+     * carries the "you responded" message now, so this slot is free to be
+     * the action rather than the status. */
+    return `<button class="_gig-btn" id="gmUnavailBtn"
+      title="Take back &quot;I can play this date&quot;. The venue stops seeing you on its list for this night."
+      style="font-size:0.8rem;padding:4px 12px;background:rgba(239,68,68,0.14);border:1px solid rgba(239,68,68,0.45);color:#fca5a5;"
+      onclick="window._gmUnmarkAvailable(${gigId},${viewerId},${jsAttr(data.date || '')},${jsAttr(data.venue_name || '')})">
+      Mark as Un-Available${multi ? ' This Date' : ''}
     </button>`;
   }
   return `<button class="_gig-btn _gig-btn-primary"
     title="Tell this venue you can play this date${multi
       ? ' — any of its sets' : ''}. They choose who plays; nothing is booked and nobody is emailed yet."
     style="font-size:0.8rem;padding:4px 12px;"
-    onclick="window._gmMarkAvailable(${gigId},${viewerId},'${_esc(data.date || '')}')">
+    onclick="window._gmMarkAvailable(${gigId},${viewerId},${jsAttr(data.date || '')})">
     I'm Available${multi ? ' This Date' : ''}
   </button>`;
 }
@@ -1983,6 +2027,88 @@ window._gmMarkAvailable = async function (gigId, artistId, date) {
     { text: 'Never Mind', style: 'ghost' },
     { text: "I'm Available Anyway", style: 'primary', onClick: go, action: go },
   ], { tone: 'warning' });
+};
+
+
+/* The other direction. Confirmed first, because the venue may already have
+ * picked this act for the night (silently -- Phase 1's rule) and the artist
+ * cannot see that, so a mis-click costs them a booking they never knew was
+ * coming. The copy says what withdrawing does, not what it might cost,
+ * because saying "you may already be in their line-up" would be the
+ * confirmation Phase 1 exists to withhold.
+ *
+ * `not_declared` is a success: the payload this button was drawn from can
+ * be seconds old, and "you were not available anyway" is not something the
+ * artist can act on. Only a FINALIZED date refuses -- by then it is a
+ * booking, and the server says so. */
+window._gmUnmarkAvailable = async function (gigId, artistId, date, venueName) {
+  const run = async () => {
+    try {
+      const r = await fetch('/api/gigs/' + (parseInt(gigId, 10) || 0)
+        + '/availability?artist_id=' + (parseInt(artistId, 10) || 0),
+        { method: 'DELETE', credentials: 'include' });
+      let body = null;
+      try { body = await r.json(); } catch (_) { body = null; }
+      if (!r.ok) {
+        const msg = (body && body.detail)
+          || 'Could not withdraw your availability. Please try again.';
+        if (typeof showStyledModal === 'function') {
+          showStyledModal('Could Not Withdraw',
+            '<p style="line-height:1.6;">' + _esc(msg) + '</p>',
+            [{ text: 'OK', style: 'ghost' }], { tone: 'warning' });
+        }
+        return;
+      }
+      /* Same order as the mark path: the id set and the calendar first and
+       * awaited, so the modal that re-opens is drawn over a calendar that
+       * already agrees with it. */
+      if (typeof window.loadArtistAvailability === 'function') {
+        await window.loadArtistAvailability();
+      }
+      if (typeof window.renderCalendar === 'function') window.renderCalendar();
+      /* Both availability screens, if either is open. Named explicitly
+       * rather than through one dispatcher because each module owns its
+       * own hook and neither may overwrite the other's. */
+      if (typeof window._abgRefreshAvailabilityLists === 'function') {
+        window._abgRefreshAvailabilityLists();
+      }
+      if (typeof window._abgAvailBulkRefresh === 'function') {
+        window._abgAvailBulkRefresh();
+      }
+      /* Re-open the gig modal only if that is where this started. The
+       * same handler is wired to the Un-Available button in the artist's
+       * "All Booked Gigs" table, and re-opening the gig modal from there
+       * would stack a second overlay on top of the list the artist was
+       * reading. Asked of the DOM rather than taken as a parameter so a
+       * third call site cannot forget to pass it. */
+      const _ov = document.getElementById('modalOverlay');
+      const _cameFromGigModal = !!_ov && !_ov.classList.contains('hidden');
+      if (_cameFromGigModal && typeof window.openGigFromDayModal === 'function') {
+        window.openGigFromDayModal(gigId);
+      } else if (_cameFromGigModal && window._gmClose) {
+        window._gmClose();
+      }
+    } catch (e) {
+      if (typeof showStyledModal === 'function') {
+        showStyledModal('Could Not Withdraw',
+          '<p style="line-height:1.6;">Something went wrong. Please try again.</p>',
+          [{ text: 'OK', style: 'ghost' }], { tone: 'warning' });
+      }
+    }
+  };
+  if (typeof showStyledModal !== 'function') { await run(); return; }
+  const where = venueName ? ' at ' + _esc(venueName) : '';
+  showStyledModal('Take Back This Date?',
+    '<p style="margin:0;line-height:1.6;">You told this venue you could play'
+    + where + '. Withdrawing takes you off their list for this night, and '
+    + 'they will not be able to pick you for it.</p>'
+    + '<p style="margin:10px 0 0;line-height:1.6;color:var(--text-muted,#94a3b8);'
+    + 'font-size:0.88rem;">You can mark yourself available again at any time '
+    + 'while the date is still open.</p>',
+    [
+      { text: 'Never Mind', style: 'ghost' },
+      { text: 'Mark Un-Available', style: 'danger', onClick: run, action: run },
+    ], { tone: 'warning' });
 };
 
 

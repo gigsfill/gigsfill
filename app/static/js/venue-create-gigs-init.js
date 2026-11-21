@@ -407,6 +407,32 @@ function _flashSaved() {
 function _revealLineupTab(show) {
   const el = _el('lineupTabBtn');
   if (el) el.style.display = show ? '' : 'none';
+  // Driven off the SAME value, in the same function, for the same reason
+  // the tab is: the Settings pane and the tab must never disagree about
+  // which mode this venue is in. 2026-11-21.
+  _applyBookingModeToSettings(show);
+}
+
+/* Everything in Settings that only means something when artists book.
+ *
+ * 2026-11-21, the owner: *"The preferences in Settings should also be
+ * hidden if the venue user chooses this option, they are in control of
+ * booking, not auto-booking."*
+ *
+ * The open-gig blast rows configure three sweeps that now skip these
+ * venues outright, and the approval gate guards a booking nobody can
+ * make. Both come back the moment the toggle goes off -- this runs on
+ * the toggle's own save, not only on load. */
+function _applyBookingModeToSettings(venueBooks) {
+  const show = !venueBooks;
+  const blasts = _el('venueOpenGigBlastSection');
+  if (blasts) blasts.style.display = show ? '' : 'none';
+  // The replacement note, which names the switch that hid them. Without
+  // it a venue looking for a setting it remembers finds a gap.
+  const off = _el('venueOpenGigBlastOff');
+  if (off) off.style.display = show ? 'none' : '';
+  const approval = _el('venueSameDayApprovalRow');
+  if (approval) approval.style.display = show ? '' : 'none';
 }
 
 /* Ask the server, once, on page load. Deliberately its own tiny fetch

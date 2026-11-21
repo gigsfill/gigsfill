@@ -64,6 +64,19 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
   }
+
+  // Wire "Mark Available Dates" (2026-11-21) — the bulk list, next to the
+  // booked-gigs button because that is where the owner put it: *"Also on
+  // Artist Calendar, 'Show All Booked Gigs', let's add a button at the
+  // top..."*. The modal lives in artist-availability-bulk.js.
+  const markAvailBtn = document.getElementById("artistMarkAvailBtn");
+  if (markAvailBtn) {
+    markAvailBtn.addEventListener("click", () => {
+      if (typeof window.openArtistAvailabilityBulk === "function") {
+        window.openArtistAvailabilityBulk();
+      }
+    });
+  }
   
   // Fetch and display artist name in header
   fetch(`/api/artists/${artistId}`, { credentials: 'include' })
