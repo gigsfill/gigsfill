@@ -106,6 +106,26 @@ def artists(db):
 
 # ── helpers ───────────────────────────────────────────────────────────────
 
+def calgig(db, artist_id, date="2027-02-22", venue="TBD"):
+    """A real `artist_external_gigs` row, and its id.
+
+    2026-11-21: `create_showcase` now refuses an `external_gig_id` that is
+    not on the calendar, and takes the showcase's ARTIST from that row --
+    which is the fix for a showcase landing on one artist while its
+    calendar row belonged to another, on an account with two artist
+    profiles. So a test about "the showcase attached to a gig" has to build
+    the gig; before this, three of them passed against an id pointing at
+    nothing, which is not the thing they claim to test.
+    """
+    db.execute(text("""INSERT INTO artist_external_gigs
+                         (artist_id, venue_name, venue_city, date)
+                       VALUES (:a, :v, 'Ventura', :d)"""),
+               {"a": artist_id, "v": venue, "d": date})
+    db.commit()
+    return db.execute(text("SELECT id FROM artist_external_gigs "
+                           "ORDER BY id DESC LIMIT 1")).scalar()
+
+
 def mk(db, user, **over):
     from backend.routes import showcases as sc
     body = {"title": "Spring run", "city": "Ventura", "state": "CA",
@@ -749,12 +769,13 @@ def test_the_deadline_can_be_changed_later(db, artists):
 
 def test_a_showcase_can_be_found_from_its_calendar_gig(db, artists):
     from backend.routes import showcases as sc
-    row = mk(db, artists[0]["user"], external_gig_id=55)
+    gid = calgig(db, artists[0]["artist_id"])
+    row = mk(db, artists[0]["user"], external_gig_id=gid)
     rsvp(db, row["slug"], "a@example.com", answer="yes", party_size=2)
     rsvp(db, row["slug"], "b@example.com", answer="maybe")
     rsvp(db, row["slug"], "c@example.com", answer="no")
 
-    out = sc.showcase_for_external_gig(external_gig_id=55,
+    out = sc.showcase_for_external_gig(external_gig_id=gid,
                                        user=artists[0]["user"], db=db)
     assert out["showcase"]["slug"] == row["slug"]
     assert out["tally"]["yes"]["replies"] == 1
@@ -777,16 +798,19 @@ def test_another_artists_gig_id_reveals_nothing(db, artists):
     """External gig ids are sequential and guessable, so the artist scope
     is the only thing standing between one artist and another's repliers."""
     from backend.routes import showcases as sc
-    mk(db, artists[0]["user"], external_gig_id=77)
-    out = sc.showcase_for_external_gig(external_gig_id=77,
+    gid = calgig(db, artists[0]["artist_id"])
+    mk(db, artists[0]["user"], external_gig_id=gid)
+    out = sc.showcase_for_external_gig(external_gig_id=gid,
                                        user=artists[1]["user"], db=db)
     assert out == {"showcase": None}
 
 
 def test_the_calendar_view_reports_a_closed_window(db, artists):
     from backend.routes import showcases as sc
-    mk(db, artists[0]["user"], external_gig_id=88, rsvp_deadline="2020-01-01")
-    out = sc.showcase_for_external_gig(external_gig_id=88,
+    gid = calgig(db, artists[0]["artist_id"])
+    mk(db, artists[0]["user"], external_gig_id=gid,
+       rsvp_deadline="2020-01-01")
+    out = sc.showcase_for_external_gig(external_gig_id=gid,
                                        user=artists[0]["user"], db=db)
     assert out["closed"] is True
 
@@ -1699,3 +1723,200 @@ def test_the_draft_endpoint_hands_the_dialog_the_contact(db, artists):
     assert "contact" in d
     assert set(d["contact"]) >= {"name", "email", "phone", "fallback"}
     assert d["artist_name"] == "Cannons"
+
+
+# ══ one user, two artists ═══════════════════════════════════════════════
+#
+# 2026-11-21, the owner: *"artist public calendar, show if a gig is a
+# showcase, now it just says TBD."* The styling was already there. What was
+# missing was the join: `_artist_for_user` ran
+# `SELECT id FROM artists WHERE user_id = :u` with no ORDER BY and no LIMIT
+# and read it with `.scalar()`, so on an account with two artist profiles
+# every showcase endpoint acted as an arbitrary one of them.
+#
+# In production that produced showcase #3 (Test Artist New) attached to
+# calendar gig #10 (Fridays Past). Both public endpoints match on
+# `s.external_gig_id = e.id AND s.artist_id = e.artist_id`, so the join
+# silently failed: `showcase_status` came back NULL, the gig rendered on the
+# WRONG artist's public page as a booking at a venue called "TBD", and the
+# right artist's showcase had no date on its own calendar.
+#
+# The lesson is the one CLAUDE.md already records one column over -- a
+# filter reading something its query never supplied looks perfectly correct
+# and matches nothing.
+
+@pytest.fixture
+def two_artists_one_user(db):
+    """One account, two artist profiles. The owner's actual shape."""
+    db.execute(text("INSERT INTO users (first_name, email, password) "
+                    "VALUES ('Both', :e, 'x')"),
+               {"e": f"both-{uuid.uuid4().hex[:8]}@example.com"})
+    uid = db.execute(text("SELECT id FROM users ORDER BY id DESC LIMIT 1")).scalar()
+    ids = []
+    for name in ("First Band", "Second Band"):
+        db.execute(text("INSERT INTO artists (user_id, name, city, state) "
+                        "VALUES (:u, :n, 'Ventura', 'CA')"),
+                   {"u": uid, "n": name})
+        ids.append(db.execute(
+            text("SELECT id FROM artists ORDER BY id DESC LIMIT 1")).scalar())
+    db.commit()
+    return {"user": FakeUser(uid), "first": ids[0], "second": ids[1]}
+
+
+def test_a_showcase_belongs_to_the_artist_whose_gig_it_is(db,
+                                                          two_artists_one_user):
+    """The bug, stated as the invariant it broke.
+
+    The showcase's `artist_id` and its calendar row's `artist_id` MUST
+    agree, because that equality is the entire join both public endpoints
+    use. A disagreement does not error -- it silently stops the gig being
+    recognized as a showcase.
+    """
+    from backend.routes import showcases as sc
+    t = two_artists_one_user
+    # The SECOND artist's calendar gig. The guess returns the first.
+    gid = calgig(db, t["second"], date="2027-03-03")
+    row = sc.create_showcase(
+        payload={"city": "Ventura", "state": "CA", "target_date": "2027-03-03",
+                 "external_gig_id": gid},
+        user=t["user"], db=db)
+    assert row["artist_id"] == t["second"], (
+        "the showcase landed on artist %s; the gig belongs to %s"
+        % (row["artist_id"], t["second"]))
+
+    # And the public join -- the thing that actually failed -- now matches.
+    from backend.routes.artist_external_gigs import public_list_external_gigs
+    pub = public_list_external_gigs(artist_id=t["second"], db=db)
+    mine = [g for g in pub if g["id"] == gid]
+    assert mine, "the gig vanished from its own artist's public calendar"
+    assert mine[0]["showcase_status"] == "gathering", mine[0]
+
+    # The first artist's public calendar must not carry it at all.
+    other = public_list_external_gigs(artist_id=t["first"], db=db)
+    assert gid not in [g["id"] for g in other], (
+        "the gig is on the wrong artist's public calendar")
+
+
+def test_an_explicit_artist_id_is_honored_with_no_calendar_row(
+        db, two_artists_one_user):
+    """A showcase announced before it has a date on the calendar has no gig
+    row to take the artist from, so the caller says which one."""
+    from backend.routes import showcases as sc
+    t = two_artists_one_user
+    row = sc.create_showcase(
+        payload={"city": "Ventura", "window_text": "early July",
+                 "artist_id": t["second"]},
+        user=t["user"], db=db)
+    assert row["artist_id"] == t["second"], row["artist_id"]
+
+
+def test_a_named_artist_on_another_account_is_still_refused(db, artists,
+                                                            two_artists_one_user):
+    """`artist_id` is a request parameter, so it goes through the same
+    access gate as everything else -- naming somebody else's artist must
+    not be a way to write into their calendar."""
+    from backend.routes import showcases as sc
+    with pytest.raises(HTTPException) as e:
+        sc.create_showcase(
+            payload={"city": "Ventura", "window_text": "early July",
+                     "artist_id": artists[0]["artist_id"]},
+            user=two_artists_one_user["user"], db=db)
+    assert status_of(e) == 403, status_of(e)
+
+
+def test_a_gig_that_is_not_on_the_calendar_is_refused(db,
+                                                      two_artists_one_user):
+    """A dangling `external_gig_id` is a showcase pointing at nothing: it
+    can never be recognized as a showcase and `delete_showcase`'s calendar
+    cleanup has nothing to remove."""
+    from backend.routes import showcases as sc
+    with pytest.raises(HTTPException) as e:
+        sc.create_showcase(
+            payload={"city": "Ventura", "target_date": "2027-03-03",
+                     "external_gig_id": 999999},
+            user=two_artists_one_user["user"], db=db)
+    assert status_of(e) == 404, status_of(e)
+
+
+def test_each_artists_showcases_list_separately(db, two_artists_one_user):
+    """Without `?artist_id=` this guessed, so the second artist's Showcases
+    page showed the FIRST artist's showcases -- which reads as the artist's
+    own work having been lost rather than as the wrong question."""
+    from backend.routes import showcases as sc
+    t = two_artists_one_user
+    sc.create_showcase(payload={"city": "Ventura", "window_text": "July",
+                                "artist_id": t["first"], "title": "One"},
+                       user=t["user"], db=db)
+    sc.create_showcase(payload={"city": "Ventura", "window_text": "August",
+                                "artist_id": t["second"], "title": "Two"},
+                       user=t["user"], db=db)
+    first = sc.list_showcases(artist_id=t["first"], user=t["user"], db=db)
+    second = sc.list_showcases(artist_id=t["second"], user=t["user"], db=db)
+    assert [s["title"] for s in first["showcases"]] == ["One"], first
+    assert [s["title"] for s in second["showcases"]] == ["Two"], second
+
+
+def test_the_second_artist_can_open_its_own_showcase(db, two_artists_one_user):
+    """`_artist_for_user()` + `_owned()` 404d a showcase the account really
+    owns, because the guess disagreed with the row -- so the second
+    artist's showcase could not be read, edited, blasted or deleted at
+    all."""
+    from backend.routes import showcases as sc
+    t = two_artists_one_user
+    row = sc.create_showcase(payload={"city": "Ventura", "window_text": "July",
+                                      "artist_id": t["second"]},
+                             user=t["user"], db=db)
+    out = sc.showcase_rsvps(showcase_id=row["id"], user=t["user"], db=db)
+    assert out["showcase"]["id"] == row["id"], out
+
+
+def test_another_accounts_showcase_is_a_404_not_a_403(db, artists,
+                                                      two_artists_one_user):
+    """Showcase ids are sequential and guessable. The old
+    `WHERE id = :i AND artist_id = :a` answered 404 for somebody else's, and
+    reading the row first then refusing with the access gate's 403 would
+    newly confirm to a stranger that an id is real."""
+    from backend.routes import showcases as sc
+    theirs = mk(db, artists[0]["user"])
+    with pytest.raises(HTTPException) as e:
+        sc.showcase_rsvps(showcase_id=theirs["id"],
+                          user=two_artists_one_user["user"], db=db)
+    assert status_of(e) == 404, status_of(e)
+
+
+def test_an_ambiguous_account_is_logged_rather_than_silently_guessed(
+        db, two_artists_one_user, caplog):
+    """The guess stays, because one artist is the normal case and making it
+    an error would break every page that does not send the id. What must
+    not stay is its SILENCE: this bug reached production data and left
+    nothing in the log to find it by.
+
+    Which of the two it picks is deliberately not asserted -- it is a guess
+    either way, and pinning `ORDER BY id ASC` over `DESC` would be pinning
+    an arbitrary choice as though it were a rule. What is asserted is that
+    the request is answered, that the ambiguity is on the record, and that
+    the message says how to avoid it.
+    """
+    import logging
+    from backend.routes import showcases as sc
+    t = two_artists_one_user
+    with caplog.at_level(logging.WARNING, logger="gigsfill.showcases"):
+        out = sc.list_showcases(user=t["user"], db=db)
+    assert out["showcases"] == [], out
+    warned = [r.getMessage() for r in caplog.records
+              if "artist profiles" in r.getMessage()]
+    assert warned, "an ambiguous account was guessed with nothing logged"
+    assert "Pass artist_id" in warned[0], warned[0]
+    assert str(t["user"].id) in warned[0], warned[0]
+
+
+def test_one_artist_still_needs_no_artist_id(db, artists):
+    """The normal account. Every existing page calls these without the
+    parameter, so the fallback has to keep working -- a fix that made the
+    id mandatory would have broken the whole feature for everyone to
+    correct a two-artist edge case."""
+    from backend.routes import showcases as sc
+    row = mk(db, artists[0]["user"], title="Solo account")
+    out = sc.list_showcases(user=artists[0]["user"], db=db)
+    assert [s["title"] for s in out["showcases"]] == ["Solo account"], out
+    assert out["showcases"][0]["id"] == row["id"]

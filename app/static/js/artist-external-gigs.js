@@ -93,7 +93,11 @@
       fetch(`/api/artists/${_artistId}/external-gigs`, { credentials: 'include' })
         .then(r => (r.ok ? r.json() : []))
         .catch(e => { console.warn('[extGigs] load failed:', e); return []; }),
-      fetch('/api/showcases', { credentials: 'include' })
+      /* `?artist_id=` because the server used to guess, and on an
+         account with two artist profiles it guessed wrong -- the second
+         artist's Showcases list showed the FIRST artist's showcases, which
+         reads as the artist's own work having been lost. */
+      fetch(`/api/showcases?artist_id=${_artistId}`, { credentials: 'include' })
         .then(r => (r.ok ? r.json() : {}))
         .catch(() => ({})),
     ]);
@@ -1331,6 +1335,15 @@
         start_time: (document.getElementById('extGigStart') || {}).value || null,
         end_time: (document.getElementById('extGigEnd') || {}).value || null,
         external_gig_id: payload.__gig_id || null,
+        /* Belt and braces beside `external_gig_id`: the server takes the
+           artist from the GIG row, which is authoritative, and falls back
+           to this when a showcase is announced before it has a date. What
+           it must never do again is guess -- a showcase under one artist
+           with its calendar row under another breaks the
+           `s.artist_id = e.artist_id` join both public endpoints use, and
+           the gig then renders on the wrong artist's public page as a
+           booking at a venue called "TBD". */
+        artist_id: _artistId || null,
         // No venue_name. "TBD" is a placeholder in the artist's own
         // calendar row, not a venue, and on the public page it reads as a
         // mistake rather than as "we are still finding a room".

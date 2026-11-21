@@ -156,7 +156,13 @@ def test_the_calendar_fetches_showcases_with_the_gigs():
     fn = src[src.index("async function loadExternalGigs()"):]
     fn = fn[:fn.index("\n  }\n")]
     assert "Promise.all" in fn
-    assert "'/api/showcases'" in fn
+    # 2026-11-21: the call carries `?artist_id=` now. The server used to
+    # guess which of a user's artists was meant, and on a two-artist
+    # account it guessed wrong -- the second artist's calendar got the
+    # FIRST artist's showcases, so no bubble was coloured and the gig read
+    # as an ordinary booking at a venue called "TBD".
+    assert "/api/showcases?artist_id=" in fn, (
+        "the calendar asks for showcases without saying whose")
     assert "_scByGig" in fn
 
 

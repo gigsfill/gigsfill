@@ -61,21 +61,77 @@ def _slug():
 
 
 def _artist_for_user(db, user, artist_id=None):
-    """The artist this request is acting as, and a 403 if it is not theirs."""
+    """The artist this request is acting as, and a 403 if it is not theirs.
+
+    Pass `artist_id` wherever the request knows it. The fallback below is a
+    GUESS, and on an account with more than one artist profile it was a
+    silent wrong answer for every showcase endpoint (2026-11-21): the query
+    had no ORDER BY and no LIMIT and was read with `.scalar()`, so it
+    returned whichever row the engine happened to hand back first.
+
+    What that cost: a showcase created under one artist while the calendar
+    row it points at belonged to another, which breaks the
+    `s.artist_id = e.artist_id` join both public endpoints use -- so the
+    gig appeared on the wrong artist's public page as a booking at a venue
+    called "TBD" -- and `_owned` 404ing a showcase the account really owns,
+    locking the second artist out of editing, blasting or deleting it.
+
+    Still a guess, because one artist is the overwhelming case and making
+    it an error would break every page that does not send the id. But a
+    DETERMINISTIC guess (lowest id, which is the account's first profile),
+    and a logged one, so the next report of this comes with a breadcrumb
+    instead of a shrug.
+    """
     if artist_id is None:
-        artist_id = db.execute(
-            text("SELECT id FROM artists WHERE user_id = :u AND deleted_at IS NULL"),
-            {"u": user.id}).scalar()
-        if not artist_id:
+        mine = db.execute(
+            text("""SELECT id FROM artists
+                     WHERE user_id = :u AND deleted_at IS NULL
+                     ORDER BY id ASC"""),
+            {"u": user.id}).scalars().all()
+        if not mine:
             # A multi-user artist account: the owner row is someone else's.
-            artist_id = db.execute(
+            mine = db.execute(
                 text("""SELECT entity_id FROM entity_users
-                         WHERE user_id = :u AND entity_type = 'artist' LIMIT 1"""),
-                {"u": user.id}).scalar()
+                         WHERE user_id = :u AND entity_type = 'artist'
+                         ORDER BY entity_id ASC"""),
+                {"u": user.id}).scalars().all()
+        if len(mine) > 1:
+            logger.warning(
+                "[Showcase] user %s has %d artist profiles and the request "
+                "named none; acting as artist %s. Pass artist_id.",
+                user.id, len(mine), mine[0])
+        artist_id = mine[0] if mine else None
     if not artist_id:
         raise HTTPException(404, "No artist profile on this account")
     check_artist_access(db, int(artist_id), user.id)
     return int(artist_id)
+
+
+def _owned_showcase(db, showcase_id, user):
+    """`(artist_id, row)` for one showcase, from the SHOWCASE's own artist.
+
+    The replacement for `_artist_for_user()` + `_owned()` at every per-id
+    endpoint. The row already records which artist it belongs to, so there
+    is nothing to guess: read it, then check that this user may act for
+    that artist. `check_artist_access` is the same gate the old pair ended
+    at, so nothing is loosened -- what goes away is the case where the
+    guess disagreed with the row and the account was refused its own
+    showcase.
+    """
+    row = db.execute(
+        text("SELECT * FROM artist_showcases WHERE id = :i"),
+        {"i": showcase_id}).mappings().first()
+    if not row:
+        raise HTTPException(404, "No such showcase")
+    try:
+        check_artist_access(db, int(row["artist_id"]), user.id)
+    except HTTPException:
+        # 404, not the gate's 403. Showcase ids are sequential and
+        # guessable, and the old `WHERE id = :i AND artist_id = :a` pair
+        # answered 404 for somebody else's -- so a 403 here would newly
+        # confirm that an id is real to anyone who tried it.
+        raise HTTPException(404, "No such showcase")
+    return int(row["artist_id"]), row
 
 
 def _past_deadline(row, today=None):
@@ -177,8 +233,15 @@ def _owned(db, artist_id, showcase_id):
 # ─── artist-facing ───────────────────────────────────────────────────────
 
 @router.get("/api/showcases")
-def list_showcases(user=Depends(get_current_user), db=Depends(get_db)):
-    artist_id = _artist_for_user(db, user)
+def list_showcases(artist_id: int = None, user=Depends(get_current_user),
+                   db=Depends(get_db)):
+    """`?artist_id=` so a two-artist account can say which one it means.
+
+    Without it this guessed, and the second artist's Showcases page showed
+    the FIRST artist's showcases -- which reads as the artist's own work
+    having been lost rather than as the wrong question being asked.
+    """
+    artist_id = _artist_for_user(db, user, artist_id)
     rows = db.execute(
         text("SELECT * FROM artist_showcases WHERE artist_id = :a "
              "ORDER BY COALESCE(target_date, '9999') DESC, id DESC"),
@@ -197,7 +260,31 @@ def list_showcases(user=Depends(get_current_user), db=Depends(get_db)):
 @router.post("/api/showcases")
 def create_showcase(payload: dict = Body(...), user=Depends(get_current_user),
                     db=Depends(get_db)):
-    artist_id = _artist_for_user(db, user)
+    # Whose showcase this is, in order of authority (2026-11-21):
+    #
+    #   1. the external gig it is attached to. That row already says which
+    #      artist is playing, and the two MUST agree -- both public
+    #      endpoints join on `s.artist_id = e.artist_id`, so a disagreement
+    #      does not error, it silently stops the gig being recognized as a
+    #      showcase and strands it on the other artist's public calendar as
+    #      a booking at a venue called "TBD". That is how this was found.
+    #   2. an explicit `artist_id` from the caller, for a showcase with no
+    #      calendar row yet.
+    #   3. the guess, for the one-artist account that is the normal case.
+    _ext = int(payload.get("external_gig_id") or 0) or None
+    _named = None
+    if _ext:
+        _named = db.execute(
+            text("SELECT artist_id FROM artist_external_gigs WHERE id = :e"),
+            {"e": _ext}).scalar()
+        if _named is None:
+            raise HTTPException(404, "That date is not on your calendar.")
+    if _named is None:
+        try:
+            _named = int(payload.get("artist_id") or 0) or None
+        except (TypeError, ValueError):
+            _named = None
+    artist_id = _artist_for_user(db, user, _named)
 
     title = (payload.get("title") or "").strip()[:140]
     target_date = (payload.get("target_date") or "").strip()[:10] or None
@@ -258,8 +345,7 @@ def create_showcase(payload: dict = Body(...), user=Depends(get_current_user),
 @router.put("/api/showcases/{showcase_id}")
 def update_showcase(showcase_id: int, payload: dict = Body(...),
                     user=Depends(get_current_user), db=Depends(get_db)):
-    artist_id = _artist_for_user(db, user)
-    _owned(db, artist_id, showcase_id)
+    artist_id, _row = _owned_showcase(db, showcase_id, user)
 
     fields, params = [], {"i": showcase_id, "a": artist_id}
     for key, col, cap in (("title", "title", 140), ("pitch", "pitch", 2000),
@@ -310,8 +396,7 @@ def delete_showcase(showcase_id: int, user=Depends(get_current_user),
     from backend.services import showcase_cleanup
     from backend.routes.artist_external_gigs import remove_flyer_files
 
-    artist_id = _artist_for_user(db, user)
-    row = _owned(db, artist_id, showcase_id)
+    artist_id, row = _owned_showcase(db, showcase_id, user)
     # The RSVPs go too: they were given for this show, and keeping them
     # attached to nothing is a list nobody consented to. So does the date
     # this showcase put on the artist's calendar -- left behind, it read as
@@ -330,8 +415,7 @@ def delete_showcase(showcase_id: int, user=Depends(get_current_user),
 def showcase_rsvps(showcase_id: int, user=Depends(get_current_user),
                    db=Depends(get_db)):
     """Who replied — the artist's own view, and what they show a venue."""
-    artist_id = _artist_for_user(db, user)
-    row = _owned(db, artist_id, showcase_id)
+    artist_id, row = _owned_showcase(db, showcase_id, user)
     rsvps = db.execute(
         text("SELECT * FROM showcase_rsvps WHERE showcase_id = :s "
              "ORDER BY CASE answer WHEN 'yes' THEN 0 WHEN 'maybe' THEN 1 "
@@ -353,13 +437,30 @@ def showcase_for_external_gig(external_gig_id: int,
     the Showcases page. Returns `{"showcase": null}` rather than a 404 when
     there is none: the caller is asking a question, not fetching a thing
     it believes exists.
+
+    The artist comes from the GIG row, not from a guess at which of the
+    user's artists this is (2026-11-21). On a two-artist account the guess
+    returned the wrong one and this answered `null` for a showcase that
+    exists -- so the gig the artist clicked reported no tally at all, which
+    is indistinguishable from "nobody has replied".
     """
-    artist_id = _artist_for_user(db, user)
+    # The SHOWCASE's own artist is the authority, not a guess at which of
+    # the user's artists this is and not the gig row either -- a showcase
+    # whose calendar row was deleted is still the artist's to read.
     row = db.execute(
-        text("SELECT * FROM artist_showcases "
-             "WHERE external_gig_id = :e AND artist_id = :a "
+        text("SELECT * FROM artist_showcases WHERE external_gig_id = :e "
              "ORDER BY id DESC LIMIT 1"),
-        {"e": external_gig_id, "a": artist_id}).mappings().first()
+        {"e": external_gig_id}).mappings().first()
+    if row:
+        try:
+            check_artist_access(db, int(row["artist_id"]), user.id)
+        except HTTPException:
+            # `{"showcase": None}`, not a 403. External gig ids are
+            # sequential and guessable, and who replied to another
+            # artist's showcase is nobody else's business -- including the
+            # fact that there is one.
+            row = None
+    artist_id = int(row["artist_id"]) if row else 0
     if not row:
         return {"showcase": None}
     rsvps = db.execute(
@@ -383,8 +484,7 @@ def venue_pitch_draft(showcase_id: int, user=Depends(get_current_user),
     """The draft, the numbers, and who has already been asked."""
     from backend.services import venue_pitch
 
-    artist_id = _artist_for_user(db, user)
-    row = _owned(db, artist_id, showcase_id)
+    artist_id, row = _owned_showcase(db, showcase_id, user)
     tally = _tally(db, showcase_id)
     artist_name = db.execute(
         text("SELECT name FROM artists WHERE id = :a"), {"a": artist_id}
@@ -419,8 +519,7 @@ def send_venue_pitch(showcase_id: int, request: Request,
     """
     from backend.services import venue_pitch
 
-    artist_id = _artist_for_user(db, user)
-    _owned(db, artist_id, showcase_id)
+    artist_id, _row = _owned_showcase(db, showcase_id, user)
     try:
         return venue_pitch.send_pitch(
             db, artist_id, showcase_id,
@@ -445,8 +544,7 @@ def announce_venue(showcase_id: int, request: Request, payload: dict = Body(...)
     """
     from backend.services import venue_pitch
 
-    artist_id = _artist_for_user(db, user)
-    row = _owned(db, artist_id, showcase_id)
+    artist_id, row = _owned_showcase(db, showcase_id, user)
     try:
         out = venue_pitch.announce_venue(
             db, artist_id, showcase_id,
@@ -485,6 +583,7 @@ CONTACTS_PAGE = 50
 
 @router.get("/api/artist/contacts")
 def get_contacts(q: str = None, limit: int = CONTACTS_PAGE, offset: int = 0,
+                 artist_id: int = None,
                  user=Depends(get_current_user), db=Depends(get_db)):
     """One page of the artist's list, searchable.
 
@@ -495,7 +594,7 @@ def get_contacts(q: str = None, limit: int = CONTACTS_PAGE, offset: int = 0,
     the SAME predicate as the rows so the "showing 50 of 312" line and the
     rows underneath can never disagree.
     """
-    artist_id = _artist_for_user(db, user)
+    artist_id = _artist_for_user(db, user, artist_id)
     try:
         limit = max(1, min(500, int(limit)))
     except (TypeError, ValueError):
@@ -703,8 +802,7 @@ def blast_showcase(showcase_id: int, request: Request, payload: dict = Body(...)
     """
     from backend.services import artist_blast
 
-    artist_id = _artist_for_user(db, user)
-    _owned(db, artist_id, showcase_id)
+    artist_id, _row = _owned_showcase(db, showcase_id, user)
     try:
         ids = payload.get("contact_ids")
         return artist_blast.send_blast(
@@ -726,8 +824,7 @@ def blast_preview(showcase_id: int, user=Depends(get_current_user),
     """
     from backend.services import artist_blast
 
-    artist_id = _artist_for_user(db, user)
-    row = _owned(db, artist_id, showcase_id)
+    artist_id, row = _owned_showcase(db, showcase_id, user)
     people = contacts.mailable_contacts(db, artist_id)
     return {
         "recipients": len(people),

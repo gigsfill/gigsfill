@@ -8,6 +8,24 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-21v (a showcase belongs to an ARTIST, not to whichever of a user's artists came back first):**
+
+  > *"artist public calendar, show if a gig is a showcase, now it just says TBD."*
+
+  The styling was already there — violet, dashed, the word SHOWCASE, on the artist's public profile since 2026-11-11. What was missing was the **join**. `showcases._artist_for_user` ran `SELECT id FROM artists WHERE user_id = :u` with no `ORDER BY` and no `LIMIT`, read with `.scalar()`, so on an account with two artist profiles — the owner has exactly that — all fourteen showcase endpoints acted as an arbitrary one of them.
+
+  Two kinds of damage, and the first is the reported bug. **Creating a showcase** wrote it under the guessed artist while the `artist_external_gigs` row it points at was created under the artist the page was actually on. Both public endpoints match on `s.external_gig_id = e.id AND s.artist_id = e.artist_id`, so the join silently failed: `showcase_status` came back NULL, the gig rendered as an ordinary booking at a venue called **"TBD"**, and the artist whose showcase it was had no date on their own calendar. **And every per-id endpoint** then did `_owned(db, guessed_artist, showcase_id)`, which 404s a showcase the account really owns — so the second artist's showcase could not be read, edited, blasted, pitched or deleted at all.
+
+  **The fix is to stop guessing wherever something authoritative exists.** A request about one showcase takes the artist from that showcase's row (`_owned_showcase`, replacing the `_artist_for_user()` + `_owned()` pair at eight sites). Creating one attached to a calendar gig takes it from the **gig's** row, and a gig id that is not on the calendar is now a 404 rather than a dangling pointer. `GET /api/showcases` and the contacts endpoints take an explicit `?artist_id=`, which the page already knows. The last-resort guess stays — one artist is the normal case and making the id mandatory would break every page that does not send it — but it is now deterministic *and logged*, because this reached production data and left nothing in the log to find it by.
+
+  **Two non-disclosure details preserved.** The old `WHERE id = :i AND artist_id = :a` answered **404** for somebody else's showcase; reading the row first and letting the access gate raise would newly confirm to a stranger that a (sequential, guessable) id is real, so both `_owned_showcase` and the by-gig lookup catch the 403 and answer 404 / `{"showcase": null}`.
+
+  **Production rows repaired** (backed up first): showcase #3 re-pointed from Fridays Past to Test Artist New so it agrees with its gig #10, and external gig #9 deleted — an orphan left behind when a showcase was deleted before `delete_showcase` learned to take the calendar row with it, which had been advertising a nonexistent gig at a venue called "TBD" on a public page since 2026-11-11.
+
+  Three existing tests created a showcase with an `external_gig_id` pointing at **nothing**, so "the showcase attached to a calendar gig" was never actually attached to one; they build the row now (`calgig`). 10 mutants, all caught. One deliberately left out: which of two artists an ambiguous request guesses is arbitrary either way, so pinning `ORDER BY id ASC` over `DESC` would pin arbitrariness as a rule — what has a test is that the ambiguity is logged.
+
+  Worth recording how close this came to being fixed backwards: the first read of the two rows had the columns transposed, and the plan was to re-point the *gig* at the second artist. Re-reading before writing is what caught it — the gig was correct all along, because the gig is created with the page's artist and only the showcase was guessed.
+
 - **2026-11-21u (the venue can INVITE one act to one slot):**
 
   The last Phase 4 piece, and the thing a hand-booking venue does most: *"I want this band on December 1, second slot"* — without a round trip through a question the venue already knows the answer to. `POST /api/venues/{vid}/lineup/invite` → `venue_lineup.invite_to_slot`.
