@@ -2555,7 +2555,13 @@ TEMPLATES = {
 </table>
 {{artists_block}}
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">{{artists_notified}} Funds typically reach their bank within 5&ndash;7 business days of the gig.</p>
-{{review_buttons}}
+<!-- The review ask lives in the slot rows above (2026-11-21). It was a
+     stacked block of buttons here, which on a two-act night the reader
+     had to match back to those rows. Two rules for this comment, both
+     learned the hard way: no variable braces (the renderer substitutes
+     inside comments, so a table of buttons would be injected into a
+     comment -- breaking it and hiding them), and no copy of the link's
+     own label, which made a test counting the links find three. -->
 <a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Calendar</a>
 </td>
 </tr>
@@ -2572,75 +2578,13 @@ TEMPLATES = {
 </table>'''
     },
 
-    "venue_ach_processing": {
-        'subject': 'Bank payment started - {{artist_name}} gig on {{date}}',
-        'body': '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
-<tbody>
-<tr>
-<td style="padding: 40px 20px;">
-<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
-<tbody>
-<tr>
-<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
-</tr>
-<tr>
-<td style="padding: 32px 40px;">
-<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Bank Payment Started</h1>
-<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{venue_name}}, we've started the bank transfer for <strong>{{artist_name}}</strong>'s gig. Bank payments take a few business days to clear &mdash; nothing more is needed from you.</p>
-<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa; border-radius: 6px; margin-bottom: 24px;">
-<tbody>
-<tr>
-<td style="padding: 20px;">
-<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%">
-<tbody>
-<tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 130px;">Artist</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{artist_name}}</td>
-</tr>
-<tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Date</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{date}}</td>
-</tr>
-{{#artist_type}}<tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Type</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{artist_type}}</td>
-</tr>{{/artist_type}}
-{{#band_formats}}<tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
-</tr>{{/band_formats}}
-{{#repertoire}}<tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
-</tr>{{/repertoire}}
-<tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280; font-weight: 600;">Total</td>
-<td style="padding: 6px 0; font-size: 16px; color: #111827; font-weight: bold;">${{total_charged}}</td>
-</tr>
-</tbody>
-</table>
-</td>
-</tr>
-</tbody>
-</table>
-<p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">We'll email you again once it clears. The artist is paid at that point, so please make sure the account has sufficient funds &mdash; a returned payment delays their money.</p>
-{{artists_block}}
-<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Calendar</a>
-</td>
-</tr>
-<tr>
-<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
-<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
-</td>
-</tr>
-</tbody>
-</table>
-</td>
-</tr>
-</tbody>
-</table>'''
-    },
-
+    # "venue_ach_processing" -- the venue's "Bank payment started" email --
+    # was here. Removed 2026-11-21, the owner: *"venue got two emails, only
+    # need the final payment processed one... erase 1, so it doesn't send."*
+    # The settlement email that follows says everything it said, with the
+    # per-act breakdown and the review ask besides. Deleted rather than
+    # orphaned: a template nothing sends is a trap in the admin dropdown,
+    # which now folds in every key this file defines.
     "artist_payout_pending_settlement": {
         'subject': 'Payout scheduled - {{venue_name}} gig on {{date}}',
         'body': '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
@@ -2693,6 +2637,14 @@ TEMPLATES = {
 </tbody>
 </table>
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">This venue paid by bank transfer, which takes a few business days to clear. We send your payout automatically the moment it does &mdash; there's nothing for you to do, and you'll get another email when it's sent.</p>
+<!-- The Rate Venue ask (2026-11-21, the owner: "on the artist emails
+     saying payment is on the way, let's add the Rate Venue button in here
+     too!"). `artist_payment_sent` has carried it since 2026-11-18; this
+     notice reaches an act paid by a bank-transfer venue days earlier.
+     Asked once across the two: `pending_artist_review` skips a key
+     already logged, so whichever email goes first carries it. Renders as
+     nothing when there is nothing left to ask. -->
+{{review_buttons}}
 <a href="https://gigsfill.com/app/artist-book-gigs.html" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Calendar</a>
 </td>
 </tr>

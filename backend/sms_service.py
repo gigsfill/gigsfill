@@ -150,7 +150,6 @@ SMS_TEMPLATES = {
     # the card one. It rides the `venue_payment_charged` PREFERENCE (see
     # `pref_type` on send_sms): that is the toggle the ACH email already
     # uses, and the profile UI offers no switch of its own for this.
-    'venue_ach_processing':      'GigsFill: ${total_charged} bank payment started for {artist_name} gig on {date}. Clears in a few business days.',
 }
 
 

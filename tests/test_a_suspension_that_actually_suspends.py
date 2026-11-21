@@ -1916,7 +1916,13 @@ def test_the_senders_that_mail_a_user_are_a_known_set():
         # templated before that, each with an inline fallback
         "_send_payout_email",
         "_send_transfer_failed_emails",
-        "_send_venue_ach_processing_email",
+        # `_send_venue_ach_processing_email` was here. Removed
+        # 2026-11-21: the owner wanted only the settlement email
+        # ("venue got two emails, only need the final payment
+        # processed one"). What is left of it,
+        # `_record_ach_processing_activity`, writes an Activity
+        # Center row and mails nobody -- so it does not belong in
+        # this list, which is the set of senders that mail a USER.
         "_notify_artists_payout_pending",
         "_send_venue_charged_email",
         # 2026-11-20: the forgotten-draft reminder. Not money, but it

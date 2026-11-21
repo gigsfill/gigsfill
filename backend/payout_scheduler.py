@@ -772,7 +772,18 @@ def process_payouts_now():
                         f"— parent parked in '{ach.CHARGE_PROCESSING}', artist payout "
                         f"held until payment_intent.succeeded"
                     )
-                    _send_venue_ach_processing_email(conn, txn, venue_id)
+                    # The venue's "Bank payment started" email used to go
+                    # here. Removed 2026-11-21, the owner: *"venue got two
+                    # emails, only need the final payment processed one...
+                    # erase 1, so it doesn't send."*
+                    #
+                    # The settlement email that follows carries everything
+                    # it said and more -- the per-act breakdown, the fee
+                    # split and the review ask. The cost, stated because it
+                    # is real: an ACH debit takes a few business days, and
+                    # the venue now hears nothing in that gap. The activity
+                    # row below is what remains of it in-app.
+                    _record_ach_processing_activity(conn, txn, venue_id)
                     _notify_artists_payout_pending(conn, txn_id)
                     continue  # Do NOT transfer to artists yet.
 
@@ -2807,13 +2818,19 @@ def _render_template(conn, template_key, variables, fallback_subject, fallback_b
     return _render_vars(fallback_subject, fallback_body, variables)
 
 
-def _send_venue_ach_processing_email(conn, txn, venue_id):
-    """Tell the venue their bank payment started and is still clearing.
+def _record_ach_processing_activity(conn, txn, venue_id):
+    """An Activity Center row when a bank debit starts clearing.
 
-    2026-09-29 (ACH). Without this the venue gets silence between booking
-    and settlement, having been told elsewhere that payment happens the day
-    after the gig. It also states plainly that the artist is paid only once
-    the debit clears, which is the leverage for keeping the account funded.
+    This was `_send_venue_ach_processing_email`, which also sent the venue
+    a "Bank payment started" email and a matching text. 2026-11-21, the
+    owner: *"venue got two emails, only need the final payment processed
+    one... erase 1, so it doesn't send."*
+
+    The email and the SMS are gone; the activity row is NOT, and that is
+    deliberate for the reason the old comment gave: an activity row is the
+    record of what happened to this venue's money, not a message they
+    subscribed to. It is also now the only thing standing in the days-long
+    gap between an ACH debit starting and clearing.
     """
     try:
         info = conn.execute("""
@@ -2823,70 +2840,15 @@ def _send_venue_ach_processing_email(conn, txn, venue_id):
         """, (txn["gig_id"],)).fetchone()
         if not info:
             return
-        # 2026-11-18: this named the artist off `txn.artist_id`, which is
-        # NULL on every `venue_charge` parent row -- and this email is only
-        # ever sent for a parent. So every ACH venue read "Bank payment
-        # started - Artist gig on ...", literally the word Artist, on a
-        # one-act night as much as a two-act one. Name them from the slots.
+        # `_ga` was imported inside the email block this function used to
+        # have; removing the email took the import with it and left these
+        # two lines referencing a name that no longer existed. Caught by
+        # `tests/test_no_undefined_names.py` -- a NameError here would have
+        # cost the venue its only in-app notice that a bank debit started.
         from backend.services import gig_artists as _ga
         _ach_slots = _ga.slots_on_raw(conn, txn["gig_id"])
-        variables = {
-            # Act type + lineup, like every other gig email (2026-11-15).
-            # priced per lineup it is also WHY this figure is this figure.
-            **_gp.email_lineup_vars(conn, txn["gig_id"], artist_id=txn["artist_id"]),
-            "artists_block": _ga.artists_block(
-                _ach_slots, heading="Who played this date"),
-            "venue_name": _esc(info["venue_name"] or ""),
-            "artist_name": _esc(_ga.name_list(_ach_slots) or "the artist"),
-            "date": info["date"] or "",
-            "total_charged": f"{(txn['venue_charge_cents'] or 0) / 100:.2f}",
-            "venue_id": str(info["vid"] or venue_id),
-            "gig_id": str(info["gig_id"] or ""),
-        }
-        subject, body = _render_template(
-            conn, "venue_ach_processing", variables,
-            f"Bank payment started - {variables['artist_name']} gig on {variables['date']}",
-            f"<p>Your bank payment of ${variables['total_charged']} has started and "
-            f"takes a few business days to clear. We'll email you when it does.</p>",
-        )
-        _delivered = False
-        if _pref_enabled(conn, 'venue', venue_id, 'venue_payment_charged'):
-            settings = _get_smtp_settings(conn)
-            for email in _get_entity_emails(conn, 'venue', venue_id):
-                _send_html_email(settings, email, subject, body)
-                _delivered = True
-        logger.info(f"ACH processing email sent to venue {venue_id} for txn {txn['id']}")
-
-        # The text and the activity row, matching the card path (2026-11-18).
-        # The ACH notices had the email and nothing else, so a venue that
-        # pays by bank got none of what a venue that pays by card gets.
-        # Plain values, not the `_esc`'d ones above: an SMS is not HTML.
         _ach_names = _ga.name_list(_ach_slots) or "the artist"
-        _ach_total = (txn['venue_charge_cents'] or 0) / 100
-        if _delivered:
-            try:
-                from backend.db import SessionLocal as _SLsms
-                from backend.sms_service import (notify_entity as _sms_notify,
-                                                 sms_short_date as _sms_date)
-                _sdb = _SLsms()
-                try:
-                    # `pref_type`: the venue's `venue_payment_charged`
-                    # toggle governs this, exactly as it governs the email
-                    # above. There is no separate switch for it in the UI.
-                    _sms_notify(_sdb, 'venue', venue_id,
-                                'venue_ach_processing', {
-                                    'total_charged': f"{_ach_total:.2f}",
-                                    'artist_name': _ach_names,
-                                    'date': _sms_date(info["date"]),
-                                },
-                                pref_type='venue_payment_charged')
-                finally:
-                    _sdb.close()
-            except Exception as _se:
-                logger.warning(f"ACH processing SMS failed for txn {txn['id']}: {_se}")
-
-        # Not gated on `_delivered`: an activity row is the record of what
-        # happened to this venue's money, not a message it subscribed to.
+        _ach_total = (txn["venue_charge_cents"] or 0) / 100
         try:
             from backend.db import SessionLocal as _SLvn
             from backend.services.notification_service import create_notification as _cn
@@ -2898,18 +2860,17 @@ def _send_venue_ach_processing_email(conn, txn, venue_id):
                         f"Bank payments take a few business days to clear, and "
                         f"{_ach_names} is paid once it does.")
                 for _u in _gaeu(_ndb, "venue", venue_id):
-                    _cn(_ndb, _u["user_id"], "venue_payment_processing",
-                        "Payment Processing", _msg,
-                        gig_id=txn["gig_id"], venue_id=venue_id)
+                    _cn(_ndb, _u["user_id"], "payment_processing",
+                        "Bank payment started", _msg,
+                        gig_id=txn["gig_id"], venue_id=venue_id,
+                        entity_type="venue", entity_id=venue_id)
                 _ndb.commit()
             finally:
                 _ndb.close()
         except Exception as _vne:
             logger.warning(f"ACH processing notification failed for txn {txn['id']}: {_vne}")
     except Exception as e:
-        logger.error(f"ACH processing venue email error: {e}")
-
-
+        logger.error(f"ACH processing activity error: {e}")
 def _notify_artists_payout_pending(conn, parent_txn_id):
     """Tell each artist on an ACH-funded gig that their payout is waiting.
 
@@ -2945,6 +2906,44 @@ def _notify_artists_payout_pending(conn, parent_txn_id):
                 "date": child["date"] or "",
                 "payout": f"{(child['artist_payout_cents'] or 0) / 100:.2f}",
             }
+
+            # Rate Venue, on this email too.
+            #
+            # 2026-11-21, the owner: *"then, on the artist emails saying
+            # payment is on the way, let's add the Rate Venue button in
+            # here too!"*
+            #
+            # `artist_payment_sent` has carried the ask since 2026-11-18;
+            # this one -- the ACH "payout is on its way" notice -- did not,
+            # and for an act paid by a bank-transfer venue it arrives days
+            # earlier. The gig has ended by definition (it is being paid),
+            # which is the rule `pending_artist_review` enforces anyway.
+            #
+            # Asked once, not twice: `pending_artist_review` skips a key
+            # already in `gig_email_log`, so whichever of the two emails
+            # goes out first carries the ask and the other does not.
+            _pa_buttons = ""
+            try:
+                from backend.routes import review_links as _rl_pa
+                _pv_row = conn.execute(
+                    "SELECT venue_id FROM gigs WHERE id = ?",
+                    (child["gig_id"],)).fetchone()
+                _pau_row = conn.execute(
+                    "SELECT user_id FROM artists WHERE id = ?",
+                    (child["artist_id"],)).fetchone()
+                if _pv_row:
+                    _pa_pending = _rl_pa.pending_artist_review(
+                        conn, child["gig_id"], _pv_row[0], child["artist_id"],
+                        _pau_row[0] if _pau_row else None,
+                        venue_name=child["venue_name"])
+                    _pa_buttons = _rl_pa.rate_buttons_html(
+                        [(n, u) for _k, n, u in _pa_pending],
+                        heading="How was the venue? Your review helps other artists.")
+            except Exception as _pae:
+                logger.warning(
+                    f"artist review ask failed for pending payout {child['id']}: {_pae}")
+            variables["review_buttons"] = _pa_buttons
+
             subject, body = _render_template(
                 conn, "artist_payout_pending_settlement", variables,
                 f"Payout scheduled - {variables['venue_name']} gig on {variables['date']}",
@@ -3087,6 +3086,43 @@ def _send_venue_charged_email(conn, txn, venue_id, via_ach=False):
             if a_row:
                 artist_name = a_row["name"]
 
+        # The review ask, on the email that says the money moved
+        # (2026-11-18). It used to be its own email on its own clock --
+        # 12h after the gig ended, which is ~7h BEFORE this charge fires.
+        # One signed token per act, so a link opens on the right artist.
+        # The gig_email_log rows are written only AFTER a successful send
+        # (below), so a transport failure leaves the sweep free to retry.
+        #
+        # Computed BEFORE the per-act block, because that is where the
+        # links now go. 2026-11-21, the owner: *"let's remove the Rate
+        # Fridays Past button, and instead put the Rate Fridays Past in
+        # the Slot area."* `_rv_buttons` is still built: other templates
+        # carry `{{review_buttons}}`, and a variable this sender stops
+        # supplying would reach an inbox as literal text.
+        _rv_pending, _rv_buttons = [], ""
+        _rv_urls = {}
+        try:
+            from backend.routes import review_links as _rl
+            _vu_row = conn.execute("SELECT user_id FROM venues WHERE id = ?",
+                                   (venue_id,)).fetchone()
+            _rv_pending = _rl.pending_venue_reviews(
+                conn, txn["gig_id"], venue_id,
+                _vu_row[0] if _vu_row else None)
+            _rv_buttons = _rl.rate_buttons_html(
+                [(n, u) for _k, n, u in _rv_pending],
+                heading="The night is settled — how did they do?")
+            # artist_id -> url. The key is `venue_review_request:<id>`,
+            # which `pending_venue_reviews` builds and `_already_asked`
+            # reads; parsed here rather than changing that function's
+            # return shape, which three other callers depend on.
+            for _k, _n, _u in _rv_pending:
+                try:
+                    _rv_urls[int(str(_k).rsplit(":", 1)[1])] = _u
+                except (ValueError, IndexError):
+                    continue
+        except Exception as _rve:
+            logger.warning(f"venue review ask failed for txn {txn['id']}: {_rve}")
+
         # Who got what on this one charge (2026-11-18). A multi-act night is
         # ONE venue_charge row with one artist_payout child per act, so the
         # {{pay}} line above is the COMBINED figure -- right as a total,
@@ -3117,6 +3153,10 @@ def _send_venue_charged_email(conn, txn, venue_id, via_ach=False):
                 _c = _paid_cents.get(_vs.get("artist_id"))
                 if _c is not None:
                     _vs["note_text"] = f"${_c / 100:,.2f}"
+                # The Rate Artist link, in the row of the act it rates.
+                _ru = _rv_urls.get(_vs.get("artist_id"))
+                if _ru:
+                    _vs["rate_url"] = _ru
             _artists_block = _ga.artists_block(
                 _vpc_slots, heading="Who played, and what each was paid")
             _act_names = _ga.name_list(_vpc_slots) or artist_name
@@ -3127,26 +3167,6 @@ def _send_venue_charged_email(conn, txn, venue_id, via_ach=False):
                 _artists_notified = f"All {_n_acts} artists have been notified."
         except Exception as _abe:
             logger.warning(f"venue charge artists block failed for txn {txn['id']}: {_abe}")
-
-        # The review ask, on the email that says the money moved
-        # (2026-11-18). It used to be its own email on its own clock --
-        # 12h after the gig ended, which is ~7h BEFORE this charge fires.
-        # One rate button per act, each on its own signed token. The
-        # gig_email_log rows are written only AFTER a successful send
-        # (below), so a transport failure leaves the sweep free to retry.
-        _rv_pending, _rv_buttons = [], ""
-        try:
-            from backend.routes import review_links as _rl
-            _vu_row = conn.execute("SELECT user_id FROM venues WHERE id = ?",
-                                   (venue_id,)).fetchone()
-            _rv_pending = _rl.pending_venue_reviews(
-                conn, txn["gig_id"], venue_id,
-                _vu_row[0] if _vu_row else None)
-            _rv_buttons = _rl.rate_buttons_html(
-                [(n, u) for _k, n, u in _rv_pending],
-                heading="The night is settled — how did they do?")
-        except Exception as _rve:
-            logger.warning(f"venue review ask failed for txn {txn['id']}: {_rve}")
 
         # Audit fix (May 2026 part 5): HTML-escape venue_name/artist_name
         # before they're substituted into the email body — venue can set

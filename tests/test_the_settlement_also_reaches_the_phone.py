@@ -540,10 +540,12 @@ SENDERS = {
     # payout_scheduler, which never touches EmailService
     'venue_payment_charged':     'notify_entity',
     'artist_payment_sent':       'notify_entity',
-    # Same, but gated on the venue_payment_charged PREFERENCE via
-    # `pref_type` -- the profile UI has no switch of its own for it, which
-    # is also true of the ACH email it accompanies.
-    'venue_ach_processing':      'notify_entity',
+    # `venue_ach_processing` was here, gated on the
+    # venue_payment_charged PREFERENCE via `pref_type`. The email and its
+    # text were both removed on 2026-11-21 at the owner's request ("venue
+    # got two emails, only need the final payment processed one"), so
+    # there is no key left to map. `pref_type` itself is still exercised
+    # below with a key that exists.
 }
 
 
@@ -704,7 +706,10 @@ def test_the_cleared_email_carries_the_review_ask(night):
     ps._send_venue_charged_email(conn, txn, 9701, via_ach=True)
 
     body = night.mails[0]["body"]
-    assert "Rate Fifty Proof" in body and "Rate Fridays Past" in body
+    # One "Rate Artist" link per slot row since 2026-11-21, each on its
+    # own token; the act's name is already in the row beside it.
+    assert body.count("Rate Artist") == 2, body[:400]
+    assert "Fifty Proof" in body and "Fridays Past" in body
     assert body.count("/app/review.html?token=") == 2
     # Recorded, so the backstop sweep does not ask a second time.
     keys = sorted(r[0] for r in conn.execute(
@@ -714,57 +719,48 @@ def test_the_cleared_email_carries_the_review_ask(night):
 
 
 # ── the debit STARTING ────────────────────────────────────────────────────
+# Two tests here drove `_send_venue_ach_processing_email`: that the venue's
+# "Bank payment started" notice also texted and logged, and that its text
+# rode the `venue_payment_charged` preference rather than a switch of its
+# own.
+#
+# 2026-11-21, the owner: *"venue got two emails, only need the final
+# payment processed one... erase 1, so it doesn't send."* The email and the
+# text are gone; `_record_ach_processing_activity` keeps the in-app row,
+# which is what this now checks.
+#
+# Worth recording rather than just deleting: an ACH debit takes several
+# business days, and the venue now gets no EMAIL in that gap. The activity
+# row is the only thing standing in it.
 
-def test_the_bank_payment_started_notice_also_texts_and_logs(night):
-    """It had the email and nothing else, so a venue that pays by bank got
-    none of what a venue that pays by card gets."""
+def test_the_debit_starting_leaves_an_activity_row_and_mails_nobody(
+        night, monkeypatch):
+    """What survived the removal, and what must not come back.
+
+    `create_notification` is recorded rather than read back out of the
+    database: it writes through its own `SessionLocal`, which is not this
+    test's connection, so the row would never appear in `conn` however
+    correct the code is. The same shape as `_ensure_pair_messages_table`.
+    """
     import backend.payout_scheduler as ps
+    from backend.services import notification_service as _ns
     conn = night(9016, 96160)
     txn = conn.execute("SELECT * FROM transactions WHERE id = 96160").fetchone()
 
-    ps._send_venue_ach_processing_email(conn, txn, 9701)
+    seen = []
+    monkeypatch.setattr(
+        _ns, "create_notification",
+        lambda db, uid, ntype, title, message, **kw: seen.append(
+            {"uid": uid, "type": ntype, "title": title, "message": message}))
 
-    body = _text_to(night.texts, "6155550101@txt.att.net")
-    assert len(body) == 1, night.texts
-    assert "bank payment started" in body[0]
-    assert "Fifty Proof and Fridays Past" in body[0]
-    # NOT the card wording: nothing has been charged yet.
-    assert "charged" not in body[0]
+    before = len(night.mails)
+    ps._record_ach_processing_activity(conn, txn, 9701)
 
-    rows = _notif(conn, 9016, "venue_payment_processing")
-    assert [r["user_id"] for r in rows] == [9601]
-    assert rows[0]["title"] == "Payment Processing"
-    assert "few business days" in rows[0]["message"]
-
-
-def test_the_started_text_rides_the_charge_preference_not_one_of_its_own(night):
-    """`venue_ach_processing` is not a switch in the profile UI — the ACH
-    EMAIL has always been gated on `venue_payment_charged`, so the text has
-    to be too. Without `pref_type` the lookup would want an
-    `sms_preferences` row for a key the UI never writes, i.e. nobody would
-    ever get one."""
-    import backend.payout_scheduler as ps
-    conn = night(9017, 96170)
-    assert conn.execute(
-        "SELECT COUNT(*) FROM sms_preferences WHERE notification_type = "
-        "'venue_ach_processing'").fetchone()[0] == 0, "no such row exists"
-    txn = conn.execute("SELECT * FROM transactions WHERE id = 96170").fetchone()
-
-    ps._send_venue_ach_processing_email(conn, txn, 9701)
-    assert len(_text_to(night.texts, "6155550101@txt.att.net")) == 1
-
-    # ...and switching THAT toggle off silences it.
-    night.texts.clear()
-    conn.execute("UPDATE sms_preferences SET enabled = 0 WHERE user_id = 9601 "
-                 "AND notification_type = 'venue_payment_charged'")
-    conn.commit()
-    try:
-        ps._send_venue_ach_processing_email(conn, txn, 9701)
-        assert night.texts == []
-    finally:
-        conn.execute("UPDATE sms_preferences SET enabled = 1 WHERE user_id = 9601 "
-                     "AND notification_type = 'venue_payment_charged'")
-        conn.commit()
+    assert len(night.mails) == before, (
+        "the removed 'Bank payment started' email is sending again")
+    assert seen, "the in-app row is gone too, leaving the ACH gap silent"
+    assert "Bank payment started" in seen[0]["title"], seen[0]
+    assert "few business days" in seen[0]["message"], seen[0]["message"]
 
 
 def test_pref_type_defaults_to_the_templates_own_key(fresh, fanout):
@@ -780,15 +776,20 @@ def test_pref_type_defaults_to_the_templates_own_key(fresh, fanout):
         assert svc.send_sms(user_id=9601, phone='615-555-0101', carrier='att',
                             notification_type='venue_gig_booked',
                             variables={'artist_name': 'X'}) is False
-        # ...and pref_type redirects which row decides, not which text is sent.
-        night_text = svc.send_sms(
+        # ...and pref_type redirects which row decides, not which text is
+        # sent. Driven with `venue_gig_booked`, which 9601 has NO
+        # preference row for: it is refused on its own key above and
+        # allowed here, which is the whole behavior. (It used to be driven
+        # with `venue_ach_processing`, whose text was removed on
+        # 2026-11-21 along with the email it accompanied.)
+        redirected = svc.send_sms(
             user_id=9601, phone='615-555-0101', carrier='att',
-            notification_type='venue_ach_processing',
-            variables={'total_charged': '1.00', 'artist_name': 'X',
-                       'date': 'Nov 17'},
+            notification_type='venue_gig_booked',
+            variables={'artist_name': 'X'},
             pref_type='venue_payment_charged')
-        assert night_text is True
-        assert "bank payment started" in fanout[-1]["body"]
+        assert redirected is True, (
+            "pref_type no longer redirects which preference row decides")
+        assert "X" in fanout[-1]["body"], fanout[-1]["body"]
     finally:
         db.close()
 

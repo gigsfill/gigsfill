@@ -8,6 +8,43 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-21b (one settlement email, and the review ask moved into the slot rows):**
+
+  > *"payment happened! venue got two emails, only need the final payment processed one... erase 1, so it doesn't send. 2, let's remove the Rate Fridays Past button, and instead put the Rate Fridays Past in the Slot area. Slot 1 Fridays Past Rate Artist 7:00 PM – 9:00 PM $5.00...keep this simple.....then, on the artist emails saying payment is on the way, let's add the Rate Venue button in here too!"*
+
+  ### The "Bank payment started" email is gone
+
+  `venue_ach_processing` — the template, the sender, and the matching SMS. **The cost, recorded because it is real:** an ACH debit takes several business days, and the venue now gets no *email* in that gap. `_send_venue_ach_processing_email` became `_record_ach_processing_activity`, which keeps the in-app Activity Center row and mails nobody — an activity row is the record of what happened to this venue's money, not a message they subscribed to, and it is now the only thing standing in that gap. If a venue ever asks why a bank payment seems to have vanished, that is the answer.
+
+  Removing it broke **12 tests**, which is the right number: five pinned the template's content, six the SMS and its `pref_type` behavior, and one was mine. The useful one was `test_no_undefined_names`: `_ga` was imported inside the email block, so deleting the email left two lines referencing a name that no longer existed — a `NameError` that would have cost the venue the in-app notice too.
+
+  ### The Rate Artist link moved into the slot row
+
+  It was a `{{review_buttons}}` block in the footer: one stacked "Rate &lt;name&gt;" button per act, so a two-act night gave the venue two buttons to match back to the rows above them. `artists_block` takes an optional `rate_url` per slot now, and the row reads exactly as the owner wrote it:
+
+  ```
+  Slot 1   Fridays Past ⭐ Rate Artist   7:00 PM – 9:00 PM   $5.00
+  Slot 2   Fifty Proof  ⭐ Rate Artist   9:00 PM – 11:00 PM  $10.00
+  ```
+
+  Each link is its own signed token, mapped **by artist_id** — parsed out of `pending_venue_reviews`'s `venue_review_request:<id>` key rather than by position, because by position is how a link ends up opening on the wrong act. The ask is computed before the block that renders it (pinned by a test, since the two are forty lines apart and the wrong order renders every row linkless), and a slot with no URL — already rated, already asked, or open — renders nothing.
+
+  ### The artist's payout notice asks about the venue
+
+  `artist_payout_pending_settlement` carries `{{review_buttons}}` now. `artist_payment_sent` has had it since 2026-11-18, but at a bank-paying venue the pending notice arrives days earlier. **Asked once across the two:** `pending_artist_review` skips a key already in `gig_email_log`, so whichever email goes first carries it — pinned by a test asserting both senders go through that gate and neither mints its own token.
+
+  ### Two hints that lied
+
+  `venue_payment_charged`'s admin hint named `{{gig_date}}` and `{{amount}}`, **neither of which any sender supplies** — exactly the failure CLAUDE.md describes, where a hint tells admin to use something that mails as literal braces. Corrected to the sender's real `variables` dict, and `artist_payout_pending_settlement` got the hint it never had.
+
+  ### A note on the tests, because three versions failed before one worked
+
+  Asserting "this function no longer calls that one" by text failed three ways in a row: a `#`-only comment filter matched `_record_ach_processing_activity`'s own docstring ("This was `_send_venue_ach_processing_email`") and reported the deleted sender alive; `ast.unparse` normalized every quote so string literals stopped matching; and the shared `_code_only` blanks string literals, which is right for its purpose and wrong for assertions about them. The working version asks the **AST** for the set of names a function calls, and uses raw source only for patterns that carry their own syntax. Seventh time this repo has written a test that matched its own prose.
+
+  Also: the HTML comment left in `venue_payment_charged` originally contained the words "Rate Artist", so a test counting the links found three. A template comment must carry neither variable braces (the renderer substitutes inside comments) nor a copy of a label a test counts.
+
+  Doc sections updated: this changelog.
+
 - **2026-11-21a (the preferred emails had been failing since my own patch; Analytics rebuilt; availability is per date):**
 
   ### The emails that did not come through

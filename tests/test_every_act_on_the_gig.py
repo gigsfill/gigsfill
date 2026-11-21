@@ -209,7 +209,11 @@ def _tpl(key):
     "venue_gig_cancelled",       # who is still on the date
     "venue_review_request",      # a rate button per act
     "venue_payment_charged",     # the receipt: who got what
-    "venue_ach_processing",      # the same, while the debit clears
+    # `venue_ach_processing` was here -- the venue's "Bank payment
+    # started" notice. Removed 2026-11-21 at the owner's request ("venue
+    # got two emails, only need the final payment processed one"), so
+    # there is no template left to check. See
+    # tests/test_settlement_emails_ask_once.py.
 ])
 def test_every_venue_gig_email_carries_the_bill(key):
     assert "{{artists_block}}" in _tpl(key)["body"], key
@@ -627,24 +631,6 @@ def test_a_failed_charge_on_a_child_row_still_reaches_that_one_artist(
     assert [m["to"] for m in mail_spy] == ["opener@example.test"]
 
 
-def test_the_ach_email_names_the_acts_instead_of_the_word_artist(night, mail_spy):
-    """It joined `artists` on `txn.artist_id`, NULL on every parent, so every
-    ACH venue read "Bank payment started - Artist gig on ..." -- literally
-    the word Artist -- on a one-act night as much as a two-act one."""
-    import backend.payout_scheduler as ps
-    conn = night(9103)
-    txn = _seed_paid_night(conn, 9103, 95020)
-
-    ps._send_venue_ach_processing_email(conn, txn, 9201)
-
-    assert [m["to"] for m in mail_spy] == ["venue@example.test"]
-    m = mail_spy[0]
-    assert "Fifty Proof and Fridays Past" in m["subject"]
-    assert "Artist gig on" not in m["subject"]
-    assert "Slot 1" in m["body"] and "Slot 2" in m["body"]
-    assert "Fifty Proof" in m["body"] and "Fridays Past" in m["body"]
-
-
 def test_the_charge_receipt_breaks_the_total_out_per_act(night, mail_spy):
     """`{{pay}}` on this email is the COMBINED figure -- right as a total,
     useless as a receipt when two acts split it."""
@@ -909,8 +895,11 @@ def test_the_charge_email_carries_the_ask_and_records_it(night, mail_spy):
     ps._send_venue_charged_email(conn, txn, 9201)
 
     body = mail_spy[0]["body"]
-    assert "The night is settled" in body
-    assert "Rate Fifty Proof" in body and "Rate Fridays Past" in body
+    # One "Rate Artist" link per slot row, each on its own token
+    # (2026-11-21). It used to be "Rate <name>" buttons under a "The night
+    # is settled" heading; the names are already in the rows.
+    assert body.count("Rate Artist") == 2, body[:400]
+    assert "Fifty Proof" in body and "Fridays Past" in body
     assert body.count("/app/review.html?token=") == 2     # a token each
     # Recorded, so the sweep will not ask a second time.
     assert _owes_review(conn, 9250, 9301) and _owes_review(conn, 9250, 9302)
@@ -982,9 +971,19 @@ def test_a_venue_that_switched_off_payment_mail_is_not_marked_either(
     assert not _owes_review(conn, 9290, 9301)
 
 
-@pytest.mark.parametrize("key", ["venue_payment_charged", "artist_payment_sent"])
-def test_both_settlement_templates_have_somewhere_to_put_the_ask(key):
-    assert "{{review_buttons}}" in _tpl(key)["body"], key
+def test_the_artist_settlement_template_has_somewhere_to_put_the_ask():
+    assert "{{review_buttons}}" in _tpl("artist_payment_sent")["body"]
+
+
+def test_the_venue_settlement_template_asks_inside_the_slot_rows():
+    """2026-11-21: the venue's ask moved out of a footer `{{review_buttons}}`
+    block and into each slot row of `{{artists_block}}` -- the owner:
+    *"instead put the Rate Fridays Past in the Slot area"*. On a two-act
+    night the footer gave two stacked buttons the reader had to match back
+    to the slots above them."""
+    body = _tpl("venue_payment_charged")["body"]
+    assert "{{review_buttons}}" not in body, "the footer block is back"
+    assert "{{artists_block}}" in body, "there is nowhere to put the ask"
 
 
 def test_the_artist_template_takes_a_plain_placeholder_not_a_section():
@@ -1180,14 +1179,6 @@ def test_the_artist_payment_email_carries_no_template_markup(night, mail_spy):
     body = mail_spy[0]["body"]
     assert "{{" not in body
     assert "Live Band" in body and "Full Band" in body
-
-
-def test_the_ach_email_carries_no_template_markup(night, mail_spy):
-    import backend.payout_scheduler as ps
-    conn = night(9370)
-    txn = _seed_paid_night(conn, 9370, 96410)
-    ps._send_venue_ach_processing_email(conn, txn, 9201)
-    assert "{{" not in mail_spy[0]["body"]
 
 
 def test_both_halves_of_a_failed_transfer_carry_no_template_markup(

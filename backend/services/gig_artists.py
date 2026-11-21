@@ -214,6 +214,13 @@ def artists_block(slots, highlight_artist_id=None, heading=None):
             if highlight_artist_id is not None and s.get("artist_id") is not None \
                     and int(s["artist_id"]) == int(highlight_artist_id):
                 who += ' <span style="color:#059669;font-size:12px;font-weight:600;">&#9679; this booking</span>'
+            _rate = s.get("rate_url")
+            if _rate:
+                who += (
+                    f' <a href="{_h.escape(str(_rate), quote=True)}" '
+                    f'style="color:#7c3aed;font-size:12px;font-weight:600;'
+                    f'text-decoration:none;white-space:nowrap;">'
+                    f'&#11088; Rate Artist</a>')
             n = _STATUS_NOTE.get(s.get("status"))
             note = (f'<br><span style="color:#b45309;font-size:12px;">{_h.escape(n)}</span>'
                     if n else "")
@@ -227,6 +234,24 @@ def artists_block(slots, highlight_artist_id=None, heading=None):
             f'font-weight:600;white-space:nowrap;vertical-align:top;'
             f'text-align:right;">{_h.escape(str(extra))}</td>'
         ) if extra else ""
+
+        # An optional "Rate Artist" link per row, from `rate_url` on the
+        # slot.
+        #
+        # 2026-11-21, the owner, about the settlement receipt: *"let's
+        # remove the Rate Fridays Past button, and instead put the Rate
+        # Fridays Past in the Slot area. Slot 1 Fridays Past Rate Artist
+        # 7:00 PM - 9:00 PM $5.00...keep this simple."*
+        #
+        # Which is better than the footer block it replaces: on a two-act
+        # night that block was two stacked buttons naming acts the reader
+        # then had to match back to the slots above. Here the ask sits next
+        # to the act it is about.
+        #
+        # Each URL is its own signed token (`review_links`), so the link
+        # opens the review page on the right artist. A slot with no URL --
+        # already rated, already asked, or an open slot -- renders nothing,
+        # which is why this is per slot and not a column heading.
         rows.append(
             f'<tr>'
             f'<td style="padding:6px 10px 6px 0;font-size:13px;color:#6b7280;'
