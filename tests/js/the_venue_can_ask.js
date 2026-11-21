@@ -271,10 +271,15 @@ async function pressAsk(w, btn) {
     // server now refuses.
     openChase(w);
     openChase(w);
+    /* `closest('div')` is the Invite/Ask wrapper now that the row carries
+       both buttons, so walk out to the act's own card -- the bordered box
+       that holds the name. */
+    const card = (b) => b.closest('div[style*="border-radius:7px"]')
+                     || b.parentNode.parentNode;
     check('a re-render keeps saying Asked for the act just asked',
           askButtons(w).length === 1
-          && /Waiting 2/.test(askButtons(w)[0].closest('div').textContent),
-          askButtons(w).map(b => b.closest('div').textContent.trim()).join(' | '));
+          && /Waiting 2/.test(card(askButtons(w)[0]).textContent),
+          askButtons(w).map(b => card(b).textContent.trim()).join(' | '));
   }
 
   // ── and nothing is offered when nobody is waiting ─────────────────────

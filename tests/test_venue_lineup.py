@@ -1799,3 +1799,473 @@ def test_the_ask_button_under_node():
         capture_output=True, text=True, timeout=180)
     assert res.returncode == 0, res.stdout + res.stderr
     assert "FAIL" not in res.stdout, res.stdout
+
+
+# ══ inviting: one act, one slot, no round trip ══════════════════════════
+#
+# 2026-11-21, the last Phase 4 piece. The board could ASK an act whether it
+# was free, and could send an offer to an act that had already said yes.
+# What it could not do is the thing a hand-booking venue does most: *"I
+# want this band on December 1, second slot"*.
+#
+# The design decision these tests are really pinning: an invite is
+# `pick` then `finalize` for ONE act, not a second send path. So the
+# expiry, the `hold_status` guard, the Accept/Decline links, the rotation
+# on a decline and every notification come from code that already exists.
+# A parallel sender would be a second set of all of those, drifting.
+#
+# And: the availability row is written on the act's behalf, so if the send
+# does not happen it has to be deleted again -- left in place it sits on
+# the venue's own board as an act that raised a hand and never did.
+
+def test_an_invite_sends_the_offer_and_books_nothing_yet(db, aztec,
+                                                         monkeypatch):
+    sent = []
+    import backend.services.gig_hold as gh
+    monkeypatch.setattr(gh, "_send_hold_offer_email",
+                        lambda db, **k: sent.append(k))
+    aid = _nudgeable(db, aztec)
+
+    out = vl.invite_to_slot(db, aztec["venue"], aztec["gig"], aid,
+                            aztec["slot_head"])
+    assert out["ok"] is True
+    assert out["artist_id"] == aid and out["slot_id"] == aztec["slot_head"]
+    assert out["expires_at"], out
+
+    # One offer, to that act, about that gig.
+    assert len(sent) == 1, sent
+    assert sent[0]["gig_id"] == aztec["gig"] and sent[0]["artist_id"] == aid
+    assert sent[0]["is_reminder"] is False
+
+    row = db.execute(
+        text("SELECT * FROM gig_waitlist WHERE gig_id = :g AND artist_id = :a"),
+        {"g": aztec["gig"], "a": aid}).mappings().first()
+    # It went through `finalize`, so it is an ordinary hold row now and the
+    # existing machinery owns it.
+    assert row["source"] == "hold"
+    assert row["finalized_at"] and row["offer_token"]
+    assert row["picked_slot_id"] == aztec["slot_head"]
+    # And NOTHING is booked -- the act has not accepted.
+    slot = db.execute(text("SELECT status, artist_id FROM gig_slots WHERE id = :s"),
+                      {"s": aztec["slot_head"]}).mappings().first()
+    assert slot["status"] == "open" and slot["artist_id"] is None, dict(slot)
+
+
+def test_an_invite_does_not_finalize_the_same_acts_other_nights(db, aztec,
+                                                                monkeypatch):
+    """The other half of the filter, and the one the artist filter alone
+    does not cover.
+
+    An act can be picked for several nights at once -- that is the normal
+    shape of a venue planning a month. Inviting them to ONE of those must
+    not also send the offers for the others: the venue has not finished
+    deciding, which is the whole reason `pick` sends nothing.
+    """
+    sent = []
+    import backend.services.gig_hold as gh
+    monkeypatch.setattr(gh, "_send_hold_offer_email",
+                        lambda db, **k: sent.append(k))
+    aid = _nudgeable(db, aztec)
+    # The same act, picked on the OTHER night and not finalized.
+    db.execute(text("""INSERT INTO gig_waitlist (gig_id, artist_id, source,
+                                                 position)
+                       VALUES (:g2, :a, 'availability', 0)"""),
+               {"g2": aztec["gig2"], "a": aid})
+    db.commit()
+    vl.pick(db, aztec["venue"], aztec["gig2"], aid, slot_id=aztec["slot2"])
+    db.commit()
+
+    vl.invite_to_slot(db, aztec["venue"], aztec["gig"], aid,
+                      aztec["slot_head"])
+    assert [s["gig_id"] for s in sent] == [aztec["gig"]], sent
+    other = db.execute(
+        text("""SELECT source, finalized_at, offer_token FROM gig_waitlist
+                 WHERE gig_id = :g AND artist_id = :a"""),
+        {"g": aztec["gig2"], "a": aid}).mappings().first()
+    assert other["source"] == "availability", dict(other)
+    assert other["finalized_at"] is None and other["offer_token"] is None
+
+
+def test_an_invite_does_not_finalize_the_rest_of_the_calendar(db, aztec,
+                                                              monkeypatch):
+    """The reason `finalize` grew an `artist_ids` filter.
+
+    Without it an invite would send every pick the venue happens to be
+    sitting on -- one button turning into a calendar-wide Finalize nobody
+    pressed, which is this feature's single worst failure.
+    """
+    sent = []
+    import backend.services.gig_hold as gh
+    monkeypatch.setattr(gh, "_send_hold_offer_email",
+                        lambda db, **k: sent.append(k))
+    # A pick the venue has made and NOT finalized, on the same night.
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["open"],
+            slot_id=aztec["slot_open"])
+    db.commit()
+    aid = _nudgeable(db, aztec)
+
+    vl.invite_to_slot(db, aztec["venue"], aztec["gig"], aid,
+                      aztec["slot_head"])
+    assert [s["artist_id"] for s in sent] == [aid], sent
+    # The other pick is untouched: still a private note.
+    other = _rows(db, id=961)[0]
+    assert other["source"] == "availability" and other["finalized_at"] is None
+    assert other["offer_token"] is None
+
+
+def test_a_refused_invite_leaves_nothing_behind(db, aztec, monkeypatch):
+    """The row is written on the act's behalf, so a refusal must undo it.
+    Left in place it reads on the venue's own board as an act that marked
+    itself available -- the screen asserting something the act never said.
+
+    Driven through `_why_not_sendable`'s member-availability rule, because
+    that is a refusal that happens INSIDE `finalize`, after the row exists
+    and before anything is flipped. The gates before the row is written are
+    covered by the scoping tests; this is the window in between.
+    """
+    import backend.services.gig_hold as gh
+    sent = []
+    monkeypatch.setattr(gh, "_send_hold_offer_email",
+                        lambda db, **k: sent.append(k))
+    import backend.services.member_availability as ma
+    monkeypatch.setattr(ma, "everyone_off", lambda *a, **k: True)
+    aid = _nudgeable(db, aztec)
+
+    with pytest.raises(vl.LineupError) as e:
+        vl.invite_to_slot(db, aztec["venue"], aztec["gig"], aid,
+                          aztec["slot_head"])
+    assert e.value.status == 409, e.value.status
+    assert "did not go out" in e.value.message, e.value.message
+    assert "line-up is free" in e.value.message, e.value.message
+    assert sent == []
+    left = db.execute(
+        text("""SELECT COUNT(*) FROM gig_waitlist
+                 WHERE gig_id = :g AND artist_id = :a"""),
+        {"g": aztec["gig"], "a": aid}).scalar()
+    assert left == 0, "a refused invite left the act on the venue's board"
+
+
+def test_an_offer_that_was_made_is_not_deleted_when_the_email_fails(
+        db, aztec, monkeypatch):
+    """The opposite case, and the one where cleaning up would be the bug.
+
+    `finalize` commits each offer BEFORE emailing it, precisely so a later
+    failure cannot roll back an email already sent. By the time the
+    transport throws, the row is a LIVE hold offer with a token: the act's
+    own offers banner shows it and `respond_to_hold_offer` will honor it.
+    Deleting it would destroy an offer the venue made and the act may
+    already be looking at.
+    """
+    import backend.services.gig_hold as gh
+
+    def _boom(*a, **k):
+        raise RuntimeError("smtp is on fire")
+    monkeypatch.setattr(gh, "_send_hold_offer_email", _boom)
+    aid = _nudgeable(db, aztec)
+
+    with pytest.raises(vl.LineupError) as e:
+        vl.invite_to_slot(db, aztec["venue"], aztec["gig"], aid,
+                          aztec["slot_head"])
+    # And the venue is told THAT, not "it did not go out".
+    assert "created but sending it failed" in e.value.message, e.value.message
+    assert "do not invite them again" in e.value.message, e.value.message
+
+    row = db.execute(
+        text("""SELECT source, offer_token, finalized_at FROM gig_waitlist
+                 WHERE gig_id = :g AND artist_id = :a"""),
+        {"g": aztec["gig"], "a": aid}).mappings().first()
+    assert row, "a live offer was deleted because its email failed"
+    assert row["source"] == "hold" and row["offer_token"], dict(row)
+
+
+def test_a_slot_taken_in_the_meantime_is_refused_by_name(db, aztec,
+                                                          monkeypatch):
+    """The invite names a slot, so a slot that filled behind the venue's
+    back has to be refused by name rather than quietly redirected to
+    whichever other slot the act happens to fit -- that would book them
+    into a set the venue did not choose.
+
+    A third Full Band slot exists here on purpose: without it the act
+    matches nothing and `_reachable` refuses first, which is a different
+    (earlier, coarser) answer.
+    """
+    sent = []
+    import backend.services.gig_hold as gh
+    monkeypatch.setattr(gh, "_send_hold_offer_email",
+                        lambda db, **k: sent.append(k))
+    db.execute(text("""INSERT INTO gig_slots (id, gig_id, slot_number,
+                              start_time, end_time, pay, status, artist_type,
+                              band_formats, styles)
+                       VALUES (953, 900, 3, '23:00', '23:59', 200, 'open',
+                               'Live Band', 'Full Band', 'Rock')"""))
+    db.execute(text("""UPDATE gig_slots SET status = 'booked', artist_id = 310
+                        WHERE id = :s"""), {"s": aztec["slot_head"]})
+    db.commit()
+    aid = _nudgeable(db, aztec)
+    with pytest.raises(vl.LineupError) as e:
+        vl.invite_to_slot(db, aztec["venue"], aztec["gig"], aid,
+                          aztec["slot_head"])
+    assert "that slot is not open" in e.value.message.lower(), e.value.message
+    assert sent == [], "it sent an offer for a slot it was not asked about"
+    left = db.execute(
+        text("""SELECT COUNT(*) FROM gig_waitlist
+                 WHERE gig_id = :g AND artist_id = :a"""),
+        {"g": aztec["gig"], "a": aid}).scalar()
+    assert left == 0, left
+
+
+def test_an_invite_needs_a_named_slot(db, aztec, monkeypatch):
+    """`pick` resolves an omitted slot when exactly one matches, which is a
+    convenience on a decision already made. Here the whole gesture IS the
+    slot, and guessing it would book an act into a set nobody chose."""
+    sent = []
+    import backend.services.gig_hold as gh
+    monkeypatch.setattr(gh, "_send_hold_offer_email",
+                        lambda db, **k: sent.append(k))
+    aid = _nudgeable(db, aztec)
+    for bad in (None, 0, ""):
+        with pytest.raises(vl.LineupError) as e:
+            vl.invite_to_slot(db, aztec["venue"], aztec["gig"], aid, bad)
+        assert "which slot" in e.value.message.lower(), e.value.message
+    assert sent == []
+    left = db.execute(
+        text("""SELECT COUNT(*) FROM gig_waitlist
+                 WHERE gig_id = :g AND artist_id = :a"""),
+        {"g": aztec["gig"], "a": aid}).scalar()
+    assert left == 0, "a refused invite still wrote a row"
+
+
+def test_an_invite_cannot_offer_a_slot_the_act_does_not_fit(db, aztec,
+                                                            monkeypatch):
+    sent = []
+    import backend.services.gig_hold as gh
+    monkeypatch.setattr(gh, "_send_hold_offer_email",
+                        lambda db, **k: sent.append(k))
+    # A Full Band act, offered the Duo/Trio opener slot.
+    aid = _nudgeable(db, aztec)
+    with pytest.raises(vl.LineupError):
+        vl.invite_to_slot(db, aztec["venue"], aztec["gig"], aid,
+                          aztec["slot_open"])
+    assert sent == []
+
+
+def test_an_invite_cannot_take_a_slot_another_act_is_picked_for(db, aztec,
+                                                                monkeypatch):
+    """Two acts on one slot would both finalize, and the second would be
+    offered a set the first had taken -- an offer the platform cannot
+    honor."""
+    sent = []
+    import backend.services.gig_hold as gh
+    monkeypatch.setattr(gh, "_send_hold_offer_email",
+                        lambda db, **k: sent.append(k))
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    db.commit()
+    aid = _nudgeable(db, aztec)
+    with pytest.raises(vl.LineupError) as e:
+        vl.invite_to_slot(db, aztec["venue"], aztec["gig"], aid,
+                          aztec["slot_head"])
+    assert "already picked" in e.value.message.lower(), e.value.message
+    assert sent == []
+
+
+def test_an_act_already_on_the_board_is_not_invited_twice(db, aztec,
+                                                          monkeypatch):
+    """`gig_waitlist` is `UNIQUE(gig_id, artist_id)` -- the owner's own
+    decision, one slot per act per night. An act that already answered is
+    a Pick, not an invite, and the venue is told which screen to use."""
+    sent = []
+    import backend.services.gig_hold as gh
+    monkeypatch.setattr(gh, "_send_hold_offer_email",
+                        lambda db, **k: sent.append(k))
+    with pytest.raises(vl.LineupError) as e:
+        vl.invite_to_slot(db, aztec["venue"], aztec["gig"], aztec["head"],
+                          aztec["slot_head"])
+    assert e.value.status == 409
+    assert sent == []
+    # And their own row is untouched.
+    assert _rows(db, id=960)[0]["source"] == "availability"
+
+
+def test_an_invite_is_scoped_exactly_like_the_nudge(db, aztec, monkeypatch):
+    """Both reach out to one act about one night, so both answer the same
+    questions through `_reachable`. An invite is the STRONGER gesture --
+    an offer the act can accept -- so widening its reach beyond the
+    nudge's would be the wrong way round.
+    """
+    sent = []
+    import backend.services.gig_hold as gh
+    monkeypatch.setattr(gh, "_send_hold_offer_email",
+                        lambda db, **k: sent.append(k))
+
+    # Not on the preferred roster at all.
+    db.execute(text("""INSERT INTO artists (id, user_id, name, city, state,
+                                            artist_type, band_formats, styles)
+                       VALUES (340, 303, 'A Stranger', 'Shawnee', 'OK',
+                               'Live Band', 'Full Band', 'Rock')"""))
+    db.commit()
+    with pytest.raises(vl.LineupError) as e:
+        vl.invite_to_slot(db, aztec["venue"], aztec["gig"], 340,
+                          aztec["slot_head"])
+    assert "preferred list" in e.value.message, e.value.message
+
+    # Banned.
+    banned = _nudgeable(db, aztec, artist_id=341, name="Banned Act")
+    db.execute(text("""INSERT INTO venue_artist_bans (venue_id, artist_id, reason)
+                       VALUES (:v, :a, 'no')"""),
+               {"v": aztec["venue"], "a": banned})
+    db.commit()
+    with pytest.raises(vl.LineupError):
+        vl.invite_to_slot(db, aztec["venue"], aztec["gig"], banned,
+                          aztec["slot_head"])
+
+    assert sent == []
+    left = db.execute(
+        text("SELECT COUNT(*) FROM gig_waitlist WHERE artist_id IN (340, :b)"),
+        {"b": banned}).scalar()
+    assert left == 0, left
+
+
+def test_a_draft_cannot_be_invited_to(db, aztec, monkeypatch):
+    """The same refusal as the nudge, and the sentence names what the
+    venue was trying to do rather than one generic phrasing for both."""
+    sent = []
+    import backend.services.gig_hold as gh
+    monkeypatch.setattr(gh, "_send_hold_offer_email",
+                        lambda db, **k: sent.append(k))
+    aid = _nudgeable(db, aztec)
+    db.execute(text("UPDATE gigs SET is_draft = 1 WHERE id = :g"),
+               {"g": aztec["gig"]})
+    db.commit()
+    with pytest.raises(vl.LineupError) as e:
+        vl.invite_to_slot(db, aztec["venue"], aztec["gig"], aid,
+                          aztec["slot_head"])
+    assert "draft" in e.value.message.lower(), e.value.message
+    assert "invite them" in e.value.message, e.value.message
+    assert sent == []
+
+
+def test_a_past_or_cancelled_date_cannot_be_invited_to(db, aztec,
+                                                       monkeypatch):
+    sent = []
+    import backend.services.gig_hold as gh
+    monkeypatch.setattr(gh, "_send_hold_offer_email",
+                        lambda db, **k: sent.append(k))
+    aid = _nudgeable(db, aztec)
+    db.execute(text("UPDATE gigs SET status = 'cancelled' WHERE id = :g"),
+               {"g": aztec["gig"]})
+    db.commit()
+    with pytest.raises(vl.LineupError):
+        vl.invite_to_slot(db, aztec["venue"], aztec["gig"], aid,
+                          aztec["slot_head"])
+    db.execute(text("""UPDATE gigs SET status = 'open', date = '2020-01-01'
+                        WHERE id = :g"""), {"g": aztec["gig"]})
+    db.commit()
+    with pytest.raises(vl.LineupError):
+        vl.invite_to_slot(db, aztec["venue"], aztec["gig"], aid,
+                          aztec["slot_head"])
+    assert sent == []
+
+
+def test_another_venues_date_cannot_be_invited_to(db, aztec, monkeypatch):
+    sent = []
+    import backend.services.gig_hold as gh
+    monkeypatch.setattr(gh, "_send_hold_offer_email",
+                        lambda db, **k: sent.append(k))
+    aid = _nudgeable(db, aztec)
+    db.execute(text("""INSERT INTO venues (id, user_id, venue_name, city, state)
+                       VALUES (904, 300, 'Not Theirs', 'Tulsa', 'OK')"""))
+    db.commit()
+    with pytest.raises(vl.LineupError) as e:
+        vl.invite_to_slot(db, 904, aztec["gig"], aid, aztec["slot_head"])
+    assert e.value.status == 403
+    assert sent == []
+
+
+def test_a_suspended_venue_cannot_invite(db, aztec, monkeypatch):
+    """Stronger than the nudge's version of this: an accepted invite is a
+    booking the venue is charged for, which is `post_finalize`'s own
+    obligation."""
+    from fastapi import HTTPException
+    from backend.routes.venue_lineup import post_invite
+    sent = []
+    import backend.services.gig_hold as gh
+    monkeypatch.setattr(gh, "_send_hold_offer_email",
+                        lambda db, **k: sent.append(k))
+    aid = _nudgeable(db, aztec)
+    db.execute(text("""UPDATE venues
+                          SET payment_status = 'suspended',
+                              payment_suspension_reason = 'Payment failed: x'
+                        WHERE id = :v"""), {"v": aztec["venue"]})
+    db.commit()
+    with pytest.raises(HTTPException):
+        post_invite(aztec["venue"],
+                    {"gig_id": aztec["gig"], "artist_id": aid,
+                     "slot_id": aztec["slot_head"]},
+                    user=types.SimpleNamespace(id=300), db=db)
+    assert sent == []
+
+
+def test_the_invite_endpoint_requires_all_three_ids(db, aztec):
+    from fastapi import HTTPException
+    from backend.routes.venue_lineup import post_invite
+    me = types.SimpleNamespace(id=300)
+    for payload in ({"artist_id": 1, "slot_id": 1},
+                    {"gig_id": 1, "slot_id": 1},
+                    {"gig_id": 1, "artist_id": 1}):
+        with pytest.raises(HTTPException) as e:
+            post_invite(aztec["venue"], payload, user=me, db=db)
+        assert e.value.status_code == 400, e.value.status_code
+
+
+def test_an_invited_act_drops_off_the_chase_list(db, aztec, monkeypatch):
+    """They are no longer waiting on anything -- they are holding an offer.
+    Leaving them on the list is how a venue invites the same act twice."""
+    import backend.services.gig_hold as gh
+    monkeypatch.setattr(gh, "_send_hold_offer_email", lambda db, **k: None)
+    aid = _nudgeable(db, aztec)
+    assert aid in [a["artist_id"]
+                   for a in vl.awaiting_reply(db, aztec["venue"], aztec["gig"])]
+    vl.invite_to_slot(db, aztec["venue"], aztec["gig"], aid,
+                      aztec["slot_head"])
+    assert aid not in [a["artist_id"]
+                       for a in vl.awaiting_reply(db, aztec["venue"],
+                                                  aztec["gig"])]
+
+
+def test_an_invited_act_can_accept_through_the_ordinary_door(db, aztec,
+                                                             monkeypatch):
+    """The whole reason an invite is pick-then-finalize: the offer it sends
+    is an ORDINARY hold offer, so `respond_to_hold_offer` books it with no
+    knowledge that a venue invited rather than picked."""
+    import backend.services.gig_hold as gh
+    monkeypatch.setattr(gh, "_send_hold_offer_email", lambda db, **k: None)
+    monkeypatch.setattr(gh, "_notify_venue_accept", lambda *a, **k: None)
+    aid = _nudgeable(db, aztec)
+    # The accept door's own gate, unrelated to the invite: without an
+    # onboarded payout account the booking would land and the transfer
+    # would never happen, so it refuses. Satisfied here so the test is
+    # about the invite.
+    from tests.conftest import create_real_table
+    create_real_table(db, "entity_payment_settings", "venue_tax_settings")
+    db.execute(text("""INSERT INTO entity_payment_settings
+                          (entity_type, entity_id,
+                           stripe_connect_onboarding_complete)
+                       VALUES ('artist', :a, 1)"""), {"a": aid})
+    db.commit()
+    vl.invite_to_slot(db, aztec["venue"], aztec["gig"], aid,
+                      aztec["slot_head"])
+    tok = db.execute(
+        text("""SELECT offer_token FROM gig_waitlist
+                 WHERE gig_id = :g AND artist_id = :a"""),
+        {"g": aztec["gig"], "a": aid}).scalar()
+    assert tok, "the invite sent no token"
+    res = gh.respond_to_hold_offer(db, tok, "accept",
+                                   slot_id=aztec["slot_head"])
+    assert res.get("ok") is True, res
+    db.commit()
+    slot = db.execute(
+        text("SELECT status, artist_id FROM gig_slots WHERE id = :s"),
+        {"s": aztec["slot_head"]}).mappings().first()
+    assert slot["artist_id"] == aid, dict(slot)
+    assert slot["status"] != "open", dict(slot)

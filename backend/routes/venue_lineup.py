@@ -283,3 +283,45 @@ def post_nudge(venue_id: int, data: dict, user=Depends(get_current_user),
         # ours left open -- and a rollback here would undo that release.
         raise _unwrap(e)
     return out
+
+
+@router.post("/api/venues/{venue_id}/lineup/invite")
+def post_invite(venue_id: int, data: dict, user=Depends(get_current_user),
+                db=Depends(get_db)):
+    """Offer one act one slot, without waiting for them to raise a hand.
+
+    2026-11-21, the last Phase 4 piece and the thing a hand-booking venue
+    does most: *"I want this band on December 1, second slot"*. It is
+    `pick` then `finalize` for exactly one act, so the offer it sends is
+    the same offer Finalize sends -- same expiry, same Accept and Decline
+    links, same rotation on a decline.
+
+    `slot_id` is required and never inferred. `pick` resolves an omitted
+    slot when exactly one matches, which is a convenience on a decision
+    the venue has already made; here the whole gesture IS the slot, and
+    guessing it would book an act into a set the venue did not choose.
+
+    Gated, and the gate matters more here than on `post_nudge`: an
+    accepted invite is a booking the venue is charged for, which is
+    `post_finalize`'s own obligation.
+    """
+    check_venue_access(db, venue_id, user.id)
+
+    from backend.services.venue_suspension import block_if_suspended
+    block_if_suspended(db, venue_id, action="invite an act to a date")
+
+    try:
+        gig_id = int(data.get("gig_id"))
+        artist_id = int(data.get("artist_id"))
+        slot_id = int(data.get("slot_id"))
+    except (TypeError, ValueError):
+        raise HTTPException(
+            400, "gig_id, artist_id and slot_id are required.")
+    try:
+        out = vl.invite_to_slot(db, venue_id, gig_id, artist_id, slot_id)
+    except vl.LineupError as e:
+        # No rollback: `invite_to_slot` commits as it goes and undoes its
+        # own row on failure, so there is nothing of ours left open -- and
+        # a rollback here could undo that undo.
+        raise _unwrap(e)
+    return out

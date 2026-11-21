@@ -381,6 +381,68 @@ class NudgeRefused(LineupError):
     route unwraps it the way it already unwraps everything else."""
 
 
+def _reachable(db, venue_id, gig_id, artist_id, refuse, doing):
+    """The gig and the act, or a refusal. Shared by nudge and invite.
+
+    Both gestures reach OUT to one act about one night, so both have to
+    answer the same questions, and the version of this that each one wrote
+    for itself would answer them differently within a month. `doing` only
+    shapes the draft sentence -- the two gestures fail it for the same
+    reason but the venue is doing different things about it.
+
+    Returns `(gig_row, act_row)`, the act row being `awaiting_reply`'s own
+    entry: asking that function for membership is what makes banned,
+    already-answered, already-booked, tombstoned, not-preferred and
+    wrong-type unreachable here for free, rather than six conditions
+    restated in two places and drifting from what the venue was shown.
+    """
+    gig = db.execute(
+        text("""SELECT g.id, g.venue_id, g.date, g.status,
+                       COALESCE(g.is_draft, 0) AS is_draft,
+                       v.venue_name
+                  FROM gigs g JOIN venues v ON v.id = g.venue_id
+                 WHERE g.id = :gid"""),
+        {"gid": gig_id}).mappings().first()
+    if not gig:
+        raise refuse(404, "That date no longer exists.")
+    if int(gig["venue_id"]) != int(venue_id):
+        raise refuse(403, "That date belongs to another venue.")
+    if (gig["status"] or "") == "cancelled":
+        raise refuse(409, "That date has been cancelled.")
+    if str(gig["date"] or "") < venue_today(db, venue_id).isoformat():
+        raise refuse(409, "That date has already passed.")
+    if int(gig["is_draft"] or 0):
+        # An artist cannot SEE a draft -- `block_if_draft` refuses every
+        # artist-facing door for one -- so the email's own link would 404
+        # on arrival.
+        raise refuse(
+            409, f"This date is still a draft, so the act cannot see it "
+                 f"yet. Publish it first and you can {doing}.")
+
+    # The suspension gate is on the ENDPOINTS (`routes.venue_lineup`), not
+    # here, beside `post_finalize`'s and for the same reason: CLAUDE.md
+    # puts it on "an endpoint that commits a venue to paying", and
+    # `tests/test_a_suspension_that_actually_suspends.py` reads that
+    # module's route list to decide whether every obligation door carries
+    # one. A gate hidden one layer down answers the question correctly and
+    # makes the registry unable to see it.
+    candidates = {int(a["artist_id"]): a
+                  for a in awaiting_reply(db, venue_id, gig_id)}
+    act = candidates.get(int(artist_id))
+    if act is None:
+        # Covers every exclusion at once, and the message names the two
+        # likely ones rather than guessing which applied.
+        raise refuse(
+            409, "That act is not waiting on this date any more -- they may "
+                 "have answered already, or they are no longer on your "
+                 "preferred list.")
+    if not act.get("matches_a_slot"):
+        raise refuse(
+            409, "Nothing open on this date matches that act, so they could "
+                 "not be picked even if they said yes.")
+    return gig, act
+
+
 def nudge_for_availability(db, venue_id, gig_id, artist_id):
     """Ask ONE act, by name, whether it can play ONE night.
 
@@ -405,50 +467,8 @@ def nudge_for_availability(db, venue_id, gig_id, artist_id):
     from here, so a transport failure cannot leave a claimed cooldown with
     no email behind it -- the caller clears the claim on its own failure.
     """
-    gig = db.execute(
-        text("""SELECT g.id, g.venue_id, g.date, g.status,
-                       COALESCE(g.is_draft, 0) AS is_draft,
-                       v.venue_name
-                  FROM gigs g JOIN venues v ON v.id = g.venue_id
-                 WHERE g.id = :gid"""),
-        {"gid": gig_id}).mappings().first()
-    if not gig:
-        raise NudgeRefused(404, "That date no longer exists.")
-    if int(gig["venue_id"]) != int(venue_id):
-        raise NudgeRefused(403, "That date belongs to another venue.")
-    if (gig["status"] or "") == "cancelled":
-        raise NudgeRefused(409, "That date has been cancelled.")
-    if str(gig["date"] or "") < venue_today(db, venue_id).isoformat():
-        raise NudgeRefused(409, "That date has already passed.")
-    if int(gig["is_draft"] or 0):
-        # An artist cannot SEE a draft -- `block_if_draft` refuses every
-        # artist-facing door for one -- so asking them to go and mark
-        # themselves available would send them to a page that 404s.
-        raise NudgeRefused(
-            409, "This date is still a draft, so the act cannot see it yet. "
-                 "Publish it first and they will be able to answer.")
-
-    # The suspension gate is on the ENDPOINT (`routes.venue_lineup.
-    # post_nudge`), not here, beside `post_finalize`'s and for the same
-    # reason: CLAUDE.md puts it on "an endpoint that commits a venue to
-    # paying", and `tests/test_a_suspension_that_actually_suspends.py`
-    # reads that module's route list to decide whether every obligation
-    # door carries one. A gate hidden one layer down answers the question
-    # correctly and makes the registry unable to see it.
-    candidates = {int(a["artist_id"]): a
-                  for a in awaiting_reply(db, venue_id, gig_id)}
-    act = candidates.get(int(artist_id))
-    if act is None:
-        # Covers every exclusion at once, and the message says the two
-        # likely ones rather than guessing which applied.
-        raise NudgeRefused(
-            409, "That act is not waiting on this date any more -- they may "
-                 "have answered already, or they are no longer on your "
-                 "preferred list.")
-    if not act.get("matches_a_slot"):
-        raise NudgeRefused(
-            409, "Nothing open on this date matches that act, so they could "
-                 "not be picked even if they said yes.")
+    gig, act = _reachable(db, venue_id, gig_id, artist_id, NudgeRefused,
+                          "ask them about it")
 
     claimed = _claim_nudge(db, venue_id, gig_id, artist_id)
     if not claimed:
@@ -709,12 +729,21 @@ def _nudge_notification(db, gig, act, date_display):
                        act["artist_id"], gig["id"], e)
 
 
-def picks_for_venue(db, venue_id, gig_ids=None):
+def picks_for_venue(db, venue_id, gig_ids=None, artist_ids=None):
     """Every PICKED-but-not-sent row for this venue, soonest gig first.
 
     This is what Finalize is about to act on and what the venue's
     confirmation screen must show, so the two cannot disagree: the route
     shows this list and `finalize` re-reads the same predicate.
+
+    `artist_ids` exists for `invite_to_slot` (2026-11-21), which sends to
+    exactly one act. Without it an invite would have to either re-send
+    every pick the venue happens to be sitting on -- turning one button
+    into a calendar-wide Finalize nobody pressed -- or grow a second send
+    path beside this one. An EMPTY list is treated as "no filter", the
+    same as `gig_ids`, because a caller that computed an empty list and
+    meant "nobody" must not silently get everybody; callers that mean one
+    act always pass that act.
     """
     params = {"vid": venue_id}
     clause = ""
@@ -725,6 +754,12 @@ def picks_for_venue(db, venue_id, gig_ids=None):
             params[f"g{i}"] = g
             keys.append(f":g{i}")
         clause = f" AND w.gig_id IN ({', '.join(keys)})"
+    if artist_ids:
+        akeys = []
+        for i, a in enumerate([int(x) for x in artist_ids]):
+            params[f"a{i}"] = a
+            akeys.append(f":a{i}")
+        clause += f" AND w.artist_id IN ({', '.join(akeys)})"
     return db.execute(
         text(f"""
             SELECT w.id AS waitlist_id, w.gig_id, w.artist_id,
@@ -939,7 +974,157 @@ def _why_not_sendable(db, p, today_iso):
     return None
 
 
-def finalize(db, venue_id, gig_ids=None):
+class InviteRefused(LineupError):
+    """An invite the venue may not send. Same shape as LineupError so the
+    route unwraps it the way it already unwraps everything else."""
+
+
+def invite_to_slot(db, venue_id, gig_id, artist_id, slot_id):
+    """Offer ONE act ONE slot, without waiting for them to raise a hand.
+
+    2026-11-21, the last of the three Phase 4 pieces. The board could ask
+    an act whether it was free (`nudge_for_availability`) and could send an
+    offer to an act that had already said yes (`pick` then `finalize`).
+    What it could not do is the thing a hand-booking venue does most: *"I
+    want this band on December 1, second slot"*, without a round trip
+    through a question the venue already knows the answer to.
+
+    **It is pick-then-finalize, not a new send path.** The availability row
+    the act never created is written here, then `pick` and `finalize` do
+    the rest -- so the expiry window, the `hold_status` guard, the Accept
+    and Decline links, the rotation on a decline and every notification
+    come from code that already exists and is already tested. A second
+    sender would be a second set of those, and the two would drift.
+
+    **Scoped exactly like the nudge**, through `_reachable`: the venue's
+    approved preferred roster, nobody already answering or booked, no
+    banned or tombstoned act, nothing on a draft or a past date. An invite
+    is a stronger gesture than a question -- it is an offer the act can
+    accept -- so widening its reach beyond the nudge's would be the wrong
+    way round. A cold invite is a different feature with different
+    consent, and the blast, which is that feature, is gated off at a
+    `venue_books` venue on purpose.
+
+    **Nothing is left behind.** The row is created on the act's behalf, so
+    if the send does not happen -- the slot filled between the gates and
+    the send, a transport failure -- it is deleted again. Left in place it
+    would sit on the venue's own board as a PICKED availability, which is
+    the screen saying an act raised a hand when it never did.
+
+    Caller does not commit; this commits as it goes, because `finalize`
+    does (each offer is committed before it is emailed so a later failure
+    cannot roll back an email already sent).
+    """
+    gig, act = _reachable(db, venue_id, gig_id, artist_id, InviteRefused,
+                          "invite them")
+    if slot_id in (None, "", 0):
+        raise InviteRefused(
+            400, "Say which slot you are offering them.")
+
+    # Theirs already? Then this is an ordinary pick, and the venue should
+    # see it as one -- the act opted in and the board already lists them.
+    existing = db.execute(
+        text("""SELECT id, source FROM gig_waitlist
+                 WHERE gig_id = :gid AND artist_id = :aid"""),
+        {"gid": gig_id, "aid": artist_id}).mappings().first()
+    if existing:
+        # DEFENSIVE ONLY, and worth saying so rather than leaving the next
+        # reader to hunt for the test that holds it: `_reachable` excludes
+        # anyone who already has a row on this gig, so the only way to
+        # arrive here is a race between that read and this INSERT -- two
+        # venue users inviting the same act at the same moment. Dropping
+        # this branch is an EQUIVALENT mutant for every path a test can
+        # construct; what it changes in production is whether that race
+        # answers with this sentence or with a `UNIQUE(gig_id, artist_id)`
+        # IntegrityError as a 500.
+        raise InviteRefused(
+            409, "That act already has a row on this date -- open it on the "
+                 "Line-up board instead.")
+
+    db.execute(
+        text("""INSERT INTO gig_waitlist
+                    (gig_id, artist_id, source, position, added_post_creation)
+                VALUES (:gid, :aid, 'availability', 0, 1)"""),
+        {"gid": gig_id, "aid": artist_id})
+    db.commit()
+    created_id = db.execute(
+        text("""SELECT id FROM gig_waitlist
+                 WHERE gig_id = :gid AND artist_id = :aid"""),
+        {"gid": gig_id, "aid": artist_id}).scalar()
+
+    try:
+        # Every slot rule is `pick`'s: open, on this gig, one this act can
+        # play, and not already promised to somebody else.
+        pick(db, venue_id, gig_id, artist_id, slot_id=slot_id)
+        db.commit()
+        rep = finalize(db, venue_id, gig_ids=[int(gig_id)],
+                       artist_ids=[int(artist_id)])
+    except Exception:
+        _drop_invite_row(db, created_id)
+        raise
+
+    if not rep.get("sent"):
+        # Two different failures hide behind an empty `sent`, and they want
+        # opposite things done about them.
+        #
+        # A SKIP happened before anything moved: `_why_not_sendable`
+        # refused the row and it is still a bare picked availability, so
+        # the row this call invented has to go.
+        #
+        # An ERROR may have happened AFTER `finalize` flipped the row to
+        # `source='hold'` and committed it -- it commits each offer before
+        # emailing it, precisely so a later failure cannot roll back an
+        # email already sent. That row is a LIVE offer: it has a token, the
+        # act's own offers banner shows it, and `respond_to_hold_offer`
+        # will honor it. Deleting it would destroy an offer the venue made,
+        # so `_drop_invite_row`'s guard refuses, and the venue is told the
+        # truth rather than "it did not go out".
+        _drop_invite_row(db, created_id)
+        survived = db.execute(
+            text("SELECT source, offer_token FROM gig_waitlist WHERE id = :id"),
+            {"id": created_id}).mappings().first()
+        reason = ((rep.get("skipped") or [{}])[0].get("reason")
+                  or (rep.get("errors") or [{}])[0].get("error")
+                  or "something changed on this date")
+        if survived:
+            raise InviteRefused(
+                502, f"The offer was created but sending it failed "
+                     f"({reason}). It is live either way -- the act can see "
+                     f"it in their offers -- so do not invite them again "
+                     f"until you have checked.")
+        raise InviteRefused(409, f"The invite did not go out: {reason}.")
+
+    logger.info("[LINEUP] venue=%s invited artist=%s to gig=%s slot=%s",
+                venue_id, artist_id, gig_id, slot_id)
+    out = dict(rep["sent"][0])
+    out.update({"ok": True, "artist_name": act["artist_name"],
+                "venue_name": gig["venue_name"]})
+    return out
+
+
+def _drop_invite_row(db, waitlist_id):
+    """Undo the row an invite wrote on the act's behalf.
+
+    Only ever the row THIS call created, by id -- never "the row for this
+    gig and artist", which on a retry would delete a real availability the
+    act had meanwhile declared. Guarded on `source='availability'` and
+    `finalized_at IS NULL` so a row that did go out cannot be swept away
+    by a later failure in the same call.
+    """
+    if not waitlist_id:
+        return
+    try:
+        db.execute(
+            text("""DELETE FROM gig_waitlist
+                     WHERE id = :id AND source = 'availability'
+                       AND finalized_at IS NULL"""),
+            {"id": waitlist_id})
+        db.commit()
+    except Exception as e:
+        logger.warning("could not undo invite row %s: %s", waitlist_id, e)
+
+
+def finalize(db, venue_id, gig_ids=None, artist_ids=None):
     """Send the offers for every pick the venue has made. The one moment
     anything goes out.
 
@@ -954,11 +1139,17 @@ def finalize(db, venue_id, gig_ids=None):
     Returns a report with what was sent, what was skipped and why. The
     skipped list is the important half: a Finalize that silently sends
     nine of twelve is the failure this feature cannot have.
+
+    `gig_ids` / `artist_ids` narrow it. `invite_to_slot` passes both, for
+    one act on one night, so that an invite goes through the one send path
+    this feature has rather than a parallel copy of it -- the expiry, the
+    `hold_status` guard, the accept and decline links, the rotation and
+    every notification come from here.
     """
     import secrets
     from backend.services import gig_hold
 
-    picks = picks_for_venue(db, venue_id, gig_ids)
+    picks = picks_for_venue(db, venue_id, gig_ids, artist_ids)
     today_iso = venue_today(db, venue_id).isoformat()
 
     sent, skipped, errors = [], [], []

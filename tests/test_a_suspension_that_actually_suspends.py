@@ -2281,6 +2281,10 @@ LINEUP_GATED = {
     # date free for a venue that cannot currently finalize it, and the act
     # would hear nothing more. Closer to posting a gig than to picking.
     "post_nudge",
+    # Inviting one act to one slot (2026-11-21). This one is `finalize`
+    # itself, for a single act: it sends a real offer the act can accept,
+    # and an accepted offer is a booking the venue is charged for.
+    "post_invite",
 }
 
 LINEUP_UNGATED = {

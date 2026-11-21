@@ -8,6 +8,24 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-21u (the venue can INVITE one act to one slot):**
+
+  The last Phase 4 piece, and the thing a hand-booking venue does most: *"I want this band on December 1, second slot"* — without a round trip through a question the venue already knows the answer to. `POST /api/venues/{vid}/lineup/invite` → `venue_lineup.invite_to_slot`.
+
+  **It is `pick` then `finalize` for one act, not a second send path.** The availability row the act never created is written here, and everything after it comes from code that already exists and is already tested: the expiry window, the `hold_status` guard, the Accept and Decline links, the rotation on a decline, the activity rows. A parallel sender would be a second set of all of those, and the two would drift the first time one was fixed. `finalize` and `picks_for_venue` grew an `artist_ids` filter for this; without it an invite would send **every pick the venue is sitting on**, turning one button into a calendar-wide Finalize nobody pressed. Both halves of that filter have named tests — the artist half, and the gig half (the same act picked on two nights, only one of them invited).
+
+  **Scoped exactly like the nudge**, through the extracted `_reachable`: the venue's approved preferred roster, nobody already answering or booked, no banned or tombstoned act, nothing on a draft or a past date. An invite is the *stronger* gesture — an offer the act can accept — so widening its reach beyond the nudge's would be the wrong way round. A cold invite is a different feature with different consent, and the blast, which is that feature, is gated off at a `venue_books` venue on purpose.
+
+  **The slot is never inferred.** `pick` resolves an omitted slot when exactly one matches, which is a convenience on a decision already made; here the whole gesture IS the slot, so an omitted one is a 400 and a slot that filled in the meantime is refused *by name* rather than quietly re-homed onto whichever other slot the act happens to fit.
+
+  **Nothing is left behind, and nothing live is destroyed** — the pair of failures that want opposite handling. A row refused *before* anything moved (`_why_not_sendable`) is deleted: left in place it sits on the venue's own board as a PICKED availability, the screen asserting an act raised a hand when it never did. A row that `finalize` already flipped to `source='hold'` and **committed** is a live offer with a token — the act's own banner shows it and `respond_to_hold_offer` will honor it — so `_drop_invite_row` refuses (guarded on `source='availability' AND finalized_at IS NULL`, and by id, never by (gig, artist), which on a retry would delete a real availability declared meanwhile), and the venue is told *"the offer was created but sending it failed… do not invite them again until you have checked"* rather than "it did not go out".
+
+  UI: an **Invite** button beside **Ask** on the chase row, with the same slot dropdown the roster rows use for Pick, read at click time. Confirmed first, and routed through `_gmRosterPost` (unlike the nudge, which answers for itself) because an invite moves the act off the chase list and promises a slot — every other row's options change with it, so the panel and the calendar both have to be re-read.
+
+  The suspension gate is on the endpoint, like `post_finalize`'s and `post_nudge`'s, and `post_invite` is in `LINEUP_GATED`. 13 mutants, all caught. The duplicate-row guard is documented as an **equivalent** mutant: `_reachable` already excludes anyone holding a row, so the only way to reach it is a race between that read and the INSERT — what it changes is whether that race answers with a sentence or with a `UNIQUE(gig_id, artist_id)` 500.
+
+  One self-inflicted outage worth recording, because statics are live on save: a scripted edit whose anchor ended in `{` and whose replacement also ended in `{` wrote the `_gmNudge` signature **twice**, leaving `gig-modal.js` syntactically invalid in production until `node --check` caught it. The habit that fixes it is `node --check` after *every* scripted edit to a live static, not after the batch.
+
 - **2026-11-21t (the venue can ASK one act about one night):**
 
   The second of the three Phase 4 pieces (*"i like all of these options"*). `awaiting_reply` says who has not replied; this is the asking, and it is deliberately **one act at a time**. *"Nudge everybody"* is the blast wearing a different hat, and the blast is gated off at a `venue_books` venue because every booking door there answers 409. One act, chosen by name, is the gesture a venue actually makes.

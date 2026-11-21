@@ -2161,20 +2161,24 @@ function _awaitingBlock(data) {
           : '')
       + '</div>'
       + (can
-          ? (askable
-              ? '<button type="button" class="_gig-btn _gig-btn-xs '
-                + '_gig-btn-cyan" style="flex-shrink:0;" '
-                + `onclick="window._gmNudge(${venueId},${gigId},${aid},this)" `
-                + 'title="Email this act and ask whether they can play this '
-                + 'date. Nothing is held and nothing is booked.">'
-                + 'Ask</button>'
-              : '<span style="flex-shrink:0;font-size:0.68rem;'
-                + 'color:var(--text-muted,#64748b);"'
-                + (asked
-                    ? ' title="Already asked about this date. You can ask '
-                      + 'again after 48 hours.">Asked'
-                    : '>No reply yet')
-                + '</span>')
+          ? '<div style="flex-shrink:0;display:flex;align-items:center;'
+            + 'gap:6px;">'
+            + _inviteControl(a, aid, venueId, gigId)
+            + (askable
+                ? '<button type="button" class="_gig-btn _gig-btn-xs '
+                  + '_gig-btn-cyan" '
+                  + `onclick="window._gmNudge(${venueId},${gigId},${aid},this)" `
+                  + 'title="Email this act and ask whether they can play '
+                  + 'this date. Nothing is held and nothing is booked.">'
+                  + 'Ask</button>'
+                : '<span style="font-size:0.68rem;'
+                  + 'color:var(--text-muted,#64748b);"'
+                  + (asked
+                      ? ' title="Already asked about this date. You can ask '
+                        + 'again after 48 hours.">Asked'
+                      : '>No reply yet')
+                  + '</span>')
+            + '</div>'
           : '<span style="flex-shrink:0;font-size:0.68rem;color:#94a3b8;" '
             + 'title="Nothing open on this date matches this act\'s type or '
             + 'line-up, so it could not be picked even if it answered.">'
@@ -2204,6 +2208,46 @@ function _csvA(v) {
     .filter(Boolean).join(', ');
 }
 
+/* Invite: offer this act a slot now, instead of asking whether they are
+ * free and waiting for an answer. The stronger of the two gestures on this
+ * row -- it sends a real offer the act can accept -- so it is the one that
+ * names a slot, and the slot is never inferred.
+ *
+ * The dropdown is the SAME shape the roster rows use for Pick on a
+ * multi-slot night, read at click time rather than bound at render, so a
+ * re-render cannot leave a stale slot id in a handler. One matching slot
+ * needs no dropdown: there is no choice to make.
+ *
+ * Styled quieter than Ask on purpose. Ask is the safe gesture and should
+ * be the easy one; Invite commits the venue to a booking if the act says
+ * yes, which is why the server gates it like posting a gig. */
+function _inviteControl(a, aid, venueId, gigId) {
+  const slots = a.matching_slots || [];
+  if (!slots.length) return '';
+  const read = slots.length === 1
+    ? String(parseInt(slots[0].slot_id, 10) || 0)
+    : `parseInt((document.getElementById('chaseSlot_${aid}')||{}).value,10)||0`;
+  const sel = slots.length === 1 ? '' :
+    '<select id="chaseSlot_' + aid + '" style="background:rgba(255,255,255,0.06);'
+    + 'border:1px solid rgba(255,255,255,0.15);color:var(--text-primary);'
+    + 'border-radius:5px;font-size:0.7rem;padding:2px 5px;">'
+    + slots.map(sl => '<option value="' + (parseInt(sl.slot_id, 10) || 0) + '">'
+        + 'Slot ' + (sl.slot_number || '?')
+        + (sl.start_time ? ' \u00b7 ' + _fmtT(sl.start_time) : '')
+        + '</option>').join('')
+    + '</select>';
+  const one = slots.length === 1
+    ? ' (Slot ' + (slots[0].slot_number || '?')
+      + (slots[0].start_time ? ', ' + _fmtT(slots[0].start_time) : '') + ')'
+    : '';
+  return sel
+    + '<button type="button" class="_gig-btn _gig-btn-xs _gig-btn-violet" '
+    + `onclick="window._gmInvite(${venueId},${gigId},${aid},${read},this)" `
+    + 'title="Offer them this slot now' + one + '. They get a real offer '
+    + 'they can accept, and accepting books them \u2014 so this is the same '
+    + 'commitment as finalizing a pick.">Invite</button>';
+}
+
 let _awaitingOpen = false;
 
 /* Which (gig, act) pairs this page has asked, so a re-render of the panel
@@ -2225,6 +2269,49 @@ const _nudged = new Set();
  * emails, and the second is the one the 48-hour cooldown exists to stop --
  * it would be refused, but the venue would read the refusal as a failure
  * of the ask that DID go. */
+/* Offer one act one slot, now.
+ *
+ * Routed through `_gmRosterPost` and NOT through `_gmNudge`'s own fetch,
+ * which is the opposite choice from the nudge and for the same reason: a
+ * nudge changes nothing the panel shows, while an invite moves the act off
+ * the chase list and onto the night's line-up as a sent offer. Every other
+ * row's options change with it (the slot is now promised), so the panel
+ * and the calendar both have to be re-read -- which is exactly what
+ * `_gmRosterPost` does for Pick.
+ *
+ * Confirmed first. Ask is reversible and says so; this one sends an offer
+ * that, accepted, is a booking the venue is charged for, and there is no
+ * un-send. `gf-modals` is not loaded on both pages that carry this module,
+ * so the confirm is the browser's own -- and the viewer in an artifact
+ * frame is not in play here, this is the app.
+ */
+window._gmInvite = function (venueId, gigId, artistId, slotId, btn) {
+  const sid = parseInt(slotId, 10) || 0;
+  const st = document.getElementById('gigRosterStatus');
+  if (!sid) {
+    if (st) {
+      st.textContent = 'Pick which slot you are offering them first.';
+      st.style.color = '#ef4444';
+    }
+    return;
+  }
+  const name = (btn && btn.closest('div') && btn.closest('div').parentNode
+                && btn.closest('div').parentNode.textContent.trim().split('\n')[0])
+               || 'this act';
+  if (!window.confirm('Send ' + name.slice(0, 40)
+      + ' an offer for this slot?\n\nThey can accept it straight away, and '
+      + 'accepting books them \u2014 the same as finalizing a pick. There '
+      + 'is no un-send.')) {
+    return;
+  }
+  if (btn) { btn.disabled = true; btn.textContent = 'Sending\u2026'; }
+  _gmRosterPost('/api/venues/' + (parseInt(venueId, 10) || 0)
+                + '/lineup/invite',
+                { gig_id: parseInt(gigId, 10) || 0,
+                  artist_id: parseInt(artistId, 10) || 0,
+                  slot_id: sid }, 'Sending the offer');
+};
+
 window._gmNudge = async function (venueId, gigId, artistId, btn) {
   const st = document.getElementById('gigRosterStatus');
   const say = (msg, color) => {
