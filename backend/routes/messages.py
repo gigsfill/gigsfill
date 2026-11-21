@@ -65,10 +65,20 @@ def _ensure_gig_messages_table(db):
         logger.error(f"_ensure_gig_messages_table failed: {e}")
 
 
-def _get_user_role_for_gig(db, gig_id: int, user_id: int):
+def _get_user_role_for_gig(db, gig_id: int, user_id: int, prefer: str = None):
     """
     Returns ('venue', venue_id, name) or ('artist', artist_id, name)
     or raises 403 if the user has no relationship to this gig.
+
+    `prefer` is the side the caller says it is acting as, honored wherever
+    the user really holds it.
+
+    2026-11-21: the same fault `_pair_role` had. This checked the venue
+    first and stopped, so a user who owns the venue AND is booked on the
+    gig as one of their own acts always came back as the venue -- and on
+    this platform that is not hypothetical: the owner's demo account owns
+    Venue Demo and the acts booked there, which is why every message on
+    gigs 463 and 507 rendered as the venue's own.
     """
     try:
         db.rollback()  # clear any stale transaction state before querying
@@ -91,7 +101,14 @@ def _get_user_role_for_gig(db, gig_id: int, user_id: int):
         {"gid": gig_id, "uid": user_id}
     ).mappings().first()
 
-    if venue_row:
+    want = (prefer or "").strip().lower()
+    if want not in ("venue", "artist"):
+        want = None
+
+    # The caller's own answer wins where they hold that side. Only when
+    # they asked for the artist side is the venue row set aside -- and
+    # only if an artist row is actually found below.
+    if venue_row and want != "artist":
         return "venue", venue_row["id"], venue_row["venue_name"]
 
     # Check artist booking on this gig — try gig_slots first (any status), then gigs.artist_id
@@ -209,19 +226,32 @@ def _get_user_role_for_gig(db, gig_id: int, user_id: int):
     if target_row:
         return "artist", target_row["id"], target_row["name"]
 
+    # Asked for the artist side and holds no artist on this gig: they are
+    # still the venue if the row above found one. A preference is a hat,
+    # not an identity claim.
+    if venue_row:
+        return "venue", venue_row["id"], venue_row["venue_name"]
+
     raise HTTPException(403, "You are not a participant in this gig")
 
 
 # ── GET MESSAGE THREAD ─────────────────────────────────────────────────────────
 @router.get("/api/gigs/{gig_id}/messages")
-def get_messages(gig_id: int, artist_id: int = None, user=Depends(get_current_user), db=Depends(get_db)):
-    """Load messages for a gig. If artist_id provided, scopes thread to that artist."""
+def get_messages(gig_id: int, artist_id: int = None, as_side: str = None,
+                 user=Depends(get_current_user), db=Depends(get_db)):
+    """Load messages for a gig. If artist_id provided, scopes thread to that artist.
+
+    `as_side` is which side the reader is sitting on, which decides whose
+    bubbles are "mine". It matters for a user who holds both sides of the
+    same gig -- see `_get_user_role_for_gig`.
+    """
     try:
         _ensure_gig_messages_table(db)
     except Exception as e:
         logger.error(f"get_messages ensure failed for gig {gig_id}: {e}")
     try:
-        role, entity_id, entity_name = _get_user_role_for_gig(db, gig_id, user.id)
+        role, entity_id, entity_name = _get_user_role_for_gig(
+            db, gig_id, user.id, prefer=as_side)
     except HTTPException:
         raise
     except Exception as e:
@@ -267,7 +297,18 @@ def get_messages(gig_id: int, artist_id: int = None, user=Depends(get_current_us
             SELECT m.id, m.sender_user_id, m.sender_type,
                    COALESCE(v.venue_name, a.name, m.sender_name) AS sender_name,
                    m.body, m.is_read, m.created_at,
-                   CASE WHEN m.sender_user_id = :uid THEN 1 ELSE 0 END as is_mine
+                   -- Whose bubble is this? By SIDE, not by user id.
+                   --
+                   -- 2026-11-21: matching on the sender's USER ID meant that a
+                   -- user who holds both sides of a gig saw the whole
+                   -- thread as their own -- every bubble blue, on the
+                   -- right, with no sender name, reading as a monologue.
+                   -- The owner's demo account owns Venue Demo and the acts
+                   -- booked there, so that is exactly how gigs 463 and 507
+                   -- rendered. Same fault, same fix as the pre-booking
+                   -- thread (changelog 2026-11-20y): the account is not
+                   -- the party.
+                   CASE WHEN m.sender_type = :my_side THEN 1 ELSE 0 END as is_mine
             FROM gig_messages m
             LEFT JOIN venues  v ON m.sender_type = 'venue'  AND v.id = m.sender_entity_id
             LEFT JOIN artists a ON m.sender_type = 'artist' AND a.id = m.sender_entity_id
@@ -279,7 +320,8 @@ def get_messages(gig_id: int, artist_id: int = None, user=Depends(get_current_us
               )
             ORDER BY m.created_at ASC
         """),
-        {"gid": gig_id, "uid": user.id, "filter_eid": filter_entity_id}
+        {"gid": gig_id, "uid": user.id, "filter_eid": filter_entity_id,
+         "my_side": role}
     ).mappings().all()
 
     # Gig summary for context header.
@@ -339,7 +381,10 @@ def send_message(request: Request, gig_id: int, data: dict,
     email; without a cap, a malicious user could grief the counterparty's
     inbox or burn through SMTP quota."""
     _ensure_gig_messages_table(db)
-    role, entity_id, sender_name = _get_user_role_for_gig(db, gig_id, user.id)
+    # `as` is the side the sender is writing from, which the page knows and
+    # a lookup cannot when the user holds both ends of the gig.
+    role, entity_id, sender_name = _get_user_role_for_gig(
+        db, gig_id, user.id, prefer=data.get("as"))
 
     body = str(data.get("body", "")).strip()[:3000]
     if not body:
@@ -511,6 +556,7 @@ def send_message(request: Request, gig_id: int, data: dict,
 # ── MARK THREAD AS READ ───────────────────────────────────────────────────────
 @router.put("/api/gigs/{gig_id}/messages/read")
 def mark_read(gig_id: int, last_message_id: int = None, artist_id: int = None,
+              as_side: str = None,
               user=Depends(get_current_user), db=Depends(get_db)):
     """Mark messages in this gig thread as read for the current user.
 
@@ -528,7 +574,8 @@ def mark_read(gig_id: int, last_message_id: int = None, artist_id: int = None,
     except Exception as e:
         logger.error(f"mark_read ensure failed for gig {gig_id}: {e}")
     try:
-        role, entity_id, _name = _get_user_role_for_gig(db, gig_id, user.id)
+        role, entity_id, _name = _get_user_role_for_gig(
+            db, gig_id, user.id, prefer=as_side)
     except HTTPException:
         raise
     except Exception as e:
@@ -553,12 +600,18 @@ def mark_read(gig_id: int, last_message_id: int = None, artist_id: int = None,
         else:
             filter_eid = entity_id
 
-    params = {"gid": gig_id, "uid": user.id, "feid": filter_eid, "lid": last_message_id}
+    params = {"gid": gig_id, "uid": user.id, "feid": filter_eid,
+              "lid": last_message_id, "my_side": role}
     db.execute(
         text("""
             UPDATE gig_messages
             SET is_read = 1
-            WHERE gig_id = :gid AND sender_user_id != :uid AND is_read = 0
+            -- The OTHER side's messages, by `sender_type` (2026-11-21).
+            -- Matching on the sender's user id marked the wrong rows for a user
+            -- who holds both ends of a gig: their own messages went read
+            -- and the ones they had just looked at stayed unread forever,
+            -- so neither badge ever settled.
+            WHERE gig_id = :gid AND sender_type <> :my_side AND is_read = 0
               AND (:lid IS NULL OR id <= :lid)
               AND (:feid IS NULL
                    OR sender_entity_id = :feid
@@ -672,7 +725,18 @@ def get_inbox(artist_id: int = None, venue_id: int = None,
                     -- otherwise the inbox sum ≠ the badge.
                     (SELECT COUNT(*) FROM gig_messages um
                      WHERE um.gig_id = tp.gig_id
-                       AND um.sender_user_id != :uid
+                       -- By side, like the badge above and the pair rows
+                       -- below: one user can hold both ends of a gig.
+                       AND um.sender_type <> CASE
+                             WHEN :venue_id  IS NOT NULL THEN 'venue'
+                             WHEN :artist_id IS NOT NULL THEN 'artist'
+                             WHEN (v.user_id = :uid OR EXISTS (
+                                     SELECT 1 FROM entity_users eu
+                                      WHERE eu.entity_type='venue'
+                                        AND eu.entity_id=v.id
+                                        AND eu.user_id=:uid))
+                                  THEN 'venue'
+                             ELSE 'artist' END
                        AND um.is_read = 0
                        AND (um.sender_entity_id = tp.artist_id
                             OR (um.sender_type='venue' AND (um.target_artist_id = tp.artist_id OR um.target_artist_id IS NULL)))
@@ -1078,6 +1142,8 @@ def unread_count(venue_id: int = None, artist_id: int = None, user=Depends(get_c
     placeholders = ", ".join(f":g{i}" for i in range(len(all_gig_ids)))
     params = {f"g{i}": gid for i, gid in enumerate(all_gig_ids)}
     params["uid"] = user.id
+    params["venue_id"] = venue_id
+    params["artist_id"] = artist_id
 
     # Audit fix (May 2026 part 9): exclude gigs that have been cancelled or
     # deleted entirely from the unread badge — they stick around with stale
@@ -1089,7 +1155,25 @@ def unread_count(venue_id: int = None, artist_id: int = None, user=Depends(get_c
             SELECT COUNT(*) FROM gig_messages gm
             JOIN gigs g ON g.id = gm.gig_id
             WHERE gm.gig_id IN ({placeholders})
-              AND gm.sender_user_id != :uid
+              -- From the OTHER SIDE, by `sender_type`, not "not my user
+              -- id" (2026-11-21). The pre-booking badge was fixed for
+              -- this the day before; the gig badge had the same fault, so
+              -- a venue messaging an act it also owns lit up nothing.
+              -- Which side the reader is on comes from the scope the page
+              -- gave, and otherwise from whether they hold this gig's
+              -- venue.
+              AND gm.sender_type <> CASE
+                    WHEN :venue_id  IS NOT NULL THEN 'venue'
+                    WHEN :artist_id IS NOT NULL THEN 'artist'
+                    WHEN EXISTS (SELECT 1 FROM venues v
+                                  WHERE v.id = g.venue_id
+                                    AND (v.user_id = :uid OR EXISTS (
+                                      SELECT 1 FROM entity_users eu
+                                       WHERE eu.entity_type='venue'
+                                         AND eu.entity_id=v.id
+                                         AND eu.user_id=:uid)))
+                         THEN 'venue'
+                    ELSE 'artist' END
               AND gm.is_read = 0
               AND g.status NOT IN ('cancelled')
         """),

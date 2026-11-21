@@ -110,7 +110,13 @@ def _create_fixture_tables(session):
     session.execute(text("""
         CREATE TABLE artists (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
+            -- Nullable, as production is (2026-11-21). The tombstone in
+            -- `entity_delete.delete_artist` sets `user_id = NULL`, so a
+            -- NOT NULL here made the real delete path untestable: every
+            -- test that drove it died on the constraint instead of
+            -- reaching the behavior. Production has 8 tombstoned artists,
+            -- so the constraint was the fixture's invention.
+            user_id INTEGER,
             name VARCHAR NOT NULL,
             city VARCHAR, state VARCHAR,
             artist_type VARCHAR DEFAULT 'solo',
@@ -136,7 +142,9 @@ def _create_fixture_tables(session):
     session.execute(text("""
         CREATE TABLE venues (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
+            -- Nullable for the same reason as `artists.user_id` above:
+            -- `delete_venue` nulls it when it tombstones.
+            user_id INTEGER,
             venue_name VARCHAR NOT NULL,
             city VARCHAR, state VARCHAR,
             -- Mirrors backend/db.py. absorbs_artist_fee changes which rate

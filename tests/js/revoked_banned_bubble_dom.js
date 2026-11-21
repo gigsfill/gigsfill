@@ -96,7 +96,23 @@ function build(roster) {
       ? roster : []),
   });
   w.apiGetSafe = async () => roster;
-  w.apiPutSafe = async () => ({ ok: true });
+  w.puts = [];
+  w.apiPutSafe = async (url, body) => { w.puts.push({ url: String(url), body: body }); return { ok: true }; };
+  /* `api-globals.js` installs these on every page that carries
+     my-artists.js. Reproduced in the harness rather than evaluated,
+     because that file opens a session-expiry timer and node would never
+     exit (the lesson from tests/js/inbox_table_dom.js). */
+  w.gfMoneyInput = (el) => {
+    var v = String(el.value == null ? '' : el.value).replace(/[^0-9.]/g, '');
+    var dot = v.indexOf('.');
+    if (dot !== -1) v = v.slice(0, dot + 1) + v.slice(dot + 1, dot + 3).replace(/\./g, '');
+    el.value = v;
+  };
+  w.gfBindMoneyInput = (el) => {
+    if (!el || el.dataset.gfMoneyBound === '1') return;
+    el.dataset.gfMoneyBound = '1';
+    el.addEventListener('input', () => w.gfMoneyInput(el));
+  };
   /* The trashcan goes through `showStyledModal`, which lives on the page
      rather than in this file. Stubbed to press the destructive button, so
      the test exercises the handler and not a dialog. */
@@ -256,7 +272,129 @@ function bubbleCount(w, label) {
      /unaffected/i.test(wT.lastModal.body),
      '| ' + (wT.lastModal && wT.lastModal.body || '').slice(0, 200));
 
-  // ── 8. the default view is unchanged ─────────────────────────────────
+  // ── 8. the Rate Artist slot holds its place ──────────────────────────
+  // 2026-11-21, the owner: *"the first two artists have the 'Rate Artist'
+  // button, since they've played a gig. but the new artist Test Artist
+  // New, has not, so doesn't have Rate Artist button, so the other fields
+  // are moved to the right...Keep the place holder for the Rate Artist
+  // button, and either blacken it out... with hover text, "You can't rate
+  // this artist until they've played at your venue.""*
+  //
+  // Rendering nothing let every button to its right slide along, so no two
+  // rows lined up. The eligibility rule is real -- a booked slot on a gig
+  // whose date has passed, which `reviews.has_completed_gig` decides and
+  // the POST enforces -- so the dead twin also answers the question the
+  // gap raised.
+  const wR = build([
+    A({ preferred_id: 21, artist_id: 21, artist_name: 'Has Played',
+        preferred_status: 'approved', gigs_count: 1, has_completed_gig: true,
+        gigs: [{ id: 7, date: '2026-09-01', pay: 200, status: 'booked' }] }),
+    A({ preferred_id: 22, artist_id: 22, artist_name: 'Brand New',
+        preferred_status: 'approved', has_completed_gig: false }),
+  ]);
+  await settle();
+  const cardOf = (name) => Array.from(
+    wR.document.querySelectorAll('#myArtists > div > div'))
+    .find(d => d.textContent.includes(name));
+
+  const played = cardOf('Has Played');
+  const fresh = cardOf('Brand New');
+  ok('an artist who has played gets the live button',
+     !!played.querySelector('button._rateArtistBtn'));
+  ok('an artist who has not gets no live button',
+     !fresh.querySelector('button._rateArtistBtn'));
+  const ph = fresh.querySelector('._rateArtistPlaceholder');
+  ok('but the slot is still there, so the row below lines up', !!ph);
+  ok('it still reads "Rate Artist", so the column is recognisable',
+     ph && /Rate Artist/.test(ph.textContent), ph && ph.textContent);
+  ok('it is blacked out rather than invisible',
+     ph && /background:\s*rgba\(0,\s*0,\s*0/.test(ph.getAttribute('style') || ''),
+     ph && (ph.getAttribute('style') || '').slice(0, 90));
+  ok('it says why it cannot be used',
+     ph && /until they(&#39;|')ve played at your venue/.test(ph.getAttribute('title') || ''),
+     ph && ph.getAttribute('title'));
+  ok('and it is not a button, so it cannot be clicked or tabbed to',
+     ph && ph.tagName.toLowerCase() === 'span');
+
+  // The thing the owner actually noticed: the row AFTER it keeps its
+  // shape. Both action rows hold the same number of slots.
+  const slots = (card) => card.querySelectorAll(
+    'div[onclick] > button, div[onclick] > span').length;
+  ok('both rows hold the same number of action slots',
+     slots(played) === slots(fresh),
+     '| played=' + slots(played) + ' fresh=' + slots(fresh));
+
+  // ── 9. the pay override is ONE money box ─────────────────────────────
+  // 2026-11-21, the owner: *"same page, Override Settings, we have dollar
+  // field and cents field. we changed this earlier today, should we change
+  // this to one text field, limit 2 digits after the decimal, etc...so
+  // it's the same as everywhere else?"*
+  //
+  // And the two boxes saved SEPARATELY, one PUT per field on blur, so
+  // tabbing from dollars to cents stored a half-figure in between.
+  const wO = build([
+    A({ preferred_id: 31, artist_id: 31, artist_name: 'Has An Override',
+        preferred_status: 'approved',
+        pay_dollars_override: 250, pay_cents_override: 50 }),
+    A({ preferred_id: 32, artist_id: 32, artist_name: 'No Override',
+        preferred_status: 'approved' }),
+  ]);
+  await settle();
+  const boxes = Array.from(
+    wO.document.querySelectorAll('#myArtists ._payOverrideBox'));
+  ok('there is ONE pay box per artist, not two',
+     boxes.length === 2 &&
+     wO.document.querySelectorAll('[data-field="pay_cents"]').length === 0,
+     '| boxes=' + boxes.length);
+  ok('an existing override shows as one figure with its cents',
+     boxes[0].value === '250.50', '| ' + JSON.stringify(boxes[0].value));
+  ok('no override shows BLANK, not 0.00',
+     boxes[1].value === '', '| ' + JSON.stringify(boxes[1].value));
+  ok('and the blank box says what blank means',
+     /placeholder/.test(boxes[1].outerHTML) &&
+     /Blank = no override/.test(boxes[1].getAttribute('title') || ''),
+     '| ' + (boxes[1].getAttribute('title') || '').slice(0, 60));
+
+  // The shared two-decimal constraint, not a fourth hand-rolled copy.
+  ok('the box is bound to the shared money constraint',
+     boxes[0].dataset.gfMoneyBound === '1');
+  boxes[0].value = '200.5555';
+  boxes[0].dispatchEvent(new wO.Event('input', { bubbles: true }));
+  ok('so it accepts at most two decimals as you type',
+     boxes[0].value === '200.55', '| ' + boxes[0].value);
+
+  // One PUT carrying BOTH columns.
+  wO.puts.length = 0;
+  await wO.myArtists.savePayOverride(31, '1,250.75');
+  ok('saving sends ONE request', wO.puts.length === 1,
+     '| ' + JSON.stringify(wO.puts));
+  ok('with both columns in it, split by rounding not truncation',
+     wO.puts[0].body.pay_dollars_override === 1250 &&
+     wO.puts[0].body.pay_cents_override === 75,
+     '| ' + JSON.stringify(wO.puts[0].body));
+
+  wO.puts.length = 0;
+  await wO.myArtists.savePayOverride(31, '');
+  ok('clearing the box clears BOTH columns -- that is "no override"',
+     wO.puts[0].body.pay_dollars_override === null &&
+     wO.puts[0].body.pay_cents_override === null,
+     '| ' + JSON.stringify(wO.puts[0].body));
+
+  wO.puts.length = 0;
+  await wO.myArtists.savePayOverride(31, '0');
+  ok('and a typed 0 clears it too, because the override is a FLOOR '
+     + 'applied with max() and zero can never win',
+     wO.puts[0].body.pay_dollars_override === null,
+     '| ' + JSON.stringify(wO.puts[0].body));
+
+  wO.puts.length = 0;
+  await wO.myArtists.savePayOverride(31, '150.999');
+  ok('rounding, not truncating: 150.999 is 151.00, in one place and all',
+     wO.puts[0].body.pay_dollars_override === 151 &&
+     wO.puts[0].body.pay_cents_override === 0,
+     '| ' + JSON.stringify(wO.puts[0].body));
+
+  // ── 10. the default view is unchanged ────────────────────────────────
   const w3 = build(ROSTER);
   await settle();
   const first = text(w3);

@@ -636,6 +636,17 @@ class MyArtists {
       </div>
     `;
 
+    /* The pay-override box gets the same constraint as every other money
+     * field on the platform: at most two decimals, digits and one dot
+     * only, commas on blur and off on focus, and EMPTY STAYS EMPTY --
+     * blank is how a venue clears the override. One definition, in
+     * `api-globals.js`, rather than a fourth hand-rolled copy. Binding is
+     * idempotent, so a re-render cannot double-bind. */
+    if (typeof window.gfBindMoneyInput === 'function') {
+      container.querySelectorAll('._payOverrideBox')
+        .forEach(el => window.gfBindMoneyInput(el));
+    }
+
     // After render: check each Rate Artist button and update label if already reviewed
     if (typeof _checkAndMarkArtistReviewed === 'function') {
       container.querySelectorAll('._rateArtistBtn').forEach(btn => {
@@ -729,8 +740,32 @@ class MyArtists {
     // meant a venue user tabbing through the frequency input silently
     // converted "use venue default" into "no gap required." Blank input
     // stays blank on save (saveOverride below converts '' → null).
-    const payDollars = (artist.pay_dollars_override != null) ? artist.pay_dollars_override : 0;
-    const payCents = String((artist.pay_cents_override != null) ? artist.pay_cents_override : 0).padStart(2, '0');
+    /* ONE money box, like Default Pay and the Pay-by-Lineup cells.
+     *
+     * 2026-11-21, the owner: *"same page, Override Settings, we have
+     * dollar field and cents field. we changed this earlier today, should
+     * we change this to one text field, limit 2 digits after the decimal,
+     * etc...so it's the same as everywhere else?"*
+     *
+     * Yes -- and the two boxes were worse than inconsistent. They saved
+     * SEPARATELY, one PUT per field on blur, so tabbing from dollars to
+     * cents wrote a half-figure: $150.00 typed as "150" then "50" was
+     * stored as $150.00 and then $150.50, and a venue who typed the cents
+     * first briefly had $0.50 as this artist's floor.
+     *
+     * Blank is the only "no override" state worth showing. NULL and 0 are
+     * the same thing to the backend -- the override is a FLOOR, applied
+     * with max() against the gig's pay -- so a 0 in the box was never a
+     * third state, just a confusing way to write nothing. (Contrast the
+     * gig's own pay, where 0 IS a figure: a charity night.) */
+    const _payOvr = (artist.pay_dollars_override != null
+                     || artist.pay_cents_override != null)
+      ? (Number(artist.pay_dollars_override || 0)
+         + Number(artist.pay_cents_override || 0) / 100)
+      : null;
+    const payValue = (_payOvr === null || _payOvr === 0)
+      ? '' : _payOvr.toLocaleString('en-US', { minimumFractionDigits: 2,
+                                               maximumFractionDigits: 2 });
     const freqDays = (artist.frequency_days_override != null) ? artist.frequency_days_override : '';
     const showOverrideChip = (status === 'approved');
     
@@ -776,9 +811,26 @@ class MyArtists {
     const _msgBtn = (artist && artist.preferred_status !== 'banned')
       ? `<button onclick="event.stopPropagation(); if (window.openArtistChatModal) window.openArtistChatModal(${parseInt(this.venueId, 10) || 0}, ${_aid_safe}, '${_aname_a}')" class="btn ghost" style="padding: 3px 10px; font-size: 0.7rem; line-height: 1.4; font-weight: 500; color:#06b6d4; border-color:rgba(6,182,212,0.3);" title="Message this artist — not tied to a gig">Message Artist</button>`
       : '';
+    /* Rate Artist, or a dead copy of it holding the same space.
+     *
+     * 2026-11-21, the owner: *"the first two artists have the 'Rate
+     * Artist' button, since they've played a gig. but the new artist Test
+     * Artist New, has not, so doesn't have Rate Artist button, so the
+     * other fields are moved to the right...Keep the place holder for the
+     * Rate Artist button, and either blacken it out or have the space just
+     * empty. blackened out would look better. with hover text, 'You can't
+     * rate this artist until they've played at your venue.'"*
+     *
+     * Rendering nothing let every button to its right slide along, so no
+     * two rows lined up. A disabled twin keeps the row rigid AND answers
+     * the question the gap raised -- the eligibility rule is real
+     * (`reviews.has_completed_gig`, which the POST enforces), so saying
+     * why beats leaving a hole. `disabled` plus `pointer-events` on the
+     * title, because a disabled button swallows hover in some browsers
+     * and the tooltip is the whole point of showing it. */
     const _canRate = (artist && artist.has_completed_gig === true)
       ? `<button onclick="event.stopPropagation(); openReviewModal({ artistId: ${_aid_safe}, artistName: '${_aname_a}' })" class="btn ghost _rateArtistBtn" data-artist-id="${_aid_safe}" style="padding: 3px 10px; font-size: 0.7rem; line-height: 1.4; font-weight: 500; color:#f59e0b; border-color:rgba(245,158,11,0.3);" title="Leave a review for this artist">Rate Artist</button>`
-      : '';
+      : `<span class="_rateArtistPlaceholder" title="You can&#39;t rate this artist until they&#39;ve played at your venue." style="display:inline-flex; align-items:center; padding: 3px 10px; font-size: 0.7rem; line-height: 1.4; font-weight: 500; border-radius: 6px; background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.07); color: rgba(255,255,255,0.22); cursor: not-allowed; white-space: nowrap; user-select: none;">Rate Artist</span>`;
     const _city_h  = _ma_esc(artist.artist_city || '');
     const _state_h = _ma_esc(artist.artist_state || '');
     return `
@@ -796,17 +848,12 @@ class MyArtists {
             <div style="display: flex; align-items: center; gap: 4px;">
               <span style="font-size: 0.75rem; color: var(--text-muted);">Pay:</span>
               <span style="color: var(--text-muted); font-size: 0.8rem;">$</span>
-              <input type="text" value="${payDollars}" data-pref-id="${artist.preferred_id}" data-field="pay_dollars"
-                title="$0.00 = no override (this artist earns the gig's default pay). Set higher if you want to guarantee this artist more than the gig's typical pay — the override is a FLOOR, not a fixed rate, so if the gig pays more the artist still gets the higher amount."
-                onblur="myArtists.saveOverride(${artist.preferred_id}, 'pay_dollars_override', this.value.replace(/,/g,''))"
+              <input type="text" inputmode="decimal" value="${payValue}" placeholder="—"
+                class="_payOverrideBox" data-pref-id="${artist.preferred_id}" data-field="pay_override"
+                title="Blank = no override (this artist earns the gig's pay). Set a figure to guarantee this artist more than the gig's typical pay — the override is a FLOOR, not a fixed rate, so if the gig pays more the artist still gets the higher amount."
+                onblur="myArtists.savePayOverride(${artist.preferred_id}, this.value)"
                 onkeypress="if(event.key==='Enter'){this.blur()}"
-                style="width: 52px; padding: 3px 6px; background: rgba(21,27,40,0.8); border: 1px solid rgba(99,91,255,0.3); border-radius: 4px; color: white; font-size: 0.8rem; text-align: right;">
-              <span style="color: var(--text-muted); font-size: 0.8rem;">.</span>
-              <input type="text" value="${payCents}" maxlength="2" data-pref-id="${artist.preferred_id}" data-field="pay_cents"
-                title="$0.00 = no override (this artist earns the gig's default pay). Set higher if you want to guarantee this artist more than the gig's typical pay — the override is a FLOOR, not a fixed rate, so if the gig pays more the artist still gets the higher amount."
-                onblur="myArtists.saveOverride(${artist.preferred_id}, 'pay_cents_override', this.value)"
-                onkeypress="if(event.key==='Enter'){this.blur()}"
-                style="width: 28px; padding: 3px 4px; background: rgba(21,27,40,0.8); border: 1px solid rgba(99,91,255,0.3); border-radius: 4px; color: white; font-size: 0.8rem; text-align: center;">
+                style="width: 76px; padding: 3px 6px; background: rgba(21,27,40,0.8); border: 1px solid rgba(99,91,255,0.3); border-radius: 4px; color: white; font-size: 0.8rem; text-align: right;">
             </div>
             <div style="width: 1px; height: 16px; background: rgba(99,91,255,0.25);"></div>
             <div style="display: flex; align-items: center; gap: 4px;">
@@ -933,6 +980,57 @@ class MyArtists {
         ` : ''}
       </div>
     `;
+  }
+
+  async savePayOverride(preferredId, raw) {
+    /* Both columns in ONE request. The two-box version sent one PUT per
+     * field on blur, so tabbing between them stored a half-figure for as
+     * long as it took to fill the second box.
+     *
+     * The split is the same arithmetic as `venues.split_default_pay`:
+     * round, never truncate, or "150.999" lands as 150.99 in one place and
+     * 151.00 in another. Blank clears BOTH columns, which is what "no
+     * override" is. */
+    const clean = String(raw == null ? '' : raw).replace(/,/g, '').trim();
+    let dollars = null, cents = null;
+    if (clean !== '' && clean !== '.') {
+      const n = Number(clean);
+      if (!isNaN(n) && n > 0) {
+        const total = Math.round(n * 100);
+        dollars = Math.floor(total / 100);
+        cents = total % 100;
+      } else {
+        // 0 and nonsense both mean "no override": the backend applies the
+        // override with max(), so zero can never win against a gig's pay.
+        dollars = null; cents = null;
+      }
+    }
+    try {
+      const payload = { pay_dollars_override: dollars,
+                        pay_cents_override: cents };
+      if (window.apiPutSafe) {
+        await window.apiPutSafe(
+          `/api/preferred-artists/${preferredId}/override`, payload);
+      } else {
+        const r = await fetch(`/api/preferred-artists/${preferredId}/override`, {
+          method: 'PUT', credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload) });
+        if (!r.ok) throw new Error(await r.text());
+      }
+      const artist = this.artists.find(a => a.preferred_id === preferredId);
+      if (artist) {
+        artist.pay_dollars_override = dollars;
+        artist.pay_cents_override = cents;
+      }
+    } catch (e) {
+      console.error('Failed to save pay override:', e);
+      if (window.showErrorModal) {
+        window.showErrorModal('Save Failed',
+          (e && e.message) ? `Could not save that pay override: ${e.message}`
+                           : 'Could not save that pay override.');
+      }
+    }
   }
 
   async saveOverride(preferredId, field, value) {

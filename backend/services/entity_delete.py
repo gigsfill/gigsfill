@@ -564,6 +564,25 @@ def delete_artist(db, artist_id: int, user_id: int) -> None:
         "DELETE FROM artist_gig_notes WHERE artist_id = :aid",
         # invalidate any pending review-link tokens tied to this artist.
         "DELETE FROM review_link_tokens WHERE artist_id = :aid",
+        # Notifications ABOUT this artist, on both sides.
+        #
+        # 2026-11-21, the owner: *"I deleted Test Artist, make sure it is
+        # completely removed. because in venue demo activity center, i
+        # still see the preferred artist request from them. everything
+        # should be removed I would think."*
+        #
+        # Nothing here touched `notifications`, so a venue kept every card
+        # naming a deleted act -- including "X has requested to become a
+        # preferred artist", whose Approve/Deny buttons now point at a
+        # `preferred_artists` row this very function deleted. That is the
+        # inert-button bug of 2026-11-20 by another route: notification
+        # 1613 was exactly this, a request whose row no longer existed.
+        #
+        # Keyed on the artist linkage, never on `user_id`: one user holds
+        # many entities here, and deleting by user would clear the other
+        # acts' and venues' cards too.
+        "DELETE FROM notifications WHERE artist_id = :aid",
+        "DELETE FROM notifications WHERE entity_type = 'artist' AND entity_id = :aid",
     ):
         try:
             db.execute(text(_sql), {"aid": artist_id})
@@ -763,6 +782,13 @@ def delete_venue(db, venue_id: int, user_id: int) -> None:
         "DELETE FROM venue_artist_bans WHERE venue_id = :vid",
         # invalidate any pending review-link tokens tied to this venue.
         "DELETE FROM review_link_tokens WHERE venue_id = :vid",
+        # Notifications ABOUT this venue, on both sides -- the mirror of
+        # the artist-side sweep (2026-11-21). An artist kept every card
+        # naming a venue that no longer exists, and the ones with buttons
+        # pointed at rows this function had just deleted. Keyed on the
+        # venue linkage, never on `user_id`: one user holds many entities.
+        "DELETE FROM notifications WHERE venue_id = :vid",
+        "DELETE FROM notifications WHERE entity_type = 'venue' AND entity_id = :vid",
     ):
         try:
             db.execute(text(_sql), {"vid": venue_id})

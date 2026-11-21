@@ -68,6 +68,27 @@ def get_notifications(user=Depends(get_current_user), db=Depends(get_db)):
             LEFT JOIN artists a ON n.artist_id = a.id
             LEFT JOIN gigs g ON n.gig_id = g.id
             WHERE n.user_id = :user_id
+              -- Nothing about an entity that has been deleted.
+              --
+              -- 2026-11-21, the owner: *"I deleted Test Artist, make sure
+              -- it is completely removed. because in venue demo activity
+              -- center, i still see the preferred artist request from
+              -- them. everything should be removed I would think."*
+              --
+              -- `entity_delete` now takes a deleted entity's notifications
+              -- with it, which is the real fix. This is the second line of
+              -- defense, and it earns its place twice over: the artist
+              -- delete is a SOFT delete, so a row can be tombstoned while
+              -- every card naming it still has buttons wired to rows that
+              -- are gone; and notifications written before that sweep
+              -- existed are still out there. A card about a "[Deleted]"
+              -- party cannot be acted on, so it is noise at best.
+              AND (n.artist_id IS NULL OR EXISTS (
+                    SELECT 1 FROM artists da WHERE da.id = n.artist_id
+                     AND da.deleted_at IS NULL))
+              AND (n.venue_id IS NULL OR EXISTS (
+                    SELECT 1 FROM venues dv WHERE dv.id = n.venue_id
+                     AND dv.deleted_at IS NULL))
             ORDER BY n.created_at DESC
             LIMIT 50
         """),

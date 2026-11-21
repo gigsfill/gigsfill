@@ -1043,8 +1043,28 @@ class ActivityCenter {
               // status at ...", which also starts with "You" -- so reusing
               // this test for it put the artist's row back on the venue's
               // page. `tests/test_preferred_request_js.py` caught that.
+              // The venue's copy names an action the VENUE took, so the
+              // test is the verb and not just the pronoun.
+              //
+              // 2026-11-21, the owner, on Venue Demo's Activity Center
+              // with ALL selected: *"i see this message ... is wrong for
+              // sure...look into it: 'Booking Access Removed / You are no
+              // longer able to book gigs at 14 Cannons.'"*
+              //
+              // That is the ARTIST's copy, written by `ban_artist`, and
+              // `/^You\s/` claimed it for the venue. The three real
+              // venue-side sentences are "You approved X", "You denied
+              // X's request" and "You revoked preferred status for X"
+              // (`preferred_artists.py`); every artist-side one that opens
+              // with "You" continues differently -- "You are no longer
+              // able...", "You requested...". Matching the verb cannot
+              // confuse them.
+              //
+              // Only legacy rows reach this at all: anything written since
+              // 2026-11-20 states its own side in `entity_type`.
               const _legacyVenueCopy =
-                typeof n.message === 'string' && /^You\s/.test(n.message);
+                typeof n.message === 'string' &&
+                /^You (approved|denied|revoked|banned)\b/i.test(n.message);
               const _otherArtistSide =
                 (n.notification_type === 'preferred_approved' ||
                  n.notification_type === 'preferred_denied' ||
