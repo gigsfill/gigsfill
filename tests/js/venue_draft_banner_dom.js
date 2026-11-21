@@ -108,9 +108,36 @@ const caret = document.getElementById('venueDraftCaret');
 // ── 1. it counts only drafts ───────────────────────────────────────────
 check('banner shows', banner.hidden === false);
 check('counts the 3 drafts, not the published one',
-      /\b3 unpublished gigs\b/.test(head.textContent), head.textContent);
+      /\b3 Unpublished Gigs\b/.test(head.textContent), head.textContent);
 check('no pencil in the headline',
       !head.textContent.includes('✏'), JSON.stringify(head.textContent));
+
+// 2026-11-21, the owner: *"let's capitalize this and make the number a
+// different color, green, or purple or something to make it stand out....
+// and make the arrow to the right of this a little bigger so user can
+// easily see it."*
+check('the headline is capitalized',
+      /Unpublished Gigs/.test(head.textContent) &&
+      /Artists Cannot See Them/.test(head.textContent), head.textContent);
+const _countEl = head.querySelector('span[style*="color"]');
+check('the count is picked out in its own element', !!_countEl,
+      head.innerHTML);
+check('and it is the count, not the words',
+      _countEl && _countEl.textContent.trim() === '3',
+      _countEl && _countEl.textContent);
+check('the count carries the platform accent, not the Publish green',
+      _countEl && /#7c6bff/i.test(_countEl.getAttribute('style') || '') &&
+      !/10b981/i.test(_countEl.getAttribute('style') || ''),
+      _countEl && _countEl.getAttribute('style'));
+// `innerHTML` is only safe here because every value interpolated is a
+// number this code computed. A gig title reaching it would be an XSS.
+check('the headline interpolates numbers only',
+      !/<[^>]*>/.test(head.textContent), head.textContent);
+const _caretSize = parseFloat(caret.style.fontSize);
+check('the arrow is big enough to notice', _caretSize >= 1,
+      caret.style.fontSize);
+check('the arrow is bigger than it was (0.7rem)', _caretSize > 0.7,
+      caret.style.fontSize);
 
 // ── 2. the list is closed until the line is clicked ────────────────────
 check('list starts closed', list.hidden === true);

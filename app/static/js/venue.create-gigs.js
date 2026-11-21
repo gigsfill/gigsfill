@@ -2791,8 +2791,22 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (head) {
       // No icon (2026-11-20, the owner: *"Get rid of the pencil icon"*).
       // The dashed banner and the word "unpublished" already say it.
-      head.textContent = `${n} unpublished gig${n === 1 ? '' : 's'}`
-        + ` \u2014 artists cannot see ${n === 1 ? 'it' : 'them'}`;
+      /* 2026-11-21, the owner: *"let's capitalize this and make the
+       * number a different color, green, or purple or something to make it
+       * stand out....and make the arrow to the right of this a little
+       * bigger so user can easily see it."*
+       *
+       * `innerHTML` rather than `textContent` now, so the count can carry
+       * its own color. Safe here because every value interpolated is a
+       * NUMBER this function computed from `drafts.length` -- nothing from
+       * a gig row, a title or a venue name reaches this string. Purple is
+       * the platform accent (`--purple`, the same #7c6bff as the stat
+       * bubbles); green already means Publish on the button beside it, so
+       * using it here would read as "done". */
+      head.innerHTML = `<span style="color:#7c6bff; font-size:1.05rem;`
+        + ` font-weight:800;">${n}</span>`
+        + ` Unpublished Gig${n === 1 ? '' : 's'}`
+        + ` \u2014 Artists Cannot See ${n === 1 ? 'It' : 'Them'}`;
     }
     if (detail) {
       const bits = [];

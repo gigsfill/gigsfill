@@ -693,8 +693,42 @@ class ActivityCenter {
     const get = window.apiGetSafe
       || (async (u) => (await fetch(u, { credentials: 'include' })).json());
     const put = window.apiPutSafe
-      || (async (u) => (await fetch(u, { method: 'PUT',
-                                         credentials: 'include' })).json());
+      || (async (u, b) => (await fetch(u, { method: 'PUT',
+                                         credentials: 'include',
+                                         headers: { 'Content-Type': 'application/json' },
+                                         body: JSON.stringify(b || {}) })).json());
+
+    /* The same note the My Artists buttons ask for.
+     *
+     * 2026-11-21, the owner, after approving one request from each
+     * surface: *"one of them showed me a popup with a text box, type a
+     * message to the artist, type thing, the Aztec approval didn't ask me
+     * that. i think we have two different paths, let's clean this up...i
+     * like that they give them the message option."*
+     *
+     * Two buttons for one decision, and only one of them offered the
+     * note. `window.askForOptionalNote` has existed since 2026-10-08 and
+     * this surface simply never called it, so the endpoint received no
+     * `decision_note` and the artist got the approval without a word.
+     *
+     * Asked BEFORE anything is written, so a cancel leaves the request
+     * open -- same order as the My Artists path, for the same reason. */
+    let decisionNote = '';
+    if (typeof window.askForOptionalNote === 'function') {
+      const answer = await window.askForOptionalNote(
+        action === 'approve'
+          ? { title: 'Approve preferred status',
+              blurb: "Want to send a note with the approval? The artist sees it with the good news.",
+              placeholder: 'Optional \u2014 e.g. Welcome aboard. We book Thursdays about a month out.',
+              confirmLabel: 'Approve' }
+          : { title: 'Deny preferred status',
+              blurb: "Want to tell them why? \u201cNot right now, try us in spring\u201d is a different message from a flat no.",
+              placeholder: 'Optional \u2014 e.g. We are booked through March, please ask again after that.',
+              confirmLabel: 'Deny' });
+      if (answer === null) return;      // cancelled: nothing happens
+      decisionNote = answer;
+    }
+
     try {
       const artists = await get(
         `/api/venues/${venueId}/preferred-artists-with-gigs`);
@@ -715,7 +749,8 @@ class ActivityCenter {
       }
 
       // Read the result BEFORE touching the notification.
-      await put(`/api/preferred-artists/${artist.preferred_id}/${action}`);
+      await put(`/api/preferred-artists/${artist.preferred_id}/${action}`,
+                { decision_note: decisionNote });
 
       await this._dropPreferredRequestNotification(artistId, venueId);
       await this.loadNotifications();

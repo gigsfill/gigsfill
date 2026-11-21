@@ -1492,6 +1492,7 @@
 </script>
     <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
     <script src="/app/static/js/artist.book-gigs.js?v=201" type="module"></script>
+<script src="/app/static/js/profile-analytics.js?v=1"></script>
 <script src="/app/static/js/preferred-note.js?v=2"></script>
     <style>
       /* My Venues rows: on portrait phones, collapse the 3-col grid
@@ -2189,58 +2190,15 @@
 </div>
 
 <!-- TAB 5: ANALYTICS -->
+<!-- Rendered by `profile-analytics.js`, shared with the venue page
+     (2026-11-21). This panel and the venue's were near-copies and had
+     already drifted; both are one container now. -->
 <div class="tab-content" id="analytics-tab">
 <section class="panel">
   <div class="content-card" style="background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px;">
     <h2 class="section-header gradient-title" style="margin: 0 0 20px 0; font-size: 1rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; text-align: left;">Artist Analytics</h2>
-    
-    <!-- Stats Overview - Clickable Bubbles -->
-    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 24px;">
-      <div onclick="switchAnalyticsBubble('artist', 'viewers')" class="analytics-bubble active" id="artistBubble_viewers" style="background: rgba(139,92,246,0.2); border: 2px solid rgba(139,92,246,0.5); border-radius: 8px; padding: 16px; text-align: center; cursor: pointer; transition: all 0.2s;">
-        <div style="font-size: 1.75rem; font-weight: 700; color: var(--cyan);" id="artistAnalyticsTotalClicks">0</div>
-        <div style="font-size: 0.7rem; color: var(--text-gray);">Total Gig Views</div>
-      </div>
-      <div onclick="switchAnalyticsBubble('artist', 'gigs')" class="analytics-bubble" id="artistBubble_gigs" style="background: rgba(139,92,246,0.1); border: 1px solid rgba(139,92,246,0.2); border-radius: 8px; padding: 16px; text-align: center; cursor: pointer; transition: all 0.2s;">
-        <div style="font-size: 1.75rem; font-weight: 700; color: var(--cyan);" id="artistAnalyticsUniqueVisitors">0</div>
-        <div style="font-size: 0.7rem; color: var(--text-gray);">Unique Viewers</div>
-      </div>
-      <div onclick="switchAnalyticsBubble('artist', 'recent7')" class="analytics-bubble" id="artistBubble_recent7" style="background: rgba(139,92,246,0.1); border: 1px solid rgba(139,92,246,0.2); border-radius: 8px; padding: 16px; text-align: center; cursor: pointer; transition: all 0.2s;">
-        <div style="font-size: 1.75rem; font-weight: 700; color: var(--cyan);" id="artistAnalytics7d">0</div>
-        <div style="font-size: 0.7rem; color: var(--text-gray);">Views (7 days)</div>
-      </div>
-      <div onclick="switchAnalyticsBubble('artist', 'recent30')" class="analytics-bubble" id="artistBubble_recent30" style="background: rgba(139,92,246,0.1); border: 1px solid rgba(139,92,246,0.2); border-radius: 8px; padding: 16px; text-align: center; cursor: pointer; transition: all 0.2s;">
-        <div style="font-size: 1.75rem; font-weight: 700; color: var(--cyan);" id="artistAnalytics30d">0</div>
-        <div style="font-size: 0.7rem; color: var(--text-gray);">Views (30 days)</div>
-      </div>
-    </div>
-    
-    <!-- Content sections (one visible at a time) -->
-    <div id="artistAnalyticsContent_viewers" class="analytics-content">
-      <h3 style="font-size: 0.875rem; font-weight: 600; color: var(--text); margin-bottom: 12px;">Where Your Viewers Are From</h3>
-      <div id="artistViewerCities">
-        <p style="color: var(--text-muted); font-size: 0.85rem;">No viewer data yet. Data will appear when people view your booked gigs on the public calendar.</p>
-      </div>
-    </div>
-    
-    <div id="artistAnalyticsContent_gigs" class="analytics-content" style="display: none;">
-      <h3 style="font-size: 0.875rem; font-weight: 600; color: var(--text); margin-bottom: 12px;">Most Viewed Gigs</h3>
-      <div id="artistPopularGigs">
-        <p style="color: var(--text-muted); font-size: 0.85rem;">No gig views yet</p>
-      </div>
-    </div>
-    
-    <div id="artistAnalyticsContent_recent7" class="analytics-content" style="display: none;">
-      <h3 style="font-size: 0.875rem; font-weight: 600; color: var(--text); margin-bottom: 12px;">Recent Activity (Last 7 Days)</h3>
-      <div id="artistRecentActivity7" style="max-height: 300px; overflow-y: auto;">
-        <p style="color: var(--text-muted); font-size: 0.85rem;">No recent activity</p>
-      </div>
-    </div>
-    
-    <div id="artistAnalyticsContent_recent30" class="analytics-content" style="display: none;">
-      <h3 style="font-size: 0.875rem; font-weight: 600; color: var(--text); margin-bottom: 12px;">Recent Activity (Last 30 Days)</h3>
-      <div id="artistRecentActivity30" style="max-height: 300px; overflow-y: auto;">
-        <p style="color: var(--text-muted); font-size: 0.85rem;">No recent activity</p>
-      </div>
+    <div id="artistAnalyticsPanel">
+      <p style="color: var(--text-muted); font-size: 0.85rem;">Loading&hellip;</p>
     </div>
   </div>
 </section>
@@ -3231,7 +3189,7 @@
 <script src="/app/static/js/messages.js?v=15"></script>
 <script src="/app/static/js/review-modal.js?v=3"></script>
 <script src="/app/static/js/gig-lineup-text.js?v=4"></script>
-<script src="/app/static/js/gig-modal.js?v=56"></script>
+<script src="/app/static/js/gig-modal.js?v=57"></script>
 <script src="/app/static/js/venue-gig-details-modal.js?v=7"></script>
 <script src="/app/static/js/vanity-url-editor.js?v=4"></script>
 <script src="/app/static/js/artist-booked-gigs-modal.js?v=5"></script>
@@ -3250,7 +3208,7 @@
   })();
 </script>
 <script src="/app/static/js/artist-external-gigs.js?v=41"></script>
-<script src="/app/static/js/artist-book-gigs-init.js?v=22"></script>
+<script src="/app/static/js/artist-book-gigs-init.js?v=23"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=5"></script>
 <script src="/app/static/js/onboarding-checklist.js?v=13" defer></script>
 <script src="/app/static/js/maintenance-banner.js"></script>

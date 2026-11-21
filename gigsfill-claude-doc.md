@@ -8,6 +8,69 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-21a (the preferred emails had been failing since my own patch; Analytics rebuilt; availability is per date):**
+
+  ### The emails that did not come through
+
+  > *"And, the emails didn't come through, so something is not quite right."*
+
+  The journal said exactly why, and it was mine:
+
+  ```
+  WARNING:gigsfill.preferred_artists:preferred-artist email dispatch failed
+  (silent-pass replaced by log): unsupported operand type(s) for ** or pow(): 'str' and 'dict'
+  ```
+
+  The 2026-11-20 patch that added the booking-mode variables wrote them into four dicts as
+
+  ```python
+  'requires_w9': _w9_flag        # <- no trailing comma
+  # True wording for this venue's mode
+  **_bmode_vars,
+  ```
+
+  which Python reads as `_w9_flag ** _bmode_vars` — a string raised to the power of a dict. **Every approve, deny and revoke email raised on the way out for a full day**, into the `except` that logs and moves on. The deny block had a second, milder version of the same fault: it computed `_bmode_vars` and passed them to neither of its two sends, so both mode sections collapsed and those emails lost the sentence that says what preferred status means at that venue.
+
+  **Why 3,219 tests stayed green through the outage.** `test_preferred_wording_follows_the_mode` checks that the string `"booking_vars"` appears within 1,800 characters of each send; `test_no_undefined_names` checks that names resolve. Neither *executes* the dict, and no structural test can see an operator fault. `tests/test_preferred_emails_actually_send.py` now drives the three endpoints with a recording EmailService and asserts what each send received, plus a `caplog` check that no decision logs a dispatch failure, plus an AST check that there is **no `**` arithmetic anywhere in that module** — there is no legitimate exponentiation in a routes file, so every `BinOp(Pow)` is a splat that lost its comma. Verified by reintroducing the bug: the AST test catches it anywhere, the execution tests catch it in the paths they drive.
+
+  Also on that report: *"one of them showed me a popup with a text box... the Aztec approval didn't ask me that. i think we have two different paths"* — two buttons for one decision, and only My Artists offered the optional note. `window.askForOptionalNote` has existed since 2026-10-08; the Activity Center simply never called it, so the endpoint got no `decision_note` and the artist got the approval without a word. It asks now, with the same wording, before anything is written.
+
+  ### Analytics, rebuilt on the rows that exist
+
+  > *"let's make these bubbles do more, show more to the user. now they are pretty useless. make this robust and fairly detailed...if a known artist or venue is on their pages, tell them, etc...who is looking at them, etc..."* and *"move the Analytics tab to the far right, after Legal/Taxes tab."*
+
+  "Pretty useless" was literal. Both tabs were built **entirely on `gig_click` events — 28 rows in the whole production table** — while the 710 `page_view` / `app_page_view` rows that carry a `venue_id` or `artist_id` went unread. Wolfe Canyon Taphouse's four bubbles read 0, 0, 0, 0 against **33 real profile views**; Fridays Past showed 11 clicks against 59.
+
+  New `services/profile_analytics.py`, one function for both sides, merged into the existing endpoints (old keys kept, so a browser holding yesterday's JS through a deploy still works). It returns the headline counts over 7/30/90 days, the previous week for a trend, a 30-day daily series **including the quiet days** (a sparkline built only from days with traffic draws a flat line and lies), the signed-in/anonymous split, cities, referrers grouped to a host, and the list the owner asked for: **who is looking**, named, labeled artist or venue, starred if preferred, with "11 views, today".
+
+  Three rules in there, each because the first draft got it wrong:
+
+  * **Bots and this droplet are not visitors.** `is_bot` catches headless checks run from the server, which were being counted as visitors from Santa Clara; `is_internal` is an admin browsing their own site. Every count excludes both, or the number is fiction — the old queries filtered neither.
+  * **A viewer is resolved with scalar subqueries, never a join.** One user holds many entities here, so `LEFT JOIN artists ON user_id` multiplies each view by the number of acts that user owns: the first draft reported **1,380 views** of a page that had had a few dozen.
+  * **Your own team is not an audience.** Owner plus `entity_users`, filtered — otherwise the headline is mostly the account looking at itself, which is what the raw table showed.
+
+  The empty state matters as much as the numbers, because an empty list is what a new venue will see: it reports *why* it is empty ("No signed-in artists have opened your page in the last 90 days. 33 of 33 views were signed out, and a signed-out visitor cannot be named") rather than showing nothing.
+
+  Both tabs are now one container filled by `app/static/js/profile-analytics.js` — 58 lines of hand-maintained markup and a 100-line inline renderer per page, replaced by one shared file. The two had already drifted. The dead `switchAnalyticsBubble` global was deleted from both init files rather than left unused.
+
+  **A note on what this exposes**, since it is a product decision and not only a query: it tells one user that another *identified* user looked at their page. That is the ordinary "who viewed your profile" of a two-sided marketplace and on this one it is the useful signal — a venue scouting an act, an act checking a room before asking. It names the entity rather than the person, covers only signed-in accounts, and shows no address, user agent or session.
+
+  The Analytics tab now sits after Legal/Taxes, pinned by a test that reads the tab order out of the page.
+
+  ### "I'm Available" is for the date, and now looks like it
+
+  > *"i am looking at Aztec Draft Gig bubble and it shows Slot 1 'I'm Available' button, but Slot 2 doesn't have this button... OR, make the I'm Available button mean they can play that day, either slot is fine... so instead of I'm Available for specific spot, have the button next to Close button at the bottom. yes?"*
+
+  Yes — and it already **meant** the whole date; it was only drawn in the wrong place. `gig_waitlist` is `UNIQUE(gig_id, artist_id)`, so an artist is available for a DATE and cannot be available for one slot and not another. The button was rendered on the first open slot's row purely to avoid repeating it, which made a date-wide answer read as a per-slot claim and left slot 2 looking closed. It is in the footer beside Close now, labeled "I'm Available This Date" when there is more than one open slot, and the slot rows read a plain "Open".
+
+  Worth stating because the owner raised it: the risk of a per-date answer is the act that is only free early — *"i said i could play 7-9, but I can't play 10-12"* — and a per-date button gives them no way to narrow it. The venue sees its chosen line-up before anything is booked and the artist still signs a contract, so there is a door out; genuine per-slot availability needs `slot_id` in that UNIQUE key, which is Phase 4's work.
+
+  ### Also
+
+  `analytics.py` had no module logger, so the two `logger.warning` calls added with the new payload would have raised `NameError` on the first failure — caught by `test_no_undefined_names.py`. And `test_booking_mode`'s availability assertion counted `"I'm Available"` across the whole file and found **eight**, seven of them in the comments quoting the owner's report; it counts over `_js_code_lines` now, the shared stripper that exists because this repo has made that mistake seven times.
+
+  Doc sections updated: this changelog.
+
 - **2026-11-20aa (the pre-booking thread looks like the gig thread):**
 
   > *"now, make the Artist or Venue column a little wider to handle longer names. And, in the message popup that user types messages, do it similar to the other place we do this, can't remember where, but it looks like text messages...messages that the user types are in blue bubbles, the received messages are like now, black"*

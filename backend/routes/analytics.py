@@ -14,9 +14,16 @@ from backend.rate_limiter import limiter
 from backend.services import traffic_trails, geoip
 from sqlalchemy import text as _sql_text
 import hashlib
+import logging
 import time as _t
 import json
 import os
+
+# This module had no logger of its own: the two `logger.warning` calls
+# added with the richer profile analytics would have raised NameError the
+# first time a payload failed. `tests/test_no_undefined_names.py` caught
+# it, which is exactly what that test is for.
+logger = logging.getLogger("gigsfill.analytics")
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])
 
@@ -779,10 +786,13 @@ async def get_venue_stats(venue_id: int, user=Depends(get_current_user)):
         LIMIT 20
     """, (venue_id,))
     recent_clicks = [dict(row) for row in cursor.fetchall()]
-    
+
+    # A second handle for the richer payload below: the one above is closed
+    # here, and `profile_analytics` opens its own cursor.
     conn.close()
-    
-    return {
+    conn2 = get_db()
+
+    out = {
         "total_clicks": total_clicks,
         "unique_visitors": unique_visitors,
         "clicks_last_7d": clicks_7d,
@@ -791,6 +801,30 @@ async def get_venue_stats(venue_id: int, user=Depends(get_current_user)):
         "visitor_cities": visitor_cities,
         "recent_clicks": recent_clicks
     }
+    # 2026-11-21, the owner: *"let's make these bubbles do more, show more
+    # to the user. now they are pretty useless...who is looking at them"*
+    #
+    # Everything above counts `gig_click` ONLY -- 28 rows in the whole
+    # table -- while the 710 page-view rows that carry a venue_id went
+    # unread, so a venue with a hundred profile views saw four zeros. The
+    # richer payload is merged in rather than replacing those keys: the old
+    # ones are what the page reads until its JS is reloaded, and a deploy
+    # is not atomic across a browser.
+    #
+    # Never fatal. An Analytics tab that fails to load is worse than one
+    # showing the old four numbers.
+    try:
+        from backend.services.profile_analytics import profile_analytics
+        out.update(profile_analytics(conn2, "venue", venue_id))
+    except Exception as _e:
+        logger.warning("profile analytics unavailable for venue %s: %s",
+                       venue_id, _e)
+    finally:
+        try:
+            conn2.close()
+        except Exception:
+            pass
+    return out
 
 @router.get("/stats/artist/{artist_id}")
 async def get_artist_stats(artist_id: int, user=Depends(get_current_user)):
@@ -866,10 +900,11 @@ async def get_artist_stats(artist_id: int, user=Depends(get_current_user)):
         LIMIT 20
     """, (artist_id,))
     recent_clicks = [dict(row) for row in cursor.fetchall()]
-    
+
     conn.close()
-    
-    return {
+    conn2 = get_db()
+
+    out = {
         "total_clicks": total_clicks,
         "unique_visitors": unique_visitors,
         "clicks_last_7d": clicks_7d,
@@ -878,6 +913,21 @@ async def get_artist_stats(artist_id: int, user=Depends(get_current_user)):
         "viewer_cities": viewer_cities,
         "recent_clicks": recent_clicks
     }
+    # The artist side of the same change (see the venue endpoint above).
+    # For an act the valuable half is which VENUES have been looking --
+    # a room checking them out before asking is the signal worth having.
+    try:
+        from backend.services.profile_analytics import profile_analytics
+        out.update(profile_analytics(conn2, "artist", artist_id))
+    except Exception as _e:
+        logger.warning("profile analytics unavailable for artist %s: %s",
+                       artist_id, _e)
+    finally:
+        try:
+            conn2.close()
+        except Exception:
+            pass
+    return out
 
 
 @router.get("/stats/admin-dashboard")

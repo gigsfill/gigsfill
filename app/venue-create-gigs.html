@@ -2684,8 +2684,12 @@
   <button class="tab" onclick="switchTab('emailcenter', this)">Settings</button>
   <button class="tab" onclick="switchTab('payments', this)">Payments</button>
   <button class="tab" onclick="switchTab('users', this)">Users <span id="usersBadge">(0)</span></button>
-  <button class="tab" onclick="switchTab('analytics', this)">Analytics</button>
+  <!-- Analytics sits AFTER Legal/Taxes (2026-11-21, the owner: "move the
+       Analytics tab to the far right, after Legal/Taxes tab"). It is the
+       one tab nothing else waits on -- every other tab is work, this one
+       is reading. -->
   <button class="tab" onclick="switchTab('taxes', this)">Legal/Taxes</button>
+  <button class="tab" onclick="switchTab('analytics', this)">Analytics</button>
 </div>
 
 <!-- TAB 1: CALENDAR -->
@@ -2949,11 +2953,15 @@
             style="flex:1; min-width:220px; text-align:left; background:none;
                    border:none; padding:0; cursor:pointer; color:var(--text);
                    font-family:inherit;">
-      <strong id="venueDraftHeadline" style="font-size:0.84rem;
-              line-height:1.5;">You have unpublished gigs</strong>
+      <strong id="venueDraftHeadline" style="font-size:0.88rem;
+              line-height:1.5;">You Have Unpublished Gigs</strong>
+      <!-- 2026-11-21: *"make the arrow to the right of this a little
+           bigger so user can easily see it."* 0.7rem in the muted grey was
+           nearly invisible against the dashed banner, and this arrow is
+           the only thing saying the line opens. -->
       <span id="venueDraftCaret" aria-hidden="true"
-            style="font-size:0.7rem; color:#7c8ba1;
-                   margin-left:6px;">&#9656;</span>
+            style="font-size:1.05rem; line-height:1; color:#7c6bff;
+                   margin-left:8px; vertical-align:-1px;">&#9656;</span>
       <div id="venueDraftDetail"
            style="font-size:0.78rem; color:var(--text-gray); margin-top:3px;
                   font-weight:400;"></div>
@@ -3682,59 +3690,25 @@
 </section>
 </div>
 
-<!-- TAB 5: ANALYTICS -->
+<!-- TAB: ANALYTICS -->
+<!-- 2026-11-21, the owner: *"let's make these bubbles do more, show more
+     to the user. now they are pretty useless. make this robust and fairly
+     detailed...if a known artist or venue is on their pages, tell them,
+     etc...who is looking at them, etc..."* and *"move the Analytics tab to
+     the far right, after Legal/Taxes tab."*
+
+     The whole panel is rendered by `profile-analytics.js` now, which the
+     artist page shares. The old version was ~60 lines of markup holding
+     four hard-coded ids, four content sections and an inline
+     `switchAnalyticsBubble` per bubble -- and the artist page had its own
+     near-copy that had already drifted. One container, one renderer, and
+     the two tabs cannot diverge again. -->
 <div class="tab-content" id="analytics-tab">
 <section class="panel">
   <div class="content-card" style="background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px;">
     <h2 class="section-header gradient-title" style="margin: 0 0 20px 0; font-size: 1rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;">Venue Analytics</h2>
-    
-    <!-- Stats Overview - Clickable Bubbles -->
-    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 24px;">
-      <div onclick="switchAnalyticsBubble('venue', 'visitors')" class="analytics-bubble active" id="venueBubble_visitors" style="background: rgba(139,92,246,0.2); border: 2px solid rgba(139,92,246,0.5); border-radius: 8px; padding: 16px; text-align: center; cursor: pointer; transition: all 0.2s;">
-        <div style="font-size: 1.75rem; font-weight: 700; color: var(--cyan);" id="venueAnalyticsTotalClicks">0</div>
-        <div style="font-size: 0.7rem; color: var(--text-gray);">Total Gig Clicks</div>
-      </div>
-      <div onclick="switchAnalyticsBubble('venue', 'gigs')" class="analytics-bubble" id="venueBubble_gigs" style="background: rgba(139,92,246,0.1); border: 1px solid rgba(139,92,246,0.2); border-radius: 8px; padding: 16px; text-align: center; cursor: pointer; transition: all 0.2s;">
-        <div style="font-size: 1.75rem; font-weight: 700; color: var(--cyan);" id="venueAnalyticsUniqueVisitors">0</div>
-        <div style="font-size: 0.7rem; color: var(--text-gray);">Unique Visitors</div>
-      </div>
-      <div onclick="switchAnalyticsBubble('venue', 'recent7')" class="analytics-bubble" id="venueBubble_recent7" style="background: rgba(139,92,246,0.1); border: 1px solid rgba(139,92,246,0.2); border-radius: 8px; padding: 16px; text-align: center; cursor: pointer; transition: all 0.2s;">
-        <div style="font-size: 1.75rem; font-weight: 700; color: var(--cyan);" id="venueAnalytics7d">0</div>
-        <div style="font-size: 0.7rem; color: var(--text-gray);">Clicks (7 days)</div>
-      </div>
-      <div onclick="switchAnalyticsBubble('venue', 'recent30')" class="analytics-bubble" id="venueBubble_recent30" style="background: rgba(139,92,246,0.1); border: 1px solid rgba(139,92,246,0.2); border-radius: 8px; padding: 16px; text-align: center; cursor: pointer; transition: all 0.2s;">
-        <div style="font-size: 1.75rem; font-weight: 700; color: var(--cyan);" id="venueAnalytics30d">0</div>
-        <div style="font-size: 0.7rem; color: var(--text-gray);">Clicks (30 days)</div>
-      </div>
-    </div>
-    
-    <!-- Content sections (one visible at a time) -->
-    <div id="venueAnalyticsContent_visitors" class="analytics-content">
-      <h3 style="font-size: 0.875rem; font-weight: 600; color: var(--text); margin-bottom: 12px;">Where Your Visitors Are From</h3>
-      <div id="venueVisitorCities">
-        <p style="color: var(--text-muted); font-size: 0.85rem;">No visitor data yet. Data will appear when people view your gigs on the public calendar.</p>
-      </div>
-    </div>
-    
-    <div id="venueAnalyticsContent_gigs" class="analytics-content" style="display: none;">
-      <h3 style="font-size: 0.875rem; font-weight: 600; color: var(--text); margin-bottom: 12px;">Most Viewed Gigs</h3>
-      <div id="venuePopularGigs">
-        <p style="color: var(--text-muted); font-size: 0.85rem;">No gig views yet</p>
-      </div>
-    </div>
-    
-    <div id="venueAnalyticsContent_recent7" class="analytics-content" style="display: none;">
-      <h3 style="font-size: 0.875rem; font-weight: 600; color: var(--text); margin-bottom: 12px;">Recent Activity (Last 7 Days)</h3>
-      <div id="venueRecentActivity7" style="max-height: 300px; overflow-y: auto;">
-        <p style="color: var(--text-muted); font-size: 0.85rem;">No recent activity</p>
-      </div>
-    </div>
-    
-    <div id="venueAnalyticsContent_recent30" class="analytics-content" style="display: none;">
-      <h3 style="font-size: 0.875rem; font-weight: 600; color: var(--text); margin-bottom: 12px;">Recent Activity (Last 30 Days)</h3>
-      <div id="venueRecentActivity30" style="max-height: 300px; overflow-y: auto;">
-        <p style="color: var(--text-muted); font-size: 0.85rem;">No recent activity</p>
-      </div>
+    <div id="venueAnalyticsPanel">
+      <p style="color: var(--text-muted); font-size: 0.85rem;">Loading&hellip;</p>
     </div>
   </div>
 </section>
@@ -4598,7 +4572,7 @@
 <script src="/app/static/js/review-modal.js?v=3"></script>
 <script src="/app/static/js/artist-reviews.js?v=2"></script>
 <script src="/app/static/js/gig-lineup-text.js?v=4"></script>
-<script src="/app/static/js/gig-modal.js?v=56"></script>
+<script src="/app/static/js/gig-modal.js?v=57"></script>
 <script src="/app/static/js/venue-gig-details-modal.js?v=7"></script>
 <script src="/app/static/js/gf-modals.js?v=15"></script>
 <script src="/app/static/js/hold-mgmt.js?v=13"></script>
@@ -4612,7 +4586,7 @@
      artist page deliberately does not load it. -->
 <script src="/app/static/js/venue-relineup.js?v=2"></script>
 <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-<script src="/app/static/js/venue.create-gigs.js?v=304"></script>
+<script src="/app/static/js/venue.create-gigs.js?v=305"></script>
 <script src="/app/static/js/venue-lineup.js?v=1"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/venue.contracts.js?v=4" defer></script>
@@ -4622,6 +4596,8 @@
 <script src="/app/static/js/activity-center.js?v=110"></script>
 
 <script src="/app/static/js/my-artists.js?v=15"></script>
+<!-- The Analytics tab for both sides, shared (2026-11-21). -->
+<script src="/app/static/js/profile-analytics.js?v=1"></script>
 <script src="/app/static/js/preferred-note.js?v=2"></script>
 <script src="/app/static/js/entity-users.js?v=11"></script>
 <script src="/app/static/js/venue-email-center.js?v=12"></script>
@@ -4631,7 +4607,7 @@
 </footer>
 
 <script src="/app/static/js/vanity-url-editor.js?v=4"></script>
-<script src="/app/static/js/venue-create-gigs-init.js?v=22"></script>
+<script src="/app/static/js/venue-create-gigs-init.js?v=23"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=5"></script>
 <script src="/app/static/js/maintenance-banner.js"></script>
 <script src="/app/static/js/gig-hover-card.js?v=25"></script>

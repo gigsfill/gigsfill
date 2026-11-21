@@ -1414,8 +1414,7 @@ def approve_preferred_artist(id: int, request: Request,
                     'venue_name': request_info['venue_name'],
                     'artist_id': str(request_info['artist_id']),
                     'venue_id': str(request_info['venue_id']),
-                    'requires_w9': _w9_flag
-                
+                    'requires_w9': _w9_flag,
                     # True wording for this venue's mode; see
                     # `booking_mode.booking_vars`.
                     **_bmode_vars,
@@ -1433,8 +1432,7 @@ def approve_preferred_artist(id: int, request: Request,
                     'artist_name': request_info['artist_name'],
                     'venue_name': request_info['venue_name'],
                     'artist_id': str(request_info['artist_id']),
-                    'venue_id': str(request_info['venue_id'])
-                
+                    'venue_id': str(request_info['venue_id']),
                     # True wording for this venue's mode; see
                     # `booking_mode.booking_vars`.
                     **_bmode_vars,
@@ -1631,7 +1629,12 @@ def deny_preferred_artist(id: int, request: Request,
                     'artist_name': request_info['artist_name'],
                     'venue_name': request_info['venue_name'],
                     'artist_id': str(request_info['artist_id']),
-                    'venue_id': str(request_info['venue_id'])
+                    'venue_id': str(request_info['venue_id']),
+                    # The deny block computed these and then never passed
+                    # them, so both mode sections collapsed and the email
+                    # lost the sentence saying what preferred status means
+                    # at this venue (2026-11-21).
+                    **_bmode_vars,
                 }
             )
         
@@ -1646,7 +1649,8 @@ def deny_preferred_artist(id: int, request: Request,
                     'artist_name': request_info['artist_name'],
                     'venue_name': request_info['venue_name'],
                     'artist_id': str(request_info['artist_id']),
-                    'venue_id': str(request_info['venue_id'])
+                    'venue_id': str(request_info['venue_id']),
+                    **_bmode_vars,
                 }
             )
     except Exception as e:
@@ -1818,8 +1822,7 @@ def revoke_preferred_artist(id: int, request: Request, db=Depends(get_db), user=
                     'artist_name': request_info['artist_name'],
                     'venue_name': request_info['venue_name'],
                     'artist_id': str(request_info['artist_id']),
-                    'venue_id': str(request_info['venue_id'])
-                
+                    'venue_id': str(request_info['venue_id']),
                     # True wording for this venue's mode; see
                     # `booking_mode.booking_vars`.
                     **_bmode_vars,
@@ -1837,8 +1840,7 @@ def revoke_preferred_artist(id: int, request: Request, db=Depends(get_db), user=
                     'artist_name': request_info['artist_name'],
                     'venue_name': request_info['venue_name'],
                     'artist_id': str(request_info['artist_id']),
-                    'venue_id': str(request_info['venue_id'])
-                
+                    'venue_id': str(request_info['venue_id']),
                     # True wording for this venue's mode; see
                     # `booking_mode.booking_vars`.
                     **_bmode_vars,

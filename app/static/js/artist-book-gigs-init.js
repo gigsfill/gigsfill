@@ -558,130 +558,38 @@ async function loadPaymentNotice() {
 }
 
 // Analytics bubble switching (used by both artist and venue)
-function switchAnalyticsBubble(prefix, section) {
-  // Update bubble styles
-  document.querySelectorAll(`[id^="${prefix}Bubble_"]`).forEach(bubble => {
-    bubble.style.background = 'rgba(139,92,246,0.1)';
-    bubble.style.border = '1px solid rgba(139,92,246,0.2)';
-  });
-  const activeBubble = document.getElementById(`${prefix}Bubble_${section}`);
-  if (activeBubble) {
-    activeBubble.style.background = 'rgba(139,92,246,0.2)';
-    activeBubble.style.border = '2px solid rgba(139,92,246,0.5)';
-  }
-  
-  // Show/hide content sections
-  document.querySelectorAll(`[id^="${prefix}AnalyticsContent_"]`).forEach(content => {
-    content.style.display = 'none';
-  });
-  const activeContent = document.getElementById(`${prefix}AnalyticsContent_${section}`);
-  if (activeContent) {
-    activeContent.style.display = 'block';
-  }
-}
+/* `switchAnalyticsBubble` lived here and in artist-book-gigs-init.js, two
+ * copies of the same function driving ids that no longer exist: the
+ * Analytics tab is rendered by `profile-analytics.js` now, which switches
+ * its own sections with one delegated handler. Removed rather than left
+ * for later -- a global whose every caller is gone is a trap for whoever
+ * greps for it next (2026-11-21). */
 
 async function loadArtistAnalytics() {
+  /* 2026-11-21: rendered by `profile-analytics.js`, shared with the venue
+   * page. What was here counted `gig_click` rows only -- 11 of them for
+   * Fridays Past, against 59 real profile views -- and built its tables
+   * inline, in a near-copy of the venue page's version. */
   const params = new URLSearchParams(window.location.search);
   const artistId = params.get("artist_id");
-  if (!artistId) return;
-  
+  const panel = document.getElementById('artistAnalyticsPanel');
+  if (!artistId || !panel) return;
   try {
-    const response = await fetch(`/api/analytics/stats/artist/${artistId}`, { credentials: 'include' });
-    if (!response.ok) {
+    const res = await fetch(`/api/analytics/stats/artist/${artistId}`,
+                            { credentials: 'include' });
+    if (!res.ok) {
+      panel.innerHTML = '<p style="color:var(--text-muted);'
+        + ' font-size:0.85rem;">Analytics are not available right now.</p>';
       return;
     }
-    const data = await response.json();
-    
-    // Update stat cards
-    document.getElementById('artistAnalyticsTotalClicks').textContent = data.total_clicks || 0;
-    document.getElementById('artistAnalyticsUniqueVisitors').textContent = data.unique_visitors || 0;
-    document.getElementById('artistAnalytics7d').textContent = data.clicks_last_7d || 0;
-    document.getElementById('artistAnalytics30d').textContent = data.clicks_last_30d || 0;
-    
-    // Viewer cities
-    const viewerCities = document.getElementById('artistViewerCities');
-    if (data.viewer_cities && data.viewer_cities.length > 0) {
-      viewerCities.innerHTML = `
-        <table style="width: 100%; border-collapse: collapse; font-size: 0.85rem;">
-          <thead>
-            <tr style="border-bottom: 1px solid var(--border);">
-              <th style="text-align: left; padding: 6px 8px; color: var(--text-gray); font-size: 0.7rem;">CITY</th>
-              <th style="text-align: left; padding: 6px 8px; color: var(--text-gray); font-size: 0.7rem;">STATE</th>
-              <th style="text-align: right; padding: 6px 8px; color: var(--text-gray); font-size: 0.7rem;">VIEWS</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${data.viewer_cities.map(city => `
-              <tr style="border-bottom: 1px solid var(--border);">
-                <td style="padding: 8px;">${city.city || 'Unknown'}</td>
-                <td style="padding: 8px;">${city.state || ''}</td>
-                <td style="padding: 8px; text-align: right; font-weight: 600; color: var(--cyan);">${city.count}</td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>
-      `;
+    const data = await res.json();
+    if (typeof window.gfRenderProfileAnalytics === 'function') {
+      window.gfRenderProfileAnalytics(panel, data, 'artist');
     }
-    
-    // Popular gigs
-    const popularGigs = document.getElementById('artistPopularGigs');
-    if (data.clicks_by_gig && data.clicks_by_gig.length > 0) {
-      popularGigs.innerHTML = `
-        <table style="width: 100%; border-collapse: collapse; font-size: 0.85rem;">
-          <thead>
-            <tr style="border-bottom: 1px solid var(--border);">
-              <th style="text-align: left; padding: 6px 8px; color: var(--text-gray); font-size: 0.7rem;">DATE</th>
-              <th style="text-align: left; padding: 6px 8px; color: var(--text-gray); font-size: 0.7rem;">VENUE</th>
-              <th style="text-align: right; padding: 6px 8px; color: var(--text-gray); font-size: 0.7rem;">VIEWS</th>
-              <th style="text-align: right; padding: 6px 8px; color: var(--text-gray); font-size: 0.7rem;">UNIQUE</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${data.clicks_by_gig.map(gig => `
-              <tr style="border-bottom: 1px solid var(--border);">
-                <td style="padding: 8px;">${gig.gig_date || 'Unknown'}</td>
-                <td style="padding: 8px;">${gig.venue_name || 'Unknown'}</td>
-                <td style="padding: 8px; text-align: right; font-weight: 600; color: var(--cyan);">${gig.clicks}</td>
-                <td style="padding: 8px; text-align: right; color: var(--text-gray);">${gig.unique_clicks}</td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>
-      `;
-    }
-    
-    // Recent activity - split into 7-day and 30-day views
-    if (data.recent_clicks && data.recent_clicks.length > 0) {
-      const now = new Date();
-      const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-      const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-      
-      const renderClicks = (clicks) => clicks.map(click => {
-        const time = formatUTC(click.created_at, 'short');
-        return `
-          <div style="padding: 8px 0; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; font-size: 0.85rem;">
-            <div>
-              <span style="color: var(--text);">${click.gig_date || 'Unknown gig'}</span>
-              <span style="color: var(--text-gray); margin-left: 8px;">@ ${click.venue_name || 'Unknown'}</span>
-              <span style="color: var(--text-gray); margin-left: 8px;">${click.city || ''}${click.state ? ', ' + click.state : ''}</span>
-            </div>
-            <span style="color: var(--text-gray); font-size: 0.75rem;">${time}</span>
-          </div>
-        `;
-      }).join('');
-      
-      const clicks7 = data.recent_clicks.filter(c => parseUTC(c.created_at) >= sevenDaysAgo);
-      const clicks30 = data.recent_clicks.filter(c => parseUTC(c.created_at) >= thirtyDaysAgo);
-      
-      const activity7 = document.getElementById('artistRecentActivity7');
-      activity7.innerHTML = clicks7.length > 0 ? renderClicks(clicks7) : '<p style="color: var(--text-muted); font-size: 0.85rem;">No activity in the last 7 days</p>';
-      
-      const activity30 = document.getElementById('artistRecentActivity30');
-      activity30.innerHTML = clicks30.length > 0 ? renderClicks(clicks30) : '<p style="color: var(--text-muted); font-size: 0.85rem;">No activity in the last 30 days</p>';
-    }
-    
-  } catch (error) {
-    console.error('Error loading artist analytics:', error);
+  } catch (e) {
+    console.error('artist analytics failed:', e);
+    panel.innerHTML = '<p style="color:var(--text-muted);'
+      + ' font-size:0.85rem;">Analytics could not be loaded.</p>';
   }
 }
 

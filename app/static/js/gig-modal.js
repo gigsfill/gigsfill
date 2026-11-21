@@ -898,8 +898,14 @@ async function renderGigModal(data, callbacks = {}) {
     } else if (myApproval) {
       actionsHtml = `<div class="_gig-btn-row" style="justify-content:flex-end;">${_closeBtn(close)}</div>`;
     } else {
-      // Open gig with no slot yet — book buttons are inline per slot
-      actionsHtml = `<div class="_gig-btn-row" style="justify-content:flex-end;">${_closeBtn(close)}</div>`;
+      // Open gig with no slot yet. At an `artist_books` venue the Book
+      // buttons are inline per slot, because booking IS per slot. At a
+      // `venue_books` venue there is nothing to claim per slot and one
+      // date-wide "I'm Available" sits here instead (2026-11-21).
+      const _availBtn = data.venue_books ? _availabilityBtn(data) : '';
+      actionsHtml = _availBtn
+        ? `<div class="_gig-btn-row" style="justify-content:flex-end;">${_availBtn}${_closeBtn(close)}</div>`
+        : `<div class="_gig-btn-row" style="justify-content:flex-end;">${_closeBtn(close)}</div>`;
     }
   } else {
     // Venue viewer — the venue modal already has its own Close button in the modal footer
@@ -1395,25 +1401,21 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
           // refuses all three booking doors -- so this is the honest
           // label, not the gate.
           if (data.venue_books) {
-            // `on_waitlist` lives under `waitlist_status`, not at the top
-            // level (gig_modal.py:1102). Reading `data.on_waitlist` is
-            // always undefined, so the button would offer "I'm Available"
-            // forever to an artist who had already said so -- silently,
-            // since the second POST returns `already_on_waitlist` and
-            // succeeds.
-            const _already = !!(data.waitlist_status || {}).on_waitlist;
-            rightHtml = _isFirstOpen
-              ? `<button class="_gig-btn ${_already ? '' : '_gig-btn-primary'}"
-                   ${_already ? 'disabled' : ''}
-                   title="${_already
-                     ? 'The venue can see that you are available for this date.'
-                     : 'Tell this venue you can play this date. They choose who plays — nothing is booked and nobody is emailed yet.'}"
-                   style="font-size:0.8rem;padding:4px 12px;${_already
-                     ? 'opacity:0.55;cursor:default;' : ''}"
-                   ${_already ? '' : `onclick="window._gmCbs&&window._gmCbs.joinWaitlist?window._gmCbs.joinWaitlist(${data.id},${data.viewer_id}):joinWaitlist(${data.id},${data.viewer_id})"`}>
-                   ${_already ? "You're available" : "I'm Available"}
-                 </button>`
-              : '';
+            /* Nothing per slot at a venue that books its own line-up.
+             *
+             * This row used to carry the "I'm Available" button on the
+             * FIRST open slot only (to avoid repeating it), which made a
+             * per-date answer look like a per-slot claim -- the owner,
+             * 2026-11-21: *"it shows Slot 1 'I'm Available' button, but
+             * Slot 2 doesn't have this button"*. Availability is per
+             * (gig, artist) -- `gig_waitlist` is UNIQUE(gig_id,
+             * artist_id) -- so the button now lives in the footer beside
+             * Close, where it reads as the date-wide answer it is. See
+             * `_availabilityBtn`.
+             *
+             * The slot still shows its times and what the venue is asking
+             * for; there is simply nothing here for the artist to press. */
+            rightHtml = `<span style="color:#6b7280;font-size:0.72rem;">Open</span>`;
             break;
           }
           rightHtml = `<div style="display:flex;gap:6px;align-items:center;">
@@ -1563,6 +1565,54 @@ function _banner(color, title, body) {
     <p style="margin:0 0 4px;font-size:0.9rem;font-weight:700;color:${c.text};">${title}</p>
     <p style="margin:0;font-size:0.83rem;color:${c.sub};line-height:1.5;">${body}</p>
   </div>`;
+}
+
+/* "I'm Available" for the WHOLE DATE, in the footer beside Close.
+ *
+ * 2026-11-21, the owner: *"Artist Calendar, i am looking at Aztec Draft
+ * Gig bubble and it shows Slot 1 'I'm Available' button, but Slot 2
+ * doesn't have this button... OR, make the I'm Available button mean they
+ * can play that day, either slot is fine... so instead of I'm Available
+ * for specific spot, have the button next to Close button at the bottom.
+ * yes?"*
+ *
+ * Yes, and it already MEANT the whole date -- it was only drawn in the
+ * wrong place. `gig_waitlist` is UNIQUE(gig_id, artist_id), so an artist
+ * is available for a DATE and cannot be available for one slot and not
+ * another; the button was rendered on the first open slot's row
+ * (`_isFirstOpen`) purely to avoid repeating it, which made it read as a
+ * per-slot claim and left slot 2 looking closed. Moving it to the footer
+ * says what the data has always said.
+ *
+ * The confusion the owner describes -- "i said i could play 7-9, but I
+ * can't play 10-12, and the venue user put them in for that" -- is the
+ * real risk of a per-date answer, and it is worth saying out loud: an act
+ * that is only free early has no way to narrow this. The venue sees the
+ * line-up it picked before anything is booked, and the artist still signs
+ * a contract, so there is a door out; a per-slot availability would need
+ * `slot_id` in that UNIQUE key, which is Phase 4's work. */
+function _availabilityBtn(data) {
+  const openBookable = (data.slots || []).filter(
+    s => s.relationship === 'open_bookable');
+  if (!openBookable.length) return '';
+  const already = !!(data.waitlist_status || {}).on_waitlist;
+  const multi = openBookable.length > 1;
+  const gigId = parseInt(data.id, 10) || 0;
+  const viewerId = parseInt(data.viewer_id, 10) || 0;
+  if (already) {
+    return `<button class="_gig-btn" disabled
+      title="The venue can see that you are available for this date."
+      style="font-size:0.8rem;padding:4px 12px;opacity:0.55;cursor:default;">
+      You're available${multi ? ' this date' : ''}
+    </button>`;
+  }
+  return `<button class="_gig-btn _gig-btn-primary"
+    title="Tell this venue you can play this date${multi
+      ? ' — any of its sets' : ''}. They choose who plays; nothing is booked and nobody is emailed yet."
+    style="font-size:0.8rem;padding:4px 12px;"
+    onclick="window._gmCbs&&window._gmCbs.joinWaitlist?window._gmCbs.joinWaitlist(${gigId},${viewerId}):joinWaitlist(${gigId},${viewerId})">
+    I'm Available${multi ? ' This Date' : ''}
+  </button>`;
 }
 
 function _closeBtn(close) {

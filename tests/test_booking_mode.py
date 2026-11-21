@@ -423,9 +423,26 @@ def test_the_artist_modal_is_told_which_mode_it_is_in():
         else js.index("data.venue_books")
     window = js[i:i + 4000]
     assert "data.venue_books" in window, "the modal never reads it"
-    assert "I'm Available" in window, (
+    # The button moved to the modal FOOTER on 2026-11-21 -- it declares
+    # availability for the whole DATE, which is what `gig_waitlist`'s
+    # UNIQUE(gig_id, artist_id) has always meant, and drawing it on the
+    # first open slot's row made it read as a per-slot claim. So it is no
+    # longer in this window; what matters is that it exists exactly once
+    # and that the slot rows stop offering Book at a venue_books venue.
+    # Counted over CODE, not prose: the comments above the button quote
+    # the owner's report verbatim and the first version of this assertion
+    # counted eight. `tests/test_pay_tbd.py:_js_code_lines` is the shared
+    # stripper and exists because this repo has now done it seven times.
+    from tests.test_pay_tbd import _js_code_lines
+    code = _js_code_lines(js)
+    assert "I'm Available" in code, (
         "the artist is still offered Book at a venue where booking is "
         "refused — the server would 409 and the button would look broken")
+    assert code.count("I'm Available") == 1, (
+        "two copies of the availability button in CODE: it is one "
+        "date-wide declaration and belongs in one place")
+    assert "function _availabilityBtn(data)" in js, (
+        "the footer button has no definition")
 
 
 def test_the_venue_can_change_its_own_mode():
