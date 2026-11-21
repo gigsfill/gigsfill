@@ -1048,17 +1048,28 @@ def test_the_draft_bubble_does_not_depend_on_color():
     # database is `is_multi_slot=1`, so the label actually on screen was
     # the per-slot one and it still said OPEN.
     js = VCG_JS.read_text()
-    # The word lives in the `slotArtist` assignment and the branch lives
-    # in `textContent`, so each is checked where it actually is.
+    # 2026-11-21: the label moved into `slotPickState` when the picked-act
+    # bubble was added, so the assignment now reads `_pickState.label` and
+    # this used to read a window that no longer contains the word. Followed
+    # into the function rather than loosened -- the question is still "does
+    # the per-slot label say DRAFT", and the answer is still in one place.
     i4 = js.index("const slotArtist = ")
     slot_label = js[i4:i4 + 220]
+    if "_pickState.label" in slot_label:
+        d = js.index("function slotPickState(")
+        slot_label = js[d:js.index("\n  }", d)]
     assert "DRAFT" in slot_label, (
         "the PER-SLOT bubble does not say DRAFT, and that is the label a "
         f"multi-slot gig actually renders — which is every gig here: "
         f"{slot_label[:120]}")
-    assert "_slotIsDraft" in slot_label, (
+    assert ("_slotIsDraft" in slot_label or "isDraft" in slot_label), (
         "the per-slot label does not branch on the draft flag, so it still "
         "falls back to OPEN")
+    # And the ORDER, which is the part a window-read cannot see: a pick must
+    # not beat a draft. `tests/js/venue_picked_bubble_dom.js` drives it.
+    assert "DRAFT" in slot_label.split("picked ?")[0], (
+        "DRAFT is no longer decided before the picked act, so a picked "
+        "draft would render the artist name and read as published")
     i3 = js.index("slotDiv.textContent = ")
     assert "_slotIsDraft" in js[i3:i3 + 200], (
         "the per-slot bubble text does not branch on the draft flag")

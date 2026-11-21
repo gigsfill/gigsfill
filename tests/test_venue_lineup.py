@@ -743,3 +743,61 @@ def test_an_unreadable_timezone_widens_rather_than_narrows(db, aztec):
         assert got <= _d.utcnow().date()
     finally:
         u.get_venue_timezone_str = orig
+
+
+# ── the order the venue reads ─────────────────────────────────────────────
+
+def test_the_roster_is_oldest_answer_first(db, aztec):
+    """2026-11-21, the owner: *"are we listing these artists in order as they
+    responded to the request? this way venue user can see who is first
+    responding etc"*
+
+    `roster_for_gig` had no test at all, and it is the only thing that
+    decides this -- the panel renders the rows in the order it is handed.
+    Two rules, and the second one bends the first on purpose.
+    """
+    # Answered in the order dj, open, head -- NOT the id order.
+    for wid, when in ((962, '2026-11-01 09:00:00'),
+                      (961, '2026-11-02 09:00:00'),
+                      (960, '2026-11-03 09:00:00')):
+        db.execute(text("UPDATE gig_waitlist SET created_at = :c WHERE id = :i"),
+                   {"c": when, "i": wid})
+    db.commit()
+
+    got = [r["artist_id"] for r in vl.roster_for_gig(db, aztec["gig"])]
+    assert got == [aztec["dj"], aztec["open"], aztec["head"]], got
+
+
+def test_a_picked_act_is_hoisted_however_late_it_answered(db, aztec):
+    """The venue's own choices stay on page one. That matters more since the
+    panel pages at 20 (2026-11-21): a pick that sorted by answer time could
+    sit behind Show More, and the venue would re-pick an act it had already
+    chosen. The act's true position is shown ON its card instead, so the
+    hoist costs no information.
+    """
+    for wid, when in ((962, '2026-11-01 09:00:00'),
+                      (961, '2026-11-02 09:00:00'),
+                      (960, '2026-11-03 09:00:00')):
+        db.execute(text("UPDATE gig_waitlist SET created_at = :c WHERE id = :i"),
+                   {"c": when, "i": wid})
+    db.commit()
+    # The LAST to answer gets picked.
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    db.commit()
+
+    rows = vl.roster_for_gig(db, aztec["gig"])
+    assert rows[0]["artist_id"] == aztec["head"], [r["artist_id"] for r in rows]
+    assert rows[0]["picked"] is True
+    # And the rest keep oldest-first behind it.
+    assert [r["artist_id"] for r in rows[1:]] == [aztec["dj"], aztec["open"]], \
+        [r["artist_id"] for r in rows[1:]]
+
+
+def test_every_roster_row_carries_when_it_answered(db, aztec):
+    """`declared_at` is what the panel numbers the acts by. A row without it
+    sorts to the front of the client's ordinal map and mislabels everybody,
+    and the column is nullable in SQLite."""
+    rows = vl.roster_for_gig(db, aztec["gig"])
+    missing = [r["artist_id"] for r in rows if not r.get("declared_at")]
+    assert not missing, ("rows with no declared_at: %s" % missing)

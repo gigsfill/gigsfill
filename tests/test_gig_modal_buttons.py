@@ -210,3 +210,24 @@ def test_the_stylesheet_moved_its_cache_buster():
                 "%s links gig-modal.css with no ?v=" % p.name)
     assert seen, "gig-modal.css is not linked by any page"
     assert len(seen) == 1, "served at %s -- one page kept an older copy" % sorted(seen)
+
+
+# ── the venue roster, under jsdom ──────────────────────────────────────────
+
+def test_the_venue_roster_cards_and_paging():
+    """Drives tests/js/venue_roster_cards_and_paging.js, which mounts the
+    REAL roster through `_gmMountVenueRoster` -- the same door the venue edit
+    form uses, and the only one that exists for an `open` gig.
+
+    Covers the 2026-11-21 requests: a bordered card per act, 20 on arrival,
+    Show More adding 10, the count surviving a re-render of the same gig (a
+    Pick re-opens the modal), and each act's response position being stated
+    rather than implied by where it sits.
+    """
+    import os
+    import subprocess
+    res = subprocess.run(
+        ["node", os.path.join("tests", "js", "venue_roster_cards_and_paging.js")],
+        cwd=ROOT, capture_output=True, text=True, timeout=180)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "FAIL" not in res.stdout, res.stdout

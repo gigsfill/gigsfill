@@ -87,6 +87,19 @@ const NO_PICKS = { venue_id: 900, gig_count: 0, pick_count: 0,
 
 const sleep = () => new Promise(r => setTimeout(r, 0));
 
+/* 2026-11-21: the nights are COLLAPSED on arrival. The owner: *"hide the
+   list of artists, add the arrow, show 20 artists when opened"* -- his own
+   earlier worry about this screen was *"not sure how this is gonna work
+   with 50 gigs"*, and fifty nights of twenty names is a thousand rows.
+   Every block below that wants an act row has to open the night first,
+   which is also the honest shape of the interaction now. */
+function openNight(w, doc, gigId) {
+  const head = [...doc.querySelectorAll('.lineup-gig-toggle')]
+    .find(b => b.dataset.gig === String(gigId));
+  if (!head) throw new Error('no header for gig ' + gigId);
+  head.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+}
+
 (async () => {
 
 console.log('— the board renders what is available —');
@@ -95,6 +108,15 @@ console.log('— the board renders what is available —');
   w.gfLineup.init();
   await w.gfLineup.load();
   await sleep();
+  const collapsed = doc.getElementById('lineupBody').innerHTML;
+  check('the night arrives collapsed', !collapsed.includes('Headline Act'),
+        'an act name is on screen before the night was opened');
+  check('and says how many acts are behind it',
+        /3 available/.test(collapsed));
+  check('with a control that says what it does',
+        /Show acts/.test(collapsed));
+
+  openNight(w, doc, 900);
   const html = doc.getElementById('lineupBody').innerHTML;
   check('it lists each act', html.includes('Headline Act')
         && html.includes('Opening Act'));
@@ -117,6 +139,7 @@ console.log('\n— picking sends nothing to an artist —');
   w.gfLineup.init();
   await w.gfLineup.load();
   await sleep();
+  openNight(w, doc, 900);
   const btn = [...doc.querySelectorAll('.lineup-pick-btn')]
     .find(b => b.dataset.artist === '310');
   check('the row offers Pick', btn && btn.textContent === 'Pick');
@@ -146,6 +169,15 @@ console.log('\n— a picked act reads as picked, and NOT SENT —');
   w.gfLineup.init();
   await w.gfLineup.load();
   await sleep();
+  /* The decision has to be legible WITHOUT opening the night. Hiding the
+     list must not hide what the venue already chose, or it would have to
+     open all fifty to find the three it had filled. */
+  const shut = doc.getElementById('lineupBody').innerHTML;
+  check('a picked night names its act while still collapsed',
+        /Headline Act/.test(shut), shut.slice(0, 300));
+  check('and counts the pick in the header', /1 picked/.test(shut));
+
+  openNight(w, doc, 900);
   const html = doc.getElementById('lineupBody').innerHTML;
   check('the row says PICKED — NOT SENT', html.includes('PICKED')
         && /NOT SENT/.test(html));
@@ -154,6 +186,91 @@ console.log('\n— a picked act reads as picked, and NOT SENT —');
   check('the bar repeats that nothing has gone out',
         /Nothing has gone out/i.test(html));
   check('Finalize is offered', !!doc.getElementById('lineupFinalizeBtn'));
+}
+
+console.log('\n— twenty at a time, same as the modal —');
+{
+  const many = [];
+  for (let i = 1; i <= 34; i++) {
+    many.push({ waitlist_id: i, artist_id: 400 + i, artist_name: 'Act ' + i,
+                artist_type: 'Live Band', band_formats: 'Full Band',
+                styles: 'Rock', is_preferred: false,
+                already_on_this_gig: false });
+  }
+  const avail = { venue_id: 900, mode: 'venue_books', gig_count: 1,
+                  gigs: [Object.assign({}, GIG, { available: many })] };
+  const { w, doc } = build(avail, NO_PICKS);
+  w.gfLineup.init();
+  await w.gfLineup.load();
+  await sleep();
+  const rows = () => doc.querySelectorAll('.lineup-act').length;
+  const more = () => [...doc.querySelectorAll('.lineup-more-btn')][0];
+
+  check('nothing is listed while shut', rows() === 0);
+  openNight(w, doc, 900);
+  check('opening shows twenty, not thirty-four', rows() === 20, rows() + '');
+  check('and offers the next ten',
+        more() && /Show 10 more \(14 not shown\)/.test(more().textContent),
+        more() && more().textContent.trim());
+
+  more().dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  check('Show More adds exactly ten', rows() === 30, rows() + '');
+  more().dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  check('a second press shows the rest', rows() === 34, rows() + '');
+  check('and the button goes away', !more());
+
+  /* A Pick re-runs `load()`, which re-renders everything. The night the
+     venue is working in must not shut, and the page it had reached must
+     not reset -- it would throw away the scroll AND the place. */
+  await w.gfLineup.load();
+  await sleep();
+  check('a reload leaves the night open', rows() === 34, rows() + '');
+
+  w.gfLineup.toggleGig(900);
+  check('and it still closes on a second click', rows() === 0);
+}
+
+console.log('\n— the nights are separated and scannable —');
+{
+  const picks = {
+    venue_id: 900, gig_count: 1, pick_count: 1, draft_gig_count: 0,
+    gigs: [{ gig_id: 900, date: '2099-06-01', is_draft: false,
+             picks: [{ artist_id: 310, artist_name: 'Headline Act' }] }],
+  };
+  const { w, doc } = build(AVAIL, picks);
+  w.gfLineup.init();
+  await w.gfLineup.load();
+  await sleep();
+  const card = doc.querySelector('.lineup-gig');
+  check('each night is its own card', !!card);
+  check('a decided night is edged differently from an undecided one',
+        /border-left:3px solid rgba\(34,197,94/.test(card.getAttribute('style')),
+        card.getAttribute('style'));
+  const head = doc.querySelector('.lineup-gig-toggle');
+  check('the whole header is the control, not a tiny arrow',
+        head && head.tagName === 'BUTTON');
+  check('and it reports its state for a screen reader',
+        head.getAttribute('aria-expanded') === 'false');
+  openNight(w, doc, 900);
+  check('which flips when it opens',
+        doc.querySelector('.lineup-gig-toggle')
+          .getAttribute('aria-expanded') === 'true');
+  check('the screen says how to use it',
+        /Click a night to see who/.test(
+          doc.getElementById('lineupBody').textContent));
+}
+
+{
+  // An undecided night must NOT get the green edge -- a test that only
+  // checked the picked one would pass with every night green.
+  const { w, doc } = build(AVAIL, NO_PICKS);
+  w.gfLineup.init();
+  await w.gfLineup.load();
+  await sleep();
+  const card = doc.querySelector('.lineup-gig');
+  check('an undecided night is not edged as decided',
+        !/rgba\(34,197,94/.test(card.getAttribute('style')),
+        card.getAttribute('style'));
 }
 
 console.log('\n— Finalize names the acts and the dates before sending —');

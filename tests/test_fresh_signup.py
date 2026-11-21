@@ -499,7 +499,14 @@ def test_the_readers_all_split_on_commas():
                 "app/static/js/artist-profile-v2.js",
                 "app/static/js/public-gigs.js"):
         js = pathlib.Path(ROOT, rel).read_text()
-        assert "band_formats.split(',')" in js or 'band_formats.split(",")' in js, rel
+        # 2026-11-21: `window.gfCsvText` (gig-lineup-text.js) counts. It is a
+        # `.split(',')` -- the shared one -- and gig-modal.js was moved onto
+        # it when the owner asked (again) for a space after the commas. The
+        # point of this check is that nobody switched to JSON.parse, not that
+        # the split is spelled inline.
+        assert ("band_formats.split(',')" in js
+                or 'band_formats.split(",")' in js
+                or "gfCsvText" in js), rel
 
 
 # ── the OTHER way an entity gets created: the "add another" modal ─────────

@@ -2358,7 +2358,41 @@ def list_venue_gigs(venue_id: int, user=Depends(get_current_user), db=Depends(ge
                            gs.door_receipts_cents, gs.settled_pay_cents, gs.settled_at,
                            a.name as artist_name,
                            a.band_formats as artist_band_formats,
-                           a.styles      as artist_styles
+                           a.styles      as artist_styles,
+                           -- 2026-11-21, the owner: *"venue calendar, when
+                           -- user picks artist, the gig bubble should change
+                           -- color and show the artist name instead of
+                           -- Open"*. A pick is silent to the ARTIST (Phase
+                           -- 1's whole rule) -- it was never meant to be
+                           -- invisible to the venue that made it, which
+                           -- until now it was: the only place a pick showed
+                           -- was inside the gig's own modal.
+                           --
+                           -- `finalized_at IS NULL` because a finalized row
+                           -- is a booking; the slot's own status paints that.
+                           -- LIMIT 1 rather than trusting one row per slot:
+                           -- `pick`'s clash guard is blind to a finalized
+                           -- pick (a known defect this doc records), so a
+                           -- slot CAN carry two rows, and a calendar must
+                           -- not depend on a bug staying fixed.
+                           (SELECT pa.name FROM gig_waitlist pw
+                              JOIN artists pa ON pa.id = pw.artist_id
+                             WHERE pw.picked_slot_id = gs.id
+                               AND pw.source = 'availability'
+                               AND pw.picked_at IS NOT NULL
+                               AND pw.finalized_at IS NULL
+                               AND pa.deleted_at IS NULL
+                             ORDER BY pw.picked_at DESC LIMIT 1
+                           ) as picked_artist_name,
+                           (SELECT pw.artist_id FROM gig_waitlist pw
+                              JOIN artists pa ON pa.id = pw.artist_id
+                             WHERE pw.picked_slot_id = gs.id
+                               AND pw.source = 'availability'
+                               AND pw.picked_at IS NOT NULL
+                               AND pw.finalized_at IS NULL
+                               AND pa.deleted_at IS NULL
+                             ORDER BY pw.picked_at DESC LIMIT 1
+                           ) as picked_artist_id
                     FROM gig_slots gs
                     LEFT JOIN artists a ON gs.artist_id = a.id
                     WHERE gs.gig_id IN :gids

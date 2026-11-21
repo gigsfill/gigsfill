@@ -351,11 +351,11 @@ async function renderGigModal(data, callbacks = {}) {
         html += _payLadderHtml(data, false);
       } else if (data.artist_type === 'Live Band' && data.band_formats) {
         html += `<div style="font-weight:600;color:var(--text-primary);">Lineup:</div>
-                 <div style="color:var(--text-primary);">${_esc(data.band_formats.split(',').map(s=>s.trim()).join(', '))}</div>`;
+                 <div style="color:var(--text-primary);">${_esc(window.gfCsvText ? window.gfCsvText(data.band_formats) : data.band_formats)}</div>`;
       }
       if (data.artist_type === 'Live Band' && data.styles) {
         html += `<div style="font-weight:600;color:var(--text-primary);">Styles:</div>
-                 <div style="color:var(--text-primary);">${_esc(data.styles.split(',').map(s=>s.trim()).join(', '))}</div>`;
+                 <div style="color:var(--text-primary);">${_esc(window.gfCsvText ? window.gfCsvText(data.styles) : data.styles)}</div>`;
       }
     }
     // The ladder shows on EVERY open of a laddered gig, both gig shapes.
@@ -1897,11 +1897,36 @@ function _availabilityBtn(data) {
  * and it is said on the panel, because a button that looks like Book is the
  * one thing this venue asked not to have.
  */
+/* 2026-11-21, the owner: *"how many do we show on this modal at a time
+ * before page scrolling? im thinking 20 should be enough, but have a show
+ * more button below it that shows an additional 10 artists, keep it all on
+ * one modal."*
+ *
+ * Kept per GIG, not per render. Pick and Unpick both re-open the modal from
+ * a fresh read -- deliberately, so the panel, the slot rows and the footer
+ * cannot disagree -- and a count reset on every render would send a venue
+ * that had expanded to forty acts back to twenty every time it picked one.
+ * Changing gig DOES reset it: a different night is a different question.
+ */
+const _ROSTER_FIRST = 20;
+const _ROSTER_MORE  = 10;
+let _rosterShown = _ROSTER_FIRST;
+let _rosterShownGig = null;
+let _rosterData = null;
+
 function _availabilityRoster(data, vType) {
   if (vType !== 'venue' || !data.venue_books) return '';
   const roster = data.availability_roster || [];
   const gigId = parseInt(data.id, 10) || 0;
   const venueId = parseInt(data.venue_id, 10) || 0;
+
+  /* Before the empty-state return below, so moving to a night nobody has
+     answered still clears a count left over from a busy one. */
+  if (_rosterShownGig !== gigId) {
+    _rosterShownGig = gigId;
+    _rosterShown = _ROSTER_FIRST;
+  }
+  _rosterData = data;
 
   /* An honest empty state. "Nobody yet" and "this gig cannot collect
    * availability" are different facts and the venue acts differently on
@@ -1912,7 +1937,7 @@ function _availabilityRoster(data, vType) {
          availability will start landing here.`
       : `No act has marked itself available for this date yet. They appear
          here as they answer — nothing is sent either way until you finalize.`;
-    return `<div style="border-top:1px solid rgba(255,255,255,0.1);margin-top:12px;padding-top:12px;">
+    return `<div id="gmRosterPanel" style="border-top:1px solid rgba(255,255,255,0.1);margin-top:12px;padding-top:12px;">
       <div style="font-size:0.78rem;font-weight:700;color:var(--text-primary);margin-bottom:6px;">
         Available for this date
       </div>
@@ -1921,26 +1946,78 @@ function _availabilityRoster(data, vType) {
   }
 
   const pickedCount = roster.filter(r => r.picked).length;
-  let h = `<div style="border-top:1px solid rgba(255,255,255,0.1);margin-top:12px;padding-top:12px;">
+  /* Picked acts first is NOT done here: `roster_for_gig` already orders
+     them `picked_at IS NULL, created_at`, so the venue's own choices are at
+     the top of page one and never fall behind a Show More. */
+  const shown = Math.min(_rosterShown, roster.length);
+  const rest = roster.length - shown;
+  let h = `<div id="gmRosterPanel" style="border-top:1px solid rgba(255,255,255,0.1);margin-top:12px;padding-top:12px;">
     <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
       <div style="font-size:0.78rem;font-weight:700;color:var(--text-primary);">
         Available for this date
       </div>
       <div style="font-size:0.72rem;color:var(--text-muted,#64748b);">
-        ${roster.length} responded${pickedCount ? ` \u00b7 ${pickedCount} picked` : ''}
+        ${roster.length} responded${pickedCount ? ` \u00b7 ${pickedCount} picked` : ''}${rest > 0 ? ` \u00b7 showing ${shown}` : ''}
+      </div>
+      <div style="font-size:0.68rem;color:var(--text-muted,#64748b);">
+        oldest answer first${pickedCount ? ', your picks at the top' : ''}
       </div>
     </div>
     <div id="gigRosterStatus" style="font-size:0.75rem;margin-bottom:6px;min-height:1em;"></div>`;
 
-  for (const r of roster) {
+  /* 2026-11-21, the owner: *"are we listing these artists in order as they
+   * responded to the request? this way venue user can see who is first
+   * responding etc"*
+   *
+   * Yes -- `roster_for_gig` orders `picked_at IS NULL, created_at ASC`, so
+   * earliest answer first. But the order was IMPLICIT: a venue could only
+   * read it off the positions, and two things break that reading. Picked
+   * acts are hoisted to the top whatever time they answered (deliberately:
+   * with paging, a pick must never hide behind Show More), and any sort the
+   * venue applies later would move them too.
+   *
+   * So the position is stated on the card instead of implied by it. Computed
+   * from `declared_at` across the WHOLE roster, not from the display order,
+   * which is the whole point: an act hoisted to the top for being picked
+   * still shows that it was seventh to answer.
+   *
+   * The timestamp goes through `formatUTC` because `gig_waitlist.created_at`
+   * is SQLite's CURRENT_TIMESTAMP -- UTC, 5-8 hours ahead of every US venue,
+   * so printing it raw would read hours off and show the wrong DAY for part
+   * of every evening. Guarded by typeof: this module is shared, and a page
+   * without timezone-utils.js should lose the clock, not the ordinal. */
+  const _respOrder = new Map();
+  roster.slice()
+    .sort((a, b) => String(a.declared_at || '')
+      .localeCompare(String(b.declared_at || '')))
+    .forEach((r, i) => _respOrder.set(r.waitlist_id != null ? r.waitlist_id
+                                                            : r.artist_id, i + 1));
+
+  for (const r of roster.slice(0, shown)) {
     const aid = parseInt(r.artist_id, 10) || 0;
+    const _ord = _respOrder.get(r.waitlist_id != null ? r.waitlist_id : r.artist_id);
+    const _when = (typeof formatUTC === 'function' && r.declared_at)
+      ? formatUTC(r.declared_at, 'short') : '';
+    const _respLine = _ord
+      ? `<div style="font-size:0.68rem;color:var(--text-muted,#64748b);margin-top:2px;"
+            title="Answers are listed oldest first. This act was number ${_ord} to say it can play this date.">#${_ord}${_when ? ' \u00b7 responded ' + _esc(_when) : ' to respond'}</div>`
+      : '';
     /* Lineup -> Repertoire -> Styles, the display order this codebase
      * settled on everywhere (CLAUDE.md, the four axes). Tribute carries
      * its companion name or it says nothing useful. */
     const rep = (r.repertoire || '').split(',').map(x => x.trim()).filter(Boolean)
       .map(x => (x === 'Tribute' && r.tribute_to) ? `Tribute (${r.tribute_to})` : x)
       .join(', ');
-    const bits = [r.artist_type, r.band_formats, rep, r.styles]
+    /* 2026-11-21, the owner: *"we did this before, remember to add a space
+       after commas when listing lineup etc"*. He had: `window.gfCsvText`
+       exists for exactly this (`gig-lineup-text.js`, built the first time he
+       asked about genres) and is loaded on both pages that carry this modal.
+       `rep` was already spaced by its own map above -- only Lineup and
+       Styles were printing the stored string, which the multi-select joins
+       with bare commas. */
+    const _csv = (v) => (window.gfCsvText ? window.gfCsvText(v)
+                                          : String(v || '').trim());
+    const bits = [r.artist_type, _csv(r.band_formats), rep, _csv(r.styles)]
       .map(x => (x || '').trim()).filter(Boolean).join(' \u00b7 ');
 
     const slots = r.matching_slots || [];
@@ -1977,16 +2054,35 @@ function _availabilityRoster(data, vType) {
       </div>`;
     }
 
-    h += `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:7px 0;border-top:1px solid rgba(255,255,255,0.06);">
+    /* 2026-11-21, the owner: *"put each artist with a border around it so
+       they sepraye from each other"*. A shared top border made one long
+       column in which an act's name, its four axes and its Pick button all
+       ran into the next act's -- and on a multi-slot night the slot select
+       sits in that row too. A picked act gets a green card, matching the
+       green it is already labelled with. */
+    const _cardTint = r.picked
+      ? 'border:1px solid rgba(34,197,94,0.38);background:rgba(34,197,94,0.07);'
+      : 'border:1px solid rgba(255,255,255,0.10);background:rgba(255,255,255,0.025);';
+    h += `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 10px;margin-bottom:6px;border-radius:8px;${_cardTint}">
       <div style="min-width:0;">
         <a href="/app/artist-profile.html?artist_id=${aid}" target="_blank"
            style="font-size:0.82rem;font-weight:600;color:var(--accent-cyan,#06b6d4);text-decoration:none;"
            onmouseover="this.style.textDecoration='underline'"
            onmouseout="this.style.textDecoration='none'">${_esc(r.artist_name)}</a>
         ${bits ? `<div style="font-size:0.7rem;color:var(--text-muted,#64748b);margin-top:1px;">${_esc(bits)}</div>` : ''}
+        ${_respLine}
       </div>
       ${action}
     </div>`;
+  }
+
+  /* All on one modal, as asked -- no second view, no inner scroller. The
+     modal body already scrolls, and a nested one would trap the wheel. */
+  if (rest > 0) {
+    const next = Math.min(_ROSTER_MORE, rest);
+    h += `<button type="button" class="_gig-btn _gig-btn-sm _gig-btn-ghost"
+      style="width:100%;margin-top:2px;"
+      onclick="window._gmRosterMore()">Show ${next} more (${rest} not shown)</button>`;
   }
 
   h += `<div style="font-size:0.7rem;color:var(--text-muted,#64748b);margin-top:8px;line-height:1.5;">
@@ -1995,6 +2091,22 @@ function _availabilityRoster(data, vType) {
   </div></div>`;
   return h;
 }
+
+/* Show More. Re-renders the panel in place rather than re-opening the modal:
+ * revealing ten more names is not a change to anything, and a re-open would
+ * re-fetch, scroll the body back to the top and lose the venue's place in a
+ * list it is reading. Finds the panel by id so the ONE handler serves both
+ * render paths -- the shared modal's body and the venue edit form's own
+ * mount, which is the only one that exists for an `open` gig. */
+window._gmRosterMore = function () {
+  if (!_rosterData) return;
+  const el = document.getElementById('gmRosterPanel');
+  if (!el) return;
+  const total = (_rosterData.availability_roster || []).length;
+  if (_rosterShown >= total) return;
+  _rosterShown = Math.min(_rosterShown + _ROSTER_MORE, total);
+  el.outerHTML = _availabilityRoster(_rosterData, 'venue');
+};
 
 function _fmtT(t) {
   if (!t) return '';
@@ -2031,9 +2143,23 @@ async function _gmRosterPost(path, payload, verb) {
     /* Re-read rather than patch the DOM: a pick can change what every
        other row may do (a one-slot night has no second Pick), so one
        fresh answer beats three local guesses. */
+    /* 2026-11-21: and repaint the CALENDAR, not just the panel. The gig
+       bubble now carries the picked act's name and its own colour, and this
+       branch `return`ed without touching the calendar -- so the bubble kept
+       saying OPEN until a reload. That is the same shape as the report this
+       feature already produced once ("clicked it twice, something
+       happened"): the work lands, nothing visibly changes, and the venue
+       presses again.
+       `invalidateGigs` drops the cache the bubbles are drawn from;
+       `renderCalendar` redraws from the refetch. Both optional -- this
+       module is shared, and the artist page has neither. */
     if (_rosterMount && _rosterMount.el && document.body.contains(_rosterMount.el)) {
       await window._gmMountVenueRoster(_rosterMount.el, _rosterMount.gigId,
                                        _rosterMount.venueId, true);
+      try {
+        if (typeof window.invalidateGigs === 'function') window.invalidateGigs();
+        if (typeof window.renderCalendar === 'function') window.renderCalendar();
+      } catch (_e) { /* the pick is already saved; a repaint is not worth an error */ }
       return;
     }
     if (typeof window._gmReopen === 'function') { window._gmReopen(); return; }

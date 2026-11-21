@@ -3241,6 +3241,37 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   // ── Blink style helper ─────────────────────────────────────────────────────
+  /* Is this slot pencilled in, and what should its bubble say?
+   *
+   * 2026-11-21, the owner: *"venue calendar, when user picks artist, the gig
+   * bubble should change color and show the artist name instead of Open"*.
+   *
+   * `st` is the states the caller has already computed, passed in rather
+   * than recomputed so this cannot disagree with the class ternary beside
+   * it. Pure, named and top-level so `tests/js/venue_picked_bubble_dom.js`
+   * can slice it -- the render loop it came out of is 300 lines inside the
+   * page's IIFE and cannot be reached any other way.
+   *
+   * DRAFT wins over a pick: an unpublished night is the louder fact, and a
+   * draft can legitimately carry picks (`vl.pick` allows one on purpose).
+   * `booked` wins too -- a booked slot cannot also be pencilled in, and if
+   * both are somehow true the booking is the one with a contract behind it.
+   */
+  function slotPickState(g, slot, st) {
+    st = st || {};
+    const isDraft = !!Number((g || {}).is_draft);
+    const picked = !isDraft
+      && (g || {}).status !== 'cancelled'
+      && !st.booked && !st.started && !st.parentPending && !st.pendingApproval
+      && !!(slot || {}).picked_artist_name;
+    const label = isDraft
+      ? 'DRAFT'
+      : ((slot || {}).artist_name
+         || (picked ? slot.picked_artist_name : '')
+         || 'OPEN');
+    return { picked: picked, label: label };
+  }
+
   // Returns inline CSS string for a blinking gig bubble, or null if no blink.
   // Uses per-venue blink settings keyed by last_notification_key.
   // Only notification keys with blink_enabled=true produce a blink effect.
@@ -3481,12 +3512,38 @@ async function renderCalendar() {
               // draft in a booked/pending state would be a bug, and
               // painting it draft would hide that bug.
               const _slotIsDraft = !!Number(g.is_draft);
-              const slotCls = g.status === 'cancelled' ? 'cancelled' : _slotIsDraft ? 'draft' : slotPendingApproval ? 'pending-venue-approval' : parentPending ? 'pending-contract-venue' : (slotStarted ? 'started' : slotBooked ? 'booked' : (_slotHasWaitlist ? 'waitlist-pending' : (!isPast && window.getBlinkStyle && window.getBlinkStyle(g) ? 'blast-open' : 'open')));
+              /* 2026-11-21, the owner: *"venue calendar, when user picks
+                 artist, the gig bubble should change color and show the
+                 artist name instead of Open"*.
+                 A pick is silent to the ARTIST -- that is Phase 1's rule and
+                 it stands -- but it was invisible to the VENUE that made it
+                 too: the only place it showed was inside the gig's own
+                 modal, so a venue scanning the month could not see which
+                 nights it had already decided.
+                 After `booked` and before the blast/open states: a booked
+                 slot cannot also be pencilled in, and a pick is a firmer
+                 answer than "nobody has answered yet". DRAFT still wins,
+                 because an unpublished night is the louder fact and a draft
+                 can legitimately carry picks (`vl.pick` allows one). */
+              const _pickState = slotPickState(g, slot, {
+                booked: slotBooked, started: slotStarted,
+                parentPending: parentPending,
+                pendingApproval: slotPendingApproval,
+              });
+              const _slotPicked = _pickState.picked;
+              const slotCls = g.status === 'cancelled' ? 'cancelled' : _slotIsDraft ? 'draft' : slotPendingApproval ? 'pending-venue-approval' : parentPending ? 'pending-contract-venue' : (slotStarted ? 'started' : slotBooked ? 'booked' : (_slotPicked ? 'picked' : (_slotHasWaitlist ? 'waitlist-pending' : (!isPast && window.getBlinkStyle && window.getBlinkStyle(g) ? 'blast-open' : 'open'))));
               slotDiv.className = `gig ${slotCls}`;
               if (slotCls === 'draft') slotDiv.title = '\u270F\uFE0F DRAFT — not published. Artists cannot see this gig and cannot book it. Use Publish when the calendar is ready.';
               // Set base hover titles for non-blast states
               if (slotCls === 'booked') {
                 slotDiv.title = slot.artist_name ? `🎤 Booked: ${slot.artist_name}` : '🎤 This slot is booked';
+              } else if (slotCls === 'picked') {
+                /* Says what it is AND what it is not. A venue seeing a name
+                   on the calendar would otherwise reasonably read it as
+                   booked, and nobody has been told anything yet. */
+                slotDiv.title = `\u270F\uFE0F Pencilled in: ${slot.picked_artist_name}`
+                  + ' \u2014 not confirmed. Nothing has been sent to them yet;'
+                  + ' use Finalize on the Line-up tab to send the offer.';
               } else if (slotCls === 'open') {
                 slotDiv.title = '🟢 This slot is Open — artists can book it';
               } else if (slotCls === 'started') {
@@ -3527,15 +3584,16 @@ async function renderCalendar() {
               // The same two-copies-of-one-expression trap that the
               // `slotCls`/`gigCls` ternaries carry, and the reason the
               // awaiting_venue_contract state stayed green for a month.
-              const slotArtist = _slotIsDraft
-                ? 'DRAFT'
-                : (slot.artist_name || 'OPEN');
+              const slotArtist = _pickState.label;
               // No icon on a draft: the dashed pale bubble and the word
               // are the cue, and an icon here reads as a status the gig
               // does not have yet.
+              /* A pencil for a pick: the act's own type icon would read
+                 as "this act is playing here", which is the one thing not
+                 yet true. */
               slotDiv.textContent = _slotIsDraft
                 ? `${slotTime} · ${slotArtist}`
-                : `${slotIcon} ${slotTime} · ${slotArtist}`;
+                : `${_slotPicked ? '\u270F\uFE0F' : slotIcon} ${slotTime} · ${slotArtist}`;
               slotDiv.onclick = (e) => {
                 e.stopPropagation();
                 if (slotPendingApproval) {

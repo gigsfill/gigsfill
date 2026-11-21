@@ -26,6 +26,15 @@
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   const jsAttr = s => String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  /* Lineup / Styles are multi-selects stored with bare commas
+     ("Solo,Duo,Trio"). `window.gfCsvText` is the one speller
+     (`gig-lineup-text.js`), now loaded on admin.html too rather than a
+     fourth hand-rolled split -- the owner has asked for this spacing twice
+     and the first fix went in at one call site only. */
+  const _csvText = v => (window.gfCsvText
+    ? window.gfCsvText(v)
+    : String(v == null ? '' : v).split(',').map(x => x.trim())
+        .filter(Boolean).join(', '));
   const dollars = c => '$' + ((c || 0) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const fmtDate = d => {
     if (!d) return '—';
@@ -102,8 +111,8 @@
     artists: [
       ['name',         'Artist Name', r => esc(r.name)],
       ['artist_type',  'Type',        r => esc(r.artist_type || '—')],
-      ['band_formats', 'Lineup',      r => esc(r.band_formats || '—')],
-      ['styles',       'Styles',      r => esc(r.styles || '—')],
+      ['band_formats', 'Lineup',      r => esc(_csvText(r.band_formats) || '—')],
+      ['styles',       'Styles',      r => esc(_csvText(r.styles) || '—')],
       ['city',         'City',        r => esc(r.city || '—')],
       ['state',        'State',       r => esc(r.state || '—')],
       ['avg_rating',   'Rating',      r => stars(r.avg_rating), r => r.avg_rating || 0],

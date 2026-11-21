@@ -30,7 +30,29 @@
     avail: null,     // the availability feed, grouped by gig
     picks: null,     // what Finalize would send
     mode: null,
+    /* 2026-11-21, the owner: *"line up tab, lets dress this up more.
+     * separate the gigs better, hide the list of artists, add the arrow,
+     * show 20 artists when opened, same as modal...make this really easy
+     * to read and usable for venue user"*
+     *
+     * Collapsed by default, because the job on this screen is to go night
+     * by night and the venue's own words about it were *"not sure how this
+     * is gonna work with 50 gigs"*. Fifty nights of twenty names each is a
+     * thousand rows; fifty closed headers is a list.
+     *
+     * Both maps are keyed by gig id and survive `load()`, which re-runs
+     * after every Pick. Resetting them there would close the night the
+     * venue was working on at the moment it acted on it -- the same
+     * mistake the modal's roster paging avoids for the same reason. */
+    expanded: {},    // gig_id -> true
+    shown: {},       // gig_id -> how many acts are rendered
   };
+
+  /* Same two numbers as the gig modal's roster, deliberately: the owner
+   * asked for "same as modal", and a venue that learns the gesture on one
+   * screen should not have to relearn it on the other. */
+  var FIRST = 20;
+  var MORE = 10;
 
   function _el(id) { return document.getElementById(id); }
 
@@ -66,11 +88,19 @@
    * Lineup -> Repertoire -> Styles (CLAUDE.md). `artist_type` leads
    * because it is the single-select one. */
   function _axes(a) {
+    /* 2026-11-21: all three of these are multi-selects stored with bare
+       commas ("Solo,Duo,Trio"). `gfCsvText` is the one speller
+       (`gig-lineup-text.js`), loaded on this page; the fallback keeps the
+       raw value rather than dropping the row, because a tight list still
+       reads where a missing one does not. */
+    var csv = function (v) {
+      return window.gfCsvText ? window.gfCsvText(v) : String(v || '').trim();
+    };
     var bits = [];
     if (a.artist_type) bits.push(_esc(a.artist_type));
-    if (a.band_formats) bits.push(_esc(a.band_formats));
-    if (a.repertoire) bits.push(_esc(a.repertoire));
-    if (a.styles) bits.push(_esc(a.styles));
+    if (a.band_formats) bits.push(_esc(csv(a.band_formats)));
+    if (a.repertoire) bits.push(_esc(csv(a.repertoire)));
+    if (a.styles) bits.push(_esc(csv(a.styles)));
     return bits.join(' &middot; ');
   }
 
@@ -200,11 +230,17 @@
       badge = '<span style="margin-left:8px;font-size:0.7rem;'
         + 'color:var(--text-gray);">your artist</span>';
     }
+    /* A bordered card per act rather than a shared top rule, matching the
+       gig modal's roster (2026-11-21). A picked one is tinted so the
+       venue's own choice is findable in a list of twenty. */
+    var tint = picked
+      ? 'border:1px solid rgba(34,197,94,0.38);background:rgba(34,197,94,0.07);'
+      : 'border:1px solid var(--border,#1f2937);background:rgba(255,255,255,0.02);';
     return '<div class="lineup-act" data-gig="' + gig.gig_id + '" '
       + 'data-artist="' + a.artist_id + '" '
       + 'style="display:flex;gap:10px;align-items:center;'
-      + 'justify-content:space-between;padding:8px 0;'
-      + 'border-top:1px solid var(--border,#1f2937);">'
+      + 'justify-content:space-between;padding:8px 10px;margin-bottom:6px;'
+      + 'border-radius:8px;' + tint + '">'
       + '<div style="min-width:0;">'
       + '<div style="font-size:0.86rem;font-weight:600;">'
       + _esc(a.artist_name) + badge + '</div>'
@@ -222,11 +258,53 @@
   }
 
   function _gigCard(gig, ix) {
-    var picked = (gig.available || []).filter(function (a) {
+    var all = gig.available || [];
+    var pickedActs = all.filter(function (a) {
       return ix[gig.gig_id + ':' + a.artist_id];
-    }).length;
-    var head = '<div style="display:flex;flex-wrap:wrap;gap:8px;'
-      + 'align-items:baseline;justify-content:space-between;">'
+    });
+    var open = state.expanded[gig.gig_id] === true;
+    var shown = Math.min(state.shown[gig.gig_id] || FIRST, all.length);
+    var rest = all.length - shown;
+
+    /* The night's own accent. Green once something is picked, so a venue
+       scanning a month sees which nights it has decided WITHOUT opening
+       any of them -- the whole point of collapsing. Amber for a draft,
+       because that is the one pick Finalize will refuse. */
+    var edge = gig.is_draft ? 'var(--warning,#fbbf24)'
+             : (pickedActs.length ? 'rgba(34,197,94,0.8)'
+                                  : 'var(--border,#334155)');
+
+    /* Picked names in the HEADER, not only inside the body. Hiding the
+       list must not hide the decision: without this a venue would have to
+       open all fifty nights to find the three it had already filled. */
+    var chips = pickedActs.map(function (a) {
+      return '<span style="display:inline-block;margin:2px 4px 0 0;'
+        + 'padding:1px 8px;border-radius:10px;font-size:0.7rem;'
+        + 'font-weight:700;background:rgba(34,197,94,0.14);'
+        + 'border:1px solid rgba(34,197,94,0.4);color:#4ade80;">'
+        + '\u2713 ' + _esc(a.artist_name) + '</span>';
+    }).join('');
+
+    var counts = all.length + ' available'
+      + (pickedActs.length ? ' &middot; ' + pickedActs.length + ' picked' : '')
+      + ' &middot; ' + (gig.open_slots || 0) + ' open '
+      + ((gig.open_slots === 1) ? 'slot' : 'slots');
+
+    /* The whole header is the control, not a 10px arrow. Nothing in it is
+       a link, so there is no click to fight -- unlike the Show All Gigs
+       rows, where the venue and artist cells are anchors. */
+    var head = '<button type="button" class="lineup-gig-toggle" '
+      + 'data-gig="' + gig.gig_id + '" '
+      + 'aria-expanded="' + (open ? 'true' : 'false') + '" '
+      + 'style="display:flex;width:100%;gap:10px;align-items:flex-start;'
+      + 'justify-content:space-between;background:transparent;border:0;'
+      + 'padding:0;cursor:pointer;text-align:left;color:inherit;'
+      + 'font:inherit;">'
+      + '<div style="min-width:0;display:flex;gap:9px;align-items:flex-start;">'
+      + '<span aria-hidden="true" style="flex-shrink:0;font-size:0.8rem;'
+      + 'line-height:1.5;color:var(--text-gray,#94a3b8);">'
+      + (open ? '\u25be' : '\u25b8') + '</span>'
+      + '<div style="min-width:0;">'
       + '<div style="font-size:0.9rem;font-weight:700;">'
       + _esc(_fmtDate(gig.date))
       + (gig.start_time ? ' <span style="font-weight:500;'
@@ -235,20 +313,66 @@
       + (gig.title ? ' <span style="font-weight:500;'
           + 'color:var(--text-gray);">&middot; ' + _esc(gig.title)
           + '</span>' : '')
+      + (gig.is_draft ? ' <span style="font-weight:700;font-size:0.68rem;'
+          + 'letter-spacing:0.05em;color:var(--warning,#fbbf24);">DRAFT</span>'
+          : '')
       + '</div>'
       + '<div style="font-size:0.75rem;color:var(--text-gray);">'
-      + (gig.available || []).length + ' available'
-      + (picked ? ' &middot; ' + picked + ' picked' : '')
-      + ' &middot; ' + (gig.open_slots || 0) + ' open '
-      + ((gig.open_slots === 1) ? 'slot' : 'slots')
-      + '</div></div>';
-    var rows = (gig.available || []).map(function (a) {
-      return _actRow(gig, a, !!ix[gig.gig_id + ':' + a.artist_id]);
-    }).join('');
+      + counts + '</div>'
+      + (chips ? '<div style="margin-top:3px;">' + chips + '</div>' : '')
+      + '</div></div>'
+      + '<span style="flex-shrink:0;font-size:0.72rem;'
+      + 'color:var(--text-gray,#94a3b8);white-space:nowrap;">'
+      + (open ? 'Hide' : (all.length === 1 ? 'Show act' : 'Show acts'))
+      + '</span>'
+      + '</button>';
+
+    var body = '';
+    if (open) {
+      body = '<div class="lineup-gig-body" style="margin-top:10px;'
+        + 'padding-top:10px;border-top:1px solid var(--border,#1f2937);">'
+        + all.slice(0, shown).map(function (a) {
+            return _actRow(gig, a, !!ix[gig.gig_id + ':' + a.artist_id]);
+          }).join('');
+      if (rest > 0) {
+        body += '<button type="button" class="lineup-more-btn" '
+          + 'data-gig="' + gig.gig_id + '" '
+          + 'style="width:100%;margin-top:2px;padding:6px 12px;'
+          + 'font-size:0.76rem;font-weight:600;background:transparent;'
+          + 'border:1px solid var(--border,#334155);border-radius:7px;'
+          + 'color:var(--text-gray,#94a3b8);cursor:pointer;">'
+          + 'Show ' + Math.min(MORE, rest) + ' more ('
+          + rest + ' not shown)</button>';
+      }
+      body += '</div>';
+    }
+
     return '<section class="content-card lineup-gig" '
       + 'data-gig="' + gig.gig_id + '" '
-      + 'style="margin-bottom:12px;padding:12px 14px;">'
-      + head + rows + '</section>';
+      + 'style="margin-bottom:10px;padding:12px 14px;'
+      + 'border-left:3px solid ' + edge + ';">'
+      + head + body + '</section>';
+  }
+
+  function toggleGig(gigId) {
+    var k = parseInt(gigId, 10);
+    if (!k) return;
+    if (state.expanded[k]) delete state.expanded[k];
+    else state.expanded[k] = true;
+    render();
+  }
+
+  function showMore(gigId) {
+    var k = parseInt(gigId, 10);
+    if (!k) return;
+    var gig = ((state.avail && state.avail.gigs) || []).filter(function (g) {
+      return g.gig_id === k;
+    })[0];
+    var total = ((gig || {}).available || []).length;
+    var now = state.shown[k] || FIRST;
+    if (now >= total) return;
+    state.shown[k] = Math.min(now + MORE, total);
+    render();
   }
 
   function render() {
@@ -260,7 +384,13 @@
       return;
     }
     var ix = _pickedIndex();
-    host.innerHTML = _finalizeBar()
+    /* One line naming the gesture. A screen of closed rows is only
+       readable if it is obvious they open, and the arrow alone is 10px. */
+    var hint = '<p style="margin:0 0 8px;font-size:0.75rem;'
+      + 'color:var(--text-gray,#94a3b8);">'
+      + gigs.length + (gigs.length === 1 ? ' night has' : ' nights have')
+      + ' acts available. Click a night to see who, and pick one.</p>';
+    host.innerHTML = _finalizeBar() + hint
       + gigs.map(function (g) { return _gigCard(g, ix); }).join('');
   }
 
@@ -431,6 +561,21 @@
       onPickClick(pickBtn);
       return;
     }
+    /* Before the header check: the Pick buttons live INSIDE the body of an
+       expanded card, and `closest` on a header toggle would also match a
+       click on a button inside it if the order were reversed. */
+    var more = t.closest('.lineup-more-btn');
+    if (more) {
+      ev.preventDefault();
+      showMore(more.dataset.gig);
+      return;
+    }
+    var toggle = t.closest('.lineup-gig-toggle');
+    if (toggle) {
+      ev.preventDefault();
+      toggleGig(toggle.dataset.gig);
+      return;
+    }
     if (t.closest('#lineupFinalizeBtn')) {
       ev.preventDefault();
       onFinalize(t.closest('#lineupFinalizeBtn'));
@@ -461,5 +606,10 @@
     _emptyState: _emptyState,
     _finalizeBar: _finalizeBar,
     _actRow: _actRow,
+    _gigCard: _gigCard,
+    toggleGig: toggleGig,
+    showMore: showMore,
+    FIRST: FIRST,
+    MORE: MORE,
   };
 })();

@@ -551,6 +551,27 @@
       color: #000000 !important;
     }
 
+    /* PICKED — the venue has pencilled an act in but has not finalized.
+       2026-11-21, the owner: *"when user picks artist, the gig bubble should
+       change color and show the artist name instead of Open"*.
+
+       Violet, deliberately between the green of `open` and the red of
+       `booked`: it is neither. It must not be mistaken for either, because
+       the act has been told nothing yet -- green would say "still looking"
+       and red would say "settled". Same gradient weight as its neighbours
+       so the month reads as one palette, and no animation: a pick is a
+       quiet decision, not an action item. */
+    .calendar .gig.picked {
+      background: linear-gradient(
+        135deg,
+        #8b5cf6,
+        #6d28d9
+      ) !important;
+      box-shadow: 0 4px 12px rgba(139, 92, 246, 0.35) !important;
+      color: #ffffff !important;
+      animation: none !important;
+    }
+
     /* BOOKED gigs — dusk red */
     .calendar .gig.booked {
       background: linear-gradient(
@@ -785,6 +806,7 @@
     .calendar .gig.booked,
     .calendar .gig.pending-contract-venue,
     .calendar .gig.pending-venue-approval { --gig-edge:#fca5a5 }
+    .calendar .gig.picked                 { --gig-edge:#c4b5fd }
     .calendar .gig.waitlist-pending       { --gig-edge:#ef4444 }
     .calendar .gig.blast-open             { --gig-edge:#fcd34d }
     .calendar .gig.started                { --gig-edge:#6b7280 }
@@ -4623,7 +4645,7 @@
 <script src="/app/static/js/review-modal.js?v=3"></script>
 <script src="/app/static/js/artist-reviews.js?v=2"></script>
 <script src="/app/static/js/gig-lineup-text.js?v=4"></script>
-<script src="/app/static/js/gig-modal.js?v=66"></script>
+<script src="/app/static/js/gig-modal.js?v=68"></script>
 <script src="/app/static/js/venue-gig-details-modal.js?v=7"></script>
 <script src="/app/static/js/gf-modals.js?v=15"></script>
 <script src="/app/static/js/hold-mgmt.js?v=13"></script>
@@ -4637,8 +4659,8 @@
      artist page deliberately does not load it. -->
 <script src="/app/static/js/venue-relineup.js?v=2"></script>
 <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-<script src="/app/static/js/venue.create-gigs.js?v=307"></script>
-<script src="/app/static/js/venue-lineup.js?v=1"></script>
+<script src="/app/static/js/venue.create-gigs.js?v=308"></script>
+<script src="/app/static/js/venue-lineup.js?v=3"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/venue.contracts.js?v=4" defer></script>
 <script src="/app/static/js/flyer-editor.js?v=43" defer></script>
