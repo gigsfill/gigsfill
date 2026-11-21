@@ -873,6 +873,7 @@ def get_gig_modal_data(
     # came to sit on the DJ's slot. An empty array is an answer.
     # ── Who answered, for the venue's own eyes ────────────────────────────
     availability_roster = []
+    availability_awaiting = []
     if viewer_type == "venue" and _venue_books_mode:
         try:
             from backend.services import venue_lineup as _vl_roster
@@ -882,6 +883,16 @@ def get_gig_modal_data(
             # venue the rest of its own gig modal.
             logger.warning("availability_roster failed for gig %s: %s",
                            gig_id, _re)
+        # 2026-11-21: and who has NOT answered. Its own try, because a
+        # failure in the chase list must not cost the venue the roster --
+        # the list of acts who DID answer is what it came to act on.
+        try:
+            from backend.services import venue_lineup as _vl_await
+            availability_awaiting = _vl_await.awaiting_reply(
+                db, gig["venue_id"], gig_id)
+        except Exception as _ae:
+            logger.warning("availability_awaiting failed for gig %s: %s",
+                           gig_id, _ae)
 
     from backend.services import gig_pay as _gp_slots
     for _sd, _slot in zip(slot_data, slots):
@@ -1211,6 +1222,7 @@ def get_gig_modal_data(
         # know it had been passed over before the venue had finished
         # choosing.
         "availability_roster": availability_roster,
+        "availability_awaiting": availability_awaiting,
         "hold_info":          hold_info,
         "can_message":        _can_message,
         "artist_data":        artist_data,

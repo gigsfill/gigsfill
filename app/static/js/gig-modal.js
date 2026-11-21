@@ -2086,12 +2086,92 @@ function _availabilityRoster(data, vType) {
       onclick="window._gmRosterMore()">Show ${next} more (${rest} not shown)</button>`;
   }
 
+  h += _awaitingBlock(data);
+
   h += `<div style="font-size:0.7rem;color:var(--text-muted,#64748b);margin-top:8px;line-height:1.5;">
     Picking is private and reversible — no act is told anything until you
     confirm the line-up on the Line-up tab.
   </div></div>`;
   return h;
 }
+
+/* Who the venue asked and has not heard from.
+ *
+ * 2026-11-21. The panel said who answered yes and had no way to say who
+ * never replied -- which is the list the venue chases. "Nobody has answered"
+ * and "I asked four people and heard from one" are different situations and
+ * this screen showed them identically.
+ *
+ * Collapsed, and below the roster, because it is the secondary list: the
+ * acts who DID answer are what the venue came to act on. An act that matches
+ * no open slot tonight is listed but marked, not hidden -- its lineup or
+ * styles may simply be stale, which is worth seeing, while offering a nudge
+ * would promise something `vl.pick` would refuse.
+ */
+function _awaitingBlock(data) {
+  const list = data.availability_awaiting || [];
+  if (!list.length) return '';
+  const open = !!_awaitingOpen;
+  const rows = open ? list.map(a => {
+    const bits = [a.artist_type, _csvA(a.band_formats), _csvA(a.styles)]
+      .map(x => (x || '').trim()).filter(Boolean).join(' \u00b7 ');
+    const where = [a.city, a.state].filter(Boolean).join(', ');
+    const can = a.matches_a_slot !== false;
+    return '<div style="display:flex;justify-content:space-between;'
+      + 'align-items:center;gap:10px;flex-wrap:wrap;padding:7px 10px;'
+      + 'margin-bottom:5px;border-radius:7px;border:1px solid '
+      + 'rgba(255,255,255,0.08);background:rgba(255,255,255,0.02);">'
+      + '<div style="min-width:0;">'
+      + `<a href="/app/artist-profile.html?artist_id=${parseInt(a.artist_id,10)||0}" `
+      + 'target="_blank" style="font-size:0.8rem;font-weight:600;'
+      + 'color:var(--accent-cyan,#06b6d4);text-decoration:none;">'
+      + _esc(a.artist_name) + '</a>'
+      + (bits || where
+          ? '<div style="font-size:0.68rem;color:var(--text-muted,#64748b);'
+            + 'margin-top:1px;">' + _esc(bits)
+            + (where ? (bits ? ' \u00b7 ' : '') + _esc(where) : '') + '</div>'
+          : '')
+      + '</div>'
+      + (can
+          ? '<span style="flex-shrink:0;font-size:0.68rem;'
+            + 'color:var(--text-muted,#64748b);">No reply yet</span>'
+          : '<span style="flex-shrink:0;font-size:0.68rem;color:#94a3b8;" '
+            + 'title="Nothing open on this date matches this act\'s type or '
+            + 'line-up, so it could not be picked even if it answered.">'
+            + 'Does not fit this night</span>')
+      + '</div>';
+  }).join('') : '';
+
+  return '<div style="margin-top:10px;padding-top:9px;'
+    + 'border-top:1px solid rgba(255,255,255,0.08);">'
+    + '<button type="button" class="_gig-btn _gig-btn-sm _gig-btn-ghost" '
+    + 'style="width:100%;" aria-expanded="' + (open ? 'true' : 'false') + '" '
+    + 'onclick="window._gmAwaitingToggle()">'
+    + (open ? '\u25be Hide' : '\u25b8 Show') + ' the ' + list.length
+    + ' you have not heard from</button>'
+    + (open ? '<div style="margin-top:7px;">' + rows + '</div>' : '')
+    + '</div>';
+}
+
+/* Spaced the way every other axes line is. `gfCsvText` (gig-lineup-text.js)
+   is the shared speller and is loaded on both pages that carry this modal;
+   the fallback spaces as well, because returning the raw value would
+   reproduce the "Rock,Pop" this exists to prevent and would look like the
+   helper had run. */
+function _csvA(v) {
+  if (window.gfCsvText) return window.gfCsvText(v);
+  return String(v == null ? '' : v).split(',').map(x => x.trim())
+    .filter(Boolean).join(', ');
+}
+
+let _awaitingOpen = false;
+
+window._gmAwaitingToggle = function () {
+  _awaitingOpen = !_awaitingOpen;
+  const el = document.getElementById('gmRosterPanel');
+  if (!el || !_rosterData) return;
+  el.outerHTML = _availabilityRoster(_rosterData, 'venue');
+};
 
 /* Show More. Re-renders the panel in place rather than re-opening the modal:
  * revealing ten more names is not a change to anything, and a re-open would
@@ -2519,6 +2599,7 @@ window._gmMountVenueRoster = async function (el, gigId, venueId, venueBooks) {
     el.innerHTML = _availabilityRoster({
       id: data.gig_id, venue_id: data.venue_id, venue_books: true,
       is_draft: data.is_draft, availability_roster: data.roster || [],
+      availability_awaiting: data.awaiting || [],
     }, 'venue');
   } catch (e) {
     el.innerHTML = '';

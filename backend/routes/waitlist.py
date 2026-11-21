@@ -2145,6 +2145,11 @@ def get_venue_availability(venue_id: int, days: int = 400,
                 "is_multi_slot": bool(r["is_multi_slot"]),
                 "open_slots": r["open_slots"],
                 "available": [],
+                # 2026-11-21: who has NOT answered this night. Filled in
+                # below, once, per gig -- `awaiting_reply` runs a query per
+                # gig and this loop sees one row per (gig, act), so doing it
+                # here would run it N times for the same night.
+                "awaiting": [],
             }
             out.append(index[gid])
         # A night nobody has answered arrives as ONE row with every `w.*`
@@ -2198,6 +2203,18 @@ def get_venue_availability(venue_id: int, days: int = 400,
                              else _s.get("end_time")),
             } for _s in (_ms or [])],
         })
+
+    # One pass per gig for the not-answered list. Outside the row loop on
+    # purpose: that loop runs once per (gig, act) and this is per gig.
+    # Never fatal -- an empty list is the behavior the board had before it,
+    # while an exception here would blank a board the venue plans on.
+    for _g in out:
+        try:
+            _g["awaiting"] = _vl.awaiting_reply(db, venue_id, _g["gig_id"])
+        except Exception as _ae:
+            logger.warning("[AVAIL] awaiting_reply failed venue=%s gig=%s: %s",
+                           venue_id, _g["gig_id"], _ae)
+            _g["awaiting"] = []
 
     return {
         "venue_id": venue_id,

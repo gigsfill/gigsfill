@@ -31,6 +31,38 @@ from sqlalchemy import text
 logger = logging.getLogger(__name__)
 
 
+# The same question as a SQL fragment, for queries that filter MANY artists
+# and cannot call into Python per row.
+#
+# 2026-11-21: `venue_lineup.awaiting_reply` needed it and wrote its own
+# `NOT EXISTS (SELECT 1 FROM venue_artist_bans ...)`, which the test pinning
+# this module caught within the hour. Exempting it would have been the wrong
+# fix: the risk the test names is real for a bulk filter too -- if a ban ever
+# grows a condition (an expiry, a scope), a hand-written copy keeps answering
+# the old question and the only symptom is a banned act back on a list.
+#
+# `{a}` is the alias of the artists row in the outer query. Written as
+# NOT EXISTS rather than `NOT IN (SELECT ...)`: `NOT IN` against a NULL in
+# the subquery returns UNKNOWN for every row and would silently filter the
+# whole list away.
+SQL_NOT_BANNED = """
+    NOT EXISTS (
+        SELECT artist_id FROM venue_artist_bans vab
+         WHERE vab.venue_id = :vid AND vab.artist_id = {a}.id
+    )
+"""
+
+
+def sql_not_banned(artist_alias: str = "a") -> str:
+    """The fragment above, bound to a query's own alias.
+
+    The venue is always the `:vid` bind, which every caller already has --
+    taking it as a parameter name too would be one more thing to get wrong
+    in a query that has it right next to this.
+    """
+    return SQL_NOT_BANNED.format(a=artist_alias)
+
+
 def is_banned(db, venue_id, artist_id) -> bool:
     """Has this venue banned this artist? Raises on a lookup failure, so a
     caller cannot mistake "could not tell" for "no"."""

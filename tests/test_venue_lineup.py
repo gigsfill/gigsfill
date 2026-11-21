@@ -1073,3 +1073,231 @@ def test_no_offer_email_goes_out_for_a_slot_that_is_gone(db, aztec, monkeypatch)
                               WHERE offer_token = 'goneslottok'"""),
                      {}).mappings().first()
     assert not row["offer_declined"], dict(row)
+
+
+# ── who has NOT answered ──────────────────────────────────────────────────
+# 2026-11-21, the owner wanted all three remaining Phase 4 pieces; this is
+# the first because the other two need it. The board said who answered yes
+# and had no way to say who never replied -- which is the list a venue
+# actually chases. "Nobody has answered" and "I asked four people and heard
+# from one" are different situations and the screen showed them the same.
+
+def _prefer(db, aztec, *artist_ids, status="approved"):
+    from tests.conftest import create_real_table
+    create_real_table(db, "preferred_artists", "venue_artist_bans")
+    for aid in artist_ids:
+        db.execute(text("""INSERT INTO preferred_artists
+                              (venue_id, artist_id, status)
+                           VALUES (:v, :a, :s)"""),
+                   {"v": aztec["venue"], "a": aid, "s": status})
+    db.commit()
+
+
+def test_a_preferred_act_that_has_not_answered_is_listed(db, aztec):
+    # The DJ has an availability row in the fixture; artist 313 does not.
+    db.execute(text("""INSERT INTO artists (id, user_id, name, city, state,
+                                            artist_type, band_formats, styles)
+                       VALUES (313, 303, 'Silent Act', 'Shawnee', 'OK',
+                               'Live Band', 'Full Band', 'Rock')"""))
+    db.commit()
+    _prefer(db, aztec, 313)
+    out = vl.awaiting_reply(db, aztec["venue"], aztec["gig"])
+    assert [a["artist_id"] for a in out] == [313], out
+    assert out[0]["artist_name"] == "Silent Act"
+    # It matches the Full Band slot, so a nudge is worth offering.
+    assert out[0]["matches_a_slot"] is True, out[0]
+
+
+def test_an_act_that_answered_is_not_chased(db, aztec):
+    """They are already on the roster. Listing them in both places is how a
+    venue double-asks somebody who said yes an hour ago."""
+    _prefer(db, aztec, aztec["head"], aztec["open"], aztec["dj"])
+    out = vl.awaiting_reply(db, aztec["venue"], aztec["gig"])
+    assert out == [], [a["artist_name"] for a in out]
+
+
+def test_a_finalized_act_is_not_chased(db, aztec):
+    """A `source='hold'` row is past answering, not short of it."""
+    _prefer(db, aztec, aztec["head"])
+    db.execute(text("""UPDATE gig_waitlist SET source = 'hold',
+                              finalized_at = CURRENT_TIMESTAMP
+                        WHERE id = 960"""))
+    db.commit()
+    out = vl.awaiting_reply(db, aztec["venue"], aztec["gig"])
+    assert [a["artist_id"] for a in out] == [], out
+
+
+def test_an_act_already_on_a_slot_is_not_chased(db, aztec):
+    """Booked is a stronger yes than available."""
+    db.execute(text("""INSERT INTO artists (id, user_id, name, city, state,
+                                            artist_type, band_formats, styles)
+                       VALUES (314, 303, 'Booked Act', 'Shawnee', 'OK',
+                               'Live Band', 'Full Band', 'Rock')"""))
+    db.execute(text("""UPDATE gig_slots SET status = 'booked', artist_id = 314
+                        WHERE id = :s"""), {"s": aztec["slot_head"]})
+    db.commit()
+    _prefer(db, aztec, 314)
+    out = vl.awaiting_reply(db, aztec["venue"], aztec["gig"])
+    assert [a["artist_id"] for a in out] == [], out
+
+
+def test_a_banned_act_is_never_on_the_chase_list(db, aztec):
+    """The venue said never. A chase list is exactly where that has to be
+    honored -- it is the one screen whose whole purpose is reaching out."""
+    db.execute(text("""INSERT INTO artists (id, user_id, name, city, state,
+                                            artist_type, band_formats, styles)
+                       VALUES (315, 303, 'Banned Act', 'Shawnee', 'OK',
+                               'Live Band', 'Full Band', 'Rock')"""))
+    db.commit()
+    _prefer(db, aztec, 315)
+    db.execute(text("""INSERT INTO venue_artist_bans (venue_id, artist_id, reason)
+                       VALUES (:v, 315, 'no')"""), {"v": aztec["venue"]})
+    db.commit()
+    out = vl.awaiting_reply(db, aztec["venue"], aztec["gig"])
+    assert [a["artist_id"] for a in out] == [], out
+
+
+def test_only_APPROVED_preferred_acts_are_chased(db, aztec):
+    """A pending request is not a relationship. Chasing one reads as the
+    venue having accepted them."""
+    db.execute(text("""INSERT INTO artists (id, user_id, name, city, state,
+                                            artist_type, band_formats, styles)
+                       VALUES (316, 303, 'Pending Act', 'Shawnee', 'OK',
+                               'Live Band', 'Full Band', 'Rock')"""))
+    db.commit()
+    _prefer(db, aztec, 316, status="pending")
+    out = vl.awaiting_reply(db, aztec["venue"], aztec["gig"])
+    assert [a["artist_id"] for a in out] == [], out
+
+
+def test_a_deleted_act_is_not_chased(db, aztec):
+    db.execute(text("""INSERT INTO artists (id, user_id, name, city, state,
+                                            artist_type, deleted_at)
+                       VALUES (317, 303, 'Gone Act', 'Shawnee', 'OK',
+                               'Live Band', '2026-01-01')"""))
+    db.commit()
+    _prefer(db, aztec, 317)
+    out = vl.awaiting_reply(db, aztec["venue"], aztec["gig"])
+    assert [a["artist_id"] for a in out] == [], out
+
+
+def test_a_mismatched_act_is_listed_but_flagged(db, aztec):
+    """Shown rather than hidden -- its lineup or styles may simply be stale,
+    and that is worth the venue seeing. Flagged rather than offered, because
+    `vl.pick` would refuse it and a button that can only fail is worse than
+    a sentence."""
+    db.execute(text("""INSERT INTO artists (id, user_id, name, city, state,
+                                            artist_type, band_formats, styles)
+                       VALUES (318, 303, 'Wrong Type', 'Shawnee', 'OK',
+                               'DJ', NULL, NULL)"""))
+    db.commit()
+    _prefer(db, aztec, 318)
+    out = vl.awaiting_reply(db, aztec["venue"], aztec["gig"])
+    assert [a["artist_id"] for a in out] == [318], out
+    assert out[0]["matches_a_slot"] is False, out[0]
+    assert out[0]["matching_slots"] == [], out[0]
+
+
+def test_the_roster_endpoint_carries_the_chase_list(db, aztec):
+    from backend.routes.venue_lineup import get_gig_roster
+    db.execute(text("""INSERT INTO artists (id, user_id, name, city, state,
+                                            artist_type, band_formats, styles)
+                       VALUES (319, 303, 'Silent Two', 'Shawnee', 'OK',
+                               'Live Band', 'Full Band', 'Rock')"""))
+    db.commit()
+    _prefer(db, aztec, 319)
+    out = get_gig_roster(aztec["venue"], aztec["gig"],
+                         user=types.SimpleNamespace(id=300), db=db)
+    assert out["awaiting_count"] == 1, out
+    assert [a["artist_id"] for a in out["awaiting"]] == [319], out["awaiting"]
+    # And the roster half is unharmed.
+    assert out["responded"] == 3, out
+
+
+def test_a_broken_chase_list_does_not_blank_the_roster(db, aztec, monkeypatch):
+    """An empty list is the behavior this screen had before. An exception
+    would take the roster with it and the venue would read that as nobody
+    having answered at all."""
+    from backend.routes.venue_lineup import get_gig_roster
+    monkeypatch.setattr(vl, "awaiting_reply",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    out = get_gig_roster(aztec["venue"], aztec["gig"],
+                         user=types.SimpleNamespace(id=300), db=db)
+    assert out["awaiting"] == [] and out["awaiting_count"] == 0, out
+    assert out["responded"] == 3, out
+
+
+def test_another_venues_preferred_acts_never_appear(db, aztec):
+    """Surviving mutant: dropping `pa.venue_id = :vid` changed nothing.
+
+    Worse than a wrong list -- who a venue has approved is its own
+    relationship, and this screen would have published one venue's roster
+    to another. The gig belongs to one venue and `check_venue_access` gates
+    the endpoint, but neither of those constrains which PREFERRED rows the
+    query reads, so the filter is load-bearing on its own.
+    """
+    from tests.conftest import create_real_table
+    create_real_table(db, "preferred_artists", "venue_artist_bans")
+    db.execute(text("""INSERT INTO venues (id, user_id, venue_name, city, state)
+                       VALUES (901, 300, 'Someone Elses Room', 'Tulsa', 'OK')"""))
+    db.execute(text("""INSERT INTO artists (id, user_id, name, city, state,
+                                            artist_type, band_formats, styles)
+                       VALUES (320, 303, 'Their Act', 'Tulsa', 'OK',
+                               'Live Band', 'Full Band', 'Rock')"""))
+    # Approved at the OTHER venue only.
+    db.execute(text("""INSERT INTO preferred_artists (venue_id, artist_id, status)
+                       VALUES (901, 320, 'approved')"""))
+    db.commit()
+    out = vl.awaiting_reply(db, aztec["venue"], aztec["gig"])
+    assert 320 not in [a["artist_id"] for a in out], (
+        "another venue's preferred act is on this venue's chase list: %s"
+        % [a["artist_name"] for a in out])
+
+
+def test_a_deleted_preferred_act_is_not_chased(db, aztec):
+    """Named separately from the mismatch test so the `deleted_at` clause
+    has a mutant of its own -- the file has two of those clauses and a
+    sweep anchored on the text hits both."""
+    from tests.conftest import create_real_table
+    create_real_table(db, "preferred_artists", "venue_artist_bans")
+    db.execute(text("""INSERT INTO artists (id, user_id, name, city, state,
+                                            artist_type, band_formats, styles,
+                                            deleted_at)
+                       VALUES (321, 303, 'Tombstoned', 'Shawnee', 'OK',
+                               'Live Band', 'Full Band', 'Rock',
+                               '2026-02-02')"""))
+    db.execute(text("""INSERT INTO preferred_artists (venue_id, artist_id, status)
+                       VALUES (:v, 321, 'approved')"""), {"v": aztec["venue"]})
+    db.commit()
+    out = vl.awaiting_reply(db, aztec["venue"], aztec["gig"])
+    assert 321 not in [a["artist_id"] for a in out], out
+
+
+def test_a_ban_elsewhere_does_not_remove_an_act_from_this_list(db, aztec):
+    """Surviving mutant: dropping `vab.venue_id = :vid` from
+    `venue_bans.sql_not_banned` changed nothing.
+
+    The inverse direction from the usual ban test, and the one a ban test
+    normally misses: here OVER-filtering is the bug. One venue banning an
+    act would have quietly removed them from every other venue's chase
+    list, and the symptom is an absence -- the venue never learns there was
+    somebody it could have asked.
+    """
+    from tests.conftest import create_real_table
+    create_real_table(db, "preferred_artists", "venue_artist_bans")
+    db.execute(text("""INSERT INTO venues (id, user_id, venue_name, city, state)
+                       VALUES (902, 300, 'Other Room', 'Tulsa', 'OK')"""))
+    db.execute(text("""INSERT INTO artists (id, user_id, name, city, state,
+                                            artist_type, band_formats, styles)
+                       VALUES (322, 303, 'Banned Elsewhere', 'Shawnee', 'OK',
+                               'Live Band', 'Full Band', 'Rock')"""))
+    db.execute(text("""INSERT INTO preferred_artists (venue_id, artist_id, status)
+                       VALUES (:v, 322, 'approved')"""), {"v": aztec["venue"]})
+    # Banned by somebody ELSE.
+    db.execute(text("""INSERT INTO venue_artist_bans (venue_id, artist_id, reason)
+                       VALUES (902, 322, 'their call')"""))
+    db.commit()
+    out = vl.awaiting_reply(db, aztec["venue"], aztec["gig"])
+    assert 322 in [a["artist_id"] for a in out], (
+        "another venue's ban removed this act from a list it belongs on: %s"
+        % [a["artist_name"] for a in out])

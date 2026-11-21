@@ -193,6 +193,73 @@ function moreBtn(w) {
         w4.document.getElementById('box').textContent.slice(0, 120));
 })();
 
+/* ── who the venue has NOT heard from ─────────────────────────────────── */
+/* 2026-11-21. The panel said who answered yes and had no way to say who
+ * never replied -- which is the list the venue chases. "Nobody has answered"
+ * and "I asked four and heard from one" looked identical on this screen.
+ *
+ * Collapsed and below the roster on purpose: the acts who DID answer are
+ * what the venue came here to act on. */
+(async () => {
+  const w = build();
+  const roster = [act(1), act(2)];
+  const awaiting = [
+    { artist_id: 501, artist_name: 'Silent Act', artist_type: 'Live Band',
+      band_formats: 'Full Band', styles: 'Rock,Pop', city: 'Shawnee',
+      state: 'OK', matches_a_slot: true, matching_slots: [{ slot_id: 9701 }] },
+    { artist_id: 502, artist_name: 'Wrong Type', artist_type: 'DJ',
+      band_formats: '', styles: '', city: '', state: '',
+      matches_a_slot: false, matching_slots: [] },
+  ];
+  w.fetch = async () => ({
+    ok: true,
+    json: async () => ({ gig_id: 970, venue_id: 20, venue_books: true,
+                         is_draft: false, roster: roster,
+                         awaiting: awaiting, awaiting_count: 2 }),
+  });
+  await w._gmMountVenueRoster(w.document.getElementById('box'), 970, 20);
+
+  const panel = () => w.document.getElementById('gmRosterPanel');
+  let txt = panel().textContent.replace(/\s+/g, ' ');
+  check('the panel offers the not-answered list',
+     /Show the 2 you have not heard from/.test(txt), txt.slice(-160));
+  check('and keeps it closed, since the answers are the point',
+     !/Silent Act/.test(txt), txt.slice(-200));
+
+  w._gmAwaitingToggle();
+  txt = panel().textContent.replace(/\s+/g, ' ');
+  check('opening it names them', /Silent Act/.test(txt) && /Wrong Type/.test(txt),
+     txt.slice(-250));
+  check('an act that could be picked says only that it has not replied',
+     /No reply yet/.test(txt), txt.slice(-250));
+  check('an act that cannot be picked tonight says so instead',
+     /Does not fit this night/.test(txt), txt.slice(-250));
+  check('the axes are comma-spaced like everywhere else',
+     /Rock, Pop/.test(txt), txt.slice(-250));
+  check('it closes again', (w._gmAwaitingToggle(),
+      !/Silent Act/.test(panel().textContent)));
+
+  /* The roster itself must be untouched by any of this. */
+  check('the acts who answered are still listed',
+     /Act 1/.test(panel().textContent));
+})();
+
+(async () => {
+  /* Nobody outstanding: no control at all, rather than one that opens onto
+     an empty box. */
+  const w = build();
+  w.fetch = async () => ({
+    ok: true,
+    json: async () => ({ gig_id: 971, venue_id: 20, venue_books: true,
+                         is_draft: false, roster: [act(1)],
+                         awaiting: [], awaiting_count: 0 }),
+  });
+  await w._gmMountVenueRoster(w.document.getElementById('box'), 971, 20);
+  const txt = w.document.getElementById('gmRosterPanel').textContent;
+  check('with nobody outstanding there is no control',
+     !/have not heard from/.test(txt), txt.slice(-160));
+})();
+
 /* ── a pick repaints the CALENDAR, not just the panel ─────────────────── */
 /* 2026-11-21, the owner: *"venue calendar, when user picks artist, the gig
  * bubble should change color and show the artist name instead of Open"*.

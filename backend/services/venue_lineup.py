@@ -92,6 +92,10 @@ from datetime import datetime as _dt, timedelta as _td
 
 from sqlalchemy import text
 
+from backend.services.member_availability import (
+    COMMITTED_SLOT_STATUSES,
+)
+
 logger = logging.getLogger("gigsfill.venue_lineup")
 
 #: Slot statuses that mean somebody already has the slot. Mirrors the
@@ -241,6 +245,98 @@ def roster_for_gig(db, gig_id):
                 "slot_number": sl["slot_number"] if "slot_number" in sl.keys() else sl.get("slot_number"),
                 "start_time": sl["start_time"] if "start_time" in sl.keys() else sl.get("start_time"),
                 "end_time": sl["end_time"] if "end_time" in sl.keys() else sl.get("end_time"),
+            } for sl in (slots or [])],
+        })
+    return out
+
+
+def awaiting_reply(db, venue_id, gig_id):
+    """The venue's own acts that have NOT answered this night.
+
+    2026-11-21, the owner wanted all three of the remaining Phase 4 pieces;
+    this is the first because the other two need it. The board could say who
+    said yes and had no way to say who never replied -- which is the list a
+    venue actually chases. "Nobody has answered" and "I asked four people and
+    heard from one" are different situations and the screen showed them the
+    same.
+
+    Scope is the venue's **approved preferred** artists. That is the set it
+    has a relationship with, so a nudge from it is expected rather than cold,
+    and it is the only list the venue can be said to own. Deliberately NOT
+    every artist in radius: that is the blast's job, it is already gated off
+    at a `venue_books` venue, and a chase list of strangers is a different
+    feature with different consent.
+
+    Excluded, and each for its own reason:
+      * anyone with an availability row -- they answered, and the roster
+        already shows them. A `source='hold'` row counts too: a finalized
+        act has gone past answering.
+      * anyone already on a slot for this gig. Booked is a stronger yes.
+      * banned acts (`venue_artist_bans`) -- the venue said never, and a
+        chase list is exactly where that must be honored.
+      * deleted artists.
+
+    `matches_a_slot` rides along rather than filtering: an act that matches
+    nothing tonight is still something the venue may want to see (its lineup
+    or styles may be stale), but inviting it would be refused, so the caller
+    needs to be able to say so instead of offering a button that cannot work.
+    """
+    from backend.services.venue_bans import sql_not_banned as _snb
+    _not_banned = _snb("a")
+    rows = db.execute(
+        text(f"""
+            SELECT a.id AS artist_id, a.name AS artist_name,
+                   a.artist_type, a.band_formats, a.repertoire, a.styles,
+                   a.tribute_to, a.city, a.state,
+                   pa.created_at AS preferred_since
+              FROM preferred_artists pa
+              JOIN artists a ON a.id = pa.artist_id
+             WHERE pa.venue_id = :vid
+               AND pa.status = 'approved'
+               AND a.deleted_at IS NULL
+               AND NOT EXISTS (
+                     SELECT 1 FROM gig_waitlist w
+                      WHERE w.gig_id = :gid AND w.artist_id = a.id
+               )
+               AND NOT EXISTS (
+                     SELECT 1 FROM gig_slots gs
+                      WHERE gs.gig_id = :gid AND gs.artist_id = a.id
+                        AND gs.status IN {COMMITTED_SLOT_STATUSES}
+               )
+               AND {_not_banned}
+             ORDER BY a.name COLLATE NOCASE ASC
+        """),
+        {"vid": venue_id, "gid": gig_id}
+    ).mappings().all()
+
+    out = []
+    for r in rows:
+        try:
+            slots = _open_slots_matching(db, gig_id, r["artist_id"])
+        except Exception as e:
+            # One act's matcher failing must not empty the list -- the venue
+            # would read that as everybody having answered.
+            logger.warning("awaiting_reply: slot match failed gig=%s "
+                           "artist=%s: %s", gig_id, r["artist_id"], e)
+            slots = []
+        out.append({
+            "artist_id": r["artist_id"],
+            "artist_name": r["artist_name"] or "Artist",
+            "artist_type": r["artist_type"] or "",
+            "band_formats": r["band_formats"] or "",
+            "repertoire": r["repertoire"] or "",
+            "styles": r["styles"] or "",
+            "tribute_to": r["tribute_to"] or "",
+            "city": r["city"] or "", "state": r["state"] or "",
+            "matches_a_slot": bool(slots),
+            "matching_slots": [{
+                "slot_id": sl["id"] if "id" in sl.keys() else sl.get("id"),
+                "slot_number": (sl["slot_number"] if "slot_number" in sl.keys()
+                                else sl.get("slot_number")),
+                "start_time": (sl["start_time"] if "start_time" in sl.keys()
+                               else sl.get("start_time")),
+                "end_time": (sl["end_time"] if "end_time" in sl.keys()
+                             else sl.get("end_time")),
             } for sl in (slots or [])],
         })
     return out

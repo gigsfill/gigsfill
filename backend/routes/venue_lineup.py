@@ -139,6 +139,22 @@ def get_gig_roster(venue_id: int, gig_id: int, user=Depends(get_current_user),
         _books = False
 
     roster = vl.roster_for_gig(db, gig_id)
+
+    # 2026-11-21: who has NOT answered. The panel could say who said yes and
+    # had no way to say who never replied -- which is the list the venue
+    # chases. "Nobody has answered" and "I asked four and heard from one" are
+    # different situations and the screen showed them the same.
+    #
+    # Never fatal: an empty `awaiting` is the old behavior, while an error
+    # here would take the roster down with it and the venue would read that
+    # as nobody having answered at all.
+    try:
+        awaiting = vl.awaiting_reply(db, venue_id, gig_id)
+    except Exception as _ae:
+        logger.warning("get_gig_roster: awaiting_reply failed venue=%s "
+                       "gig=%s: %s", venue_id, gig_id, _ae)
+        awaiting = []
+
     return {
         "gig_id": gig_id,
         "venue_id": venue_id,
@@ -147,6 +163,8 @@ def get_gig_roster(venue_id: int, gig_id: int, user=Depends(get_current_user),
         "responded": len(roster),
         "picked": sum(1 for r in roster if r["picked"]),
         "roster": roster,
+        "awaiting": awaiting,
+        "awaiting_count": len(awaiting),
     }
 
 

@@ -22,6 +22,22 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Three mutants of mine were malformed before they were useful, and the shape is worth remembering: a `LEFT JOIN` with extra `ON` conditions is still a left join, so `AND w.waitlist_id IS NOT NULL` does not make it inner — the mutant that actually proves the join is `LEFT JOIN (` → `JOIN (`. Also: a full-suite run while editing a file under test produced a failure that was purely my own race, and a stale run was quoted as green once. Run the suite, then stop touching the tree.
 
+- **2026-11-21s (who the venue has NOT heard from):**
+
+  Both Phase 4 questions answered by the owner: **one slot per act per night** (so `gig_waitlist` stays `UNIQUE(gig_id, artist_id)` — no migration, and the 50-odd `source='hold'` filters stay unambiguous about "this artist's row for this gig"), and **headliner-hires-opener is not a feature** (it would need money moving artist-to-artist, which this platform never does). Then: *"i like all of these options"* — so all three remaining pieces, in dependency order. This is the first, because the other two need it.
+
+  **The board could say who answered yes and had no way to say who never replied** — which is the list a venue actually chases. *"Nobody has answered"* and *"I asked four people and heard from one"* are different situations and the screen showed them identically. `venue_lineup.awaiting_reply(db, venue_id, gig_id)` answers it, surfaced on the gig modal's roster panel, in `modal-data`, and on the Line-up tab's board feed.
+
+  **Scope is the venue's approved preferred artists.** The set it has a relationship with, so a nudge from it reads as expected rather than cold, and the only list the venue can be said to own. Deliberately NOT everyone in radius: that is the blast's job, it is already gated off at a `venue_books` venue, and a chase list of strangers is a different feature with different consent.
+
+  Four exclusions, each for its own reason: anyone with a waitlist row (they answered — a `source='hold'` row counts, being past answering rather than short of it), anyone already on a slot (booked is a stronger yes), **banned** acts (a chase list is precisely where "never" has to be honored), and deleted artists. An act matching no open slot tonight is **listed but flagged** *"Does not fit this night"* rather than hidden — its lineup or styles may simply be stale and that is worth seeing, while offering a nudge would promise what `pick` would refuse. Collapsed below the roster in the UI, because the acts who DID answer are what the venue came to act on.
+
+  **Two missing venue filters survived the suite, both about who can see whose relationships.** Dropping `pa.venue_id = :vid` published one venue's preferred roster to another — a privacy leak, not a wrong list. And in the ban filter, dropping `vab.venue_id = :vid` meant one venue's ban removed the act from EVERY venue's chase list: the inverse of what a ban test normally checks, because here **over**-filtering is the bug and the symptom is an absence, so the venue never learns there was somebody it could have asked. Both have named tests; both only appeared because the clause was mutated rather than trusted.
+
+  **`venue_bans` now owns a SQL fragment too.** `awaiting_reply` first wrote its own `NOT EXISTS (SELECT 1 FROM venue_artist_bans ...)`, and `test_nothing_keeps_its_own_copy_of_the_ban_check` — written that same morning, after consolidating nine copies — caught the tenth within the hour. Exempting a "bulk filter" would have been the wrong fix: if a ban grows a condition (an expiry, a scope), a hand-written copy keeps answering the old question. `sql_not_banned()` mirrors `member_availability.SQL_NO_MEMBER_FREE`, and is `NOT EXISTS` rather than `NOT IN (SELECT ...)` because `NOT IN` against a NULL returns UNKNOWN for every row and would silently filter the whole list away.
+
+  Also fixed in passing: `_csvA`'s fallback returned the raw string, reproducing the exact `"Rock,Pop"` that `gfCsvText` exists to prevent. A fallback that recreates the defect is worse than none, because it looks like the helper ran.
+
 - **2026-11-21r (the venue's pick is binding — Phase 4 begins):**
 
   > *"move on to picking artists"*
