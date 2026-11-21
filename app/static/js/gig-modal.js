@@ -1552,6 +1552,80 @@ function _countersignBlock(slot, onCountersign, gigId) {
     </div>`;
 }
 
+/* The per-gig contract upload, which had no handler at all.
+ *
+ * Found on 2026-11-21 by sweeping for `window.X(...)` calls that nothing
+ * defines. The file input in the `venue_awaiting_contract` slot row calls
+ * `window._uploadVenueGigPdf`, the venue calendar's own callback carries a
+ * comment saying the work is "handled via _uploadVenueGigPdf", and the
+ * endpoint POST /api/venues/{vid}/gigs/{gid}/upload-gig-pdf exists and
+ * works -- with nothing in between. A venue in that state picked a PDF and
+ * nothing happened, silently, because the call site guards with
+ * `window._uploadVenueGigPdf &&`.
+ *
+ * Latent rather than reported: no slot is in `awaiting_venue_contract`
+ * today. The blank-page deref on the artist calendar was latent for a day
+ * before somebody hit it.
+ *
+ * Reports into `#venueGigPdfStatus`, the status div the markup already
+ * renders under the button and which nothing has ever written to.
+ */
+window._uploadVenueGigPdf = async function (input, gigId, venueId) {
+  const status = document.getElementById('venueGigPdfStatus');
+  const say = (msg, color) => {
+    if (status) {
+      status.textContent = msg;
+      status.style.color = color || 'var(--text-muted, #64748b)';
+    }
+  };
+  const file = input && input.files && input.files[0];
+  if (!file) return;
+  if (!/\.pdf$/i.test(file.name)) {
+    say('That is not a PDF. Pick a .pdf file.', '#ef4444');
+    input.value = '';
+    return;
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    say('That PDF is over 10MB. Try a smaller export.', '#ef4444');
+    input.value = '';
+    return;
+  }
+  say('Uploading ' + file.name + '\u2026');
+  input.disabled = true;
+  try {
+    const fd = new FormData();
+    fd.append('file', file);
+    const res = await fetch(
+      '/api/venues/' + (parseInt(venueId, 10) || 0) + '/gigs/'
+        + (parseInt(gigId, 10) || 0) + '/upload-gig-pdf',
+      { method: 'POST', credentials: 'include', body: fd });
+    if (!res.ok) {
+      /* FastAPI's own `detail`, not "upload failed": the endpoint refuses a
+         gig in the wrong state and names the state it is in. */
+      let detail = 'Upload failed (HTTP ' + res.status + ').';
+      try {
+        const j = await res.json();
+        if (j && j.detail) detail = j.detail;
+      } catch (e) { /* not JSON; keep the generic line */ }
+      throw new Error(detail);
+    }
+    say('Uploaded. The artist has 24 hours to sign and send it back.',
+        '#22c55e');
+    /* The slot has moved to `pending_contract`, so this modal is now
+       describing a state that no longer exists. */
+    setTimeout(function () {
+      if (typeof window._gmClose === 'function') window._gmClose();
+      window.location.reload();
+    }, 1400);
+  } catch (e) {
+    say((e && e.message) || 'Upload failed.', '#ef4444');
+  } finally {
+    input.disabled = false;
+    input.value = '';
+  }
+};
+
+
 /* ── Small helpers ────────────────────────────────────────────────────────── */
 function _banner(color, title, body) {
   const colors = {

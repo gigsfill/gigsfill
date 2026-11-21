@@ -305,6 +305,18 @@ def _notify_cancelled_gigs_for_artist(db, artist_id: int) -> None:
                             # placeholder cleanly.
                             'waitlist_message': '',
                             'cancellation_reason': 'Artist account has been deleted',
+                            # `{{artists_block}}` is NOT inside a
+                            # `{{#...}}` section in this template, so an
+                            # omitted value reached the venue as the
+                            # literal text "{{artists_block}}" (found
+                            # 2026-11-21 by rendering every sender's own
+                            # variable set and looking for leftover
+                            # braces). It is also the useful part of this
+                            # email: a multi-slot night loses ONE act when
+                            # that act deletes its account, and the venue
+                            # needs to see who is still on the date.
+                            'artists_block': _deleted_artists_block(
+                                db, gig['id'], artist_id),
                         }
                     )
                 except Exception as _me:
@@ -376,6 +388,12 @@ def _notify_cancelled_gigs_for_venue(db, venue_id: int) -> None:
                             'artist_name':  gig.get('artist_name', 'Artist'),
                             'artist_id':    str(gig.get('artist_id', '')),
                             'venue_id':     str(venue_id),
+                            # The template puts this in a link:
+                            # `?artist_id={{artist_id}}&open_gig={{gig_id}}`.
+                            # Omitted, it reached the artist as a URL
+                            # ending `open_gig={{gig_id}}` -- a button that
+                            # could only fail (found 2026-11-21).
+                            'gig_id':       str(gig['id']),
                             'date':         format_email_date(gig['date']),
                             'title':        gig.get('title') or '',
                             'slot_times':   slot_times_str,
@@ -402,6 +420,24 @@ def _notify_cancelled_gigs_for_venue(db, venue_id: int) -> None:
 # ─────────────────────────────────────────────────────────────────────────────
 # Full data cascade + entity row delete
 # ─────────────────────────────────────────────────────────────────────────────
+
+def _deleted_artists_block(db, gig_id, departing_artist_id):
+    """The rest of the bill on a gig one act is leaving, as email HTML.
+
+    Never raises: an account deletion must not fail over a lineup lookup,
+    and an empty string collapses the row cleanly. Returns "" for a
+    one-act gig, which is what `artists_block` does anyway -- there is
+    nothing to say about who else is playing when nobody is.
+    """
+    try:
+        from backend.services import gig_artists as _ga
+        slots = _ga.slots_on(db, gig_id)
+        return _ga.artists_block(
+            slots, heading="Who else is on this date")
+    except Exception as _e:          # pragma: no cover - defensive
+        logger.warning("[ENT_DEL] artists_block skip gig=%s: %s", gig_id, _e)
+        return ""
+
 
 def delete_artist(db, artist_id: int, user_id: int) -> None:
     """Owner-authorized SOFT delete (tombstone) of an artist.

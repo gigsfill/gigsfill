@@ -22,6 +22,52 @@
   <link href="/app/static/css/mobile.css" rel="stylesheet">
   <link href="/app/static/css/modals.css?v=4" rel="stylesheet">
   <style>
+    /* The incomplete-profile gate, which had no CSS at all.
+
+       Found 2026-11-21 by sweeping for classes JS sets that no stylesheet
+       defines. `artist.edit.js` calls `lockPage(true)` and `startBlink()`
+       whenever a Live Band profile is missing its Lineup, Repertoire or
+       Styles -- adding `.page-locked` to <body> and flashing `.blink` on
+       the formats block every 800ms -- and NEITHER CLASS EXISTED. So the
+       forcing function the changelog describes ("each will find the block
+       blinking and the page locked on their next visit until they
+       answer") did nothing: the artist saw an ordinary page that silently
+       refused to save, which is the same complaint the owner raised about
+       the Tribute box on 2026-11-21.
+
+       Deliberately mild. A real modal over the page would be a worse
+       answer than a visible outline: the artist can still read their
+       profile, open other tabs and leave. What they cannot do is miss
+       that something wants attention. */
+    body.page-locked #bandFormatsBlock {
+      outline: 2px solid rgba(245, 158, 11, 0.55);
+      outline-offset: 4px;
+      border-radius: 8px;
+    }
+    body.page-locked #bandFormatsBlock::before {
+      content: "Finish this section to save your profile \2014 pick at least one of each.";
+      display: block;
+      margin-bottom: 10px;
+      padding: 7px 10px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: #fbbf24;
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      border-radius: 6px;
+    }
+    /* The flash `startBlink()` has been toggling into the void. Kept
+       gentle: a 400ms pulse every 800ms is a lot of movement, so this
+       brightens rather than strobes. */
+    #bandFormatsBlock.blink {
+      outline-color: rgba(245, 158, 11, 0.95);
+      background: rgba(245, 158, 11, 0.07);
+      transition: outline-color 0.2s, background 0.2s;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #bandFormatsBlock.blink { transition: none; }
+    }
+
     /* FIX: Dropdown options need explicit hex colors (browsers ignore CSS variables) */
     select {
       background: #151b28 !important;
