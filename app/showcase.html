@@ -204,7 +204,13 @@
     var end = new Date(+p[0], +p[1] - 1, +p[2]);
     var now = new Date(); now.setHours(0, 0, 0, 0);
     var days = Math.round((end - now) / 86400000);
-    if (days <= 0) return "Last day to reply";
+    // 2026-11-21: a date already past is not "the last day". The owner:
+    // *"deadline past, we should still tally responses if people act."* So
+    // this says the window has slipped WITHOUT suggesting the page is shut.
+    if (days < 0) return "They hoped to hear by "
+      + end.toLocaleDateString(undefined, { month: "long", day: "numeric" })
+      + " \u2014 you can still reply";
+    if (days === 0) return "Last day to reply";
     if (days === 1) return "Reply by tomorrow";
     if (days <= 14) return "Reply within " + days + " days";
     return "Reply by " + end.toLocaleDateString(undefined,
@@ -218,27 +224,35 @@
       '</p><p>Ask the band for a fresh one.</p></div>';
   }
 
-  function renderClosed() {
-    var when = show.target_date ? prettyDate(show.target_date)
-                                : (show.window_text || "");
-    card.innerHTML =
-      '<div class="sc-done"><div class="tick">\u23F0</div>' +
-      '<h2>Replies have closed</h2>' +
-      '<p>' + esc(show.artist_name || "The band") + ' needed answers by ' +
-      '<strong style="color:#cbd5e1;">' + esc(prettyDate(show.rsvp_deadline)) +
-      '</strong>' + (when ? ' for ' + esc(when) : '') + '.</p>' +
-      '<p>Get in touch with them directly &mdash; there may still be room.</p>' +
-      '';
+  /* 2026-11-21: there WAS a `renderClosed()` here that replaced the whole
+     page with "Replies have closed" the day after the deadline, and
+     `render()` returned into it before drawing a single button. Deleted
+     rather than softened, because a screen that says replies are closed is
+     the thing the owner was asking me to remove: *"deadline past, we should
+     still tally responses if people act. deadline is more for artist to
+     have actionable data."* A dead end nobody can act on is also exactly
+     the kind of UI that gets wired back up if it is left sitting here.
+
+     The late state is now a NOTE on the ordinary page -- see `lateNote()`
+     below -- and the Yes / Maybe / No buttons stay live. */
+  function lateNote() {
+    if (!show.closed) return "";
+    return '<div style="margin:0 0 14px;padding:9px 12px;border-radius:8px;' +
+      'background:rgba(245,158,11,0.10);border:1px solid rgba(245,158,11,0.35);' +
+      'color:#fbbf24;font-size:0.82rem;line-height:1.5;">' +
+      esc(show.artist_name || "The band") + ' hoped to hear by ' +
+      esc(prettyDate(show.rsvp_deadline)) +
+      '. You can still answer &mdash; a late yes still counts.</div>';
   }
 
   function render() {
-    if (show.closed) return renderClosed();
     var when = show.target_date ? prettyDate(show.target_date)
                                 : (show.window_text || "Date to be confirmed");
     var where = [show.city, show.state].filter(Boolean).join(", ");
     var title = show.title || ((show.artist_name || "We") + " want to play " + (show.city || "near you"));
 
     card.innerHTML =
+      lateNote() +
       '<div class="sc-eyebrow">' + esc(show.artist_name || "A band") + ' — are you in?</div>' +
       '<h1>' + esc(title) + '</h1>' +
       '<div class="sc-where">' +
@@ -348,8 +362,10 @@
     try {
       done(await post({ token: onetap.token, answer: a }));
     } catch (e) {
-      // The link is stale, or replies have closed. Fall back to the page
-      // they would have got anyway, with the reason on it.
+      // A stale or mis-signed token -- "replies have closed" used to be the
+      // other cause and is gone (2026-11-21: a late reply is tallied, so
+      // nothing 410s here any more). Fall back to the page they would have
+      // got anyway, with the reason on it.
       render();
       var err = document.getElementById("err");
       if (err) err.innerHTML = '<div class="sc-err">' + esc(e.message) + '</div>';

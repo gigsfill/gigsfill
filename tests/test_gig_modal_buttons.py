@@ -79,11 +79,7 @@ def test_no_gig_button_sets_its_own_size():
 # the accept/decline pair, which belong to the hold feature's visual language
 # rather than this modal's. The list may SHRINK. If it grows, the new button
 # is one nobody chose a tier for.
-HAND_ROLLED_OK = [
-    "openSeriesHoldModal",
-    "gmHoldBook",
-    "gmHoldDecline",
-]
+HAND_ROLLED_OK = []
 
 
 def test_no_new_hand_rolled_button_appears_in_the_modal():
@@ -115,14 +111,17 @@ def test_the_allowlist_only_shrinks():
     stale = [ok for ok in HAND_ROLLED_OK if ok not in src]
     assert not stale, ("allowlist entries that match nothing any more -- "
                        "delete them: %s" % stale)
-    assert len(HAND_ROLLED_OK) <= 3, (
-        "the hand-rolled list grew to %d; it was 12 on 2026-11-21 and the "
-        "direction is down" % len(HAND_ROLLED_OK))
+    assert len(HAND_ROLLED_OK) == 0, (
+        "the hand-rolled list grew to %d. It was 12 on 2026-11-21, then 3, "
+        "then empty -- every button in this modal takes a named tier now, so "
+        "a new entry here means somebody chose a size instead of a tier"
+        % len(HAND_ROLLED_OK))
 
 
 def test_the_three_sizes_are_defined_once_each():
     css = CSS.read_text()
-    for sel in ("._gig-btn {", "._gig-btn-sm {", "._gig-btn-xs {"):
+    for sel in ("._gig-btn {", "._gig-btn-sm {", "._gig-btn-xs {",
+                "._gig-btn-blue {", "._gig-btn-amber {", "._gig-btn-violet {"):
         assert css.count(sel) == 1, "%s defined %d times" % (sel, css.count(sel))
     for prop in ("font:", "padding:"):
         assert prop in css.split("._gig-btn {", 1)[1].split("}", 1)[0], (

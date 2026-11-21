@@ -81,6 +81,11 @@ def _artist_for_user(db, user, artist_id=None):
 def _past_deadline(row, today=None):
     """True once the reply window has closed.
 
+    2026-11-21: this no longer REFUSES anything on the public side -- a late
+    reply is still tallied. It is the artist's planning signal ("you hoped to
+    know by now"), surfaced as `closed` in their own payload, and a softer
+    note on the public page.
+
     Compared as date strings, which is safe for 'YYYY-MM-DD' and avoids
     pulling a timezone into something the artist thinks of as a day on a
     calendar. The deadline day itself still counts as open.
@@ -583,10 +588,19 @@ def public_rsvp(slug: str, request: Request, payload: dict = Body(...),
         {"s": (slug or "").strip().lower()[:32]}).mappings().first()
     if not row or row["status"] in ("cancelled", "past"):
         raise HTTPException(404, "This show isn't taking replies")
-    if _past_deadline(row):
-        raise HTTPException(
-            410, "Replies for this one closed on "
-                 f"{row['rsvp_deadline']}. Ask the band if there's still room.")
+    # 2026-11-21, the owner: *"deadline past, we should still tally responses
+    # if people act. deadline is more for artist to have actionable data"*.
+    #
+    # This used to 410 once the day passed, so a late reply was REFUSED --
+    # someone who finally opened the group chat on Thursday was told replies
+    # had closed and their yes was never counted. That is the opposite of
+    # what the feature is for: the whole premise is proving demand to a
+    # venue, and a head is a head whenever it arrives.
+    #
+    # The deadline stays, and still means something: it is the date the
+    # artist plans around and the `closed` flag their own dashboard reads.
+    # It is advisory to the PUBLIC and a milestone for the ARTIST. The one
+    # thing that still refuses is a cancelled or finished showcase, above.
 
     token_name = ""
     if payload.get("token"):

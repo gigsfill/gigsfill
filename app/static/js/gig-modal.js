@@ -682,7 +682,7 @@ async function renderGigModal(data, callbacks = {}) {
           <div style="font-size:0.85rem;font-weight:700;color:#a78bfa;text-transform:uppercase;letter-spacing:0.05em;margin-bottom:8px;">📅 Series Offer</div>
           <p style="margin:0 0 12px 0;font-size:0.86rem;color:var(--text);">This date is part of a recurring series offered to you. Pick this and other dates together — frequency rules apply automatically as you select.</p>
           <button type="button" onclick="window.openSeriesHoldModal && window.openSeriesHoldModal('${hi.series_offer_token}')"
-            style="padding:8px 18px;background:#7c6bff;border:none;border-radius:6px;color:#fff;cursor:pointer;font-size:0.84rem;font-weight:600;">Pick Your Dates →</button>
+            class="_gig-btn _gig-btn-violet">Pick Your Dates →</button>
         </div>`;
         actionsHtml = `<div class="_gig-btn-row" style="justify-content:flex-end;">${_closeBtn(close)}</div>`;
         return _commit(html, actionsHtml);
@@ -765,11 +765,13 @@ async function renderGigModal(data, callbacks = {}) {
                       data-slot-num="${s.slot_number}" data-time="${s.time}" data-pay="${_payStr(s)}"
                       onclick="window.gmHoldBook && window.gmHoldBook(this)"
                       title="Book this slot now."
-                      style="padding:5px 18px;background:#7c6bff;border:none;border-radius:4px;color:#fff;cursor:pointer;font-size:0.74rem;font-weight:600;min-width:72px;">Book</button>
+                      class="_gig-btn _gig-btn-sm _gig-btn-violet"
+                      style="min-width:72px;">Book</button>
                     <button type="button" data-token="${hi.offer_token}"
                       onclick="window.gmHoldDecline && window.gmHoldDecline(this)"
                       title="Decline if you are unable to perform on this day."
-                      style="padding:5px 14px;background:transparent;border:1px solid #dc2626;border-radius:4px;color:#f87171;cursor:pointer;font-size:0.74rem;font-weight:600;min-width:78px;">Decline</button>`
+                      class="_gig-btn _gig-btn-sm _gig-btn-danger"
+                      style="min-width:78px;">Decline</button>`
                 : (function () {
                     // 2026-09-17: same "Type not set" fallback as the
                     // wrong_type chip below, in case the venue never

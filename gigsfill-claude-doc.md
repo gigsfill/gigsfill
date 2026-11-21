@@ -22,6 +22,24 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Three mutants of mine were malformed before they were useful, and the shape is worth remembering: a `LEFT JOIN` with extra `ON` conditions is still a left join, so `AND w.waitlist_id IS NOT NULL` does not make it inner — the mutant that actually proves the join is `LEFT JOIN (` → `JOIN (`. Also: a full-suite run while editing a file under test produced a failure that was purely my own race, and a stale run was quoted as green once. Run the suite, then stop touching the tree.
 
+- **2026-11-21q (a late RSVP is still a head; every modal button takes a named tier):**
+
+  > *"deadline past, we should still tally responses if people act. deadline is more for artist to have actionable data....finish rest"*
+
+  **Three places refused a late reply, not one.** `public_rsvp` raised **410** the day after `rsvp_deadline` ("Replies for this one closed on ..."), so somebody who finally opened the group chat on Thursday was told the window had shut and their yes was never recorded. The public page did it harder: a `renderClosed()` screen replaced the whole card before a single button was drawn, so even with the refusal gone nobody could have answered. And `deadlineText` returned "Last day to reply" for any `days <= 0`, which reads as a deadline you can still just make on a date three days gone.
+
+  That is backwards for the feature. A showcase exists to prove demand to a venue that has not agreed yet; a head is worth the same whenever it arrives, and the artist decides whether it is too late to use. So the deadline is now **advisory to the public and a milestone for the artist** — still returned as `closed` for their own dashboard, still shown on the page as an amber note (*"...hoped to hear by Nov 18. You can still answer — a late yes still counts."*), and refusing nothing. A late **no** is recorded too: it stops the artist counting on somebody. What still refuses is a `cancelled` or `past` showcase.
+
+  `renderClosed()` was deleted rather than softened — a screen that says replies are closed is the thing being removed, and a dead end left in place is what gets wired back up.
+
+  **Two existing tests pinned the old rule and failed, correctly.** `test_replies_are_refused_once_the_deadline_has_passed` now asserts the reply is accepted AND tallied (accepted-but-uncounted is the same bug wearing a 200). `test_a_token_cannot_beat_the_reply_deadline` is kept **inverted** as `test_the_two_reply_doors_agree_after_the_deadline`: two routes into one action that disagree is how somebody is told their answer counted on one screen and not the other. That test's old docstring surfaced a consequence worth recording — *"the deadline is the real gate, which is why the token has no expiry of its own"* — so an `rsvp_token` now has **no time bound at all**. It names one email for one showcase, so the exposure is narrow, but a forwarded link stays answerable for ever. Logged, not fixed.
+
+  Also found and NOT built: nothing notifies the artist when an RSVP arrives, early or late. They have to open the page. Given the deadline exists to give them actionable data, that is a gap worth a decision.
+
+  **Every hand-rolled button in the gig modal is gone.** It was twelve on the morning of 2026-11-21, reported by me as two because my sweep only examined tags that already carried a `_gig-btn` class. The last three were the hold-offer banner's — "Pick Your Dates →" and the per-slot Book / Decline pair — which kept their `#7c6bff` through a new `._gig-btn-violet` rather than being repainted by the existing translucent purple as a side effect of a spacing fix. Three named size tiers (`_gig-btn`, `-sm`, `-xs`) and five colour variants, each defined once; `tests/test_gig_modal_buttons.py`'s allowlist is **empty** and asserts that, rather than "at most three".
+
+  **Two test-harness lessons.** My new deadline tests built a second way to call these endpoints — a real Starlette Request plus a rotating client IP to dodge the `20/hour` limiter, whose bucket is in **Redis and outlives the test process** (a fixed IP made the third run of the file fail with 429, and a mutation sweep tripped it instantly). `tests/test_showcases.py` already disables the limiter module-wide and owns `mk` / `rsvp` / `artists`. The endpoint tests moved there and the file became `test_the_showcase_page_takes_late_replies.py`, reading only page source so it needs no harness at all. And a check matched its own comment again: the note explaining the removal quotes "Replies have closed", so the assertion passed on prose until it stripped comments — with a guard test proving the stripper does real work.
+
 - **2026-11-21p (one event, one notification; the ACH debit says when; the showcase list IS the control):**
 
   Three reports, and two of them turned out not to be bugs in the usual sense.

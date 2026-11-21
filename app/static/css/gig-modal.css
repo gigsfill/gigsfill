@@ -138,6 +138,23 @@
   transform: translateY(-1px);
 }
 
+/* The hold-offer banner's own violet. Solid `#7c6bff`, not the translucent
+   `_gig-btn-purple`: the banner it sits in is built from this colour and
+   converting these three to a different purple would repaint a feature as a
+   side effect of a spacing fix. The last three hand-rolled buttons in this
+   modal (2026-11-21) -- "Pick Your Dates", and the per-slot Book / Decline
+   pair -- so the allowlist in `tests/test_gig_modal_buttons.py` is empty. */
+._gig-btn-violet {
+  background: #7c6bff;
+  color: #fff;
+  border: 1px solid #7c6bff;
+}
+._gig-btn-violet:hover {
+  background: #6a57ff;
+  border-color: #6a57ff;
+  transform: translateY(-1px);
+}
+
 ._gig-btn-danger {
   background: rgba(239,68,68,0.12);
   color: #ef4444;

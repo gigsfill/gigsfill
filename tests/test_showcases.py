@@ -673,12 +673,31 @@ def test_a_malformed_deadline_is_refused(db, artists):
     assert status_of(e) == 400
 
 
-def test_replies_are_refused_once_the_deadline_has_passed(db, artists):
+def test_replies_are_still_taken_once_the_deadline_has_passed(db, artists):
+    """2026-11-21, the owner: *"deadline past, we should still tally
+    responses if people act. deadline is more for artist to have actionable
+    data."*
+
+    This asserted the opposite until today: a 410 with the deadline in the
+    message. Someone who finally opened the group chat on Thursday was told
+    replies had closed and their yes was never recorded -- backwards for a
+    feature whose whole premise is proving demand to a venue that has not
+    agreed yet. A head is worth the same whenever it arrives, and the artist
+    is the one who decides whether it is too late to use.
+
+    The deadline still MEANS something: `closed` in the artist's own payload
+    (see `test_a_closed_showcase_still_renders_rather_than_404ing`) and a
+    note on the public page. It just refuses nothing.
+    """
     row = mk(db, artists[0]["user"], rsvp_deadline="2020-01-01")
-    with pytest.raises(HTTPException) as e:
-        rsvp(db, row["slug"], "late@example.com")
-    assert status_of(e) == 410
-    assert "2020-01-01" in e.value.detail
+    out = rsvp(db, row["slug"], "late@example.com")
+    assert out["success"] is True, out
+    # Accepted and not counted would be the same bug wearing a 200.
+    assert out["yes_count"] >= 1, out
+    kept = db.execute(text("""SELECT answer FROM showcase_rsvps
+                               WHERE showcase_id = :i"""),
+                      {"i": row["id"]}).mappings().all()
+    assert [r["answer"] for r in kept] == ["yes"], kept
 
 
 def test_the_deadline_day_itself_is_still_open(db, artists):
@@ -1342,18 +1361,32 @@ def test_an_explicit_party_size_still_wins(db, artists):
                       {"s": row["id"]}).scalar() == 1
 
 
-def test_a_token_cannot_beat_the_reply_deadline(db, artists):
-    """The deadline is the real gate, which is why the token has no expiry
-    of its own."""
+def test_the_two_reply_doors_agree_after_the_deadline(db, artists):
+    """A one-tap button in an email and the page itself must behave the same.
+
+    This asserted the reverse until 2026-11-21 -- that a token could not
+    "beat" the deadline -- which stopped being a rule when the deadline
+    stopped refusing. Kept, inverted, because the agreement is the thing
+    worth pinning: two doors into one action that disagree is how somebody
+    gets told their answer counted on one screen and not on the other.
+
+    NOTE, and recorded rather than fixed: that old docstring said the
+    deadline was "the real gate, which is why the token has no expiry of its
+    own". With the gate gone, an `rsvp_token` now has no time bound at all.
+    It names one email for one showcase, so the exposure is narrow, but a
+    forwarded link stays answerable for ever. Whether these should expire on
+    their own is the owner's call.
+    """
     from backend.routes import showcases as sc
     from backend.services.showcase_rsvp_links import rsvp_token
     a = artists[0]
     row = mk(db, a["user"], rsvp_deadline="2020-01-01")
-    with pytest.raises(HTTPException) as e:
-        sc.public_rsvp(slug=row["slug"], request=None,
-                       payload={"token": rsvp_token(row["id"], "jo@example.com"),
-                                "answer": "yes"}, db=db)
-    assert status_of(e) == 410
+    out = sc.public_rsvp(
+        slug=row["slug"], request=None,
+        payload={"token": rsvp_token(row["id"], "jo@example.com"),
+                 "answer": "yes"}, db=db)
+    assert out["success"] is True, out
+    assert out["yes_count"] >= 1, out
 
 
 def test_the_ask_email_carries_three_one_tap_buttons(db, artists, outbox,
