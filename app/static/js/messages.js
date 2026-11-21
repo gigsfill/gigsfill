@@ -620,11 +620,27 @@ window.openInboxModal = async function({ side = 'venue', artistId = null, venueI
         const _artistIdSafe = parseInt(m.artist_id, 10) || 0;
         let trashCell;
         if (_isDirect) {
-          /* The hide-for-me table is keyed (user, gig, artist), and this
-           * row has no gig -- so there is nothing to key a hide on. An
-           * empty cell rather than a trash that would silently do
-           * nothing. */
-          trashCell = `<td style="${td}text-align:right;padding:6px 4px;"></td>`;
+          /* 2026-11-21: direct threads can be deleted too, keyed
+           * (user, venue, artist) in `pair_message_hides` -- the gig
+           * hide table's key has a NOT NULL gig_id and this row has no
+           * gig. Until today this cell was deliberately EMPTY rather
+           * than a trash that would silently do nothing. */
+          const _vid = parseInt(m.venue_id, 10) || 0;
+          trashCell = m.is_hidden
+            ? `<td style="${td}text-align:right;padding:6px 4px;">
+                <button onclick="event.stopPropagation();window._msgInboxRestorePair(${_vid}, ${_artistIdSafe})"
+                        title="Restore this conversation to your inbox"
+                        style="background:transparent;border:0;color:#94a3b8;font-size:0.85rem;cursor:pointer;padding:2px 6px;border-radius:4px;line-height:1;"
+                        onmouseover="this.style.color='#22c55e';this.style.background='rgba(34,197,94,0.1)';"
+                        onmouseout="this.style.color='#94a3b8';this.style.background='transparent';">↩︎</button>
+              </td>`
+            : `<td style="${td}text-align:right;padding:6px 4px;">
+                <button onclick="event.stopPropagation();window._msgInboxDeletePair(${_vid}, ${_artistIdSafe}, '${_jsAttr(toName)}')"
+                        title="Delete this conversation"
+                        style="background:transparent;border:0;color:#94a3b8;font-size:0.85rem;cursor:pointer;padding:2px 6px;border-radius:4px;line-height:1;"
+                        onmouseover="this.style.color='#fca5a5';this.style.background='rgba(239,68,68,0.1)';"
+                        onmouseout="this.style.color='#94a3b8';this.style.background='transparent';">🗑</button>
+              </td>`;
         } else if (m.is_hidden) {
           trashCell = `<td style="${td}text-align:right;padding:6px 4px;">
             <button onclick="event.stopPropagation();window._msgInboxRestoreThread(${_gigIdSafe}, ${_artistIdSafe})"
@@ -678,7 +694,37 @@ window.openInboxModal = async function({ side = 'venue', artistId = null, venueI
     // place — no reload flicker. Backend only marks it hidden for this
     // user; the counterparty is unaffected and a new incoming message
     // will re-surface it in the inbox.
-    window._msgInboxHideThread = async function(gigId, artistId) {
+    /* The warning the owner asked for: *"with a warning, are you sure you
+     * want to delete this message thread?"*. It applies to BOTH kinds of
+     * thread -- the gig trash had been one unconfirmed click since Jul
+     * 2026. `showConfirm` comes from gf-modals.js, which is loaded on all
+     * three pages that load this file; the `confirm()` fallback is there
+     * because a missing modal helper must not turn a guarded action into
+     * an unguarded one. */
+    function _askThenDelete(name, scope, run) {
+      const msg = `Delete your copy of this conversation with ${name}?`
+        + ` ${scope}`;
+      if (typeof window.showConfirm === 'function') {
+        window.showConfirm('Delete This Conversation?', msg, run, null, {
+          tone: 'warning', confirmLabel: 'Delete', confirmStyle: 'danger',
+        });
+      } else if (window.confirm(msg)) {
+        run();
+      }
+    }
+
+    window._msgInboxHideThread = function (gigId, artistId) {
+      if (!gigId || !artistId) return;
+      const _row = msgs.find(m => parseInt(m.gig_id, 10) === gigId
+                                  && parseInt(m.artist_id, 10) === artistId);
+      const _who = (_row && (side === 'venue' ? _row.artist_name : _row.venue_name))
+        || 'this contact';
+      _askThenDelete(_who,
+        'It stays in their inbox, and a new message will bring it back.',
+        () => window._msgInboxHideThreadNow(gigId, artistId));
+    };
+
+    window._msgInboxHideThreadNow = async function(gigId, artistId) {
       if (!gigId || !artistId) return;
       try {
         const _res = await fetch('/api/me/messages/threads/' + gigId + '/' + artistId,
@@ -712,6 +758,61 @@ window.openInboxModal = async function({ side = 'venue', artistId = null, venueI
           }
         }
       } catch (_e) { /* silent — user will notice if the row didn't disappear */ }
+    };
+
+    /* Delete a DIRECT (pre-booking) thread. Per-party, and purged for
+     * good once both sides have deleted it -- the owner, 2026-11-21:
+     * *"just for the person deleting. then if the other side deletes by
+     * chance too, it'll be gone for good."* The server decides whether
+     * this delete was the second one; the client is told, because
+     * "deleted for both of you" and "deleted for you" are different
+     * promises and only one of them is reversible. */
+    window._msgInboxDeletePair = function (venueId, artistId, name) {
+      if (!venueId || !artistId) return;
+      _askThenDelete(name || 'this contact',
+        'It stays in their inbox unless they delete it too — if they do, '
+        + 'it is gone for both of you.',
+        () => window._msgInboxDeletePairNow(venueId, artistId));
+    };
+
+    window._msgInboxDeletePairNow = async function (venueId, artistId) {
+      try {
+        const _res = await fetch('/api/me/messages/pair/' + venueId + '/' + artistId
+          + '?as_side=' + encodeURIComponent(side === 'artist' ? 'artist' : 'venue'),
+          { method: 'DELETE', credentials: 'include' });
+        if (!_res.ok) return;
+        for (let i = msgs.length - 1; i >= 0; i--) {
+          if (msgs[i].is_direct
+              && parseInt(msgs[i].venue_id, 10) === venueId
+              && parseInt(msgs[i].artist_id, 10) === artistId) {
+            msgs.splice(i, 1);
+          }
+        }
+        const b2 = document.getElementById('msgInboxBody');
+        if (b2) b2.innerHTML = _renderInbox(msgs, sortCol, sortDir);
+        if (typeof window.refreshUnreadBadge === 'function') {
+          window.refreshUnreadBadge();
+        }
+      } catch (_e) { /* the row staying put is the signal */ }
+    };
+
+    window._msgInboxRestorePair = async function (venueId, artistId) {
+      if (!venueId || !artistId) return;
+      try {
+        const _res = await fetch('/api/me/messages/pair/' + venueId + '/' + artistId
+          + '/restore?as_side=' + encodeURIComponent(side === 'artist' ? 'artist' : 'venue'),
+          { method: 'POST', credentials: 'include' });
+        if (!_res.ok) return;
+        for (let i = 0; i < msgs.length; i++) {
+          if (msgs[i].is_direct
+              && parseInt(msgs[i].venue_id, 10) === venueId
+              && parseInt(msgs[i].artist_id, 10) === artistId) {
+            msgs[i].is_hidden = false;
+          }
+        }
+        const b2 = document.getElementById('msgInboxBody');
+        if (b2) b2.innerHTML = _renderInbox(msgs, sortCol, sortDir);
+      } catch (_e) { /* silent */ }
     };
 
     // Restore a previously hidden thread. Swaps the row's is_hidden flag

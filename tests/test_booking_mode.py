@@ -438,11 +438,14 @@ def test_the_artist_modal_is_told_which_mode_it_is_in():
     assert "I'm Available" in code, (
         "the artist is still offered Book at a venue where booking is "
         "refused — the server would 409 and the button would look broken")
-    assert code.count("I'm Available") == 1, (
-        "two copies of the availability button in CODE: it is one "
-        "date-wide declaration and belongs in one place")
-    assert "function _availabilityBtn(data)" in js, (
-        "the footer button has no definition")
+    # Counted by the CALL that marks availability, not by the words.
+    # 2026-11-21 added a second occurrence of the phrase -- the "I'm
+    # Available Anyway" button in the same-night conflict popup -- which is
+    # the same decision reached twice, not a second place to declare it.
+    # The invariant that matters is that exactly one thing POSTs it.
+    assert code.count("window._gmMarkAvailable(") == 1, (
+        f"{code.count('window._gmMarkAvailable(')} places mark availability; "
+        f"there is one answer per (gig, artist) and one button should give it")
 
 
 def test_the_venue_can_change_its_own_mode():

@@ -761,6 +761,28 @@ async function renderGigModal(data, callbacks = {}) {
       // my_state === 'accepted' or null → fall through to normal flow
     }
 
+    /* "You responded you can play" — 2026-11-21, the owner: *"the Gig
+     * Details modal should show a banner 'You responded you can play' or
+     * whatever... and, the I'm Available button is greyed out. right?"*
+     * Yes. Said here as well as on the greyed button because the button
+     * sits in the footer and the state of the night is what the body of
+     * this modal is for.
+     *
+     * Careful about what it promises. At a `venue_books` venue the act has
+     * answered a question; it has not been given a slot, and the venue may
+     * never pick them. `picked` (the venue has chosen them but not yet
+     * confirmed the line-up) deliberately reads the SAME as not-picked:
+     * Phase 1's rule is *"they shouldn't receive any confirmation until
+     * Aztec says this schedule is final"*, and a banner saying "you're in
+     * the line-up" before `finalize` would be exactly that confirmation,
+     * delivered by the UI instead of an email. */
+    if (data.venue_books && (data.availability_status || {}).declared) {
+      html += _banner('green', '\u2713 You responded you can play',
+        `This venue can see that you're available for this date. They choose
+         the line-up — nothing is booked, and no contract exists, until they
+         confirm it. You'll hear from us then.`);
+    }
+
     // Waitlist LOCKED banner — only show if there are still open bookable slots
     const _hasBookableSlots = (data.slots || []).some(s => s.relationship === 'open_bookable');
     // "all taken" = no open slot this artist could book — wrong-type
@@ -855,6 +877,9 @@ async function renderGigModal(data, callbacks = {}) {
 
   /* ── Slots section ────────────────────────────────────────────────────── */
   html += _slotsSection(data, vType, {isPast: false, isInProgress: false, close, callbacks});
+
+  /* ── Who said they can play, for the venue (2026-11-21) ───────────────── */
+  html += _availabilityRoster(data, vType);
 
   /* ── Actions row ──────────────────────────────────────────────────────── */
   const mySlot = (data.slots||[]).find(s => s.is_my_slot);
@@ -1669,25 +1694,297 @@ function _availabilityBtn(data) {
   const openBookable = (data.slots || []).filter(
     s => s.relationship === 'open_bookable');
   if (!openBookable.length) return '';
-  const already = !!(data.waitlist_status || {}).on_waitlist;
+  /* 2026-11-21, the owner: *"artist clicks 'I'm Available This Date', and
+   * nothing happens. Clicked it twice, something happened, then the modal
+   * just sits there."*
+   *
+   * It read `waitlist_status.on_waitlist`, which is the CANCELLATION queue
+   * and never contains an availability row: `modal-data` selects it with
+   * `source IS NULL OR source = 'cancellation'` and this row is written
+   * `source='availability'`. So the POST landed, the modal re-opened, and
+   * the button came back identical -- the flicker is the "something
+   * happened" on the second click. `availability_status` is the right
+   * answer to the right question; `on_waitlist` is kept as a fallback for
+   * a cached older modal-data payload. */
+  const _av = data.availability_status || {};
+  const already = !!(_av.declared || (data.waitlist_status || {}).on_waitlist);
   const multi = openBookable.length > 1;
   const gigId = parseInt(data.id, 10) || 0;
   const viewerId = parseInt(data.viewer_id, 10) || 0;
   if (already) {
     return `<button class="_gig-btn" disabled
-      title="The venue can see that you are available for this date."
+      title="The venue can see that you are available for this date. Nothing is booked until they confirm the line-up."
       style="font-size:0.8rem;padding:4px 12px;opacity:0.55;cursor:default;">
-      You're available${multi ? ' this date' : ''}
+      \u2713 You said you're available${multi ? ' this date' : ''}
     </button>`;
   }
   return `<button class="_gig-btn _gig-btn-primary"
     title="Tell this venue you can play this date${multi
       ? ' — any of its sets' : ''}. They choose who plays; nothing is booked and nobody is emailed yet."
     style="font-size:0.8rem;padding:4px 12px;"
-    onclick="window._gmCbs&&window._gmCbs.joinWaitlist?window._gmCbs.joinWaitlist(${gigId},${viewerId}):joinWaitlist(${gigId},${viewerId})">
+    onclick="window._gmMarkAvailable(${gigId},${viewerId},'${_esc(data.date || '')}')">
     I'm Available${multi ? ' This Date' : ''}
   </button>`;
 }
+
+/* The venue's own roster for one night: who answered, and who it has
+ * picked so far.
+ *
+ * 2026-11-21, the owner: *"i suppose clicking the gig bubble should also
+ * show the current results of the gig, like our waitlist view, so user can
+ * get an idea of who has responded and is available. The Line-up tab, not
+ * sure how this is gonna work with 50 gigs etc... need to think about how
+ * the user can easily bounce around days and select/deselect artist from
+ * show to show..."*
+ *
+ * That second sentence is why Pick / Unpick live HERE and not only on the
+ * Line-up tab. The venue already navigates by day -- it clicked a bubble to
+ * get here -- so the calendar is the day-to-day navigation the tab would
+ * otherwise have to invent for fifty gigs. The tab stays the across-the-
+ * calendar view and the one place Finalize is pressed; this is the per-night
+ * decision, taken where the venue is already looking.
+ *
+ * Picking sends NOTHING. That is the whole point of Phase 3's middle state
+ * and it is said on the panel, because a button that looks like Book is the
+ * one thing this venue asked not to have.
+ */
+function _availabilityRoster(data, vType) {
+  if (vType !== 'venue' || !data.venue_books) return '';
+  const roster = data.availability_roster || [];
+  const gigId = parseInt(data.id, 10) || 0;
+  const venueId = parseInt(data.venue_id, 10) || 0;
+
+  /* An honest empty state. "Nobody yet" and "this gig cannot collect
+   * availability" are different facts and the venue acts differently on
+   * them -- a draft collects nothing because artists cannot see it. */
+  if (!roster.length) {
+    const why = data.is_draft
+      ? `This date is still a draft, so no act can see it yet. Publish it and
+         availability will start landing here.`
+      : `No act has marked itself available for this date yet. They appear
+         here as they answer — nothing is sent either way until you finalize.`;
+    return `<div style="border-top:1px solid rgba(255,255,255,0.1);margin-top:12px;padding-top:12px;">
+      <div style="font-size:0.78rem;font-weight:700;color:var(--text-primary);margin-bottom:6px;">
+        Available for this date
+      </div>
+      <div style="font-size:0.78rem;color:var(--text-muted,#64748b);line-height:1.5;">${why}</div>
+    </div>`;
+  }
+
+  const pickedCount = roster.filter(r => r.picked).length;
+  let h = `<div style="border-top:1px solid rgba(255,255,255,0.1);margin-top:12px;padding-top:12px;">
+    <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+      <div style="font-size:0.78rem;font-weight:700;color:var(--text-primary);">
+        Available for this date
+      </div>
+      <div style="font-size:0.72rem;color:var(--text-muted,#64748b);">
+        ${roster.length} responded${pickedCount ? ` \u00b7 ${pickedCount} picked` : ''}
+      </div>
+    </div>
+    <div id="gigRosterStatus" style="font-size:0.75rem;margin-bottom:6px;min-height:1em;"></div>`;
+
+  for (const r of roster) {
+    const aid = parseInt(r.artist_id, 10) || 0;
+    /* Lineup -> Repertoire -> Styles, the display order this codebase
+     * settled on everywhere (CLAUDE.md, the four axes). Tribute carries
+     * its companion name or it says nothing useful. */
+    const rep = (r.repertoire || '').split(',').map(x => x.trim()).filter(Boolean)
+      .map(x => (x === 'Tribute' && r.tribute_to) ? `Tribute (${r.tribute_to})` : x)
+      .join(', ');
+    const bits = [r.artist_type, r.band_formats, rep, r.styles]
+      .map(x => (x || '').trim()).filter(Boolean).join(' \u00b7 ');
+
+    const slots = r.matching_slots || [];
+    let action;
+    if (r.picked) {
+      const where = r.picked_slot_number
+        ? ` (slot ${r.picked_slot_number})` : '';
+      action = `<div style="display:flex;align-items:center;gap:8px;">
+        <span style="font-size:0.72rem;color:#22c55e;font-weight:700;">\u2713 Picked${where}</span>
+        <button class="_gig-btn _gig-btn-ghost"
+          style="font-size:0.72rem;padding:3px 9px;"
+          onclick="window._gmUnpick(${venueId},${gigId},${aid})">Unpick</button>
+      </div>`;
+    } else if (!slots.length) {
+      /* No slot on this night that this act can play. Say so instead of a
+       * Pick button that `venue_lineup.pick` would refuse -- the act may
+       * have answered before the slots were re-typed. */
+      action = `<span style="font-size:0.72rem;color:var(--text-muted,#64748b);"
+        title="No open slot on this date matches this act's type.">No matching slot</span>`;
+    } else if (slots.length === 1) {
+      action = `<button class="_gig-btn _gig-btn-primary"
+        style="font-size:0.72rem;padding:3px 9px;"
+        title="Pencil this act in. Nothing is sent and nobody is told until you finalize."
+        onclick="window._gmPick(${venueId},${gigId},${aid},${parseInt(slots[0].slot_id,10)||0})">Pick</button>`;
+    } else {
+      /* Several slots match, so the slot is a choice the venue makes --
+       * `pick` refuses to make it for them, deliberately. */
+      const opts = slots.map(sl =>
+        `<option value="${parseInt(sl.slot_id,10)||0}">Slot ${sl.slot_number || '?'}${
+          sl.start_time ? ' \u00b7 ' + _fmtT(sl.start_time) : ''}</option>`).join('');
+      action = `<div style="display:flex;align-items:center;gap:6px;">
+        <select id="rosterSlot_${aid}" style="background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.15);color:var(--text-primary);border-radius:5px;font-size:0.72rem;padding:3px 6px;">${opts}</select>
+        <button class="_gig-btn _gig-btn-primary"
+          style="font-size:0.72rem;padding:3px 9px;"
+          title="Pencil this act into the slot you choose. Nothing is sent until you finalize."
+          onclick="window._gmPick(${venueId},${gigId},${aid},parseInt((document.getElementById('rosterSlot_${aid}')||{}).value,10)||0)">Pick</button>
+      </div>`;
+    }
+
+    h += `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:7px 0;border-top:1px solid rgba(255,255,255,0.06);">
+      <div style="min-width:0;">
+        <a href="/app/artist-profile.html?artist_id=${aid}" target="_blank"
+           style="font-size:0.82rem;font-weight:600;color:var(--accent-cyan,#06b6d4);text-decoration:none;"
+           onmouseover="this.style.textDecoration='underline'"
+           onmouseout="this.style.textDecoration='none'">${_esc(r.artist_name)}</a>
+        ${bits ? `<div style="font-size:0.7rem;color:var(--text-muted,#64748b);margin-top:1px;">${_esc(bits)}</div>` : ''}
+      </div>
+      ${action}
+    </div>`;
+  }
+
+  h += `<div style="font-size:0.7rem;color:var(--text-muted,#64748b);margin-top:8px;line-height:1.5;">
+    Picking is private and reversible — no act is told anything until you
+    confirm the line-up on the Line-up tab.
+  </div></div>`;
+  return h;
+}
+
+function _fmtT(t) {
+  if (!t) return '';
+  const m = String(t).match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return String(t);
+  let hh = parseInt(m[1], 10);
+  const ap = hh >= 12 ? 'PM' : 'AM';
+  hh = hh % 12 || 12;
+  return `${hh}:${m[2]} ${ap}`;
+}
+
+/* Pick / Unpick from the gig modal. Both re-open the modal so the panel,
+ * the slot rows and the footer all come from one fresh read rather than
+ * three local guesses. FastAPI's own `detail` is surfaced: `pick` refuses
+ * a cancelled gig, a past date and an act whose row has already been
+ * finalized, and each refusal names itself. */
+async function _gmRosterPost(path, payload, verb) {
+  const st = document.getElementById('gigRosterStatus');
+  const say = (msg, color) => {
+    if (st) { st.textContent = msg; st.style.color = color || 'var(--text-muted,#64748b)'; }
+  };
+  say(verb + '\u2026');
+  try {
+    const res = await fetch(path, {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      let detail = verb + ' failed (HTTP ' + res.status + ').';
+      try { const j = await res.json(); if (j && j.detail) detail = j.detail; } catch (e) {}
+      throw new Error(detail);
+    }
+    /* Re-read rather than patch the DOM: a pick can change what every
+       other row may do (a one-slot night has no second Pick), so one
+       fresh answer beats three local guesses. */
+    if (_rosterMount && _rosterMount.el && document.body.contains(_rosterMount.el)) {
+      await window._gmMountVenueRoster(_rosterMount.el, _rosterMount.gigId,
+                                       _rosterMount.venueId, true);
+      return;
+    }
+    if (typeof window._gmReopen === 'function') { window._gmReopen(); return; }
+    window.location.reload();
+  } catch (e) {
+    say((e && e.message) || (verb + ' failed.'), '#ef4444');
+  }
+}
+
+window._gmPick = function (venueId, gigId, artistId, slotId) {
+  _gmRosterPost('/api/venues/' + (parseInt(venueId,10)||0) + '/lineup/pick',
+    { gig_id: parseInt(gigId,10)||0, artist_id: parseInt(artistId,10)||0,
+      slot_id: (parseInt(slotId,10)||0) || null }, 'Picking');
+};
+
+window._gmUnpick = function (venueId, gigId, artistId) {
+  _gmRosterPost('/api/venues/' + (parseInt(venueId,10)||0) + '/lineup/unpick',
+    { gig_id: parseInt(gigId,10)||0, artist_id: parseInt(artistId,10)||0 },
+    'Unpicking');
+};
+
+
+/* Marking availability, with the same-night check in front of it.
+ *
+ * 2026-11-21, the owner: *"If they marked themselves available for Venue
+ * A's gig, should they be able to book a gig at another venue that night.
+ * Yes they should, but should be alerted... Or vice versa, if they booked a
+ * gig, but mark themselves as available on same day, they are alerted and
+ * the popup gives them the choice to unbook the gig or better to leave it
+ * booked, and not mark them as available."*
+ *
+ * This is the "vice versa" half. Note which option is NOT offered: there is
+ * no "unbook the gig" button. The owner's own instinct in that sentence --
+ * *"or better to leave it booked"* -- is the right one, and cancelling a
+ * confirmed booking is not a side effect of a different button: it has a
+ * contract behind it, it may have a charge behind it, and it belongs on the
+ * booking itself where the cancellation rules are spelled out. So the
+ * choice here is "mark me available anyway" or "never mind".
+ *
+ * Never blocks on a failed lookup. Not knowing about a conflict is a reason
+ * to say nothing, not a reason to refuse the answer the act came to give.
+ */
+window._gmMarkAvailable = async function (gigId, artistId, date) {
+  const go = () => {
+    if (window._gmCbs && window._gmCbs.joinWaitlist) {
+      window._gmCbs.joinWaitlist(gigId, artistId);
+    } else if (typeof joinWaitlist === 'function') {
+      joinWaitlist(gigId, artistId);
+    }
+  };
+  if (!date) { go(); return; }
+  let c = null;
+  try {
+    const res = await fetch('/api/artists/' + (parseInt(artistId, 10) || 0)
+      + '/date-conflicts?date=' + encodeURIComponent(date)
+      + '&exclude_gig_id=' + (parseInt(gigId, 10) || 0),
+      { credentials: 'include' });
+    if (res.ok) c = await res.json();
+  } catch (e) { /* say nothing rather than refuse */ }
+  if (!c) { go(); return; }
+
+  const booked = c.booked || [];
+  const avail = c.available || [];
+  if (!booked.length && !avail.length) { go(); return; }
+
+  const when = (r) => r.start_time
+    ? ' (' + _fmtT(r.start_time) + (r.end_time ? '\u2013' + _fmtT(r.end_time) : '') + ')'
+    : '';
+  const list = (rows) => '<ul style="margin:6px 0 0;padding-left:20px;line-height:1.6;">'
+    + rows.map(r => '<li>' + _esc(r.venue_name) + _esc(when(r)) + '</li>').join('')
+    + '</ul>';
+
+  let msg = '';
+  if (booked.length) {
+    msg += '<p style="margin:0 0 4px;line-height:1.6;"><strong>You are already booked that night:</strong></p>'
+      + list(booked)
+      + '<p style="margin:10px 0 0;line-height:1.6;color:var(--text-muted,#94a3b8);font-size:0.88rem;">'
+      + 'Only say you are available if you can genuinely play both. To drop the '
+      + 'booking instead, cancel it from that gig — it may have a signed contract behind it.</p>';
+  }
+  if (avail.length) {
+    if (msg) msg += '<div style="height:10px;"></div>';
+    msg += '<p style="margin:0 0 4px;line-height:1.6;"><strong>You have already told '
+      + (avail.length > 1 ? 'these venues' : 'this venue') + ' you are available that night:</strong></p>'
+      + list(avail)
+      + '<p style="margin:10px 0 0;line-height:1.6;color:var(--text-muted,#94a3b8);font-size:0.88rem;">'
+      + 'That is fine — each venue picks its own line-up. Just remember either '
+      + 'of them may book you, so only hold the night open if you can play it.</p>';
+  }
+
+  if (typeof showStyledModal !== 'function') { go(); return; }
+  showStyledModal('You Already Have Something That Night', msg, [
+    { text: 'Never Mind', style: 'ghost' },
+    { text: "I'm Available Anyway", style: 'primary', onClick: go, action: go },
+  ], { tone: 'warning' });
+};
+
 
 function _closeBtn(close) {
   return `<button class="_gig-btn _gig-btn-ghost" onclick="window._gmClose && window._gmClose()">Close</button>`;
@@ -1737,6 +2034,41 @@ window._gmShowWlConfirm = function() {
     );
   } else {
     doJoin();
+  }
+};
+
+/* The venue edit form's door into the roster above.
+ *
+ * On the venue calendar an `open` gig does NOT open this shared modal --
+ * `venue.create-gigs.js` opens its own edit form -- and that is exactly the
+ * state in which availability exists. So the panel is rendered from here
+ * (one renderer, one look) into whatever element that form hands over.
+ *
+ * Draws nothing at an `artist_books` venue and nothing on an error: an
+ * empty panel is a missing feature, a wrong one is a venue planning a
+ * night around a roster that is not real. */
+let _rosterMount = null;
+
+window._gmMountVenueRoster = async function (el, gigId, venueId, venueBooks) {
+  if (!el) return;
+  _rosterMount = { el: el, gigId: gigId, venueId: venueId };
+  if (venueBooks === false) { el.innerHTML = ''; return; }
+  try {
+    const res = await fetch('/api/venues/' + (parseInt(venueId, 10) || 0)
+                            + '/gigs/' + (parseInt(gigId, 10) || 0)
+                            + '/availability', { credentials: 'include' });
+    if (!res.ok) { el.innerHTML = ''; return; }
+    const data = await res.json();
+    /* The endpoint reports the venue's mode. An `artist_books` venue has no
+       availability rows, and the empty state would otherwise tell it that
+       nobody had answered a question it never asked. */
+    if (data.venue_books === false) { el.innerHTML = ''; return; }
+    el.innerHTML = _availabilityRoster({
+      id: data.gig_id, venue_id: data.venue_id, venue_books: true,
+      is_draft: data.is_draft, availability_roster: data.roster || [],
+    }, 'venue');
+  } catch (e) {
+    el.innerHTML = '';
   }
 };
 

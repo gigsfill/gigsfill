@@ -2684,6 +2684,27 @@ def booking_precheck(gig_id: int, artist_id: int, slot_id: int = None,
     except Exception:
         result["member_blackouts"] = []
     result["w9"] = _w9
+
+    # Availability this act has already given ANOTHER venue that night
+    # (2026-11-21). The owner: *"should be alerted when booking that they
+    # already marked available for another gig, then the popup can allow
+    # them to unmark them as available."*
+    #
+    # A warning, never a block. An act can genuinely play 7-9 in one room
+    # and 10-12 in another, and the real time collision is refused by
+    # `_check_artist_time_conflict` above whatever this says. What makes it
+    # worth saying: an availability the act forgets about can still be
+    # picked and finalized by the other venue, which is how a double
+    # booking arrives without anybody doing anything wrong.
+    try:
+        from backend.routes.waitlist import _artist_date_conflicts
+        _bk, _av = _artist_date_conflicts(db, artist_id, str(gig.get("date") or "")[:10],
+                                          exclude_gig_id=gig_id)
+        result["availability_elsewhere"] = _av
+    except Exception as _ce:
+        logger.warning("booking-precheck availability lookup failed for "
+                       "artist %s gig %s: %s", artist_id, gig_id, _ce)
+        result["availability_elsewhere"] = []
     return result
 
 

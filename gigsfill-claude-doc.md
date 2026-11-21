@@ -8,6 +8,50 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-21d (the availability answer nobody could see, and the same-night conflict):**
+
+  > *"artist clicks 'I'm Available This Date', and nothing happens. Clicked it twice, something happened, then the modal just sits there."*
+
+  The POST worked every single time. **Three reads filtered the row back out**, and a fourth read it that must not:
+
+  1. `modal-data`'s `wl_row` selects `source IS NULL OR source = 'cancellation'` -- the CANCELLATION queue -- and availability is written `source='availability'`. So `waitlist_status.on_waitlist` was False forever, the footer button never greyed, and the modal re-opened identical: the flicker is the *"something happened"* on the second click. Fixed with a separate `availability_status` rather than by loosening that filter, because `on_waitlist` drives "You're on the waitlist and will be notified if they decline", a position out of a total and a Leave button -- three sentences that are false about an act that simply said it can play.
+  2. The bubble could not change colour because nothing fed it. `GET /api/artists/{id}/waitlist` is the cancellation queue and excludes availability **correctly** -- mixing them would put an availability on My Waitlists with a position and a Leave button -- so availability got its own feed, `GET /api/artists/{id}/availability`, and its own id set (`window._myAvailabilityGigIds`) and its own bubble class (`available-mine`, steady teal). Deliberately not blinking: a blink on that calendar means *something is waiting on you*, and this is the opposite.
+  3. The Gig Details modal now carries a green **"✓ You responded you can play"** banner, and the footer button reads **"✓ You said you're available"**, disabled. Both say only that the act answered -- `picked` reads the same as not-picked on purpose, because *"they shouldn't receive any confirmation until Aztec says this schedule is final"* and a banner saying "you're in the line-up" before Finalize is exactly that confirmation, delivered by the UI instead of an email.
+  4. **`advance_waitlist_offer` had no `source` filter at all.** `services/booking_mode`'s own docstring claimed *"the auto-offer sender (`routes/waitlist.py`) ... skips an 'availability' row by construction"*. It did not. Two acts mark themselves available, one changes its mind, `leave_waitlist` calls `advance_waitlist_offer` -- and the other act would have been emailed *"You're next on the waitlist"* with a 24-hour book-it-yourself link, at a venue whose entire mode is that artists cannot book, with `offer_sent = 1` written onto the availability row so the venue's own board would then show an offer in flight that nobody could accept. Two clicks to reach, live since Phase 1. The rotation now returns early at a `venue_books` venue **and** both candidate queries exclude availability: the gate alone would have swapped a wrong offer for a wrong "Gig Unfilled" email plus a blast, which is the ~196-email loop that same docstring records.
+
+  `test_booking_mode.py`'s grep-based invariant could not have caught (4) -- it hunts filters that wrongly INCLUDE availability, and a missing filter has nothing to match. The new `tests/test_availability_is_visible.py` is behavioral throughout, and each defect was reintroduced to watch it fail.
+
+  ### The venue's side of the same night
+
+  > *"i suppose clicking the gig bubble should also show the current results of the gig, like our waitlist view, so user can get an idea of who has responded and is available. The Line-up tab, not sure how this is gonna work with 50 gigs etc...need to think about how the user can easily bounce around days and select/deselect artist from show to show..."*
+
+  `venue_lineup.roster_for_gig` + `GET /api/venues/{vid}/gigs/{gid}/availability`, rendered by one function (`_availabilityRoster` in `gig-modal.js`) into both the shared modal and -- via `_gmMountVenueRoster` -- the venue calendar's **open-gig edit form**, which is where it actually matters: the venue page never routes an `open` gig through the shared modal, and open is the state availability exists in.
+
+  **Pick and Unpick are on that panel, which is the answer to the fifty-gigs problem.** The venue already navigates by day -- it clicked a bubble to get there -- so the calendar *is* the day-to-day navigation the Line-up tab would otherwise have to invent. The tab stays the across-the-calendar view and the one place Finalize is pressed. `pick` refuses a multi-slot gig without a `slot_id` on purpose, so the panel ships the candidate slot list with each row and shows a slot picker rather than a Pick button that can only fail. The empty state distinguishes *"nobody has answered yet"* from *"this date is still a draft, so no act can see it"*, and the endpoint reports `venue_books` so an `artist_books` venue is told nothing about a feature it does not have.
+
+  ### Both ends of a double booking
+
+  > *"If they marked themselves available for Venue A's gig, should they be able to book a gig at another venue that night. Yes they should, but should be alerted..."*
+
+  `GET /api/artists/{id}/date-conflicts` answers "what else do I have that night", in two lists because the ways out differ. **Neither direction blocks** -- an act can genuinely play 7-9 in one room and 10-12 in another, and the real time collision is still refused by `_check_artist_time_conflict` inside the booking endpoints.
+
+  * **Marking available while booked** -> a warning naming the venue and the times, with *"I'm Available Anyway"* or *"Never Mind"*. **No unbook button**, following the owner's own second thought (*"or better to leave it booked"*): cancelling a confirmed booking has a contract and possibly a charge behind it and belongs on the booking, where the cancellation rules are stated.
+  * **Booking while available elsewhere** -> three choices: *Never Mind*, *Book & Keep It*, *Book & Withdraw*. Withdrawing costs nothing and tells that venue nothing, which is why it is offered here and unbooking is not. A failed withdrawal **cancels the booking** rather than proceeding -- the act asked not to be on two hooks, and booking while the withdrawal silently failed delivers the opposite of what they pressed. Read off `booking-precheck`, which is the single gateway in front of the direct book and all three contract flows; anywhere else would have covered one of four.
+
+  Why the alert earns its place rather than being noise: an availability the act has forgotten about can still be **picked and finalized** by the other venue. That is how a double booking arrives with nobody having done anything wrong.
+
+  ### A message thread either party can delete
+
+  > *"just for the person deleting. then if the other side deletes by chance too, it'll be gone for good."*
+
+  `pair_message_hides (user_id, venue_id, artist_id, side, hidden_at)` -- its own table because `gig_message_hides` keys on a `NOT NULL gig_id` and a pre-booking thread has no gig. A delete hides the thread from the person who pressed it, the counterparty's copy is untouched, and a new message re-surfaces it (`hidden_at >= latest message`), exactly as gig threads have worked since Jul 2026. Once every holder of **both sides** has deleted it, the rows are purged.
+
+  "Both sides" is a question about sides, not users: an entity can have several logins, and this platform's owner holds a venue and an artist on one account -- the same fact that made `_pair_role` take the side from the page. So the purge waits for every holder of both sides, which with today's single-user accounts is exactly "both parties deleted it" and with a four-piece band waits for all four. A side with **no** users is not unanimity: that is an entity mid-deletion, `entity_delete` owns it, and purging on a vacuous truth would destroy the surviving side's record. Deleting also marks the other side's messages read, because the header badge counts unread pair messages platform-wide and does not consult the hides -- without it the user deletes a thread and keeps a badge pointing at something they can no longer open.
+
+  The *"are you sure"* warning covers **both** kinds of thread; the gig trash had been one unconfirmed click since Jul 2026. The two confirmations are worded differently on purpose -- telling someone "it stays in their inbox" about a thread that is about to be destroyed for both of them would be the UI making a promise the server does not keep.
+
+  Doc sections updated: this changelog.
+
 - **2026-11-21c (a sweep for the bug CLASS: four silent no-ops found and fixed):**
 
   > *"seems like i bring something up and you say yeah that's messed up...let's find all that now and fix."*

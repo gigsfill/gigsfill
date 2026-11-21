@@ -170,6 +170,82 @@ def _availability_row(db, venue_id, gig_id, artist_id):
     ).mappings().first()
 
 
+def roster_for_gig(db, gig_id):
+    """Everyone who said they can play this ONE date, with their pick state.
+
+    2026-11-21, the owner: *"i suppose clicking the gig bubble should also
+    show the current results of the gig, like our waitlist view, so user can
+    get an idea of who has responded and is available."*
+
+    The Line-up tab answers "across my whole calendar, who is free"; this
+    answers "for THIS night, who put their hand up" -- which is the question
+    the venue has already navigated to when it clicks a day. Same predicate
+    as `picks_for_venue` so the two screens cannot disagree about who is
+    picked, minus that one's `picked_at IS NOT NULL`.
+
+    `matching_slots` is here because `pick` refuses a multi-slot gig without
+    a `slot_id` -- on purpose, since choosing the slot FOR the venue is the
+    auto-booking it asked not to have. A caller that renders a Pick button
+    needs the same candidate list the service would have returned in the
+    409, or the button is one that can only fail.
+    """
+    rows = db.execute(
+        text("""
+            SELECT w.id AS waitlist_id, w.artist_id, w.created_at,
+                   w.picked_at, w.picked_slot_id,
+                   a.name AS artist_name, a.artist_type, a.band_formats,
+                   a.repertoire, a.styles, a.tribute_to,
+                   s.slot_number AS picked_slot_number,
+                   s.start_time  AS picked_slot_start,
+                   s.end_time    AS picked_slot_end
+              FROM gig_waitlist w
+              JOIN artists a ON a.id = w.artist_id
+              LEFT JOIN gig_slots s ON s.id = w.picked_slot_id
+             WHERE w.gig_id = :gid
+               AND w.source = 'availability'
+               AND (w.offer_declined = 0 OR w.offer_declined IS NULL)
+               AND w.finalized_at IS NULL
+               AND a.deleted_at IS NULL
+             ORDER BY w.picked_at IS NULL, w.created_at ASC
+        """),
+        {"gid": gig_id}
+    ).mappings().all()
+
+    out = []
+    for r in rows:
+        try:
+            slots = _open_slots_matching(db, gig_id, r["artist_id"])
+        except Exception as e:
+            # One act's matcher blowing up must not empty the roster --
+            # the venue would read that as "nobody answered".
+            logger.warning("roster_for_gig: slot match failed for gig %s "
+                           "artist %s: %s", gig_id, r["artist_id"], e)
+            slots = []
+        out.append({
+            "waitlist_id": r["waitlist_id"],
+            "artist_id": r["artist_id"],
+            "artist_name": r["artist_name"] or "Artist",
+            "artist_type": r["artist_type"] or "",
+            "band_formats": r["band_formats"] or "",
+            "repertoire": r["repertoire"] or "",
+            "styles": r["styles"] or "",
+            "tribute_to": r["tribute_to"] or "",
+            "declared_at": str(r["created_at"]) if r["created_at"] else None,
+            "picked": bool(r["picked_at"]),
+            "picked_slot_id": r["picked_slot_id"],
+            "picked_slot_number": r["picked_slot_number"],
+            "picked_slot_start": r["picked_slot_start"],
+            "picked_slot_end": r["picked_slot_end"],
+            "matching_slots": [{
+                "slot_id": sl["id"] if "id" in sl.keys() else sl.get("id"),
+                "slot_number": sl["slot_number"] if "slot_number" in sl.keys() else sl.get("slot_number"),
+                "start_time": sl["start_time"] if "start_time" in sl.keys() else sl.get("start_time"),
+                "end_time": sl["end_time"] if "end_time" in sl.keys() else sl.get("end_time"),
+            } for sl in (slots or [])],
+        })
+    return out
+
+
 def picks_for_venue(db, venue_id, gig_ids=None):
     """Every PICKED-but-not-sent row for this venue, soonest gig first.
 

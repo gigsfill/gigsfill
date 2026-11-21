@@ -2286,6 +2286,11 @@ LINEUP_UNGATED = {
     "post_pick",
     "post_unpick",
     "get_picks",
+    # Reading who said they can play one date (2026-11-21). A read commits
+    # the venue to nothing, and hiding its own roster behind the suspension
+    # would mean a venue that pays its bill discovers it missed a month of
+    # answers it was never shown. Same reasoning as `get_picks`.
+    "get_gig_roster",
 }
 
 

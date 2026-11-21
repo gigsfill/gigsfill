@@ -26,6 +26,7 @@ once it has paid, exactly as cancelling and contract signing stay open.
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import text
 
 from backend.db import get_db
 from backend.routes.auth import get_current_user
@@ -90,6 +91,62 @@ def get_picks(venue_id: int, user=Depends(get_current_user),
         # it rather than report it afterwards.
         "draft_gig_count": sum(1 for g in out if g["is_draft"]),
         "gigs": out,
+    }
+
+
+@router.get("/api/venues/{venue_id}/gigs/{gig_id}/availability")
+def get_gig_roster(venue_id: int, gig_id: int, user=Depends(get_current_user),
+                   db=Depends(get_db)):
+    """Who said they can play ONE date, for that night's own modal.
+
+    2026-11-21, the owner: *"i suppose clicking the gig bubble should also
+    show the current results of the gig, like our waitlist view."*
+
+    The shared gig modal gets this inside `modal-data`
+    (`availability_roster`), but on the VENUE calendar an `open` gig does
+    not open the shared modal at all -- it opens the edit form in
+    `venue.create-gigs.js`, which is precisely the state where availability
+    exists. Hence a small endpoint of its own for that form to call, rather
+    than making the edit path fetch the whole modal payload.
+
+    Deliberately NOT filtered by `gig_visibility`: a draft collects nothing,
+    but a gig can be published, collect availability and then be
+    unpublished while the venue decides -- `vl.pick` allows picking a draft
+    for exactly that reason. Hiding the rows would read as the answers
+    having been discarded. Ownership is established by `check_venue_access`
+    plus the bound venue filter below.
+    """
+    check_venue_access(db, venue_id, user.id)
+    own = db.execute(
+        text("SELECT venue_id, COALESCE(is_draft, 0) AS is_draft "
+             "FROM gigs WHERE id = :gid"),
+        {"gid": gig_id}).mappings().first()
+    if not own:
+        raise HTTPException(404, "Gig not found")
+    if int(own["venue_id"]) != int(venue_id):
+        raise HTTPException(403, "That gig belongs to another venue.")
+    # The MODE travels with the answer. An `artist_books` venue has no
+    # availability rows at all, so without this the caller cannot tell "no
+    # act has answered yet" from "this venue does not collect availability"
+    # -- and would show the first message to a venue where artists book
+    # themselves, which is a sentence about a feature it does not have.
+    try:
+        from backend.services import booking_mode as _bm
+        _books = bool(_bm.venue_books(db, venue_id))
+    except Exception as _me:
+        logger.warning("get_gig_roster: mode lookup failed for venue %s: %s",
+                       venue_id, _me)
+        _books = False
+
+    roster = vl.roster_for_gig(db, gig_id)
+    return {
+        "gig_id": gig_id,
+        "venue_id": venue_id,
+        "venue_books": _books,
+        "is_draft": bool(int(own["is_draft"] or 0)),
+        "responded": len(roster),
+        "picked": sum(1 for r in roster if r["picked"]),
+        "roster": roster,
     }
 
 

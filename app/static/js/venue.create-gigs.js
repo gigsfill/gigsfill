@@ -4594,6 +4594,39 @@ async function renderCalendar() {
           modalSection.insertAdjacentElement('beforebegin', wlBanner);
         }
 
+        /* Who said they can play this date (2026-11-21).
+         *
+         * The owner: *"i suppose clicking the gig bubble should also show
+         * the current results of the gig, like our waitlist view, so user
+         * can get an idea of who has responded and is available."*
+         *
+         * Mounted here, in the OPEN-gig edit path, because that is the
+         * state availability exists in -- the shared `renderGigModal`
+         * carries the same panel for the booked and pending-contract
+         * views, but the venue calendar never routes an open gig through
+         * it. One renderer either way: `_gmMountVenueRoster` in
+         * gig-modal.js draws it and owns the Pick / Unpick buttons.
+         *
+         * Pick / Unpick sit on this panel rather than only on the Line-up
+         * tab on purpose. The owner, same message: *"not sure how this is
+         * gonna work with 50 gigs etc...need to think about how the user
+         * can easily bounce around days and select/deselect artist from
+         * show to show"*. The venue already navigates by day -- it clicked
+         * a bubble to get here -- so the calendar IS that navigation, and
+         * the tab stays the across-the-calendar view where Finalize lives.
+         */
+        const _existingRoster = document.getElementById('venue-gig-roster');
+        if (_existingRoster) _existingRoster.remove();
+        if (typeof window._gmMountVenueRoster === 'function') {
+          const _rosterBox = document.createElement('div');
+          _rosterBox.id = 'venue-gig-roster';
+          _rosterBox.style.cssText = 'margin:0 0 16px 0;';
+          modalSection.insertAdjacentElement('beforebegin', _rosterBox);
+          // Not awaited: the panel fills itself in and the rest of the
+          // edit form must not wait on a second request to render.
+          window._gmMountVenueRoster(_rosterBox, gig.id, gig.venue_id);
+        }
+
         // Blast/notification banner — content driven by last_notification_key + Email Center settings
         const existingBlastBanner = document.getElementById('venue-blast-banner');
         if (existingBlastBanner) existingBlastBanner.remove();

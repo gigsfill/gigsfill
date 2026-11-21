@@ -835,6 +835,18 @@ document.addEventListener("DOMContentLoaded", async () => {
       return "waitlisted-mine";
     }
 
+    /* This artist has said they can play this date, at a venue that books
+     * its own line-up (2026-11-21). Deliberately NOT blinking: a blink on
+     * this calendar means "something is waiting on YOU" (a contract to
+     * upload, an offer to answer), and this is the opposite -- the artist
+     * has done their part and the venue has the next move. Checked after
+     * the booked/pending states and `!isMyGig`, so an act that was
+     * actually booked sees the booking rather than its own old answer. */
+    if (window._myAvailabilityGigIds
+        && window._myAvailabilityGigIds.has(gig.id) && !isMyGig) {
+      return "available-mine";
+    }
+
     // For open gigs with active waitlist — check BEFORE isMyGig so a cancelled artist
     // sees the waitlist bubble, not their old booked-mine bubble
     if (gig.status === "open" && gig.has_active_waitlist && !isMyGig) {
@@ -1403,6 +1415,12 @@ document.addEventListener("DOMContentLoaded", async () => {
               (_mySlot && _mySlot.status === 'pending_contract');
             div.title = _waitingOnVenue ? 'Waiting on Venue...' : 'Upload Contract!';
           }
+          // Availability declared — steady teal, no animation. See
+          // `getGigClass`: a blink here would read as "act now".
+          if (gigClass === 'available-mine') {
+            div.style.cssText = 'background: linear-gradient(135deg, #0d9488, #0f766e) !important; color: #fff !important; cursor: pointer;';
+            div.title = "You told this venue you can play this date. They choose the line-up.";
+          }
           // Waitlist active — red blinking bubble
           if (gigClass === 'waitlisted-mine') {
             div.style.cssText = 'background: linear-gradient(135deg, #3b82f6, #2563eb) !important; animation: gig-blast-pulse 1.2s ease-in-out infinite !important; color: #fff !important; cursor: pointer;';
@@ -1703,7 +1721,10 @@ document.addEventListener("DOMContentLoaded", async () => {
       // Multi-slot needs to surface every booked artist (not just the first)
       // and indicate when some slots are still open. Mirrors venue day-list.
       let artistDisplay = '';
-      const isOpenState = gigClass === 'open' || gigClass === 'blast-open' || gigClass === 'waitlist-pending' || gigClass === 'waitlisted-mine';
+      // `available-mine` is an OPEN gig the artist has answered about --
+      // the slots are still open and the list must say so, or the one act
+      // who raised their hand is the one told the night is taken.
+      const isOpenState = gigClass === 'open' || gigClass === 'blast-open' || gigClass === 'waitlist-pending' || gigClass === 'waitlisted-mine' || gigClass === 'available-mine';
 
       const _slots = g.slots || [];
       const _isMulti = _slots.length > 1;
@@ -2957,6 +2978,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   await loadGigs();
   await loadMyGigs();
+  await loadArtistAvailability();   // 2026-11-21: colours the bubbles
   await loadVenueFrequencies();
   await loadPreferredVenues();
   await loadArtistData(); // v94: Load artist data for type matching
@@ -3362,6 +3384,77 @@ async function runBookingPrecheck(gigId, artistId, slotId) {
         );
       });
       if (!proceed) return false;
+    }
+
+    /* Availability this act has already given another venue that night
+     * (2026-11-21). A soft warning with a way out, which is what the
+     * owner asked for: *"should be alerted when booking that they already
+     * marked available for another gig, then the popup can allow them to
+     * unmark them as available."*
+     *
+     * Placed after the hard blocks and the proximity confirm, and before
+     * the blackout warning: there is no point asking an act to tidy its
+     * availability for a booking the next check is going to refuse.
+     *
+     * Why it matters rather than being noise: an availability the act has
+     * forgotten about can still be PICKED and finalized by the other
+     * venue, which is how a double booking arrives with nobody having done
+     * anything wrong. Withdrawing is one call -- `leaveWaitlist` -- and it
+     * tells that venue nothing, by design.
+     */
+    if (data.availability_elsewhere && data.availability_elsewhere.length) {
+      const _rows = data.availability_elsewhere;
+      const _esc2 = s => String(s == null ? '' : s).replace(/[&<>"']/g, c =>
+        ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+      const _when = r => r.start_time
+        ? ' (' + formatTime12Hour(r.start_time)
+          + (r.end_time ? '–' + formatTime12Hour(r.end_time) : '') + ')'
+        : '';
+      const _names = _rows.map(r => _esc2(r.venue_name) + _esc2(_when(r)));
+      const _body =
+        `<p style="margin:0 0 4px;line-height:1.6;">You have told `
+        + `${_rows.length > 1 ? 'these venues' : 'this venue'} you are available `
+        + `that night:</p>`
+        + `<ul style="margin:6px 0 0;padding-left:20px;line-height:1.6;">`
+        + _names.map(n => `<li>${n}</li>`).join('') + `</ul>`
+        + `<p style="margin:10px 0 0;line-height:1.6;color:var(--text-muted);font-size:0.9rem;">`
+        + `Booking this gig does not withdraw that — and `
+        + `${_rows.length > 1 ? 'those venues' : 'that venue'} can still put you `
+        + `on the night. Withdraw it unless you can play both.</p>`;
+
+      const _choice = await new Promise(resolve => {
+        showStyledModal('Available Somewhere Else That Night', _body, [
+          { text: 'Never Mind', style: 'ghost',
+            onClick: () => resolve('cancel'), action: () => resolve('cancel') },
+          { text: 'Book & Keep It', style: 'ghost',
+            onClick: () => resolve('keep'), action: () => resolve('keep') },
+          { text: 'Book & Withdraw', style: 'primary',
+            onClick: () => resolve('withdraw'), action: () => resolve('withdraw') },
+        ], { tone: 'warning', onClose: () => resolve('cancel') });
+      });
+      if (_choice === 'cancel') return false;
+      if (_choice === 'withdraw') {
+        /* Awaited, and a failure CANCELS the booking rather than
+         * proceeding: the act asked to not be on two hooks, and booking
+         * while the withdrawal silently failed delivers the opposite of
+         * what they pressed. */
+        for (const r of _rows) {
+          try {
+            const _r = await fetch(`/api/gigs/${r.gig_id}/waitlist?artist_id=${artistId}`,
+                                   { method: 'DELETE', credentials: 'include' });
+            if (!_r.ok) throw new Error('HTTP ' + _r.status);
+          } catch (_we) {
+            showStyledModal('Could Not Withdraw',
+              `<p style="line-height:1.6;">We could not withdraw your availability at `
+              + `${_esc2(r.venue_name)}, so nothing has been booked. Try again in a moment.</p>`,
+              [{ text: 'OK', style: 'ghost' }]);
+            return false;
+          }
+        }
+        if (typeof window.loadArtistAvailability === 'function') {
+          await window.loadArtistAvailability();
+        }
+      }
     }
 
     // Member blackouts — soft warning. Two flavors:
@@ -3927,6 +4020,15 @@ window.joinWaitlist = async function(gigId, artistId) {
     });
     const data = await res.json();
     if (res.ok && (data.status === 'joined' || data.status === 'already_on_waitlist')) {
+      /* The availability set and the calendar FIRST, and awaited, so the
+       * modal that re-opens below is drawn over a calendar that already
+       * agrees with it. 2026-11-21: this path used to refresh only the
+       * cancellation-queue list, which never contains an availability row,
+       * so the bubble kept its old colour until a full reload. */
+      if (typeof window.loadArtistAvailability === 'function') {
+        await window.loadArtistAvailability();
+        if (typeof renderCalendar === 'function') renderCalendar();
+      }
       // Re-open the gig modal to reflect updated state (modal fetches fresh waitlist status on open)
       if (typeof window.openGigFromDayModal === 'function') window.openGigFromDayModal(gigId);
       if (typeof window.loadArtistWaitlists === 'function') window.loadArtistWaitlists();
@@ -3962,6 +4064,34 @@ window.leaveWaitlist = async function(gigId, artistId) {
         `<p style="color:#ef4444;text-align:center;">${msg}</p>`,
         [{ text: 'OK', style: 'ghost' }]);
     } else { alert(msg); }
+  }
+};
+
+/* Dates this act has told a venue it can play (Phase 1, `venue_books`).
+ *
+ * 2026-11-21, the owner: *"after artist clicks this, the gig bubble should
+ * change colors for the artist so they know they responded."*
+ *
+ * Its own loader and its own id set, because `_myWaitlistGigIds` comes from
+ * the cancellation queue and an availability row is excluded from that
+ * endpoint on purpose -- see `GET /api/artists/{id}/availability`.
+ *
+ * Failure is silent and leaves the set EMPTY, which loses a colour. The
+ * other direction -- guessing that a gig is available-mine -- would tell the
+ * artist they had answered a venue they had not. */
+window.loadArtistAvailability = async function () {
+  const params = new URLSearchParams(window.location.search);
+  const artistId = params.get('artist_id');
+  if (!artistId) return;
+  try {
+    const res = await fetch(`/api/artists/${artistId}/availability`,
+                            { credentials: 'include' });
+    if (!res.ok) return;
+    const data = await res.json();
+    window._myAvailabilityGigIds = new Set(
+      (data.gig_ids || []).map(id => parseInt(id, 10)));
+  } catch (e) {
+    /* leave whatever was there; an empty set is the safe default */
   }
 };
 

@@ -889,6 +889,10 @@
     .calendar .gig.pending-venue-approval{ --gig-edge:#a5f3fc }
     .calendar .gig.pending-contract-mine,
     .calendar .gig.waitlisted-mine       { --gig-edge:#93c5fd }
+    /* Availability declared by this act (2026-11-21). A teal edge over the
+       teal bubble painted inline in artist.book-gigs.js -- its own colour
+       because it is its own state: not booked, not waitlisted, answered. */
+    .calendar .gig.available-mine        { --gig-edge:#5eead4 }
     .calendar .gig.waitlist-pending      { --gig-edge:#fca5a5 }
     .calendar .gig.blast-open            { --gig-edge:#fcd34d }
     /* Near-white, so the dashes read against the violet underneath --
@@ -1491,7 +1495,7 @@
   })();
 </script>
     <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-    <script src="/app/static/js/artist.book-gigs.js?v=201" type="module"></script>
+    <script src="/app/static/js/artist.book-gigs.js?v=203" type="module"></script>
 <script src="/app/static/js/profile-analytics.js?v=1"></script>
 <script src="/app/static/js/preferred-note.js?v=2"></script>
     <style>
@@ -3186,10 +3190,10 @@
   © 2026 GigsFill. Built for the music community. · <a href="/app/legal.html" style="color: var(--text-gray); text-decoration: none; border-bottom: 1px solid rgba(148,163,184,0.3);">Terms &amp; Legal</a>
 </footer>
 
-<script src="/app/static/js/messages.js?v=15"></script>
+<script src="/app/static/js/messages.js?v=16"></script>
 <script src="/app/static/js/review-modal.js?v=3"></script>
 <script src="/app/static/js/gig-lineup-text.js?v=4"></script>
-<script src="/app/static/js/gig-modal.js?v=58"></script>
+<script src="/app/static/js/gig-modal.js?v=60"></script>
 <script src="/app/static/js/venue-gig-details-modal.js?v=7"></script>
 <script src="/app/static/js/vanity-url-editor.js?v=4"></script>
 <script src="/app/static/js/artist-booked-gigs-modal.js?v=5"></script>

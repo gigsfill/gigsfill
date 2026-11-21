@@ -398,6 +398,25 @@ def get_gig_modal_data(
     # understands why this gig is bookable when nearby dates aren't.
     freq_waiver      = None
     waitlist_status  = {"on_waitlist": False, "position": None, "total": 0, "has_offer": False}
+    # 2026-11-21 (Phase 1): the artist's OWN availability on this date, which
+    # is a `source='availability'` row in `gig_waitlist` -- deliberately a
+    # different thing from `waitlist_status` above, which is the
+    # cancellation queue and carries offers, positions and a 24h clock that
+    # availability has none of.
+    #
+    # The owner, reporting it: *"artist clicks 'I'm Available This Date',
+    # and nothing happens... after artist clicks this, the gig bubble should
+    # change colors for the artist so they know they responded."*
+    #
+    # The POST had worked every time. Three READS filtered the row back
+    # out: `wl_row` below (`source IS NULL OR source = 'cancellation'`),
+    # `GET /api/artists/{id}/waitlist` which feeds the bubble colour, and
+    # the artist's My Waitlists list. So the artist clicked, the modal
+    # re-opened unchanged, and the only honest reading of the screen was
+    # that the click had done nothing. Same shape as the four silent no-ops
+    # swept on 2026-11-21: the write lands and the read drops it.
+    availability_status = {"declared": False, "declared_at": None,
+                           "picked": False}
     # w9_info (2026-11-16): whether this venue requires a current W-9 and
     # whether this artist has one. The venue setting alone is shown to a
     # venue viewer; the artist's own standing is only filled in for the
@@ -614,6 +633,32 @@ def get_gig_modal_data(
             WHERE gig_id=:gid AND artist_id=:aid AND offer_expires_at > datetime('now')
         """), {"gid": gig_id, "aid": viewer_id}).mappings().first()
 
+        # The availability row, read on its own terms. NOT folded into
+        # `waitlist_status`: `on_waitlist` drives "You're on the waitlist
+        # and will be notified if they decline", a position out of a total
+        # and a Leave button, none of which is true of an act that simply
+        # said it can play. `picked` is the venue having chosen them but
+        # not yet finalized -- still not a booking, and still nothing the
+        # artist has been told, so the modal says only that they answered.
+        try:
+            _av = db.execute(text("""
+                SELECT id, picked_at, created_at
+                  FROM gig_waitlist
+                 WHERE gig_id = :gid AND artist_id = :aid
+                   AND source = 'availability'
+                   AND (offer_declined = 0 OR offer_declined IS NULL)
+                   AND finalized_at IS NULL
+            """), {"gid": gig_id, "aid": viewer_id}).mappings().first()
+            if _av:
+                availability_status = {
+                    "declared": True,
+                    "declared_at": str(_av["created_at"]) if _av["created_at"] else None,
+                    "picked": bool(_av["picked_at"]),
+                }
+        except Exception as _ae:
+            logger.warning("availability_status lookup failed for gig %s "
+                           "artist %s: %s", gig_id, viewer_id, _ae)
+
         if wl_row or offered_row:
             wl_total = db.execute(text(
                 "SELECT COUNT(*) FROM gig_waitlist WHERE gig_id=:gid AND (offer_declined=0 OR offer_declined IS NULL)"),
@@ -826,6 +871,18 @@ def get_gig_modal_data(
     # a door slot both have no rungs at all, and an absent key would send
     # the browser back to the gig's list -- which is how the band's range
     # came to sit on the DJ's slot. An empty array is an answer.
+    # ── Who answered, for the venue's own eyes ────────────────────────────
+    availability_roster = []
+    if viewer_type == "venue" and _venue_books_mode:
+        try:
+            from backend.services import venue_lineup as _vl_roster
+            availability_roster = _vl_roster.roster_for_gig(db, gig_id)
+        except Exception as _re:
+            # The roster is additive; a failure here must not cost the
+            # venue the rest of its own gig modal.
+            logger.warning("availability_roster failed for gig %s: %s",
+                           gig_id, _re)
+
     from backend.services import gig_pay as _gp_slots
     for _sd, _slot in zip(slot_data, slots):
         # `rung_cents_or_none`, not `base_pay_cents` (2026-11-20). The
@@ -1141,6 +1198,19 @@ def get_gig_modal_data(
         "freq_check":         freq_check,
         "freq_waiver":        freq_waiver,
         "waitlist_status":    waitlist_status,
+        "availability_status": availability_status,
+        # Who has said they can play this date, for a VENUE viewer at a
+        # venue that books its own line-up (2026-11-21). The owner: *"i
+        # suppose clicking the gig bubble should also show the current
+        # results of the gig, like our waitlist view, so user can get an
+        # idea of who has responded and is available."*
+        #
+        # Empty for an artist viewer, and not merely hidden by the client:
+        # who else raised their hand for a night is the venue's business
+        # while it is deciding, and an act that could read the list would
+        # know it had been passed over before the venue had finished
+        # choosing.
+        "availability_roster": availability_roster,
         "hold_info":          hold_info,
         "can_message":        _can_message,
         "artist_data":        artist_data,

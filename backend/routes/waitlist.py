@@ -473,6 +473,203 @@ def get_gig_waitlist(venue_id: int, gig_id: int, user=Depends(get_current_user),
 
 # ─── ARTIST: LIST MY WAITLISTS ────────────────────────────────────────────────
 
+@router.get("/api/artists/{artist_id}/availability")
+def get_artist_availability(artist_id: int, user=Depends(get_current_user),
+                            db=Depends(get_db)):
+    """Every upcoming date this act has told a venue it can play.
+
+    2026-11-21, the owner: *"after artist clicks this, the gig bubble should
+    change colors for the artist so they know they responded."*
+
+    It could not. The bubble reads `window._myAvailabilityGigIds`, which had
+    no source: `GET /api/artists/{id}/waitlist` is the CANCELLATION queue and
+    filters `source IS NULL OR source = 'cancellation'`, so an availability
+    row was invisible to it by design -- and should stay that way. Mixing
+    them would put an availability on the artist's "My Waitlists" list with a
+    position, a total and a Leave button, none of which it has.
+
+    So: its own endpoint, its own list. Deliberately NOT filtered by
+    `published_sql`: a venue may collect availability and then unpublish the
+    date while it decides (`venue_lineup.pick` allows picking a draft on
+    purpose), and an artist who answered has a right to keep seeing that they
+    answered. Hiding it would read as the answer having been thrown away.
+    """
+    from backend.utils import check_artist_access
+    check_artist_access(db, artist_id, user.id)
+
+    from backend.services import booking_mode as _bm
+    from backend.payout_scheduler import platform_today as _p_today
+
+    # Bound, not `date('now')`: UTC is hours ahead of every US venue, so
+    # asking SQL for the date drops tonight's gig for part of every day
+    # (CLAUDE.md, the three clocks).
+    #
+    # `platform_today` returns the STRING 'YYYY-MM-DD' already -- note the
+    # trap: `venue_lineup.venue_today` returns a `date` and its callers
+    # write `.isoformat()`. Calling that on this one raises, and the first
+    # draft of this function did, inside a try/except that would have
+    # silently fallen back to UTC and reintroduced the very bug the bound
+    # date is here to avoid.
+    try:
+        today = _p_today()
+    except Exception as _te:
+        logger.warning("platform_today failed, falling back to UTC: %s", _te)
+        from datetime import datetime as _d
+        today = _d.utcnow().strftime("%Y-%m-%d")
+
+    rows = db.execute(
+        text("""
+            SELECT w.id AS waitlist_id, w.gig_id, w.created_at,
+                   w.picked_at,
+                   g.date, g.start_time, g.end_time, g.pay, g.title,
+                   g.status AS gig_status, COALESCE(g.is_draft, 0) AS is_draft,
+                   v.id AS venue_id, v.venue_name
+              FROM gig_waitlist w
+              JOIN gigs g   ON g.id = w.gig_id
+              LEFT JOIN venues v ON v.id = g.venue_id
+             WHERE w.artist_id = :aid
+               AND w.source = :src
+               AND (w.offer_declined = 0 OR w.offer_declined IS NULL)
+               AND w.finalized_at IS NULL
+               AND g.status != 'cancelled'
+               AND g.date >= :today
+             ORDER BY g.date ASC, g.start_time ASC
+        """),
+        {"aid": artist_id, "src": _bm.SOURCE_AVAILABILITY, "today": today}
+    ).mappings().all()
+
+    return {
+        "gig_ids": [int(r["gig_id"]) for r in rows],
+        "items": [{
+            "gig_id": int(r["gig_id"]),
+            "venue_id": r["venue_id"],
+            "venue_name": r["venue_name"] or "Venue",
+            "date": r["date"],
+            "start_time": r["start_time"],
+            "end_time": r["end_time"],
+            "pay": r["pay"],
+            "title": r["title"],
+            "declared_at": str(r["created_at"]) if r["created_at"] else None,
+            # The venue has chosen them but not confirmed the line-up. NOT
+            # surfaced to the artist as good news -- Phase 1's rule is that
+            # nothing reaches the act until `finalize`. It is here so the
+            # artist-side UI never has to guess, and so a future screen does
+            # not have to re-derive it.
+            "picked": bool(r["picked_at"]),
+        } for r in rows],
+    }
+
+
+def _artist_date_conflicts(db, artist_id: int, day: str, exclude_gig_id=None):
+    """Everything this act has already said about ONE date.
+
+    Two lists, because they mean different things and the UI offers
+    different ways out of each:
+
+      `booked`     -- a real commitment. Includes the single-slot shape
+                      (`gigs.artist_id`) and the multi-slot one
+                      (`gig_slots.artist_id`), per CLAUDE.md: a query that
+                      handles one shape silently misses half the platform.
+      `available`  -- an answer given to another venue that has not been
+                      acted on. Withdrawable.
+
+    Read-only, and it names the venue because "you are booked that night"
+    is not actionable without saying where.
+    """
+    from backend.services import booking_mode as _bm
+    ex = int(exclude_gig_id) if exclude_gig_id else -1
+
+    booked = db.execute(
+        text("""
+            SELECT g.id AS gig_id, g.venue_id, v.venue_name,
+                   COALESCE(s.start_time, g.start_time) AS start_time,
+                   COALESCE(s.end_time, g.end_time)     AS end_time,
+                   s.slot_number
+              FROM gigs g
+              LEFT JOIN venues v ON v.id = g.venue_id
+              LEFT JOIN gig_slots s
+                     ON s.gig_id = g.id AND s.artist_id = :aid
+                    AND s.status IN ('booked','pending_contract',
+                                     'awaiting_venue_contract',
+                                     'pending_venue_approval')
+             WHERE g.date = :d
+               AND g.id != :ex
+               AND g.status != 'cancelled'
+               AND (s.id IS NOT NULL OR g.artist_id = :aid)
+             ORDER BY COALESCE(s.start_time, g.start_time) ASC
+        """), {"aid": artist_id, "d": day, "ex": ex}).mappings().all()
+
+    available = db.execute(
+        text("""
+            SELECT g.id AS gig_id, g.venue_id, v.venue_name,
+                   g.start_time, g.end_time,
+                   w.picked_at
+              FROM gig_waitlist w
+              JOIN gigs g   ON g.id = w.gig_id
+              LEFT JOIN venues v ON v.id = g.venue_id
+             WHERE w.artist_id = :aid
+               AND w.source = :src
+               AND (w.offer_declined = 0 OR w.offer_declined IS NULL)
+               AND w.finalized_at IS NULL
+               AND g.date = :d
+               AND g.id != :ex
+               AND g.status != 'cancelled'
+             ORDER BY g.start_time ASC
+        """), {"aid": artist_id, "d": day, "ex": ex,
+               "src": _bm.SOURCE_AVAILABILITY}).mappings().all()
+
+    def _row(r, kind):
+        out = {
+            "gig_id": int(r["gig_id"]),
+            "venue_id": r["venue_id"],
+            "venue_name": r["venue_name"] or "another venue",
+            "start_time": r["start_time"],
+            "end_time": r["end_time"],
+        }
+        if kind == "booked":
+            out["slot_number"] = r["slot_number"]
+        else:
+            # The venue has pencilled them in. Still nothing the act has
+            # been told -- Phase 1's rule -- so it is NOT shown to them as
+            # "you're in"; it is here so a future screen need not re-derive
+            # it, and so withdrawing can warn more firmly if we choose to.
+            out["picked"] = bool(r["picked_at"])
+        return out
+
+    return ([_row(r, "booked") for r in booked],
+            [_row(r, "available") for r in available])
+
+
+@router.get("/api/artists/{artist_id}/date-conflicts")
+def get_artist_date_conflicts(artist_id: int, date: str,
+                              exclude_gig_id: int = None,
+                              user=Depends(get_current_user),
+                              db=Depends(get_db)):
+    """What else this act has on a given night.
+
+    2026-11-21, the owner: *"then we get into an artist that is preferred
+    for both types of venues. If they marked themselves available for Venue
+    A's gig, should they be able to book a gig at another venue that night.
+    Yes they should, but should be alerted when booking that they already
+    marked available for another gig, then the popup can allow them to
+    unmark them as available. Or vice versa..."*
+
+    Informational only, both ways. Nothing here BLOCKS: an act can
+    genuinely play 7-9 at one room and 10-12 at another, and a hard rule
+    would be wrong for every DJ on the platform. The real overlap block
+    still lives in the booking endpoints (`_check_artist_time_conflict`),
+    which refuses an actual time collision whatever this says.
+    """
+    from backend.utils import check_artist_access
+    check_artist_access(db, artist_id, user.id)
+    day = str(date or "")[:10]
+    if len(day) != 10:
+        raise HTTPException(400, "date must be YYYY-MM-DD")
+    booked, available = _artist_date_conflicts(db, artist_id, day,
+                                               exclude_gig_id)
+    return {"date": day, "booked": booked, "available": available}
+
+
 @router.get("/api/artists/{artist_id}/waitlist")
 def get_artist_waitlists(artist_id: int, user=Depends(get_current_user), db=Depends(get_db)):
     # Audit fix (May 2026): multi-user-aware access check.
@@ -1293,6 +1490,34 @@ def advance_waitlist_offer(db, gig_id: int):
         if not gig:
             logger.warning(f"[WAITLIST] advance_waitlist_offer: gig {gig_id} not found")
             return
+
+        # A venue that books its own line-up has no offer rotation to
+        # advance (2026-11-21). The gate goes HERE rather than only on the
+        # two candidate queries below, because an empty candidate set does
+        # not mean "nothing to do" in this function -- it means EXHAUSTED,
+        # which mails the venue "Gig Unfilled - Artists Notified" and fires
+        # the cancellation blast. Filtering the queries alone would have
+        # swapped a wrong offer email for a wrong exhausted email plus a
+        # blast, which is the shape of the ~196-email loop recorded in
+        # `services/booking_mode`'s docstring.
+        #
+        # Reached from `leave_waitlist`: an act withdrawing its own
+        # availability called this on every mode.
+        try:
+            from backend.services import booking_mode as _bm_adv
+            if _bm_adv.venue_books(db, gig.get("venue_id")):
+                logger.info("[WAITLIST] advance_waitlist_offer: gig %s is at "
+                            "a venue_books venue; no rotation to advance",
+                            gig_id)
+                return
+        except Exception as _me:
+            # Falls through to the normal rotation on a lookup failure, the
+            # same direction `block_direct_booking` falls. The candidate
+            # queries below also exclude availability rows, so the worst
+            # case here is the exhausted branch, not an offer to an act
+            # that only said it was free.
+            logger.warning("[WAITLIST] advance_waitlist_offer: mode lookup "
+                           "failed for gig %s: %s", gig_id, _me)
         logger.info(f"[WAITLIST] advance_waitlist_offer: gig {gig_id} date={gig.get('date')} status={gig.get('status')}")
         gig_date_str = str(gig.get("date", ""))
         start_time_str = str(gig.get("start_time", "00:00"))
@@ -1400,6 +1625,24 @@ def _blast_waitlist_and_nearby(db, gig_id: int, gig, hours_until: float):
                 WHERE w.gig_id = :gid
                   AND (w.offer_sent = 0 OR w.offer_sent IS NULL)
                   AND (w.offer_declined = 0 OR w.offer_declined IS NULL)
+                  -- 2026-11-21: NOT an availability row. `booking_mode`'s
+                  -- own docstring claimed "the auto-offer sender
+                  -- (routes/waitlist.py) ... skips an 'availability' row
+                  -- by construction" -- it did not. This is that sender,
+                  -- and it had no source filter at all, so at a
+                  -- `venue_books` venue the FIRST act to say "I can play"
+                  -- was the top candidate here.
+                  --
+                  -- Reachable in two clicks and live until today: two acts
+                  -- mark themselves available, one changes their mind, and
+                  -- `leave_waitlist` calls `advance_waitlist_offer`. The
+                  -- other act would have been emailed "You're next on the
+                  -- waitlist" with a 24-hour book-it-yourself link, at a
+                  -- venue whose whole mode is that artists cannot book --
+                  -- and `offer_sent = 1` would have been written onto the
+                  -- availability row, so the venue's own availability
+                  -- board would then show it as an offer in flight.
+                  AND COALESCE(w.source, '') != 'availability'
                 ORDER BY w.id ASC
                 LIMIT 1
             """),
@@ -1459,6 +1702,13 @@ def _blast_waitlist_and_nearby(db, gig_id: int, gig, hours_until: float):
                 JOIN artists a ON a.id = w.artist_id
                 JOIN users u ON u.id = a.user_id
                 WHERE w.gig_id = :gid AND w.notified = 0
+                  -- Same reason as the offer query above: this one mails
+                  -- `waitlist_gig_available` ("this gig is open, book it")
+                  -- to everyone else on the row set, which at a
+                  -- `venue_books` venue is every act that marked itself
+                  -- available -- an invitation to do the one thing that
+                  -- mode forbids.
+                  AND COALESCE(w.source, '') != 'availability'
             """),
             {"gid": gig_id}
         ).mappings().all()

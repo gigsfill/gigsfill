@@ -914,13 +914,26 @@ def get_inbox(artist_id: int = None, venue_id: int = None,
                 """),
                 {"uid": user.id, "artist_id": artist_id, "venue_id": venue_id}
             ).mappings().all()
+            # The per-user hide, same rule as the gig threads: a thread
+            # stays out of this user's inbox only while `hidden_at` is at or
+            # after the newest message in it, so a fresh reply re-surfaces a
+            # thread the user had deleted rather than hiding it forever.
+            #
+            # Both timestamps are `CURRENT_TIMESTAMP`, so both are UTC and
+            # comparable as strings. (CLAUDE.md's three-clocks rule bites
+            # when one side is a venue-local `gigs.date`; neither of these
+            # is.)
+            _pair_hides = _pair_hidden_map(db, user.id)
             for pr in pair_rows:
                 row = dict(pr)
-                # The hide-for-me table is keyed (user, gig, artist) and a
-                # direct thread has no gig, so these are never hidden. The
-                # flag is set explicitly rather than left absent, because
-                # the inbox reads it to choose trash vs restore.
-                row["is_hidden"] = False
+                _h = _pair_hides.get((int(row.get("venue_id") or 0),
+                                      int(row.get("artist_id") or 0)))
+                _hidden = bool(_h and str(_h) >= str(row.get("created_at") or ""))
+                if _hidden and not include_hidden:
+                    continue
+                # Set explicitly rather than left absent, because the inbox
+                # reads it to choose trash vs restore.
+                row["is_hidden"] = _hidden
                 results.append(row)
             # One list, newest first, as the UI expects.
             results.sort(key=lambda r: str(r.get("created_at") or ""),
@@ -1445,6 +1458,69 @@ def _ensure_pair_messages_table(db):
         _PAIR_TABLE_READY = True
 
 
+_PAIR_HIDES_READY = False
+
+
+def _ensure_pair_hides_table(db):
+    """Per-user "delete this thread from my inbox" for pre-booking threads.
+
+    2026-11-21, the owner, asked which of the two shapes a delete should
+    have: *"just for the person deleting. then if the other side deletes by
+    chance too, it'll be gone for good."*
+
+    So: the same hide-for-me rule the gig threads have had since Jul 21
+    2026 (`gig_message_hides`), on its own table because a pair thread has
+    no gig and that table's key is (user, gig, artist) with `gig_id NOT
+    NULL`. Plus the second half, which the gig threads do NOT do: once
+    every user on BOTH sides has deleted the thread, the rows are purged --
+    see `_purge_pair_if_both_sides_deleted`.
+
+    `side` is recorded because the account is not the party: on this
+    platform one login can hold both the venue and the artist, and the
+    purge check has to ask "has the artist side deleted this" rather than
+    "has some user deleted this".
+    """
+    global _PAIR_HIDES_READY
+    if _PAIR_HIDES_READY:
+        return
+    from backend.db import get_db_connection as _hide_conn
+    try:
+        _conn = _hide_conn()
+        _conn.execute("""
+            CREATE TABLE IF NOT EXISTS pair_message_hides (
+                user_id INTEGER NOT NULL,
+                venue_id INTEGER NOT NULL,
+                artist_id INTEGER NOT NULL,
+                side TEXT NOT NULL DEFAULT '',
+                hidden_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (user_id, venue_id, artist_id)
+            )
+        """)
+        _conn.commit()
+        _conn.close()
+        logger.info("pair_message_hides table ready")
+    except Exception as e:
+        logger.error(f"_ensure_pair_hides_table failed: {e}")
+    finally:
+        _PAIR_HIDES_READY = True
+
+
+def _pair_hidden_map(db, user_id: int):
+    """{(venue_id, artist_id): hidden_at} for this user. Empty on any error:
+    a broken hide lookup must show too much, never too little."""
+    try:
+        _ensure_pair_hides_table(db)
+        rows = db.execute(
+            text("""SELECT venue_id, artist_id, hidden_at
+                      FROM pair_message_hides WHERE user_id = :uid"""),
+            {"uid": user_id}).mappings().all()
+        return {(int(r["venue_id"]), int(r["artist_id"])): r["hidden_at"]
+                for r in rows}
+    except Exception as e:
+        logger.warning("_pair_hidden_map failed for user %s: %s", user_id, e)
+        return {}
+
+
 def _pair_role(db, venue_id: int, artist_id: int, user_id: int,
                prefer: str = None):
     """('venue'|'artist', display_name) for this user on this pair, or 403.
@@ -1653,6 +1729,149 @@ def send_pair_message(request: Request, venue_id: int, artist_id: int,
         background_tasks.add_task(_notify_pair)
 
     return {"ok": True, "message_id": msg_id}
+
+
+# ── DELETING A PRE-BOOKING THREAD ────────────────────────────────────────────
+# 2026-11-21. The owner asked for it twice -- *"should we give both parties
+# the ability to delete the full message thread? Might as well, with a
+# warning, are you sure you want to delete this message thread?"* -- and then
+# chose the shape: *"just for the person deleting. then if the other side
+# deletes by chance too, it'll be gone for good."*
+#
+# So two rules, and the second is the one worth being careful about:
+#
+#   1. A delete hides the thread from the person who pressed it. The
+#      counterparty's copy is untouched, exactly like `gig_message_hides`
+#      has worked for gig threads since Jul 2026, including the part where a
+#      NEW message re-surfaces a thread somebody had deleted.
+#   2. Once BOTH sides have deleted it, the messages are purged for good.
+#
+# "Both sides" is a question about SIDES, not about users: an entity can have
+# several logins (`entity_users`), and this platform's own owner holds a venue
+# and an artist on one account. The purge therefore waits until every user who
+# currently holds either side has a hide row -- with a single-user venue and a
+# single-user artist, which is every account on the platform today, that is
+# exactly "both parties deleted it". With a band of four it waits for all
+# four, which is the conservative direction: nobody loses a conversation they
+# did not delete.
+
+def _pair_side_user_ids(db, venue_id: int, artist_id: int):
+    """({venue-side user ids}, {artist-side user ids}).
+
+    Owner plus `entity_users`, via `get_all_entity_users` rather than a local
+    copy of that query -- CLAUDE.md, on `flyers.py` keeping its own gate that
+    was correct right up until the real one was tightened.
+    """
+    from backend.utils import get_all_entity_users
+    v = {int(u["user_id"]) for u in
+         (get_all_entity_users(db, "venue", venue_id) or []) if u.get("user_id")}
+    a = {int(u["user_id"]) for u in
+         (get_all_entity_users(db, "artist", artist_id) or []) if u.get("user_id")}
+    return v, a
+
+
+def _purge_pair_if_both_sides_deleted(db, venue_id: int, artist_id: int):
+    """Delete the thread for good once nobody on either side still holds it.
+
+    Returns True if it purged. Never raises: a purge that fails leaves two
+    hidden threads, which is the state the user asked for anyway -- while an
+    exception here would fail the delete they just pressed.
+    """
+    try:
+        v_users, a_users = _pair_side_user_ids(db, venue_id, artist_id)
+        # A side with no users at all is not "everyone has deleted it" -- it
+        # is an entity mid-deletion, and `entity_delete` owns that case.
+        # Purging here on a vacuous truth would destroy the surviving side's
+        # record of the conversation without anyone asking.
+        if not v_users or not a_users:
+            return False
+        hidden = {int(r[0]) for r in db.execute(
+            text("""SELECT user_id FROM pair_message_hides
+                     WHERE venue_id = :vid AND artist_id = :aid"""),
+            {"vid": venue_id, "aid": artist_id}).all()}
+        if not (v_users <= hidden and a_users <= hidden):
+            return False
+        db.execute(
+            text("""DELETE FROM venue_artist_messages
+                     WHERE venue_id = :vid AND artist_id = :aid"""),
+            {"vid": venue_id, "aid": artist_id})
+        db.execute(
+            text("""DELETE FROM pair_message_hides
+                     WHERE venue_id = :vid AND artist_id = :aid"""),
+            {"vid": venue_id, "aid": artist_id})
+        logger.info("[PAIR MSG] thread venue=%s artist=%s purged: both sides "
+                    "deleted it", venue_id, artist_id)
+        return True
+    except Exception as e:
+        logger.warning("[PAIR MSG] purge check failed for venue %s artist "
+                       "%s: %s", venue_id, artist_id, e)
+        return False
+
+
+@router.delete("/api/me/messages/pair/{venue_id}/{artist_id}")
+def hide_pair_thread(venue_id: int, artist_id: int, as_side: str = None,
+                     user=Depends(get_current_user), db=Depends(get_db)):
+    """Delete a pre-booking thread from THIS user's inbox.
+
+    `as_side` for the same reason every other call on this thread takes it:
+    one login can hold both sides, and resolving the wrong one would record
+    the venue's delete against the artist.
+    """
+    _ensure_pair_messages_table(db)
+    _ensure_pair_hides_table(db)
+    role, _name = _pair_role(db, venue_id, artist_id, user.id, prefer=as_side)
+
+    # Mark the other side's messages read first. The header badge counts
+    # unread pair messages platform-wide and does NOT consult the hides, so
+    # without this the user deletes a thread and is left with a badge
+    # pointing at something they can no longer open -- a count with nothing
+    # behind it, which is its own silent-no-op.
+    other_role = "artist" if role == "venue" else "venue"
+    db.execute(
+        text("""UPDATE venue_artist_messages SET is_read = 1
+                 WHERE venue_id = :vid AND artist_id = :aid
+                   AND sender_type = :other AND is_read = 0"""),
+        {"vid": venue_id, "aid": artist_id, "other": other_role})
+
+    # Upsert. DELETE-then-INSERT keeps it portable across sqlite and
+    # postgres, the same way `hide_thread` does it, and refreshing
+    # `hidden_at` lets a thread that re-surfaced after a reply be deleted
+    # again.
+    db.execute(
+        text("""DELETE FROM pair_message_hides
+                 WHERE user_id = :uid AND venue_id = :vid
+                   AND artist_id = :aid"""),
+        {"uid": user.id, "vid": venue_id, "aid": artist_id})
+    db.execute(
+        text("""INSERT INTO pair_message_hides
+                    (user_id, venue_id, artist_id, side, hidden_at)
+                VALUES (:uid, :vid, :aid, :side, CURRENT_TIMESTAMP)"""),
+        {"uid": user.id, "vid": venue_id, "aid": artist_id, "side": role})
+
+    purged = _purge_pair_if_both_sides_deleted(db, venue_id, artist_id)
+    db.commit()
+    return {"ok": True, "purged": purged}
+
+
+@router.post("/api/me/messages/pair/{venue_id}/{artist_id}/restore")
+def restore_pair_thread(venue_id: int, artist_id: int, as_side: str = None,
+                        user=Depends(get_current_user), db=Depends(get_db)):
+    """Un-delete a thread this user hid. Idempotent, and a no-op once the
+    thread has been purged -- there is nothing left to restore, which the
+    empty inbox already says."""
+    _ensure_pair_hides_table(db)
+    _pair_role(db, venue_id, artist_id, user.id, prefer=as_side)
+    try:
+        db.execute(
+            text("""DELETE FROM pair_message_hides
+                     WHERE user_id = :uid AND venue_id = :vid
+                       AND artist_id = :aid"""),
+            {"uid": user.id, "vid": venue_id, "aid": artist_id})
+        db.commit()
+    except Exception as e:
+        logger.warning("[PAIR MSG] restore failed for user %s venue %s "
+                       "artist %s: %s", user.id, venue_id, artist_id, e)
+    return {"ok": True}
 
 
 @router.put("/api/venues/{venue_id}/artists/{artist_id}/messages/read")
