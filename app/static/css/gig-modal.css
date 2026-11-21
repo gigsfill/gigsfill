@@ -1,0 +1,121 @@
+/* Buttons for the shared gig modal (`app/static/js/gig-modal.js`).
+ *
+ * 2026-11-21. These rules lived in a `<style>` block inside
+ * artist-book-gigs.html, while `gig-modal.js` is loaded by TWO pages. So on
+ * venue-create-gigs.html every `_gig-btn` the module rendered fell back to
+ * browser defaults -- most visibly the venue's own Pick / Unpick buttons on
+ * the availability roster, a feature that only exists there.
+ *
+ * One definition, linked by both pages. `tests/test_gig_modal_buttons.py`
+ * fails if a page loads the script without this file, and if a second copy
+ * of `._gig-btn` appears anywhere.
+ *
+ * Two sizes and no third. The owner, on the availability buttons sitting
+ * next to Close: *"make them the same as Close button, the height and
+ * spacing around edge of text...make sure all buttons on new features are
+ * the same."* Before this there were six different ad-hoc inline paddings
+ * (3px 9px, 3px 10px, 4px 10px, 4px 12px, 4px 14px, 5px 12px) because every
+ * button carried its own. A row belongs in `_gig-btn`; something inside a
+ * dense list row takes `_gig-btn-sm`. Nothing sets its own font-size or
+ * padding inline -- that is what the test checks for.
+ */
+
+._gig-btn-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 1.5rem;
+}
+._gig-btn-row._center { justify-content: center; }
+
+._gig-btn {
+  font: 600 0.82rem/1 'Inter', sans-serif;
+  padding: 9px 18px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: all 0.18s;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 100px;
+  text-align: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Inside a list row, where a full-height button would set the row's height
+   and `flex: 1` would stretch it across the row it is the trailing item of.
+   Same family, same radius, same weight -- just smaller. */
+._gig-btn-sm {
+  font-size: 0.74rem;
+  padding: 5px 12px;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+._gig-btn-primary {
+  background: linear-gradient(135deg, #8b5cf6, #06b6d4);
+  color: #fff;
+  border: none;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.4);
+}
+._gig-btn-primary:hover {
+  box-shadow: 0 4px 16px rgba(139,92,246,0.4);
+  transform: translateY(-1px);
+}
+
+._gig-btn-cyan {
+  background: rgba(6,182,212,0.1);
+  color: #06b6d4;
+  border: 1px solid rgba(6,182,212,0.4);
+}
+._gig-btn-cyan:hover {
+  background: rgba(6,182,212,0.2);
+  transform: translateY(-1px);
+}
+
+._gig-btn-purple {
+  background: rgba(139,92,246,0.1);
+  color: #c4b5fd;
+  border: 1px solid rgba(139,92,246,0.4);
+}
+._gig-btn-purple:hover {
+  background: rgba(139,92,246,0.2);
+  transform: translateY(-1px);
+}
+
+._gig-btn-ghost {
+  background: transparent;
+  color: #9ca3af;
+  border: 1px solid rgba(255,255,255,0.15);
+}
+._gig-btn-ghost:hover {
+  background: rgba(255,255,255,0.06);
+  color: #e5e7eb;
+  transform: translateY(-1px);
+}
+
+._gig-btn-danger {
+  background: rgba(239,68,68,0.12);
+  color: #ef4444;
+  border: 1px solid rgba(239,68,68,0.35);
+}
+._gig-btn-danger:hover {
+  background: rgba(239,68,68,0.22);
+  transform: translateY(-1px);
+}
+
+/* A disabled button states a fact rather than offering an action: it keeps
+   the shape so a row does not reflow, and stops pretending to be clickable.
+   The slot rows render these for "already booked here", "frequency limit"
+   and the like, and each one used to repeat these four declarations inline. */
+._gig-btn:disabled,
+._gig-btn[disabled] {
+  background: rgba(255,255,255,0.04);
+  color: #6b7280;
+  border: 1px solid rgba(255,255,255,0.08);
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}

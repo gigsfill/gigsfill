@@ -15,9 +15,20 @@
  *     rows: [{date, venue_name, venue_id, city, state, start_time,
  *             end_time, title?, is_multi_slot?, slot_number?,
  *             _link_target?: 'venue' | 'artist' | 'gig',
- *             _link_id?: number}],
+ *             _link_id?: number,
+ *             _row_id?: number,          // required to be expandable
+ *             _slot_count?: number,      // chip: "3 slots"
+ *             _artist_summary?: string,  // chip: "2 of 3 booked"
+ *             _children?: [{slot_number, start_time, end_time,
+ *                           artist_name, artist_id, title}]}],
  *     exportBasename: 'fridays_past_gigs',
  *   });
+ *
+ * `_children` makes a row expandable: one row per GIG with a disclosure
+ * arrow, slots indented underneath. A caller that passes flat rows gets
+ * exactly the behaviour it got before -- three of the four callers do, and
+ * nothing about them changed. Expandable rows need `date` as the first
+ * column, because that is the cell the arrow goes in.
  *
  * `rows` shape: normalize before calling — this module doesn't fetch;
  * callers pull from whichever endpoint they already use (artist gigs,
@@ -47,6 +58,18 @@
     columns: _DEFAULT_COLUMNS.slice(),
     sortCol: 'date',
     sortDir: 1,
+    // Gig ids whose slot rows are showing. 2026-11-21, the owner: *"only
+    // shows one row per gig, even if there's multi slots. If multi slots
+    // have an arrow button that the user can show or hide all of the slots
+    // below it indented."*
+    //
+    // Children hang off their PARENT row (`_children`), never as siblings in
+    // `STATE.rows`. Sorting is the reason: every sort comparator here orders
+    // `STATE.rows` directly, so a child in that array would be sorted away
+    // from the gig it belongs to the moment anyone clicked a column header.
+    // This way `sortRows` needs no changes at all, and "N gigs total" in the
+    // footer starts being the truth -- it counted slots before.
+    expanded: new Set(),
     // Past gigs collapse behind an expandable divider by default —
     // most viewers care about upcoming shows, past gigs are context.
     showPast: false,
@@ -145,6 +168,51 @@
     return s || e || '';
   }
 
+  function _kids(r) {
+    return Array.isArray(r._children) ? r._children : [];
+  }
+  function _rowKey(r) {
+    // No id means not expandable: an index would shift under every sort and
+    // silently expand a different gig than the one that was clicked.
+    return (r && r._row_id != null) ? String(r._row_id) : '';
+  }
+  function _isOpen(r) {
+    const k = _rowKey(r);
+    return !!k && STATE.expanded.has(k);
+  }
+
+  function _slotTotal() {
+    return STATE.rows.reduce((n, r) => n + _kids(r).length, 0);
+  }
+
+  // Export keeps every slot. Collapsing the SCREEN to one row per gig must
+  // not quietly drop rows from the CSV and the PDF -- the venue list used to
+  // be one row per slot and that is what someone exporting a schedule is
+  // after. A gig with no children exports as itself.
+  function _flatRows() {
+    const out = [];
+    STATE.rows.forEach(r => {
+      const kids = _kids(r);
+      if (!kids.length) { out.push(r); return; }
+      kids.forEach(c => out.push(Object.assign({}, r, {
+        start_time: c.start_time, end_time: c.end_time,
+        artist_name: c.artist_name || '', artist_id: c.artist_id || null,
+        title: c.title || r.title || '',
+        is_multi_slot: true, slot_number: c.slot_number,
+        _artist_summary: '', _slot_count: 0, _children: null,
+      })));
+    });
+    return out;
+  }
+
+  function toggleRow(key) {
+    const k = String(key || '');
+    if (!k) return;
+    if (STATE.expanded.has(k)) STATE.expanded.delete(k);
+    else STATE.expanded.add(k);
+    render();
+  }
+
   function setSort(col) {
     if (STATE.sortCol === col) STATE.sortDir *= -1;
     else { STATE.sortCol = col; STATE.sortDir = 1; }
@@ -202,17 +270,25 @@
     // the corresponding id is present on the row. Callers can suppress
     // the venue link with `_no_venue_link` (used when the list is
     // already scoped to a single venue — nowhere new to click to).
-    const _cellDate = (r, past, dateColor) =>
-      `<td style="padding:9px 10px;width:1%;min-width:150px;font-size:0.82rem;color:${dateColor};white-space:nowrap;vertical-align:top;font-weight:600;">${esc(fmtDate(r.date))}</td>`;
+    // The disclosure arrow lives here, in the first column, so the slot
+    // rows below line up under the date they belong to. `lead` is empty for
+    // every non-expandable row, which is all of them for three of the four
+    // callers.
+    const _cellDate = (r, past, dateColor, lead) =>
+      `<td style="padding:9px 10px;width:1%;min-width:150px;font-size:0.82rem;color:${dateColor};white-space:nowrap;vertical-align:top;font-weight:600;">${lead || ''}${esc(fmtDate(r.date))}</td>`;
     const _cellVenue = (r, past) => {
       // Uses the ID-scoped .gf-mv-link class defined in the modal's
       // <style> block — beats any global stylesheet on specificity.
       const venueLink = (r.venue_id && !r._no_venue_link)
         ? `<a href="/app/venue-profile.html?venue_id=${r.venue_id}" target="_blank" rel="noopener" class="gf-mv-link${past ? ' past' : ''}">${esc(r.venue_name || '')}</a>`
         : `<span style="color:${past ? '#94a3b8' : '#e2e8f0'};font-weight:600;">${esc(r.venue_name || '')}</span>`;
-      const slotChip = r.is_multi_slot
-        ? `<span style="display:inline-block;margin-left:6px;padding:1px 6px;background:rgba(139,92,246,0.18);border:1px solid rgba(139,92,246,0.35);border-radius:4px;font-size:0.65rem;color:#c4b5fd;vertical-align:middle;">Slot ${esc(r.slot_number)}</span>`
-        : '';
+      // A gig row says how many slots it has; a slot row says which one it
+      // is. Before this the parent did not exist and every row was a slot.
+      const slotChip = r._slot_count
+        ? `<span style="display:inline-block;margin-left:6px;padding:1px 6px;background:rgba(139,92,246,0.18);border:1px solid rgba(139,92,246,0.35);border-radius:4px;font-size:0.65rem;color:#c4b5fd;vertical-align:middle;">${parseInt(r._slot_count, 10)} slots</span>`
+        : (r.is_multi_slot
+          ? `<span style="display:inline-block;margin-left:6px;padding:1px 6px;background:rgba(139,92,246,0.18);border:1px solid rgba(139,92,246,0.35);border-radius:4px;font-size:0.65rem;color:#c4b5fd;vertical-align:middle;">Slot ${esc(r.slot_number)}</span>`
+          : '');
       // If the caller opted for a dedicated Artist column we don't
       // repeat the artist chip inline under the venue — that'd
       // duplicate the same name in two cells on the same row.
@@ -261,7 +337,12 @@
     // both clickable cells are visually distinguishable.
     const _cellArtist = (r, past) => {
       let inner;
-      if (r.artist_name) {
+      if (r._artist_summary) {
+        // A multi-slot gig has no single artist, and listing three names
+        // here would be the flat list again in one cell. The names are one
+        // click away.
+        inner = `<span style="color:#94a3b8;font-weight:600;">${esc(r._artist_summary)}</span>`;
+      } else if (r.artist_name) {
         inner = r.artist_id
           ? `<a href="/app/artist-profile.html?artist_id=${r.artist_id}" target="_blank" rel="noopener" class="gf-ma-link${past ? ' past' : ''}">${esc(r.artist_name)}</a>`
           : `<span style="color:${past ? '#94a3b8' : '#22c55e'};font-weight:600;">${esc(r.artist_name)}</span>`;
@@ -273,9 +354,9 @@
     const _cellTime = (r, key) =>
       `<td style="padding:9px 6px;width:1%;font-size:0.8rem;color:#cbd5e1;white-space:nowrap;vertical-align:top;">${esc(fmtTime(r[key === 'start' ? 'start_time' : 'end_time']))}</td>`;
 
-    const _cellFor = (key, r, past, dateColor) => {
+    const _cellFor = (key, r, past, dateColor, lead) => {
       switch (key) {
-        case 'date':    return _cellDate(r, past, dateColor);
+        case 'date':    return _cellDate(r, past, dateColor, lead);
         case 'venue':   return _cellVenue(r, past);
         case 'city':    return _cellCity(r);
         case 'address': return _cellAddress(r);
@@ -285,6 +366,42 @@
         case 'time':    return _cellTimeRange(r);
         default:        return '<td></td>';
       }
+    };
+
+    // ─── One indented slot row ────────────────────────────────────────
+    // Rendered per COLUMN rather than reusing `_cellFor`, because a slot
+    // repeats none of its gig's identity: the date cell carries the slot
+    // label, the venue cell would print the same venue name again, and only
+    // artist and time differ from the row above. Anything else the caller
+    // configured gets an empty cell rather than a guess.
+    const _childRow = (c, parent, past) => {
+      const dim = past ? '#94a3b8' : '#cbd5e1';
+      const cellFor = (k) => {
+        if (k === 'date') {
+          return `<td style="padding:5px 10px 5px 30px;width:1%;min-width:150px;font-size:0.75rem;color:#94a3b8;white-space:nowrap;vertical-align:top;">`
+               + `\u21b3 Slot ${esc(c.slot_number != null ? c.slot_number : '')}</td>`;
+        }
+        if (k === 'venue') {
+          const t = (c.title && String(c.title).trim()) ? c.title : '';
+          return `<td style="padding:5px 10px;font-size:0.75rem;color:#94a3b8;font-style:italic;vertical-align:top;">${esc(t)}</td>`;
+        }
+        if (k === 'artist') {
+          const inner = c.artist_name
+            ? (c.artist_id
+                ? `<a href="/app/artist-profile.html?artist_id=${parseInt(c.artist_id, 10) || 0}" target="_blank" rel="noopener" class="gf-ma-link${past ? ' past' : ''}">${esc(c.artist_name)}</a>`
+                : `<span style="color:${past ? '#94a3b8' : '#22c55e'};font-weight:600;">${esc(c.artist_name)}</span>`)
+            : `<span style="color:#64748b;">Open</span>`;
+          return `<td style="padding:5px 10px;font-size:0.78rem;vertical-align:top;white-space:nowrap;">${inner}</td>`;
+        }
+        if (k === 'time' || k === 'start' || k === 'end') {
+          const txt = k === 'time' ? _timeRange(c)
+                    : fmtTime(k === 'start' ? c.start_time : c.end_time);
+          return `<td style="padding:5px 10px;width:1%;font-size:0.75rem;color:${dim};white-space:nowrap;vertical-align:top;">${esc(txt)}</td>`;
+        }
+        return '<td></td>';
+      };
+      return `<tr style="border-bottom:1px solid rgba(255,255,255,0.04);background:rgba(255,255,255,0.02);${past ? 'opacity:0.78;' : ''}">`
+           + cols.map(cellFor).join('') + '</tr>';
     };
 
     let sawPast = false;
@@ -298,10 +415,26 @@
       if (past && !STATE.showPast) return splitHeader;
       const dateColor = past ? '#94a3b8' : '#e2e8f0';
       const cellOpacity = past ? 'opacity:0.78;' : '';
+      const kids = _kids(r);
+      const key = _rowKey(r);
+      const openNow = _isOpen(r);
+      /* The arrow is its own button, not a click handler on the whole row:
+         the venue and artist cells hold links, and a row-wide handler would
+         fight them. `aria-expanded` because this is a disclosure, and the
+         label names the gig's date so it is not twenty identical buttons. */
+      const lead = (kids.length && key)
+        ? `<button type="button" onclick="window._publicGigsListToggleRow('${esc(key)}')"
+             aria-expanded="${openNow ? 'true' : 'false'}"
+             title="${openNow ? 'Hide' : 'Show'} the ${kids.length} slots on ${esc(fmtDate(r.date))}"
+             style="background:transparent;border:0;color:#94a3b8;cursor:pointer;font-size:0.72rem;padding:0 6px 0 0;line-height:1;">${openNow ? '\u25be' : '\u25b8'}</button>`
+        : (kids.length ? '' : '');
+      const childrenHtml = (kids.length && openNow)
+        ? kids.map(c => _childRow(c, r, past)).join('')
+        : '';
       return `${splitHeader}
         <tr style="border-bottom:1px solid rgba(255,255,255,0.05);${cellOpacity}">
-          ${cols.map(k => _cellFor(k, r, past, dateColor)).join('')}
-        </tr>`;
+          ${cols.map(k => _cellFor(k, r, past, dateColor, lead)).join('')}
+        </tr>${childrenHtml}`;
     }).join('');
 
     const theadHtml = cols.map(k => th(k, _COLUMN_LABELS[k] || k)).join('');
@@ -314,7 +447,7 @@
         </table>
       </div>
       <div style="margin-top:12px;font-size:0.75rem;color:#64748b;text-align:right;">
-        ${STATE.rows.length} ${STATE.rows.length === 1 ? 'gig' : 'gigs'} total${pastCount > 0 && !STATE.showPast ? ` · ${pastCount} past hidden` : ''}
+        ${STATE.rows.length} ${STATE.rows.length === 1 ? 'gig' : 'gigs'} total${_slotTotal() ? ` · ${_slotTotal()} slots` : ''}${pastCount > 0 && !STATE.showPast ? ` · ${pastCount} past hidden` : ''}
       </div>`;
   }
 
@@ -322,7 +455,8 @@
   function exportCsv() {
     if (!STATE.rows.length) return;
     sortRows();
-    const withArtist = STATE.rows.some(r => r.artist_name);
+    const flat = _flatRows();
+    const withArtist = flat.some(r => r.artist_name);
     const headers = ['Date', 'Venue', 'City', 'State', 'Start', 'End'];
     if (withArtist) headers.push('Artist');
     headers.push('Title', 'Slot');
@@ -331,7 +465,7 @@
       return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
     };
     const lines = [headers.join(',')];
-    STATE.rows.forEach(r => {
+    flat.forEach(r => {
       const row = [
         fmtDate(r.date), r.venue_name || '', r.city || '', r.state || '',
         fmtTime(r.start_time), fmtTime(r.end_time),
@@ -354,8 +488,9 @@
     if (!STATE.rows.length) return;
     sortRows();
     const today = (new Date()).toLocaleDateString();
-    const withArtist = STATE.rows.some(r => r.artist_name);
-    const rowsHtml = STATE.rows.map(r => `
+    const flat = _flatRows();
+    const withArtist = flat.some(r => r.artist_name);
+    const rowsHtml = flat.map(r => `
       <tr>
         <td>${esc(fmtDate(r.date))}</td>
         <td>${esc(r.venue_name || '')}${r.is_multi_slot ? ` <span class="slot">Slot ${esc(r.slot_number)}</span>` : ''}${withArtist && r.artist_name ? `<div class="artist">🎤 ${esc(r.artist_name)}</div>` : ''}${r.title ? `<div class="title">${esc(r.title)}</div>` : ''}</td>
@@ -386,7 +521,7 @@
   <button class="print-btn" onclick="window.print()">Print / Save as PDF</button>
   <div class="hdr">
     <h1>${esc((STATE.title || '').replace(/^[^\w]+/, ''))}</h1>
-    <div class="meta">Generated ${esc(today)} · ${STATE.rows.length} ${STATE.rows.length === 1 ? 'gig' : 'gigs'}</div>
+    <div class="meta">Generated ${esc(today)} · ${STATE.rows.length} ${STATE.rows.length === 1 ? 'gig' : 'gigs'}${_slotTotal() ? ' · ' + flat.length + ' slots' : ''}</div>
   </div>
   <table>
     <thead><tr>
@@ -411,6 +546,9 @@
 
   function open(config) {
     STATE.rows = Array.isArray(config.rows) ? config.rows.slice() : [];
+    // Collapsed on opening, every time. A Set left over from the previous
+    // open would expand whichever gig happened to share an id.
+    STATE.expanded = new Set();
     STATE.title = config.title || '📅 All Gigs';
     STATE.exportBasename = config.exportBasename || 'gigs';
     // Filter caller-supplied columns down to the known set so a typo
@@ -514,4 +652,5 @@
   window._publicGigsListExportCsv = exportCsv;
   window._publicGigsListExportPdf = exportPdf;
   window._publicGigsListTogglePast = togglePast;
+  window._publicGigsListToggleRow  = toggleRow;
 })();

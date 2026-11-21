@@ -1351,61 +1351,10 @@
 .artist-legal-subtab-content.active { display: block; }
   
     /* ── Gig modal action buttons ─────────────────────────────────────── */
-    ._gig-btn-row {
-      display: flex;
-      gap: 10px;
-      flex-wrap: wrap;
-      align-items: center;
-      margin-top: 1.5rem;
-    }
-    ._gig-btn-row._center { justify-content: center; }
-    ._gig-btn {
-      font: 600 0.82rem/1 'Inter', sans-serif;
-      padding: 9px 18px;
-      border-radius: 7px;
-      cursor: pointer;
-      transition: all 0.18s;
-      white-space: nowrap;
-      flex: 1;
-      min-width: 100px;
-      text-align: center;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-    }
-    ._gig-btn-primary {
-      background: linear-gradient(135deg, #8b5cf6, #06b6d4);
-      color: #fff;
-      border: none;
-      box-shadow: 0 1px 3px rgba(0,0,0,0.4);
-    }
-    ._gig-btn-primary:hover {
-      box-shadow: 0 4px 16px rgba(139,92,246,0.4);
-      transform: translateY(-1px);
-    }
-    ._gig-btn-cyan {
-      background: rgba(6,182,212,0.1);
-      color: #06b6d4;
-      border: 1px solid rgba(6,182,212,0.4);
-    }
-    ._gig-btn-cyan:hover {
-      background: rgba(6,182,212,0.2);
-      transform: translateY(-1px);
-    }
-    ._gig-btn-purple {
-      background: rgba(139,92,246,0.1);
-      color: #c4b5fd;
-      border: 1px solid rgba(139,92,246,0.4);
-    }
-    ._gig-btn-purple:hover {
-      background: rgba(139,92,246,0.2);
-      transform: translateY(-1px);
-    }
-    ._gig-btn-ghost {
-      background: transparent;
-      color: #9ca3af;
-      border: 1px solid rgba(255,255,255,0.15);
-    }
+    /* The `._gig-btn*` rules moved to /app/static/css/gig-modal.css
+       (2026-11-21). They styled buttons rendered by gig-modal.js, which
+       TWO pages load -- so the venue calendar's own Pick / Unpick buttons
+       had no styling at all. One definition, linked by both pages. */
     /* 2026-11-17: a select that looks like the rest of the site instead of
        an OS-white box, and is only as wide as it needs to be.
        The owner: *"it's white, should be dark like the rest of the site's
@@ -1442,20 +1391,6 @@
       background: var(--card);
       color: var(--text);
     }
-    ._gig-btn-ghost:hover {
-      background: rgba(255,255,255,0.06);
-      color: #e5e7eb;
-      transform: translateY(-1px);
-    }
-    ._gig-btn-danger {
-      background: rgba(239,68,68,0.12);
-      color: #ef4444;
-      border: 1px solid rgba(239,68,68,0.35);
-    }
-    ._gig-btn-danger:hover {
-      background: rgba(239,68,68,0.22);
-      transform: translateY(-1px);
-    }
 </style>
 <script src="/app/static/js/security.js?v=2"></script>
 <script src="/app/static/js/event-delegate.js"></script>
@@ -1468,6 +1403,7 @@
 
 <link href="/app/static/css/gig-hover-card.css?v=11" rel="stylesheet"/>
 <link href="/app/static/css/mobile.css" rel="stylesheet"/>
+<link href="/app/static/css/gig-modal.css?v=1" rel="stylesheet"/>
 <link href="/app/static/css/modals.css?v=4" rel="stylesheet"/>
 <link href="/app/static/css/modals-legacy.css?v=4" rel="stylesheet"/>
 
@@ -3201,14 +3137,14 @@
 <script src="/app/static/js/messages.js?v=16"></script>
 <script src="/app/static/js/review-modal.js?v=3"></script>
 <script src="/app/static/js/gig-lineup-text.js?v=4"></script>
-<script src="/app/static/js/gig-modal.js?v=63"></script>
+<script src="/app/static/js/gig-modal.js?v=66"></script>
 <script src="/app/static/js/venue-gig-details-modal.js?v=7"></script>
 <script src="/app/static/js/vanity-url-editor.js?v=4"></script>
 <script src="/app/static/js/artist-booked-gigs-modal.js?v=6"></script>
 <!-- Bulk availability: one hand-booking venue's dates, line by line
      (2026-11-21). Reads the calendar's own gig rows and reuses its
      eligibility rule -- no new endpoint. See the file header. -->
-<script src="/app/static/js/artist-availability-bulk.js?v=1"></script>
+<script src="/app/static/js/artist-availability-bulk.js?v=2"></script>
 <script src="/app/static/js/band-calendar.js?v=43"></script>
 <script src="/app/static/js/artist-availability-marks.js?v=8"></script>
 <!-- The two showcase dialogs, shared with artist-showcases.html. Must load
@@ -3225,7 +3161,7 @@
 </script>
 <script src="/app/static/js/artist-external-gigs.js?v=41"></script>
 <script src="/app/static/js/artist-book-gigs-init.js?v=24"></script>
-<script src="/app/static/js/calendar-subscribe.js?v=5"></script>
+<script src="/app/static/js/calendar-subscribe.js?v=6"></script>
 <script src="/app/static/js/onboarding-checklist.js?v=13" defer></script>
 <script src="/app/static/js/maintenance-banner.js"></script>
 <script src="/app/static/js/gig-hover-card.js?v=27"></script>

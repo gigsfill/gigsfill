@@ -2656,6 +2656,7 @@
 
 <link href="/app/static/css/gig-hover-card.css?v=10" rel="stylesheet"/>
   <link href="/app/static/css/mobile.css?v=6" rel="stylesheet"/>
+  <link href="/app/static/css/gig-modal.css?v=1" rel="stylesheet"/>
   <link href="/app/static/css/modals.css?v=4" rel="stylesheet"/>
   <link href="/app/static/css/modals-legacy.css?v=4" rel="stylesheet"/>
 </head>
@@ -4622,7 +4623,7 @@
 <script src="/app/static/js/review-modal.js?v=3"></script>
 <script src="/app/static/js/artist-reviews.js?v=2"></script>
 <script src="/app/static/js/gig-lineup-text.js?v=4"></script>
-<script src="/app/static/js/gig-modal.js?v=63"></script>
+<script src="/app/static/js/gig-modal.js?v=66"></script>
 <script src="/app/static/js/venue-gig-details-modal.js?v=7"></script>
 <script src="/app/static/js/gf-modals.js?v=15"></script>
 <script src="/app/static/js/hold-mgmt.js?v=13"></script>
@@ -4658,67 +4659,101 @@
 
 <script src="/app/static/js/vanity-url-editor.js?v=4"></script>
 <script src="/app/static/js/venue-create-gigs-init.js?v=24"></script>
-<script src="/app/static/js/calendar-subscribe.js?v=5"></script>
+<script src="/app/static/js/calendar-subscribe.js?v=6"></script>
 <script src="/app/static/js/maintenance-banner.js"></script>
 <script src="/app/static/js/gig-hover-card.js?v=27"></script>
-<script src="/app/static/js/public-gigs-list-modal.js?v=12"></script>
+<script src="/app/static/js/public-gigs-list-modal.js?v=13"></script>
 <script>
   // "Show All Gigs" launcher for the venue create-gigs page. Reads
   // window._vcgGigsCache() (venue.create-gigs.js exposes this). Same
   // public-gigs-list-modal shared with the public calendars; no pay
   // column exposed (venue owner already sees pay everywhere else).
   window.openVenueCreateGigsList = function () {
+    /* 2026-11-21, the owner: *"Let's change this so it only shows one row
+     * per gig, even if there's multi slots. If multi slots have an arrow
+     * button that the user can show or hide all of the slots below it
+     * indented."*
+     *
+     * It used to push one row per SLOT, so a venue running three acts a
+     * night read three rows that differed only in the time column, and the
+     * footer's "N gigs total" counted slots. One row per gig now, with the
+     * slots as `_children` -- the shared modal keeps them attached to their
+     * parent through every sort, and the exports still write one line per
+     * slot, because a schedule someone downloads should name every set.
+     *
+     * The slot rows come out in slot_number order whatever order the
+     * payload arrived in; the parent's time span is read off the slots
+     * rather than `g.start_time`, which this repo already records as
+     * unreliable on multi-slot gigs (see `_gigBaseline` in gig-modal.js).
+     */
     const source = (typeof window._vcgGigsCache === 'function')
       ? window._vcgGigsCache() : [];
     const rows = [];
     (source || []).forEach(g => {
-      const slots = Array.isArray(g.slots) ? g.slots : [];
-      const isReallyMulti = slots.length > 1;
-      if (isReallyMulti) {
-        slots.forEach(s => {
-          rows.push({
-            date: g.date,
-            venue_id: g.venue_id,
-            venue_name: g.venue_name || '',
-            city: g.city || '',
-            state: g.state || '',
-            start_time: s.start_time || g.start_time,
-            end_time:   s.end_time   || g.end_time,
-            title: g.title || '',
-            is_multi_slot: true,
+      const slots = Array.isArray(g.slots) ? g.slots.slice() : [];
+      const base = {
+        date: g.date,
+        venue_id: g.venue_id,
+        venue_name: g.venue_name || '',
+        city: g.city || '',
+        state: g.state || '',
+        title: g.title || '',
+        _row_id: g.id,
+        _no_venue_link: true,
+      };
+      if (slots.length > 1) {
+        slots.sort((a, b) => (a.slot_number || 0) - (b.slot_number || 0));
+        const starts = slots.map(s => s.start_time).filter(Boolean).sort();
+        const ends   = slots.map(s => s.end_time).filter(Boolean).sort();
+        const booked = slots.filter(s => s.artist_name).length;
+        rows.push(Object.assign({}, base, {
+          start_time: starts[0] || g.start_time,
+          end_time: ends[ends.length - 1] || g.end_time,
+          is_multi_slot: true,
+          slot_number: null,
+          _slot_count: slots.length,
+          /* No single artist on a multi-slot night. "2 of 3 booked" is the
+             fact the venue is scanning this list for; the names are one
+             click away and listing them here would be the flat list again
+             inside one cell. */
+          _artist_summary: booked
+            ? booked + ' of ' + slots.length + ' booked'
+            : 'All ' + slots.length + ' open',
+          artist_name: '',
+          artist_id: null,
+          _children: slots.map(s => ({
             slot_number: s.slot_number,
+            start_time: s.start_time || '',
+            end_time: s.end_time || '',
             artist_name: s.artist_name || '',
-            artist_id:   s.artist_id   || null,
-            _no_venue_link: true,
-          });
-        });
+            artist_id: s.artist_id || null,
+            title: s.title || '',
+          })),
+        }));
       } else {
-        rows.push({
-          date: g.date,
-          venue_id: g.venue_id,
-          venue_name: g.venue_name || '',
-          city: g.city || '',
-          state: g.state || '',
-          start_time: g.start_time,
-          end_time: g.end_time,
-          title: g.title || '',
+        /* A one-slot gig keeps its slot's own times -- the single slot is
+           the gig -- but gets no arrow, because there is nothing to open. */
+        const only = slots[0] || null;
+        rows.push(Object.assign({}, base, {
+          start_time: (only && only.start_time) || g.start_time,
+          end_time: (only && only.end_time) || g.end_time,
           is_multi_slot: false,
           slot_number: null,
-          artist_name: g.artist_name || '',
-          artist_id:   g.artist_id   || null,
-          _no_venue_link: true,
-        });
+          artist_name: (only && only.artist_name) || g.artist_name || '',
+          artist_id: (only && only.artist_id) || g.artist_id || null,
+        }));
       }
     });
     const nameSlug = (window._vcgVenueName || 'venue')
       .toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
     window.openPublicGigsListModal({
-      title: '📅 All Gigs' + (window._vcgVenueName ? ' — ' + window._vcgVenueName : ''),
+      title: '\u{1F4C5} All Gigs' + (window._vcgVenueName ? ' \u2014 ' + window._vcgVenueName : ''),
       rows: rows,
       exportBasename: `${nameSlug}_gigs`,
       // Venue owner already knows where the venue is — no address /
       // city column. Artist gets flex space; Time is one combined
-      // column ("7:00 PM – 10:00 PM").
+      // column ("7:00 PM – 10:00 PM"). `date` stays FIRST: it is the
+      // cell the slot-disclosure arrow is rendered into.
       columns: ['date', 'venue', 'artist', 'time'],
     });
   };

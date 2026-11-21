@@ -257,17 +257,13 @@
     let action, tint = '', note = '';
     if (marked) {
       tint = 'background:rgba(13,148,136,0.09);box-shadow:inset 3px 0 0 #0d9488;';
-      action = '<button onclick="window._abgAvailBulkUnmark(' + gid + ')" '
-        + 'style="padding:5px 12px;font-size:0.74rem;background:rgba(239,68,68,0.12);'
-        + 'border:1px solid rgba(239,68,68,0.4);border-radius:6px;color:#fca5a5;'
-        + 'cursor:pointer;font-weight:600;white-space:nowrap;" '
+      action = '<button class="_gig-btn _gig-btn-sm _gig-btn-danger" '
+        + 'onclick="window._abgAvailBulkUnmark(' + gid + ')" '
         + 'title="Take back &quot;I can play this date&quot;">Un-Available</button>';
       note = '<span style="color:#5eead4;">✓ You said you can play</span>';
     } else if (r.cls === 'open') {
-      action = '<button onclick="window._abgAvailBulkMark(' + gid + ')" '
-        + 'style="padding:5px 12px;font-size:0.74rem;background:rgba(6,182,212,0.14);'
-        + 'border:1px solid rgba(6,182,212,0.45);border-radius:6px;color:#67e8f9;'
-        + 'cursor:pointer;font-weight:600;white-space:nowrap;">I’m Available</button>';
+      action = '<button class="_gig-btn _gig-btn-sm _gig-btn-cyan" '
+        + 'onclick="window._abgAvailBulkMark(' + gid + ')">I’m Available</button>';
     } else if (r.cls === 'booked-mine' || r.cls === 'pending-contract-mine') {
       action = '<span style="padding:3px 9px;font-size:0.7rem;background:rgba(59,130,246,0.16);'
         + 'border:1px solid rgba(59,130,246,0.4);border-radius:5px;color:#93c5fd;'

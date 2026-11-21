@@ -8,6 +8,48 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-21j (one row per gig in the venue's Show All Gigs list):**
+
+  > *"Let's change this so it only shows one row per gig, even if there's multi slots. If multi slots have an arrow button that the user can show or hide all of the slots below it indented."*
+
+  The launcher in `venue-create-gigs.html` pushed one row per SLOT, so a venue running three acts a night read three rows differing only in the time column — and the footer's *"N gigs total"* was counting slots. One row per gig now, with the slots as `_children` on it and a disclosure arrow in the date cell.
+
+  **Children hang off the parent row, never as siblings in `STATE.rows`.** Every comparator in `public-gigs-list-modal.js` sorts that array directly, so a child sitting in it would be sorted away from its own gig — and the list would look perfectly correct until someone clicked a column header. Keeping them on the parent means `sortRows` needed no change at all, and a test presses the arrow, sorts, and asserts the slot rows are still the three rows directly beneath their gig.
+
+  **Collapsing the screen must not shorten the download.** Both exports read a new `_flatRows()` that expands every parent back into one line per slot, which is what the CSV was before and what someone exporting a schedule is after. The screen and the file now deliberately disagree.
+
+  **The parent summarises instead of borrowing a slot's identity.** `_slot_count` renders as a "3 slots" chip in place of the old "Slot N", and `_artist_summary` as "2 of 3 booked" — naming one slot's artist on a three-act night would read as *that act is playing*, and listing all three in one cell is the flat list again. Its time span is computed from the slots rather than `gigs.start_time`, which this doc already records as unreliable on multi-slot gigs (the same reason `gig-modal.js` derives `_gigBaseline`).
+
+  `_children` is optional, so the three other callers of this shared modal (artist profile, public city calendar, venue profile) pass flat rows and behave exactly as before; a test fails if one of them starts building children without the jsdom coverage the venue list has. A row with children but **no `_row_id` gets no arrow at all** — on purpose, since an array index would shift under every sort and expand a different gig than the one clicked.
+
+- **2026-11-21i (the gig modal's buttons are one set of two sizes, and the venue page never had the CSS):**
+
+  > *"Mark as Un-Available This Date buttons, make them the same as Close button, the height and spacing around edge of text...make sure all buttons on new features are the same"*, plus two renames: *"renamr to Show All Dates"* and *"change button label to Mark as Un-Available"*.
+
+  **Labels.** `📅 All Dates Here` → `📅 Show All Dates`, and the withdraw button drops its `${multi ? ' This Date' : ''}` suffix. The OFFER keeps that suffix on purpose and a test pins the asymmetry: *"I'm Available This Date"* is what tells an artist the answer covers every set on a multi-slot night, which is the one thing a reader could otherwise get wrong, while withdrawing has nothing to qualify — there is one availability per (gig, artist) and all of it goes.
+
+  Two causes, and the second is the one that would have kept coming back.
+
+  **Every button sized itself.** `._gig-btn` sets `font: 600 0.82rem/1` and `padding: 9px 18px`, and Close used it bare — while fourteen other buttons each carried their own inline `font-size`/`padding` in **six** different combinations (3px 9px, 3px 10px, 4px 10px, 4px 12px, 4px 14px, 5px 12px). Any one of them next to Close looked wrong, and a new button had no size to copy except whichever neighbour it was pasted from. Now there are two: `._gig-btn` for a button in a row, `._gig-btn-sm` for one inside a dense list row. Nothing sets its own. The withdraw button also stops hand-rolling a red two shades off the `._gig-btn-danger` that already existed, and the three disabled `Book` buttons stop each repeating their own greying — two of which had drifted apart (`background:#333` on two, none on the third).
+
+  **The CSS was on one page and the script on two.** The `._gig-btn*` rules lived in a `<style>` block inside `artist-book-gigs.html`; `gig-modal.js` is loaded by that page **and** `venue-create-gigs.html`. So on the venue calendar every one of those classes resolved to nothing, and the Pick / Unpick buttons on the availability roster — a venue-only feature — rendered as raw browser-default buttons. The inline sizes were the only thing holding them together there, which is why removing them had to come with moving the CSS. It now lives in `app/static/css/gig-modal.css`, linked by both pages, and `tests/test_gig_modal_buttons.py` fails if a page loads the script without it, if a second copy of the rules appears, or if any `_gig-btn` sizes itself again. No allowlist — one was tempting for the oldest contract cluster, but a dated list of exceptions is how six sizes happened in the first place.
+
+  Worth noting what is *not* converted: `Countersign & Confirm Booking` and `Message Artist` in the countersign block are hand-rolled from scratch with no `_gig-btn` class at all, so the sweep does not see them. They are the next candidates.
+
+  The first draft of the footer-button test matched its own prose — every one of those labels is also quoted in a comment above the code that renders it, so searching for the label found the comment and walked back to an unrelated contract button. It reads real tags now, and a second test guards that guard.
+
+- **2026-11-21h (an async modal handler owns its own close, and two had forgotten):**
+
+  > *"Take Back This Date? ... button not working, modal should close after clicking"*
+
+  The button worked. The DELETE fired, the withdrawal landed, the calendar refreshed — all of it behind a confirmation dialog that never left, so from the artist's side nothing had happened at all. Worth reading past the reported symptom: *"not working"* and *"does not close"* were one bug, not two, and the one they named second was the whole of it.
+
+  **`gf-modals._buildModal` keeps a dialog OPEN when a button handler returns a Promise**, and makes the handler responsible for closing it. That is deliberate and load-bearing — a handler doing inline validation (contract signing) needs the body it writes into to still be on screen, and closing on click once raced an async save against an already-gone dialog (Jun 2026). The cost is that `onClick: async () => …` is a dialog that stays up until the handler says otherwise, and **an `async` handler that forgets is indistinguishable from a dead button.**
+
+  `_gmUnmarkAvailable`'s `run` was the only async handler in `gig-modal.js` and closed nothing. A sweep for the shape found **a second, in the same week, in a file that had already fought the same symptom as a z-index problem**: `calendar-subscribe.doReset`, whose "Reset this link?" confirmation stayed up while the progress text it writes went into the sheet *behind* it. Both now close **before** their first `await`, not after — the failure path opens its own dialog, and stacking that on a confirmation still on screen is the second half of the same bug. Closing up front also matches the sibling: the *mark* path's `go` is sync, so gf-modals closes it on click.
+
+  **Not fixed by changing gf-modals.** Auto-closing on resolve would break every handler that relies on staying open to surface an inline error, which is the majority of the async ones. The contract is right; two call sites were wrong. So the guard is a test instead: `tests/test_modal_backdrop.py` now sweeps every JS file that hands a gf-modal button an async handler and fails if the file closes no modal at all, plus a named check that these two close before their first `await`. The sweep is file-level on purpose — handler-level would need to know which `closeAllModals()` belongs to which button, and the honest version of that is a DOM test per dialog. `tests/js/band_availability_dialog.js` has the behavioral half: it drives the real `_gmUnmarkAvailable` and asserts the close happens, happens before the request, and still happens when the server refuses.
+
 - **2026-11-21g (the band overrides "I'm available this date"):**
 
   > *"yes, we need to check availability with bands. Bands override everything."*

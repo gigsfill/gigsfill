@@ -996,9 +996,8 @@ async function renderGigModal(data, callbacks = {}) {
       const _bulkBtn = (data.venue_books && typeof window._abgAvailBulkOpen === 'function')
         ? `<button class="_gig-btn _gig-btn-ghost"
              title="Go through this venue's other posted dates and mark the ones you can play."
-             style="font-size:0.8rem;padding:4px 12px;"
              onclick="window._gmClose && window._gmClose(); window._abgAvailBulkOpen(${parseInt(data.venue_id, 10) || 0}, ${jsAttr(data.venue_name || '')})">
-             \u{1F4C5} All Dates Here
+             \u{1F4C5} Show All Dates
            </button>`
         : '';
       /* Ask for preferred status from here too (2026-11-21). At a
@@ -1013,7 +1012,6 @@ async function renderGigModal(data, callbacks = {}) {
       const _vbPrefBtn = (data.venue_books && data.preferred_status === null
                           && onRequestPreferred)
         ? `<button id="${_vbPrefId}" class="_gig-btn _gig-btn-cyan"
-             style="font-size:0.8rem;padding:4px 12px;"
              onclick="window._gmCbs&&window._gmCbs.requestPref&&window._gmCbs.requestPref(${data.venue_id}, '${_vbPrefId}')">
              Ask Venue for Preferred Status
            </button>`
@@ -1311,8 +1309,8 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
               Download, sign, and upload to confirm your booking.
               ${hrs ? `Hold expires in ~${hrs} hours.` : ''}
             </p>
-            <a href="${slot.contract_pdf_url}" download class="_gig-btn _gig-btn-ghost" style="font-size:0.8rem;padding:4px 12px;display:inline-block;margin-right:8px;">⬇ Download</a>
-            <label class="_gig-btn _gig-btn-primary" style="font-size:0.8rem;padding:4px 12px;cursor:pointer;display:inline-block;">
+            <a href="${slot.contract_pdf_url}" download class="_gig-btn _gig-btn-sm _gig-btn-ghost" style="display:inline-block;margin-right:8px;">⬇ Download</a>
+            <label class="_gig-btn _gig-btn-sm _gig-btn-primary" style="cursor:pointer;display:inline-block;">
               ⬆ Upload Signed PDF
               <input type="file" accept=".pdf" style="display:none;"
                 onchange="window._uploadSignedPdf && window._uploadSignedPdf(this, ${slot.contract_id})">
@@ -1323,7 +1321,7 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
           rightHtml = `<span style="color:#eab308;font-size:0.8rem;font-weight:600;">📋 Sign Required</span>`;
           extraHtml += `<div style="margin-top:8px;padding:8px 12px;background:rgba(234,179,8,0.08);border:1px solid rgba(234,179,8,0.25);border-radius:6px;">
             <p style="margin:0 0 6px;font-size:0.85rem;color:#eab308;font-weight:600;">📋 Contract Signature Required</p>
-            <a href="/app/contract-sign.html?contract_id=${slot.contract_id}" class="_gig-btn _gig-btn-primary" style="font-size:0.8rem;padding:4px 14px;">Review & Sign Contract</a>
+            <a href="/app/contract-sign.html?contract_id=${slot.contract_id}" class="_gig-btn _gig-btn-sm _gig-btn-primary">Review & Sign Contract</a>
           </div>`;
         }
         break;
@@ -1430,7 +1428,7 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
           <p style="margin:0 0 8px;font-size:0.82rem;color:#67e8f9;line-height:1.5;">
             Upload a PDF contract for this specific gig. The artist will have 24 hours to download, sign, and upload it back.
           </p>
-          <label class="_gig-btn _gig-btn-primary" style="font-size:0.8rem;padding:4px 14px;cursor:pointer;display:inline-block;">
+          <label class="_gig-btn _gig-btn-sm _gig-btn-primary" style="cursor:pointer;display:inline-block;">
             Upload Contract PDF
             <input type="file" accept=".pdf" style="display:none;"
               onchange="window._uploadVenueGigPdf && window._uploadVenueGigPdf(this, ${data.id}, ${data.venue_id})">
@@ -1468,7 +1466,7 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
             if (wls.on_waitlist) {
               extraHtml += `<div style="display:flex;align-items:center;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.07);">
                 <button onclick="window._gmCbs&&window._gmCbs.leaveWaitlist?window._gmCbs.leaveWaitlist(${data.id},${data.viewer_id}):leaveWaitlist(${data.id},${data.viewer_id})"
-                  class="_gig-btn _gig-btn-primary" style="font-size:0.75rem;padding:3px 10px;">
+                  class="_gig-btn _gig-btn-sm _gig-btn-primary">
                   Leave Waitlist (${wls.position||'?'} of ${wls.total||1})
                 </button>
                 <span style="color:var(--text-muted, #64748b);font-size:0.75rem;">You'll be notified if this slot opens.</span>
@@ -1482,7 +1480,7 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
                 : "window._gmCbs&&window._gmCbs.joinWaitlist?window._gmCbs.joinWaitlist(window._gmWlGigId,window._gmWlArtistId):joinWaitlist(window._gmWlGigId,window._gmWlArtistId)";
               extraHtml += `<div style="display:flex;align-items:center;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.07);">
                 <button onclick="${_wlOnclick}"
-                  class="_gig-btn _gig-btn-cyan" style="font-size:0.75rem;padding:3px 10px;">
+                  class="_gig-btn _gig-btn-sm _gig-btn-cyan">
                   Join Waitlist
                 </button>
                 <span style="color:var(--text-muted, #64748b);font-size:0.75rem;">${_hasOpenSlot ? 'Other slots still open — or join the waitlist for this one.' : 'Get notified if this slot opens up.'}</span>
@@ -1502,7 +1500,7 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
           const _openBookable = (data.slots || []).filter(s => s.relationship === 'open_bookable');
           const _isFirstOpen = _openBookable.length > 0 && _openBookable[0].id === slot.id;
           const _notAvailBtn = (_hasOffer && _isFirstOpen)
-            ? `<button class="_gig-btn _gig-btn-ghost" style="font-size:0.8rem;padding:4px 10px;"
+            ? `<button class="_gig-btn _gig-btn-sm _gig-btn-ghost"
                 onclick="window._gmCbs&&window._gmCbs.leaveWaitlist?window._gmCbs.leaveWaitlist(${data.id},${data.viewer_id}):leaveWaitlist(${data.id},${data.viewer_id})">
                 Not Available
               </button>` : '';
@@ -1535,9 +1533,9 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
           }
           rightHtml = `<div style="display:flex;gap:6px;align-items:center;">
             ${_notAvailBtn}
-            <button class="_gig-btn _gig-btn-primary book-slot-btn"
+            <button class="_gig-btn _gig-btn-sm _gig-btn-primary book-slot-btn"
               data-slot-id="${slot.id}" data-slot-num="${slot.slot_number}"
-              style="font-size:0.8rem;padding:4px 12px;">Book</button>
+              >Book</button>
           </div>`;
         }
         break;
@@ -1568,23 +1566,20 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
       case 'already_have_slot':
         rightHtml = data.venue_books
           ? `<span style="color:#6b7280;font-size:0.72rem;">You're on this date</span>`
-          : `<button class="_gig-btn" disabled
-          style="font-size:0.8rem;padding:4px 12px;opacity:0.4;cursor:not-allowed;">Book</button>`;
+          : `<button class="_gig-btn _gig-btn-sm" disabled>Book</button>`;
         break;
 
       case 'freq_blocked':
         rightHtml = data.venue_books
           ? `<span style="color:#6b7280;font-size:0.72rem;">Open</span>`
-          : `<button class="_gig-btn" disabled
-          style="font-size:0.8rem;padding:4px 12px;opacity:0.4;cursor:not-allowed;background:#333;"
+          : `<button class="_gig-btn _gig-btn-sm" disabled
           title="Frequency limit at this venue">Book</button>`;
         break;
 
       case 'not_preferred':
         rightHtml = data.venue_books
           ? `<span style="color:#6b7280;font-size:0.72rem;">Open</span>`
-          : `<button class="_gig-btn" disabled
-          style="font-size:0.8rem;padding:4px 12px;opacity:0.4;cursor:not-allowed;background:#333;"
+          : `<button class="_gig-btn _gig-btn-sm" disabled
           title="Preferred status required">Book</button>`;
         break;
 
@@ -1862,17 +1857,20 @@ function _availabilityBtn(data) {
      * the only other way out was asking the venue. The banner in the body
      * carries the "you responded" message now, so this slot is free to be
      * the action rather than the status. */
-    return `<button class="_gig-btn" id="gmUnavailBtn"
+    /* `_gig-btn-danger` already existed and this had hand-rolled its own
+       red inline, two shades off it. The owner: *"make them the same as
+       Close button, the height and spacing around edge of text"* -- so no
+       font-size and no padding here either; `_gig-btn` is the one place
+       both are set. */
+    return `<button class="_gig-btn _gig-btn-danger" id="gmUnavailBtn"
       title="Take back &quot;I can play this date&quot;. The venue stops seeing you on its list for this night."
-      style="font-size:0.8rem;padding:4px 12px;background:rgba(239,68,68,0.14);border:1px solid rgba(239,68,68,0.45);color:#fca5a5;"
       onclick="window._gmUnmarkAvailable(${gigId},${viewerId},${jsAttr(data.date || '')},${jsAttr(data.venue_name || '')})">
-      Mark as Un-Available${multi ? ' This Date' : ''}
+      Mark as Un-Available
     </button>`;
   }
   return `<button class="_gig-btn _gig-btn-primary"
     title="Tell this venue you can play this date${multi
       ? ' — any of its sets' : ''}. They choose who plays; nothing is booked and nobody is emailed yet."
-    style="font-size:0.8rem;padding:4px 12px;"
     onclick="window._gmMarkAvailable(${gigId},${viewerId},${jsAttr(data.date || '')})">
     I'm Available${multi ? ' This Date' : ''}
   </button>`;
@@ -1952,8 +1950,7 @@ function _availabilityRoster(data, vType) {
         ? ` (slot ${r.picked_slot_number})` : '';
       action = `<div style="display:flex;align-items:center;gap:8px;">
         <span style="font-size:0.72rem;color:#22c55e;font-weight:700;">\u2713 Picked${where}</span>
-        <button class="_gig-btn _gig-btn-ghost"
-          style="font-size:0.72rem;padding:3px 9px;"
+        <button class="_gig-btn _gig-btn-sm _gig-btn-ghost"
           onclick="window._gmUnpick(${venueId},${gigId},${aid})">Unpick</button>
       </div>`;
     } else if (!slots.length) {
@@ -1963,8 +1960,7 @@ function _availabilityRoster(data, vType) {
       action = `<span style="font-size:0.72rem;color:var(--text-muted,#64748b);"
         title="No open slot on this date matches this act's type.">No matching slot</span>`;
     } else if (slots.length === 1) {
-      action = `<button class="_gig-btn _gig-btn-primary"
-        style="font-size:0.72rem;padding:3px 9px;"
+      action = `<button class="_gig-btn _gig-btn-sm _gig-btn-primary"
         title="Pencil this act in. Nothing is sent and nobody is told until you finalize."
         onclick="window._gmPick(${venueId},${gigId},${aid},${parseInt(slots[0].slot_id,10)||0})">Pick</button>`;
     } else {
@@ -1975,8 +1971,7 @@ function _availabilityRoster(data, vType) {
           sl.start_time ? ' \u00b7 ' + _fmtT(sl.start_time) : ''}</option>`).join('');
       action = `<div style="display:flex;align-items:center;gap:6px;">
         <select id="rosterSlot_${aid}" style="background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.15);color:var(--text-primary);border-radius:5px;font-size:0.72rem;padding:3px 6px;">${opts}</select>
-        <button class="_gig-btn _gig-btn-primary"
-          style="font-size:0.72rem;padding:3px 9px;"
+        <button class="_gig-btn _gig-btn-sm _gig-btn-primary"
           title="Pencil this act into the slot you choose. Nothing is sent until you finalize."
           onclick="window._gmPick(${venueId},${gigId},${aid},parseInt((document.getElementById('rosterSlot_${aid}')||{}).value,10)||0)">Pick</button>
       </div>`;
@@ -2233,6 +2228,21 @@ function _offList(off) {
  * booking, and the server says so. */
 window._gmUnmarkAvailable = async function (gigId, artistId, date, venueName) {
   const run = async () => {
+    /* FIRST, before the await. `gf-modals` keeps a dialog OPEN when the
+     * button handler returns a Promise -- deliberately, so a handler doing
+     * inline validation can surface the error in the body the user is
+     * looking at -- and makes the HANDLER responsible for closing it. This
+     * one is async and closed nothing, so "Take Back This Date?" sat there
+     * after the click while the withdrawal and the calendar refresh both
+     * happened behind it. The reported symptom was *"button not working"*,
+     * and the button worked perfectly: it was the dialog that never left.
+     *
+     * Closed up front rather than after the response, which is also what
+     * the MARK path does (`go` is sync, so gf-modals closes it on click).
+     * It keeps the two halves of this feature behaving the same way, and
+     * the failure path below opens its own dialog -- surfacing that under
+     * a confirmation still on screen is the second half of the same bug. */
+    if (typeof closeAllModals === 'function') closeAllModals();
     try {
       const r = await fetch('/api/gigs/' + (parseInt(gigId, 10) || 0)
         + '/availability?artist_id=' + (parseInt(artistId, 10) || 0),

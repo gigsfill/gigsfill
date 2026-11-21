@@ -120,6 +120,13 @@
     el("gfCalSubReset").addEventListener("click", function () {
       var btn = this;
       var doReset = async function () {
+        // Close the confirmation first. `gf-modals` keeps a dialog open
+        // when the handler returns a Promise and leaves closing to the
+        // handler; this one is async, so "Reset this link?" stayed up while
+        // everything below wrote its progress into the sheet BEHIND it --
+        // the same "the button looked dead" this block already fought once
+        // as a z-index problem (see the note on the overlay's z-index).
+        if (typeof window.closeAllModals === "function") window.closeAllModals();
         var msg = el("gfCalSubMsg");
         btn.disabled = true;
         msg.textContent = "Resetting…";

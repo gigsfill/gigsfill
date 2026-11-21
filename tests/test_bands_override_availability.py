@@ -629,7 +629,8 @@ def test_the_mark_available_dialog_under_node():
 def test_the_modal_script_moved_its_cache_buster():
     """A JS fix is not live until every page's `?v=` moves."""
     import re
-    expect = {"gig-modal.js": 63}
+    expect = {"gig-modal.js": 66, "calendar-subscribe.js": 6,
+              "artist-availability-bulk.js": 2}
     app = os.path.join(ROOT, "app")
     seen = {k: set() for k in expect}
     for name in os.listdir(app):

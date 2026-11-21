@@ -100,6 +100,48 @@ async function run(payload, opts) {
   return calls;
 }
 
+/* One run of the withdraw confirmation. `res` is what the DELETE answers. */
+async function runUnmark(res) {
+  const calls = { closed: 0, deleted: 0, modals: [], closedBeforeFetch: null };
+  const win = {
+    loadArtistAvailability: async () => {},
+    renderCalendar: () => {},
+    _gmClose: () => {},
+  };
+  const sb = {
+    window: win,
+    document: { getElementById: () => null },
+    closeAllModals: () => { calls.closed++; },
+    fetch: async (url, o) => {
+      if ((o || {}).method === 'DELETE') {
+        calls.deleted++;
+        /* Was the dialog already gone by the time the request went out? */
+        if (calls.closedBeforeFetch === null) calls.closedBeforeFetch = calls.closed > 0;
+      }
+      return { ok: !!res.ok, json: async () => ({ detail: res.detail }) };
+    },
+    showStyledModal: (title, html, btns) => {
+      calls.modals.push({ title: title, html: html, btns: btns });
+      const b = (btns || []).find(x => /Un-Available/.test(x.text));
+      if (b && b.onClick) return b.onClick();
+      return undefined;
+    },
+    _esc: (x) => String(x === undefined || x === null ? '' : x),
+    console: console,
+    parseInt: parseInt,
+  };
+  const body = sliceAssign(SRC, '_gmUnmarkAvailable') + ';\n'
+             + 'return window._gmUnmarkAvailable;';
+  const names = Object.keys(sb);
+  // eslint-disable-next-line no-new-func
+  const fn = new Function(...names, body)(...names.map(n => sb[n]));
+  await fn(970, 10, '2099-07-04', 'The Aztec Shawnee Theater');
+  /* The confirmation's own dialog is the first one recorded; drop it so the
+     assertions above are about what the HANDLER showed. */
+  calls.modals = calls.modals.filter(m => !/Take Back This Date/.test(m.title));
+  return calls;
+}
+
 const CLEAR = { booked: [], available: [], members_off: [], everyone_off: false };
 const ONE_AWAY = {
   booked: [], available: [], everyone_off: false,
@@ -199,6 +241,28 @@ const SOLO = {
      /Other Room/.test(c.modals[0].html) && /Scott Drums/.test(c.modals[0].html));
   ok('and that dialog still goes through',
      c.joined === 1, 'joined=' + c.joined);
+
+  // ── withdrawing: the confirmation has to LEAVE ───────────────────────
+  /* Reported 2026-11-21: *"button not working, modal should close after
+   * clicking"*. It was not the button -- `gf-modals` keeps a dialog open
+   * when the handler returns a Promise and leaves closing to the handler,
+   * and this handler is async. Behavioral rather than source-text, because
+   * the order matters: the close has to happen before the request, or the
+   * failure dialog stacks on top of a confirmation still on screen. */
+  let u = await runUnmark({ ok: true });
+  ok('withdrawing closes the confirmation',
+     u.closed === 1, 'closeAllModals calls=' + u.closed);
+  ok('and before the request, not after',
+     u.closedBeforeFetch === true);
+  ok('and the withdrawal actually fires',
+     u.deleted === 1, 'DELETEs=' + u.deleted);
+
+  u = await runUnmark({ ok: false, detail: 'Already confirmed for this date.' });
+  ok('a refusal still closes the confirmation first',
+     u.closed === 1 && u.closedBeforeFetch === true);
+  ok('and surfaces the server\'s own reason',
+     u.modals.length === 1 && /Already confirmed/.test(u.modals[0].html),
+     JSON.stringify(u.modals.map(m => m.title)));
 
   if (!failed) console.log('\nALL PASS');
 })();
