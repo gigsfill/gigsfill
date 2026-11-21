@@ -1222,14 +1222,17 @@
       _scMailable = typeof d.mailable === 'number' ? d.mailable : _scContacts.length;
       _scTruncated = _scMailable > _scContacts.length;
       _scChosen = new Set(_scContacts.map(c => c.id));
+      // Everyone arrives ticked, which is what makes unticking the gesture.
       if (lbl) {
         lbl.textContent = _scMailable
-          ? `Everyone On My List (${_scMailable})`
-          : 'Everyone On My List (Empty)';
+          ? 'Everyone below is ticked \u2014 untick anyone you do not want '
+            + 'to ask.'
+          : 'Nobody saved yet. Paste addresses into Add New People below.';
       }
     } catch (e) {
       _scContacts = []; _scMailable = 0; _scTruncated = false;
-      if (lbl) lbl.textContent = 'Everyone On My List';
+      if (lbl) lbl.textContent = 'Could not load your list \u2014 you can '
+        + 'still paste addresses below.';
     }
     _scLoading = false;
     _renderScPicker();
@@ -1272,20 +1275,38 @@
     if (!count) return;
     count.textContent = _scChosen.size + ' Selected' +
       (_scTruncated
-        ? ' \u2014 first ' + _scContacts.length + ' of ' + _scMailable +
-          '. Use Everyone On My List to reach them all.'
+        ? ' \u2014 showing the first ' + _scContacts.length + ' of '
+          + _scMailable + '. Leave them all ticked to reach everyone; '
+          + 'unticking anyone limits the send to these '
+          + _scContacts.length + '.'
         : '');
   }
 
+  /* Derived from the ticks now that the radios are gone (2026-11-21).
+   *
+   *   nothing ticked            -> 'none', nobody is emailed
+   *   everything ticked, and
+   *     the list was TRUNCATED  -> 'all', send no ids and let the server
+   *                                reach everyone mailable
+   *   anything else             -> 'some', send the ticked ids
+   *
+   * That middle case is the one the old "Everyone On My List" radio was
+   * really for. The client fetches at most 500 contacts, so an artist with
+   * 600 who has changed nothing must NOT be turned into 500 explicit ids --
+   * it would drop a hundred people with no sign. When they HAVE unticked
+   * somebody in a truncated list we have no choice but to send ids, and
+   * `_setScCount` already says it covers the first N of M.
+   */
   function _scMode() {
-    const on = document.querySelector('input[name="extGigScWho"]:checked');
-    return on ? on.value : 'all';
+    if (!_scChosen.size) return 'none';
+    if (_scTruncated && _scChosen.size === _scContacts.length) return 'all';
+    return 'some';
   }
 
   function _applyScMode() {
-    const picker = document.getElementById('extGigScPicker');
-    if (picker) picker.style.display = _scMode() === 'some' ? '' : 'none';
-    if (_scMode() === 'some') _renderScPicker();
+    // The picker is always on screen; this stays as the one place that
+    // re-renders it, so the callers that used to switch modes still work.
+    _renderScPicker();
   }
 
   async function _createShowcaseFor(payload) {
@@ -1464,6 +1485,9 @@
       }));
     });
 
+    // The radios are gone (2026-11-21); the ticks are the control. Left as
+    // a no-op loop rather than deleted so a stale cached page that still has
+    // them cannot throw -- it simply finds none.
     document.querySelectorAll('input[name="extGigScWho"]').forEach(r => {
       if (r.dataset.bound) return;
       r.dataset.bound = '1';

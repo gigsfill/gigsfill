@@ -2883,13 +2883,25 @@ def _record_ach_processing_activity(conn, txn, venue_id):
             from backend.utils import get_all_entity_users as _gaeu
             _ndb = _SLvn()
             try:
-                _msg = (f"Your bank payment of ${_ach_total:,.2f} for the "
-                        f"{format_email_date(info['date'])} gig has started. "
-                        f"Bank payments take a few business days to clear, and "
-                        f"{_ach_names} is paid once it does.")
+                # 2026-11-21, the owner: *"change wording so venue user
+                # knows its in process, funds removed from account in 2-4
+                # days or whatever"* -- said after checking his bank
+                # statement for a debit our own notification had called
+                # already charged.
+                #
+                # The old sentence said bank payments "take a few business
+                # days to clear", which answers when the ARTIST is paid. It
+                # never said when the VENUE's account is debited, so a venue
+                # reading it had no idea whether to expect the money gone
+                # today or next week. The window comes from
+                # `ach.SETTLEMENT_WINDOW` so the figure is stated once.
+                from backend.services import ach as _ach_copy
+                _msg = (f"{_ach_copy.debit_timing_sentence(f'${_ach_total:,.2f}')} "
+                        f"This is for the {format_email_date(info['date'])} "
+                        f"gig, and {_ach_names} is paid once it clears.")
                 for _u in _gaeu(_ndb, "venue", venue_id):
                     _cn(_ndb, _u["user_id"], "payment_processing",
-                        "Bank payment started", _msg,
+                        "Bank payment in process", _msg,
                         gig_id=txn["gig_id"], venue_id=venue_id,
                         entity_type="venue", entity_id=venue_id)
                 _ndb.commit()

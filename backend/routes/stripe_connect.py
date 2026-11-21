@@ -4009,6 +4009,13 @@ async def stripe_webhook(request: Request, db=Depends(get_db)):
                             "SELECT venue_name FROM venues WHERE id = ?", (venue_id,)
                         ).fetchone()
                         vname = (vrow["venue_name"] if vrow else "") or "your venue"
+                        # The debit window is stated once, in services/ach.
+                        # Imported HERE because the body below is an f-string
+                        # and a missing name in one raises at send time, not
+                        # at import -- `tests/test_no_undefined_names.py`
+                        # exists because exactly that cost a venue its only
+                        # notice once already.
+                        from backend.services import ach as _ach_mod
                         _erows = conn.execute("""
                             SELECT u.email FROM users u JOIN venues v ON v.user_id = u.id
                             WHERE v.id = ?
@@ -4023,8 +4030,10 @@ async def stripe_webhook(request: Request, db=Depends(get_db)):
                                 <p>The bank account for <strong>{vname}</strong> is verified and
                                 ready to use. Gig payments will be debited from it the day after
                                 each gig.</p>
-                                <p>Bank payments take a few business days to clear, and the artist
-                                is paid once they do — so please keep the account funded.</p>
+                                <p>Each debit shows as <strong>in process</strong> first: the
+                                funds are withdrawn from your account in {_ach_mod.SETTLEMENT_WINDOW},
+                                and the artist is paid once they clear — so please keep the
+                                account funded.</p>
                                 <p>— The GigsFill Team</p>""")
                     except Exception as _ne:
                         logger.warning(f"ACH verified email skipped for venue {venue_id}: {_ne}")

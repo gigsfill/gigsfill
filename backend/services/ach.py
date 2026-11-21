@@ -47,6 +47,37 @@ PM_TYPE = "us_bank_account"
 # ACH makes SetupIntent.create raise — which would break card setup too.
 SETTING_KEY = "ach_payments_enabled"
 
+# How long a debit takes to leave the venue's account, stated ONCE.
+#
+# 2026-11-21, the owner, after checking his bank statement for a $25 debit
+# our own notification had told him was already charged: *"change wording so
+# venue user knows its in process, funds removed from account in 2-4 days or
+# whatever"*.
+#
+# 3-5, not 2-4: this module's own docstring, the payout-gate reasoning above
+# it and `payout_scheduler`'s comments are all built on 3-5 business days,
+# and a number in money-facing copy that contradicts the code's own
+# assumption is worse than a vague one. One constant, so changing the figure
+# is a one-line edit rather than a hunt through five files -- which is how
+# this came to be written four different ways ("a few business days", "3-5",
+# "~3", "5-7") in the first place.
+SETTLEMENT_WINDOW = "3-5 business days"
+
+
+def debit_timing_sentence(amount_text=None) -> str:
+    """What a VENUE needs to know while a bank debit is in flight.
+
+    Three facts, in the order a person asks them: it is in process, nothing
+    has been taken yet, and here is when it will be. The third is what was
+    missing -- the old copy said only that bank payments "take a few business
+    days to clear", which answers when the ARTIST gets paid, not when the
+    venue's own account is debited.
+    """
+    lead = ("Your %s bank payment is in process." % amount_text
+            if amount_text else "Your bank payment is in process.")
+    return ("%s The funds have not left your account yet \u2014 they will be "
+            "withdrawn in %s." % (lead, SETTLEMENT_WINDOW))
+
 
 def is_enabled(db) -> bool:
     """Whether ACH is turned on for this platform.
@@ -155,7 +186,7 @@ def is_ach_intent(payment_intent) -> bool:
 def settlement_note(gig_date=None) -> str:
     """Human wording for why a payout is waiting. Used in emails and the UI."""
     return (
-        "This venue paid by bank transfer (ACH), which takes a few business "
-        "days to clear. Your payout is scheduled and will be sent "
-        "automatically as soon as it does."
+        "This venue paid by bank transfer (ACH), which takes %s to clear. "
+        "Your payout is scheduled and will be sent automatically as soon as "
+        "it does." % SETTLEMENT_WINDOW
     )

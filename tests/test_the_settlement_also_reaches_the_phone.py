@@ -729,6 +729,13 @@ def test_the_cleared_email_carries_the_review_ask(night):
 # text are gone; `_record_ach_processing_activity` keeps the in-app row,
 # which is what this now checks.
 #
+# Later the same day the row's WORDING changed too: it said the payment "has
+# started" and that bank payments "take a few business days to clear", which
+# answers when the artist is paid, not when the venue's own account is
+# debited. The owner went looking for a $25 debit on his statement because of
+# it. See `tests/test_one_event_one_notification.py` for the copy's own
+# tests; this one only cares that the row still exists and mails nobody.
+#
 # Worth recording rather than just deleting: an ACH debit takes several
 # business days, and the venue now gets no EMAIL in that gap. The activity
 # row is the only thing standing in it.
@@ -759,8 +766,20 @@ def test_the_debit_starting_leaves_an_activity_row_and_mails_nobody(
     assert len(night.mails) == before, (
         "the removed 'Bank payment started' email is sending again")
     assert seen, "the in-app row is gone too, leaving the ACH gap silent"
-    assert "Bank payment started" in seen[0]["title"], seen[0]
-    assert "few business days" in seen[0]["message"], seen[0]["message"]
+
+    # 2026-11-21, the owner, after checking his statement for a debit our own
+    # notification had called already charged: *"change wording so venue user
+    # knows its in process, funds removed from account in 2-4 days or
+    # whatever"*. The title says PROCESS, and the body answers the question
+    # the old "a few business days" never did -- when the VENUE's account is
+    # debited, as opposed to when the artist gets paid.
+    from backend.services import ach as _ach
+    assert "in process" in seen[0]["title"].lower(), seen[0]
+    msg = seen[0]["message"]
+    assert "not left your account" in msg.lower(), msg
+    # Pinned to the constant, not to the figure: the window is one edit away
+    # (`ach.SETTLEMENT_WINDOW`) and this must not break when it moves.
+    assert _ach.SETTLEMENT_WINDOW in msg, (msg, _ach.SETTLEMENT_WINDOW)
 
 
 def test_pref_type_defaults_to_the_templates_own_key(fresh, fanout):

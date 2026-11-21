@@ -163,3 +163,76 @@ def test_the_artist_side_copy_is_never_the_one_dropped(route, other_title):
     assert guard > artist_row, (
         "%s guards the ARTIST's notification instead of the venue's echo"
         % route)
+
+
+# ── 3. a venue reading the notice knows when its account is debited ───────
+# 2026-11-21, the owner, after checking his statement for a $25 debit our own
+# notification had called already charged: *"change wording so venue user
+# knows its in process, funds removed from account in 2-4 days or whatever"*.
+#
+# The old sentence said bank payments "take a few business days to clear",
+# which answers when the ARTIST is paid. It never said when the VENUE's own
+# account is debited, so there was no way to tell whether to expect the money
+# gone today or next week.
+
+def test_the_window_is_stated_once():
+    from backend.services import ach
+    assert ach.SETTLEMENT_WINDOW, "the settlement window has no single home"
+    assert "business days" in ach.SETTLEMENT_WINDOW, ach.SETTLEMENT_WINDOW
+
+
+def test_the_venue_sentence_answers_all_three_questions():
+    """In process, nothing taken yet, and when -- in that order, because
+    that is the order a person asks them."""
+    from backend.services import ach
+    s = ach.debit_timing_sentence("$25.00")
+    assert "$25.00" in s, s
+    assert "in process" in s.lower(), s
+    assert "not left your account" in s.lower(), (
+        "the sentence does not say the money is still there: %s" % s)
+    assert ach.SETTLEMENT_WINDOW in s, s
+    assert s.lower().index("in process") < s.lower().index("not left"), s
+    # And it works without an amount, which is how a caller with no figure
+    # to hand must still be able to use it.
+    bare = ach.debit_timing_sentence()
+    assert "bank payment is in process" in bare, bare
+    assert ach.SETTLEMENT_WINDOW in bare, bare
+
+
+def test_the_activity_row_is_built_from_the_helper():
+    """Not from its own copy of the sentence -- that is how this came to be
+    written four different ways."""
+    code = _code_only_py(SCHED)
+    assert "debit_timing_sentence" in code, (
+        "the venue's in-process activity row no longer uses the shared "
+        "sentence, so its window can drift from services/ach")
+    src = open(SCHED, encoding="utf-8").read()
+    at = src.index("def _record_ach_processing_activity")
+    body = src[at:src.index("\ndef ", at + 10)]
+    assert "Bank payment in process" in body, (
+        "the title no longer says the payment is in PROCESS")
+    assert "has started" not in body, (
+        "the old 'has started' wording is back; it never said when the "
+        "venue's account is debited")
+
+
+def test_no_venue_facing_surface_states_its_own_window():
+    """Both venue surfaces -- the activity row and the bank-verified email --
+    must take the figure from the constant. The artist-facing copy is
+    deliberately left vague: an artist's wait is clearing PLUS the transfer,
+    a longer and different thing.
+    """
+    import re
+    sched = _code_only_py(SCHED)
+    sc = open(os.path.join(ROOT, "backend", "routes", "stripe_connect.py"),
+              encoding="utf-8").read()
+    at = sc.index("Bank account verified")
+    email = sc[at:at + 1200]
+    assert "SETTLEMENT_WINDOW" in email, (
+        "the bank-verified email hardcodes its own timing: %s" % email[:300])
+
+    # And no venue-facing file states a bare day range of its own.
+    for name, blob in (("payout_scheduler", sched),):
+        bad = re.findall(r"\d-\d business days", blob)
+        assert not bad, ("%s states its own window %s instead of using "
+                         "ach.SETTLEMENT_WINDOW" % (name, bad))

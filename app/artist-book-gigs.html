@@ -2901,22 +2901,20 @@
           <div class="modal-control" style="flex:1;flex-direction:column;align-items:stretch;gap:8px;"
                title="Send to everyone you have saved, pick particular people, or paste in new addresses. Anyone who unsubscribes stays off for good.">
 
-            <div class="ext-sc-choice">
-              <label title="Everyone on your saved list who has not unsubscribed or bounced.">
-                <input type="radio" name="extGigScWho" value="all" checked>
-                <span id="extGigScAllLabel">Everyone On My List</span>
-              </label>
-              <label title="Tick only the people you want to ask this time. The rest stay on your list.">
-                <input type="radio" name="extGigScWho" value="some">
-                <span>Choose Who</span>
-              </label>
-              <label title="Nobody is emailed. You get the link to share yourself.">
-                <input type="radio" name="extGigScWho" value="none">
-                <span>Nobody Yet</span>
-              </label>
+            <!-- 2026-11-21, the owner: *"user cant see these names or
+                 choose to unselect some"*, then *"just list them and user
+                 can uncheck the ones they dont want"*.
+
+                 The three radios (Everyone / Choose Who / Nobody Yet) are
+                 gone. The list they hid IS the control now: everyone ticked
+                 on arrival, untick to leave someone out, Clear for nobody.
+                 A count told the artist how many people they had and not
+                 who, and "Choose Who" did not read as "see the names". -->
+            <div id="extGigScAllLabel" style="font-size:0.76rem;color:var(--text-gray);">
+              Everyone is ticked &mdash; untick anyone you do not want to ask.
             </div>
 
-            <div id="extGigScPicker" style="display:none;">
+            <div id="extGigScPicker">
               <input id="extGigScSearch" type="text" placeholder="Search Your List…"
                      style="width:100%;margin-bottom:6px;">
               <div style="display:flex;gap:10px;align-items:center;margin-bottom:6px;font-size:0.74rem;">
@@ -3159,7 +3157,7 @@
     document.head.appendChild(st);
   })();
 </script>
-<script src="/app/static/js/artist-external-gigs.js?v=41"></script>
+<script src="/app/static/js/artist-external-gigs.js?v=42"></script>
 <script src="/app/static/js/artist-book-gigs-init.js?v=24"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=6"></script>
 <script src="/app/static/js/onboarding-checklist.js?v=13" defer></script>
