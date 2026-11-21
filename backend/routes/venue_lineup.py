@@ -244,3 +244,42 @@ def post_finalize(venue_id: int, data: dict = None,
     logger.info(f"[LINEUP] venue={venue_id} finalize sent={rep['sent_count']} "
                 f"skipped={rep['skipped_count']} errors={rep['error_count']}")
     return rep
+
+
+@router.post("/api/venues/{venue_id}/lineup/nudge")
+def post_nudge(venue_id: int, data: dict, user=Depends(get_current_user),
+               db=Depends(get_db)):
+    """Ask one act, by name, whether it can play one night.
+
+    2026-11-21. The board can show who has not answered; this is the
+    asking. Deliberately NOT a batch: "nudge everybody" is the blast
+    wearing a different hat, and the blast is gated off at a hand-booking
+    venue because every booking door there answers 409. One act, chosen,
+    is the gesture the venue actually makes.
+
+    The 429 is the cooldown, not a rate limiter: `NudgeRefused` carries it
+    and `_unwrap` passes it through with the venue-facing sentence the
+    service wrote.
+    """
+    check_venue_access(db, venue_id, user.id)
+
+    # Obligation-shaped: asking an act to hold a night this venue cannot
+    # finalize is worse than saying nothing, and `post_finalize` carries
+    # the same gate. Here rather than in the service so the registry in
+    # `tests/test_a_suspension_that_actually_suspends.py` can see it.
+    from backend.services.venue_suspension import block_if_suspended
+    block_if_suspended(db, venue_id, action="ask artists about a date")
+
+    try:
+        gig_id = int(data.get("gig_id"))
+        artist_id = int(data.get("artist_id"))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "gig_id and artist_id are required.")
+    try:
+        out = vl.send_availability_nudge(db, venue_id, gig_id, artist_id)
+    except vl.LineupError as e:
+        # No rollback: `send_availability_nudge` commits its claim before it
+        # sends and releases it itself on failure, so there is nothing of
+        # ours left open -- and a rollback here would undo that release.
+        raise _unwrap(e)
+    return out

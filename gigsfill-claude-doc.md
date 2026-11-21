@@ -8,6 +8,26 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-21t (the venue can ASK one act about one night):**
+
+  The second of the three Phase 4 pieces (*"i like all of these options"*). `awaiting_reply` says who has not replied; this is the asking, and it is deliberately **one act at a time**. *"Nudge everybody"* is the blast wearing a different hat, and the blast is gated off at a `venue_books` venue because every booking door there answers 409. One act, chosen by name, is the gesture a venue actually makes.
+
+  **`POST /api/venues/{vid}/lineup/nudge`** → `venue_lineup.send_availability_nudge`. The email is the new `venue_availability_nudge` template (the owner's rule: every email to a user is a template), fanned out to every artist entity user the way the hold offer is — a band whose secondary booker handles dates would otherwise never see the question — plus an in-app `availability_nudge` notification, which needs no entry in `activity-center.js`'s type switch because its default branch renders the message and hyperlinks the venue name.
+
+  **Every gate is `awaiting_reply`'s.** `nudge_for_availability` asks that function whether the act is on the chase list rather than restating six conditions, so banned / already-answered / already-booked / tombstoned / not-preferred / wrong-type are all unreachable for free and cannot drift from what the venue was shown. It adds three of its own: the night exists and belongs to this venue, it is not cancelled or past (`venue_today`, bound), and **it is not a draft** — an artist cannot SEE a draft, so *"go and mark yourself available"* would send them to a page that 404s. The suspension gate is on it (`action="ask artists about a date"`): asking an act to hold a night the venue cannot finalize is worse than saying nothing.
+
+  **The cooldown is a claim, not a check.** 48 hours per (gig, act), taken as one `INSERT ... ON CONFLICT(gig_id, notification_key) DO UPDATE ... WHERE sent_at <= :cutoff` against `gig_email_log` — the ledger that already exists for exactly this. `rowcount == 0` means still cooling. A read-then-write would let two venue users on the same screen both through, which is the ordinary case rather than a race to shrug at. The key carries the **artist id**; a bare `"availability_nudge"` would make the first ask of a night claim the slot for everybody, and the rest of the list would go quietly un-askable for two days with nothing on screen to say why.
+
+  **Claim first, send second, release on failure.** A claim still inside an open transaction stops nobody, so it is committed before the email goes — which means a send that fails would otherwise lock the venue out for 48 hours over an email nobody received. `release_nudge` **deletes** the row rather than back-dating it: a nudge that was never delivered did not happen. A notification failure deliberately does *not* release it — the email went, and re-opening the door would let a second one go.
+
+  **`can_nudge` / `nudged_at` ride along on `awaiting_reply`**, read from the same ledger `_claim_nudge` writes rather than from a second source, so the button is offered only where it would work. Offering it anyway hands the venue a click that answers 429, which reads as a broken button rather than as *"you already asked"*.
+
+  The email quotes **the slot this act would play**, not the gig's flat figure — `quote_for_artist` with the preferred override applied as a MAX, the same resolution the hold offer uses, because an act must not be quoted two numbers for one night. The first version of that test passed against a fixture whose gig pay and slot pay were both 400, so it was equally happy when the sender quoted the gig; re-pricing the slot to 425 is what made the two answers distinguishable.
+
+  Two things found on the way. **`tests/conftest.py`'s `gig_email_log` had drifted from production in the one way that mattered** — no `UNIQUE(gig_id, notification_key)`. SQLite refuses an `ON CONFLICT` outright when no matching constraint exists, so every test of an atomic claim failed with a schema error instead of exercising it, and a test that only ever INSERTed passed against a ledger that would have recorded the same send twice. And **the modal's empty-roster early return skipped the chase block entirely**, so the one night a venue most needs to know who to ask got a sentence and nothing else.
+
+  25 mutants across both halves, all caught. Two were mine and instructive: a pay assertion that survived because the fixture made two answers identical, and a jsdom check ending in `|| true` — a vacuously-passing test being the same mistake inverted.
+
 - **2026-11-21n (every upcoming night is on the Line-up board, answered or not):**
 
   > *"lineup tab, all gigs should show here even if no artists have marked available"*, and on the Finalize bar: *"this is lame...highlight the numbers. 1 act picked across 10 nights, show the number here of total nights available."*

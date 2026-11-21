@@ -250,6 +250,17 @@ def roster_for_gig(db, gig_id):
     return out
 
 
+# How long before a venue may ask the same act about the same night again.
+#
+# Not "never": a venue works a calendar over weeks and a single unanswered
+# ask is not a decision. Not "whenever" either -- the act said nothing, and
+# repeating the question daily is how a preferred list becomes a spam
+# complaint. One constant, because a number like this gets argued with.
+NUDGE_COOLDOWN_HOURS = 48
+
+NUDGE_KEY = "availability_nudge"
+
+
 def awaiting_reply(db, venue_id, gig_id):
     """The venue's own acts that have NOT answered this night.
 
@@ -288,7 +299,16 @@ def awaiting_reply(db, venue_id, gig_id):
             SELECT a.id AS artist_id, a.name AS artist_name,
                    a.artist_type, a.band_formats, a.repertoire, a.styles,
                    a.tribute_to, a.city, a.state,
-                   pa.created_at AS preferred_since
+                   pa.created_at AS preferred_since,
+                   -- When this venue last asked this act about THIS night,
+                   -- so the button can say "Asked" instead of offering a
+                   -- click that answers 429. `gig_email_log` is the same
+                   -- ledger `_claim_nudge` writes, read rather than
+                   -- duplicated -- a second source for "have we asked" is
+                   -- how a screen comes to disagree with the gate.
+                   (SELECT l.sent_at FROM gig_email_log l
+                     WHERE l.gig_id = :gid
+                       AND l.notification_key = :nkey || a.id) AS nudged_at
               FROM preferred_artists pa
               JOIN artists a ON a.id = pa.artist_id
              WHERE pa.venue_id = :vid
@@ -306,8 +326,14 @@ def awaiting_reply(db, venue_id, gig_id):
                AND {_not_banned}
              ORDER BY a.name COLLATE NOCASE ASC
         """),
-        {"vid": venue_id, "gid": gig_id}
+        {"vid": venue_id, "gid": gig_id, "nkey": NUDGE_KEY + ":"}
     ).mappings().all()
+
+    # Bound rather than asked of SQL, and UTC rather than the venue's day,
+    # because `_claim_nudge` writes `CURRENT_TIMESTAMP` -- the comparison
+    # has to be in the same clock as the column (CLAUDE.md, three clocks).
+    nudge_cutoff = (_dt.utcnow() - _td(hours=NUDGE_COOLDOWN_HOURS)) \
+        .strftime("%Y-%m-%d %H:%M:%S")
 
     out = []
     for r in rows:
@@ -329,6 +355,14 @@ def awaiting_reply(db, venue_id, gig_id):
             "tribute_to": r["tribute_to"] or "",
             "city": r["city"] or "", "state": r["state"] or "",
             "matches_a_slot": bool(slots),
+            "nudged_at": str(r["nudged_at"]) if r["nudged_at"] else None,
+            # The two reasons a nudge would be refused, answered here so the
+            # button can be offered only where it would work. The server
+            # decides again at click time -- this is the screen agreeing
+            # with the gate, not replacing it.
+            "can_nudge": bool(slots) and (
+                not r["nudged_at"]
+                or str(r["nudged_at"])[:19] <= nudge_cutoff),
             "matching_slots": [{
                 "slot_id": sl["id"] if "id" in sl.keys() else sl.get("id"),
                 "slot_number": (sl["slot_number"] if "slot_number" in sl.keys()
@@ -340,6 +374,339 @@ def awaiting_reply(db, venue_id, gig_id):
             } for sl in (slots or [])],
         })
     return out
+
+
+class NudgeRefused(LineupError):
+    """A nudge the venue may not send. Same shape as LineupError so the
+    route unwraps it the way it already unwraps everything else."""
+
+
+def nudge_for_availability(db, venue_id, gig_id, artist_id):
+    """Ask ONE act, by name, whether it can play ONE night.
+
+    2026-11-21, the third of the Phase 4 pieces the owner wanted. The venue
+    can see who has not answered (`awaiting_reply`); this is the asking.
+
+    **Not the blast, and not `POST .../remind`.** Those say "this date is
+    still open, book it now", which is false at a `venue_books` venue --
+    every booking door answers 409 there, which is why that endpoint is
+    gated off for these venues entirely. This says "can you play this
+    night, mark yourself available", to one act the venue chose.
+
+    Every gate is `awaiting_reply`'s, deliberately: this asks that function
+    whether the act is on the chase list rather than restating six
+    conditions. So a banned act, an act that already answered, one already
+    booked on the night, a tombstoned one and an act of the wrong type are
+    all unreachable here for free, and they cannot drift apart from what
+    the venue was shown. The screen offered a button; this is the same
+    question asked again at the moment it would act.
+
+    Returns the claim result; the caller sends the email. Nothing is sent
+    from here, so a transport failure cannot leave a claimed cooldown with
+    no email behind it -- the caller clears the claim on its own failure.
+    """
+    gig = db.execute(
+        text("""SELECT g.id, g.venue_id, g.date, g.status,
+                       COALESCE(g.is_draft, 0) AS is_draft,
+                       v.venue_name
+                  FROM gigs g JOIN venues v ON v.id = g.venue_id
+                 WHERE g.id = :gid"""),
+        {"gid": gig_id}).mappings().first()
+    if not gig:
+        raise NudgeRefused(404, "That date no longer exists.")
+    if int(gig["venue_id"]) != int(venue_id):
+        raise NudgeRefused(403, "That date belongs to another venue.")
+    if (gig["status"] or "") == "cancelled":
+        raise NudgeRefused(409, "That date has been cancelled.")
+    if str(gig["date"] or "") < venue_today(db, venue_id).isoformat():
+        raise NudgeRefused(409, "That date has already passed.")
+    if int(gig["is_draft"] or 0):
+        # An artist cannot SEE a draft -- `block_if_draft` refuses every
+        # artist-facing door for one -- so asking them to go and mark
+        # themselves available would send them to a page that 404s.
+        raise NudgeRefused(
+            409, "This date is still a draft, so the act cannot see it yet. "
+                 "Publish it first and they will be able to answer.")
+
+    # The suspension gate is on the ENDPOINT (`routes.venue_lineup.
+    # post_nudge`), not here, beside `post_finalize`'s and for the same
+    # reason: CLAUDE.md puts it on "an endpoint that commits a venue to
+    # paying", and `tests/test_a_suspension_that_actually_suspends.py`
+    # reads that module's route list to decide whether every obligation
+    # door carries one. A gate hidden one layer down answers the question
+    # correctly and makes the registry unable to see it.
+    candidates = {int(a["artist_id"]): a
+                  for a in awaiting_reply(db, venue_id, gig_id)}
+    act = candidates.get(int(artist_id))
+    if act is None:
+        # Covers every exclusion at once, and the message says the two
+        # likely ones rather than guessing which applied.
+        raise NudgeRefused(
+            409, "That act is not waiting on this date any more -- they may "
+                 "have answered already, or they are no longer on your "
+                 "preferred list.")
+    if not act.get("matches_a_slot"):
+        raise NudgeRefused(
+            409, "Nothing open on this date matches that act, so they could "
+                 "not be picked even if they said yes.")
+
+    claimed = _claim_nudge(db, venue_id, gig_id, artist_id)
+    if not claimed:
+        raise NudgeRefused(
+            429, f"You asked them about this date in the last "
+                 f"{NUDGE_COOLDOWN_HOURS} hours. Give them a little longer "
+                 f"before asking again.")
+    return {"artist": act, "gig": dict(gig)}
+
+
+def _claim_nudge(db, venue_id, gig_id, artist_id) -> bool:
+    """Take the cooldown slot, atomically. True if this caller got it.
+
+    `gig_email_log` already exists for exactly this -- one row per (gig,
+    notification_key) with a UNIQUE on the pair -- so the claim is the
+    insert. `ON CONFLICT ... DO UPDATE ... WHERE` makes the re-ask decision
+    part of the same statement rather than a read followed by a write, which
+    two venue users clicking together would both pass.
+    """
+    key = f"{NUDGE_KEY}:{int(artist_id)}"
+    cutoff = (_dt.utcnow() - _td(hours=NUDGE_COOLDOWN_HOURS)) \
+        .strftime("%Y-%m-%d %H:%M:%S")
+    res = db.execute(
+        text("""INSERT INTO gig_email_log
+                    (gig_id, venue_id, notification_key, recipient_count)
+                VALUES (:gid, :vid, :key, 1)
+                ON CONFLICT(gig_id, notification_key) DO UPDATE
+                    SET sent_at = CURRENT_TIMESTAMP,
+                        recipient_count = gig_email_log.recipient_count + 1
+                  WHERE gig_email_log.sent_at <= :cutoff"""),
+        {"gid": gig_id, "vid": venue_id, "key": key, "cutoff": cutoff})
+    return bool(res.rowcount)
+
+
+def release_nudge(db, gig_id, artist_id):
+    """Give the cooldown slot back when the email did not go.
+
+    Claim-then-send means a transport failure would otherwise lock the
+    venue out for two days over an email nobody received. The row is
+    deleted rather than back-dated: a nudge that was never delivered did
+    not happen.
+    """
+    try:
+        db.execute(
+            text("""DELETE FROM gig_email_log
+                     WHERE gig_id = :gid AND notification_key = :key"""),
+            {"gid": gig_id, "key": f"{NUDGE_KEY}:{int(artist_id)}"})
+    except Exception as e:
+        logger.warning("release_nudge failed gig=%s artist=%s: %s",
+                       gig_id, artist_id, e)
+
+
+def send_availability_nudge(db, venue_id, gig_id, artist_id):
+    """The whole gesture: refuse it, claim the cooldown, mail, notify.
+
+    Order matters and is the opposite of the obvious one. The claim is
+    committed BEFORE the email goes, because `gig_email_log` is what stops
+    two venue users double-asking and a claim that is still in an open
+    transaction stops nobody. The cost is that a send which then fails has
+    taken a 48-hour slot for an email nobody received -- so the failure
+    path calls `release_nudge`, which deletes the row outright: a nudge
+    that was never delivered did not happen.
+
+    `_dispatch_template` swallows its own transport failures (it logs them
+    for the log-alert pipeline), which is the platform's standing choice
+    everywhere else and not this function's to change. What the try/except
+    here really covers is the vars-building above it -- a pay lookup or a
+    timezone read raising would otherwise leave the claim behind.
+    """
+    claim = nudge_for_availability(db, venue_id, gig_id, artist_id)
+    db.commit()
+    try:
+        emails = _nudge_recipients(db, artist_id)
+        if not emails:
+            raise LineupError(
+                409, "That act has no email address on file, so there is "
+                     "nothing to send.")
+        variables = _nudge_vars(db, claim["gig"], claim["artist"])
+        from backend.services.gig_hold import _dispatch_template
+        for to in emails:
+            _dispatch_template(db, to_email=to,
+                               template_key="venue_availability_nudge",
+                               vars=variables)
+        _nudge_notification(db, claim["gig"], claim["artist"],
+                            variables["date"])
+    except Exception:
+        release_nudge(db, gig_id, artist_id)
+        db.commit()
+        raise
+    logger.info("[LINEUP] venue=%s nudged artist=%s about gig=%s (%d inbox%s)",
+                venue_id, artist_id, gig_id, len(emails),
+                "" if len(emails) == 1 else "es")
+    return {"ok": True, "gig_id": int(gig_id), "artist_id": int(artist_id),
+            "artist_name": claim["artist"]["artist_name"],
+            "emailed": len(emails),
+            "cooldown_hours": NUDGE_COOLDOWN_HOURS}
+
+
+def _nudge_recipients(db, artist_id):
+    """Every inbox with access to this act, the primary one as a fallback.
+
+    Same rule as the hold offer: a band whose secondary booker handles
+    dates would otherwise never see the question.
+    """
+    out = []
+    try:
+        from backend.utils import get_all_entity_users
+        out = sorted({u["email"] for u in (get_all_entity_users(
+            db, "artist", artist_id) or []) if u.get("email")})
+    except Exception as e:
+        logger.warning("nudge entity-user lookup failed artist=%s: %s",
+                       artist_id, e)
+    if out:
+        return out
+    row = db.execute(
+        text("""SELECT u.email FROM artists a
+                  JOIN users u ON u.id = a.user_id
+                 WHERE a.id = :aid"""),
+        {"aid": artist_id}).mappings().first()
+    return [row["email"]] if row and row["email"] else []
+
+
+def _nudge_vars(db, gig, act):
+    """What the `venue_availability_nudge` body declares, and only that.
+
+    Every variable here is named by the template, and every variable the
+    template names is here -- a hint or a body naming one the sender does
+    not supply mails as a literal `{{tag}}` (CLAUDE.md).
+
+    Pay and time are per SLOT, and the act may match more than one, so
+    both rows list what the act could play rather than the gig's flat
+    figure. The pay figure comes from `gig_pay.quote_for_artist` with the
+    preferred-artist override applied as a MAX -- the same resolution the
+    hold offer uses, because this email and that one are about the same
+    money and an act must not be quoted two numbers for one night.
+    """
+    from backend.services import gig_pay as _gp
+    from backend.services.gig_hold import _fmt_time
+    try:
+        from backend.services.email_dispatch import format_email_date
+        date_display = format_email_date(gig["date"])
+    except Exception:
+        date_display = str(gig["date"])
+
+    gig_row = db.execute(
+        text("""SELECT id, pay, artist_type, band_formats,
+                       pay_solo, pay_duo, pay_trio, pay_full_band,
+                       start_time, end_time
+                  FROM gigs WHERE id = :gid"""),
+        {"gid": gig["id"]}).mappings().first() or {}
+    artist_row = db.execute(
+        text("""SELECT id, artist_type, band_formats, styles
+                  FROM artists WHERE id = :aid"""),
+        {"aid": act["artist_id"]}).mappings().first() or {}
+    ov_cents = _gp.override_cents(db, gig["venue_id"], act["artist_id"])
+
+    slots = _open_slots_matching(db, gig["id"], act["artist_id"])
+    times, pays = [], []
+    multi = len(slots) > 1
+    for sl in slots:
+        srow = dict(sl)
+        span = f"{_fmt_time(srow.get('start_time'))} \u2013 " \
+               f"{_fmt_time(srow.get('end_time'))}"
+        times.append(f"Slot {srow.get('slot_number')}: {span}" if multi
+                     else span)
+        pays.append(_nudge_pay_text(_gp, gig_row, artist_row, srow, ov_cents))
+    if not times:
+        # Should be unreachable -- `nudge_for_availability` refuses an act
+        # that matches nothing -- but an email quoting a blank time is
+        # worse than one quoting the night's own hours.
+        times = [f"{_fmt_time(gig_row.get('start_time'))} \u2013 "
+                 f"{_fmt_time(gig_row.get('end_time'))}"]
+        pays = [_gp.pay_text(gig_row.get("pay"))]
+
+    # Distinct, in the order the slots run. Two slots at the same figure
+    # read as one number; two different ones say both rather than picking
+    # whichever happens to be first.
+    seen, distinct = set(), []
+    for p in pays:
+        if p not in seen:
+            seen.add(p)
+            distinct.append(p)
+
+    out = {
+        "artist_name": act["artist_name"] or "there",
+        "venue_name": gig["venue_name"] or "the venue",
+        "date": date_display,
+        "slot_times": ", ".join(times),
+        # The template renders `${{pay}}`, which is the platform-wide
+        # convention (`tests/test_pay_tbd.py` pins every template to it),
+        # so the variable must not carry the FIRST dollar sign. A range
+        # keeps its second one, and two distinct slot figures keep the
+        # sign on the second -- `quote_without_leading_sign` strips
+        # exactly one leading character for that reason. `PAY_TBD` has no
+        # sign of its own, and `render_template` is what keeps the
+        # template's "$" off it.
+        "pay": _gp.quote_without_leading_sign(
+            " or ".join(distinct)) if distinct else _gp.PAY_TBD,
+        "artist_id": int(act["artist_id"]),
+        "gig_id": int(gig["id"]),
+    }
+    # The four axes on every gig email (CLAUDE.md): no `artist_id`, because
+    # nobody is booked -- the answer is what the NIGHT accepts, not what
+    # one act locked in.
+    out.update(_gp.email_lineup_vars(db, gig["id"]))
+    return out
+
+
+def _nudge_pay_text(_gp, gig_row, artist_row, slot_row, ov_cents):
+    """One slot's figure for this act: their rung, raised by any override.
+
+    Three states, in the order they have to be asked. An absent figure is
+    TBD and an override cannot rescue it -- it is a MAX over a base and
+    there is no base. A ladder quotes the act's own rung. A flat slot
+    quotes the figure, raised by the override where that is higher.
+    """
+    ov_dollars = (ov_cents or 0) / 100.0
+    if (_gp.flat_cents_or_none(dict(gig_row), slot_row) is None
+            and not _gp.has_ladder(dict(gig_row), slot_row)):
+        return _gp.PAY_TBD
+    quoted, _ = _gp.quote_for_artist(
+        dict(gig_row), dict(artist_row), slot_row=slot_row,
+        override_dollars=(ov_dollars or None))
+    if quoted:
+        return quoted
+    base = _gp.first_stated(slot_row.get("pay"), gig_row.get("pay"))
+    if base is None:
+        return _gp.PAY_TBD
+    return _gp.pay_text(max(float(base), ov_dollars))
+
+
+def _nudge_notification(db, gig, act, date_display):
+    """An in-app line too, so the ask survives a spam folder.
+
+    `availability_nudge` is not in `activity-center.js`'s type switch and
+    does not need to be: the default branch renders the message and
+    hyperlinks the venue name, which is all this one has to say. The venue
+    name is passed verbatim for that reason -- the renderer matches on it.
+    """
+    venue = gig["venue_name"] or "A venue"
+    try:
+        from backend.services.notification_service import create_notification
+        from backend.utils import get_all_entity_users
+        title = f"{venue} asked about {date_display}"
+        body = (f"{venue} is building its line-up and asked whether you can "
+                f"play {date_display}. Open the date and mark yourself "
+                f"available if you can.")
+        for u in (get_all_entity_users(db, "artist", act["artist_id"]) or []):
+            create_notification(db, u["user_id"], "availability_nudge",
+                                title, body, gig_id=int(gig["id"]),
+                                venue_id=int(gig["venue_id"]),
+                                artist_id=int(act["artist_id"]))
+        db.commit()
+    except Exception as e:
+        # The email is the channel that matters; a notification failure
+        # must not cost the venue its 48 hours.
+        logger.warning("nudge notification failed artist=%s gig=%s: %s",
+                       act["artist_id"], gig["id"], e)
 
 
 def picks_for_venue(db, venue_id, gig_ids=None):

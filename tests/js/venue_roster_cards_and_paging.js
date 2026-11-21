@@ -230,8 +230,13 @@ function moreBtn(w) {
   txt = panel().textContent.replace(/\s+/g, ' ');
   check('opening it names them', /Silent Act/.test(txt) && /Wrong Type/.test(txt),
      txt.slice(-250));
-  check('an act that could be picked says only that it has not replied',
-     /No reply yet/.test(txt), txt.slice(-250));
+  /* 2026-11-21: it now offers to ASK them. The old assertion here was
+     "No reply yet", which is still what the row says once the venue has
+     asked or the server refuses -- `tests/js/the_venue_can_ask.js` covers
+     both of those. What matters on THIS payload (nothing asked yet, the
+     act fits a slot) is that the venue is given the action. */
+  check('an act that could be picked is offered an Ask',
+     /Ask/.test(txt) && !/No reply yet/.test(txt), txt.slice(-250));
   check('an act that cannot be picked tonight says so instead',
      /Does not fit this night/.test(txt), txt.slice(-250));
   check('the axes are comma-spaced like everywhere else',

@@ -1938,11 +1938,17 @@ function _availabilityRoster(data, vType) {
          availability will start landing here.`
       : `No act has marked itself available for this date yet. They appear
          here as they answer — nothing is sent either way until you finalize.`;
+    /* The chase list belongs here MOST of all, and this return used to
+       skip it (2026-11-21). "Nobody has answered" is exactly the night on
+       which the venue wants to know who it can ask -- sending them away
+       with a sentence and no list is the opposite of the point. */
     return `<div id="gmRosterPanel" style="border-top:1px solid rgba(255,255,255,0.1);margin-top:12px;padding-top:12px;">
       <div style="font-size:0.78rem;font-weight:700;color:var(--text-primary);margin-bottom:6px;">
         Available for this date
       </div>
       <div style="font-size:0.78rem;color:var(--text-muted,#64748b);line-height:1.5;">${why}</div>
+      <div id="gigRosterStatus" style="font-size:0.75rem;margin:6px 0 0 0;min-height:1em;"></div>
+      ${_awaitingBlock(data)}
     </div>`;
   }
 
@@ -2111,12 +2117,34 @@ function _availabilityRoster(data, vType) {
 function _awaitingBlock(data) {
   const list = data.availability_awaiting || [];
   if (!list.length) return '';
+  const gigId = parseInt(data.id, 10) || 0;
+  const venueId = parseInt(data.venue_id, 10) || 0;
   const open = !!_awaitingOpen;
   const rows = open ? list.map(a => {
-    const bits = [a.artist_type, _csvA(a.band_formats), _csvA(a.styles)]
+    /* Lineup -> Repertoire -> Styles, the order this codebase settled on
+       everywhere (CLAUDE.md, the four axes) -- and the same shape the
+       roster row above builds, Tribute's companion name included. The
+       chase row left Repertoire out, so the same act read differently in
+       the two halves of one panel. */
+    const rep = (a.repertoire || '').split(',').map(x => x.trim())
+      .filter(Boolean)
+      .map(x => (x === 'Tribute' && a.tribute_to) ? `Tribute (${a.tribute_to})` : x)
+      .join(', ');
+    const bits = [a.artist_type, _csvA(a.band_formats), rep, _csvA(a.styles)]
       .map(x => (x || '').trim()).filter(Boolean).join(' \u00b7 ');
     const where = [a.city, a.state].filter(Boolean).join(', ');
     const can = a.matches_a_slot !== false;
+    const aid = parseInt(a.artist_id, 10) || 0;
+    /* `can_nudge` is the server's answer to both reasons a nudge would be
+       refused -- nothing open that this act fits, and the 48-hour cooldown
+       it is already inside. Offering the button anyway would hand the venue
+       a click that answers 429, which reads as a broken button rather than
+       as "you already asked". Absent (an older API still in a cached page),
+       fall back to `can`: the cooldown then surfaces as the server's own
+       sentence, which is the honest degradation. */
+    const askable = (a.can_nudge === undefined ? can : !!a.can_nudge)
+                    && !_nudged.has(gigId + ':' + aid);
+    const asked = _nudged.has(gigId + ':' + aid) || !!a.nudged_at;
     return '<div style="display:flex;justify-content:space-between;'
       + 'align-items:center;gap:10px;flex-wrap:wrap;padding:7px 10px;'
       + 'margin-bottom:5px;border-radius:7px;border:1px solid '
@@ -2133,8 +2161,20 @@ function _awaitingBlock(data) {
           : '')
       + '</div>'
       + (can
-          ? '<span style="flex-shrink:0;font-size:0.68rem;'
-            + 'color:var(--text-muted,#64748b);">No reply yet</span>'
+          ? (askable
+              ? '<button type="button" class="_gig-btn _gig-btn-xs '
+                + '_gig-btn-cyan" style="flex-shrink:0;" '
+                + `onclick="window._gmNudge(${venueId},${gigId},${aid},this)" `
+                + 'title="Email this act and ask whether they can play this '
+                + 'date. Nothing is held and nothing is booked.">'
+                + 'Ask</button>'
+              : '<span style="flex-shrink:0;font-size:0.68rem;'
+                + 'color:var(--text-muted,#64748b);"'
+                + (asked
+                    ? ' title="Already asked about this date. You can ask '
+                      + 'again after 48 hours.">Asked'
+                    : '>No reply yet')
+                + '</span>')
           : '<span style="flex-shrink:0;font-size:0.68rem;color:#94a3b8;" '
             + 'title="Nothing open on this date matches this act\'s type or '
             + 'line-up, so it could not be picked even if it answered.">'
@@ -2165,6 +2205,66 @@ function _csvA(v) {
 }
 
 let _awaitingOpen = false;
+
+/* Which (gig, act) pairs this page has asked, so a re-render of the panel
+   keeps saying "Asked". The SERVER is the authority -- `can_nudge` comes
+   back false for 48 hours and survives a reload, which this Set does not --
+   and this only covers the gap between a click and the next fetch. */
+const _nudged = new Set();
+
+/* Ask one act about one night.
+ *
+ * Deliberately NOT routed through `_gmRosterPost`: that re-reads the whole
+ * panel and repaints the calendar, which is right for a pick (it changes
+ * what every other row may do) and wrong here. A nudge changes nothing the
+ * panel shows -- the act is still awaiting a reply -- and a re-read would
+ * collapse the chase list the venue is reading and lose its place in it.
+ * So the one button answers for itself.
+ *
+ * The button is disabled for the round trip. Two clicks would be two
+ * emails, and the second is the one the 48-hour cooldown exists to stop --
+ * it would be refused, but the venue would read the refusal as a failure
+ * of the ask that DID go. */
+window._gmNudge = async function (venueId, gigId, artistId, btn) {
+  const st = document.getElementById('gigRosterStatus');
+  const say = (msg, color) => {
+    if (st) { st.textContent = msg; st.style.color = color || 'var(--text-muted,#64748b)'; }
+  };
+  if (btn) { btn.disabled = true; btn.textContent = 'Asking\u2026'; }
+  say('Asking\u2026');
+  try {
+    const res = await fetch('/api/venues/' + (parseInt(venueId, 10) || 0)
+                            + '/lineup/nudge', {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ gig_id: parseInt(gigId, 10) || 0,
+                             artist_id: parseInt(artistId, 10) || 0 }),
+    });
+    if (!res.ok) {
+      let detail = 'Could not send that (HTTP ' + res.status + ').';
+      try { const j = await res.json(); if (j && j.detail) detail = j.detail; } catch (e) {}
+      throw new Error(detail);
+    }
+    const out = await res.json().catch(() => ({}));
+    _nudged.add(gigId + ':' + (parseInt(artistId, 10) || 0));
+    if (btn) {
+      btn.textContent = 'Asked';
+      btn.title = 'Already asked about this date. You can ask again after '
+                + ((out && out.cooldown_hours) || 48) + ' hours.';
+    }
+    say('Asked ' + ((out && out.artist_name) || 'them')
+        + '. They will see it by email and in their Activity Center.',
+        '#22c55e');
+  } catch (e) {
+    /* Re-enabled on failure, because the common refusals are temporary
+       from the venue's side -- a draft they can publish, a card they can
+       fix -- and a dead button after a message telling them what to do
+       would strand them. The cooldown is the one that is not, and it says
+       so in its own sentence. */
+    if (btn) { btn.disabled = false; btn.textContent = 'Ask'; }
+    say((e && e.message) || 'Could not send that.', '#ef4444');
+  }
+};
 
 window._gmAwaitingToggle = function () {
   _awaitingOpen = !_awaitingOpen;

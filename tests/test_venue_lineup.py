@@ -1301,3 +1301,501 @@ def test_a_ban_elsewhere_does_not_remove_an_act_from_this_list(db, aztec):
     assert 322 in [a["artist_id"] for a in out], (
         "another venue's ban removed this act from a list it belongs on: %s"
         % [a["artist_name"] for a in out])
+
+
+# ══ asking: the venue nudges one act about one night ════════════════════
+#
+# 2026-11-21, the second Phase 4 piece. `awaiting_reply` says who has not
+# answered; this is the asking, and it is deliberately ONE act at a time.
+# "Nudge everybody" is the blast wearing a different hat, and the blast is
+# gated off at a hand-booking venue because every booking door there
+# answers 409.
+#
+# Two things the tests below are really for. The cooldown has to be
+# ATOMIC -- two venue users on the same screen clicking together are the
+# ordinary case, and a read-then-write would let both through. And the
+# claim is committed BEFORE the email goes, so a send that fails must give
+# the slot back: otherwise the venue is locked out for 48 hours over an
+# email nobody received.
+
+def _nudgeable(db, aztec, artist_id=330, name="Silent Act", **cols):
+    """A preferred, approved act with no availability row on gig 900."""
+    from tests.conftest import create_real_table
+    create_real_table(db, "preferred_artists", "venue_artist_bans")
+    fields = {"artist_type": "Live Band", "band_formats": "Full Band",
+              "styles": "Rock", **cols}
+    db.execute(
+        text("""INSERT INTO artists (id, user_id, name, city, state,
+                                     artist_type, band_formats, styles)
+                VALUES (:id, 303, :nm, 'Shawnee', 'OK', :at, :bf, :st)"""),
+        {"id": artist_id, "nm": name, "at": fields["artist_type"],
+         "bf": fields["band_formats"], "st": fields["styles"]})
+    db.execute(text("""INSERT INTO preferred_artists
+                          (venue_id, artist_id, status)
+                       VALUES (:v, :a, 'approved')"""),
+               {"v": aztec["venue"], "a": artist_id})
+    db.commit()
+    return artist_id
+
+
+@pytest.fixture
+def no_transport(monkeypatch):
+    """Capture the dispatch instead of mailing. Returns the list of calls.
+
+    Patched at `gig_hold._dispatch_template`, which is where
+    `send_availability_nudge` imports it from, so the assertion is about
+    the real call and not about a seam built for the test.
+    """
+    calls = []
+    import backend.services.gig_hold as gh
+    monkeypatch.setattr(
+        gh, "_dispatch_template",
+        lambda db, to_email, template_key, vars: calls.append(
+            {"to": to_email, "key": template_key, "vars": vars}))
+    return calls
+
+
+def test_a_nudge_emails_the_act_through_the_template(db, aztec, no_transport):
+    """The owner's rule: every email to a user is a template.
+
+    Asserted on the KEY, not on the body, because the body is admin-
+    editable -- what this pins is that the sender consults a template at
+    all rather than composing an f-string.
+    """
+    aid = _nudgeable(db, aztec)
+    out = vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], aid)
+    assert out["ok"] is True
+    assert [c["key"] for c in no_transport] == ["venue_availability_nudge"], \
+        no_transport
+    assert no_transport[0]["to"] == "dj@t.test"      # artist 330's user
+    assert out["emailed"] == 1
+
+
+def test_the_nudge_supplies_every_variable_its_body_declares(db, aztec,
+                                                             no_transport):
+    """A hint or a body naming a variable the sender does not supply mails
+    as a literal `{{tag}}` (CLAUDE.md). So compare the two directly.
+
+    The template comes from `email_templates.py`, the file being canonical,
+    so this fails the moment somebody adds a row to the body without
+    adding the variable to `_nudge_vars`.
+    """
+    import re
+    from backend.email_templates import TEMPLATES
+    tpl = TEMPLATES["venue_availability_nudge"]
+    declared = set(re.findall(r"\{\{#?/?([a-z_0-9]+)\}\}",
+                              tpl["subject"] + tpl["body"]))
+
+    aid = _nudgeable(db, aztec)
+    vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], aid)
+    supplied = set(no_transport[0]["vars"])
+
+    missing = declared - supplied
+    assert not missing, f"body declares but sender never supplies: {missing}"
+
+    # And the other direction, rendered: nothing may survive as a literal
+    # tag in the mail that actually goes out.
+    from backend.services.gig_hold import _render
+    body = _render(tpl["body"], no_transport[0]["vars"])
+    assert "{{" not in body, body[body.find("{{"):body.find("{{") + 80]
+
+
+def test_the_nudge_quotes_the_slot_this_act_would_play(db, aztec,
+                                                       no_transport):
+    """Not the gig's flat figure.
+
+    The headline slot is re-priced to 425 so the two answers are
+    DISTINGUISHABLE -- the fixture's gig-level 400 and headline 400 are the
+    same number, and a test written against them passed just as happily
+    when the sender quoted the gig. A Full Band act fits only the headline
+    slot, so 425 is the honest figure, the 150 opener is not, and the
+    gig's own 400 is not either.
+    """
+    aid = _nudgeable(db, aztec)
+    db.execute(text("UPDATE gig_slots SET pay = 425 WHERE id = :s"),
+               {"s": aztec["slot_head"]})
+    db.commit()
+    vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], aid)
+    v = no_transport[0]["vars"]
+    # No leading "$": the template writes it. See
+    # `test_a_priced_night_keeps_its_dollar_sign` for the rendered mail.
+    assert v["pay"] == "425.00", v["pay"]
+    assert "150" not in v["pay"] and "400" not in v["pay"], v["pay"]
+    assert "9:30 PM" in v["slot_times"], v["slot_times"]
+
+
+def test_an_unpriced_night_says_TBD_and_not_dollar_TBD(db, aztec,
+                                                        no_transport):
+    """The three states on every pay column, and the one that reads as a
+    currency with a name.
+
+    The template writes `${{pay}}`, which is the platform convention, so a
+    gig nobody has priced has to let the value eat the sign.
+    `email_service.strip_dollar_before_tbd` does that for three renderers;
+    `gig_hold._dispatch_template` was a fourth that did not, and this
+    template is the first to go through it writing `${{pay}}`.
+    """
+    from backend.services.gig_hold import _render
+    from backend.email_service import strip_dollar_before_tbd
+    from backend.email_templates import TEMPLATES
+    aid = _nudgeable(db, aztec)
+    db.execute(text("""UPDATE gigs SET pay = NULL, pay_solo = NULL,
+                              pay_duo = NULL, pay_trio = NULL,
+                              pay_full_band = NULL
+                        WHERE id = :g"""), {"g": aztec["gig"]})
+    db.execute(text("UPDATE gig_slots SET pay = NULL WHERE gig_id = :g"),
+               {"g": aztec["gig"]})
+    db.commit()
+    vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], aid)
+    v = no_transport[0]["vars"]
+    assert v["pay"] == "TBD", v["pay"]
+    # Stripped BEFORE the render, the way `_dispatch_template` does it:
+    # the strip matches the literal "${{pay}}", which does not survive
+    # substitution, so doing it afterwards is a no-op that still looks
+    # like the fix.
+    body = _render(
+        strip_dollar_before_tbd(
+            TEMPLATES["venue_availability_nudge"]["body"], v), v)
+    assert "$TBD" not in body, body[body.find("$TBD") - 60:
+                                    body.find("$TBD") + 20]
+    assert ">TBD<" in body, "the TBD row vanished entirely"
+
+
+def test_a_priced_night_keeps_its_dollar_sign(db, aztec, no_transport):
+    """The other half, and the one a sign-eating fix breaks. The sender
+    hands over "425.00" WITHOUT the leading sign because the template
+    writes it -- so the rendered mail must still read "$425.00", and a
+    sender that kept its own sign would read "$$425.00"."""
+    from backend.services.gig_hold import _render
+    from backend.email_service import strip_dollar_before_tbd
+    from backend.email_templates import TEMPLATES
+    aid = _nudgeable(db, aztec)
+    db.execute(text("UPDATE gig_slots SET pay = 425 WHERE id = :s"),
+               {"s": aztec["slot_head"]})
+    db.commit()
+    vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], aid)
+    v = no_transport[0]["vars"]
+    assert not v["pay"].startswith("$"), v["pay"]
+    body = _render(
+        strip_dollar_before_tbd(
+            TEMPLATES["venue_availability_nudge"]["body"], v), v)
+    assert "$425.00" in body, body[body.find("Pay"):body.find("Pay") + 200]
+    assert "$$" not in body, "the sender kept a sign the template also wrote"
+
+
+def test_asking_twice_in_a_row_is_refused(db, aztec, no_transport):
+    """The cooldown. One unanswered ask is not a decision, so asking again
+    later is allowed -- asking again now is how a preferred list becomes a
+    spam complaint."""
+    aid = _nudgeable(db, aztec)
+    vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], aid)
+    with pytest.raises(vl.LineupError) as e:
+        vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], aid)
+    assert e.value.status == 429, e.value.status
+    assert "48" in e.value.message, e.value.message
+    assert len(no_transport) == 1, "the second ask still sent an email"
+
+
+def test_the_cooldown_expires(db, aztec, no_transport):
+    """A vacuously-passing cooldown test is the same mistake inverted: if
+    the claim never released, this feature would be one-ask-forever."""
+    aid = _nudgeable(db, aztec)
+    vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], aid)
+    # Back-date the ledger row past the window.
+    db.execute(text("""UPDATE gig_email_log
+                          SET sent_at = '2020-01-01 00:00:00'
+                        WHERE gig_id = :g AND notification_key = :k"""),
+               {"g": aztec["gig"], "k": f"availability_nudge:{aid}"})
+    db.commit()
+    vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], aid)
+    assert len(no_transport) == 2, no_transport
+
+
+def test_a_send_that_fails_gives_the_cooldown_back(db, aztec, monkeypatch):
+    """Claim-then-send means a transport failure would otherwise lock the
+    venue out for two days over an email nobody received."""
+    aid = _nudgeable(db, aztec)
+    import backend.services.gig_hold as gh
+
+    def _boom(*a, **k):
+        raise RuntimeError("smtp is on fire")
+    monkeypatch.setattr(gh, "_dispatch_template", _boom)
+    with pytest.raises(RuntimeError):
+        vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], aid)
+
+    left = db.execute(
+        text("""SELECT COUNT(*) FROM gig_email_log
+                 WHERE gig_id = :g AND notification_key = :k"""),
+        {"g": aztec["gig"], "k": f"availability_nudge:{aid}"}).scalar()
+    assert left == 0, "the claim outlived the email it was taken for"
+
+    # And the venue can try again immediately.
+    calls = []
+    monkeypatch.setattr(gh, "_dispatch_template",
+                        lambda db, to_email, template_key, vars:
+                        calls.append(to_email))
+    vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], aid)
+    assert calls, "the retry was refused by a cooldown nobody used"
+
+
+def test_the_chase_list_says_who_has_already_been_asked(db, aztec,
+                                                        no_transport):
+    """`can_nudge` is the screen agreeing with the gate. Without it the
+    venue is offered a button that answers 429, which reads as broken
+    rather than as "you already asked"."""
+    aid = _nudgeable(db, aztec)
+    before = {a["artist_id"]: a
+              for a in vl.awaiting_reply(db, aztec["venue"], aztec["gig"])}
+    assert before[aid]["can_nudge"] is True
+    assert before[aid]["nudged_at"] is None
+
+    vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], aid)
+
+    after = {a["artist_id"]: a
+             for a in vl.awaiting_reply(db, aztec["venue"], aztec["gig"])}
+    assert after[aid]["can_nudge"] is False, after[aid]
+    assert after[aid]["nudged_at"], after[aid]
+
+
+def test_one_venues_ask_does_not_mute_another_gigs_button(db, aztec,
+                                                          no_transport):
+    """The ledger key is per (gig, act). Asking about June 1 must not mark
+    June 8 as asked -- the venue would read that as having chased a date it
+    never mentioned, and the act would never hear about it."""
+    aid = _nudgeable(db, aztec)
+    vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], aid)
+    other = {a["artist_id"]: a
+             for a in vl.awaiting_reply(db, aztec["venue"], aztec["gig2"])}
+    assert other[aid]["can_nudge"] is True, other[aid]
+    assert other[aid]["nudged_at"] is None, other[aid]
+
+
+def test_an_act_that_already_answered_cannot_be_nudged(db, aztec,
+                                                       no_transport):
+    """Every gate is `awaiting_reply`'s, so this also covers banned,
+    booked, deleted and not-preferred -- asked once, in one place."""
+    with pytest.raises(vl.LineupError) as e:
+        vl.send_availability_nudge(db, aztec["venue"], aztec["gig"],
+                                   aztec["head"])
+    assert e.value.status == 409
+    assert "not waiting on this date" in e.value.message, e.value.message
+    assert no_transport == []
+
+
+def test_a_banned_act_cannot_be_nudged(db, aztec, no_transport):
+    """Stated separately from the list test because this is the endpoint a
+    ban has to hold at: a chase list is the one screen whose whole purpose
+    is reaching out."""
+    aid = _nudgeable(db, aztec, artist_id=331, name="Banned Act")
+    db.execute(text("""INSERT INTO venue_artist_bans (venue_id, artist_id, reason)
+                       VALUES (:v, :a, 'no')"""),
+               {"v": aztec["venue"], "a": aid})
+    db.commit()
+    with pytest.raises(vl.LineupError):
+        vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], aid)
+    assert no_transport == []
+
+
+def test_an_act_that_fits_nothing_cannot_be_nudged(db, aztec, no_transport):
+    """Asking an act to mark itself available for a night `vl.pick` would
+    then refuse is a promise the platform cannot keep."""
+    aid = _nudgeable(db, aztec, artist_id=332, name="Wrong Type",
+                     artist_type="Comedian", band_formats=None, styles=None)
+    with pytest.raises(vl.LineupError) as e:
+        vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], aid)
+    assert "matches" in e.value.message, e.value.message
+    assert no_transport == []
+
+
+def test_a_draft_cannot_be_nudged_about(db, aztec, no_transport):
+    """The worst version of this feature: an email whose button 404s.
+
+    An artist cannot SEE a draft -- `block_if_draft` refuses every
+    artist-facing door for one -- so "go and mark yourself available"
+    would send them to a page that does not exist.
+    """
+    aid = _nudgeable(db, aztec)
+    db.execute(text("UPDATE gigs SET is_draft = 1 WHERE id = :g"),
+               {"g": aztec["gig"]})
+    db.commit()
+    with pytest.raises(vl.LineupError) as e:
+        vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], aid)
+    assert e.value.status == 409
+    assert "draft" in e.value.message.lower(), e.value.message
+    assert "Publish" in e.value.message, e.value.message
+    assert no_transport == []
+
+
+def test_a_cancelled_or_past_date_cannot_be_nudged_about(db, aztec,
+                                                         no_transport):
+    aid = _nudgeable(db, aztec)
+    db.execute(text("UPDATE gigs SET status = 'cancelled' WHERE id = :g"),
+               {"g": aztec["gig"]})
+    db.commit()
+    with pytest.raises(vl.LineupError) as e:
+        vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], aid)
+    assert "cancelled" in e.value.message.lower(), e.value.message
+
+    db.execute(text("""UPDATE gigs SET status = 'open', date = '2020-01-01'
+                        WHERE id = :g"""), {"g": aztec["gig"]})
+    db.commit()
+    with pytest.raises(vl.LineupError) as e:
+        vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], aid)
+    assert "passed" in e.value.message.lower(), e.value.message
+    assert no_transport == []
+
+
+def test_another_venues_date_cannot_be_nudged_about(db, aztec, no_transport):
+    aid = _nudgeable(db, aztec)
+    db.execute(text("""INSERT INTO venues (id, user_id, venue_name, city, state)
+                       VALUES (903, 300, 'Someone Else', 'Tulsa', 'OK')"""))
+    db.commit()
+    with pytest.raises(vl.LineupError) as e:
+        vl.send_availability_nudge(db, 903, aztec["gig"], aid)
+    assert e.value.status == 403, e.value.status
+    assert no_transport == []
+
+
+def test_a_suspended_venue_cannot_ask(db, aztec, no_transport):
+    """Asking an act to hold a night the venue cannot finalize is worse
+    than saying nothing -- `post_finalize` carries the same gate.
+
+    Driven through the ROUTE, because that is where the gate is: the
+    registry in `test_a_suspension_that_actually_suspends.py` reads this
+    module's route list to decide whether every obligation door carries
+    one, and a gate hidden in the service answers correctly while being
+    invisible to it.
+    """
+    from fastapi import HTTPException
+    from backend.routes.venue_lineup import post_nudge
+    aid = _nudgeable(db, aztec)
+    db.execute(text("""UPDATE venues
+                          SET payment_status = 'suspended',
+                              payment_suspension_reason = 'Payment failed: x'
+                        WHERE id = :v"""), {"v": aztec["venue"]})
+    db.commit()
+    with pytest.raises(HTTPException) as e:
+        post_nudge(aztec["venue"], {"gig_id": aztec["gig"], "artist_id": aid},
+                   user=types.SimpleNamespace(id=300), db=db)
+    assert e.value.status_code in (402, 403, 409), e.value.status_code
+    assert no_transport == []
+
+
+def test_the_endpoint_sends_and_reports(db, aztec, no_transport):
+    """The happy path through the route, so the 429 the cooldown raises is
+    known to survive `_unwrap` as a status and not as a 500."""
+    from fastapi import HTTPException
+    from backend.routes.venue_lineup import post_nudge
+    aid = _nudgeable(db, aztec)
+    me = types.SimpleNamespace(id=300)
+    out = post_nudge(aztec["venue"], {"gig_id": aztec["gig"], "artist_id": aid},
+                     user=me, db=db)
+    assert out["ok"] is True and out["emailed"] == 1, out
+    with pytest.raises(HTTPException) as e:
+        post_nudge(aztec["venue"], {"gig_id": aztec["gig"], "artist_id": aid},
+                   user=me, db=db)
+    assert e.value.status_code == 429, e.value.status_code
+    assert "48" in str(e.value.detail), e.value.detail
+
+
+def test_the_nudge_also_lands_in_the_activity_center(db, aztec, no_transport):
+    """Email is the channel; the in-app line is what survives a spam
+    folder. The act's own calendar is where they answer, so the row
+    carries the gig id."""
+    aid = _nudgeable(db, aztec)
+    vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], aid)
+    rows = db.execute(
+        text("""SELECT * FROM notifications
+                 WHERE notification_type = 'availability_nudge'""")
+    ).mappings().all()
+    assert len(rows) == 1, rows
+    assert rows[0]["gig_id"] == aztec["gig"]
+    assert rows[0]["artist_id"] == aid
+    assert "Aztec" in rows[0]["title"], rows[0]["title"]
+    # The display date, not the raw ISO -- the same string the email used.
+    assert "2099" in rows[0]["title"] and "-06-" not in rows[0]["title"], \
+        rows[0]["title"]
+
+
+def test_a_failed_notification_does_not_cost_the_email(db, aztec,
+                                                       no_transport,
+                                                       monkeypatch):
+    """Inverted priority is the bug here. The email went; raising now
+    would roll the claim back and let the venue send a second one."""
+    aid = _nudgeable(db, aztec)
+    import backend.services.notification_service as ns
+    monkeypatch.setattr(ns, "create_notification",
+                        lambda *a, **k: (_ for _ in ()).throw(
+                            RuntimeError("notifications are down")))
+    out = vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], aid)
+    assert out["ok"] is True
+    assert len(no_transport) == 1
+    left = db.execute(
+        text("""SELECT COUNT(*) FROM gig_email_log
+                 WHERE gig_id = :g AND notification_key = :k"""),
+        {"g": aztec["gig"], "k": f"availability_nudge:{aid}"}).scalar()
+    assert left == 1, "a notification failure released the email's claim"
+
+
+def test_asking_one_act_does_not_mute_the_button_on_another(db, aztec,
+                                                            no_transport):
+    """The ledger key carries the ARTIST id, not just the gig.
+
+    `gig_email_log` is keyed `UNIQUE(gig_id, notification_key)`, so a key
+    of bare `"availability_nudge"` would make the first ask of a night
+    claim the slot for everybody -- the venue would chase one act and find
+    the rest of the list silently un-askable for two days, with nothing on
+    screen to say why.
+    """
+    a1 = _nudgeable(db, aztec, artist_id=333, name="First Act")
+    a2 = _nudgeable(db, aztec, artist_id=334, name="Second Act")
+    vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], a1)
+    vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], a2)
+    assert len(no_transport) == 2, no_transport
+    chase = {a["artist_id"]: a
+             for a in vl.awaiting_reply(db, aztec["venue"], aztec["gig"])}
+    assert chase[a1]["can_nudge"] is False
+    assert chase[a2]["can_nudge"] is False
+
+
+def test_the_whole_band_hears_the_question(db, aztec, no_transport):
+    """A band whose secondary booker handles dates would otherwise never
+    see it -- the same fan-out the hold offer does, for the same reason."""
+    aid = _nudgeable(db, aztec)
+    db.execute(text("""INSERT INTO users (id, first_name, last_name, email,
+                                          password_hash)
+                       VALUES (304, 'Second', 'Booker', 'booker@t.test', 'h')"""))
+    db.execute(text("""INSERT INTO entity_users (user_id, entity_type,
+                                                 entity_id, role)
+                       VALUES (304, 'artist', :a, 'member')"""), {"a": aid})
+    db.commit()
+    out = vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], aid)
+    assert sorted(c["to"] for c in no_transport) == \
+        ["booker@t.test", "dj@t.test"], no_transport
+    assert out["emailed"] == 2
+    # And both of them get the in-app line too.
+    users = db.execute(
+        text("""SELECT user_id FROM notifications
+                 WHERE notification_type = 'availability_nudge'
+                 ORDER BY user_id""")).scalars().all()
+    assert users == [303, 304], users
+
+
+def test_the_ask_button_under_node():
+    """Drives tests/js/the_venue_can_ask.js, which mounts the REAL chase
+    list through `_gmMountVenueRoster` and presses the REAL handler.
+
+    Covers the half the Python tests cannot see: that the block renders at
+    all on a night with an empty roster (the early return used to skip it),
+    that Ask is offered only where the server said a nudge would work, and
+    that a refusal shows the server's own sentence and leaves the button
+    usable.
+    """
+    import os
+    import subprocess
+    res = subprocess.run(
+        ["node", os.path.join("tests", "js", "the_venue_can_ask.js")],
+        cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        capture_output=True, text=True, timeout=180)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "FAIL" not in res.stdout, res.stdout

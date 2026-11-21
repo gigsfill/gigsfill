@@ -1852,8 +1852,23 @@ def _dispatch_template(db, to_email: str, template_key: str, vars: dict):
         if not tpl:
             logger.error(f"[HOLD] template missing: {template_key}")
             return
-        subject = _render(tpl["subject"], vars)
-        body = _render(tpl["body"], vars)
+        # The FOURTH renderer (2026-11-21). `email_service`,
+        # `backend/scheduler.py` and `payout_scheduler.py` all strip the
+        # "$" in front of a value that is exactly `gig_pay.PAY_TBD`,
+        # because "${{pay}}" is the platform-wide template convention and
+        # "$TBD" is a currency with a name. This one did not, and it never
+        # showed: the hold-offer templates build their own pay cells in
+        # Python with the sign already on, so none of them wrote
+        # "${{pay}}". `venue_availability_nudge` is the first template
+        # through this path that does.
+        #
+        # BEFORE `_render`, not after. It matches the literal "${{pay}}",
+        # which no longer exists once the placeholder is substituted -- so
+        # the same two lines placed after the render are a silent no-op
+        # that looks exactly like the fix.
+        from backend.email_service import strip_dollar_before_tbd as _sdbt
+        subject = _render(_sdbt(tpl["subject"], vars), vars)
+        body = _render(_sdbt(tpl["body"], vars), vars)
         from backend.scheduler import get_smtp_settings, send_email
         # SMTP settings reader wants a raw cursor. Jul 1 2026 Postgres R1:
         # use get_db_connection so this works on both engines.

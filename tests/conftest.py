@@ -558,12 +558,25 @@ def _create_fixture_tables(session):
         )
     """))
     session.execute(text("""
+        -- 2026-11-21: this copy had drifted from production in the one way
+        -- that mattered. It was missing `UNIQUE(gig_id, notification_key)`,
+        -- which is the WHOLE mechanism -- every claim through this table is
+        -- an `INSERT ... ON CONFLICT`, and SQLite refuses that statement
+        -- outright when no matching constraint exists. So any test of an
+        -- atomic claim failed with "ON CONFLICT clause does not match any
+        -- PRIMARY KEY or UNIQUE constraint" instead of exercising it, and
+        -- a test that only ever INSERTed passed against a ledger that
+        -- would happily have recorded the same send twice.
+        -- `recipient_count` and `sent_for_date` came with it.
         CREATE TABLE gig_email_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             gig_id INTEGER NOT NULL,
             venue_id INTEGER,
             notification_key TEXT NOT NULL,
-            sent_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            sent_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            recipient_count INTEGER DEFAULT 0,
+            sent_for_date TEXT,
+            UNIQUE(gig_id, notification_key)
         )
     """))
     session.execute(text("""

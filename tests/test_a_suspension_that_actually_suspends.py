@@ -2276,6 +2276,11 @@ LINEUP_GATED = {
     # An accepted offer is a booking the venue is charged for, so this
     # is the same obligation `create_gig` carries.
     "post_finalize",
+    # Asking an act to hold a night (2026-11-21). It sends nothing the act
+    # can accept, so it is not `finalize` -- but it asks somebody to keep a
+    # date free for a venue that cannot currently finalize it, and the act
+    # would hear nothing more. Closer to posting a gig than to picking.
+    "post_nudge",
 }
 
 LINEUP_UNGATED = {

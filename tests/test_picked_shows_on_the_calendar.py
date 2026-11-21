@@ -290,6 +290,31 @@ def test_this_check_can_still_see_the_defect_it_was_written_for():
         "still flagging the replace() spelling")
 
 
+def _fn_body(src, name):
+    """One function, sliced to its own braces.
+
+    A fixed-size window from the declaration is the obvious thing and it
+    breaks silently: it was `src[at:at + 6000]` here, and adding seven
+    lines of comment ABOVE the line being checked pushed that line out of
+    the window, so the test failed claiming the code had been removed. The
+    same slice could just as easily have grown to include the NEXT
+    function and gone on passing on its strings. Brace-matching has
+    neither failure.
+    """
+    at = src.index("function %s(" % name)
+    if src[at - 6:at] == "async ":
+        at -= 6
+    i, depth = src.index("{", at), 0
+    for j in range(i, len(src)):
+        if src[j] == "{":
+            depth += 1
+        elif src[j] == "}":
+            depth -= 1
+            if depth == 0:
+                return src[at:j + 1]
+    raise AssertionError("unbalanced braces in %s" % name)
+
+
 def test_the_roster_routes_both_list_fields_through_the_speller():
     """The repo-wide regex cannot see this one: the roster's axes go into an
     ARRAY and are escaped later as one joined string, so there is no
@@ -297,8 +322,7 @@ def test_the_roster_routes_both_list_fields_through_the_speller():
     green, which is exactly the shape of bug the sweep exists to catch.
     """
     src = open(os.path.join(JS, "gig-modal.js"), encoding="utf-8").read()
-    at = src.index("function _availabilityRoster(")
-    region = src[at:at + 6000]
+    region = _fn_body(src, "_availabilityRoster")
     m = re.search(r"const bits = \[([^\]]*)\]", region)
     assert m, "the roster no longer builds its axes line"
     expr = m.group(1)
