@@ -54,6 +54,22 @@
   var FIRST = 20;
   var MORE = 10;
 
+  /* 2026-11-21, the owner: *"Finalize Calendar button, make it have same
+   * spacing as Pick button."* Finalize carried no padding of its own and
+   * took whatever `.btn-primary` gave it, while every row button set
+   * `5px 12px`. Declared once here rather than typed at each button --
+   * which is how six different paddings happened in the gig modal. */
+  var BTN = 'font-size:0.78rem;padding:5px 12px;';
+
+  /* 2026-11-21, the owner, on the Finalize bar: *"this is lame...highlight
+   * the numbers."* The bar is the one place that answers "how much of this
+   * have I done", and it was a grey sentence with the figures buried in it.
+   * One spelling, so the three numbers cannot end up three sizes. */
+  function _num(v) {
+    return '<span style="font-size:1.05rem;font-weight:800;'
+      + 'color:var(--text,#f1f5f9);">' + v + '</span>';
+  }
+
   function _el(id) { return document.getElementById(id); }
 
   function _esc(s) {
@@ -162,22 +178,42 @@
         + '">Settings &rarr; Preferences</a> and artists will mark '
         + 'themselves available here instead of booking.</p>';
     }
+    /* 2026-11-21: this used to fire whenever nobody had marked themselves
+       available, which was the common case on a fresh calendar. The board
+       now lists every upcoming date, so reaching here means there are no
+       upcoming dates AT ALL -- a different sentence entirely. The publish
+       note stays, because an unpublished date appears on this board (the
+       venue's own screen) but no artist can answer it. */
     return '<p style="color:var(--text-gray);font-size:0.85rem;">'
-      + 'No one has marked themselves available yet. Artists can only '
-      + 'do that for <strong>published</strong> dates &mdash; if your '
-      + 'calendar is still in draft, publish the nights you want to '
-      + 'fill and they will appear here.</p>';
+      + 'No upcoming dates on your calendar. Add gigs and every one of '
+      + 'them will appear here, whether or not anybody has answered yet '
+      + '&mdash; though artists can only mark themselves available for '
+      + '<strong>published</strong> dates.</p>';
   }
 
   function _finalizeBar() {
     var n = (state.picks && state.picks.pick_count) || 0;
     var drafts = (state.picks && state.picks.draft_gig_count) || 0;
+    /* Total nights with anybody available, which the bar never showed.
+       The owner: *"show the number here of total nights available"* -- the
+       picked-night count alone says how far along he is without saying how
+       far there is to go. */
+    var allGigs = (state.avail && state.avail.gigs) || [];
+    var openNights = allGigs.length;
+    /* Since 2026-11-21 the board carries nights nobody has answered, so
+       "10 nights" and "10 nights with acts available" are different facts
+       and the venue acts on the gap between them. */
+    var withActs = allGigs.filter(function (g) {
+      return (g.available || []).length > 0;
+    }).length;
     if (!n) {
       return '<div id="lineupFinalizeBar" style="margin:0 0 16px;'
         + 'padding:10px 12px;border:1px dashed var(--border,#334155);'
         + 'border-radius:8px;font-size:0.82rem;color:var(--text-gray);">'
-        + 'Nothing picked yet. Choose an act for a night below &mdash; '
-        + '<strong>nothing is sent until you press Finalize.</strong>'
+        + 'Nothing picked yet &mdash; ' + _num(openNights) + ' upcoming '
+        + (openNights === 1 ? 'night' : 'nights') + ', '
+        + _num(withActs) + ' with acts available. '
+        + '<strong>Nothing is sent until you press Finalize.</strong>'
         + '</div>';
     }
     var warn = '';
@@ -196,31 +232,83 @@
       + 'border-radius:8px;background:rgba(139,92,246,0.08);">'
       + '<div style="display:flex;flex-wrap:wrap;gap:10px;'
       + 'align-items:center;justify-content:space-between;">'
-      + '<div style="font-size:0.85rem;min-width:0;">'
-      + '<strong>' + n + (n === 1 ? ' act picked' : ' acts picked')
-      + '</strong> across ' + ((state.picks.gig_count || 0))
-      + ((state.picks.gig_count === 1) ? ' night' : ' nights')
+      /* "N of M nights" rather than the owner's literal *"1 act picked
+         across 10 nights"*: one act is not picked across ten nights, and
+         the bar is the one thing on this screen a venue checks before
+         sending real offers to real artists. This gives him the total he
+         asked for AND keeps the sentence true. */
+      + '<div style="font-size:0.85rem;min-width:0;line-height:1.5;">'
+      + _num(n) + (n === 1 ? ' act picked' : ' acts picked')
+      + ' across ' + _num((state.picks.gig_count || 0))
+      + ' of ' + _num(openNights)
+      + ((openNights === 1) ? ' night' : ' nights')
       + '. <span style="color:var(--text-gray);">Nothing has gone out '
       + 'yet.</span></div>'
       + '<button type="button" id="lineupFinalizeBtn" class="btn-primary" '
-      + 'style="flex-shrink:0;">Finalize Calendar</button>'
+      + 'style="flex-shrink:0;' + BTN + '">Finalize Calendar</button>'
       + '</div>' + warn + '</div>';
   }
 
   function _actRow(gig, a, picked) {
     var taken = a.already_on_this_gig;
-    var label, cls, disabled = '';
+    var slots = a.matching_slots || [];
+
+    /* 2026-11-21, the owner: *"clicking pick button, user needs which slot
+       option...just add the same slot pulldown we use on the gig modal now,
+       keep it consistent"*.
+       The same three cases the gig modal's roster renders, in the same
+       order, because `vl.pick` refuses a multi-slot gig without a `slot_id`
+       on purpose -- choosing the slot FOR the venue is the auto-booking it
+       asked not to have. Before this the tab POSTed with no slot, caught the
+       409 and tried to ask from the error, which could never work:
+       `apiPostSafe` throws `new Error(message)` and drops the structured
+       detail, so the slot list never arrived. */
+    var action;
     if (taken) {
-      label = 'Already booked';
-      cls = 'btn-secondary';
-      disabled = ' disabled';
+      action = '<button type="button" class="btn-secondary" disabled '
+        + 'style="flex-shrink:0;' + BTN + '">Already booked</button>';
     } else if (picked) {
-      label = 'Un-pick';
-      cls = 'btn-secondary';
+      action = '<button type="button" class="btn-secondary lineup-pick-btn" '
+        + 'data-gig="' + gig.gig_id + '" data-artist="' + a.artist_id + '" '
+        + 'data-action="unpick" '
+        + 'style="flex-shrink:0;' + BTN + '">Un-pick</button>';
+    } else if (!slots.length) {
+      /* Say so instead of a Pick button the server would refuse -- the act
+         may have answered before the slots were re-typed. Same sentence as
+         the modal's. */
+      action = '<span style="flex-shrink:0;font-size:0.72rem;'
+        + 'color:var(--text-gray,#94a3b8);" '
+        + 'title="No open slot on this date matches this act\'s type.">'
+        + 'No matching slot</span>';
+    } else if (slots.length === 1) {
+      action = '<button type="button" class="btn-primary lineup-pick-btn" '
+        + 'data-gig="' + gig.gig_id + '" data-artist="' + a.artist_id + '" '
+        + 'data-action="pick" data-slot="' + slots[0].slot_id + '" '
+        + 'style="flex-shrink:0;' + BTN + '">Pick</button>';
     } else {
-      label = 'Pick';
-      cls = 'btn-primary';
+      /* Several slots match, so which one is the venue's choice. */
+      var opts = slots.map(function (sl) {
+        return '<option value="' + (parseInt(sl.slot_id, 10) || 0) + '">'
+          + 'Slot ' + _esc(sl.slot_number == null ? '?' : sl.slot_number)
+          + (sl.start_time ? ' \u00b7 ' + _esc(_fmtTime(sl.start_time)) : '')
+          + '</option>';
+      }).join('');
+      action = '<div style="display:flex;gap:6px;align-items:center;'
+        + 'flex-shrink:0;">'
+        + '<select class="lineup-slot-select" '
+        + 'id="lineupSlot_' + gig.gig_id + '_' + a.artist_id + '" '
+        + 'style="background:rgba(255,255,255,0.06);'
+        + 'border:1px solid var(--border,#334155);border-radius:6px;'
+        + 'color:var(--text,#e2e8f0);font-size:0.74rem;padding:4px 6px;'
+        + 'color-scheme:dark;">' + opts + '</select>'
+        + '<button type="button" class="btn-primary lineup-pick-btn" '
+        + 'data-gig="' + gig.gig_id + '" data-artist="' + a.artist_id + '" '
+        + 'data-action="pick" '
+        + 'data-slot-from="lineupSlot_' + gig.gig_id + '_' + a.artist_id + '" '
+        + 'style="flex-shrink:0;' + BTN + '">Pick</button>'
+        + '</div>';
     }
+
     var badge = '';
     if (picked) {
       badge = '<span style="margin-left:8px;font-size:0.7rem;'
@@ -230,9 +318,7 @@
       badge = '<span style="margin-left:8px;font-size:0.7rem;'
         + 'color:var(--text-gray);">your artist</span>';
     }
-    /* A bordered card per act rather than a shared top rule, matching the
-       gig modal's roster (2026-11-21). A picked one is tinted so the
-       venue's own choice is findable in a list of twenty. */
+
     var tint = picked
       ? 'border:1px solid rgba(34,197,94,0.38);background:rgba(34,197,94,0.07);'
       : 'border:1px solid var(--border,#1f2937);background:rgba(255,255,255,0.02);';
@@ -249,11 +335,7 @@
       + (a.city ? ' &middot; ' + _esc(a.city)
                   + (a.state ? ', ' + _esc(a.state) : '') : '')
       + '</div></div>'
-      + '<button type="button" class="' + cls + ' lineup-pick-btn" '
-      + 'data-gig="' + gig.gig_id + '" data-artist="' + a.artist_id + '" '
-      + 'data-action="' + (picked ? 'unpick' : 'pick') + '" '
-      + 'style="flex-shrink:0;font-size:0.78rem;padding:5px 12px;"'
-      + disabled + '>' + label + '</button>'
+      + action
       + '</div>';
   }
 
@@ -262,7 +344,12 @@
     var pickedActs = all.filter(function (a) {
       return ix[gig.gig_id + ':' + a.artist_id];
     });
-    var open = state.expanded[gig.gig_id] === true;
+    /* 2026-11-21, the owner: *"all gigs should show here even if no
+       artists have marked available"*. A silent night is now on the board,
+       and it must not offer a disclosure that opens onto nothing -- a
+       control that does nothing when pressed is worse than no control. */
+    var hasActs = all.length > 0;
+    var open = hasActs && state.expanded[gig.gig_id] === true;
     var shown = Math.min(state.shown[gig.gig_id] || FIRST, all.length);
     var rest = all.length - shown;
 
@@ -285,7 +372,10 @@
         + '\u2713 ' + _esc(a.artist_name) + '</span>';
     }).join('');
 
-    var counts = all.length + ' available'
+    /* "Nobody available yet" rather than "0 available": a zero in a row of
+       counts reads as a number the venue should act on, and what it means
+       here is that the question has not been answered. */
+    var counts = (hasActs ? all.length + ' available' : 'Nobody available yet')
       + (pickedActs.length ? ' &middot; ' + pickedActs.length + ' picked' : '')
       + ' &middot; ' + (gig.open_slots || 0) + ' open '
       + ((gig.open_slots === 1) ? 'slot' : 'slots');
@@ -293,17 +383,24 @@
     /* The whole header is the control, not a 10px arrow. Nothing in it is
        a link, so there is no click to fight -- unlike the Show All Gigs
        rows, where the venue and artist cells are anchors. */
-    var head = '<button type="button" class="lineup-gig-toggle" '
-      + 'data-gig="' + gig.gig_id + '" '
-      + 'aria-expanded="' + (open ? 'true' : 'false') + '" '
-      + 'style="display:flex;width:100%;gap:10px;align-items:flex-start;'
-      + 'justify-content:space-between;background:transparent;border:0;'
-      + 'padding:0;cursor:pointer;text-align:left;color:inherit;'
-      + 'font:inherit;">'
+    /* A silent night renders the same row as a plain div: same layout, no
+       arrow, no hover, nothing to press. */
+    var head = (hasActs
+        ? '<button type="button" class="lineup-gig-toggle" '
+          + 'data-gig="' + gig.gig_id + '" '
+          + 'aria-expanded="' + (open ? 'true' : 'false') + '" '
+          + 'style="display:flex;width:100%;gap:10px;align-items:flex-start;'
+          + 'justify-content:space-between;background:transparent;border:0;'
+          + 'padding:0;cursor:pointer;text-align:left;color:inherit;'
+          + 'font:inherit;">'
+        : '<div class="lineup-gig-quiet" '
+          + 'style="display:flex;width:100%;gap:10px;align-items:flex-start;'
+          + 'justify-content:space-between;">')
       + '<div style="min-width:0;display:flex;gap:9px;align-items:flex-start;">'
       + '<span aria-hidden="true" style="flex-shrink:0;font-size:0.8rem;'
       + 'line-height:1.5;color:var(--text-gray,#94a3b8);">'
-      + (open ? '\u25be' : '\u25b8') + '</span>'
+      + (hasActs ? (open ? '\u25be' : '\u25b8') + '</span>'
+                 : '\u00b7</span>')
       + '<div style="min-width:0;">'
       + '<div style="font-size:0.9rem;font-weight:700;">'
       + _esc(_fmtDate(gig.date))
@@ -323,9 +420,9 @@
       + '</div></div>'
       + '<span style="flex-shrink:0;font-size:0.72rem;'
       + 'color:var(--text-gray,#94a3b8);white-space:nowrap;">'
-      + (open ? 'Hide' : (all.length === 1 ? 'Show act' : 'Show acts'))
+      + (hasActs ? (open ? 'Hide' : 'Show Act(s)') : 'Waiting on artists')
       + '</span>'
-      + '</button>';
+      + (hasActs ? '</button>' : '</div>');
 
     var body = '';
     if (open) {
@@ -337,8 +434,8 @@
       if (rest > 0) {
         body += '<button type="button" class="lineup-more-btn" '
           + 'data-gig="' + gig.gig_id + '" '
-          + 'style="width:100%;margin-top:2px;padding:6px 12px;'
-          + 'font-size:0.76rem;font-weight:600;background:transparent;'
+          + 'style="width:100%;margin-top:2px;' + BTN
+          + 'font-weight:600;background:transparent;'
           + 'border:1px solid var(--border,#334155);border-radius:7px;'
           + 'color:var(--text-gray,#94a3b8);cursor:pointer;">'
           + 'Show ' + Math.min(MORE, rest) + ' more ('
@@ -386,10 +483,18 @@
     var ix = _pickedIndex();
     /* One line naming the gesture. A screen of closed rows is only
        readable if it is obvious they open, and the arrow alone is 10px. */
+    /* The count moved into the Finalize bar above, so this is the gesture
+       only -- saying "10 nights" twice, two lines apart, reads as a bug. */
+    var _withActs = gigs.filter(function (g) {
+      return (g.available || []).length > 0;
+    }).length;
     var hint = '<p style="margin:0 0 8px;font-size:0.75rem;'
       + 'color:var(--text-gray,#94a3b8);">'
-      + gigs.length + (gigs.length === 1 ? ' night has' : ' nights have')
-      + ' acts available. Click a night to see who, and pick one.</p>';
+      + (_withActs
+          ? 'Click a night to see who is available, and pick one.'
+          : 'Nobody has marked themselves available yet. Published dates '
+            + 'appear to artists on their calendar.')
+      + '</p>';
     host.innerHTML = _finalizeBar() + hint
       + gigs.map(function (g) { return _gigCard(g, ix); }).join('');
   }
@@ -407,6 +512,21 @@
     var gigId = parseInt(btn.dataset.gig, 10);
     var artistId = parseInt(btn.dataset.artist, 10);
     var action = btn.dataset.action;
+
+    /* The slot comes from the row, not from a 409. `data-slot` when only
+       one matches, `data-slot-from` when the venue chose from the dropdown.
+       Read at CLICK time rather than at render, so changing the select and
+       pressing Pick sends what is on screen. */
+    var slotId = null;
+    if (action === 'pick') {
+      if (btn.dataset.slot) {
+        slotId = parseInt(btn.dataset.slot, 10) || null;
+      } else if (btn.dataset.slotFrom) {
+        var sel = _el(btn.dataset.slotFrom);
+        slotId = (sel && parseInt(sel.value, 10)) || null;
+      }
+    }
+
     btn.disabled = true;
     var was = btn.textContent;
     btn.textContent = (action === 'pick') ? 'Picking…' : 'Removing…';
@@ -416,33 +536,20 @@
           '/api/venues/' + state.venueId + '/lineup/unpick',
           {gig_id: gigId, artist_id: artistId});
       } else {
-        await _pick(gigId, artistId, null);
+        await _pick(gigId, artistId, slotId);
       }
       await load();
       return;
     } catch (e) {
-      /* An ambiguous pick is not an error -- the server is asking which
-       * slot, and it sent the candidates so the question can be asked
-       * here rather than guessed. Guessing is the auto-booking the
-       * owner declined. */
-      var d = e && e.detail;
-      if (d && d.slots && d.slots.length) {
-        var chosen = await _askSlot(d);
-        if (chosen) {
-          try {
-            await _pick(gigId, artistId, chosen);
-            await load();
-            return;
-          } catch (e2) {
-            alert(_msg(e2));
-          }
-        }
-      } else {
-        alert(_msg(e));
-      }
+      /* No slot-asking here any more. The question is asked on the row
+         before the POST, so reaching this means something really changed
+         underneath -- the slot filled, the gig was cancelled, the act was
+         finalized elsewhere. `load()` re-reads so the board stops offering
+         whatever just became impossible. */
+      alert(_msg(e));
+      try { await load(); } catch (_e) {}
+      return;
     }
-    btn.disabled = false;
-    btn.textContent = was;
   }
 
   function _msg(e) {
@@ -450,24 +557,6 @@
     if (typeof e.detail === 'string') return e.detail;
     if (e.detail && e.detail.message) return e.detail.message;
     return e.message || String(e);
-  }
-
-  function _askSlot(d) {
-    /* Deliberately a prompt rather than a modal, for now: this is the
-     * multi-slot case and Phase 4 replaces the whole slot story
-     * (slot-specific invites, and `slot_id` in the waitlist UNIQUE key
-     * so one act can be invited to two slots). A modal built here
-     * would be thrown away. */
-    var lines = d.slots.map(function (s, i) {
-      return (i + 1) + ') slot ' + s.slot_number + ' '
-        + _fmtTime(s.start_time) + '–' + _fmtTime(s.end_time);
-    }).join('\n');
-    var ans = window.prompt(
-      (d.message || 'Which slot?') + '\n\n' + lines + '\n\nEnter 1-'
-      + d.slots.length + ':');
-    var n = parseInt(ans, 10);
-    if (!n || n < 1 || n > d.slots.length) return null;
-    return d.slots[n - 1].slot_id;
   }
 
   function _confirmText() {

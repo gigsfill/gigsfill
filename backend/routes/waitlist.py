@@ -25,6 +25,7 @@ from backend.services.gig_visibility import published_sql as _gv_published
 logger = logging.getLogger("gigsfill.waitlist")
 
 from backend.services import gig_pay as _gp
+from backend.services import venue_lineup as _vl
 
 router = APIRouter(tags=["waitlist"])
 
@@ -1991,8 +1992,12 @@ def get_venue_availability(venue_id: int, days: int = 400,
                            user=Depends(get_current_user), db=Depends(get_db)):
     """Every upcoming gig of this venue, with who said they can play it.
 
-    Read-only. Returns gigs that have at least one availability row,
-    soonest first, each with its acts.
+    Read-only. Returns **every** upcoming date, soonest first, each with
+    its acts -- `available` is an empty list for a night nobody has
+    answered (2026-11-21: it used to INNER JOIN the availability rows, so
+    a silent night was missing from the one screen the venue plans on, and
+    "nobody is free that Friday" was indistinguishable from "I never
+    posted that Friday").
 
     **The clock.** `gigs.date` is venue-local naive text and this server
     runs UTC, 5-8 hours ahead of every US venue -- so `date('now')` would
@@ -2033,11 +2038,11 @@ def get_venue_availability(venue_id: int, days: int = 400,
                    g.date, g.start_time, g.end_time, g.title, g.pay,
                    g.artist_type AS gig_artist_type,
                    COALESCE(g.is_multi_slot, 0) AS is_multi_slot,
-                   w.id   AS waitlist_id,
-                   w.artist_id, w.created_at AS marked_at,
-                   a.name AS artist_name,
-                   a.artist_type, a.band_formats, a.styles, a.repertoire,
-                   a.city, a.state,
+                   w.waitlist_id,
+                   w.artist_id, w.marked_at,
+                   w.artist_name,
+                   w.artist_type, w.band_formats, w.styles, w.repertoire,
+                   w.city, w.state,
                    -- Useful at the moment of choosing, and cheap here.
                    EXISTS (SELECT 1 FROM preferred_artists pa
                             WHERE pa.venue_id = :vid
@@ -2056,13 +2061,35 @@ def get_venue_availability(venue_id: int, days: int = 400,
                    (SELECT COUNT(*) FROM gig_slots gs2
                      WHERE gs2.gig_id = g.id AND gs2.status = 'open')
                      AS open_slots
-            FROM gig_waitlist w
-            JOIN gigs g   ON g.id = w.gig_id
-            JOIN artists a ON a.id = w.artist_id
+            -- 2026-11-21, the owner: *"lineup tab, all gigs should show
+            -- here even if no artists have marked available"*.
+            --
+            -- This was an INNER JOIN from `gig_waitlist`, so a night nobody
+            -- had answered did not exist on the one screen the venue plans
+            -- the month on. It could not tell "nobody is free that Friday"
+            -- from "I never posted that Friday" -- and the first is the
+            -- case it needs to act on.
+            --
+            -- A LEFT JOIN to a SUBQUERY rather than two left joins: the
+            -- act's own filters (source, declined, tombstoned) have to be
+            -- part of the join condition, not the WHERE, or a gig whose
+            -- only availability is a declined or deleted act gets dropped
+            -- again by exactly the clause meant to drop the ACT. Keeping
+            -- them inside one derived table means they cannot migrate out
+            -- to the WHERE by accident, which is the shape of that bug.
+            FROM gigs g
+            LEFT JOIN (
+                SELECT w2.id AS waitlist_id, w2.gig_id, w2.artist_id,
+                       w2.created_at AS marked_at,
+                       a.name AS artist_name, a.artist_type, a.band_formats,
+                       a.styles, a.repertoire, a.city, a.state
+                  FROM gig_waitlist w2
+                  JOIN artists a ON a.id = w2.artist_id
+                 WHERE w2.source = :src
+                   AND (w2.offer_declined = 0 OR w2.offer_declined IS NULL)
+                   AND a.deleted_at IS NULL
+            ) w ON w.gig_id = g.id
             WHERE g.venue_id = :vid
-              AND w.source = :src
-              AND (w.offer_declined = 0 OR w.offer_declined IS NULL)
-              AND a.deleted_at IS NULL
               AND g.date >= :start
               AND g.date <= :end
               AND g.status != 'cancelled'
@@ -2089,7 +2116,7 @@ def get_venue_availability(venue_id: int, days: int = 400,
               -- belongs to a venue this user may see, so a filter asking
               -- the same question again would only be a place to get it
               -- wrong. `finalize` is what refuses to SEND for a draft.
-            ORDER BY g.date ASC, g.start_time ASC, w.id ASC
+            ORDER BY g.date ASC, g.start_time ASC, w.waitlist_id ASC
         """),
         {"vid": venue_id, "src": _bm.SOURCE_AVAILABILITY,
          "start": start, "end": end}
@@ -2110,6 +2137,35 @@ def get_venue_availability(venue_id: int, days: int = 400,
                 "available": [],
             }
             out.append(index[gid])
+        # A night nobody has answered arrives as ONE row with every `w.*`
+        # column NULL (the LEFT JOIN above). The gig is already in `out` by
+        # here, which is the point -- it shows with an empty `available`.
+        if r["waitlist_id"] is None:
+            continue
+        # 2026-11-21, the owner: *"clicking pick button, user needs which
+        # slot option...just add the same slot pulldown we use on the gig
+        # modal now, keep it consistent"*.
+        #
+        # The Line-up tab had no slot information at all, so it POSTed a
+        # pick with no `slot_id`, caught the 409 `vl.pick` answers with on a
+        # multi-slot night, and tried to ask from the error. That never
+        # worked: `apiPostSafe` throws `new Error(message)` and drops the
+        # structured `detail`, so the `slots` array never arrived and the
+        # venue just read *"This gig has 2 open slots ... Say which one."*
+        # as a dead-end alert.
+        #
+        # Same key and same shape as `roster_for_gig`'s, from the same
+        # matcher, so the dropdown on this screen and the one in the gig
+        # modal cannot disagree about which slots an act can play.
+        try:
+            _ms = _vl._open_slots_matching(db, gid, r["artist_id"])
+        except Exception as _e:
+            # A broken matcher must not empty the board: the venue would
+            # read that as nobody being available. The row renders without
+            # a dropdown and `vl.pick` still refuses an impossible slot.
+            logger.warning("[AVAIL] slot match failed gig=%s artist=%s: %s",
+                           gid, r["artist_id"], _e)
+            _ms = []
         index[gid]["available"].append({
             "waitlist_id": r["waitlist_id"],
             "artist_id": r["artist_id"],
@@ -2122,6 +2178,15 @@ def get_venue_availability(venue_id: int, days: int = 400,
             "marked_at": r["marked_at"],
             "is_preferred": bool(r["is_preferred"]),
             "already_on_this_gig": bool(r["already_on_this_gig"]),
+            "matching_slots": [{
+                "slot_id": _s["id"] if "id" in _s.keys() else _s.get("id"),
+                "slot_number": (_s["slot_number"] if "slot_number" in _s.keys()
+                                else _s.get("slot_number")),
+                "start_time": (_s["start_time"] if "start_time" in _s.keys()
+                               else _s.get("start_time")),
+                "end_time": (_s["end_time"] if "end_time" in _s.keys()
+                             else _s.get("end_time")),
+            } for _s in (_ms or [])],
         })
 
     return {
@@ -2129,6 +2194,10 @@ def get_venue_availability(venue_id: int, days: int = 400,
         "mode": _bm.mode_of(db, venue_id),
         "from": start, "to": end,
         "gig_count": len(out),
-        "artist_count": len({r["artist_id"] for r in rows}),
+        # Only real acts. The LEFT JOIN emits a NULL-artist row per empty
+        # night, and counting those would report a venue with ten silent
+        # dates as having an artist available.
+        "artist_count": len({r["artist_id"] for r in rows
+                             if r["artist_id"] is not None}),
         "gigs": out,
     }

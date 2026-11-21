@@ -27,9 +27,21 @@ def _user(uid):
     return types.SimpleNamespace(id=uid)
 
 
+def _soon(days=60):
+    import datetime as _dt
+    return (_dt.date.today() + _dt.timedelta(days=days)).isoformat()
+
+
 @pytest.fixture
 def picked(db, seed_entities):
-    """Venue 20 books its own line-up; a two-slot night; three acts available."""
+    """Venue 20 books its own line-up; a two-slot night; two acts available.
+
+    The date is ~60 days out rather than 2099: `get_venue_availability`
+    windows at `days=400` from the venue's own today, so a far-future
+    fixture date returns an EMPTY board and every assertion about the feed
+    would have been vacuous. Still comfortably future for the past-date
+    gates the pick tests rely on.
+    """
     db.execute(text("""
         INSERT INTO users (id, first_name, last_name, email, password_hash)
         VALUES (7, 'Pat', 'Picked', 'pat@t.test', 'h')"""))
@@ -47,8 +59,8 @@ def picked(db, seed_entities):
     db.execute(text("""
         INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
                           status, is_multi_slot, artist_type, is_draft)
-        VALUES (980, 20, '2099-08-01', '19:00', '23:00', 300, 'open', 1,
-                'Live Band', 0)"""))
+        VALUES (980, 20, :d, '19:00', '23:00', 300, 'open', 1,
+                'Live Band', 0)"""), {"d": _soon()})
     db.execute(text("""
         INSERT INTO gig_slots (id, gig_id, slot_number, start_time, end_time,
                                pay, status, artist_type)
@@ -178,8 +190,8 @@ def test_another_venues_pick_never_appears(db, picked, seed_entities):
     db.execute(text("""
         INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
                           status, is_multi_slot, artist_type, is_draft)
-        VALUES (981, 21, '2099-08-01', '19:00', '23:00', 300, 'open', 1,
-                'Live Band', 0)"""))
+        VALUES (981, 21, :d, '19:00', '23:00', 300, 'open', 1,
+                'Live Band', 0)"""), {"d": _soon()})
     db.execute(text("""
         INSERT INTO gig_slots (id, gig_id, slot_number, start_time, end_time,
                                pay, status, artist_type)
@@ -327,3 +339,263 @@ def test_the_bubble_state_machine_under_node():
         cwd=ROOT, capture_output=True, text=True, timeout=180)
     assert res.returncode == 0, res.stdout + res.stderr
     assert "FAIL" not in res.stdout, res.stdout
+
+
+# ── the Line-up tab needs the slots to offer a dropdown ───────────────────
+# 2026-11-21, the owner: *"clicking pick button, user needs which slot
+# option...just add the same slot pulldown we use on the gig modal now, keep
+# it consistent"*.
+#
+# `GET /api/venues/{id}/availability` carried no slot information, so the tab
+# POSTed a pick with no `slot_id`, caught the 409 `vl.pick` answers with, and
+# tried to ask from the error. That could never work: `apiPostSafe` throws
+# `new Error(message)` and discards the structured `detail`, so the `slots`
+# array never reached the page and the refusal read as a dead end.
+
+def test_the_availability_feed_names_the_slots_each_act_can_play(db, picked):
+    from backend.routes.waitlist import get_venue_availability
+    out = get_venue_availability(picked["venue"], user=_user(2), db=db)
+    gig = next(g for g in out["gigs"] if g["gig_id"] == picked["gig"])
+    acts = {a["artist_id"]: a for a in gig["available"]}
+    assert set(acts) == {picked["act"], picked["other"]}, sorted(acts)
+    for aid, a in acts.items():
+        got = [s["slot_id"] for s in a["matching_slots"]]
+        assert sorted(got) == [picked["slot1"], picked["slot2"]], (aid, got)
+        # The dropdown prints the number and the time, so both must travel.
+        for s in a["matching_slots"]:
+            assert s["slot_number"] in (1, 2), s
+            assert s["start_time"], s
+
+
+def test_a_filled_slot_drops_out_of_the_choices(db, picked):
+    """The dropdown must not offer a slot the server would refuse. Driven
+    through a real booking rather than by editing the status, so the
+    matcher's own definition of "open" is the one under test."""
+    db.execute(text("""UPDATE gig_slots SET status = 'booked', artist_id = 10
+                        WHERE id = :s"""), {"s": picked["slot1"]})
+    db.commit()
+    from backend.routes.waitlist import get_venue_availability
+    out = get_venue_availability(picked["venue"], user=_user(2), db=db)
+    gig = next(g for g in out["gigs"] if g["gig_id"] == picked["gig"])
+    for a in gig["available"]:
+        got = [s["slot_id"] for s in a["matching_slots"]]
+        assert got == [picked["slot2"]], (a["artist_id"], got)
+
+
+def test_the_two_screens_cannot_disagree_about_the_slots(db, picked):
+    """The Line-up tab's dropdown and the gig modal's must offer the same
+    slots -- they are the same decision. One matcher, asserted against each
+    other rather than trusted to stay in step."""
+    from backend.routes.waitlist import get_venue_availability
+    out = get_venue_availability(picked["venue"], user=_user(2), db=db)
+    gig = next(g for g in out["gigs"] if g["gig_id"] == picked["gig"])
+    tab = {a["artist_id"]: sorted(s["slot_id"] for s in a["matching_slots"])
+           for a in gig["available"]}
+
+    modal = {r["artist_id"]: sorted(s["slot_id"] for s in r["matching_slots"])
+             for r in vl.roster_for_gig(db, picked["gig"])}
+    assert tab == modal, ("the Line-up tab and the gig modal disagree: "
+                          "%s vs %s" % (tab, modal))
+
+
+def test_a_broken_matcher_does_not_empty_the_board(db, picked, monkeypatch):
+    """A venue reading an empty board concludes nobody is available. The row
+    renders without a dropdown instead, and `vl.pick` still refuses an
+    impossible slot."""
+    import backend.services.venue_lineup as _vlmod
+    monkeypatch.setattr(_vlmod, "_open_slots_matching",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    from backend.routes.waitlist import get_venue_availability
+    out = get_venue_availability(picked["venue"], user=_user(2), db=db)
+    gig = next(g for g in out["gigs"] if g["gig_id"] == picked["gig"])
+    assert len(gig["available"]) == 2, gig["available"]
+    assert all(a["matching_slots"] == [] for a in gig["available"])
+
+
+def test_the_lineup_tab_under_node():
+    """Drives tests/js/venue_lineup_dom.js, which runs the real module in
+    jsdom. It covers the dropdown, the single-slot shortcut, that the POST
+    carries what the venue CHOSE rather than the first option, and that
+    nothing reaches `window.prompt` any more.
+    """
+    import subprocess
+    res = subprocess.run(
+        ["node", os.path.join("tests", "js", "venue_lineup_dom.js")],
+        cwd=ROOT, capture_output=True, text=True, timeout=180)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "FAIL" not in res.stdout, res.stdout
+
+
+def test_finalize_and_pick_share_one_spacing():
+    """2026-11-21, the owner: *"Finalize Calendar button, make it have same
+    spacing as Pick button."*
+
+    Finalize carried no padding of its own and took whatever `.btn-primary`
+    gave it, while every row button set `5px 12px`. Declared once as `BTN`
+    rather than typed at each button -- the gig modal reached SIX different
+    inline paddings that way, and this file now has five buttons.
+    """
+    src = open(os.path.join(JS, "venue-lineup.js"), encoding="utf-8").read()
+    m = re.search(r"var BTN = '([^']*)'", src)
+    assert m, "venue-lineup.js no longer declares one button spacing"
+    assert "padding:" in m.group(1) and "font-size:" in m.group(1), m.group(1)
+
+    # Every button on the screen uses it, with ONE named exception: the gig
+    # header is a transparent full-width disclosure with `padding:0`, not a
+    # pill, and giving it a pill's padding would push the date off the row.
+    # Everything else -- Pick, Un-pick, Already booked, Finalize, Show More
+    # -- is counted, so adding a sixth without BTN fails here rather than
+    # looking very slightly wrong on screen.
+    buttons = re.findall(r"<button type=\"button\"(?:[^>]|\n)*?>", src)
+    assert len(buttons) >= 5, "%d buttons found" % len(buttons)
+    bad = [b[:100] for b in buttons
+           if "BTN" not in b and "lineup-gig-toggle" not in b]
+    assert not bad, ("these set their own spacing instead of BTN:\n  "
+                     + "\n  ".join(bad))
+
+    # And nothing re-types the literal, which is how they drift.
+    assert src.count("padding:5px 12px") == 1, (
+        "the spacing is written out more than once: %d times"
+        % src.count("padding:5px 12px"))
+
+
+# ── every upcoming night is on the board ──────────────────────────────────
+# 2026-11-21, the owner: *"lineup tab, all gigs should show here even if no
+# artists have marked available"*. The feed INNER JOINed the availability
+# rows, so a night nobody had answered did not exist on the one screen the
+# venue plans the month on -- and "nobody is free that Friday" could not be
+# told apart from "I never posted that Friday".
+
+def test_a_night_nobody_answered_is_still_on_the_board(db, picked):
+    db.execute(text("""
+        INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
+                          status, is_multi_slot, artist_type, is_draft)
+        VALUES (982, 20, :d, '19:00', '23:00', 250, 'open', 1,
+                'Live Band', 0)"""), {"d": _soon(70)})
+    db.execute(text("""
+        INSERT INTO gig_slots (id, gig_id, slot_number, start_time, end_time,
+                               pay, status, artist_type)
+        VALUES (9821, 982, 1, '19:00', '23:00', 250, 'open', 'Live Band')"""))
+    db.commit()
+
+    from backend.routes.waitlist import get_venue_availability
+    out = get_venue_availability(picked["venue"], user=_user(2), db=db)
+    ids = [g["gig_id"] for g in out["gigs"]]
+    assert 982 in ids, (
+        "a gig with no availability is missing from the board: %s" % ids)
+    quiet = next(g for g in out["gigs"] if g["gig_id"] == 982)
+    assert quiet["available"] == [], quiet["available"]
+    # It must still carry what the card renders.
+    assert quiet["open_slots"] == 1, quiet["open_slots"]
+    assert quiet["date"] and quiet["start_time"], quiet
+    # And the answered night is unharmed.
+    busy = next(g for g in out["gigs"] if g["gig_id"] == picked["gig"])
+    assert len(busy["available"]) == 2, busy["available"]
+
+
+def test_a_silent_night_does_not_inflate_the_artist_count(db, picked):
+    """The LEFT JOIN emits one NULL-artist row per empty night. Counting
+    those would tell a venue with ten silent dates that acts are available."""
+    from backend.routes.waitlist import get_venue_availability
+    before = get_venue_availability(picked["venue"], user=_user(2),
+                                    db=db)["artist_count"]
+    db.execute(text("""
+        INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
+                          status, is_multi_slot, artist_type, is_draft)
+        VALUES (983, 20, :d, '19:00', '23:00', 250, 'open', 1,
+                'Live Band', 0)"""), {"d": _soon(75)})
+    db.commit()
+    after = get_venue_availability(picked["venue"], user=_user(2),
+                                   db=db)["artist_count"]
+    assert after == before, (
+        "an empty night changed the artist count: %s -> %s" % (before, after))
+
+
+def test_a_declined_act_does_not_take_its_night_with_it(db, picked):
+    """The act's own filters had to move INTO the join condition. Left in the
+    WHERE they would drop the whole GIG -- the clause meant to drop one act
+    taking the night with it, which is the shape of bug this join creates.
+    """
+    db.execute(text("""
+        INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
+                          status, is_multi_slot, artist_type, is_draft)
+        VALUES (984, 20, :d, '19:00', '23:00', 250, 'open', 1,
+                'Live Band', 0)"""), {"d": _soon(80)})
+    db.execute(text("""
+        INSERT INTO gig_slots (id, gig_id, slot_number, start_time, end_time,
+                               pay, status, artist_type)
+        VALUES (9841, 984, 1, '19:00', '23:00', 250, 'open', 'Live Band')"""))
+    db.execute(text("""
+        INSERT INTO gig_waitlist (id, gig_id, artist_id, source, position,
+                                  offer_declined)
+        VALUES (995, 984, 12, :src, 0, 1)"""),
+        {"src": bm.SOURCE_AVAILABILITY})
+    db.commit()
+    from backend.routes.waitlist import get_venue_availability
+    out = get_venue_availability(picked["venue"], user=_user(2), db=db)
+    gig = next((g for g in out["gigs"] if g["gig_id"] == 984), None)
+    assert gig is not None, (
+        "the night vanished because its only act had declined")
+    assert gig["available"] == [], gig["available"]
+
+
+def test_a_tombstoned_act_does_not_take_its_night_with_it(db, picked):
+    """Same trap, the other filter."""
+    db.execute(text("""
+        INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
+                          status, is_multi_slot, artist_type, is_draft)
+        VALUES (985, 20, :d, '19:00', '23:00', 250, 'open', 1,
+                'Live Band', 0)"""), {"d": _soon(85)})
+    db.execute(text("""
+        INSERT INTO gig_slots (id, gig_id, slot_number, start_time, end_time,
+                               pay, status, artist_type)
+        VALUES (9851, 985, 1, '19:00', '23:00', 250, 'open', 'Live Band')"""))
+    db.execute(text("""
+        INSERT INTO artists (id, user_id, name, city, state, deleted_at)
+        VALUES (99, NULL, 'Gone Act', 'Nashville', 'TN', '2026-01-01')"""))
+    db.execute(text("""
+        INSERT INTO gig_waitlist (id, gig_id, artist_id, source, position)
+        VALUES (996, 985, 99, :src, 0)"""), {"src": bm.SOURCE_AVAILABILITY})
+    db.commit()
+    from backend.routes.waitlist import get_venue_availability
+    out = get_venue_availability(picked["venue"], user=_user(2), db=db)
+    gig = next((g for g in out["gigs"] if g["gig_id"] == 985), None)
+    assert gig is not None, (
+        "the night vanished because its only act was tombstoned")
+    assert gig["available"] == [], gig["available"]
+
+
+def test_a_cancelled_night_is_still_off_the_board(db, picked):
+    """Widening the join must not widen the WHERE. A cancelled date has
+    nothing to pick for."""
+    db.execute(text("UPDATE gigs SET status = 'cancelled' WHERE id = :g"),
+               {"g": picked["gig"]})
+    db.commit()
+    from backend.routes.waitlist import get_venue_availability
+    out = get_venue_availability(picked["venue"], user=_user(2), db=db)
+    assert picked["gig"] not in {g["gig_id"] for g in out["gigs"]}
+
+
+def test_a_past_night_is_still_off_the_board(db, picked):
+    db.execute(text("""
+        INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
+                          status, is_multi_slot, artist_type, is_draft)
+        VALUES (986, 20, :d, '19:00', '23:00', 250, 'open', 1,
+                'Live Band', 0)"""), {"d": _soon(-10)})
+    db.commit()
+    from backend.routes.waitlist import get_venue_availability
+    out = get_venue_availability(picked["venue"], user=_user(2), db=db)
+    assert 986 not in {g["gig_id"] for g in out["gigs"]}
+
+
+def test_another_venues_night_is_not_on_this_board(db, picked):
+    """The join widened; the venue filter did not."""
+    db.execute(text("""
+        INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
+                          status, is_multi_slot, artist_type, is_draft)
+        VALUES (987, 21, :d, '19:00', '23:00', 250, 'open', 1,
+                'Live Band', 0)"""), {"d": _soon(90)})
+    db.commit()
+    from backend.routes.waitlist import get_venue_availability
+    out = get_venue_availability(picked["venue"], user=_user(2), db=db)
+    assert 987 not in {g["gig_id"] for g in out["gigs"]}

@@ -65,17 +65,26 @@ const GIG = {
   title: 'Saturday Night', pay: 400, artist_type: 'Live Band',
   is_multi_slot: true, open_slots: 2,
   available: [
+    // One matching slot: a plain Pick that carries the slot id.
     { waitlist_id: 1, artist_id: 310, artist_name: 'Headline Act',
       artist_type: 'Live Band', band_formats: 'Full Band',
       repertoire: 'Originals', styles: 'Rock', city: 'Shawnee',
-      state: 'OK', is_preferred: true, already_on_this_gig: false },
+      state: 'OK', is_preferred: true, already_on_this_gig: false,
+      matching_slots: [{ slot_id: 951, slot_number: 2,
+                         start_time: '21:30', end_time: '23:00' }] },
+    // TWO matching slots: the dropdown, which is what the owner asked for.
     { waitlist_id: 2, artist_id: 311, artist_name: 'Opening Act',
       artist_type: 'Live Band', band_formats: 'Duo,Trio',
       repertoire: 'Covers', styles: 'Rock', city: 'Shawnee',
-      state: 'OK', is_preferred: false, already_on_this_gig: false },
+      state: 'OK', is_preferred: false, already_on_this_gig: false,
+      matching_slots: [{ slot_id: 950, slot_number: 1,
+                         start_time: '20:00', end_time: '21:00' },
+                       { slot_id: 951, slot_number: 2,
+                         start_time: '21:30', end_time: '23:00' }] },
     { waitlist_id: 3, artist_id: 312, artist_name: 'Booked Already',
       artist_type: 'Live Band', band_formats: 'Full Band',
-      styles: 'Rock', is_preferred: false, already_on_this_gig: true },
+      styles: 'Rock', is_preferred: false, already_on_this_gig: true,
+      matching_slots: [] },
   ],
 };
 
@@ -114,7 +123,8 @@ console.log('— the board renders what is available —');
   check('and says how many acts are behind it',
         /3 available/.test(collapsed));
   check('with a control that says what it does',
-        /Show acts/.test(collapsed));
+        /Show Act\(s\)/.test(collapsed),
+        'the header control no longer names its action');
 
   openNight(w, doc, 900);
   const html = doc.getElementById('lineupBody').innerHTML;
@@ -124,13 +134,18 @@ console.log('— the board renders what is available —');
         && html.includes('Rock'));
   check('an act already booked cannot be picked',
         /Already booked/.test(html));
-  check('...and its button is disabled',
-        [...doc.querySelectorAll('.lineup-pick-btn')]
-          .some(b => b.dataset.artist === '312' && b.disabled));
+  check('...and gets no pick control at all',
+        ![...doc.querySelectorAll('.lineup-pick-btn')]
+          .some(b => b.dataset.artist === '312'),
+        'a clickable Pick was rendered for an act already on the gig');
   check('a preferred act is marked', html.includes('your artist'));
   check('nothing was POSTed by rendering', calls.post.length === 0);
   check('it says nothing has gone out',
         /nothing is sent until you press Finalize/i.test(html));
+  check('and the empty bar names the nights and how many have acts',
+        /1 upcoming night, 1 with acts available/
+          .test(html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ')),
+        html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').slice(0, 160));
 }
 
 console.log('\n— picking sends nothing to an artist —');
@@ -182,10 +197,215 @@ console.log('\n— a picked act reads as picked, and NOT SENT —');
   check('the row says PICKED — NOT SENT', html.includes('PICKED')
         && /NOT SENT/.test(html));
   check('and offers Un-pick', html.includes('Un-pick'));
-  check('the bar counts it', /1 act picked/.test(html));
+  /* 2026-11-21, the owner: *"this is lame...highlight the numbers. 1 act
+     picked across 10 nights, show the number here of total nights
+     available."* */
+  const barText = html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  check('the bar counts the picks', /1 act picked/.test(barText), barText.slice(0, 160));
+  check('and says how many nights there are in total',
+        /across 1 of 1 night/.test(barText), barText.slice(0, 200));
+  check('the figures are visually lifted out of the sentence',
+        (html.match(/font-weight:800/g) || []).length >= 3,
+        (html.match(/font-weight:800/g) || []).length + ' highlighted');
+  check('the hint below does not repeat the total',
+        !/nights have acts available/.test(barText), barText.slice(0, 200));
   check('the bar repeats that nothing has gone out',
         /Nothing has gone out/i.test(html));
   check('Finalize is offered', !!doc.getElementById('lineupFinalizeBtn'));
+}
+
+console.log('\n— the bar separates nights picked from nights available —');
+{
+  /* The single-gig fixture renders "1 of 1", which cannot tell the two
+     numbers apart: a bar printing the PICKED count twice would read exactly
+     the same. Three available, one picked. */
+  const three = { venue_id: 900, mode: 'venue_books', gig_count: 3,
+    gigs: [900, 901, 902].map((id, i) => Object.assign({}, GIG, {
+      gig_id: id, date: '2099-06-0' + (1 + i),
+    })) };
+  const picks = {
+    venue_id: 900, gig_count: 1, pick_count: 1, draft_gig_count: 0,
+    gigs: [{ gig_id: 900, date: '2099-06-01', is_draft: false,
+             picks: [{ artist_id: 310, artist_name: 'Headline Act' }] }],
+  };
+  const { w, doc } = build(three, picks);
+  w.gfLineup.init();
+  await w.gfLineup.load();
+  await sleep();
+  const txt = doc.getElementById('lineupBody').innerHTML
+    .replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  check('one act picked, one night of three',
+        /1 act picked across 1 of 3 nights/.test(txt), txt.slice(0, 200));
+  check('it still says nothing has gone out',
+        /Nothing has gone out yet/.test(txt));
+}
+
+{
+  // And with nothing picked at all, the total is still offered -- that is
+  // the number telling the venue how much there is to do.
+  const three = { venue_id: 900, mode: 'venue_books', gig_count: 3,
+    gigs: [900, 901, 902].map((id, i) => Object.assign({}, GIG, {
+      gig_id: id, date: '2099-06-0' + (1 + i),
+    })) };
+  const { w, doc } = build(three, NO_PICKS);
+  w.gfLineup.init();
+  await w.gfLineup.load();
+  await sleep();
+  const txt = doc.getElementById('lineupBody').innerHTML
+    .replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  check('an untouched board names the three nights waiting',
+        /3 upcoming nights, 3 with acts available/.test(txt),
+        txt.slice(0, 200));
+}
+
+console.log('\n— a night nobody has answered is still on the board —');
+{
+  /* 2026-11-21, the owner: *"lineup tab, all gigs should show here even if
+     no artists have marked available"*. The feed used to INNER JOIN the
+     availability rows, so a silent night did not exist on the one screen
+     the venue plans the month on -- and "nobody is free that Friday" was
+     indistinguishable from "I never posted that Friday". */
+  const mixed = { venue_id: 900, mode: 'venue_books', gig_count: 3, gigs: [
+    Object.assign({}, GIG, { gig_id: 900, date: '2099-06-01' }),
+    { gig_id: 901, date: '2099-06-08', start_time: '20:00',
+      title: 'Quiet Night', is_multi_slot: true, open_slots: 2,
+      available: [] },
+    { gig_id: 902, date: '2099-06-15', start_time: '20:00',
+      title: 'Also Quiet', is_multi_slot: true, open_slots: 1,
+      available: [] },
+  ] };
+  const { w, doc } = build(mixed, NO_PICKS);
+  w.gfLineup.init();
+  await w.gfLineup.load();
+  await sleep();
+
+  const cards = [...doc.querySelectorAll('.lineup-gig')];
+  check('every night is on the board, answered or not', cards.length === 3,
+        cards.length + ' cards');
+  check('including the silent ones by name',
+        /Quiet Night/.test(doc.getElementById('lineupBody').textContent)
+        && /Also Quiet/.test(doc.getElementById('lineupBody').textContent));
+
+  const quiet = cards.find(c => c.dataset.gig === '901');
+  const qtxt = quiet.textContent.replace(/\s+/g, ' ');
+  check('a silent night says so rather than printing a zero',
+        /Nobody available yet/.test(qtxt) && !/0 available/.test(qtxt), qtxt);
+  check('and still names its open slots', /2 open slots/.test(qtxt), qtxt);
+  check('it offers no control that would open onto nothing',
+        !quiet.querySelector('.lineup-gig-toggle'),
+        'a silent night has a disclosure button');
+  check('saying what it is waiting for instead',
+        /Waiting on artists/.test(qtxt), qtxt);
+
+  const busy = cards.find(c => c.dataset.gig === '900');
+  check('the answered night still has its control',
+        !!busy.querySelector('.lineup-gig-toggle'));
+
+  const bar = doc.getElementById('lineupFinalizeBar').textContent
+    .replace(/\s+/g, ' ');
+  check('the bar separates the board from the part with acts on it',
+        /3 upcoming nights, 1 with acts available/.test(bar), bar);
+}
+
+{
+  // Every night silent: the hint must not tell the venue to click and pick.
+  const silent = { venue_id: 900, mode: 'venue_books', gig_count: 1, gigs: [
+    { gig_id: 901, date: '2099-06-08', start_time: '20:00',
+      title: 'Quiet Night', is_multi_slot: true, open_slots: 2,
+      available: [] },
+  ] };
+  const { w, doc } = build(silent, NO_PICKS);
+  w.gfLineup.init();
+  await w.gfLineup.load();
+  await sleep();
+  const txt = doc.getElementById('lineupBody').textContent.replace(/\s+/g, ' ');
+  check('the board still lists the night', /Quiet Night/.test(txt), txt.slice(0, 160));
+  check('and does not tell the venue to pick from nobody',
+        !/Click a night to see who/.test(txt), txt.slice(0, 200));
+  check('it says what it is waiting on',
+        /Nobody has marked themselves available yet/.test(txt), txt.slice(0, 200));
+}
+
+{
+  // The genuinely empty board -- no dates at all -- is a different sentence.
+  const none = { venue_id: 900, mode: 'venue_books', gig_count: 0, gigs: [] };
+  const { w, doc } = build(none, NO_PICKS);
+  w.gfLineup.init();
+  await w.gfLineup.load();
+  await sleep();
+  const txt = doc.getElementById('lineupBody').textContent;
+  check('no dates at all reads as no dates, not as nobody available',
+        /No upcoming dates on your calendar/.test(txt), txt.slice(0, 200));
+}
+
+console.log('\n— the slot is chosen on the row, never from an error —');
+{
+  /* 2026-11-21, the owner: *"clicking pick button, user needs which slot
+     option"*, then *"just add the same slot pulldown we use on the gig modal
+     now, keep it consistent"*.
+     The old path POSTed with no slot, caught `vl.pick`'s 409 and tried to
+     ask from the error. It could never work: `apiPostSafe` throws
+     `new Error(message)` and drops the structured detail, so the slots
+     array never arrived and the venue read the refusal as a dead end. */
+  const { w, calls, doc } = build(AVAIL, NO_PICKS);
+  w.gfLineup.init();
+  await w.gfLineup.load();
+  await sleep();
+  openNight(w, doc, 900);
+
+  // One matching slot -> a plain Pick that already knows the slot.
+  const one = [...doc.querySelectorAll('.lineup-pick-btn')]
+    .find(b => b.dataset.artist === '310');
+  check('a single-slot act gets a plain Pick', one && one.textContent === 'Pick');
+  check('and it carries the slot id', one.dataset.slot === '951',
+        one.dataset.slot);
+  one.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  await sleep(); await sleep();
+  check('the POST carries that slot, so the 409 never fires',
+        calls.post.length === 1 && calls.post[0].body.slot_id === 951,
+        JSON.stringify(calls.post));
+
+  // Two matching slots -> the dropdown.
+  const { w: w2, calls: c2, doc: d2 } = build(AVAIL, NO_PICKS);
+  w2.gfLineup.init();
+  await w2.gfLineup.load();
+  await sleep();
+  openNight(w2, d2, 900);
+  const sel = d2.getElementById('lineupSlot_900_311');
+  check('a multi-slot act gets the pulldown', !!sel);
+  check('with one option per matching slot',
+        sel && sel.options.length === 2, sel && sel.options.length);
+  check('naming the slot and its time',
+        /Slot 1/.test(sel.options[0].textContent)
+        && /8:00 PM/.test(sel.options[0].textContent),
+        sel.options[0].textContent);
+
+  const two = [...d2.querySelectorAll('.lineup-pick-btn')]
+    .find(b => b.dataset.artist === '311');
+  check('its Pick has no hardcoded slot', !two.dataset.slot);
+  // The venue chooses the SECOND one -- the default would pass by accident.
+  sel.value = '951';
+  two.dispatchEvent(new w2.MouseEvent('click', { bubbles: true }));
+  await sleep(); await sleep();
+  check('the POST carries what the venue chose, not the first option',
+        c2.post.length === 1 && c2.post[0].body.slot_id === 951,
+        JSON.stringify(c2.post));
+
+  check('nothing used window.prompt', c2.prompt === undefined);
+}
+
+{
+  // An act matching NO open slot: say so rather than offer a Pick the
+  // server would refuse. Same sentence as the gig modal's.
+  const { w, doc } = build(AVAIL, NO_PICKS);
+  w.gfLineup.init();
+  await w.gfLineup.load();
+  await sleep();
+  openNight(w, doc, 900);
+  const row = [...doc.querySelectorAll('.lineup-act')]
+    .find(r => r.dataset.artist === '312');
+  check('an act with no matching slot is told so, not offered a Pick',
+        /Already booked/.test(row.textContent), row.textContent.trim());
 }
 
 console.log('\n— twenty at a time, same as the modal —');
@@ -256,7 +476,7 @@ console.log('\n— the nights are separated and scannable —');
         doc.querySelector('.lineup-gig-toggle')
           .getAttribute('aria-expanded') === 'true');
   check('the screen says how to use it',
-        /Click a night to see who/.test(
+        /Click a night to see who is available/.test(
           doc.getElementById('lineupBody').textContent));
 }
 
