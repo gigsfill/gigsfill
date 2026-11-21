@@ -8,6 +8,30 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-21c (a sweep for the bug CLASS: four silent no-ops found and fixed):**
+
+  > *"seems like i bring something up and you say yeah that's messed up...let's find all that now and fix."*
+
+  Fair, and the pattern is real: nearly everything reported this week shares one shape — **the code looks like it does something and silently does nothing.** So rather than waiting for the next report, eight sweeps were run over the whole tree. Four found something.
+
+  **1. "Upload Contract PDF" was a dead button.** The file input in the gig modal's `venue_awaiting_contract` row calls `window._uploadVenueGigPdf`; `venue.create-gigs.js`'s own callback carries a comment saying the work is *"handled via `_uploadVenueGigPdf`"*; `POST /api/venues/{vid}/gigs/{gid}/upload-gig-pdf` exists and works. **Nothing defined the function.** A venue picked a PDF and nothing happened — silently, because the call site guards with `window._uploadVenueGigPdf &&`. Written now, reporting into the `#venueGigPdfStatus` div the markup has always rendered and nothing had ever written to, and surfacing FastAPI's own `detail` when the endpoint refuses. Latent rather than reported: no slot is in that state today — the blank-page deref on the artist calendar was latent for a day too.
+
+  **2. The artist editor's incomplete-profile gate was invisible.** `artist.edit.js` calls `lockPage(true)` and `startBlink()` whenever a Live Band profile lacks Lineup, Repertoire or Styles, adding `.page-locked` to `<body>` and flashing `.blink` on the lineup block every 800ms. **Neither class had a single CSS rule, on any page.** So the "forcing function" the 2026-11-19 changelog describes — *"each will find the block blinking and the page locked on their next visit until they answer"* — did nothing: the artist saw an ordinary page that silently refused to save. Same complaint the owner raised about the Tribute box, same root cause. Both classes now style the block: an amber outline and a sentence naming what to finish.
+
+  **3. Two account-deletion emails mailed literal braces.** When an artist deletes their account, each affected venue got an email containing the text `{{artists_block}}`; when a venue deletes theirs, each artist got a link ending `open_gig={{gig_id}}` — a button that could only fail. Both supplied now, and `artists_block` is the useful part of that email anyway: a multi-slot night loses one act, and the venue needs to see who is still on the date. (`{{pays_label}}` looked broken too and was not — it sits inside a `{{#pays_venue}}` section that collapses. The sweep RENDERS each body rather than reading it, which is what told the two apart.)
+
+  **4. `backend/routes/scheduler.py` was a stale twin.** 3,218 lines, a copy of the live `backend/scheduler.py`, imported by nothing — and **50 lines behind it**, still holding the pre-2026-11-20 pay logic that printed "$0" for an unpriced gig and mailed "$TBD" without stripping the dollar sign. Deleted. A dead copy of a live file is the exact trap this codebase keeps setting for itself; CLAUDE.md already warns about `switchTab` being duplicated per page, and about a local copy of an access gate being *"correct exactly until the real one is tightened."*
+
+  ### What the sweeps found nothing in
+
+  Recorded so the next sweep starts further along. **`**` exponentiation across the backend**: 24 hits, every one the haversine formula — the missing-comma splat exists nowhere else (and that formula is written out ten separate times, which is its own smell). **`.get()` on a raw `sqlite3.Row`**: two hits, both false positives where a name was reused in a large function and the real row came from `.mappings()`; a scope-blind first version of that sweep reported 56. **User-id-as-side comparisons**: clean outside the message paths already fixed. **SQL asking for the time**: five sites remain where UTC `date('now')` meets a venue-local gig date, all boundary-only — the open-gig digest loses *tonight's* gigs after about 4pm Pacific, `apply_card_to_open_gigs` skips tonight's gig when re-pricing, and `has_completed_gig` lets a venue rate an act a few hours early. Logged, not fixed: the severe instance of that class was the artist warning on venue suspension, and that one is done.
+
+  ### The sweeps are tests now
+
+  `tests/test_no_silent_no_ops.py` runs four of them on every suite run: a `window.X()` call with no definition anywhere, `.page-locked` / `.blink` losing their CSS, any literal-dict sender whose rendered body still contains braces, and the scheduler twin coming back. Each was verified by reintroducing its bug and watching the sweep fail. The `window.X()` sweep needed the shared comment stripper first — it found `window.X()` inside the comment explaining how the sweep works, which is the **eighth** time a check in this repo has matched its own prose.
+
+  Doc sections updated: this changelog.
+
 - **2026-11-21b (one settlement email, and the review ask moved into the slot rows):**
 
   > *"payment happened! venue got two emails, only need the final payment processed one... erase 1, so it doesn't send. 2, let's remove the Rate Fridays Past button, and instead put the Rate Fridays Past in the Slot area. Slot 1 Fridays Past Rate Artist 7:00 PM – 9:00 PM $5.00...keep this simple.....then, on the artist emails saying payment is on the way, let's add the Rate Venue button in here too!"*
