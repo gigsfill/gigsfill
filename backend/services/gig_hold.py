@@ -521,11 +521,10 @@ def respond_to_hold_offer(db, token: str, action: str, slot_id: Optional[int] = 
         # time-overlap is already checked above (gate #1) and Stripe
         # Connect is checked immediately above.
         try:
-            # Ban
-            if db.execute(
-                text("SELECT 1 FROM venue_artist_bans WHERE venue_id=:vid AND artist_id=:aid"),
-                {"vid": gate_venue_id, "aid": row["artist_id"]}
-            ).first():
+            # Ban -- one gate (2026-11-21), see services/venue_bans for
+            # why there is no longer a copy of this SELECT here.
+            from backend.services.venue_bans import is_banned as _is_banned
+            if _is_banned(db, gate_venue_id, row["artist_id"]):
                 db.commit()
                 return {"ok": False, "message":
                     "You are not permitted to book at this venue."}
@@ -2458,11 +2457,9 @@ def _book_one_series_pick(db, gig_id: int, slot_id: int, artist_id: int,
     # ban / W-9 / blackout / time-overlap — they're per-pick correct
     # and don't depend on within-batch state.
     try:
-        # Ban check
-        if db.execute(
-            text("SELECT 1 FROM venue_artist_bans WHERE venue_id=:vid AND artist_id=:aid"),
-            {"vid": gig["venue_id"], "aid": artist_id}
-        ).first():
+        # Ban check -- one gate; see services/venue_bans.
+        from backend.services.venue_bans import is_banned as _is_banned
+        if _is_banned(db, gig["venue_id"], artist_id):
             return False, "You are not permitted to book at this venue.", None
         # W-9 if required by venue (calendar-year)
         _w9 = db.execute(

@@ -454,11 +454,11 @@ def get_gig_modal_data(
         if a_row:
             artist_data = dict(a_row)
 
-        # Ban check
-        ban = db.execute(text(
-            "SELECT 1 FROM venue_artist_bans WHERE venue_id=:vid AND artist_id=:aid"),
-            {"vid": gig["venue_id"], "aid": viewer_id}).first()
-        is_banned = bool(ban)
+        # Ban check -- one gate; see services/venue_bans. A READ here, not
+        # a block: this payload tells the modal what to draw, and the
+        # enforcing gates live on the doors.
+        from backend.services.venue_bans import is_banned as _is_banned
+        is_banned = _is_banned(db, gig["venue_id"], viewer_id)
 
         # W-9 standing at this venue. Same helper the booking precheck and
         # the preferred-approved email read, so all three agree with the

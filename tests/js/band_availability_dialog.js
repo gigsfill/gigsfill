@@ -266,3 +266,75 @@ const SOLO = {
 
   if (!failed) console.log('\nALL PASS');
 })();
+
+/* ── the api helpers keep the structured half of an error ─────────────── */
+/* 2026-11-21: `apiPostSafe` threw `new Error(message)` and discarded the
+ * rest, so a caller could not act on a structured FastAPI detail.
+ * `venue-lineup.js` tried -- it caught the 409 that answers an ambiguous
+ * pick with `{detail: {message, slots: [...]}}` and read `e.detail`, which
+ * was always undefined. Its slot question was unreachable for as long as it
+ * existed. Both helper files are fixed, because `api-globals.js`'s own
+ * header promises they behave the same. */
+(async () => {
+  const api = fs.readFileSync(
+    path.resolve(__dirname, '../../app/static/js/api-globals.js'), 'utf8');
+  const esm = fs.readFileSync(
+    path.resolve(__dirname, '../../app/static/js/api.js'), 'utf8');
+
+  for (const [name, src] of [['api-globals.js', api], ['api.js', esm]]) {
+    ok(name + ': the Error carries the parsed detail',
+       /err\.detail\s*=\s*read\.detail/.test(src), 'no detail on the Error');
+    ok(name + ': and the status, so a caller need not parse the message',
+       /err\.status\s*=\s*res\.status/.test(src));
+    ok(name + ': no throw site builds a bare Error from the message',
+       !/const msg = await _readError[^;]*;\s*\n\s*throw new Error\(msg\)/.test(src),
+       'a helper still discards the detail');
+  }
+
+  /* Driven in jsdom, not just read: a regex would pass on a function that
+     assigns `err.detail` and never throws it. The module touches the DOM at
+     load (`_injectPayHoverCss`), so a hand-rolled stub is not enough. */
+  const { JSDOM } = require('jsdom');
+  const dom = new JSDOM('<!doctype html><html><body></body></html>', {
+    url: 'http://localhost/app/venue-create-gigs.html?venue_id=20',
+    runScripts: 'outside-only', pretendToBeVisual: true,
+  });
+  const w = dom.window;
+  w.fetch = async () => ({
+    ok: false, status: 409, statusText: 'Conflict',
+    headers: { get: () => 'application/json' },
+    json: async () => ({ detail: { message: 'Say which one.',
+                                   slots: [{ slot_id: 950 },
+                                           { slot_id: 951 }] } }),
+    text: async () => '',
+  });
+  w.eval(api);
+
+  let caught = null;
+  try { await w.apiPostSafe('/api/x', {}); } catch (e) { caught = e; }
+  ok('a structured 409 reaches the caller with its slots',
+     caught && caught.detail && Array.isArray(caught.detail.slots)
+     && caught.detail.slots.length === 2,
+     caught && JSON.stringify(caught.detail));
+  ok('and the message is still the sentence a person reads',
+     caught && caught.message === 'Say which one.', caught && caught.message);
+  ok('and the status rides along',
+     caught && caught.status === 409, caught && caught.status);
+
+  /* A STRING detail still behaves as it always did -- that is the common
+     case and the one every existing caller reads as `e.message`. */
+  w.fetch = async () => ({
+    ok: false, status: 403, statusText: 'Forbidden',
+    headers: { get: () => 'application/json' },
+    json: async () => ({ detail: 'You have a blackout on this date.' }),
+    text: async () => '',
+  });
+  let plain = null;
+  try { await w.apiGetSafe('/api/y'); } catch (e) { plain = e; }
+  ok('a plain string detail is unchanged for every existing caller',
+     plain && plain.message === 'You have a blackout on this date.',
+     plain && plain.message);
+  ok('and is offered as the detail too, rather than null',
+     plain && plain.detail === 'You have a blackout on this date.',
+     plain && JSON.stringify(plain.detail));
+})();

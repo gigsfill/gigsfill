@@ -1649,12 +1649,8 @@ def send_pair_message(request: Request, venue_id: int, artist_id: int,
 
     # A banned artist is not someone the venue is deciding about any more, and
     # the ban exists so they cannot reach it. Refused in both directions.
-    banned = db.execute(
-        text("""SELECT 1 FROM venue_artist_bans
-                 WHERE venue_id = :vid AND artist_id = :aid"""),
-        {"vid": venue_id, "aid": artist_id}
-    ).first()
-    if banned:
+    from backend.services.venue_bans import is_banned as _is_banned
+    if _is_banned(db, venue_id, artist_id):
         raise HTTPException(409, "This conversation is closed.")
 
     res = db.execute(

@@ -54,6 +54,19 @@
   min-width: 0;
 }
 
+/* The third tier, and the last (2026-11-21). A chip inside a dense slot row
+   -- an ✕, "Message", "Rate Artist", "Settle Door" -- where `-sm` would set
+   the row's height. Three NAMED tiers is not the problem this file exists to
+   fix; six anonymous inline paddings was. */
+._gig-btn-xs {
+  font-size: 0.72rem;
+  padding: 2px 8px;
+  border-radius: 4px;
+  flex: 0 0 auto;
+  min-width: 0;
+  font-weight: 600;
+}
+
 ._gig-btn-primary {
   background: linear-gradient(135deg, #8b5cf6, #06b6d4);
   color: #fff;
@@ -93,6 +106,35 @@
 ._gig-btn-ghost:hover {
   background: rgba(255,255,255,0.06);
   color: #e5e7eb;
+  transform: translateY(-1px);
+}
+
+/* Countersign. Blue rather than the primary gradient because it is the one
+   button in this modal that completes a BOOKING -- it had hand-rolled
+   #3b82f6 inline since long before these classes existed, and converting it
+   to `_gig-btn-primary` would have repainted a money action as a side
+   effect of a spacing fix (2026-11-21). */
+._gig-btn-blue {
+  background: #3b82f6;
+  color: #fff;
+  border: 1px solid #3b82f6;
+  font-weight: 600;
+}
+._gig-btn-blue:hover {
+  background: #2563eb;
+  border-color: #2563eb;
+  transform: translateY(-1px);
+}
+
+/* Amber means "you have money to settle here" in this modal -- the door
+   settlement and re-lineup chips, and the post-gig Rate Artist prompt. */
+._gig-btn-amber {
+  background: rgba(245,158,11,0.10);
+  color: #fbbf24;
+  border: 1px solid rgba(245,158,11,0.35);
+}
+._gig-btn-amber:hover {
+  background: rgba(245,158,11,0.20);
   transform: translateY(-1px);
 }
 

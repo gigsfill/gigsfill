@@ -1798,11 +1798,8 @@ def countersign_contract(contract_id: int, data: dict, request: Request, user=De
     _art_id_for_ban = contract.get("artist_id")
     if _art_id_for_ban:
         try:
-            _ban_row = db.execute(
-                text("SELECT 1 FROM venue_artist_bans WHERE venue_id = :vid AND artist_id = :aid LIMIT 1"),
-                {"vid": contract["venue_id"], "aid": _art_id_for_ban}
-            ).first()
-            if _ban_row:
+            from backend.services.venue_bans import is_banned as _is_banned
+            if _is_banned(db, contract["venue_id"], _art_id_for_ban):
                 # Return the contract to draft state so the venue can
                 # explicitly cancel it via the normal flow, and refuse
                 # the countersign action loudly rather than silently

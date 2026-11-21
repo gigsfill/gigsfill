@@ -3001,10 +3001,11 @@ def _run_prebooking_checks(db, gig_id: int, artist_id: int, venue_id: int,
     """
     from sqlalchemy import text as _t
 
-    # 1. Ban check — always blocks
-    if db.execute(_t("SELECT 1 FROM venue_artist_bans WHERE venue_id=:vid AND artist_id=:aid"),
-                  {"vid": venue_id, "aid": artist_id}).first():
-        raise HTTPException(403, "BANNED: You are not permitted to book at this venue.")
+    # 1. Ban check — always blocks. One gate (2026-11-21): there were nine
+    #    copies of this SELECT, and a local copy of a gate is correct exactly
+    #    until the real one is tightened.
+    from backend.services.venue_bans import block_if_banned as _block_banned
+    _block_banned(db, venue_id, artist_id)
 
     # 2. Blast token / preferred check
     gig_token = db.execute(_t("SELECT radius_blast_token FROM gigs WHERE id=:gid"),
@@ -3340,13 +3341,9 @@ def book_gig(
         or (gig_token_row and gig_token_row["radius_blast_token"] is not None)
     )
 
-    # Ban check — always blocks, even on blast
-    is_banned = db.execute(
-        text("SELECT 1 FROM venue_artist_bans WHERE venue_id = :vid AND artist_id = :aid"),
-        {"vid": gig["venue_id"], "aid": artist_id}
-    ).first()
-    if is_banned:
-        raise HTTPException(403, "BANNED: You are not permitted to book at this venue.")
+    # Ban check — always blocks, even on blast. One gate; see venue_bans.
+    from backend.services.venue_bans import block_if_banned as _block_banned
+    _block_banned(db, gig["venue_id"], artist_id)
 
     if not token_valid:
         pref = db.execute(
@@ -6219,13 +6216,9 @@ def book_slot(
         )
         or (slot_gig_token_row and slot_gig_token_row["radius_blast_token"] is not None)
     )
-    # Ban check — always blocks, even on blast
-    is_banned_slot = db.execute(
-        text("SELECT 1 FROM venue_artist_bans WHERE venue_id = :vid AND artist_id = :aid"),
-        {"vid": gig["venue_id"], "aid": artist_id}
-    ).first()
-    if is_banned_slot:
-        raise HTTPException(403, "BANNED: You are not permitted to book at this venue.")
+    # Ban check — always blocks, even on blast. One gate; see venue_bans.
+    from backend.services.venue_bans import block_if_banned as _block_banned
+    _block_banned(db, gig["venue_id"], artist_id)
 
     if not slot_token_valid:
         pref = db.execute(

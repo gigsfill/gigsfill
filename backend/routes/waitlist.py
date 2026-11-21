@@ -271,6 +271,16 @@ def join_waitlist(gig_id: int, artist_id: int, user=Depends(get_current_user), d
         block_if_suspended(db, gig["venue_id"],
                            action="take availability", audience="artist")
 
+        # 2026-11-21: the ban. This door checked the gig's state and the
+        # venue's suspension and not this -- the modal early-returns for a
+        # banned act so no button offered it, but a direct POST or a stale
+        # page would have put a banned act on the venue's own picking list,
+        # and `finalize` has no ban gate either. The sentence is about
+        # PERFORMING, not booking: nobody is booking anything here.
+        from backend.services.venue_bans import block_if_banned
+        block_if_banned(db, gig["venue_id"], artist_id,
+                        action="perform at this venue")
+
         # 2026-11-21, the owner: *"we need to check availability with bands.
         # Bands override everything."*
         #

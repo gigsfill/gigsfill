@@ -1195,7 +1195,7 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
     const _slotStarted = _slotStartDt && _slotStartDt <= new Date();
     if (_slotStarted) {
       payHtml += ` <button type="button" onclick="event.stopPropagation(); if (window._openDealSettle) window._openDealSettle();"
-        style="margin-left:6px;padding:2px 10px;background:rgba(245,158,11,0.10);border:1px solid rgba(245,158,11,0.35);border-radius:4px;color:#fbbf24;font-size:0.72rem;cursor:pointer;font-weight:600;white-space:nowrap;"
+        class="_gig-btn _gig-btn-xs _gig-btn-amber" style="margin-left:6px;"
         title="Open the door settlement window for this slot. Enter the receipts collected at the door, we'll compute the artist's total (guarantee + door share) and queue the Stripe charge for tomorrow's 5 PM payout sweep.">
         Add Door Receipts
       </button>`;
@@ -1225,7 +1225,7 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
     const _started = _slotStartDt && _slotStartDt <= new Date();
     if (_started && _rungs.length) {
       payHtml += ` <button type="button" onclick="event.stopPropagation(); if (window.gfOpenRelineup) window.gfOpenRelineup(${Number(data.id) || 0}, ${Number(slot.id) || 0});"
-        style="margin-left:6px;padding:2px 10px;background:rgba(245,158,11,0.10);border:1px solid rgba(245,158,11,0.35);border-radius:4px;color:#fbbf24;font-size:0.72rem;cursor:pointer;font-weight:600;white-space:nowrap;"
+        class="_gig-btn _gig-btn-xs _gig-btn-amber" style="margin-left:6px;"
         title="Booked a full band and a duo turned up? Re-price this slot for the lineup that actually played. Works until the payout sweep charges your card the day after the gig.">
         Correct Lineup
       </button>`;
@@ -1362,18 +1362,18 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
           // `isPast` is the same answer one step earlier.
           const _cancelBtnHtml = (!isPast && !slotStarted)
             ? `<button onclick="${_cancelCb}"
-                style="background:rgba(239,68,68,0.15);border:1px solid rgba(239,68,68,0.3);color:#ef4444;border-radius:4px;padding:2px 8px;font-size:0.72rem;cursor:pointer;white-space:nowrap;"
+                class="_gig-btn _gig-btn-xs _gig-btn-danger"
                 title="Cancel this slot booking">✕</button>`
             : '';
           rightHtml = `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <a href="/app/artist-profile.html?artist_id=${slot.artist_id}" target="_blank"
               style="color:#22c55e;font-size:0.8rem;text-decoration:none;font-weight:500;">${_vbName}</a>
             <button onclick="${_msgCb}"
-              style="background:transparent;border:1px solid rgba(6,182,212,0.4);color:#06b6d4;border-radius:4px;padding:2px 8px;font-size:0.72rem;cursor:pointer;white-space:nowrap;">
+              class="_gig-btn _gig-btn-xs _gig-btn-cyan">
               Message
             </button>
             ${isPast ? `<button onclick="${_rateCb}"
-              style="background:transparent;border:1px solid rgba(245,158,11,0.4);color:#f59e0b;border-radius:4px;padding:2px 8px;font-size:0.72rem;cursor:pointer;white-space:nowrap;">
+              class="_gig-btn _gig-btn-xs _gig-btn-amber">
               Rate Artist
             </button>` : ''}
             ${_cancelBtnHtml}
@@ -1392,7 +1392,7 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
         const _vpcAname = (slot.artist_name || 'Artist').replace(/['"]/g, '');
         const _vpcCancelBtn = (!isPast && !slotStarted && slot.artist_id)
           ? `<button onclick="window.cancelSlotBooking&&cancelSlotBooking(${data.id}, ${slot.id}, ${slot.slot_number}, ${slot.artist_id || 'null'})"
-              style="background:rgba(239,68,68,0.15);border:1px solid rgba(239,68,68,0.3);color:#ef4444;border-radius:4px;padding:2px 8px;font-size:0.72rem;cursor:pointer;white-space:nowrap;"
+              class="_gig-btn _gig-btn-xs _gig-btn-danger"
               title="Cancel this slot booking">✕</button>`
           : '';
         rightHtml = slot.artist_id
@@ -1618,7 +1618,7 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
         // open-slot delete flow.
         const _opCancelHtml = (!isPast && !slotStarted && vType === 'venue')
           ? `<button onclick="window.cancelSlotBooking&&cancelSlotBooking(${data.id}, ${slot.id}, ${slot.slot_number}, null)"
-              style="background:rgba(239,68,68,0.15);border:1px solid rgba(239,68,68,0.3);color:#ef4444;border-radius:4px;padding:2px 8px;font-size:0.72rem;cursor:pointer;white-space:nowrap;"
+              class="_gig-btn _gig-btn-xs _gig-btn-danger"
               title="Remove this slot from the gig">✕</button>`
           : '';
         rightHtml = `<div style="display:flex;align-items:center;gap:8px;">
@@ -1678,12 +1678,11 @@ function _countersignBlock(slot, onCountersign, gigId) {
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
           <button onclick="window._doCountersign && window._doCountersign(${slot.contract_id})"
             id="modalCountersignBtn_${slot.contract_id}"
-            style="padding:6px 16px;font-size:0.85rem;background:#3b82f6;border:1px solid #3b82f6;color:#fff;border-radius:6px;cursor:pointer;font-weight:600;transition:background 0.2s;"
-            onmouseover="this.style.background='#2563eb'" onmouseout="this.style.background='#3b82f6'">
+            class="_gig-btn _gig-btn-sm _gig-btn-blue">
             Countersign & Confirm Booking
           </button>
           ${slot.artist_id ? `<button onclick="typeof openMessageModal==='function'&&openMessageModal(${parseInt(gigId,10)||0},${(window.jsAttr||JSON.stringify)(slot.artist_name||'Artist')},${parseInt(slot.artist_id,10)||0})"
-            style="padding:6px 14px;font-size:0.82rem;background:transparent;border:1px solid rgba(6,182,212,0.4);color:#06b6d4;border-radius:6px;cursor:pointer;">
+            class="_gig-btn _gig-btn-sm _gig-btn-cyan">
             💬 Message Artist
           </button>` : ''}
         </div>

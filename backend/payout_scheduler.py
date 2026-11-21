@@ -713,8 +713,28 @@ def process_payouts_now():
                     _handle_charge_failure(conn, txn, venue_id, attempts, reason, tz)
                     continue
 
-                # Send venue charged email (one email for all slots combined)
-                _send_venue_charged_email(conn, txn, venue_id)
+                # The venue's settlement email and activity row used to be
+                # sent HERE, unconditionally, the moment `PaymentIntent.create`
+                # returned without raising -- which is before this code has
+                # looked at whether the money actually moved.
+                #
+                # 2026-11-21, the owner: *"the activity center is showing
+                # duplicates"*, with a screenshot of "Payment Charged -- your
+                # card was charged $25.00" sitting beside "Payment Processing
+                # -- your bank payment has started", 0.86s apart on one gig.
+                #
+                # Both were true to their own code path and the pair was
+                # nonsense: an ACH debit comes back `processing`, so this call
+                # told the venue its CARD had been charged (via_ach defaults
+                # False) days before the debit cleared, and then the ACH branch
+                # below correctly said the bank payment had only just started.
+                # Worse than a duplicate notification: that email carries the
+                # fee breakdown and the REVIEW ASK, so both went out against
+                # money the platform had not yet received.
+                #
+                # Moved to the charged path below. The ACH settlement has its
+                # own call in the `payment_intent.succeeded` webhook with
+                # `via_ach=True`, which is where it belonged all along.
 
                 # Retrieve charge_id for source_transaction (bypasses pending balance)
                 # AND the real Stripe processing fee from the charge's balance_transaction.
@@ -810,6 +830,14 @@ def process_payouts_now():
                 conn.commit()
                 if real_stripe_fee_cents:
                     logger.info(f"Txn {txn_id}: real Stripe fee ${real_stripe_fee_cents/100:.2f} captured from balance_transaction")
+
+                # NOW the money has moved, and only now. A card settles
+                # inline, so this is the card path's settlement -- the ACH
+                # path `continue`d above and gets its own call from the
+                # `payment_intent.succeeded` webhook. After the UPDATE rather
+                # than before it, so an email saying "charged" cannot precede
+                # the row that says so.
+                _send_venue_charged_email(conn, txn, venue_id)
 
                 # Get all artist_payout children for this gig (covers multi-slot and single)
                 # Find children awaiting transfer.

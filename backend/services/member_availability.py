@@ -195,6 +195,17 @@ def _bands_marked_off(db, user_id: int, day: str):
     return [int(r[0]) for r in rows]
 
 
+# The bands this user plays in, as a subquery. Spelled once: it appears in
+# the precheck three times and in `_bands_marked_off`, and an `artists`-only
+# version would silently exclude every member who is not the owner.
+_MY_ARTISTS = """
+    SELECT id FROM artists WHERE user_id = :u
+    UNION
+    SELECT entity_id FROM entity_users
+     WHERE entity_type = 'artist' AND user_id = :u
+"""
+
+
 def recheck_standing_availability(db, user_id: int, days):
     """React to a member marking themselves off on `days`.
 
@@ -206,7 +217,7 @@ def recheck_standing_availability(db, user_id: int, days):
     so an uncommitted mark would be invisible and the recheck would silently
     do nothing.
     """
-    out = {"withdrawn": [], "warned": []}
+    out = {"withdrawn": [], "warned": [], "booked": []}
     try:
         wanted = [str(d)[:10] for d in (days or []) if d]
     except TypeError:
@@ -227,20 +238,36 @@ def recheck_standing_availability(db, user_id: int, days):
     binds.update({"d%d" % i: d for i, d in enumerate(days_sorted)})
     in_days = ", ".join("date(:d%d)" % i for i in range(len(days_sorted)))
     try:
+        # Availability OR a booking. 2026-11-21: the first version asked
+        # only about availability and returned early, which would have
+        # skipped the booked-gig notice below entirely -- a shortcut that
+        # silently disables the work it is meant to speed up.
         any_standing = db.execute(text("""
             SELECT 1
               FROM gig_waitlist w
               JOIN gigs g ON g.id = w.gig_id
              WHERE w.source = :src
                AND w.finalized_at IS NULL
-               AND date(g.date) IN (%s)
-               AND w.artist_id IN (
-                     SELECT id FROM artists WHERE user_id = :u
-                     UNION
-                     SELECT entity_id FROM entity_users
-                      WHERE entity_type = 'artist' AND user_id = :u
-               )
-             LIMIT 1""" % in_days), binds).first()
+               AND date(g.date) IN (%(d)s)
+               AND w.artist_id IN (%(mine)s)
+             LIMIT 1""" % {"d": in_days, "mine": _MY_ARTISTS}), binds).first()
+        if not any_standing:
+            any_standing = db.execute(text("""
+                SELECT 1 FROM gig_slots s JOIN gigs g ON g.id = s.gig_id
+                 WHERE s.artist_id IN (%(mine)s)
+                   AND s.status IN %(st)s
+                   AND date(g.date) IN (%(d)s)
+                 LIMIT 1""" % {"d": in_days, "mine": _MY_ARTISTS,
+                                "st": COMMITTED_SLOT_STATUSES}),
+                binds).first()
+        if not any_standing:
+            any_standing = db.execute(text("""
+                SELECT 1 FROM gigs g
+                 WHERE g.artist_id IN (%(mine)s)
+                   AND COALESCE(g.is_multi_slot, 0) = 0
+                   AND date(g.date) IN (%(d)s)
+                 LIMIT 1""" % {"d": in_days, "mine": _MY_ARTISTS}),
+                binds).first()
     except Exception as e:
         # Fall through to the slow path rather than skipping the work: a
         # failed shortcut must not be able to leave an answer stale.
@@ -278,8 +305,6 @@ def recheck_standing_availability(db, user_id: int, days):
                 logger.warning("[AVAIL] recheck: row lookup failed artist=%s "
                                "day=%s: %s", artist_id, day, e)
                 continue
-            if not rows:
-                continue
             try:
                 all_off = everyone_off(db, artist_id, day)
             except Exception as e:
@@ -288,6 +313,23 @@ def recheck_standing_availability(db, user_id: int, days):
                 logger.warning("[AVAIL] recheck: everyone_off failed "
                                "artist=%s day=%s: %s", artist_id, day, e)
                 continue
+
+            # A BOOKING on the same date (2026-11-21). Separate from the
+            # availability rows above and never destructive -- see
+            # `_warn_booked`.
+            try:
+                for b in _booked_on(db, artist_id, day):
+                    try:
+                        _warn_booked(db, user_id, artist_id, b, all_off)
+                        out.setdefault("booked", []).append(
+                            (artist_id, int(b["gig_id"])))
+                    except Exception as e:
+                        logger.warning("[AVAIL] recheck: booked gig=%s "
+                                       "artist=%s: %s", b["gig_id"],
+                                       artist_id, e, exc_info=True)
+            except Exception as e:
+                logger.warning("[AVAIL] recheck: booked lookup artist=%s "
+                               "day=%s: %s", artist_id, day, e)
             for r in rows:
                 try:
                     if all_off:
@@ -300,6 +342,80 @@ def recheck_standing_availability(db, user_id: int, days):
                     logger.warning("[AVAIL] recheck: gig=%s artist=%s: %s",
                                    r["gig_id"], artist_id, e, exc_info=True)
     return out
+
+
+def _booked_on(db, artist_id: int, day: str):
+    """Gigs this act is COMMITTED to on `day` -- both gig shapes.
+
+    Single-slot gigs store the booked artist on `gigs.artist_id`; multi-slot
+    gigs store one per row in `gig_slots` (CLAUDE.md). A query that checked
+    only one shape would find nothing for most of this database, which is
+    `is_multi_slot = 1` throughout -- and the failure would be silence, not
+    an error.
+    """
+    return db.execute(text(f"""
+        SELECT g.id AS gig_id, g.date, v.venue_name
+          FROM gig_slots s
+          JOIN gigs g ON g.id = s.gig_id
+          LEFT JOIN venues v ON v.id = g.venue_id
+         WHERE s.artist_id = :aid
+           AND s.status IN {COMMITTED_SLOT_STATUSES}
+           AND date(g.date) = date(:d)
+           AND COALESCE(g.status, '') != 'cancelled'
+        UNION
+        SELECT g.id AS gig_id, g.date, v.venue_name
+          FROM gigs g
+          LEFT JOIN venues v ON v.id = g.venue_id
+         WHERE g.artist_id = :aid
+           AND COALESCE(g.is_multi_slot, 0) = 0
+           AND date(g.date) = date(:d)
+           AND COALESCE(g.status, '') != 'cancelled'
+    """), {"aid": artist_id, "d": str(day)[:10]}).mappings().all()
+
+
+def _warn_booked(db, user_id: int, artist_id: int, row, all_off: bool):
+    """A member marked off on a date this act is BOOKED for.
+
+    2026-11-21. The availability half of this shipped first and this gap was
+    logged with it: a member could mark off a night the band had a signed
+    booking on, and nothing noticed.
+
+    **Nothing is cancelled here, ever.** A booking has a contract behind it
+    and often a charge, it has its own cancellation endpoints with their own
+    rules, and this is a calendar click. Deleting half a booking as a side
+    effect of one is the worst thing this code could do -- which is exactly
+    why the availability path refuses to touch a `finalized_at` row.
+
+    The VENUE is not told either, on purpose. A trio playing as a duo is the
+    band's call (2026-10-05), and if the night really cannot happen the band
+    has to cancel through the door that notifies the venue, refunds and
+    frees the slot. A notice from us saying "your booked act may have a
+    problem" would start that conversation without any of that happening.
+    """
+    venue = row["venue_name"] or "a venue"
+    name = _artist_name(db, artist_id)
+    if all_off:
+        _notify_band(
+            db, artist_id, None,
+            ntype="booked_gig_nobody_free",
+            title="Nobody can play a gig you are booked for",
+            message=(f"Every member of {name} is now marked off for "
+                     f"{row['date']}, and you are BOOKED at {venue} that "
+                     f"night. This will not cancel itself \u2014 open the "
+                     f"gig and cancel it if you cannot play, so {venue} can "
+                     f"find someone else."),
+            gig_id=int(row["gig_id"]))
+    else:
+        _notify_band(
+            db, artist_id, user_id,
+            ntype="booked_gig_member_off",
+            title="A member is away on a gig you are booked for",
+            message=(f"Someone in {name} has marked {row['date']} off, and "
+                     f"you are booked at {venue} that night. Fine if the "
+                     f"line-up works without them \u2014 if it does not, "
+                     f"cancel from the gig itself so {venue} knows."),
+            gig_id=int(row["gig_id"]))
+    db.commit()
 
 
 def _artist_name(db, artist_id: int) -> str:

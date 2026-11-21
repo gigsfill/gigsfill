@@ -71,9 +71,58 @@ def test_no_gig_button_sets_its_own_size():
         "so they do not match the Close button:\n  " + "\n  ".join(offenders))
 
 
-def test_the_two_sizes_are_defined_once_each():
+# Hand-rolled buttons left in gig-modal.js, by line-anchor text. 2026-11-21:
+# this was TWELVE, and my own sweep could not see them because it only looked
+# at tags that already CARRIED a `_gig-btn` class -- so I reported the two I
+# had spotted by eye as "the last inconsistent pair". These three are the
+# hold-offer banner's own CTAs: a bespoke `#7c6bff` "Pick Your Dates →" and
+# the accept/decline pair, which belong to the hold feature's visual language
+# rather than this modal's. The list may SHRINK. If it grows, the new button
+# is one nobody chose a tier for.
+HAND_ROLLED_OK = [
+    "openSeriesHoldModal",
+    "gmHoldBook",
+    "gmHoldDecline",
+]
+
+
+def test_no_new_hand_rolled_button_appears_in_the_modal():
+    """The sweep the earlier one should have been. Any `<button>` that sets
+    its own padding or font-size WITHOUT a `_gig-btn` class is a button that
+    chose its own size -- which is how six of them happened."""
+    src = (JS / "gig-modal.js").read_text()
+    offenders = []
+    for m in re.finditer(r"<button\b(?:[^>]|\n)*?>", src):
+        tag = m.group(0)
+        if "_gig-btn" in tag:
+            continue
+        style = re.search(r'style="([^"]*)"', tag)
+        if not style or not re.search(r"(padding|font-size)\s*:", style.group(1)):
+            continue
+        if any(ok in tag for ok in HAND_ROLLED_OK):
+            continue
+        offenders.append("line %d: %s"
+                         % (src[:m.start()].count("\n") + 1,
+                            re.sub(r"\s+", " ", tag)[:90]))
+    assert not offenders, (
+        "these size themselves with no tier at all:\n  " + "\n  ".join(offenders))
+
+
+def test_the_allowlist_only_shrinks():
+    """Each entry must still match something. A stale entry is permission
+    nobody needs, and it hides the next real one."""
+    src = (JS / "gig-modal.js").read_text()
+    stale = [ok for ok in HAND_ROLLED_OK if ok not in src]
+    assert not stale, ("allowlist entries that match nothing any more -- "
+                       "delete them: %s" % stale)
+    assert len(HAND_ROLLED_OK) <= 3, (
+        "the hand-rolled list grew to %d; it was 12 on 2026-11-21 and the "
+        "direction is down" % len(HAND_ROLLED_OK))
+
+
+def test_the_three_sizes_are_defined_once_each():
     css = CSS.read_text()
-    for sel in ("._gig-btn {", "._gig-btn-sm {"):
+    for sel in ("._gig-btn {", "._gig-btn-sm {", "._gig-btn-xs {"):
         assert css.count(sel) == 1, "%s defined %d times" % (sel, css.count(sel))
     for prop in ("font:", "padding:"):
         assert prop in css.split("._gig-btn {", 1)[1].split("}", 1)[0], (

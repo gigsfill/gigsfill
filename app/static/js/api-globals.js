@@ -48,21 +48,42 @@
     return null;
   }
 
-  async function _readErrorMessage(res) {
+  // 2026-11-21: this used to return only the sentence, and a caller that
+  // needed the STRUCTURED half of a FastAPI detail could not get at it.
+  // `venue-lineup.js` tried: it POSTed a pick with no slot, caught the 409
+  // that answers with `{detail: {message, slots: [...]}}`, and asked which
+  // slot from `e.detail` -- which was always undefined, because the Error
+  // carried a string and nothing else. The slot question could never be
+  // asked, and the refusal read as a dead end.
+  //
+  // So the reader now hands back the message AND the parsed detail, and
+  // `_apiError` below attaches both to the Error. Purely additive: every
+  // existing caller reads `e.message` and is unaffected.
+  async function _readError(res) {
     const gateway = _gatewayMessage(res.status);
-    if (gateway) return gateway;
+    if (gateway) return { message: gateway, detail: null };
     try {
       const ct = res.headers.get('content-type') || '';
       if (ct.includes('application/json')) {
         const body = await res.json();
         // FastAPI HTTPException: { "detail": "string" } or { "detail": { ... } }
-        if (typeof body.detail === 'string') return body.detail;
-        if (body.detail && typeof body.detail === 'object') {
-          // Structured detail (e.g. waitlist_conflict)
-          return body.detail.message || body.detail.error || JSON.stringify(body.detail);
+        if (typeof body.detail === 'string') {
+          return { message: body.detail, detail: body.detail };
         }
-        if (typeof body.message === 'string') return body.message;
-        if (typeof body.error === 'string') return body.error;
+        if (body.detail && typeof body.detail === 'object') {
+          // Structured detail (e.g. waitlist_conflict, an ambiguous pick)
+          return {
+            message: body.detail.message || body.detail.error
+                     || JSON.stringify(body.detail),
+            detail: body.detail,
+          };
+        }
+        if (typeof body.message === 'string') {
+          return { message: body.message, detail: body };
+        }
+        if (typeof body.error === 'string') {
+          return { message: body.error, detail: body };
+        }
       } else {
         const text = (await res.text() || '').trim();
         // An HTML body is an error page from something in front of the app
@@ -70,12 +91,26 @@
         // is worse than showing nothing — a user reported a dialog full of
         // "<html><head><title>502 Bad Gateway</title>..." as its message.
         const looksHtml = /^<(!doctype|html|head|body)\b/i.test(text) || /<html[\s>]/i.test(text);
-        if (text && !looksHtml) return text.slice(0, 300);
+        if (text && !looksHtml) return { message: text.slice(0, 300), detail: null };
       }
     } catch (_e) {
       // Body wasn't readable — fall through
     }
-    return res.statusText ? `${res.statusText} (HTTP ${res.status})` : ('HTTP ' + res.status);
+    return {
+      message: res.statusText ? `${res.statusText} (HTTP ${res.status})`
+                              : ('HTTP ' + res.status),
+      detail: null,
+    };
+  }
+
+  // One Error shape for all four helpers. `status` rides along because a
+  // caller branching on 409-vs-403 otherwise has to parse the message.
+  async function _apiError(res) {
+    const read = await _readError(res);
+    const err = new Error(read.message);
+    err.status = res.status;
+    err.detail = read.detail;
+    return err;
   }
 
   // Audit fix (May 2026 part 6/7): wrap fetch with AbortController + timeout.
@@ -110,7 +145,7 @@
   // When that fires from a page like user-profile that IS reachable while
   // unverified, we bounce the user to the verify wall instead of surfacing
   // a raw "EMAIL_NOT_VERIFIED" alert. Clones the response so the body is
-  // still readable by _readErrorMessage on the false-negative path.
+  // still readable by _readError on the false-negative path.
   async function _bounceIfUnverified(res) {
     if (res.status !== 403) return false;
     try {
@@ -140,8 +175,7 @@
     const res = await _fetchWithTimeout(url, { credentials: 'include', cache: 'no-store' }, false);
     if (!res.ok) {
       if (await _bounceIfUnverified(res)) throw new Error('EMAIL_NOT_VERIFIED');
-      const msg = await _readErrorMessage(res);
-      throw new Error(msg);
+      throw await _apiError(res);
     }
     return _parseBodyOr204(res);
   }
@@ -155,8 +189,7 @@
     }, true);
     if (!res.ok) {
       if (await _bounceIfUnverified(res)) throw new Error('EMAIL_NOT_VERIFIED');
-      const msg = await _readErrorMessage(res);
-      throw new Error(msg);
+      throw await _apiError(res);
     }
     return _parseBodyOr204(res);
   }
@@ -170,8 +203,7 @@
     }, true);
     if (!res.ok) {
       if (await _bounceIfUnverified(res)) throw new Error('EMAIL_NOT_VERIFIED');
-      const msg = await _readErrorMessage(res);
-      throw new Error(msg);
+      throw await _apiError(res);
     }
     return _parseBodyOr204(res);
   }
@@ -191,8 +223,7 @@
     const res = await _fetchWithTimeout(url, opts, true);
     if (!res.ok) {
       if (await _bounceIfUnverified(res)) throw new Error('EMAIL_NOT_VERIFIED');
-      const msg = await _readErrorMessage(res);
-      throw new Error(msg);
+      throw await _apiError(res);
     }
     return _parseBodyOr204(res);
   }

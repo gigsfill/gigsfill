@@ -480,7 +480,7 @@ def test_a_cancelled_gigs_row_is_left_alone(db, band):
     _mark_off(db, band["owner"])
     _mark_off(db, band["jim"])
     out = ma.recheck_standing_availability(db, band["scott"], [DAY])
-    assert out == {"withdrawn": [], "warned": []}, out
+    assert not any(out.values()), out
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -629,7 +629,8 @@ def test_the_mark_available_dialog_under_node():
 def test_the_modal_script_moved_its_cache_buster():
     """A JS fix is not live until every page's `?v=` moves."""
     import re
-    expect = {"gig-modal.js": 68, "calendar-subscribe.js": 6,
+    expect = {"gig-modal.js": 69, "calendar-subscribe.js": 6,
+              "api-globals.js": 19,
               "venue.create-gigs.js": 308, "venue-lineup.js": 7,
               "artist-availability-bulk.js": 2}
     app = os.path.join(ROOT, "app")
@@ -650,3 +651,216 @@ def test_the_modal_script_moved_its_cache_buster():
         assert len(seen[js]) == 1, (
             "%s is served at %s -- one page kept an older copy"
             % (js, sorted(seen[js])))
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# 8. A MEMBER MARKING OFF A DATE THE BAND IS BOOKED FOR
+# ══════════════════════════════════════════════════════════════════════════
+# 2026-11-21. The availability half shipped first and this gap shipped with
+# it, logged: a member could mark off a night the band had a signed booking
+# on, and nothing noticed. Nothing is cancelled here, ever -- a booking has a
+# contract and often a charge, and this is a calendar click.
+
+def _book_slot(db, band, artist_id=None, status="booked"):
+    db.execute(text("""UPDATE gig_slots SET status = :st, artist_id = :a
+                        WHERE id = :s"""),
+               {"st": status, "a": artist_id or band["trio"], "s": band["slot"]})
+    db.commit()
+
+
+def test_a_member_off_on_a_booked_date_tells_the_rest_of_the_band(db, band):
+    from backend.routes.availability import toggle_my_day_off
+    _book_slot(db, band)
+    toggle_my_day_off({"day": DAY}, user=_user(band["scott"]), db=db)
+
+    told = {n["user_id"] for n in _notes(db, ntype="booked_gig_member_off")}
+    assert told == {band["owner"], band["jim"]}, told
+    msg = _notes(db, ntype="booked_gig_member_off")[0]["message"]
+    assert "booked at" in msg, msg
+    assert "Bobs Bar" in msg, msg
+
+
+def test_the_booking_itself_is_never_touched(db, band):
+    """The whole reason this only notifies. Deleting half a booking as a
+    side effect of a calendar click is the worst thing this code could do."""
+    from backend.routes.availability import toggle_my_day_off
+    _book_slot(db, band)
+    for u in (band["owner"], band["jim"]):
+        _mark_off(db, u)
+    toggle_my_day_off({"day": DAY}, user=_user(band["scott"]), db=db)
+
+    row = db.execute(text("SELECT status, artist_id FROM gig_slots "
+                          "WHERE id = :s"), {"s": band["slot"]}).mappings().first()
+    assert row["status"] == "booked", row["status"]
+    assert row["artist_id"] == band["trio"], row["artist_id"]
+
+
+def test_everyone_off_on_a_booked_date_is_told_to_cancel(db, band):
+    from backend.routes.availability import toggle_my_day_off
+    _book_slot(db, band)
+    for u in (band["owner"], band["jim"]):
+        _mark_off(db, u)
+    toggle_my_day_off({"day": DAY}, user=_user(band["scott"]), db=db)
+
+    rows = _notes(db, ntype="booked_gig_nobody_free")
+    # Everyone, the clicker included: the band has to act, and whoever
+    # clicked may be the only one who reads it.
+    assert {n["user_id"] for n in rows} == {band["owner"], band["jim"],
+                                           band["scott"]}, rows
+    assert "will not cancel itself" in rows[0]["message"], rows[0]["message"]
+
+
+def test_the_venue_is_not_told_about_a_booked_gig(db, band):
+    """A trio playing as a duo is the band's call (2026-10-05). If the night
+    really cannot happen the band cancels through the door that notifies the
+    venue, refunds and frees the slot -- a notice from here would start that
+    conversation with none of it having happened."""
+    from backend.routes.availability import toggle_my_day_off
+    _book_slot(db, band)
+    for u in (band["owner"], band["jim"]):
+        _mark_off(db, u)
+    toggle_my_day_off({"day": DAY}, user=_user(band["scott"]), db=db)
+    assert _notes(db, user_id=2) == [], _notes(db, user_id=2)
+
+
+def test_a_single_slot_booking_counts_too(db, band):
+    """CLAUDE.md: a single-slot gig stores the booked artist on
+    `gigs.artist_id`, a multi-slot one on `gig_slots`. A check of one shape
+    finds nothing for most of this database and fails SILENTLY."""
+    from backend.routes.availability import toggle_my_day_off
+    db.execute(text("""
+        INSERT INTO gigs (id, venue_id, artist_id, date, start_time, end_time,
+                          pay, status, is_multi_slot)
+        VALUES (975, 20, :a, :d, '19:00', '22:00', 200, 'booked', 0)"""),
+        {"a": band["trio"], "d": DAY})
+    db.commit()
+    toggle_my_day_off({"day": DAY}, user=_user(band["scott"]), db=db)
+    gigs = {n["message"] for n in _notes(db, ntype="booked_gig_member_off")}
+    assert gigs, "a single-slot booking produced no notice at all"
+
+
+def test_a_cancelled_booking_produces_no_notice(db, band):
+    from backend.routes.availability import toggle_my_day_off
+    _book_slot(db, band)
+    db.execute(text("UPDATE gigs SET status = 'cancelled' WHERE id = :g"),
+               {"g": band["gig"]})
+    db.commit()
+    toggle_my_day_off({"day": DAY}, user=_user(band["scott"]), db=db)
+    assert _notes(db, ntype="booked_gig_member_off") == []
+    assert _notes(db, ntype="booked_gig_nobody_free") == []
+
+
+def test_no_booking_means_no_booking_notice(db, band):
+    """The control: a day off with nothing booked must stay silent."""
+    from backend.routes.availability import toggle_my_day_off
+    toggle_my_day_off({"day": DAY}, user=_user(band["scott"]), db=db)
+    assert _notes(db, ntype="booked_gig_member_off") == []
+    assert _notes(db, ntype="booked_gig_nobody_free") == []
+
+
+def test_the_shortcut_does_not_skip_the_booking_check(db, band):
+    """`recheck_standing_availability` returns early when there is nothing
+    standing. The first version asked only about AVAILABILITY, which would
+    have skipped the booked-gig notice entirely -- a shortcut silently
+    disabling the work it exists to speed up. There is no availability row
+    here at all, only a booking."""
+    from backend.routes.availability import toggle_my_day_off
+    _book_slot(db, band)
+    assert _standing(db, band["gig"], band["trio"]) is None
+    toggle_my_day_off({"day": DAY}, user=_user(band["scott"]), db=db)
+    assert _notes(db, ntype="booked_gig_member_off"), (
+        "the early-exit skipped the booking check")
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# 9. THE BAN, ASKED IN ONE PLACE
+# ══════════════════════════════════════════════════════════════════════════
+# 2026-11-21. The availability door checked the gig's state and the venue's
+# suspension and NOT the ban -- the modal early-returns for a banned act so
+# no button offered it, but a direct POST or a stale page would have put a
+# banned act on the venue's own picking list, and `finalize` has no ban gate
+# either. There were NINE identical copies of this SELECT; now there is one.
+
+def _ban(db, venue_id, artist_id):
+    db.execute(text("""INSERT INTO venue_artist_bans (venue_id, artist_id, reason)
+                       VALUES (:v, :a, 'test')"""),
+               {"v": venue_id, "a": artist_id})
+    db.commit()
+
+
+def test_a_banned_act_cannot_mark_itself_available(db, band):
+    from fastapi import HTTPException
+
+    from backend.routes.waitlist import join_waitlist
+    _ban(db, band["venue"], band["trio"])
+    with pytest.raises(HTTPException) as e:
+        join_waitlist(band["gig"], artist_id=band["trio"],
+                      user=_user(band["owner"]), db=db)
+    assert e.value.status_code == 403, e.value.status_code
+    # The sentence is about PERFORMING: nobody is booking anything here, and
+    # "you are not permitted to book" is the wrong refusal on this door.
+    assert "perform" in str(e.value.detail).lower(), e.value.detail
+    assert _standing(db, band["gig"], band["trio"]) is None
+
+
+def test_an_unbanned_act_still_can(db, band):
+    """The control. A gate that refused everybody would pass the test
+    above."""
+    from backend.routes.waitlist import join_waitlist
+    out = join_waitlist(band["gig"], artist_id=band["trio"],
+                        user=_user(band["owner"]), db=db)
+    assert out["status"] == "joined", out
+
+
+def test_a_ban_at_another_venue_does_not_follow_the_act(db, band):
+    from backend.routes.waitlist import join_waitlist
+    _ban(db, 21, band["trio"])          # a DIFFERENT venue
+    out = join_waitlist(band["gig"], artist_id=band["trio"],
+                        user=_user(band["owner"]), db=db)
+    assert out["status"] == "joined", out
+
+
+def test_the_ban_gate_falls_CLOSED_on_a_lookup_failure(db, band, monkeypatch):
+    """Opposite of `block_if_suspended`, which falls open. The failures
+    differ: a suspension is about money the platform is owed and
+    over-blocking a paying venue is worse, while a ban is the venue's
+    explicit statement about one artist -- putting that artist in front of
+    them because a SELECT failed is the outcome nobody accepts.
+    """
+    from fastapi import HTTPException
+
+    from backend.services import venue_bans as vb
+    from backend.routes.waitlist import join_waitlist
+    monkeypatch.setattr(vb, "is_banned",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    with pytest.raises(HTTPException) as e:
+        join_waitlist(band["gig"], artist_id=band["trio"],
+                      user=_user(band["owner"]), db=db)
+    assert e.value.status_code == 503, e.value.status_code
+    assert _standing(db, band["gig"], band["trio"]) is None
+
+
+def test_nothing_keeps_its_own_copy_of_the_ban_check():
+    """CLAUDE.md's rule about the access gates applies here: a local copy of
+    a gate is correct exactly until the real one is tightened, and
+    `flyers.py` is the standing example (its copy of `check_venue_access`
+    was missing `deleted_at IS NULL`, so all 13 of its gates accepted a
+    tombstoned venue).
+    """
+    import pathlib
+    import re
+    root = pathlib.Path(__file__).resolve().parents[1] / "backend"
+    offenders = []
+    for py in sorted(root.rglob("*.py")):
+        if py.name == "venue_bans.py":
+            continue
+        src = py.read_text()
+        # The POINT-check shape only. The bulk `NOT IN (SELECT artist_id ...)`
+        # filters in the blast and directory queries are a different job and
+        # are deliberately left in SQL.
+        for m in re.finditer(r"SELECT 1\s+FROM venue_artist_bans", src):
+            offenders.append("%s:%d" % (py.name,
+                                        src[:m.start()].count("\n") + 1))
+    assert not offenders, (
+        "copies of the ban gate outside services/venue_bans.py: %s"
+        % offenders)
