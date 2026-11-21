@@ -801,3 +801,275 @@ def test_every_roster_row_carries_when_it_answered(db, aztec):
     rows = vl.roster_for_gig(db, aztec["gig"])
     missing = [r["artist_id"] for r in rows if not r.get("declared_at")]
     assert not missing, ("rows with no declared_at: %s" % missing)
+
+
+# ── the pick is binding, not a suggestion ─────────────────────────────────
+# 2026-11-21, the owner: *"move on to picking artists"*.
+#
+# `picked_slot_id` was stored by `pick`, carried through `finalize`, shown on
+# every screen -- and never read at acceptance. `respond_to_hold_offer`
+# offered the artist EVERY open slot their type matched, and the offer email
+# said "This gig has 2 open slots -- pick the one you want" over a button
+# labelled "Pick a slot ->".
+#
+# So on a two-band night the venue's plan was a suggestion: it picks the
+# headline act for slot 2 at $400 and the opener for slot 1 at $150, the
+# opener accepts first, is shown both, and takes the headline slot and its
+# fee. The venue's decision was silently overridden and the pay with it.
+#
+# Which direction a mistake runs: an over-strict gate refuses an act the
+# venue wanted (annoying, visible, recoverable); an under-strict one books
+# the wrong act into the wrong set at the wrong price and nobody finds out
+# until the night.
+
+def _payable_tables(db):
+    """The tables the pre-book gates read on the way to a booking.
+
+    `respond_to_hold_offer` mirrors `book_slot`'s gates -- payout account,
+    W-9, frequency, time conflict -- and the fixture DB only creates tables
+    a test names. A missing one surfaces as a refusal with a SQL error in
+    the `message`, which reads like a product rule and is not one.
+    """
+    from tests.conftest import create_real_table
+    create_real_table(db, "entity_payment_settings", "venue_tax_settings",
+                      "preferred_artists")
+
+
+def _onboard(db, *artist_ids):
+    """Mark these acts payable.
+
+    `respond_to_hold_offer` mirrors `book_slot`'s pre-book gates, Stripe
+    Connect included, so an act with no payout account is refused before the
+    slot is ever considered. Right behavior -- a booking nobody can be paid
+    for is worse than a refused one -- and it means these tests have to
+    satisfy it to reach the thing they are about.
+    """
+    for aid in artist_ids:
+        db.execute(text("""INSERT OR REPLACE INTO entity_payment_settings
+                              (entity_type, entity_id,
+                               stripe_connect_account_id,
+                               stripe_connect_onboarding_complete)
+                           VALUES ('artist', :a, 'acct_test', 1)"""),
+                   {"a": aid})
+    db.commit()
+
+
+def _finalize_two(db, aztec, monkeypatch):
+    """Pick both acts for their own slots and send the offers."""
+    _payable_tables(db)
+    _onboard(db, aztec["head"], aztec["open"], aztec["dj"])
+    sent = []
+    import backend.services.gig_hold as gh
+    monkeypatch.setattr(gh, "_send_hold_offer_email",
+                        lambda *a, **k: sent.append(k))
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["open"],
+            slot_id=aztec["slot_open"])
+    db.commit()
+    rep = vl.finalize(db, aztec["venue"], gig_ids=[aztec["gig"]])
+    assert rep["sent_count"] == 2, rep
+    tokens = {}
+    for r in db.execute(text("""SELECT artist_id, offer_token, picked_slot_id
+                                  FROM gig_waitlist WHERE gig_id = :g"""),
+                        {"g": aztec["gig"]}).mappings().all():
+        if r["offer_token"]:
+            tokens[r["artist_id"]] = r
+    return tokens
+
+
+def test_an_act_cannot_accept_a_slot_it_was_not_offered(db, aztec, monkeypatch):
+    """The money case. The opener takes the headliner's set and its fee."""
+    from backend.services.gig_hold import respond_to_hold_offer
+    toks = _finalize_two(db, aztec, monkeypatch)
+    opener = toks[aztec["open"]]
+    assert int(opener["picked_slot_id"]) == aztec["slot_open"], dict(opener)
+
+    out = respond_to_hold_offer(db, opener["offer_token"], "accept",
+                                slot_id=aztec["slot_head"])
+    assert out["ok"] is False, out
+    assert "not the slot you were offered" in out["message"].lower(), out
+
+    # And the headline slot is untouched -- refusing while booking anyway
+    # would be the same bug with a polite message.
+    row = db.execute(text("SELECT status, artist_id FROM gig_slots "
+                          "WHERE id = :s"), {"s": aztec["slot_head"]}).mappings().first()
+    assert row["status"] == "open", dict(row)
+    assert row["artist_id"] is None, dict(row)
+
+
+def test_accepting_with_no_slot_books_the_one_the_venue_picked(db, aztec,
+                                                               monkeypatch):
+    """And it is no longer a dead end. Before this, a finalized pick on a
+    two-slot night answered "This gig has more than one open slot -- pick
+    which one you want", with the email's own button pointing at a slot
+    picker. The act had been chosen and still could not say yes."""
+    from backend.services.gig_hold import respond_to_hold_offer
+    toks = _finalize_two(db, aztec, monkeypatch)
+    out = respond_to_hold_offer(db, toks[aztec["open"]]["offer_token"], "accept")
+    assert out["ok"] is True, out
+    row = db.execute(text("SELECT status, artist_id FROM gig_slots "
+                          "WHERE id = :s"), {"s": aztec["slot_open"]}).mappings().first()
+    assert int(row["artist_id"]) == aztec["open"], dict(row)
+
+
+def test_naming_its_own_slot_works(db, aztec, monkeypatch):
+    """The control: the gate must not refuse the act the venue wanted."""
+    from backend.services.gig_hold import respond_to_hold_offer
+    toks = _finalize_two(db, aztec, monkeypatch)
+    out = respond_to_hold_offer(db, toks[aztec["head"]]["offer_token"], "accept",
+                                slot_id=aztec["slot_head"])
+    assert out["ok"] is True, out
+
+
+def test_a_filled_slot_is_not_quietly_swapped_for_another(db, aztec, monkeypatch):
+    """If the picked slot goes, the act is told -- not re-homed onto a set
+    nobody offered them."""
+    from backend.services.gig_hold import respond_to_hold_offer
+    toks = _finalize_two(db, aztec, monkeypatch)
+    db.execute(text("""UPDATE gig_slots SET status = 'booked', artist_id = :a
+                        WHERE id = :s"""),
+               {"a": aztec["dj"], "s": aztec["slot_open"]})
+    db.commit()
+
+    out = respond_to_hold_offer(db, toks[aztec["open"]]["offer_token"], "accept")
+    assert out["ok"] is False, out
+    assert "already been filled" in out["message"].lower(), out
+    # The OTHER slot must still be open: re-homing them into the headline
+    # set is the failure this message exists to prevent.
+    row = db.execute(text("SELECT status FROM gig_slots WHERE id = :s"),
+                     {"s": aztec["slot_head"]}).mappings().first()
+    assert row["status"] == "open", dict(row)
+
+
+def test_the_rotation_flow_still_lets_the_artist_choose(db, aztec, monkeypatch):
+    """`source='hold'` covers two different things, and only ONE is a venue
+    pick. A rotation hold (`picked_slot_id` NULL) is "you are next, choose a
+    slot" -- gating that would break the older feature entirely."""
+    from backend.services.gig_hold import respond_to_hold_offer
+    _payable_tables(db)
+    _onboard(db, aztec["head"])
+    # Row 960 is the HEADLINER's. The DJ (962) matches neither slot on this
+    # night -- `artist_type='DJ'` against two Live Band slots -- so using it
+    # refused for a reason that has nothing to do with slot binding, which
+    # is the sort of green-adjacent red that wastes an afternoon.
+    db.execute(text("""UPDATE gig_waitlist
+                          SET source = 'hold', offer_token = 'rotationtok1',
+                              offer_sent = 1, picked_slot_id = NULL,
+                              offer_expires_at = '2099-12-31 00:00:00'
+                        WHERE id = 960"""))
+    db.execute(text("UPDATE gigs SET hold_status = 'active' WHERE id = :g"),
+               {"g": aztec["gig"]})
+    db.commit()
+    out = respond_to_hold_offer(db, "rotationtok1", "accept",
+                                slot_id=aztec["slot_head"])
+    assert out["ok"] is True, out
+
+
+def test_the_offer_email_names_only_the_picked_slot(db, aztec, monkeypatch):
+    """The other half. The handler refusing is no good if the email that
+    reached the artist invited them to pick."""
+    import backend.services.gig_hold as gh
+    seen = {}
+    real = gh._list_matching_open_slots
+
+    def _spy(db_, gig_id, artist_id):
+        out = real(db_, gig_id, artist_id)
+        seen.setdefault("all", len(out))
+        return out
+    monkeypatch.setattr(gh, "_list_matching_open_slots", _spy)
+
+    sent = []
+    # `_dispatch_template` is the seam every recipient goes through. My
+    # first attempt patched `_send_email_via_service`, which does not
+    # exist -- monkeypatch says so loudly, but only once the test runs.
+    monkeypatch.setattr(gh, "_dispatch_template",
+                        lambda db_, **k: sent.append(k) or True)
+    _payable_tables(db)
+    _onboard(db, aztec["open"])
+    # A band that can play EITHER set, which is the case this is about. In
+    # the fixture as written no act matches both slots, so there was nothing
+    # for the email to narrow and the first version of this test asserted
+    # against a one-slot list.
+    db.execute(text("""UPDATE artists SET band_formats = 'Duo,Trio,Full Band'
+                        WHERE id = :a"""), {"a": aztec["open"]})
+    db.commit()
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["open"],
+            slot_id=aztec["slot_open"])
+    db.commit()
+    rep = vl.finalize(db, aztec["venue"], gig_ids=[aztec["gig"]])
+    assert rep["sent_count"] == 1, rep
+    # Two slots match this act; the offer must still speak about one.
+    assert seen.get("all", 0) >= 2, seen
+    blob = str(sent)
+    assert "pick the one you want" not in blob.lower(), (
+        "the offer still invites the act to choose a slot the venue chose")
+    assert "Pick a slot" not in blob, (
+        "the accept button still says Pick a slot")
+
+
+def test_a_retyped_slot_is_refused_rather_than_booked(db, aztec, monkeypatch):
+    """The venue re-types the slot after picking.
+
+    Reachable: pick on Monday, edit the gig on Tuesday, the act accepts on
+    Wednesday. Honouring the pick blindly would book an act into a slot it
+    does not match -- a Duo into a Full Band set -- which is the thing
+    `_list_matching_open_slots` exists to prevent, and the pick must not be
+    a way around it. Its own sentence, because the fix is the venue's.
+    """
+    from backend.services.gig_hold import respond_to_hold_offer
+    toks = _finalize_two(db, aztec, monkeypatch)
+    # The opener is Duo,Trio; make its slot Full-Band-only.
+    db.execute(text("""UPDATE gig_slots SET band_formats = 'Full Band'
+                        WHERE id = :s"""), {"s": aztec["slot_open"]})
+    db.commit()
+
+    out = respond_to_hold_offer(db, toks[aztec["open"]]["offer_token"], "accept")
+    assert out["ok"] is False, out
+    assert "no longer matches your act" in out["message"].lower(), out
+    row = db.execute(text("SELECT status, artist_id FROM gig_slots "
+                          "WHERE id = :s"), {"s": aztec["slot_open"]}).mappings().first()
+    assert row["status"] == "open" and row["artist_id"] is None, dict(row)
+
+
+def test_no_offer_email_goes_out_for_a_slot_that_is_gone(db, aztec, monkeypatch):
+    """The window between Finalize's own check and the email.
+
+    `_why_not_sendable` verifies the slot is open, then the email is built.
+    If the slot goes in between, sending it would invite the act to a set
+    that is taken -- and falling through to the no-matching-slots branch
+    above would auto-decline them and start a rotation on a gig whose venue
+    is picking by hand. Neither: say nothing, log it, leave the row.
+    """
+    import backend.services.gig_hold as gh
+    _payable_tables(db)
+    _onboard(db, aztec["open"])
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["open"],
+            slot_id=aztec["slot_open"])
+    db.execute(text("""UPDATE gig_waitlist SET source = 'hold',
+                              offer_token = 'goneslottok'
+                        WHERE gig_id = :g AND artist_id = :a"""),
+               {"g": aztec["gig"], "a": aztec["open"]})
+    db.commit()
+    # The slot is taken by somebody else before the email is composed.
+    db.execute(text("""UPDATE gig_slots SET status = 'booked', artist_id = :d
+                        WHERE id = :s"""),
+               {"d": aztec["dj"], "s": aztec["slot_open"]})
+    db.commit()
+
+    sent, declined = [], []
+    monkeypatch.setattr(gh, "_dispatch_template",
+                        lambda db_, **k: sent.append(k) or True)
+    monkeypatch.setattr(gh, "send_next_hold_offer",
+                        lambda *a, **k: declined.append(a))
+    gh._send_hold_offer_email(db, gig_id=aztec["gig"],
+                              artist_id=aztec["open"],
+                              token="goneslottok", is_reminder=False)
+    assert sent == [], "an offer went out for a slot that was already taken"
+    assert declined == [], (
+        "it started a rotation on a venue_books gig, which has no queue")
+    # And the row is left for the venue to decide again, not tombstoned.
+    row = db.execute(text("""SELECT offer_declined FROM gig_waitlist
+                              WHERE offer_token = 'goneslottok'"""),
+                     {}).mappings().first()
+    assert not row["offer_declined"], dict(row)

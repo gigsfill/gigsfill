@@ -22,6 +22,26 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   Three mutants of mine were malformed before they were useful, and the shape is worth remembering: a `LEFT JOIN` with extra `ON` conditions is still a left join, so `AND w.waitlist_id IS NOT NULL` does not make it inner — the mutant that actually proves the join is `LEFT JOIN (` → `JOIN (`. Also: a full-suite run while editing a file under test produced a failure that was purely my own race, and a stale run was quoted as green once. Run the suite, then stop touching the tree.
 
+- **2026-11-21r (the venue's pick is binding — Phase 4 begins):**
+
+  > *"move on to picking artists"*
+
+  **The pick was a suggestion.** `picked_slot_id` is written by `venue_lineup.pick`, carried through `finalize`, reported on the roster, the Line-up tab and the calendar bubble — and **never read at acceptance**. `respond_to_hold_offer` offered the artist every open slot their type matched. So on a two-band night the venue picks the headliner for the 10pm set at $400 and the opener for the 7pm at $150, the opener accepts first, is shown both, and takes the headline slot and its fee. The venue's decision overridden and the pay with it, silently.
+
+  The offer **email** was complicit: with more than one matching slot it read *"This gig has 2 open slots — pick the one you want"* over a button labelled *"Pick a slot →"*. The whole Line-up tab exists to make the venue choose, and the invitation then asked the act to choose instead.
+
+  **`picked_slot_id IS NOT NULL` is the discriminator** between the two kinds of `source='hold'` row — a finalized pick ("the venue chose this slot for you") and a rotation hold ("you are next, choose a slot"). The rotation path is deliberately untouched, with a test on it, because gating that would break the older feature outright.
+
+  Three refusals, each with its own sentence, because what the reader should do differs: **wrong slot** ("That is not the slot you were offered"), **slot filled since** ("already been filled. Nothing has been booked") — never re-homed onto a set nobody offered them — and **slot re-typed since** ("no longer matches your act"), because the pick must not become a way around the type check that `_list_matching_open_slots` exists to enforce. On the email side one filter narrows `open_slots` to the invited slot, which makes the pitch, the button label and the slot table all correct at once instead of adding three conditionals.
+
+  It also closed a dead end nobody had reported: before this, a finalized pick on a two-slot night answered *"This gig has more than one open slot — pick which one you want"* whenever the link carried no `slot_id`. The act had been chosen and still could not say yes.
+
+  **The same ordering bug twice, in my own change, and a test caught the second.** Both the handler and the email had a generic "no matching open slots" branch ABOVE the new picked-slot logic — and in the email that branch auto-declines the row and calls `send_next_hold_offer`. Right for a queue, catastrophic for a hand-picked line-up: a picked act whose slot vanished would have been tombstoned and the night offered to somebody the venue never chose. The pick is resolved first in both now. Eight mutants, all caught, including the two un-tested "slot changed after the pick" races that initially slipped.
+
+  **Test plumbing worth knowing**: the accept path runs `book_slot`'s full pre-book gate list, so a test about SLOTS has to get an act past the payout-account gate first — `stripe_connect_onboarding_complete` lives on `entity_payment_settings` keyed by (entity_type, entity_id), not on `artists`, and `venue_tax_settings` / `preferred_artists` have to exist or the gate refuses with a SQL error inside its `message`, which reads like a product rule and is not one. Also note the `aztec` fixture has **no act matching both slots** (the opener is Duo,Trio; the headline slot wants Full Band), so a test about narrowing a multi-slot offer must widen one act first or it asserts against a one-slot list and proves nothing.
+
+  **Still Phase 4, still needs the owner**: whether one act can be invited to two slots on one night (`gig_waitlist` is `UNIQUE(gig_id, artist_id)`, so today it cannot), and whether a headliner hiring an opener means the venue or the headliner contracts them.
+
 - **2026-11-21q (a late RSVP is still a head; every modal button takes a named tier):**
 
   > *"deadline past, we should still tally responses if people act. deadline is more for artist to have actionable data....finish rest"*
