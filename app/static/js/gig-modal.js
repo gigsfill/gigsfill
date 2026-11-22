@@ -2120,6 +2120,17 @@ function _awaitingBlock(data) {
   const gigId = parseInt(data.id, 10) || 0;
   const venueId = parseInt(data.venue_id, 10) || 0;
   const open = !!_awaitingOpen;
+  /* Both doors refuse a draft, with the same sentence: an artist cannot
+     SEE an unpublished date, so Ask would mail them a link that 404s and
+     Offer Slot would hand them an offer for a gig that does not exist for
+     anybody. The server has said so since the Ask shipped -- this stops
+     the screen offering two clicks that both come back 409 (2026-11-22,
+     the owner, looking at exactly that: *"venue page, clicking on draft
+     gig, see the Invite and Ask buttons"*).
+
+     The LIST still renders. Who the venue has not heard from is useful
+     while drafting -- it is the reason to publish. */
+  const draft = !!data.is_draft;
   const rows = open ? list.map(a => {
     /* Lineup -> Repertoire -> Styles, the order this codebase settled on
        everywhere (CLAUDE.md, the four axes) -- and the same shape the
@@ -2161,7 +2172,12 @@ function _awaitingBlock(data) {
           : '')
       + '</div>'
       + (can
-          ? '<div style="flex-shrink:0;display:flex;align-items:center;'
+          ? (draft
+              ? '<span style="flex-shrink:0;font-size:0.68rem;color:#94a3b8;" '
+                + 'title="Publish this date first. An act cannot see an '
+                + 'unpublished gig, so there is nowhere to send them yet.">'
+                + 'Publish to ask</span>'
+              : '<div style="flex-shrink:0;display:flex;align-items:center;'
             + 'gap:6px;">'
             + _inviteControl(a, aid, venueId, gigId)
             + (askable
@@ -2178,7 +2194,7 @@ function _awaitingBlock(data) {
                         + 'again after 48 hours.">Asked'
                       : '>No reply yet')
                   + '</span>')
-            + '</div>'
+            + '</div>')
           : '<span style="flex-shrink:0;font-size:0.68rem;color:#94a3b8;" '
             + 'title="Nothing open on this date matches this act\'s type or '
             + 'line-up, so it could not be picked even if it answered.">'
@@ -2208,7 +2224,7 @@ function _csvA(v) {
     .filter(Boolean).join(', ');
 }
 
-/* Invite: offer this act a slot now, instead of asking whether they are
+/* Offer Slot: offer this act a slot now, instead of asking whether they are
  * free and waiting for an answer. The stronger of the two gestures on this
  * row -- it sends a real offer the act can accept -- so it is the one that
  * names a slot, and the slot is never inferred.
@@ -2219,7 +2235,7 @@ function _csvA(v) {
  * needs no dropdown: there is no choice to make.
  *
  * Styled quieter than Ask on purpose. Ask is the safe gesture and should
- * be the easy one; Invite commits the venue to a booking if the act says
+ * be the easy one; Offer Slot commits the venue to a booking if the act says
  * yes, which is why the server gates it like posting a gig. */
 function _inviteControl(a, aid, venueId, gigId) {
   const slots = a.matching_slots || [];
@@ -2240,12 +2256,25 @@ function _inviteControl(a, aid, venueId, gigId) {
     ? ' (Slot ' + (slots[0].slot_number || '?')
       + (slots[0].start_time ? ', ' + _fmtT(slots[0].start_time) : '') + ')'
     : '';
+  /* 2026-11-22, the owner: *"Change Invite to 'Offer Slot'"*.
+   * "Invite" and "Ask" read as the same gesture at a glance, which was
+   * the whole confusion (*"Aren't these the same thing?"*). The two are
+   * told apart by what they DO, not by their tone: one asks whether the
+   * act is free, the other hands them a slot they can accept. The label
+   * now says the thing.
+   *
+   * ABOVE the return, not inside the concatenation that builds the tag.
+   * `test_this_check_does_not_read_its_own_comments` caught the first
+   * placement: the button's markup is assembled across several string
+   * pieces, so a comment between them lands INSIDE what a
+   * `<button\b[^>]*?>` scan reads as the tag. Ninth time in this repo a
+   * check has matched its own prose. */
   return sel
     + '<button type="button" class="_gig-btn _gig-btn-xs _gig-btn-violet" '
     + `onclick="window._gmInvite(${venueId},${gigId},${aid},${read},this)" `
     + 'title="Offer them this slot now' + one + '. They get a real offer '
     + 'they can accept, and accepting books them \u2014 so this is the same '
-    + 'commitment as finalizing a pick.">Invite</button>';
+    + 'commitment as finalizing a pick.">Offer Slot</button>';
 }
 
 let _awaitingOpen = false;
@@ -2298,18 +2327,18 @@ window._gmInvite = function (venueId, gigId, artistId, slotId, btn) {
   const name = (btn && btn.closest('div') && btn.closest('div').parentNode
                 && btn.closest('div').parentNode.textContent.trim().split('\n')[0])
                || 'this act';
-  if (!window.confirm('Send ' + name.slice(0, 40)
-      + ' an offer for this slot?\n\nThey can accept it straight away, and '
+  if (!window.confirm('Offer ' + name.slice(0, 40)
+      + ' this slot?\n\nThey can accept it straight away, and '
       + 'accepting books them \u2014 the same as finalizing a pick. There '
       + 'is no un-send.')) {
     return;
   }
-  if (btn) { btn.disabled = true; btn.textContent = 'Sending\u2026'; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Offering\u2026'; }
   _gmRosterPost('/api/venues/' + (parseInt(venueId, 10) || 0)
                 + '/lineup/invite',
                 { gig_id: parseInt(gigId, 10) || 0,
                   artist_id: parseInt(artistId, 10) || 0,
-                  slot_id: sid }, 'Sending the offer');
+                  slot_id: sid }, 'Offering the slot');
 };
 
 window._gmNudge = async function (venueId, gigId, artistId, btn) {

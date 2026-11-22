@@ -8,6 +8,46 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-22a (a hand-booking venue's calendar is its roster's):**
+
+  > *"i'm logged into Fridays Past and looking at my calendar and Aztec Shawnee Theatre is showing up and it shouldn't. Fridays Past is not a preferred artist but we're still seeing Aztec calendar."*
+
+  Investigated before changing anything, and the finding was broader than Aztec. **`GET /gigs` returned every published, non-test, open gig on the platform** — no distance filter, no artist scoping — and the default calendar view then filtered on **artist type and lineup only**. Thousand Oaks CA → Shawnee KS is 1,370 miles. It was invisible while every venue was in one metro.
+
+  Two rules, both chosen by the owner: **preferred roster only** at `venue_books` venues, and a **50-mile** default radius.
+
+  **`gig_visibility.roster_only_sql`** is the new rule, beside the draft one and for the same reason — a visibility rule pasted into query after query fails invisibly. At an `artist_books` venue an open date is an advertisement; at a `venue_books` venue nobody books anything, the venue hand-picks, and everything it does to reach out is already roster-scoped. Visible to: any non-hand-booking venue (first, so the common path is the cheap one), the venue's own people, an **approved** preferred artist, and **anyone already engaged** — booked on it or holding a waitlist row, because someone who answered before losing preferred status must not watch the date disappear.
+
+  **It is per ARTIST, not per account, and that is the whole fix.** The owner's own account holds three artists *and* Aztec, so the account-level rule answered *"yes, you own the place"* and left the reported bug exactly as it was. `GET /gigs?artist_id=` makes the question *"may THIS artist see it"* and drops the owner escape hatch; without the parameter the rule stays account-level, which the venue's countersign modal needs — it looks its own gigs up through that same endpoint. Same mistake the showcase endpoints made the day before, one layer over: deriving an answer from the user when the request is about one of their several entities.
+
+  **This rule fails in the DANGEROUS direction**, unlike every other filter in that module. `is_draft` defaults to 0, so forgetting it shows one row too many; a wrong predicate here shows the roster **nothing** and the venue waits for availability nobody was ever offered the chance to give — the suspension-warning shape. So the positive direction is tested first and hardest, and the fragment tests are backed by tests that **drive the endpoint**: three mutations of the wiring (dropping the rule, dropping the per-artist scoping, dropping the access check on `artist_id`) all survived the fragment tests untouched.
+
+  Two more leaks found on the way. The **anonymous city calendar** showed them too; now excluded, except when `venue_id` is named — hiding a venue's dates on its own shop window is a different decision from keeping them out of a city-wide browse, and only the second was asked for. And **`open_gig_digest` had zero `booking_mode` references**, so it was still mailing artists *"come book this gig"* about a venue where every booking door answers 409 — the blasts were gated on 2026-11-21 and the digest was missed.
+
+  The 50-mile default lives in `artist.book-gigs.js` as one constant, deliberately different from the Search panel's 20 (that is what an artist gets when they go looking and can see the control). A gig with no coordinates is **kept**: dropping it would hide a real gig because a city failed to geocode, and an absence is what an artist cannot debug. The view says it is narrowed, with the count hidden, because a filter nobody chose and cannot see is indistinguishable from an empty platform.
+
+  13 mutants, all caught — and one reported CAUGHT falsely, because the harness named a test file that did not exist and pytest's exit 4 looks like a failure. That is the standing lesson about verifying the harness before its verdict, hit again.
+
+  **A `:param` inside a SQL `--` comment is still a bind parameter.** SQLAlchemy's `text()` parses the whole string and supplies a value; SQLite ignores the comment and counts one placeholder fewer, so it raises *"Incorrect number of bindings supplied. The current statement uses 15, and there are 16 supplied"* — naming neither the parameter nor the comment. Second time in two days that a **comment** broke a query; the other was a brace in an f-string one.
+
+- **2026-11-22b (Offer Slot, and no dead buttons on a draft):**
+
+  > *"Aren't these the same thing? ... i get it now. Change Invite to 'Offer Slot'"*
+
+  "Invite" and "Ask" read as the same gesture at a glance. They are told apart by what they DO — one asks whether the act is free, the other hands them a slot they can accept — so the label now says the thing. The handler and the endpoint keep their names: renaming identifiers for a prose change is churn, per the US-spelling note.
+
+  And on a **draft**, both buttons are gone, replaced by *"Publish to ask"*. Both doors have refused a draft since the Ask shipped — an artist cannot see an unpublished date, so Ask would mail a link that 404s and Offer Slot would hand them an offer for a gig that exists for nobody — so the screen was offering two clicks that both came back 409. The chase list itself still renders: who the venue has not heard from is useful while drafting, and it is the reason to publish.
+
+  The comment explaining the rename had to move **out of** the string concatenation that builds the button, because the markup is assembled across several pieces and a comment between them lands inside what a `<button\b[^>]*?>` scan reads as the tag. Ninth time in this repo a check has matched its own prose.
+
+- **2026-11-22c (the party-size picker, and two cache-busting holes):**
+
+  > *"instead of one to whatever do it like we did on the other page where it has 123456789+ or however we did it"*
+
+  The profile's reply form had a hand-made five-option list stopping at "5+ of us" — whose "5+" carried the **value 6**, so a visitor bringing eight was recorded as six, in the one number this feature exists to produce. The list now lives in `app/static/js/gf-party-size.js` and both pages use it. Its last value is not a style choice: `MAX_PARTY` clamps every `party_size` on save, so an option above it would be silently reduced and the visitor shown a number the platform never stored. A value between options selects the one **below** it — showing "1" for a stored 9 would invite them to save a smaller number than they gave.
+
+  Two deployment holes, both mine. **`artist-external-gigs.js` was edited in `23288d0` and its `?v=` never moved**, so browsers kept the old JS: it called `/api/showcases` without `?artist_id=`, the server guessed, and the showcase bubble lost its violet dashed SHOWCASE treatment — reported as *"you changed the color"*. The cache-buster IS the deploy, and an audit of every static file touched that day found this one. The second is structural: **`api.js` is an ES module import and carries no version at all**, so bumping an importer's `?v=` does nothing for it and `_readError`'s fix was not live. `?v=` now goes on the specifier, and `tests/test_module_imports_are_versioned.py` sweeps for it — which immediately found a **third** importer the hand-written list had missed.
+
 - **2026-11-21x (Hide calendar returns the section to its default state):**
 
   > *"when user clicks show Calendar and then clicks on a gig bubble it opens up the information at the top there. But clicking the Hyde calendar button does not work properly. It should simply hide everything as if we're in a default state. The show calendar button should go back to the calendar."*

@@ -1,4 +1,15 @@
-import { apiGet, apiPost, apiDelete } from "./api.js";
+/* `?v=` on the SPECIFIER, not just on the <script> tag that pulls
+ * this file in. An ES module import is its own cached request and
+ * carries no version of its own, so bumping this importer's `?v=`
+ * does nothing for `api.js` -- a returning browser keeps serving the
+ * copy it already has, and a fix in there is silently not live
+ * (2026-11-22; `_readError` had been edited the day before).
+ *
+ * The number must match in EVERY importer. Two different values
+ * instantiate the module twice, which is harmless here because it is
+ * stateless helpers -- and would not be the moment it holds state.
+ * `tests/test_module_imports_are_versioned.py` pins both. */
+import { apiGet, apiPost, apiDelete } from "./api.js?v=2";
 
 // Audit fix (May 2026 part 6): HTML-escape helper for user-controlled fields.
 function _na_esc(s) {

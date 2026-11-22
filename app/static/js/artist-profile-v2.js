@@ -783,13 +783,18 @@
           'maxlength="80" autocomplete="name">' +
         '<input id="' + id + 'e" type="email" placeholder="Your email" ' +
           'maxlength="120" autocomplete="email" inputmode="email">' +
-        '<select id="' + id + 'p" aria-label="How many of you">' +
-          '<option value="1">Just me</option>' +
-          '<option value="2">2 of us</option>' +
-          '<option value="3">3 of us</option>' +
-          '<option value="4">4 of us</option>' +
-          '<option value="6">5+ of us</option>' +
-        '</select>' +
+        /* The same control the showcase page uses (2026-11-22, the
+           owner: *"do it like we did on the other page"*). It was a
+           hand-made five-option list here, which was wrong twice over:
+           it stopped at "5+ of us" when the server accepts 20, and its
+           "5+" carried the VALUE 6, so a visitor bringing eight was
+           recorded as six. The list is `gf-party-size.js` now, whose last
+           option is the server's own `MAX_PARTY`. */
+        '<label class="v2-sc-party"><span>How many of you?</span>' +
+          '<select id="' + id + 'p" aria-label="How many of you">' +
+            (window.gfPartyOptions ? window.gfPartyOptions(1)
+                                   : '<option value="1">1</option>') +
+          '</select></label>' +
       '</div>' +
       '<div class="v2-sc-btns">' +
         '<button type="button" class="v2-sc-btn yes" ' +

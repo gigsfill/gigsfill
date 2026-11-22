@@ -665,6 +665,15 @@ try {
     border-radius: 6px; color: var(--text);
     font-family: inherit; font-size: 0.8rem; padding: 7px 9px;
   }
+  /* The party picker is a labelled control now, not a bare select with a
+     placeholder-ish first option -- "How many of you?" is a question, and
+     a dropdown reading "1" with nothing beside it does not ask it. The
+     label wraps the select so the two cannot be separated by a wrap. */
+  .v2-sc-party {
+    flex: 0 1 auto; display: flex; align-items: center; gap: 7px;
+    font-size: 0.74rem; color: var(--v2-dim); white-space: nowrap;
+  }
+  .v2-sc-party select { flex: 0 0 auto; min-width: 64px; }
   .v2-sc-form select { flex: 0 1 120px; }
   .v2-sc-form input:focus, .v2-sc-form select:focus {
     outline: none; border-color: rgba(216, 180, 254, 0.65);
@@ -1082,7 +1091,11 @@ try {
 <script src="/app/static/js/gf-hero-video.js?v=2"></script>
 <!-- gf-analytics defines gfTrackPageView, which the profile script calls as soon as it resolves the entity id — it must load first. -->
 <script src="/app/static/js/gf-analytics.js?v=2"></script>
-<script src="/app/static/js/artist-profile-v2.js?v=57"></script>
+<!-- The showcase reply form's "how many of you?" list, shared with
+     app/showcase.html and bounded by MAX_PARTY. Before the profile
+     module, which renders the form. -->
+<script src="/app/static/js/gf-party-size.js?v=1"></script>
+<script src="/app/static/js/artist-profile-v2.js?v=58"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/gf-logo-link.js?v=1"></script>
 <script src="/app/static/js/maintenance-banner.js"></script>

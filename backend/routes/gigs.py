@@ -1641,8 +1641,27 @@ def create_gig(venue_id: int, data: dict, user=Depends(get_current_user), db=Dep
 # /api/gigs/public (30/min, 7d…+90d window, notes/door-terms stripped).
 @router.get("/gigs")
 @limiter.limit("100/minute")
-def list_gigs(request: Request, user=Depends(get_current_user), db=Depends(get_db)):
+def list_gigs(request: Request, artist_id: int = None,
+              user=Depends(get_current_user), db=Depends(get_db)):
     from backend.services.gig_visibility import published_or_owned_sql as _gv_pub_owned
+    from backend.services.gig_visibility import roster_only_sql as _gv_roster
+
+    # `?artist_id=` makes the hand-booking rule ask about THAT artist
+    # rather than about the account (2026-11-22). The artist calendar
+    # sends it; the venue's countersign modal, which looks one of its own
+    # gigs up through this same endpoint, does not -- and must not lose a
+    # hand-booking gig it owns.
+    #
+    # Access-checked, because an unchecked id would let anyone widen their
+    # own view by naming somebody else's artist. `check_artist_access`
+    # raises, which is right: a request naming an artist you cannot act
+    # for is a bug in the caller, not a reason to answer with a different
+    # artist's calendar.
+    _aid = None
+    if artist_id:
+        from backend.utils import check_artist_access
+        check_artist_access(db, int(artist_id), user.id)
+        _aid = int(artist_id)
     try:
         rows = db.execute(
             text("""
@@ -1812,10 +1831,32 @@ def list_gigs(request: Request, user=Depends(get_current_user), db=Depends(get_d
                 -- `is_test` clause above, `entity_users` included, so a
                 -- venue's own team still sees its drafts.
                 """ + _gv_pub_owned() + """
+                -- 2026-11-22: and a hand-booking venue's dates, to anyone
+                -- outside its preferred roster. The owner, logged in as an
+                -- artist with no relationship to one: *"Aztec Shawnee
+                -- Theatre is showing up and it shouldn't."*
+                --
+                -- Nobody books anything at a `venue_books` venue -- it
+                -- hand-picks, and every way it reaches out is already
+                -- scoped to its approved preferred acts -- so a stranger
+                -- was being shown a calendar they have no part in. The
+                -- blasts about such a venue were switched off on
+                -- 2026-11-21 for the same reason.
+                --
+                -- From the helper, not written out here: this endpoint had
+                -- the draft rule typed into it by hand once already and
+                -- `test_the_rule_is_defined_once` objected.
+                """ + _gv_roster(aid_param=("aid" if _aid else None)) + """
                 ORDER BY g.date ASC
             """),
-            {"show_test": 1 if to_admin_bool(getattr(user, "is_admin", None)) else 0,
-             "uid": getattr(user, "id", None)}
+            # `aid` only when the fragment actually references it.
+            # SQLAlchemy's `text()` refuses a param the statement does not
+            # use -- "Incorrect number of bindings supplied. The current
+            # statement uses 15, and there are 16 supplied" -- which names
+            # neither the parameter nor the query.
+            dict({"show_test": 1 if to_admin_bool(getattr(user, "is_admin", None)) else 0,
+                  "uid": getattr(user, "id", None)},
+                 **({"aid": _aid} if _aid else {}))
         ).mappings().all()
 
         # The asking artist's lineups, resolved ONCE rather than per row, so
@@ -2009,6 +2050,13 @@ def list_public_gigs(request: Request, db=Depends(get_db),
     """
     from backend.services import gig_pay as _gp
     from backend.services.gig_visibility import published_sql as _gv_pub
+    # `suffix="rp"` so the correlated aliases cannot collide with this
+    # query's own `eu` / `gs2` / `gc2`.
+    from backend.services.gig_visibility import roster_only_sql as _ro_sql
+
+    def _gv_roster_pub():
+        return _ro_sql(alias="g", venue_alias="v", uid_param="uid",
+                       suffix="rp")
 
     try:
         rows = db.execute(
@@ -2159,6 +2207,31 @@ def list_public_gigs(request: Request, db=Depends(get_db),
                   -- must not reach an artist. One definition, in
                   -- services/gig_visibility.py.
                   """ + _gv_pub("g") + """
+                  -- NB: never write a bind parameter with its colon
+                  -- inside a SQL comment here. SQLAlchemy's `text()`
+                  -- parses the whole string and supplies a value for it;
+                  -- SQLite ignores the comment and counts one placeholder
+                  -- fewer, so it raises "Incorrect number of bindings
+                  -- supplied. The current statement uses 15, and there are
+                  -- 16 supplied" -- which names neither the parameter nor
+                  -- the comment. Second time in two days a COMMENT broke a
+                  -- query: the other was a brace in an f-string one.
+                  --
+                  -- A hand-booking venue's dates are not city-wide
+                  -- discovery (2026-11-22). Nobody books anything at a
+                  -- `venue_books` venue, so a stranger browsing a town is
+                  -- being shown a calendar they have no part in -- the
+                  -- same reason the artist feed and the blasts exclude
+                  -- them.
+                  --
+                  -- The only_venue escape above keeps the venue's OWN
+                  -- page working, which is the "special link" case the
+                  -- `is_test` clause above treats the same way. Hiding a
+                  -- venue's dates on its own shop window is a different
+                  -- decision from keeping them out of a city-wide browse,
+                  -- and only the second one was asked for.
+                  AND (:only_venue IS NOT NULL
+                       OR (1 = 1 """ + _gv_roster_pub() + """))
                 -- 2026-09-10: cancelled gigs ARE returned here so the venue's
                 -- public calendar can render them with a CANCELLED badge.
                 -- Artist search filters status='open' on its side, so

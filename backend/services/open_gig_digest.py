@@ -45,6 +45,7 @@ import logging
 from datetime import datetime
 
 from backend.services.gig_visibility import published_sql as _gv_pub
+from backend.services.booking_mode import not_venue_books_sql as _bm_not_vb
 logger = logging.getLogger("gigsfill.open_gig_digest")
 
 
@@ -492,6 +493,18 @@ def _fetch_artist_open_gigs_live(cursor, artist_id: int, window_days: int = 28,
           AND g.date <= date('now', '+{int(window_days)} days')
           AND (g.hold_status IS NULL OR g.hold_status NOT IN ('active','exhausted'))
           {_gv_pub('g')}
+          -- A hand-booking venue never solicits artists (2026-11-22).
+          -- `scheduler.py`'s blasts were gated on 2026-11-21 -- the owner:
+          -- *"Since this venue is using the different process, these
+          -- blasts should not be sent out."* -- and this digest was
+          -- missed, so it was still mailing artists "come book this gig"
+          -- about a venue where every booking door answers 409.
+          --
+          -- The same predicate the blasts use, from `booking_mode`, never
+          -- typed out: it LOWER(TRIM())s the column, and a bare `!=`
+          -- would read a venue saved as 'Venue_Books' as artist-books --
+          -- which is the direction that mails people.
+          AND {_bm_not_vb('v')}
           AND COALESCE(v.payment_status, 'active') != 'suspended'
           AND EXISTS (
               SELECT 1 FROM gig_slots gs WHERE gs.gig_id = g.id AND gs.status = 'open'

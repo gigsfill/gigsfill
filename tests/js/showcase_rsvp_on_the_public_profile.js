@@ -37,6 +37,14 @@ const SRC = fs.readFileSync(
   path.join(ROOT, 'app/static/js/artist-profile-v2.js'), 'utf8');
 const HTML = fs.readFileSync(path.join(ROOT, 'app/artist-profile.html'), 'utf8');
 
+/* The REAL shared party-size list, put on the window the module reads it
+   from. The form falls back to a single "1" option when it is absent, so a
+   harness that left it out would have been testing the fallback -- and it
+   was, until this was added: the two party-size assertions failed the
+   moment the form started using `window.gfPartyOptions`. That is the
+   page's own risk too, which `test_both_pages_load_the_party_list` pins. */
+const PARTY = require(path.join(ROOT, 'app/static/js/gf-party-size.js'));
+
 let failures = 0;
 function check(name, cond, extra) {
   if (cond) console.log('  ok   ' + name);
@@ -81,6 +89,9 @@ function build(opts) {
     return { ok: a.ok, status: a.status || (a.ok ? 200 : 400),
              json: async () => a.body };
   };
+  w.gfPartyOptions = PARTY.options;
+  w.gfPartySizes = PARTY.sizes;
+
   const sb = {
     document: w.document, window: w, console: console, fetch: w.fetch,
     artistId: 1,
@@ -170,9 +181,25 @@ const GATHERING = {
     check('all three answers are offered', labels.length === 3, labels.join(' | '));
     check("including a can't-make-it, which is real information",
           /Can't make it/.test(labels.join(' ')), labels.join(' | '));
-    check('and a party size, because a yes can be four people',
-          !!doc.getElementById('scR7p')
-          && doc.getElementById('scR7p').options.length >= 4);
+    /* 2026-11-22, the owner: *"instead of one to whatever do it like we
+       did on the other page"*. The hand-made list here stopped at "5+ of
+       us" and -- worse -- gave that option the VALUE 6, so a visitor
+       bringing eight was recorded as six. */
+    const sel = doc.getElementById('scR7p');
+    check('the party picker offers the shared list, not a short hand-made one',
+          !!sel && sel.options.length === PARTY.sizes.length,
+          sel ? sel.options.length + ' options' : 'no select');
+    check('reaching the server\'s own cap',
+          !!sel && Number(sel.options[sel.options.length - 1].value) === PARTY.max,
+          sel ? sel.options[sel.options.length - 1].value : '');
+    check('with a + on the last one, because it is a ceiling not a count',
+          !!sel && /\+$/.test(sel.options[sel.options.length - 1].textContent),
+          sel ? sel.options[sel.options.length - 1].textContent : '');
+    check('every option worth its own value: nine is reachable as eight or ten',
+          !!sel && [...sel.options].some(o => Number(o.value) === 8)
+                && [...sel.options].some(o => Number(o.value) === 10));
+    check('and the question is asked in words, not left to a bare dropdown',
+          /How many of you/.test(box.textContent), box.textContent.slice(0, 200));
   }
 
   // ── replying ──────────────────────────────────────────────────────────
@@ -181,7 +208,7 @@ const GATHERING = {
     doc.getElementById('day').innerHTML = api.block(GATHERING);
     doc.getElementById('scR7e').value = 'stranger@example.com';
     doc.getElementById('scR7n').value = 'A Stranger';
-    doc.getElementById('scR7p').value = '3';
+    doc.getElementById('scR7p').value = '8';
     await api.reply(7, 'yes');
 
     check('it posts once', posts.length === 1, JSON.stringify(posts));
@@ -191,7 +218,7 @@ const GATHERING = {
           posts[0].body.email === 'stranger@example.com'
           && posts[0].body.name === 'A Stranger'
           && posts[0].body.answer === 'yes'
-          && posts[0].body.party_size === 3,
+          && posts[0].body.party_size === 8,
           JSON.stringify(posts[0].body));
     check('and does NOT claim a source, which is the server\'s to decide',
           posts[0].body.source === undefined, JSON.stringify(posts[0].body));

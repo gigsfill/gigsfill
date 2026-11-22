@@ -1,4 +1,8 @@
-import { apiGet, apiPost } from "./api.js";
+/* `?v=` on the SPECIFIER -- see the note in artist.book-gigs.js. The
+ * number must match every other importer of this module, which
+ * `tests/test_module_imports_are_versioned.py` sweeps for. This file
+ * is the one the hand-written list of importers missed. */
+import { apiGet, apiPost } from "./api.js?v=2";
 
 // Jul 2026 full-site audit fix: HTML-escape helper for stored XSS prevention.
 // Venue/artist names come from user input and get interpolated into innerHTML

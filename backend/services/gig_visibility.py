@@ -240,3 +240,145 @@ def block_if_draft(db, gig_id: int, audience: str = "artist"):
         return
     if is_draft_gig(db, gig_id):
         raise HTTPException(404, "Gig not found")
+
+
+def roster_only_sql(alias: str = "g", venue_alias: str = "v",
+                    uid_param: str = "uid", suffix: str = "ro",
+                    aid_param: str = None) -> str:
+    """A hand-booking venue's dates are its preferred roster's to see.
+
+    2026-11-22, the owner, logged in as an artist with no relationship to
+    a `venue_books` venue: *"Aztec Shawnee Theatre is showing up and it
+    shouldn't. Fridays Past is not a preferred artist but we're still
+    seeing Aztec calendar. This shouldn't happen."*
+
+    At an `artist_books` venue an open date is an advertisement -- anyone
+    may see it and book it, which is what the platform is for. At a
+    `venue_books` venue nobody books anything: the venue hand-picks, and
+    everything it does to reach out (`awaiting_reply`, the Ask, the
+    Invite) is already scoped to its approved preferred artists. So a
+    stranger seeing those dates is being shown a calendar they have no
+    part in, and the blasts about such a venue were switched off on
+    2026-11-21 for the same reason (`booking_mode.not_venue_books_sql`).
+
+    Visible to, in order:
+
+      * every venue that is NOT hand-booking -- the normal case, and the
+        first clause so the common path is also the cheap one;
+      * the venue's own people (`venues.user_id` + `entity_users`), the
+        same ownership test `check_venue_access` uses;
+      * an artist on the venue's APPROVED preferred list, reached through
+        whichever of the asking user's artists holds the row;
+      * anyone already engaged with the night -- booked on it, or holding
+        a waitlist/availability row. Someone who answered before losing
+        preferred status must not watch the date disappear, and that is
+        the one case where hiding it would destroy work already done.
+
+    **This rule fails in the dangerous direction**, unlike the rest of
+    this module. `is_draft` defaults to 0, so forgetting that filter
+    shows one row too many; here a predicate that is wrong shows a
+    hand-booking venue's roster NOTHING, and the venue then sits waiting
+    for availability that no artist was ever offered the chance to give.
+    That is the shape of the suspension-warning bug this module's
+    docstring is about. So the tests pin both directions, and the
+    positive one -- *a preferred artist DOES see it* -- is the one that
+    matters more.
+
+    Anonymous callers get the first clause only, which is the right
+    answer for the public city calendar with no second rule to maintain:
+    with `:uid` NULL every other branch is false, so a hand-booking
+    venue's dates simply are not public.
+
+    `suffix` keeps the correlated aliases unique, because a caller may
+    already have `eu`/`eu2`/`a`/`pa` in scope -- `GET /api/gigs` has
+    three of those.
+
+    Two modes, and the difference is the whole point
+    ------------------------------------------------
+    Pass `aid_param` and the question becomes *"may THIS ARTIST see it"*:
+    the preferred row and the engagement test are scoped to that one
+    artist, and **the venue-owner escape hatch is dropped**.
+
+    That is not a detail. The owner's own account holds three artists AND
+    the hand-booking venue, so the account-level rule answered "yes, you
+    own the place" and left the reported bug exactly as it was -- Aztec
+    still on Fridays Past's calendar. On an artist's calendar the viewer is
+    acting AS an artist, the gig is not bookable by that artist, and who
+    the account happens to own elsewhere is not the question being asked.
+    It is the same mistake the showcase endpoints made the day before:
+    deriving an answer from the user when the request is about one of
+    their several entities.
+
+    Without `aid_param` the rule is account-level and keeps the owner
+    clause, which is what `GET /api/gigs`'s other caller needs -- the
+    venue's countersign modal looks one of its OWN gigs up through that
+    endpoint, and a hand-booking venue must not lose it.
+    """
+    for a in (alias, venue_alias, uid_param, suffix):
+        if not a or not str(a).replace("_", "").isalnum():
+            raise ValueError(f"bad SQL identifier: {a!r}")
+    if aid_param is not None and (
+            not aid_param or not str(aid_param).replace("_", "").isalnum()):
+        raise ValueError(f"bad SQL identifier: {aid_param!r}")
+    from backend.services.booking_mode import not_venue_books_sql
+    # The mode test comes from `booking_mode`, never typed out here: it
+    # LOWER(TRIM())s the column, and a bare `= 'venue_books'` would read
+    # a venue saved as 'Venue_Books' as artist-books -- publishing exactly
+    # the calendar this function exists to hide.
+    if aid_param is not None:
+        # Per-ARTIST. No owner clause: see "Two modes" above.
+        return (
+            f"AND ({not_venue_books_sql(venue_alias)}\n"
+            f"     OR (:{aid_param} IS NOT NULL AND (\n"
+            f"           EXISTS (SELECT 1 FROM preferred_artists pa_{suffix}\n"
+            f"                    WHERE pa_{suffix}.venue_id = {venue_alias}.id\n"
+            f"                      AND pa_{suffix}.artist_id = :{aid_param}\n"
+            f"                      AND pa_{suffix}.status = 'approved')\n"
+            f"           OR {alias}.artist_id = :{aid_param}\n"
+            f"           OR EXISTS (SELECT 1 FROM gig_slots gs_{suffix}\n"
+            f"                       WHERE gs_{suffix}.gig_id = {alias}.id\n"
+            f"                         AND gs_{suffix}.artist_id = :{aid_param})\n"
+            f"           OR EXISTS (SELECT 1 FROM gig_waitlist gw_{suffix}\n"
+            f"                       WHERE gw_{suffix}.gig_id = {alias}.id\n"
+            f"                         AND gw_{suffix}.artist_id = :{aid_param}))))"
+        )
+    return (
+        f"AND ({not_venue_books_sql(venue_alias)}\n"
+        f"     OR (:{uid_param} IS NOT NULL AND (\n"
+        f"           {venue_alias}.user_id = :{uid_param}\n"
+        f"           OR EXISTS (SELECT 1 FROM entity_users eu_{suffix}\n"
+        f"                       WHERE eu_{suffix}.entity_type = 'venue'\n"
+        f"                         AND eu_{suffix}.entity_id = {venue_alias}.id\n"
+        f"                         AND eu_{suffix}.user_id = :{uid_param})\n"
+        f"           OR EXISTS (SELECT 1 FROM preferred_artists pa_{suffix}\n"
+        f"                       JOIN artists a_{suffix}\n"
+        f"                         ON a_{suffix}.id = pa_{suffix}.artist_id\n"
+        f"                      WHERE pa_{suffix}.venue_id = {venue_alias}.id\n"
+        f"                        AND pa_{suffix}.status = 'approved'\n"
+        f"                        AND a_{suffix}.deleted_at IS NULL\n"
+        f"                        AND (a_{suffix}.user_id = :{uid_param}\n"
+        f"                             OR EXISTS (\n"
+        f"                                  SELECT 1 FROM entity_users ea_{suffix}\n"
+        f"                                   WHERE ea_{suffix}.entity_type = 'artist'\n"
+        f"                                     AND ea_{suffix}.entity_id = a_{suffix}.id\n"
+        f"                                     AND ea_{suffix}.user_id = :{uid_param})))\n"
+        f"           OR EXISTS (SELECT 1 FROM artists mine_{suffix}\n"
+        f"                      WHERE (mine_{suffix}.user_id = :{uid_param}\n"
+        f"                             OR EXISTS (\n"
+        f"                                  SELECT 1 FROM entity_users em_{suffix}\n"
+        f"                                   WHERE em_{suffix}.entity_type = 'artist'\n"
+        f"                                     AND em_{suffix}.entity_id = mine_{suffix}.id\n"
+        f"                                     AND em_{suffix}.user_id = :{uid_param}))\n"
+        f"                        AND ({alias}.artist_id = mine_{suffix}.id\n"
+        f"                             OR EXISTS (SELECT 1 FROM gig_slots gs_{suffix}\n"
+        f"                                         WHERE gs_{suffix}.gig_id = {alias}.id\n"
+        f"                                           AND gs_{suffix}.artist_id = mine_{suffix}.id)\n"
+        f"                             OR EXISTS (SELECT 1 FROM gig_waitlist gw_{suffix}\n"
+        f"                                         WHERE gw_{suffix}.gig_id = {alias}.id\n"
+        # Six closes, and counted rather than eyeballed: the first version
+        # had five and SQLite answered `near "ORDER": syntax error`, which
+        # names the next token and not the missing paren. The opens are
+        # `AND (`, then `OR (` and the `AND (` inside it, then the three
+        # this clause itself opened.
+        f"                                           AND gw_{suffix}.artist_id = mine_{suffix}.id))))))"
+    )

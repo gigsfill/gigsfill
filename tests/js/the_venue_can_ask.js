@@ -63,7 +63,7 @@ function build() {
 
 /* The mount GETs; the Ask button POSTs. One stub answers both, and records
    the POSTs so the click can be inspected. */
-async function mount(w, gigId, roster, awaitingList, postAnswer) {
+async function mount(w, gigId, roster, awaitingList, postAnswer, isDraft) {
   w.__posts = [];
   w.fetch = async (url, opts) => {
     if (opts && opts.method === 'POST') {
@@ -75,7 +75,7 @@ async function mount(w, gigId, roster, awaitingList, postAnswer) {
     return {
       ok: true,
       json: async () => ({
-        gig_id: gigId, venue_id: 20, venue_books: true, is_draft: false,
+        gig_id: gigId, venue_id: 20, venue_books: true, is_draft: !!isDraft,
         responded: roster.length,
         picked: roster.filter(r => r.picked).length,
         roster: roster, awaiting: awaitingList,
@@ -151,6 +151,10 @@ async function pressAsk(w, btn) {
     openChase(w);
     check('opening it offers one Ask button per askable act',
           askButtons(w).length === 1, askButtons(w).length + ' found');
+    check('the offer button is labelled Offer Slot, not Invite',
+          /Offer Slot/.test(panel(w).textContent)
+          && !/>Invite</.test(panel(w).innerHTML || ''),
+          panel(w).textContent.slice(-200));
     check('the button explains that nothing is held',
           /nothing is booked/i.test(askButtons(w)[0].getAttribute('title') || ''),
           askButtons(w)[0].getAttribute('title'));
@@ -280,6 +284,41 @@ async function pressAsk(w, btn) {
           askButtons(w).length === 1
           && /Waiting 2/.test(card(askButtons(w)[0]).textContent),
           askButtons(w).map(b => card(b).textContent.trim()).join(' | '));
+  }
+
+  // ── a draft offers neither button ─────────────────────────────────────
+  // Both doors refuse a draft with the same sentence, because an artist
+  // cannot SEE an unpublished date: Ask would mail a link that 404s and
+  // Offer Slot would hand them an offer for a gig that exists for nobody.
+  // The server has said so since the Ask shipped; this is the screen
+  // stopping two clicks that both come back 409.
+  {
+    const w = build();
+    await mount(w, 980, [], [waiting(1)], null, true);
+    openChase(w);
+    check('a draft offers no Ask and no Offer Slot',
+          askButtons(w).length === 0
+          && !/Offer Slot/.test(panel(w).textContent),
+          panel(w).textContent.slice(-300));
+    check('and says what to do about it',
+          /Publish to ask/.test(panel(w).textContent),
+          panel(w).textContent.slice(-300));
+    check('the chase list itself still renders, which is the reason to publish',
+          /Waiting 1/.test(panel(w).textContent),
+          panel(w).textContent.slice(-300));
+  }
+
+  // ── a published gig is unaffected ─────────────────────────────────────
+  {
+    const w = build();
+    await mount(w, 981, [], [waiting(1)], null, false);
+    openChase(w);
+    check('a published date still offers both',
+          askButtons(w).length === 1
+          && /Offer Slot/.test(panel(w).textContent),
+          panel(w).textContent.slice(-300));
+    check('and does not tell them to publish',
+          !/Publish to ask/.test(panel(w).textContent));
   }
 
   // ── and nothing is offered when nobody is waiting ─────────────────────

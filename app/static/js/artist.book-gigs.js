@@ -1,4 +1,15 @@
-import { apiGet, apiPost } from "./api.js";
+/* `?v=` on the SPECIFIER, not just on the <script> tag that pulls
+ * this file in. An ES module import is its own cached request and
+ * carries no version of its own, so bumping this importer's `?v=`
+ * does nothing for `api.js` -- a returning browser keeps serving the
+ * copy it already has, and a fix in there is silently not live
+ * (2026-11-22; `_readError` had been edited the day before).
+ *
+ * The number must match in EVERY importer. Two different values
+ * instantiate the module twice, which is harmless here because it is
+ * stateless helpers -- and would not be the moment it holds state.
+ * `tests/test_module_imports_are_versioned.py` pins both. */
+import { apiGet, apiPost } from "./api.js?v=2";
 // REMOVED: notifications.js - now using activity-center.js
 
 // Global closeModal function
@@ -601,6 +612,38 @@ document.addEventListener("DOMContentLoaded", async () => {
     return d.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
   }
 
+  /* How far the calendar reaches before the artist narrows it.
+   *
+   * 2026-11-22, the owner, on seeing a Kansas venue from Thousand Oaks:
+   * *"set default to 50 miles"*.
+   *
+   * The collapsed view -- what every artist sees on arrival -- filtered on
+   * artist type and lineup and NOTHING else, so it showed every matching
+   * open gig on the platform at any distance. That was invisible while the
+   * venues were all in one metro; with venues in KS and artists in CA it
+   * put a 1,370-mile gig on the calendar.
+   *
+   * One constant, because the Search panel has its own default (20) and
+   * two numbers in two places is how they come to disagree. They are
+   * deliberately different: 20 is what an artist gets when they go looking
+   * and can see the control, 50 is what the page assumes before they have
+   * said anything.
+   *
+   * A gig with no coordinates is KEPT. The failure direction matters here:
+   * dropping it would silently hide a real gig because a venue's city did
+   * not geocode, and an artist cannot debug an absence. Over-inclusion is
+   * recoverable -- the artist sees one gig too many and narrows. */
+  const DEFAULT_RADIUS_MILES = 50;
+
+  function withinDefaultRadius(gig) {
+    if (!artistData || artistData.latitude == null || artistData.longitude == null) {
+      return true;    // we do not know where they are; show everything
+    }
+    if (gig.venue_lat == null || gig.venue_lon == null) return true;
+    return haversineMiles(artistData.latitude, artistData.longitude,
+                          gig.venue_lat, gig.venue_lon) <= DEFAULT_RADIUS_MILES;
+  }
+
   function haversineMiles(lat1, lon1, lat2, lon2) {
     const R = 3958.8;
     const dLat = (lat2 - lat1) * Math.PI / 180;
@@ -1124,7 +1167,12 @@ document.addEventListener("DOMContentLoaded", async () => {
   /* ---------------- LOAD DATA ---------------- */
 
   async function loadGigs() {
-    allGigs = await apiGet("/gigs");
+    /* `?artist_id=` so the server can answer per ARTIST, not per account
+       (2026-11-22). A hand-booking venue's dates belong to its preferred
+       roster, and the owner's own account holds three artists AND one such
+       venue -- so an account-level answer said "you own the place" and
+       left the venue's calendar sitting on an unrelated artist's. */
+    allGigs = await apiGet(`/gigs?artist_id=${artistId}`);
     // 2026-11-20: belt to the server's braces. `GET /api/gigs` filters
     // unpublished gigs now, but it did not when drafts shipped -- it
     // SELECTs `hold_status` and leaves the held-gig decision to
@@ -2810,8 +2858,12 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
         return true;
       };
+      /* Distance FIRST, then the type match. Either order gives the same
+         set; this one reads as "near me, and something I can play", which
+         is the question the collapsed view is answering. */
+      const _inRange = (allGigs || []).filter(withinDefaultRadius);
       gigs = _profileType
-        ? allGigs.filter(g => {
+        ? _inRange.filter(g => {
             if (g.slots && g.slots.length > 0) {
               return g.slots.some(_slotMatchesProfile);
             }
@@ -2823,7 +2875,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             }
             return true;
           })
-        : [...allGigs];
+        : [..._inRange];
       // The venue list is built from what is in range BEFORE the venue
       // scope is applied, or switching a venue off would delete its own
       // button and leave no way back.
@@ -2831,8 +2883,20 @@ document.addEventListener("DOMContentLoaded", async () => {
       gigs = _applyVenueScope(gigs);
       _renderVenueScopeButton();
       renderCalendar();
+      /* Say that the view is narrowed. A filter the artist never chose and
+         cannot see is indistinguishable from an empty platform -- and an
+         absence is the one thing they cannot debug. Only when it is
+         actually narrowing something, so a line about 50 miles does not
+         appear on an account we have no location for. */
       const _resEl = document.getElementById('searchResults');
-      if (_resEl) _resEl.textContent = '';
+      if (_resEl) {
+        const _hidden = (allGigs || []).length - _inRange.length;
+        _resEl.textContent = _hidden > 0
+          ? `Showing gigs within ${DEFAULT_RADIUS_MILES} miles. `
+            + `${_hidden} further away ${_hidden === 1 ? 'is' : 'are'} hidden `
+            + `\u2014 open Search Gigs to change the distance.`
+          : '';
+      }
       return;
     }
 

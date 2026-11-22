@@ -147,6 +147,11 @@
     </div>
   </div>
 
+<!-- The "how many of you?" list. Shared with the artist's public calendar
+     (2026-11-22) and bounded by MAX_PARTY in routes/showcases.py, so it is
+     one file rather than a copy on each page that can drift from the
+     server's cap. Before the inline script, which calls it. -->
+<script src="/app/static/js/gf-party-size.js?v=1"></script>
 <script>
 (function () {
   "use strict";
@@ -285,9 +290,13 @@
             '<input id="f-name" type="text" autocomplete="name" placeholder="Jo Blog"></div>' +
           '<div id="party-wrap"><label for="f-party">How many of you?</label>' +
             '<select id="f-party">' +
-              [1,2,3,4,5,6,7,8,10,12,15,20].map(function (n) {
-                return '<option value="' + n + '">' + n + (n === 20 ? "+" : "") + '</option>';
-              }).join("") +
+              // One list, in gf-party-size.js: its last value is the
+              // server's MAX_PARTY, so a copy here could offer a number
+              // the platform would silently clamp. The fallback keeps this
+              // page working if that file fails to load -- it is the only
+              // field with a default worth having.
+              (window.gfPartyOptions ? window.gfPartyOptions(1)
+                                     : '<option value="1">1</option>') +
             '</select></div>' +
         '</div>' +
         '<div><label for="f-email">Email — so they can tell you where and when</label>' +
