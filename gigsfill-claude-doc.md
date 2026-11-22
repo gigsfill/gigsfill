@@ -8,6 +8,19 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-22l (Finalize re-checked the night but not the act):**
+
+  Found auditing the hand-booking feature end to end, not reported. `_why_not_sendable` re-checked the gig (cancelled, draft, past), the slot (recorded, still open, still a match) and the band's days off — and its **docstring claimed it re-checked *"the act's profile removed"***, which it did not. A promise of a check that does not exist is worse than silence.
+
+  Two holes, reached the same way: a pick is a decision the venue may have made days ago, and the **act** can change in between.
+
+  1. **A banned act was still sent its offer.** Pick an act, fall out with them, ban them, finalize the month — they got an email they could accept, which books them. `awaiting_reply` honors `venue_artist_bans` everywhere else (the chase list, the Ask, Offer Slot), so the one gesture that *creates a booking* was the only door that ignored the strongest "no" a venue has.
+  2. **A tombstoned act was still sent its offer**, and an accepted one would have booked a deleted artist. `roster_for_gig` and `awaiting_reply` both filter `deleted_at IS NULL`; `picks_for_venue` did not.
+
+  Both checks live in `_why_not_sendable`, **not** in `picks_for_venue`'s WHERE, and the placement is load-bearing: a row that silently vanishes from Finalize leaves the venue believing it sent something it did not — the failure the skipped-list exists to prevent. A mutant that filtered in the query instead of reporting the skip is caught. Both live in that one function so `invite_to_slot` inherits them for free, which is the whole reason it routes through `finalize`.
+
+  The ban check goes through **`venue_bans.is_banned`**, after `tests/test_bands_override_availability.py` caught the first draft hand-rolling a `SELECT 1 FROM venue_artist_bans` — the exact rule that guard exists for, and `flyers.py` is its standing example. Four mutants, all caught.
+
 - **2026-11-22k (asking the roster about several nights, one email each):**
 
   > *"this is where we need ability to send this out, or choose multiple new gigs to send out?"*

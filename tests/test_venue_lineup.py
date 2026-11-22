@@ -2216,6 +2216,137 @@ def test_the_batch_leaves_one_notification_per_artist(db, aztec,
     assert n == 1, "%s notifications for one batch" % n
 
 
+# ══ Finalize re-checks the ACT, not just the night ═════════════════════
+#
+# 2026-11-22, found auditing the hand-booking feature end to end rather
+# than reported. `_why_not_sendable` re-checked the gig, the slot and the
+# band's days off, and its docstring claimed it re-checked "the act's
+# profile removed" -- which it did not. A promise of a check that does not
+# exist is worse than silence.
+#
+# Both holes are reached the same way: a pick is a decision the venue may
+# have made days ago, and the ACT can change in between.
+
+
+def test_a_banned_act_is_not_sent_the_offer_it_was_picked_for(
+        db, aztec, no_transport):
+    """A ban is the strongest "no" a venue has.
+
+    `awaiting_reply` honors `venue_artist_bans` everywhere else -- the
+    chase list, the Ask, the Invite -- so Finalize, the one gesture that
+    creates a booking, was the only door that ignored it. Pick an act, fall
+    out with them, ban them, finalize the month: they were emailed an offer
+    they could accept.
+    """
+    v, g = aztec["venue"], aztec["gig"]
+    head = aztec["head"]
+    vl.pick(db, v, g, head, slot_id=951)
+    db.commit()
+
+    from tests.conftest import create_real_table
+    create_real_table(db, "venue_artist_bans")
+    db.execute(text("""INSERT INTO venue_artist_bans
+                          (venue_id, artist_id, banned_by)
+                       VALUES (:v, :a, 300)"""), {"v": v, "a": head})
+    db.commit()
+
+    rep = vl.finalize(db, v)
+    assert rep["sent_count"] == 0, rep
+    assert len(no_transport) == 0, (
+        "a banned act was emailed a bookable offer: %s" % no_transport)
+    assert rep["skipped_count"] == 1, rep
+    assert "banned" in rep["skipped"][0]["reason"], rep["skipped"]
+    # And the row is still a pick, not consumed -- lifting the ban and
+    # finalizing again must work.
+    still = vl.picks_for_venue(db, v)
+    assert still, "the skipped pick was consumed"
+
+
+def test_lifting_the_ban_lets_the_offer_go(db, aztec, no_transport):
+    """The other direction, so the gate is a gate and not a wall."""
+    v, g, head = aztec["venue"], aztec["gig"], aztec["head"]
+    vl.pick(db, v, g, head, slot_id=951)
+    from tests.conftest import create_real_table
+    create_real_table(db, "venue_artist_bans")
+    db.execute(text("""INSERT INTO venue_artist_bans
+                          (venue_id, artist_id, banned_by)
+                       VALUES (:v, :a, 300)"""), {"v": v, "a": head})
+    db.commit()
+    assert vl.finalize(db, v)["sent_count"] == 0
+
+    db.execute(text("""DELETE FROM venue_artist_bans
+                        WHERE venue_id = :v AND artist_id = :a"""),
+               {"v": v, "a": head})
+    db.commit()
+    rep = vl.finalize(db, v)
+    assert rep["sent_count"] == 1, rep
+    assert len(no_transport) == 1, no_transport
+
+
+def test_a_tombstoned_act_is_not_sent_the_offer(db, aztec, no_transport):
+    """An act that deleted its account between the pick and Finalize.
+
+    `roster_for_gig` and `awaiting_reply` both filter `deleted_at IS NULL`;
+    `picks_for_venue` did not, so Finalize mailed a deleted artist -- and
+    an accepted offer would have booked one.
+    """
+    v, g, head = aztec["venue"], aztec["gig"], aztec["head"]
+    vl.pick(db, v, g, head, slot_id=951)
+    db.commit()
+    db.execute(text("UPDATE artists SET deleted_at = CURRENT_TIMESTAMP "
+                    "WHERE id = :a"), {"a": head})
+    db.commit()
+
+    rep = vl.finalize(db, v)
+    assert rep["sent_count"] == 0, rep
+    assert len(no_transport) == 0, no_transport
+    assert "removed" in rep["skipped"][0]["reason"], rep["skipped"]
+
+
+def test_the_skip_is_reported_rather_than_vanishing(db, aztec, no_transport):
+    """Both checks live in `_why_not_sendable`, not in `picks_for_venue`'s
+    WHERE, and that placement is the point: a row that silently disappears
+    from Finalize leaves the venue believing it sent something it did not.
+    The report names every skip -- the half this feature cannot do
+    without."""
+    v, g, head, opener = (aztec["venue"], aztec["gig"], aztec["head"],
+                          aztec["open"])
+    vl.pick(db, v, g, head, slot_id=951)
+    vl.pick(db, v, g, opener, slot_id=950)
+    db.commit()
+    db.execute(text("UPDATE artists SET deleted_at = CURRENT_TIMESTAMP "
+                    "WHERE id = :a"), {"a": head})
+    db.commit()
+
+    rep = vl.finalize(db, v)
+    # One went, one was named. Not "one went and the other was never
+    # mentioned".
+    assert rep["sent_count"] == 1, rep
+    assert rep["skipped_count"] == 1, rep
+    named = rep["skipped"][0]
+    assert int(named["artist_id"]) == head, named
+    assert named["artist_name"], "the skip does not name the act"
+    assert named["date"], "the skip does not name the night"
+
+
+def test_an_invite_inherits_both_checks(db, aztec, no_transport):
+    """`invite_to_slot` goes through `finalize` precisely so it cannot
+    drift from it, so it has to inherit these two gates for free. A ban is
+    the clearer case: the venue said never, and Offer Slot is a one-click
+    booking."""
+    v, g = aztec["venue"], aztec["gig"]
+    from tests.conftest import create_real_table
+    create_real_table(db, "venue_artist_bans")
+    db.execute(text("""INSERT INTO venue_artist_bans
+                          (venue_id, artist_id, banned_by)
+                       VALUES (:v, :a, 300)"""),
+               {"v": v, "a": aztec["head"]})
+    db.commit()
+    with pytest.raises(vl.LineupError):
+        vl.invite_to_slot(db, v, g, aztec["head"], 951)
+    assert len(no_transport) == 0, no_transport
+
+
 def test_the_date_picker_under_node():
     """Drives tests/js/the_venue_asks_about_several_dates.js.
 

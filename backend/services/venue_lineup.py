@@ -893,6 +893,11 @@ def picks_for_venue(db, venue_id, gig_ids=None, artist_ids=None):
                    COALESCE(g.is_draft, 0) AS is_draft,
                    g.status AS gig_status,
                    a.name AS artist_name,
+                   -- 2026-11-22: carried so Finalize can re-check it.
+                   -- NOT filtered here: a vanished row on the
+                   -- confirmation screen tells the venue nothing, and the
+                   -- report naming the skip is the half that matters.
+                   a.deleted_at AS artist_deleted_at,
                    s.slot_number, s.status AS slot_status,
                    s.start_time AS slot_start, s.end_time AS slot_end
             FROM gig_waitlist w
@@ -1052,16 +1057,61 @@ def unpick(db, venue_id, gig_id, artist_id):
 
 # ── finalizing ────────────────────────────────────────────────────────────
 
-def _why_not_sendable(db, p, today_iso):
+def _why_not_sendable(db, p, today_iso, venue_id=None):
     """Why this picked row cannot be sent right now, or None.
 
     Re-checked at Finalize rather than trusted from pick time, because a
     pick is a decision the venue may have made days ago: the slot can
     have been filled another way, the gig cancelled, the act's profile
-    removed, the date passed.
+    removed, the act banned, the date passed.
+
+    **The two artist checks were missing until 2026-11-22**, and this
+    docstring had claimed one of them ("the act's profile removed") the
+    whole time -- a promise of a check that did not exist, which is worse
+    than saying nothing. Found by auditing the feature end to end:
+
+      * pick an act, then BAN it, then Finalize -> the banned act was
+        emailed an offer it could accept, which books it. A ban is the
+        strongest "no" a venue has, and `awaiting_reply` honors it
+        everywhere else, so the one gesture that creates a booking was
+        the only one that ignored it.
+      * pick an act, then it deletes its account -> Finalize mailed a
+        tombstoned artist, and an accepted offer would have booked one.
+
+    Both live HERE rather than in `picks_for_venue`'s WHERE, so the
+    report names the skip. A row that silently vanishes from Finalize
+    leaves the venue believing it sent something it did not -- the
+    failure this report exists to prevent. And both live in this one
+    function rather than at the call sites, so `invite_to_slot` inherits
+    them: it goes through `finalize`, which is the whole reason it does.
     """
     if (p["gig_status"] or "") == "cancelled":
         return "the gig was cancelled"
+    # Bracket-indexed: these rows come from , which supports
+    # both, and bracket access is the form that also works if this is ever
+    # handed a raw `sqlite3.Row` (CLAUDE.md).
+    if p["artist_deleted_at"]:
+        return "that act's profile has been removed"
+    if venue_id is not None:
+        try:
+            # `venue_bans.is_banned`, never a local SELECT. A copy of a
+            # gate is correct exactly until the real one is tightened
+            # (CLAUDE.md, and `flyers.py` is the standing example) --
+            # `tests/test_bands_override_availability.py` caught the first
+            # draft of this check doing exactly that.
+            from backend.services.venue_bans import is_banned
+            banned = is_banned(db, int(venue_id), int(p["artist_id"]))
+        except Exception as e:
+            # Falls OPEN, like the suspension gate and the member lookup
+            # below: not being able to read the ban list is no reason to
+            # withhold an offer the venue decided to send. The ban is
+            # re-read on every Finalize, so a transient failure costs one
+            # pass, not the rule.
+            logger.warning("_why_not_sendable: ban lookup failed venue=%s "
+                           "artist=%s: %s", venue_id, p["artist_id"], e)
+            banned = None
+        if banned:
+            return "you have banned that act since picking them"
     if int(p["is_draft"] or 0):
         # The whole point of a draft is that nothing about it has gone
         # out. Finalizing one would email an artist an offer for a gig
@@ -1283,7 +1333,7 @@ def finalize(db, venue_id, gig_ids=None, artist_ids=None):
     for p in picks:
         label = {"gig_id": int(p["gig_id"]), "artist_id": int(p["artist_id"]),
                  "artist_name": p["artist_name"], "date": p["date"]}
-        reason = _why_not_sendable(db, p, today_iso)
+        reason = _why_not_sendable(db, p, today_iso, venue_id=venue_id)
         if reason:
             skipped.append({**label, "reason": reason})
             continue
