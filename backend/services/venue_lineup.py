@@ -193,17 +193,41 @@ def roster_for_gig(db, gig_id):
     needs the same candidate list the service would have returned in the
     409, or the button is one that can only fail.
     """
+    # 2026-11-22: `city`, `state`, `is_preferred` and `already_on_this_gig`
+    # are here because the VENUE-WIDE availability feed
+    # (`routes/waitlist.get_venue_availability`) has always returned them and
+    # this one did not -- so the Line-up tab could say "your artist" and
+    # "Already booked" about an act and the gig bubble's modal, looking at
+    # the same act on the same night, could not. The owner asked for the two
+    # surfaces to function the same; four columns of that gap were here.
+    #
+    # `already_on_this_gig` cannot be inferred from the rows this query
+    # already returns: it filters `finalized_at IS NULL`, so an act booked
+    # by any other door (a direct hold, a cancellation-queue offer, an
+    # earlier Offer Slot) is simply absent from the committed check unless
+    # the slot table is asked.
     rows = db.execute(
-        text("""
+        text(f"""
             SELECT w.id AS waitlist_id, w.artist_id, w.created_at,
                    w.picked_at, w.picked_slot_id,
                    a.name AS artist_name, a.artist_type, a.band_formats,
                    a.repertoire, a.styles, a.tribute_to,
+                   a.city, a.state,
                    s.slot_number AS picked_slot_number,
                    s.start_time  AS picked_slot_start,
-                   s.end_time    AS picked_slot_end
+                   s.end_time    AS picked_slot_end,
+                   EXISTS (SELECT 1 FROM preferred_artists pa
+                            WHERE pa.venue_id = g.venue_id
+                              AND pa.artist_id = w.artist_id
+                              AND pa.status = 'approved') AS is_preferred,
+                   EXISTS (SELECT 1 FROM gig_slots gs
+                            WHERE gs.gig_id = w.gig_id
+                              AND gs.artist_id = w.artist_id
+                              AND gs.status IN {COMMITTED_SLOT_STATUSES})
+                     AS already_on_this_gig
               FROM gig_waitlist w
               JOIN artists a ON a.id = w.artist_id
+              JOIN gigs g ON g.id = w.gig_id
               LEFT JOIN gig_slots s ON s.id = w.picked_slot_id
              WHERE w.gig_id = :gid
                AND w.source = 'availability'
@@ -234,6 +258,9 @@ def roster_for_gig(db, gig_id):
             "repertoire": r["repertoire"] or "",
             "styles": r["styles"] or "",
             "tribute_to": r["tribute_to"] or "",
+            "city": r["city"] or "", "state": r["state"] or "",
+            "is_preferred": bool(r["is_preferred"]),
+            "already_on_this_gig": bool(r["already_on_this_gig"]),
             "declared_at": str(r["created_at"]) if r["created_at"] else None,
             "picked": bool(r["picked_at"]),
             "picked_slot_id": r["picked_slot_id"],

@@ -1,0 +1,316 @@
+/* One definition of what a line-up row may do.
+ *
+ * 2026-11-22, the owner: *"im fine with lineup tab and gig bubbles both
+ * having functionality on them, i just thought making them identical
+ * functional would be easier for you, certainly it would be for user. so
+ * keep it but just make sure they function the same"*.
+ *
+ * Two surfaces show the same act on the same night and offer the same
+ * gestures: the Line-up tab (`venue-lineup.js`, the whole calendar, one
+ * card per night) and the gig bubble's modal (`gig-modal.js`, one night).
+ * Before this file each had written the decisions out for itself, and they
+ * had already drifted in both directions -- the tab knew "Already booked"
+ * and "your artist" and the modal did not; the modal had the chase list,
+ * the Ask and Offer Slot buttons, the response ordinal and the profile
+ * link and the tab did not; the tab's axes line dropped Tribute's
+ * companion name, so one act read differently on two screens.
+ *
+ * What lives here is the DECIDING, not the drawing. Each surface keeps its
+ * own markup -- the tab is `.btn-primary` and delegated `data-` clicks, the
+ * modal is `._gig-btn` and inline handlers, and converging those would be a
+ * rewrite of two files to no user-visible end. What must not differ is
+ * which control an act gets, what the control claims, and the order the
+ * answers are read in. So: one `pickState`, one `askState`, one `axes`, one
+ * `responseOrder`, and one copy of every sentence a tooltip says.
+ *
+ * Loaded on both pages that carry either surface (`venue-create-gigs.html`,
+ * `artist-book-gigs.html`). No fallback copies anywhere -- a local copy of
+ * a rule is correct exactly until the real one is tightened (CLAUDE.md).
+ */
+(function () {
+  'use strict';
+
+  /* The multi-selects are stored with bare commas ("Solo,Duo,Trio").
+     `gfCsvText` (gig-lineup-text.js) is the one speller and is loaded on
+     both pages; the fallback spaces as well, because returning the raw
+     value would reproduce the "Rock,Pop" that helper exists to prevent
+     while looking like it had run. */
+  function csv(v) {
+    if (window.gfCsvText) return window.gfCsvText(v);
+    return String(v == null ? '' : v).split(',').map(function (x) {
+      return x.trim();
+    }).filter(Boolean).join(', ');
+  }
+
+  /* An act's axes as PLAIN text -- the caller escapes, because one surface
+     escapes the whole line and the other escapes per bit, and a helper that
+     escaped would double-escape one of them.
+     Order is Type, then Lineup -> Repertoire -> Styles, the display order
+     this codebase settled on everywhere (CLAUDE.md, the four axes).
+     Tribute carries its companion name or it says nothing useful. */
+  function axes(a) {
+    a = a || {};
+    var rep = String(a.repertoire == null ? '' : a.repertoire)
+      .split(',').map(function (x) { return x.trim(); }).filter(Boolean)
+      .map(function (x) {
+        return (x === 'Tribute' && a.tribute_to)
+          ? 'Tribute (' + a.tribute_to + ')' : x;
+      }).join(', ');
+    return [a.artist_type, csv(a.band_formats), rep, csv(a.styles)]
+      .map(function (x) { return String(x == null ? '' : x).trim(); })
+      .filter(Boolean).join(' · ');
+  }
+
+  /* "Nashville, TN", or "" -- plain, same contract as `axes`. */
+  function where(a) {
+    a = a || {};
+    return [a.city, a.state].map(function (x) {
+      return String(x == null ? '' : x).trim();
+    }).filter(Boolean).join(', ');
+  }
+
+  function fmtTime(t) {
+    if (!t) return '';
+    var m = String(t).match(/^(\d{1,2}):(\d{2})/);
+    if (!m) return String(t);
+    var h = parseInt(m[1], 10) % 12 || 12;
+    return h + ':' + m[2] + ' ' + (parseInt(m[1], 10) >= 12 ? 'PM' : 'AM');
+  }
+
+  /* "Slot 2 · 9:00 PM" for a dropdown option, and `slotSentence` for the
+     same slot inside a confirmation sentence, which must not carry the
+     interpunct. Built in one place so the dialog and the option it came
+     from cannot name different slots. */
+  function slotLabel(sl) {
+    sl = sl || {};
+    return 'Slot ' + (sl.slot_number == null ? '?' : sl.slot_number)
+      + (sl.start_time ? ' · ' + fmtTime(sl.start_time) : '');
+  }
+
+  function slotSentence(sl) {
+    sl = sl || {};
+    return 'Slot ' + (sl.slot_number == null ? '?' : sl.slot_number)
+      + (sl.start_time ? ', ' + fmtTime(sl.start_time) : '');
+  }
+
+  /* When this act answered. The two feeds spell it differently
+     (`roster_for_gig` returns `declared_at`, the venue-wide availability
+     feed returns `marked_at`) and both surfaces need the same ordering, so
+     the normalizing happens once rather than at each reader. */
+  function declaredAt(a) {
+    a = a || {};
+    return String(a.declared_at || a.marked_at || '');
+  }
+
+  /* Which control the venue gets for one available act.
+   *
+   * `picked` is falsy, `true`, or the pick row itself (the Line-up tab has
+   * one from `/lineup/picks` and reads `slot_number` off it; the modal's
+   * roster row carries `picked` and `picked_slot_number` on the act).
+   *
+   * 'booked'  already holds a committed slot on this gig -- not pickable,
+   *           and not an error either.
+   * 'picked'  pencilled in; the control is Un-pick.
+   * 'noslot'  nothing open tonight that this act can play. SAY so rather
+   *           than offer a Pick the server refuses: the act may have
+   *           answered before the slots were re-typed.
+   * 'one'     exactly one slot matches, so there is no choice to make.
+   * 'choose'  several match, and `pick` refuses to choose FOR the venue --
+   *           deliberately, since that is the auto-booking it asked not to
+   *           have. Render the dropdown.
+   */
+  function pickState(a, picked) {
+    a = a || {};
+    var slots = a.matching_slots || [];
+    var isPicked = !!picked || !!a.picked;
+    var num = (picked && picked.slot_number)
+      || a.picked_slot_number || null;
+    if (a.already_on_this_gig && !isPicked) {
+      return { kind: 'booked', slots: [], slotNumber: null, slotId: 0 };
+    }
+    if (isPicked) {
+      return { kind: 'picked', slots: slots, slotNumber: num, slotId: 0 };
+    }
+    if (!slots.length) {
+      return { kind: 'noslot', slots: slots, slotNumber: null, slotId: 0 };
+    }
+    if (slots.length === 1) {
+      return { kind: 'one', slots: slots, slotNumber: null,
+               slotId: parseInt(slots[0].slot_id, 10) || 0 };
+    }
+    return { kind: 'choose', slots: slots, slotNumber: null, slotId: 0 };
+  }
+
+  /* Which controls the venue gets for one act it has NOT heard from.
+   *
+   * `canOffer` is separate from `kind` on purpose: Offer Slot is offered
+   * whether or not Ask is, because the two are refused for different
+   * reasons. The 48-hour cooldown silences Ask and says nothing about
+   * offering a slot.
+   *
+   * 'nofit'  nothing open tonight fits this act. Both gestures would be
+   *          refused, so neither is offered.
+   * 'draft'  an artist cannot SEE an unpublished date: Ask would mail a
+   *          link that 404s and Offer Slot would offer a gig that does not
+   *          exist for anybody. Both doors answer 409 and the screen says
+   *          so instead of handing over two clicks that fail.
+   * 'ask'    both gestures are live.
+   * 'asked'  asked already; inside the cooldown.
+   * 'waiting'not asked, but the server says no (an older payload, or a
+   *          reason it has not spelled out) -- the honest label.
+   */
+  function askState(a, opts) {
+    a = a || {};
+    opts = opts || {};
+    var slots = a.matching_slots || [];
+    var fits = a.matches_a_slot !== false;
+    if (!fits) {
+      return { kind: 'nofit', slots: [], canOffer: false };
+    }
+    if (opts.draft) {
+      return { kind: 'draft', slots: slots, canOffer: false };
+    }
+    var locallyAsked = !!opts.locallyAsked;
+    /* `can_nudge` is the server's answer to both reasons a nudge is
+       refused -- nothing open that this act fits, and the cooldown it is
+       already inside. Absent (an older API behind a cached page), fall
+       back to the fit test so the cooldown surfaces as the server's own
+       sentence, which is the honest degradation. */
+    var askable = (a.can_nudge === undefined ? fits : !!a.can_nudge)
+      && !locallyAsked;
+    var canOffer = slots.length > 0;
+    if (askable) return { kind: 'ask', slots: slots, canOffer: canOffer };
+    return {
+      kind: (locallyAsked || a.nudged_at) ? 'asked' : 'waiting',
+      slots: slots, canOffer: canOffer,
+    };
+  }
+
+  /* "This act was the Nth to answer", computed across the WHOLE list
+   * rather than from the display order -- which is the point: a picked act
+   * is hoisted to the top whatever time it answered (so a pick never hides
+   * behind Show More), and it must still show that it was seventh.
+   *
+   * Keyed by `waitlist_id` where there is one, falling back to
+   * `artist_id`, because the venue-wide feed and the per-gig roster both
+   * carry the first and only the second is guaranteed.
+   */
+  function responseOrder(list) {
+    var ix = new Map();
+    (list || []).slice()
+      .sort(function (a, b) {
+        return declaredAt(a).localeCompare(declaredAt(b));
+      })
+      .forEach(function (r, i) {
+        ix.set(r.waitlist_id != null ? r.waitlist_id : r.artist_id, i + 1);
+      });
+    return ix;
+  }
+
+  function orderKey(a) {
+    a = a || {};
+    return a.waitlist_id != null ? a.waitlist_id : a.artist_id;
+  }
+
+  /* Which (gig, act) pairs this PAGE has already asked.
+   *
+   * Shared, not per-surface, because both surfaces are on the same page
+   * (`venue-create-gigs.html` carries the Line-up tab and the gig modal).
+   * A venue that presses Ask in the bubble and then opens the Line-up tab
+   * must not be offered the same Ask again -- it would be refused by the
+   * 48-hour cooldown and read as a broken button rather than as "you
+   * already did that".
+   *
+   * The SERVER is the authority: `can_nudge` comes back false for the
+   * whole cooldown and survives a reload, which this Set does not. This
+   * only covers the gap between a click and the next fetch.
+   */
+  var _asked = new Set();
+
+  function askedKey(gigId, artistId) {
+    return (parseInt(gigId, 10) || 0) + ':' + (parseInt(artistId, 10) || 0);
+  }
+
+  function markAsked(gigId, artistId) {
+    _asked.add(askedKey(gigId, artistId));
+  }
+
+  function wasAsked(gigId, artistId) {
+    return _asked.has(askedKey(gigId, artistId));
+  }
+
+  /* Every sentence either surface says about a row, in one place, because
+     a tooltip that reads differently on two screens is the same bug as a
+     button that behaves differently. */
+  var TEXT = {
+    bookedLabel: 'Already booked',
+    bookedTitle: 'This act already holds a slot on this date.',
+    pickedLabel: 'Picked',
+    unpickLabel: 'Unpick',
+    pickLabel: 'Pick',
+    noSlotLabel: 'No matching slot',
+    noSlotTitle: "No open slot on this date matches this act's type.",
+    pickTitle: 'Pencil this act in. Nothing is sent and nobody is told '
+      + 'until you finalize.',
+    pickChooseTitle: 'Pencil this act into the slot you choose. Nothing is '
+      + 'sent until you finalize.',
+    preferredLabel: 'your artist',
+    pickedBadge: 'PICKED — NOT SENT',
+    askLabel: 'Ask',
+    askTitle: 'Email this act and ask whether they can play this date. '
+      + 'Nothing is held and nothing is booked.',
+    askedLabel: 'Asked',
+    askedTitle: 'Already asked about this date. You can ask again after '
+      + '48 hours.',
+    waitingLabel: 'No reply yet',
+    draftLabel: 'Publish to ask',
+    draftTitle: 'Publish this date first. An act cannot see an unpublished '
+      + 'gig, so there is nowhere to send them yet.',
+    nofitLabel: 'Does not fit this night',
+    nofitTitle: "Nothing open on this date matches this act's type or "
+      + 'line-up, so it could not be picked even if it answered.',
+    offerLabel: 'Offer Slot',
+    sendNightLabel: 'Send Offers for This Night',
+    privacyNote: 'Picking is private and reversible — no act is told '
+      + 'anything until you send the offers.',
+  };
+
+  /* "Offer them this slot now (Slot 2, 9:00 PM). ..." -- one spelling, so
+     the tab's tooltip and the modal's cannot describe the gesture
+     differently. `one` is `slotSentence` of the single match, or "". */
+  function offerTitle(one) {
+    return 'Offer them this slot now' + (one ? ' (' + one + ')' : '')
+      + '. They get a real offer they can accept, and accepting books them '
+      + '— so this is the same commitment as finalizing a pick.';
+  }
+
+  function ordinalTitle(n) {
+    return 'Answers are listed oldest first. This act was number ' + n
+      + ' to say it can play this date.';
+  }
+
+  /* Assigned by name, not as an object literal, so a check that greps for
+     a surface's dependency on this module cannot be satisfied by a stub
+     (the lesson from `gf-party-size.js`). */
+  window.gfLineupAxes = axes;
+  window.gfLineupPickState = pickState;
+  window.gfLineupAskState = askState;
+  window.gfLineupRow = {
+    markAsked: markAsked,
+    wasAsked: wasAsked,
+    csv: csv,
+    axes: axes,
+    where: where,
+    fmtTime: fmtTime,
+    slotLabel: slotLabel,
+    slotSentence: slotSentence,
+    declaredAt: declaredAt,
+    pickState: pickState,
+    askState: askState,
+    responseOrder: responseOrder,
+    orderKey: orderKey,
+    offerTitle: offerTitle,
+    ordinalTitle: ordinalTitle,
+    TEXT: TEXT,
+  };
+})();

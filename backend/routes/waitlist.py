@@ -2052,6 +2052,7 @@ def get_venue_availability(venue_id: int, days: int = 400,
                    w.artist_id, w.marked_at,
                    w.artist_name,
                    w.artist_type, w.band_formats, w.styles, w.repertoire,
+                   w.tribute_to,
                    w.city, w.state,
                    -- Useful at the moment of choosing, and cheap here.
                    EXISTS (SELECT 1 FROM preferred_artists pa
@@ -2092,7 +2093,8 @@ def get_venue_availability(venue_id: int, days: int = 400,
                 SELECT w2.id AS waitlist_id, w2.gig_id, w2.artist_id,
                        w2.created_at AS marked_at,
                        a.name AS artist_name, a.artist_type, a.band_formats,
-                       a.styles, a.repertoire, a.city, a.state
+                       a.styles, a.repertoire, a.tribute_to,
+                       a.city, a.state
                   FROM gig_waitlist w2
                   JOIN artists a ON a.id = w2.artist_id
                  WHERE w2.source = :src
@@ -2189,6 +2191,11 @@ def get_venue_availability(venue_id: int, days: int = 400,
             "band_formats": r["band_formats"],
             "repertoire": r["repertoire"],
             "styles": r["styles"],
+            # 2026-11-22: Tribute's companion name. Without it this feed's
+            # axes line read "Tribute" where the gig modal's read
+            # "Tribute (Petty)" for the same act -- the shared speller
+            # (`gf-lineup-row.axes`) can only spell what it is given.
+            "tribute_to": r["tribute_to"],
             "city": r["city"], "state": r["state"],
             "marked_at": r["marked_at"],
             "is_preferred": bool(r["is_preferred"]),

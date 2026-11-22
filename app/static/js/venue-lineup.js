@@ -46,6 +46,11 @@
      * mistake the modal's roster paging avoids for the same reason. */
     expanded: {},    // gig_id -> true
     shown: {},       // gig_id -> how many acts are rendered
+    /* gig_id -> true for the "not heard from" disclosure, which the gig
+       modal keeps too (`_awaitingOpen`). Collapsed by default and per
+       gig, because on this screen fifty nights are on the board at once
+       and one global flag would open every chase list in the month. */
+    chaseOpen: {},
   };
 
   /* Same two numbers as the gig modal's roster, deliberately: the owner
@@ -100,24 +105,35 @@
     return h + ':' + m + ' ' + ap;
   }
 
-  /* An act's four axes, in the platform's display order:
-   * Lineup -> Repertoire -> Styles (CLAUDE.md). `artist_type` leads
-   * because it is the single-select one. */
+  /* The shared row rules (`gf-lineup-row.js`), which the gig bubble's
+   * modal calls too.
+   *
+   * 2026-11-22, the owner: *"im fine with lineup tab and gig bubbles both
+   * having functionality on them... just make sure they function the
+   * same"*. They had drifted both ways -- this screen knew "Already
+   * booked" and "your artist" and the modal did not; the modal had the
+   * chase list, the response ordinal and the profile link and this one
+   * did not. Both now ask the same module which control a row gets and
+   * what it says.
+   *
+   * Resolved through a function rather than captured at load, because the
+   * two files are separate <script> tags with no promised order; and with
+   * NO local fallback, because a second copy of these rules is the drift
+   * this module was extracted to end.
+   */
+  function R() {
+    if (!window.gfLineupRow) {
+      throw new Error('gf-lineup-row.js is not loaded on this page.');
+    }
+    return window.gfLineupRow;
+  }
+
+  /* An act's four axes, escaped for this screen. The ORDER and the
+   * Tribute companion name come from the shared speller -- this file's
+   * own version dropped `tribute_to`, so an act read "Tribute" here and
+   * "Tribute (Petty)" in the modal. */
   function _axes(a) {
-    /* 2026-11-21: all three of these are multi-selects stored with bare
-       commas ("Solo,Duo,Trio"). `gfCsvText` is the one speller
-       (`gig-lineup-text.js`), loaded on this page; the fallback keeps the
-       raw value rather than dropping the row, because a tight list still
-       reads where a missing one does not. */
-    var csv = function (v) {
-      return window.gfCsvText ? window.gfCsvText(v) : String(v || '').trim();
-    };
-    var bits = [];
-    if (a.artist_type) bits.push(_esc(a.artist_type));
-    if (a.band_formats) bits.push(_esc(csv(a.band_formats)));
-    if (a.repertoire) bits.push(_esc(csv(a.repertoire)));
-    if (a.styles) bits.push(_esc(csv(a.styles)));
-    return bits.join(' &middot; ');
+    return _esc(R().axes(a));
   }
 
   // ── loading ───────────────────────────────────────────────────────
@@ -249,9 +265,10 @@
       + '</div>' + warn + '</div>';
   }
 
-  function _actRow(gig, a, picked) {
-    var taken = a.already_on_this_gig;
-    var slots = a.matching_slots || [];
+  function _actRow(gig, a, picked, ord) {
+    var T = R().TEXT;
+    var st = R().pickState(a, picked);
+    var slots = st.slots;
 
     /* 2026-11-21, the owner: *"clicking pick button, user needs which slot
        option...just add the same slot pulldown we use on the gig modal now,
@@ -264,34 +281,37 @@
        `apiPostSafe` throws `new Error(message)` and drops the structured
        detail, so the slot list never arrived. */
     var action;
-    if (taken) {
+    if (st.kind === 'booked') {
       action = '<button type="button" class="btn-secondary" disabled '
-        + 'style="flex-shrink:0;' + BTN + '">Already booked</button>';
-    } else if (picked) {
+        + 'title="' + _esc(T.bookedTitle) + '" '
+        + 'style="flex-shrink:0;' + BTN + '">'
+        + _esc(T.bookedLabel) + '</button>';
+    } else if (st.kind === 'picked') {
       action = '<button type="button" class="btn-secondary lineup-pick-btn" '
         + 'data-gig="' + gig.gig_id + '" data-artist="' + a.artist_id + '" '
         + 'data-action="unpick" '
-        + 'style="flex-shrink:0;' + BTN + '">Un-pick</button>';
-    } else if (!slots.length) {
+        + 'style="flex-shrink:0;' + BTN + '">'
+        + _esc(T.unpickLabel) + '</button>';
+    } else if (st.kind === 'noslot') {
       /* Say so instead of a Pick button the server would refuse -- the act
          may have answered before the slots were re-typed. Same sentence as
-         the modal's. */
+         the modal's, from the same constant. */
       action = '<span style="flex-shrink:0;font-size:0.72rem;'
         + 'color:var(--text-gray,#94a3b8);" '
-        + 'title="No open slot on this date matches this act\'s type.">'
-        + 'No matching slot</span>';
-    } else if (slots.length === 1) {
+        + 'title="' + _esc(T.noSlotTitle) + '">'
+        + _esc(T.noSlotLabel) + '</span>';
+    } else if (st.kind === 'one') {
       action = '<button type="button" class="btn-primary lineup-pick-btn" '
         + 'data-gig="' + gig.gig_id + '" data-artist="' + a.artist_id + '" '
-        + 'data-action="pick" data-slot="' + slots[0].slot_id + '" '
-        + 'style="flex-shrink:0;' + BTN + '">Pick</button>';
+        + 'data-action="pick" data-slot="' + st.slotId + '" '
+        + 'title="' + _esc(T.pickTitle) + '" '
+        + 'style="flex-shrink:0;' + BTN + '">'
+        + _esc(T.pickLabel) + '</button>';
     } else {
       /* Several slots match, so which one is the venue's choice. */
       var opts = slots.map(function (sl) {
         return '<option value="' + (parseInt(sl.slot_id, 10) || 0) + '">'
-          + 'Slot ' + _esc(sl.slot_number == null ? '?' : sl.slot_number)
-          + (sl.start_time ? ' \u00b7 ' + _esc(_fmtTime(sl.start_time)) : '')
-          + '</option>';
+          + _esc(R().slotLabel(sl)) + '</option>';
       }).join('');
       action = '<div style="display:flex;gap:6px;align-items:center;'
         + 'flex-shrink:0;">'
@@ -305,21 +325,44 @@
         + 'data-gig="' + gig.gig_id + '" data-artist="' + a.artist_id + '" '
         + 'data-action="pick" '
         + 'data-slot-from="lineupSlot_' + gig.gig_id + '_' + a.artist_id + '" '
-        + 'style="flex-shrink:0;' + BTN + '">Pick</button>'
+        + 'title="' + _esc(T.pickChooseTitle) + '" '
+        + 'style="flex-shrink:0;' + BTN + '">'
+        + _esc(T.pickLabel) + '</button>'
         + '</div>';
     }
 
     var badge = '';
-    if (picked) {
+    if (st.kind === 'picked') {
       badge = '<span style="margin-left:8px;font-size:0.7rem;'
         + 'font-weight:700;letter-spacing:0.04em;'
-        + 'color:var(--accent,#8b5cf6);">PICKED &mdash; NOT SENT</span>';
+        + 'color:var(--accent,#8b5cf6);">' + _esc(T.pickedBadge) + '</span>';
     } else if (a.is_preferred) {
       badge = '<span style="margin-left:8px;font-size:0.7rem;'
-        + 'color:var(--text-gray);">your artist</span>';
+        + 'color:var(--text-gray);">' + _esc(T.preferredLabel) + '</span>';
     }
 
-    var tint = picked
+    /* "#3 · responded Nov 20" -- which the modal's roster has shown since
+       2026-11-21 and this screen did not, so the one question the owner
+       asked it ("who responded first") was answerable on one surface
+       only. Computed across the whole night's answers by the shared
+       `responseOrder`, NOT from this row's position: a picked act is
+       hoisted to the top whatever time it answered, and must still say it
+       was seventh. `formatUTC` because `gig_waitlist.created_at` is
+       SQLite's CURRENT_TIMESTAMP -- UTC, hours ahead of every US venue --
+       and guarded by typeof so a page without timezone-utils.js loses the
+       clock rather than the ordinal. */
+    var resp = '';
+    if (ord) {
+      var when = (typeof formatUTC === 'function' && R().declaredAt(a))
+        ? formatUTC(R().declaredAt(a), 'short') : '';
+      resp = '<div style="font-size:0.68rem;color:var(--text-gray,#94a3b8);'
+        + 'margin-top:2px;" title="' + _esc(R().ordinalTitle(ord)) + '">#'
+        + ord + (when ? ' &middot; responded ' + _esc(when)
+                      : ' to respond') + '</div>';
+    }
+
+    var where = R().where(a);
+    var tint = (st.kind === 'picked')
       ? 'border:1px solid rgba(34,197,94,0.38);background:rgba(34,197,94,0.07);'
       : 'border:1px solid var(--border,#1f2937);background:rgba(255,255,255,0.02);';
     return '<div class="lineup-act" data-gig="' + gig.gig_id + '" '
@@ -329,14 +372,185 @@
       + 'border-radius:8px;' + tint + '">'
       + '<div style="min-width:0;">'
       + '<div style="font-size:0.86rem;font-weight:600;">'
-      + _esc(a.artist_name) + badge + '</div>'
+      /* A link, as on the modal's rows: deciding between two acts means
+         looking at them, and this screen made the venue leave to do it. */
+      + '<a href="/app/artist-profile.html?artist_id='
+      + (parseInt(a.artist_id, 10) || 0) + '" target="_blank" '
+      + 'style="color:var(--accent-cyan,#06b6d4);text-decoration:none;">'
+      + _esc(a.artist_name) + '</a>' + badge + '</div>'
       + '<div style="font-size:0.75rem;color:var(--text-gray);">'
       + _axes(a)
-      + (a.city ? ' &middot; ' + _esc(a.city)
-                  + (a.state ? ', ' + _esc(a.state) : '') : '')
-      + '</div></div>'
+      + (where ? ' &middot; ' + _esc(where) : '')
+      + '</div>' + resp + '</div>'
       + action
       + '</div>';
+  }
+
+  /* One act the venue has asked nothing of yet.
+   *
+   * 2026-11-22. The gig modal has had this since the Ask shipped and this
+   * screen had nothing: it could say who answered and never who had not,
+   * which is the list a venue chases. Same decisions (`askState`), same
+   * sentences (`TEXT`), same two gestures -- only the markup is this
+   * screen's, because its buttons are `.btn-*` and its clicks are
+   * delegated.
+   */
+  function _chaseRow(gig, a) {
+    var T = R().TEXT;
+    var aid = parseInt(a.artist_id, 10) || 0;
+    var st = R().askState(a, {
+      draft: !!gig.is_draft,
+      locallyAsked: R().wasAsked(gig.gig_id, aid),
+    });
+    var ctrl;
+    if (st.kind === 'nofit') {
+      ctrl = '<span style="flex-shrink:0;font-size:0.7rem;'
+        + 'color:var(--text-gray,#94a3b8);" title="'
+        + _esc(T.nofitTitle) + '">' + _esc(T.nofitLabel) + '</span>';
+    } else if (st.kind === 'draft') {
+      ctrl = '<span style="flex-shrink:0;font-size:0.7rem;'
+        + 'color:var(--text-gray,#94a3b8);" title="'
+        + _esc(T.draftTitle) + '">' + _esc(T.draftLabel) + '</span>';
+    } else {
+      /* Offer Slot is offered whether or not Ask is: the cooldown
+         silences the question and says nothing about handing over a slot.
+         Same split as the modal's row, for the same reason. */
+      var offer = '';
+      if (st.canOffer) {
+        var selId = 'lineupChaseSlot_' + gig.gig_id + '_' + aid;
+        var sel = '';
+        var one = '';
+        if (st.slots.length === 1) {
+          one = R().slotSentence(st.slots[0]);
+        } else {
+          sel = '<select class="lineup-chase-slot" id="' + selId + '" '
+            + 'style="background:rgba(255,255,255,0.06);'
+            + 'border:1px solid var(--border,#334155);border-radius:6px;'
+            + 'color:var(--text,#e2e8f0);font-size:0.72rem;padding:3px 5px;'
+            + 'color-scheme:dark;">'
+            + st.slots.map(function (sl) {
+                return '<option value="' + (parseInt(sl.slot_id, 10) || 0)
+                  + '">' + _esc(R().slotLabel(sl)) + '</option>';
+              }).join('')
+            + '</select>';
+        }
+        offer = sel
+          + '<button type="button" class="btn-secondary lineup-offer-btn" '
+          + 'data-gig="' + gig.gig_id + '" data-artist="' + aid + '" '
+          + 'data-name="' + _esc(a.artist_name || '') + '" '
+          + 'data-one="' + _esc(one) + '" '
+          + (st.slots.length === 1
+              ? 'data-slot="' + (parseInt(st.slots[0].slot_id, 10) || 0) + '" '
+              : 'data-slot-from="' + selId + '" ')
+          + 'title="' + _esc(R().offerTitle(one)) + '" '
+          + 'style="flex-shrink:0;' + BTN + '">'
+          + _esc(T.offerLabel) + '</button>';
+      }
+      var ask;
+      if (st.kind === 'ask') {
+        ask = '<button type="button" class="btn-primary lineup-ask-btn" '
+          + 'data-gig="' + gig.gig_id + '" data-artist="' + aid + '" '
+          + 'title="' + _esc(T.askTitle) + '" '
+          + 'style="flex-shrink:0;' + BTN + '">'
+          + _esc(T.askLabel) + '</button>';
+      } else {
+        ask = '<span style="flex-shrink:0;font-size:0.7rem;'
+          + 'color:var(--text-gray,#94a3b8);"'
+          + (st.kind === 'asked'
+              ? ' title="' + _esc(T.askedTitle) + '">' + _esc(T.askedLabel)
+              : '>' + _esc(T.waitingLabel))
+          + '</span>';
+      }
+      ctrl = '<div style="flex-shrink:0;display:flex;gap:6px;'
+        + 'align-items:center;">' + offer + ask + '</div>';
+    }
+
+    var where = R().where(a);
+    return '<div style="display:flex;gap:10px;align-items:center;'
+      + 'justify-content:space-between;padding:7px 10px;margin-bottom:5px;'
+      + 'border-radius:7px;border:1px solid var(--border,#1f2937);'
+      + 'background:rgba(255,255,255,0.015);">'
+      + '<div style="min-width:0;">'
+      + '<a href="/app/artist-profile.html?artist_id=' + aid + '" '
+      + 'target="_blank" style="font-size:0.82rem;font-weight:600;'
+      + 'color:var(--accent-cyan,#06b6d4);text-decoration:none;">'
+      + _esc(a.artist_name) + '</a>'
+      + '<div style="font-size:0.7rem;color:var(--text-gray);">'
+      + _axes(a) + (where ? ' &middot; ' + _esc(where) : '')
+      + '</div></div>'
+      + ctrl + '</div>';
+  }
+
+  /* The disclosure, and both of its empty states.
+   *
+   * Two different empties, because the venue does different things about
+   * them: everyone on the preferred list answered (nothing to chase), or
+   * there is nobody on that list to chase at all, which is a prompt to go
+   * and approve some acts. Drawing nothing for either is what made the
+   * owner read a night as having lost its buttons. */
+  function _chaseBlock(gig) {
+    var list = gig.awaiting || [];
+    var answered = (gig.available || []).length;
+    if (!list.length) {
+      var why = answered
+        ? 'You have heard back from everyone on your preferred list for '
+          + 'this date. To reach someone new, approve them as a preferred '
+          + 'artist first.'
+        : 'Nobody is on your preferred list for this date yet \u2014 '
+          + 'approve some artists and you can ask them here.';
+      return '<div style="margin-top:9px;padding-top:8px;'
+        + 'border-top:1px solid var(--border,#1f2937);font-size:0.72rem;'
+        + 'color:var(--text-gray,#94a3b8);line-height:1.5;">'
+        + _esc(why) + '</div>';
+    }
+    var open = state.chaseOpen[gig.gig_id] === true;
+    return '<div style="margin-top:9px;padding-top:8px;'
+      + 'border-top:1px solid var(--border,#1f2937);">'
+      + '<button type="button" class="lineup-chase-toggle" '
+      + 'data-gig="' + gig.gig_id + '" '
+      + 'aria-expanded="' + (open ? 'true' : 'false') + '" '
+      + 'style="width:100%;' + BTN + 'font-weight:600;'
+      + 'background:transparent;border:1px solid var(--border,#334155);'
+      + 'border-radius:7px;color:var(--text-gray,#94a3b8);cursor:pointer;">'
+      + (open ? '\u25be Hide' : '\u25b8 Show') + ' the ' + list.length
+      + ' you have not heard from</button>'
+      + (open
+          ? '<div style="margin-top:7px;">'
+            + list.map(function (a) { return _chaseRow(gig, a); }).join('')
+            + '</div>'
+          : '')
+      + '</div>';
+  }
+
+  /* Send THIS night's picks, without finalizing the month.
+   *
+   * 2026-11-22. The calendar-wide **Finalize Calendar** above is still
+   * the main gesture and is unchanged; this is the same call scoped to
+   * one `gig_ids`, so a venue that has settled Friday can send Friday.
+   * The gig modal offers the identical button for the identical night --
+   * which is the parity the owner asked for, since before this the modal
+   * could pick but never send and pointed at this tab instead.
+   *
+   * Shown only when there is something to send AND the night is
+   * publishable: `finalize` refuses a draft, so offering it there would
+   * be a button that can only fail. */
+  function _sendNightBar(gig, pickedActs) {
+    if (!pickedActs.length) return '';
+    var T = R().TEXT;
+    if (gig.is_draft) {
+      return '<div style="margin-top:9px;font-size:0.72rem;'
+        + 'color:var(--warning,#fbbf24);line-height:1.5;">'
+        + 'Publish this date and you can send its offers. '
+        + _esc(T.privacyNote) + '</div>';
+    }
+    return '<div style="margin-top:9px;display:flex;gap:10px;'
+      + 'align-items:center;justify-content:space-between;flex-wrap:wrap;">'
+      + '<span style="font-size:0.72rem;color:var(--text-gray,#94a3b8);'
+      + 'line-height:1.5;min-width:0;">' + _esc(T.privacyNote) + '</span>'
+      + '<button type="button" class="btn-primary lineup-send-night" '
+      + 'data-gig="' + gig.gig_id + '" '
+      + 'style="flex-shrink:0;' + BTN + '">'
+      + _esc(T.sendNightLabel) + '</button></div>';
   }
 
   function _gigCard(gig, ix) {
@@ -347,9 +561,18 @@
     /* 2026-11-21, the owner: *"all gigs should show here even if no
        artists have marked available"*. A silent night is now on the board,
        and it must not offer a disclosure that opens onto nothing -- a
-       control that does nothing when pressed is worse than no control. */
+       control that does nothing when pressed is worse than no control.
+       2026-11-22: it opens onto something now. A night nobody has
+       answered still has a CHASE list -- who the venue could ask -- and
+       that is the night the venue wants it on most, which is exactly the
+       reasoning that put the list behind the modal's empty state a day
+       earlier. Gating the disclosure on `available` alone made the Ask
+       and Offer Slot buttons unreachable on every silent date, which is
+       most of a fresh calendar. */
+    var hasChase = (gig.awaiting || []).length > 0;
     var hasActs = all.length > 0;
-    var open = hasActs && state.expanded[gig.gig_id] === true;
+    var hasRows = hasActs || hasChase;
+    var open = hasRows && state.expanded[gig.gig_id] === true;
     var shown = Math.min(state.shown[gig.gig_id] || FIRST, all.length);
     var rest = all.length - shown;
 
@@ -375,7 +598,12 @@
     /* "Nobody available yet" rather than "0 available": a zero in a row of
        counts reads as a number the venue should act on, and what it means
        here is that the question has not been answered. */
-    var counts = (hasActs ? all.length + ' available' : 'Nobody available yet')
+    var counts = (hasActs ? all.length + ' available'
+                          : (hasChase
+                              ? 'Nobody available yet \u00b7 '
+                                + (gig.awaiting || []).length
+                                + ' you could ask'
+                              : 'Nobody available yet'))
       + (pickedActs.length ? ' &middot; ' + pickedActs.length + ' picked' : '')
       + ' &middot; ' + (gig.open_slots || 0) + ' open '
       + ((gig.open_slots === 1) ? 'slot' : 'slots');
@@ -385,7 +613,7 @@
        rows, where the venue and artist cells are anchors. */
     /* A silent night renders the same row as a plain div: same layout, no
        arrow, no hover, nothing to press. */
-    var head = (hasActs
+    var head = (hasRows
         ? '<button type="button" class="lineup-gig-toggle" '
           + 'data-gig="' + gig.gig_id + '" '
           + 'aria-expanded="' + (open ? 'true' : 'false') + '" '
@@ -399,7 +627,7 @@
       + '<div style="min-width:0;display:flex;gap:9px;align-items:flex-start;">'
       + '<span aria-hidden="true" style="flex-shrink:0;font-size:0.8rem;'
       + 'line-height:1.5;color:var(--text-gray,#94a3b8);">'
-      + (hasActs ? (open ? '\u25be' : '\u25b8') + '</span>'
+      + (hasRows ? (open ? '\u25be' : '\u25b8') + '</span>'
                  : '\u00b7</span>')
       + '<div style="min-width:0;">'
       + '<div style="font-size:0.9rem;font-weight:700;">'
@@ -420,16 +648,28 @@
       + '</div></div>'
       + '<span style="flex-shrink:0;font-size:0.72rem;'
       + 'color:var(--text-gray,#94a3b8);white-space:nowrap;">'
-      + (hasActs ? (open ? 'Hide' : 'Show Act(s)') : 'Waiting on artists')
+      /* Three labels, because the three states are different things to
+         do: close it, read who answered, or go and ask somebody. A
+         silent night with nobody to ask stays a plain row. */
+      + (open ? 'Hide'
+              : (hasActs ? 'Show Act(s)'
+                         : (hasChase ? 'Ask an artist'
+                                     : 'Waiting on artists')))
       + '</span>'
-      + (hasActs ? '</button>' : '</div>');
+      + (hasRows ? '</button>' : '</div>');
+
+    /* Who answered first, across the WHOLE night rather than the page
+       shown -- so an act hoisted to the top for being picked still says
+       it was seventh. One index per card, not one lookup per row. */
+    var ords = R().responseOrder(all);
 
     var body = '';
     if (open) {
       body = '<div class="lineup-gig-body" style="margin-top:10px;'
         + 'padding-top:10px;border-top:1px solid var(--border,#1f2937);">'
         + all.slice(0, shown).map(function (a) {
-            return _actRow(gig, a, !!ix[gig.gig_id + ':' + a.artist_id]);
+            return _actRow(gig, a, ix[gig.gig_id + ':' + a.artist_id],
+                           ords.get(R().orderKey(a)));
           }).join('');
       if (rest > 0) {
         body += '<button type="button" class="lineup-more-btn" '
@@ -441,6 +681,14 @@
           + 'Show ' + Math.min(MORE, rest) + ' more ('
           + rest + ' not shown)</button>';
       }
+      /* The chase list and this night's own send, inside the disclosure:
+         both are about ONE night, and the modal has had both since
+         2026-11-22. A status line of its own per card, because a message
+         about Friday must not appear under Saturday. */
+      body += _chaseBlock(gig);
+      body += _sendNightBar(gig, pickedActs);
+      body += '<div class="lineup-gig-status" data-gig="' + gig.gig_id + '" '
+        + 'style="font-size:0.74rem;margin-top:6px;min-height:1em;"></div>';
       body += '</div>';
     }
 
@@ -546,10 +794,195 @@
          underneath -- the slot filled, the gig was cancelled, the act was
          finalized elsewhere. `load()` re-reads so the board stops offering
          whatever just became impossible. */
-      alert(_msg(e));
+      _say(_msg(e), 'Could not do that');
       try { await load(); } catch (_e) {}
       return;
     }
+  }
+
+  /* gf-modals keeps a dialog OPEN when a button's handler returns a
+     Promise, and leaves the closing to the handler -- deliberately, so
+     that async validation can fail and let the user retry in place. Every
+     async handler on this screen therefore closes its own dialog, first
+     thing, before the await: the work it is about to do takes a round trip
+     and reports into the card's own status line, so a dialog left sitting
+     over the board reads as a dead button. (`tests/test_modal_backdrop.py`
+     fails on a file whose only async modal handler closes nothing -- which
+     is how this landed in the first place.) */
+  function _shutDialog() {
+    if (typeof window.closeAllModals === 'function') window.closeAllModals();
+  }
+
+  function _cardSay(gigId, msg, color) {
+    var el = document.querySelector(
+      '.lineup-gig-status[data-gig="' + (parseInt(gigId, 10) || 0) + '"]');
+    if (!el) return;
+    el.textContent = msg || '';
+    el.style.color = color || 'var(--text-gray,#94a3b8)';
+  }
+
+  /* Ask one act about one night.
+   *
+   * Deliberately NOT followed by `load()`, which is the same choice the
+   * modal makes and for the same reason: a nudge changes nothing the
+   * board shows -- the act is still awaiting a reply -- and a reload
+   * would collapse the chase list the venue is reading and lose its
+   * place in it. The button answers for itself.
+   *
+   * Disabled for the round trip, because two clicks would be two emails
+   * and the second is the one the cooldown exists to stop -- it would be
+   * refused, and the venue would read that refusal as a failure of the
+   * ask that DID go. */
+  async function onAsk(btn) {
+    var gigId = parseInt(btn.dataset.gig, 10) || 0;
+    var artistId = parseInt(btn.dataset.artist, 10) || 0;
+    var T = R().TEXT;
+    btn.disabled = true;
+    btn.textContent = 'Asking\u2026';
+    _cardSay(gigId, 'Asking\u2026');
+    try {
+      var out = await window.apiPostSafe(
+        '/api/venues/' + state.venueId + '/lineup/nudge',
+        {gig_id: gigId, artist_id: artistId});
+      R().markAsked(gigId, artistId);
+      btn.textContent = T.askedLabel;
+      btn.title = T.askedTitle;
+      _cardSay(gigId, 'Asked ' + ((out && out.artist_name) || 'them')
+               + '. They will see it by email and in their Activity Center.',
+               'var(--success,#34d399)');
+    } catch (e) {
+      /* Re-enabled, because the common refusals are temporary from the
+         venue's side -- a draft it can publish, a card it can fix -- and
+         a dead button under a message telling them what to do would
+         strand them. The cooldown is the one that is not, and it says so
+         in its own sentence. */
+      btn.disabled = false;
+      btn.textContent = T.askLabel;
+      _cardSay(gigId, _msg(e), 'var(--danger,#f87171)');
+    }
+  }
+
+  /* Offer one act one slot, now.
+   *
+   * Followed BY `load()`, which is the opposite choice from the ask and
+   * for the same reason: an invite moves the act off the chase list and
+   * onto the night as a sent offer, so every other row's options change
+   * with it and the board has to be re-read.
+   *
+   * Confirmed first, through the site's own modal. Ask is reversible and
+   * says so; this sends an offer that, accepted, is a booking the venue
+   * is charged for, and there is no un-send. */
+  function onOffer(btn) {
+    var gigId = parseInt(btn.dataset.gig, 10) || 0;
+    var artistId = parseInt(btn.dataset.artist, 10) || 0;
+    var slotId = parseInt(btn.dataset.slot, 10) || 0;
+    if (!slotId && btn.dataset.slotFrom) {
+      var sel = _el(btn.dataset.slotFrom);
+      slotId = (sel && parseInt(sel.value, 10)) || 0;
+    }
+    if (!slotId) {
+      _cardSay(gigId, 'Pick which slot you are offering them first.',
+               'var(--danger,#f87171)');
+      return;
+    }
+    var who = (btn.dataset.name || '').trim() || 'this act';
+    /* The slot label is read at CLICK time from the live select, not from
+       the dataset, because on a multi-slot night the only true answer is
+       what is selected right now -- and naming the wrong slot in a
+       confirmation is worse than naming none. */
+    var where = (btn.dataset.one || '').trim();
+    if (!where && btn.dataset.slotFrom) {
+      var s2 = _el(btn.dataset.slotFrom);
+      var opt = s2 && s2.options[s2.selectedIndex];
+      if (opt && String(opt.value) === String(slotId)) {
+        where = opt.textContent.trim();
+      }
+    }
+    var send = async function () {
+      _shutDialog();
+      btn.disabled = true;
+      btn.textContent = 'Offering\u2026';
+      _cardSay(gigId, 'Offering the slot\u2026');
+      try {
+        await window.apiPostSafe(
+          '/api/venues/' + state.venueId + '/lineup/invite',
+          {gig_id: gigId, artist_id: artistId, slot_id: slotId});
+        await load();
+      } catch (e) {
+        btn.disabled = false;
+        btn.textContent = R().TEXT.offerLabel;
+        _cardSay(gigId, _msg(e), 'var(--danger,#f87171)');
+      }
+    };
+    var body = where
+      ? who + ' can accept ' + where + ' straight away, which books them. '
+        + 'There is no un-send.'
+      : who + ' can accept straight away, which books them. There is no '
+        + 'un-send.';
+    if (typeof window.showConfirm === 'function') {
+      window.showConfirm('Offer this slot to ' + who + '?', body, send, null,
+                         {tone: 'warning', confirmLabel: 'Send Offer',
+                          cancelLabel: 'Not Yet'});
+      return;
+    }
+    if (window.confirm('Offer this slot to ' + who + '?')) send();
+  }
+
+  /* Send one night's picks. `Finalize Calendar` with `gig_ids` narrowed to
+     this gig, so there is one sender and one report format. */
+  async function onSendNight(btn) {
+    var gigId = parseInt(btn.dataset.gig, 10) || 0;
+    var gig = ((state.avail && state.avail.gigs) || []).filter(
+      function (g) { return g.gig_id === gigId; })[0] || {};
+    var ix = _pickedIndex();
+    var names = ((state.avail && state.avail.gigs) || [])
+      .filter(function (g) { return g.gig_id === gigId; })
+      .reduce(function (acc, g) {
+        (g.available || []).forEach(function (a) {
+          if (ix[gigId + ':' + a.artist_id]) acc.push(a.artist_name);
+        });
+        return acc;
+      }, []);
+    if (!names.length) {
+      if (window.showAlert) {
+        window.showAlert('Nothing is picked for this date yet.', 'Nothing to send');
+      }
+      return;
+    }
+    var send = async function () {
+      _shutDialog();
+      btn.disabled = true;
+      btn.textContent = 'Sending\u2026';
+      try {
+        var rep = await window.apiPostSafe(
+          '/api/venues/' + state.venueId + '/lineup/finalize',
+          {gig_ids: [gigId]});
+        await load();
+        _report(rep);
+      } catch (e) {
+        btn.disabled = false;
+        btn.textContent = R().TEXT.sendNightLabel;
+        _cardSay(gigId, _msg(e), 'var(--danger,#f87171)');
+      }
+    };
+    var msg = 'Send offers to ' + names.join(', ') + ' for '
+      + _fmtDate(gig.date) + '? Each one gets an email they can accept or '
+      + 'decline. This cannot be un-sent.';
+    if (typeof window.showConfirm === 'function') {
+      window.showConfirm('Send this night\u2019s offers?', msg, send, null,
+                         {tone: 'warning', confirmLabel: 'Send Offers',
+                          cancelLabel: 'Not Yet'});
+      return;
+    }
+    if (window.confirm(msg)) send();
+  }
+
+  function toggleChase(gigId) {
+    var k = parseInt(gigId, 10);
+    if (!k) return;
+    if (state.chaseOpen[k]) delete state.chaseOpen[k];
+    else state.chaseOpen[k] = true;
+    render();
   }
 
   function _msg(e) {
@@ -591,23 +1024,53 @@
   async function onFinalize(btn) {
     var text = _confirmText();
     if (!text) {
-      alert('Every picked night is still a draft. Publish them first and '
-            + 'they can be finalized.');
+      _say('Every picked night is still a draft. Publish them first and '
+           + 'they can be finalized.', 'Nothing to send');
       return;
     }
-    if (!window.confirm(text)) return;
-    btn.disabled = true;
-    btn.textContent = 'Sending…';
-    try {
-      var rep = await window.apiPostSafe(
-        '/api/venues/' + state.venueId + '/lineup/finalize', {});
-      await load();
-      _report(rep);
-    } catch (e) {
-      alert(_msg(e));
-      btn.disabled = false;
-      btn.textContent = 'Finalize Calendar';
+    var go = async function () {
+      _shutDialog();
+      btn.disabled = true;
+      btn.textContent = 'Sending\u2026';
+      try {
+        var rep = await window.apiPostSafe(
+          '/api/venues/' + state.venueId + '/lineup/finalize', {});
+        await load();
+        _report(rep);
+      } catch (e) {
+        _say(_msg(e), 'Could not send');
+        btn.disabled = false;
+        btn.textContent = 'Finalize Calendar';
+      }
+    };
+    /* The site's own dialog, not the browser's (2026-11-22, the owner on
+       the Offer Slot confirmation: *"make it look like all other modals
+       on site, font size color etc"*). This one is a LIST of acts and
+       dates, so it goes through `showStyledModal` rather than
+       `showConfirm`, which collapses its message into one escaped <p>.
+       `_confirmText` still returns plain text -- it is what the jsdom
+       suite reads -- and the newlines become breaks here. */
+    if (typeof window.showStyledModal === 'function') {
+      window.showStyledModal(
+        'Send these offers?',
+        '<p style="white-space:pre-line;">' + _esc(text) + '</p>',
+        [{text: 'Not Yet', style: 'ghost'},
+         {text: 'Send Offers', style: 'primary', onClick: go}],
+        {tone: 'warning'});
+      return;
     }
+    if (window.confirm(text)) go();
+  }
+
+  /* One spelling of "tell the venue something went wrong", so this module
+     has no bare `alert` left to look out of place next to the rest of the
+     platform's dialogs. */
+  function _say(msg, title) {
+    if (typeof window.showAlert === 'function') {
+      window.showAlert(msg, title || 'Notice');
+      return;
+    }
+    alert(msg);
   }
 
   function _report(rep) {
@@ -627,7 +1090,7 @@
                + '. Try Finalize again.');
     });
     var host = _el('lineupBody');
-    if (!host) { alert(out.join('\n')); return; }
+    if (!host) { _say(out.join(' '), 'Finalize report'); return; }
     var box = document.createElement('div');
     box.id = 'lineupReport';
     var bad = (rep.skipped_count || 0) + (rep.error_count || 0);
@@ -657,6 +1120,34 @@
     if (more) {
       ev.preventDefault();
       showMore(more.dataset.gig);
+      return;
+    }
+    /* All four of these live INSIDE an expanded card's body, so each is
+       matched before the header toggle below -- a click on any of them
+       also `closest`-matches the header if the header is tested first,
+       which would collapse the night instead of acting. */
+    var ask = t.closest('.lineup-ask-btn');
+    if (ask && !ask.disabled) {
+      ev.preventDefault();
+      onAsk(ask);
+      return;
+    }
+    var offer = t.closest('.lineup-offer-btn');
+    if (offer && !offer.disabled) {
+      ev.preventDefault();
+      onOffer(offer);
+      return;
+    }
+    var sendNight = t.closest('.lineup-send-night');
+    if (sendNight && !sendNight.disabled) {
+      ev.preventDefault();
+      onSendNight(sendNight);
+      return;
+    }
+    var chase = t.closest('.lineup-chase-toggle');
+    if (chase) {
+      ev.preventDefault();
+      toggleChase(chase.dataset.gig);
       return;
     }
     var toggle = t.closest('.lineup-gig-toggle');
@@ -696,8 +1187,15 @@
     _finalizeBar: _finalizeBar,
     _actRow: _actRow,
     _gigCard: _gigCard,
+    _chaseRow: _chaseRow,
+    _chaseBlock: _chaseBlock,
+    _sendNightBar: _sendNightBar,
     toggleGig: toggleGig,
+    toggleChase: toggleChase,
     showMore: showMore,
+    onAsk: onAsk,
+    onOffer: onOffer,
+    onSendNight: onSendNight,
     FIRST: FIRST,
     MORE: MORE,
   };

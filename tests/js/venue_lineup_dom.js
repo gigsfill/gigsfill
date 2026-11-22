@@ -21,6 +21,13 @@ const { JSDOM } = require('jsdom');
 const ROOT = path.resolve(__dirname, '..', '..');
 const SRC = fs.readFileSync(
   path.join(ROOT, 'app/static/js/venue-lineup.js'), 'utf8');
+/* The shared row rules, loaded the way the page loads them -- a real
+ * <script> before the module under test. Both surfaces now ASK this file
+ * which control a row gets (`gf-lineup-row.js`, 2026-11-22) and throw
+ * rather than degrade if it is missing, so a harness without it is
+ * testing a page that cannot exist. */
+const ROWSRC = fs.readFileSync(
+  path.join(ROOT, 'app/static/js/gf-lineup-row.js'), 'utf8');
 
 let failures = 0;
 function check(name, cond, extra) {
@@ -56,6 +63,7 @@ function build(avail, picks) {
   w.prompt = (m) => { calls.prompt = m; return calls.promptAnswer; };
 
   // Run the module in the page's own global scope.
+  w.eval(ROWSRC);
   w.eval(SRC);
   return { w, calls, doc: w.document };
 }
@@ -196,7 +204,17 @@ console.log('\n— a picked act reads as picked, and NOT SENT —');
   const html = doc.getElementById('lineupBody').innerHTML;
   check('the row says PICKED — NOT SENT', html.includes('PICKED')
         && /NOT SENT/.test(html));
-  check('and offers Un-pick', html.includes('Un-pick'));
+  /* 2026-11-22: the label comes from `gfLineupRow.TEXT`, not from this
+     file. The two surfaces had drifted -- this screen said "Un-pick" and
+     the gig modal said "Unpick" for the identical gesture -- and the
+     owner asked for them to function the same. One constant now decides,
+     so the assertion reads it rather than restating a spelling that can
+     only go stale. */
+  const _T = w.gfLineupRow.TEXT;
+  check('and offers the un-pick control', html.includes(_T.unpickLabel),
+        _T.unpickLabel);
+  check('under the one label both surfaces use',
+        _T.unpickLabel === 'Unpick', _T.unpickLabel);
   /* 2026-11-21, the owner: *"this is lame...highlight the numbers. 1 act
      picked across 10 nights, show the number here of total nights
      available."* */

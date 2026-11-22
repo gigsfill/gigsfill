@@ -8,6 +8,55 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-22f (the digest's pay, and the venues waiting on an answer):**
+
+  > *"email received today…dec 4 Aztec, shows pay amounts that are wrong. and, we should add a badge like we do with Showcase, saying 'Marked as Available' if artist has it marked …otherwise, if venue is like aztec and wanting artist to mark all availability, instead of listing all gigs on this email, add a section alerting artist, Aztec looking for availability for its calendar, etc…"*
+
+  **The Aztec rows were already fixed and never deployed.** `2026-11-22a` added `booking_mode.not_venue_books_sql` to `open_gig_digest`, but only the API was restarted. The scheduler is a separate unit (CLAUDE.md, process topology) and had been running the commit from the night before, so the 14:52 send used pre-fix code. Rebuilding the same digest gave `open: 6`, no Aztec. The standing lesson about restarting before reporting a Python change, with the half nobody had written down: **a scheduler-only change needs the scheduler restarted, and the API being healthy says nothing about it.**
+
+  **Two real pay defects, both only in the branch that runs for a user with MORE THAN ONE artist** — which is why the 2026-11-20 sweep that put every pay surface onto the three-state formatter walked straight past them:
+
+  1. `pay_display` is *this artist's own* per-lineup quote — one rung, or their range across the rungs they can field. `_merge_gig_variants` copies the slot dict once, from whichever artist contributed it first, `pay_display` included, and the renderer then printed that one string beside **every** artist's name. On the owner's own Dec 19 row: *"Fridays Past $200.00 – $400.00 · Fifty Proof $200.00 – $400.00"*, where Fifty Proof is Full Band only and its quote is a flat **$400.00**. The error runs **downward** — it told a band a $400 night might pay $200. It now travels per variant.
+  2. `v.get("effective_pay") or 0` printed **"$0.00"** for a night nobody had priced. Pay has three states and NULL is TBD, not free; a venue that has not decided must not read as one that has.
+
+  **The hand-booking venues now get a section of their own**, because their dates are not offers: nobody books them, so listing them under *"Open gigs you can book"* was wrong twice over. `_fetch_availability_calls_live` groups them by venue, frames them as the request they are, and carries a cyan **Marked as Available** chip per date the act has answered — cyan, not the emerald a booked slot wears, because answering is not having the night. `_status_badge_html` gained the one case; the chip is defined where the Showcase one is.
+
+  Scoped to the venue's **approved preferred** artists, the same set `roster_only_sql` lets see the calendar at all, plus anyone who has **already answered** — an act that marked itself available and then lost preferred status must still see the night it is holding. **`picked_at` is deliberately never read:** the pick is private until the venue finalizes, and the digest reads the very waitlist row it is stored on, so this was one column away from telling an artist it had the gig before anything was sent.
+
+  And the regression that filtering those gigs out could have caused: an act whose only upcoming dates are at a hand-booking venue now has an empty `all_open`, and the old guard returned *"nothing to send"* — so the artists this section is written **for** would have been the only ones never to get it. Under-inclusive and silent, the direction CLAUDE.md warns about. `avail_calls` counts toward the guard, and a test asserts `nearby == 0` in that case so it cannot pass on another fixture's venue.
+
+  Six mutants, all caught — after one survived and exposed a vacuous test: the module-scoped schema fixture had put both test venues in the same town, so one test's `artist_books` venue arrived in the other's digest as a nearby gig and kept the email alive regardless of the guard. `test_every_soliciting_join_filters_is_test` now derives its count from a named `SOLICITING` registry rather than the literal 3; the version that asserted *"every venue join is guarded"* was wrong, because both files also join venues for gigs already **booked**, to remind the people on them.
+
+- **2026-11-22e (the gig bubble and the Line-up tab, one set of rules):**
+
+  > *"im fine with lineup tab and gig bubbles both having functionality on them, i just thought making them identical functional would be easier for you, certainly it would be for user. so keep it but just make sure they function the same"*
+
+  They had drifted in **both** directions, which is why this is one module and not a note to keep them in step:
+
+  | the Line-up tab had | the gig modal had |
+  |---|---|
+  | "Already booked" | the chase list (who has not replied) |
+  | "your artist" | Ask and Offer Slot |
+  | the act's town | the response ordinal (*"#3 · responded …"*) |
+  | | a link to the act's profile |
+  | | Tribute's companion name in the axes line |
+
+  — and the identical gesture was labelled **"Un-pick"** on one and **"Unpick"** on the other.
+
+  **`app/static/js/gf-lineup-row.js`** now holds the deciding, not the drawing: `pickState` (booked / picked / noslot / one / choose), `askState` (nofit / draft / ask / asked / waiting, with `canOffer` separate because the 48-hour cooldown silences the question and says nothing about handing over a slot), `axes`, `where`, `slotLabel`/`slotSentence`, `responseOrder`, and one copy of every sentence a tooltip says. Each surface keeps its own markup — the tab is `.btn-*` with delegated `data-` clicks, the modal is `._gig-btn` with inline handlers, and converging those would be a rewrite of two files to no user-visible end.
+
+  The page-level **"already asked" memory is shared too**, because both surfaces are on the same page: a venue that presses Ask in the bubble and then opens the tab must not be offered the same Ask, which would answer 429 and read as a broken button.
+
+  **Sending one night is now on both.** The modal could pick and never send, and pointed at the other tab — so a venue working night by night in the calendar had to leave to finish. Both now offer *Send Offers for This Night*, which is `finalize` with `gig_ids` narrowed to that gig, so there is one sender and one report; **Finalize Calendar** is unchanged and still the month-wide gesture. Neither offers it on a draft, because `finalize` refuses one and a control that can only fail is worse than none.
+
+  Backend: `roster_for_gig` gained `city`, `state`, `is_preferred` and `already_on_this_gig`, all four of which the venue-wide availability feed had always returned — `already_on_this_gig` cannot be inferred from the rows it already had, since it filters `finalized_at IS NULL`. The feed gained `tribute_to`; the shared speller can only spell what it is given.
+
+  **Two bugs found by building the parity test**, both the same shape as ones already fixed on the other surface:
+  - the tab gated its whole disclosure on `available.length`, so on a night nobody had answered the card had no control at all and the Ask and Offer Slot buttons were **unreachable** — on most of a fresh calendar. That is the night the venue wants them on most, which is exactly the reasoning that put the chase list behind the modal's empty state a day earlier.
+  - three async handlers were handed to `gf-modals`, which keeps a dialog **open** for a Promise and leaves the close to the handler. `tests/test_modal_backdrop.py` caught it. The tab's `window.confirm`/`alert` calls moved onto the site's own dialogs at the same time.
+
+  `tests/js/the_two_surfaces_function_the_same.js` feeds one act, in each of its states, to **both** renderers in one jsdom window and compares the output — which no source grep can do, because both files would still contain the module's name either way. It also forbids either surface hardcoding a shared label. Eight mutants, all caught. `test_the_axes_are_spaced_wherever_they_are_listed` moved to the one definition and now **runs** `axes` rather than grepping for a `const bits = [...]` that no longer exists.
+
 - **2026-11-22d (one booked slot was taking the line-up panel from the whole night):**
 
   > *"these gig modals should always show all the artists so the user can easily cancel one and select another, they should have the Offer Slot and Ask buttons... on the calendar, if user clicks on the slot that is selected with an artist, the modal doesn't show this info at the top...they both should show it, they are the same gig, with 2 separate slots."*
@@ -8328,6 +8377,8 @@ These are loaded across many pages. Behavior changes here affect everything.
 | `modals.js` | `showModal(title, body, buttons)`, `showSuccess()`, `showError()`. The custom modal system used everywhere. Builds an overlay div with the global ID `modalOverlay` |
 | `event-delegate.js` | Phase 6 (in progress) — replaces inline `onclick=` with delegated handlers so we can drop `unsafe-inline` from CSP |
 | `gig-modal.js` | **The shared gig modal.** Used by both `artist-book-gigs.html` and `venue-create-gigs.html`. `fetchModalData(gigId, role, entityId)` then `renderGigModal(data, callbacks)` where callbacks include `onBook`, `onCancelSlot`, `onCancelGig`, `onCountersign`, `onMessage`, `onJoinWaitlist`, `onLeaveWaitlist`. The single source of truth for what a gig looks like in a popup |
+| `gf-lineup-row.js` | **One definition of what a line-up row may do** (2026-11-22). `pickState` / `askState` decide which control an act gets on a hand-booking venue's night; `axes` / `where` / `slotLabel` / `slotSentence` / `responseOrder` spell it; `TEXT` holds every label and tooltip; `markAsked`/`wasAsked` is the page-level "already asked" memory, shared because both callers live on the same page. Called by **`gig-modal.js`** (the gig bubble) and **`venue-lineup.js`** (the Line-up tab), which render the same act and had drifted in both directions. Neither has a fallback copy — both throw if it is missing. Loaded on `venue-create-gigs.html` and `artist-book-gigs.html`. Pinned by `tests/js/the_two_surfaces_function_the_same.js` |
+| `venue-lineup.js` | The **Line-up tab** on venue-create-gigs: one card per upcoming night, its available acts, its chase list, Pick/Unpick, Ask, Offer Slot, *Send Offers for This Night*, and the month-wide **Finalize Calendar** — the one gesture unique to this surface |
 | `activity-center.js` | The "Activity Center" tab — clickable filter bubbles, lists all notifications + messages with deep-link open-the-gig actions |
 | `flyer-editor.js` | Fabric.js canvas-based gig flyer editor. `window.flyerEditor.open(venueId, gigId)`. ~130KB |
 | `flyer-overlay.js` | Lightweight read-only flyer renderer (no editing). Used on public-gigs and the gig modal |

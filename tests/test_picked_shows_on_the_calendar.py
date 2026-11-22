@@ -222,9 +222,16 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 JS = os.path.join(ROOT, "app", "static", "js")
 
 # (file, the function or region that renders the axes)
+#
+# 2026-11-22: `gf-lineup-row.js` is the list here now, and the two surfaces
+# that used to spell their own axes line DELEGATE to it -- the owner asked
+# for the gig bubble's modal and the Line-up tab to function the same, and
+# they had drifted (the tab's version dropped Tribute's companion name, so
+# one act read two ways). So the speller is asserted at the one definition,
+# and the two callers are asserted to still go through it; see
+# `test_both_surfaces_delegate_the_axes_line`.
 CSV_SURFACES = [
-    ("gig-modal.js", "_availabilityRoster"),
-    ("venue-lineup.js", "_axes"),
+    ("gf-lineup-row.js", "function axes"),
     ("admin-directory.js", "band_formats', 'Lineup'"),
 ]
 
@@ -315,25 +322,81 @@ def _fn_body(src, name):
     raise AssertionError("unbalanced braces in %s" % name)
 
 
-def test_the_roster_routes_both_list_fields_through_the_speller():
-    """The repo-wide regex cannot see this one: the roster's axes go into an
-    ARRAY and are escaped later as one joined string, so there is no
+def test_the_shared_speller_spaces_all_three_list_fields():
+    """The repo-wide regex cannot see this one: the axes go into an ARRAY
+    and are escaped later as one joined string, so there is no
     `esc(r.styles)` to match. Reverting it to the raw fields left the sweep
     green, which is exactly the shape of bug the sweep exists to catch.
+
+    Driven, not grepped (2026-11-22). This used to read `gig-modal.js`'s
+    own `const bits = [...]` expression, which no longer exists -- both
+    surfaces now call `gfLineupRow.axes`. A source check at the new home
+    would be the same brittle shape one level down, so the function is
+    RUN instead, which settles the question for every caller at once.
     """
-    src = open(os.path.join(JS, "gig-modal.js"), encoding="utf-8").read()
-    region = _fn_body(src, "_availabilityRoster")
-    m = re.search(r"const bits = \[([^\]]*)\]", region)
-    assert m, "the roster no longer builds its axes line"
-    expr = m.group(1)
-    for field in ("band_formats", "styles"):
-        assert re.search(r"_csv\(\s*r\.%s\s*\)" % field, expr), (
-            "%s is not spelled through _csv(): %s" % (field, expr.strip()))
+    import subprocess
+    src = os.path.join(JS, "gf-lineup-row.js")
+    script = (
+        "const fs=require('fs');"
+        "global.window={};"
+        "eval(fs.readFileSync(%r,'utf8'));"
+        "const a={artist_type:'Live Band',band_formats:'Solo,Duo,Trio',"
+        "repertoire:'Covers,Tribute',tribute_to:'Petty',"
+        "styles:'Rock,Pop,Country'};"
+        "process.stdout.write(window.gfLineupRow.axes(a));" % src
+    )
+    out = subprocess.run(["node", "-e", script], cwd=ROOT,
+                         capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stdout + out.stderr
+    line = out.stdout
+    # Every comma followed by a space, in all three multi-selects.
+    assert ",S" not in line and ",P" not in line and ",T" not in line, line
+    assert "Solo, Duo, Trio" in line, line
+    assert "Rock, Pop, Country" in line, line
+    # And the Tribute companion name, which the Line-up tab's own copy of
+    # this line dropped -- the drift that prompted the one definition.
+    assert "Tribute (Petty)" in line, line
+
+
+def test_both_surfaces_delegate_the_axes_line():
+    """Neither surface may go back to spelling its own.
+
+    `gf-lineup-row.js` is where the rule lives; what this pins is that the
+    two files which used to have their own copies still ask for it. The
+    behavioral half -- that the two render one act identically -- is
+    `tests/js/the_two_surfaces_function_the_same.js`.
+    """
+    # Scoped to the functions that render an ACT's row. A file-wide ban on
+    # `gfCsvText` was the first draft and was wrong: `gig-modal.js` also
+    # prints the GIG's own lineup (`data.band_formats`) and reaches the
+    # speller directly for it, which is correct -- a gig is not an act and
+    # has no artist_type, repertoire or tribute name to order.
+    regions = [("gig-modal.js", "_availabilityRoster"),
+               ("gig-modal.js", "_awaitingBlock"),
+               ("venue-lineup.js", "_actRow"),
+               ("venue-lineup.js", "_chaseRow")]
+    for fname, fn in regions:
+        src = open(os.path.join(JS, fname), encoding="utf-8").read()
+        body = _fn_body(src, fn)
+        code = re.sub(r"/\*[\s\S]*?\*/", " ", body)
+        code = re.sub(r"(^|[^:])//[^\n]*", r"\1 ", code)
+        assert re.search(r"(axes\(|_axes\()", code), (
+            "%s:%s no longer routes its axes line through the shared "
+            "speller" % (fname, fn))
+        assert "gfCsvText" not in code, (
+            "%s:%s spells its own commas again -- the point of the shared "
+            "`axes` is that the ORDER and the Tribute name come with the "
+            "spacing" % (fname, fn))
 
 
 def test_every_page_that_needs_the_speller_loads_it():
     app = os.path.join(ROOT, "app")
-    needs = {"gig-modal.js", "venue-lineup.js", "admin-directory.js"}
+    # `gf-lineup-row.js` joins the list: it is the speller's caller for the
+    # two surfaces now, and it falls back to a local spacing if
+    # `gfCsvText` is absent -- which reads correct and is not the shared
+    # one, so the page must still carry it.
+    needs = {"gig-modal.js", "venue-lineup.js", "admin-directory.js",
+             "gf-lineup-row.js"}
     missing = []
     for page in sorted(os.listdir(app)):
         if not page.endswith(".html"):

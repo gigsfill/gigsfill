@@ -27,6 +27,13 @@ const { JSDOM } = require('jsdom');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const SRC = fs.readFileSync(path.join(ROOT, 'app/static/js/gig-modal.js'), 'utf8');
+/* The shared row rules, loaded the way the page loads them -- a real
+ * <script> before the module under test. Both surfaces now ASK this file
+ * which control a row gets (`gf-lineup-row.js`, 2026-11-22) and throw
+ * rather than degrade if it is missing, so a harness without it is
+ * testing a page that cannot exist. */
+const ROWSRC = fs.readFileSync(
+  path.join(ROOT, 'app/static/js/gf-lineup-row.js'), 'utf8');
 
 let failures = 0;
 function check(name, cond, extra) {
@@ -73,6 +80,7 @@ function build() {
   });
   const w = dom.window;
   w.fetch = async () => ({ ok: false });
+  dom.window.eval(ROWSRC);
   dom.window.eval(SRC);
   return w;
 }

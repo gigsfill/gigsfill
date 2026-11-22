@@ -1809,6 +1809,36 @@ def test_the_ask_button_under_node():
     assert "FAIL" not in res.stdout, res.stdout
 
 
+def test_the_two_surfaces_function_the_same_under_node():
+    """Drives tests/js/the_two_surfaces_function_the_same.js.
+
+    2026-11-22, the owner: *"im fine with lineup tab and gig bubbles both
+    having functionality on them... just make sure they function the
+    same"*.
+
+    The Line-up tab and the gig bubble's modal show the same act on the
+    same night and had drifted in BOTH directions -- the tab knew "Already
+    booked" and "your artist", the modal had the chase list, the Ask, the
+    Offer Slot, the response ordinal and the profile link, and the same
+    gesture was labelled "Un-pick" on one and "Unpick" on the other. The
+    decisions now live in `app/static/js/gf-lineup-row.js`.
+
+    That suite feeds one act, in each of its states, to BOTH renderers in
+    one jsdom window and compares the output -- which no Python test and
+    no source grep can do, because both files would still contain the
+    shared module's name either way.
+    """
+    import os
+    import subprocess
+    res = subprocess.run(
+        ["node", os.path.join("tests", "js",
+                              "the_two_surfaces_function_the_same.js")],
+        cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        capture_output=True, text=True, timeout=180)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "FAIL" not in res.stdout, res.stdout
+
+
 # ══ inviting: one act, one slot, no round trip ══════════════════════════
 #
 # 2026-11-21, the last Phase 4 piece. The board could ASK an act whether it

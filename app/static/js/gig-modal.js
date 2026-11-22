@@ -1915,6 +1915,24 @@ let _rosterShown = _ROSTER_FIRST;
 let _rosterShownGig = null;
 let _rosterData = null;
 
+/* The shared row rules (`gf-lineup-row.js`), which the Line-up tab calls
+ * too. Resolved through a function rather than captured at load, because
+ * this module and that one are separate <script> tags and nothing promises
+ * an order; and NOT given a local fallback, because a second copy of these
+ * rules is the exact drift this file was split to end (CLAUDE.md: a local
+ * copy of a rule is correct until the real one is tightened).
+ *
+ * Absent, the panel throws rather than quietly rendering a row with no
+ * controls -- which is the failure the owner already read once as the
+ * buttons having been taken away.
+ */
+function _R() {
+  if (!window.gfLineupRow) {
+    throw new Error('gf-lineup-row.js is not loaded on this page.');
+  }
+  return window.gfLineupRow;
+}
+
 function _availabilityRoster(data, vType) {
   if (vType !== 'venue' || !data.venue_books) return '';
   const roster = data.availability_roster || [];
@@ -1952,6 +1970,9 @@ function _availabilityRoster(data, vType) {
     </div>`;
   }
 
+  /* Hoisted above the row loop: the footer's send bar reads it too, and
+     a `const` inside the loop is out of scope there. */
+  const T = _R().TEXT;
   const pickedCount = roster.filter(r => r.picked).length;
   /* Picked acts first is NOT done here: `roster_for_gig` already orders
      them `picked_at IS NULL, created_at`, so the venue's own choices are at
@@ -1993,71 +2014,62 @@ function _availabilityRoster(data, vType) {
    * so printing it raw would read hours off and show the wrong DAY for part
    * of every evening. Guarded by typeof: this module is shared, and a page
    * without timezone-utils.js should lose the clock, not the ordinal. */
-  const _respOrder = new Map();
-  roster.slice()
-    .sort((a, b) => String(a.declared_at || '')
-      .localeCompare(String(b.declared_at || '')))
-    .forEach((r, i) => _respOrder.set(r.waitlist_id != null ? r.waitlist_id
-                                                            : r.artist_id, i + 1));
+  const _respOrder = _R().responseOrder(roster);
 
   for (const r of roster.slice(0, shown)) {
     const aid = parseInt(r.artist_id, 10) || 0;
-    const _ord = _respOrder.get(r.waitlist_id != null ? r.waitlist_id : r.artist_id);
+    const _ord = _respOrder.get(_R().orderKey(r));
     const _when = (typeof formatUTC === 'function' && r.declared_at)
       ? formatUTC(r.declared_at, 'short') : '';
     const _respLine = _ord
       ? `<div style="font-size:0.68rem;color:var(--text-muted,#64748b);margin-top:2px;"
-            title="Answers are listed oldest first. This act was number ${_ord} to say it can play this date.">#${_ord}${_when ? ' \u00b7 responded ' + _esc(_when) : ' to respond'}</div>`
+            title="${_esc(_R().ordinalTitle(_ord))}">#${_ord}${_when ? ' \u00b7 responded ' + _esc(_when) : ' to respond'}</div>`
       : '';
-    /* Lineup -> Repertoire -> Styles, the display order this codebase
-     * settled on everywhere (CLAUDE.md, the four axes). Tribute carries
-     * its companion name or it says nothing useful. */
-    const rep = (r.repertoire || '').split(',').map(x => x.trim()).filter(Boolean)
-      .map(x => (x === 'Tribute' && r.tribute_to) ? `Tribute (${r.tribute_to})` : x)
-      .join(', ');
-    /* 2026-11-21, the owner: *"we did this before, remember to add a space
-       after commas when listing lineup etc"*. He had: `window.gfCsvText`
-       exists for exactly this (`gig-lineup-text.js`, built the first time he
-       asked about genres) and is loaded on both pages that carry this modal.
-       `rep` was already spaced by its own map above -- only Lineup and
-       Styles were printing the stored string, which the multi-select joins
-       with bare commas. */
-    const _csv = (v) => (window.gfCsvText ? window.gfCsvText(v)
-                                          : String(v || '').trim());
-    const bits = [r.artist_type, _csv(r.band_formats), rep, _csv(r.styles)]
-      .map(x => (x || '').trim()).filter(Boolean).join(' \u00b7 ');
+    /* Type, then Lineup -> Repertoire -> Styles with Tribute's companion
+       name, spaced after every comma. All of that is `gfLineupRow.axes`
+       (gf-lineup-row.js) -- the same call the Line-up tab's rows make, so
+       one act cannot read two ways on the two screens (2026-11-22). This
+       row had the Tribute name and the tab's did not; the tab had the
+       city and this one did not. */
+    const bits = _R().axes(r);
+    const where = _R().where(r);
 
-    const slots = r.matching_slots || [];
+    /* Which control this act gets is `gfLineupRow.pickState` -- the same
+       five cases, in the same order, with the same sentences, as the
+       Line-up tab's rows (2026-11-22). Writing the branches out here is
+       how the two screens came to disagree: this one had no 'booked'
+       case at all, so an act already holding a slot on the night was
+       offered a Pick the server refuses. */
+    const st = _R().pickState(r);
+    const slots = st.slots;
     let action;
-    if (r.picked) {
-      const where = r.picked_slot_number
-        ? ` (slot ${r.picked_slot_number})` : '';
-      action = `<div style="display:flex;align-items:center;gap:8px;">
-        <span style="font-size:0.72rem;color:#22c55e;font-weight:700;">\u2713 Picked${where}</span>
-        <button class="_gig-btn _gig-btn-sm _gig-btn-ghost"
-          onclick="window._gmUnpick(${venueId},${gigId},${aid})">Unpick</button>
-      </div>`;
-    } else if (!slots.length) {
-      /* No slot on this night that this act can play. Say so instead of a
-       * Pick button that `venue_lineup.pick` would refuse -- the act may
-       * have answered before the slots were re-typed. */
+    if (st.kind === 'booked') {
       action = `<span style="font-size:0.72rem;color:var(--text-muted,#64748b);"
-        title="No open slot on this date matches this act's type.">No matching slot</span>`;
-    } else if (slots.length === 1) {
+        title="${_esc(T.bookedTitle)}">${_esc(T.bookedLabel)}</span>`;
+    } else if (st.kind === 'picked') {
+      const slotTxt = st.slotNumber ? ` (slot ${st.slotNumber})` : '';
+      action = `<div style="display:flex;align-items:center;gap:8px;">
+        <span style="font-size:0.72rem;color:#22c55e;font-weight:700;">\u2713 ${_esc(T.pickedLabel)}${slotTxt}</span>
+        <button class="_gig-btn _gig-btn-sm _gig-btn-ghost"
+          onclick="window._gmUnpick(${venueId},${gigId},${aid})">${_esc(T.unpickLabel)}</button>
+      </div>`;
+    } else if (st.kind === 'noslot') {
+      action = `<span style="font-size:0.72rem;color:var(--text-muted,#64748b);"
+        title="${_esc(T.noSlotTitle)}">${_esc(T.noSlotLabel)}</span>`;
+    } else if (st.kind === 'one') {
       action = `<button class="_gig-btn _gig-btn-sm _gig-btn-primary"
-        title="Pencil this act in. Nothing is sent and nobody is told until you finalize."
-        onclick="window._gmPick(${venueId},${gigId},${aid},${parseInt(slots[0].slot_id,10)||0})">Pick</button>`;
+        title="${_esc(T.pickTitle)}"
+        onclick="window._gmPick(${venueId},${gigId},${aid},${st.slotId})">${_esc(T.pickLabel)}</button>`;
     } else {
       /* Several slots match, so the slot is a choice the venue makes --
        * `pick` refuses to make it for them, deliberately. */
       const opts = slots.map(sl =>
-        `<option value="${parseInt(sl.slot_id,10)||0}">Slot ${sl.slot_number || '?'}${
-          sl.start_time ? ' \u00b7 ' + _fmtT(sl.start_time) : ''}</option>`).join('');
+        `<option value="${parseInt(sl.slot_id,10)||0}">${_esc(_R().slotLabel(sl))}</option>`).join('');
       action = `<div style="display:flex;align-items:center;gap:6px;">
         <select id="rosterSlot_${aid}" style="background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.15);color:var(--text-primary);border-radius:5px;font-size:0.72rem;padding:3px 6px;">${opts}</select>
         <button class="_gig-btn _gig-btn-sm _gig-btn-primary"
-          title="Pencil this act into the slot you choose. Nothing is sent until you finalize."
-          onclick="window._gmPick(${venueId},${gigId},${aid},parseInt((document.getElementById('rosterSlot_${aid}')||{}).value,10)||0)">Pick</button>
+          title="${_esc(T.pickChooseTitle)}"
+          onclick="window._gmPick(${venueId},${gigId},${aid},parseInt((document.getElementById('rosterSlot_${aid}')||{}).value,10)||0)">${_esc(T.pickLabel)}</button>
       </div>`;
     }
 
@@ -2070,13 +2082,23 @@ function _availabilityRoster(data, vType) {
     const _cardTint = r.picked
       ? 'border:1px solid rgba(34,197,94,0.38);background:rgba(34,197,94,0.07);'
       : 'border:1px solid rgba(255,255,255,0.10);background:rgba(255,255,255,0.025);';
+    /* The two badges the Line-up tab's rows have always carried and this
+       one did not (2026-11-22): PICKED -- NOT SENT, which says the thing
+       the whole feature turns on, and "your artist", which says why this
+       act is on a hand-booking venue's list at all. */
+    const _badge = st.kind === 'picked'
+      ? `<span style="margin-left:8px;font-size:0.68rem;font-weight:700;letter-spacing:0.04em;color:#4ade80;">${_esc(T.pickedBadge)}</span>`
+      : (r.is_preferred
+          ? `<span style="margin-left:8px;font-size:0.68rem;color:var(--text-muted,#64748b);">${_esc(T.preferredLabel)}</span>`
+          : '');
+    const _sub = [bits, where].filter(Boolean).join(' \u00b7 ');
     h += `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 10px;margin-bottom:6px;border-radius:8px;${_cardTint}">
       <div style="min-width:0;">
         <a href="/app/artist-profile.html?artist_id=${aid}" target="_blank"
            style="font-size:0.82rem;font-weight:600;color:var(--accent-cyan,#06b6d4);text-decoration:none;"
            onmouseover="this.style.textDecoration='underline'"
-           onmouseout="this.style.textDecoration='none'">${_esc(r.artist_name)}</a>
-        ${bits ? `<div style="font-size:0.7rem;color:var(--text-muted,#64748b);margin-top:1px;">${_esc(bits)}</div>` : ''}
+           onmouseout="this.style.textDecoration='none'">${_esc(r.artist_name)}</a>${_badge}
+        ${_sub ? `<div style="font-size:0.7rem;color:var(--text-muted,#64748b);margin-top:1px;">${_esc(_sub)}</div>` : ''}
         ${_respLine}
       </div>
       ${action}
@@ -2094,12 +2116,73 @@ function _availabilityRoster(data, vType) {
 
   h += _awaitingBlock(data);
 
-  h += `<div style="font-size:0.7rem;color:var(--text-muted,#64748b);margin-top:8px;line-height:1.5;">
-    Picking is private and reversible — no act is told anything until you
-    confirm the line-up on the Line-up tab.
-  </div></div>`;
+  /* This night's own send, the last piece of parity with the Line-up tab
+     (2026-11-22). Until now the modal could pick and never send, and the
+     note below pointed at the other tab -- so a venue working night by
+     night in the calendar had to leave to finish. Same endpoint as
+     Finalize Calendar with `gig_ids` narrowed to this gig, so there is
+     one sender and one report.
+
+     Offered only when something is picked AND the date is published:
+     `finalize` refuses a draft, so the button would otherwise be one
+     that can only fail. */
+  const _pickedNames = roster.filter(r => r.picked)
+    .map(r => r.artist_name || 'an act');
+  let _send = '';
+  if (_pickedNames.length && data.is_draft) {
+    _send = `<div style="font-size:0.7rem;color:#fbbf24;margin-top:8px;line-height:1.5;">
+      Publish this date and you can send its offers. ${_esc(T.privacyNote)}
+    </div>`;
+  } else if (_pickedNames.length) {
+    _send = `<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:9px;">
+      <span style="font-size:0.7rem;color:var(--text-muted,#64748b);line-height:1.5;min-width:0;">${_esc(T.privacyNote)}</span>
+      <button class="_gig-btn _gig-btn-sm _gig-btn-primary" style="flex-shrink:0;"
+        onclick="window._gmSendNight(${venueId},${gigId},'${_jsStr(_pickedNames.join(', '))}','${_jsStr(_fmtDate(data.date))}',this)">${_esc(T.sendNightLabel)}</button>
+    </div>`;
+  } else {
+    _send = `<div style="font-size:0.7rem;color:var(--text-muted,#64748b);margin-top:8px;line-height:1.5;">
+      ${_esc(T.privacyNote)}
+    </div>`;
+  }
+  h += _send + `</div>`;
   return h;
 }
+
+/* Send one night's picks, from the bubble. The Line-up tab's
+ * `onSendNight` is the same call with the same confirmation, because the
+ * owner asked for the two surfaces to function the same and this was the
+ * one gesture only one of them had. */
+window._gmSendNight = function (venueId, gigId, names, dateText, btn) {
+  const who = String(names || '').trim();
+  const when = String(dateText || 'this date').trim();
+  if (!who) {
+    const st0 = document.getElementById('gigRosterStatus');
+    if (st0) {
+      st0.textContent = 'Nothing is picked for this date yet.';
+      st0.style.color = '#ef4444';
+    }
+    return;
+  }
+  const send = function () {
+    if (btn) { btn.disabled = true; btn.textContent = 'Sending\u2026'; }
+    /* Through `_gmRosterPost`, like Pick and Offer Slot: sending changes
+       what every other row may do, so the panel and the calendar both
+       have to be re-read. */
+    _gmRosterPost('/api/venues/' + (parseInt(venueId, 10) || 0)
+                  + '/lineup/finalize',
+                  { gig_ids: [parseInt(gigId, 10) || 0] },
+                  'Sending this night\u2019s offers');
+  };
+  const msg = 'Send offers to ' + who + ' for ' + when + '? Each one gets '
+    + 'an email they can accept or decline. This cannot be un-sent.';
+  if (typeof window.showConfirm === 'function') {
+    window.showConfirm('Send this night\u2019s offers?', msg, send, null,
+      { tone: 'warning', confirmLabel: 'Send Offers',
+        cancelLabel: 'Not Yet' });
+    return;
+  }
+  if (window.confirm(msg)) send();
+};
 
 /* Who the venue asked and has not heard from.
  *
@@ -2157,31 +2240,26 @@ function _awaitingBlock(data) {
      The LIST still renders. Who the venue has not heard from is useful
      while drafting -- it is the reason to publish. */
   const draft = !!data.is_draft;
+  const T2 = _R().TEXT;
   const rows = open ? list.map(a => {
-    /* Lineup -> Repertoire -> Styles, the order this codebase settled on
-       everywhere (CLAUDE.md, the four axes) -- and the same shape the
-       roster row above builds, Tribute's companion name included. The
-       chase row left Repertoire out, so the same act read differently in
-       the two halves of one panel. */
-    const rep = (a.repertoire || '').split(',').map(x => x.trim())
-      .filter(Boolean)
-      .map(x => (x === 'Tribute' && a.tribute_to) ? `Tribute (${a.tribute_to})` : x)
-      .join(', ');
-    const bits = [a.artist_type, _csvA(a.band_formats), rep, _csvA(a.styles)]
-      .map(x => (x || '').trim()).filter(Boolean).join(' \u00b7 ');
-    const where = [a.city, a.state].filter(Boolean).join(', ');
-    const can = a.matches_a_slot !== false;
+    /* Axes and town from the shared speller, so the chase half of this
+       panel, the roster half above it and the Line-up tab's rows all
+       describe one act identically. The chase row used to build its own
+       and had dropped Repertoire. */
+    const bits = _R().axes(a);
+    const where = _R().where(a);
     const aid = parseInt(a.artist_id, 10) || 0;
-    /* `can_nudge` is the server's answer to both reasons a nudge would be
-       refused -- nothing open that this act fits, and the 48-hour cooldown
-       it is already inside. Offering the button anyway would hand the venue
-       a click that answers 429, which reads as a broken button rather than
-       as "you already asked". Absent (an older API still in a cached page),
-       fall back to `can`: the cooldown then surfaces as the server's own
-       sentence, which is the honest degradation. */
-    const askable = (a.can_nudge === undefined ? can : !!a.can_nudge)
-                    && !_nudged.has(gigId + ':' + aid);
-    const asked = _nudged.has(gigId + ':' + aid) || !!a.nudged_at;
+    /* Every reason either gesture is refused, from `gfLineupRow.askState`
+       -- which the Line-up tab's chase rows call too, including the
+       page-level "already asked" memory. That memory is shared because
+       both surfaces live on the same page: a venue that presses Ask in
+       the bubble must not be offered the same Ask on the tab, where it
+       would answer 429 and read as a broken button. */
+    const _as = _R().askState(a, { draft: draft,
+                                   locallyAsked: _R().wasAsked(gigId, aid) });
+    const can = _as.kind !== 'nofit';
+    const askable = _as.kind === 'ask';
+    const asked = _as.kind === 'asked';
     return '<div style="display:flex;justify-content:space-between;'
       + 'align-items:center;gap:10px;flex-wrap:wrap;padding:7px 10px;'
       + 'margin-bottom:5px;border-radius:7px;border:1px solid '
@@ -2200,9 +2278,8 @@ function _awaitingBlock(data) {
       + (can
           ? (draft
               ? '<span style="flex-shrink:0;font-size:0.68rem;color:#94a3b8;" '
-                + 'title="Publish this date first. An act cannot see an '
-                + 'unpublished gig, so there is nowhere to send them yet.">'
-                + 'Publish to ask</span>'
+                + 'title="' + _esc(T2.draftTitle) + '">'
+                + _esc(T2.draftLabel) + '</span>'
               : '<div style="flex-shrink:0;display:flex;align-items:center;'
             + 'gap:6px;">'
             + _inviteControl(a, aid, venueId, gigId)
@@ -2210,21 +2287,19 @@ function _awaitingBlock(data) {
                 ? '<button type="button" class="_gig-btn _gig-btn-xs '
                   + '_gig-btn-cyan" '
                   + `onclick="window._gmNudge(${venueId},${gigId},${aid},this)" `
-                  + 'title="Email this act and ask whether they can play '
-                  + 'this date. Nothing is held and nothing is booked.">'
-                  + 'Ask</button>'
+                  + 'title="' + _esc(T2.askTitle) + '">'
+                  + _esc(T2.askLabel) + '</button>'
                 : '<span style="font-size:0.68rem;'
                   + 'color:var(--text-muted,#64748b);"'
                   + (asked
-                      ? ' title="Already asked about this date. You can ask '
-                        + 'again after 48 hours.">Asked'
-                      : '>No reply yet')
+                      ? ' title="' + _esc(T2.askedTitle) + '">'
+                        + _esc(T2.askedLabel)
+                      : '>' + _esc(T2.waitingLabel))
                   + '</span>')
             + '</div>')
           : '<span style="flex-shrink:0;font-size:0.68rem;color:#94a3b8;" '
-            + 'title="Nothing open on this date matches this act\'s type or '
-            + 'line-up, so it could not be picked even if it answered.">'
-            + 'Does not fit this night</span>')
+            + 'title="' + _esc(T2.nofitTitle) + '">'
+            + _esc(T2.nofitLabel) + '</span>')
       + '</div>';
   }).join('') : '';
 
@@ -2239,16 +2314,9 @@ function _awaitingBlock(data) {
     + '</div>';
 }
 
-/* Spaced the way every other axes line is. `gfCsvText` (gig-lineup-text.js)
-   is the shared speller and is loaded on both pages that carry this modal;
-   the fallback spaces as well, because returning the raw value would
-   reproduce the "Rock,Pop" this exists to prevent and would look like the
-   helper had run. */
-function _csvA(v) {
-  if (window.gfCsvText) return window.gfCsvText(v);
-  return String(v == null ? '' : v).split(',').map(x => x.trim())
-    .filter(Boolean).join(', ');
-}
+/* `_csvA` lived here and is gone (2026-11-22): every caller now goes
+   through `gfLineupRow.axes`, which spells its own commas. A dead second
+   speller is how a list comes to be formatted two ways. */
 
 /* Offer Slot: offer this act a slot now, instead of asking whether they are
  * free and waiting for an answer. The stronger of the two gestures on this
@@ -2279,6 +2347,7 @@ function _jsStr(v) {
 function _inviteControl(a, aid, venueId, gigId) {
   const slots = a.matching_slots || [];
   if (!slots.length) return '';
+  const T3 = _R().TEXT;
   const read = slots.length === 1
     ? String(parseInt(slots[0].slot_id, 10) || 0)
     : `parseInt((document.getElementById('chaseSlot_${aid}')||{}).value,10)||0`;
@@ -2287,18 +2356,13 @@ function _inviteControl(a, aid, venueId, gigId) {
     + 'border:1px solid rgba(255,255,255,0.15);color:var(--text-primary);'
     + 'border-radius:5px;font-size:0.7rem;padding:2px 5px;">'
     + slots.map(sl => '<option value="' + (parseInt(sl.slot_id, 10) || 0) + '">'
-        + 'Slot ' + (sl.slot_number || '?')
-        + (sl.start_time ? ' \u00b7 ' + _fmtT(sl.start_time) : '')
-        + '</option>').join('')
+        + _esc(_R().slotLabel(sl)) + '</option>').join('')
     + '</select>';
   /* Two spellings of the same thing: the tooltip reads as an aside and
      wants the parentheses, the confirmation dialog is a sentence and must
      not. Built together so they cannot describe different slots. */
-  const oneBare = slots.length === 1
-    ? 'Slot ' + (slots[0].slot_number || '?')
-      + (slots[0].start_time ? ', ' + _fmtT(slots[0].start_time) : '')
-    : '';
-  const one = oneBare ? ' (' + oneBare + ')' : '';
+  const oneBare = slots.length === 1 ? _R().slotSentence(slots[0]) : '';
+
   /* 2026-11-22, the owner: *"Change Invite to 'Offer Slot'"*.
    * "Invite" and "Ask" read as the same gesture at a glance, which was
    * the whole confusion (*"Aren't these the same thing?"*). The two are
@@ -2316,18 +2380,11 @@ function _inviteControl(a, aid, venueId, gigId) {
     + '<button type="button" class="_gig-btn _gig-btn-xs _gig-btn-violet" '
     + `onclick="window._gmInvite(${venueId},${gigId},${aid},${read},this,`
     + `'${_jsStr(a.artist_name || '')}','${_jsStr(oneBare)}')" `
-    + 'title="Offer them this slot now' + one + '. They get a real offer '
-    + 'they can accept, and accepting books them \u2014 so this is the same '
-    + 'commitment as finalizing a pick.">Offer Slot</button>';
+    + 'title="' + _esc(_R().offerTitle(oneBare)) + '">'
+    + _esc(T3.offerLabel) + '</button>';
 }
 
 let _awaitingOpen = false;
-
-/* Which (gig, act) pairs this page has asked, so a re-render of the panel
-   keeps saying "Asked". The SERVER is the authority -- `can_nudge` comes
-   back false for 48 hours and survives a reload, which this Set does not --
-   and this only covers the gap between a click and the next fetch. */
-const _nudged = new Set();
 
 /* Ask one act about one night.
  *
@@ -2450,9 +2507,9 @@ window._gmNudge = async function (venueId, gigId, artistId, btn) {
       throw new Error(detail);
     }
     const out = await res.json().catch(() => ({}));
-    _nudged.add(gigId + ':' + (parseInt(artistId, 10) || 0));
+    window.gfLineupRow.markAsked(gigId, artistId);
     if (btn) {
-      btn.textContent = 'Asked';
+      btn.textContent = window.gfLineupRow.TEXT.askedLabel;
       btn.title = 'Already asked about this date. You can ask again after '
                 + ((out && out.cooldown_hours) || 48) + ' hours.';
     }
@@ -2465,7 +2522,10 @@ window._gmNudge = async function (venueId, gigId, artistId, btn) {
        fix -- and a dead button after a message telling them what to do
        would strand them. The cooldown is the one that is not, and it says
        so in its own sentence. */
-    if (btn) { btn.disabled = false; btn.textContent = 'Ask'; }
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = window.gfLineupRow.TEXT.askLabel;
+    }
     say((e && e.message) || 'Could not send that.', '#ef4444');
   }
 };
