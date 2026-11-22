@@ -4056,7 +4056,19 @@ async function renderCalendar() {
     // waitlist that the venue just cancelled) sticks in the DOM and
     // appears on the next modal open — even on a brand-new empty-day
     // Create Gig modal where no gig context exists yet.
-    ['venue-waitlist-banner','venue-blast-banner'].forEach(id => {
+    // 2026-11-22: `venue-gig-roster` was missing from this list. The
+    // owner, creating a gig: *"the modal is showing the top section, that
+    // say show artists you havent heard from yet...something wrong"*. The
+    // availability panel shipped on 2026-11-21 and injects itself before
+    // `.modal-section` exactly as these banners do, but nothing removed
+    // it -- so opening an existing gig and then clicking an empty day left
+    // the previous gig's roster and chase list sitting on top of the
+    // Create Gig form, about a gig that does not exist yet. The comment
+    // above had already described this failure for the banners; the panel
+    // just never joined the list. `tests/test_injected_panels_are_torn_down.py`
+    // now fails if the next one does the same.
+    ['venue-waitlist-banner','venue-blast-banner',
+     'venue-gig-roster'].forEach(id => {
       const el = document.getElementById(id); if (el) el.remove();
     });
 

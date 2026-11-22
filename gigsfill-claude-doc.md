@@ -8,6 +8,26 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-22h (a stale roster panel on the Create Gig form):**
+
+  > *"venue user creating new gig, the modal is showing the top section, that say show artists you havent heard from yet…something wrong"*
+
+  One word, and the rule it belongs to was already written. `openGigModal` reuses **one** modal element for every state, and three panels inject themselves as *siblings* before `.modal-section` rather than into the modal's own markup: the waitlist banner, the blast banner, and the availability roster. Nothing in the open path clears a sibling it did not create, so each has to be named in the teardown list at the top of `openGigModal` — and that list's own comment already described this exact failure (*"a banner from a previously-opened gig … appears on the next modal open — even on a brand-new empty-day Create Gig modal where no gig context exists yet"*). The roster panel, added 2026-11-21, never joined it. So opening a real gig and then clicking an empty day left the previous gig's roster and chase list on top of the Create Gig form — and that one is the worst of the three to leak, because the banners are text while the roster carries **Pick, Unpick, Ask and Offer Slot bound to the previous gig's id**.
+
+  `tests/test_injected_panels_are_torn_down.py` enumerates every `venue-*` panel id in the file and requires each to be in the list, because the defect is an *omission* and only something that enumerates can see one missing. It slices `openGigModal` by brace matching and unions the remove-lists inside it — the first draft searched the whole file and matched `['_msgArtistBtn','_rateArtistBtn']` in an unrelated path, read an empty id set and reported every panel missing. A panel torn down elsewhere in the file is not torn down when the modal reopens, which is the only moment that matters.
+
+- **2026-11-22g (the availability section stops listing dates):**
+
+  > *"for venues looking for availability, we do not want to list all of the gigs they want a response on, could be too many. instead just a link to the calendar listing them all so they can act makes the most sense."*
+
+  Right, and it was the one section of the digest whose length had **no ceiling** — the premise of `booking_mode` is a venue publishing a year at once, so fifty-two lines for one venue would have pushed every bookable gig below the fold. It is now a count, one date and a link.
+
+  The one per-date fact kept is the **soonest unanswered** date, because it is the only one that changes what the artist does today; being told the soonest is one already answered would read as the email not noticing. The *Marked as Available* badge survives in the single place it stays literally true — every date this venue is asking about has been answered — and the count carries the partial case, where a badge would claim more than the artist has done.
+
+  The link goes to **`artist-availability-bulk.js`'s one-venue list**, not the bare calendar, via a new `?avail_venue=<id>` read by `artist-book-gigs-init.js`. Two reasons. That overlay is the screen already built for this gesture (*"a simple list showing the dates from a particular venue, line by line, with the I'm Available button"*), and — the load-bearing one — **the collapsed calendar hides anything beyond the 50-mile default** (`2026-11-22a`), while a hand-booking venue the artist is rostered at can be any distance away: Aztec is 1,371 miles. The dates are in `allGigs`; only the month view filters them. So the overlay is the only surface that shows them all, and a link to the calendar would have landed on a month with none of them visible.
+
+  The deep link **waits** for `allGigs`, bounded to ~10s: the overlay renders from the calendar's own array rather than a second endpoint (deliberately — a locally re-derived *"can this act mark this date"* is how that screen and the calendar would start disagreeing), and that array is empty until the fetch lands.
+
 - **2026-11-22f (the digest's pay, and the venues waiting on an answer):**
 
   > *"email received today…dec 4 Aztec, shows pay amounts that are wrong. and, we should add a badge like we do with Showcase, saying 'Marked as Available' if artist has it marked …otherwise, if venue is like aztec and wanting artist to mark all availability, instead of listing all gigs on this email, add a section alerting artist, Aztec looking for availability for its calendar, etc…"*

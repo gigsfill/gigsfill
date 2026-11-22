@@ -193,6 +193,57 @@ document.addEventListener('DOMContentLoaded', () => {
     setTimeout(function () { switchTab(_tabParam); }, 0);
   }
 
+  /* `?avail_venue=<id>` opens that venue's bulk availability list.
+   *
+   * 2026-11-22, the owner, on the morning digest: *"for venues looking for
+   * availability, we do not want to list all of the gigs they want a
+   * response on, could be too many. instead just a link to the calendar
+   * listing them all so they can act makes the most sense."*
+   *
+   * So the email carries a count and this link, and this is what makes the
+   * link land somewhere the artist can act rather than on a calendar where
+   * they would have to find the venue again. The target is the screen
+   * already built for the gesture (`artist-availability-bulk.js`, *"a
+   * simple list showing the dates from a particular venue, line by line,
+   * with the I'm Available button"*).
+   *
+   * It has to WAIT: the overlay renders from the calendar's own `allGigs`
+   * rather than a second endpoint (deliberately -- a locally re-derived
+   * "can this act mark this date" is how that screen and the calendar
+   * would start disagreeing), and that array is empty until the fetch
+   * lands. Bounded, so a failed fetch ends in silence rather than a timer
+   * that never stops; and an empty list after the wait still opens, because
+   * the overlay has its own honest "no upcoming dates posted" state and a
+   * link that does nothing is the thing this is replacing.
+   *
+   * Note what this reaches that the calendar does not: the collapsed
+   * calendar hides gigs beyond the 50-mile default (2026-11-22a), and a
+   * hand-booking venue the artist is on the roster of can be any distance
+   * away -- Aztec is 1,371 miles. The dates are in `allGigs`; only the
+   * month view filters them. So this link is not a shortcut to the
+   * calendar, it is the only surface that shows them all.
+   */
+  const _availVenue = parseInt(params.get('avail_venue') || '', 10);
+  if (_availVenue > 0) {
+    let _tries = 0;
+    const _openAvail = function () {
+      _tries += 1;
+      const gigs = (typeof window._abgAllGigs !== 'undefined'
+                    && window._abgAllGigs) || [];
+      const mine = gigs.filter(function (g) {
+        return parseInt(g.venue_id, 10) === _availVenue;
+      });
+      if (!mine.length && _tries < 40) {
+        setTimeout(_openAvail, 250);   // up to ~10s, then give up quietly
+        return;
+      }
+      if (typeof window._abgAvailBulkOpen !== 'function') return;
+      const name = (mine[0] && mine[0].venue_name) || '';
+      window._abgAvailBulkOpen(_availVenue, name);
+    };
+    setTimeout(_openAvail, 400);
+  }
+
   // An explicit ?tab= beats the unread-notification auto-switch below. The
   // auto-switch fires once, after the activity data loads -- which is after
   // the deep link has already opened its tab, so without this a Stripe

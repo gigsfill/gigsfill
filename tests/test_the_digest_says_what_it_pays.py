@@ -36,6 +36,8 @@ import tempfile
 
 import pytest
 
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
 
 @pytest.fixture(scope="module")
 def db_path():
@@ -243,9 +245,14 @@ def _hand_booking_venue(cur, *, marked=False, preferred=True, drafted=False):
         cur.execute("""INSERT INTO preferred_artists
                          (venue_id, artist_id, status)
                        VALUES (9220, 9210, 'approved')""")
-    cur.execute("DELETE FROM gig_slots WHERE gig_id = 9230")
-    cur.execute("DELETE FROM gig_waitlist WHERE gig_id = 9230")
-    cur.execute("DELETE FROM gigs WHERE id = 9230")
+    # 9250..9299 belong to `_many_dates`, and the database is
+    # module-scoped: without clearing them here, that test's twelve nights
+    # stay on the board for every test after it and four of them failed on
+    # rows they never created. Same shape as the Shawnee/Bangor collision
+    # a surviving mutant exposed earlier in this file.
+    cur.execute("DELETE FROM gig_slots WHERE gig_id BETWEEN 9230 AND 9299")
+    cur.execute("DELETE FROM gig_waitlist WHERE gig_id BETWEEN 9230 AND 9299")
+    cur.execute("DELETE FROM gigs WHERE id BETWEEN 9230 AND 9299")
     cur.execute("""INSERT INTO gigs
                      (id, venue_id, date, start_time, end_time, pay, status,
                       is_multi_slot, artist_type, band_formats, styles,
@@ -298,10 +305,122 @@ def test_the_section_counts_what_is_still_unanswered(cur):
     nine dates and one answer needs to read as eight outstanding."""
     _hand_booking_venue(cur, marked=False)
     t = _text(_digest(cur, 9201)["body"])
-    assert "not answered any of their 1 open date" in t
+    assert "1 open date waiting on your availability" in t, t
     _hand_booking_venue(cur, marked=True)
     t = _text(_digest(cur, 9201)["body"])
-    assert "answered all 1 of their open dates" in t
+    assert "answered all 1 of their open dates" in t, t
+
+
+def _many_dates(cur, n, answered=0):
+    """One hand-booking venue with `n` upcoming dates, `answered` of them
+    marked. The premise of `booking_mode` is a venue publishing a year at
+    once, so `n` here is the realistic case, not the extreme one."""
+    _hand_booking_venue(cur)
+    # The helper creates gig 9230 as well. Left in place it would make the
+    # venue's date count n+1 and every assertion below off by one -- which
+    # is exactly how this test first failed.
+    cur.execute("DELETE FROM gig_waitlist WHERE gig_id = 9230")
+    cur.execute("DELETE FROM gig_slots WHERE gig_id = 9230")
+    cur.execute("DELETE FROM gigs WHERE id = 9230")
+    for i in range(n):
+        gid = 9250 + i
+        cur.execute("""INSERT INTO gigs
+                         (id, venue_id, date, start_time, end_time, pay,
+                          status, is_multi_slot, artist_type, band_formats,
+                          styles, is_draft, title)
+                       VALUES (?, 9220, ?, '20:00', '23:00', 300, 'open',
+                               1, 'Live Band', 'Full Band', 'Rock', 0, ?)""",
+                    (gid, _soon(7 + i), "Night %d" % (i + 1)))
+        cur.execute("""INSERT INTO gig_slots
+                         (gig_id, slot_number, start_time, end_time, pay,
+                          status, artist_type, band_formats, styles,
+                          deal_type)
+                       VALUES (?, 1, '20:00', '23:00', 300, 'open',
+                               'Live Band', 'Full Band', 'Rock', 'flat')""",
+                    (gid,))
+        if i < answered:
+            cur.execute("""INSERT INTO gig_waitlist
+                             (gig_id, artist_id, source, offer_declined)
+                           VALUES (?, 9210, 'availability', 0)""", (gid,))
+    cur.connection.commit()
+
+
+def test_the_section_does_not_list_the_dates(cur):
+    """2026-11-22, the owner: *"for venues looking for availability, we do
+    not want to list all of the gigs they want a response on, could be too
+    many. instead just a link to the calendar listing them all so they can
+    act makes the most sense."*
+
+    This was the one section of the digest whose length had no ceiling --
+    a venue that publishes a year at once would push every bookable gig
+    below the fold. Asserted by TITLE rather than by counting lines,
+    because a title is what a listing would inevitably carry and a line
+    count would pass on a listing that happened to be terse.
+    """
+    _many_dates(cur, 12)
+    body = _digest(cur, 9201)["body"]
+    t = _text(body)
+    assert "Roster Room" in t, t
+    listed = [i for i in range(1, 13) if ("Night %d" % i) in t]
+    assert not listed, "the section listed its dates: %s" % listed
+    # It still says HOW MANY, and still links somewhere that can act.
+    assert "12 open dates waiting on your availability" in t, t
+    assert "avail_venue=9220" in body, body[:400]
+
+
+def test_the_section_names_the_soonest_unanswered_date(cur):
+    """The one per-date fact kept, because it is the only one that changes
+    what the artist does today. It must be the soonest UNANSWERED date, not
+    the soonest date -- answering the first four and being told the soonest
+    is the one already handled would read as the email not noticing."""
+    _many_dates(cur, 5, answered=2)
+    t = _text(_digest(cur, 9201)["body"])
+    assert "You have marked 2 of 5" in t, t
+    assert "3 still waiting on you" in t, t
+    # Dates run 7..11 days out and the first two are answered, so the
+    # soonest outstanding is day 9, never day 7.
+    import datetime as _d
+    soonest = (_d.date.today() + _d.timedelta(days=9)).strftime("%a, %b %d, %Y")
+    answered = (_d.date.today() + _d.timedelta(days=7)).strftime("%a, %b %d, %Y")
+    assert soonest in t, (soonest, t)
+    assert answered not in t, (answered, t)
+
+
+def test_the_link_lands_on_the_venues_own_date_list(cur):
+    """Not the bare calendar. The collapsed calendar hides anything beyond
+    the 50-mile default (2026-11-22a) and a hand-booking venue the artist
+    is rostered at can be any distance away, so the month view is the one
+    surface that would NOT show these dates. `?tab=` is this page's
+    convention and `#hash` is inert (CLAUDE.md)."""
+    _hand_booking_venue(cur)
+    body = _digest(cur, 9201)["body"]
+    import re as _re
+    m = _re.search(r"href='(https://gigsfill\.com/app/artist-book-gigs[^']*)'",
+                   body)
+    assert m, body[:400]
+    url = m.group(1)
+    assert "artist_id=9210" in url, url
+    assert "avail_venue=9220" in url, url
+    assert "#" not in url, url
+
+
+def test_the_page_reads_the_deep_link_the_email_sends(cur):
+    """The two halves, pinned together. A link nothing reads is a link that
+    silently drops the artist on the Calendar tab -- which is exactly how
+    `?tab=` came to be added in the first place (2026-11-17)."""
+    init = open(os.path.join(ROOT, "app", "static", "js",
+                             "artist-book-gigs-init.js"),
+                encoding="utf-8").read()
+    assert "avail_venue" in init, (
+        "the digest sends ?avail_venue= and the page does not read it")
+    assert "_abgAvailBulkOpen" in init, (
+        "the deep link does not open the bulk availability list")
+    # And the page actually loads the module that defines that function.
+    page = open(os.path.join(ROOT, "app", "artist-book-gigs.html"),
+                encoding="utf-8").read()
+    assert "artist-availability-bulk.js" in page, (
+        "artist-book-gigs.html does not load artist-availability-bulk.js, "
+        "so the deep link would open nothing")
 
 
 def test_an_act_off_the_roster_is_not_asked(cur):

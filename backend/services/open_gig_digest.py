@@ -1480,53 +1480,78 @@ def _render_digest_email_live(*, salutation: str, rows: list[dict],
             if multi_artist_user and v.get("artist_name"):
                 _whose = (" <span style='color:#9ca3af;'>\u00b7</span> "
                           f"<b style='color:#0f172a;'>{_esc(v['artist_name'])}</b>")
-            _n, _m = int(v.get("date_count") or 0), int(v.get("marked_count") or 0)
-            # The progress sentence is the whole point of the badge: the
-            # artist needs to know how many are still unanswered without
-            # counting chips.
-            if _m >= _n and _n:
-                _progress = ("You have answered all "
-                             f"{_n} of their open dates \u2014 nothing more to do.")
+            _n = int(v.get("date_count") or 0)
+            _m = int(v.get("marked_count") or 0)
+            _left = max(0, _n - _m)
+
+            # 2026-11-22, the owner: *"for venues looking for availability,
+            # we do not want to list all of the gigs they want a response
+            # on, could be too many. instead just a link to the calendar
+            # listing them all so they can act makes the most sense."*
+            #
+            # The whole premise of `booking_mode` is a venue publishing a
+            # YEAR at once, so this section was the one part of the digest
+            # whose length had no ceiling -- fifty-two lines for one venue
+            # would have pushed every bookable gig below the fold. It is a
+            # count, a date and a link now.
+            #
+            # The SOONEST unanswered date is the one line kept, because it
+            # is the only per-date fact that changes what the artist does
+            # today; the rest is a list they are being sent to anyway.
+            _pending = [d for d in (v.get("dates") or []) if not d.get("marked")]
+            _soonest = min((str(d.get("date") or "") for d in _pending),
+                           default="")
+
+            if _n and _left == 0:
+                _progress = (f"You have answered all {_n} of their open "
+                             "dates \u2014 nothing more to do.")
             elif _m:
-                _progress = (f"You have marked {_m} of {_n}; "
-                             f"{_n - _m} still waiting on you.")
+                _progress = (f"You have marked {_m} of {_n}. "
+                             f"{_left} still waiting on you"
+                             + (f", the soonest {_fmt_date(_soonest)}."
+                                if _soonest else "."))
             else:
-                _progress = (f"You have not answered any of their {_n} "
-                             f"open date{'s' if _n != 1 else ''} yet.")
-            _rows = []
-            for d in v.get("dates") or []:
-                _badge = _status_badge_html("available") if d.get("marked") else ""
-                _t = _fmt_time(d.get("start_time"))
-                if d.get("end_time"):
-                    _t += " \u2013 " + _fmt_time(d.get("end_time"))
-                _title = (" <span style='color:#9ca3af;'>\u00b7</span> "
-                          f"<i style='color:#6b7280;'>&ldquo;{_esc(d['title'])}&rdquo;</i>"
-                          ) if d.get("title") else ""
-                _rows.append(
-                    "<div style='padding:3px 0 3px 18px;font-size:13.5px;"
-                    "color:#374151;'>"
-                    f"<b style='color:#111827;'>{_esc(_fmt_date(d.get('date')))}</b>"
-                    f" <span style='color:#9ca3af;'>\u00b7</span> "
-                    f"<span>{_esc(_t)}</span>{_title}{_badge}"
-                    "</div>"
-                )
-            _cal = ("https://gigsfill.com/app/artist-book-gigs.html?artist_id="
-                    f"{int(v.get('artist_id') or 0)}")
+                _progress = (f"{_n} open date{'s' if _n != 1 else ''} "
+                             "waiting on your availability"
+                             + (f", the soonest {_fmt_date(_soonest)}."
+                                if _soonest else "."))
+
+            # The badge survives the dates it used to sit on, in the one
+            # place it is still literally true: every date this venue is
+            # asking about has been answered. On a partial answer it would
+            # claim more than the artist has done, so the count says it
+            # instead.
+            _badge = _status_badge_html("available") if (_n and not _left) else ""
+
+            # Straight into `artist-availability-bulk.js`'s one-venue list
+            # -- the screen built for exactly this gesture (*"a simple list
+            # showing the dates from a particular venue, line by line, with
+            # the I'm Available button"*), rather than the bare calendar
+            # where the artist would have to find the venue again. `?tab=`
+            # is the convention on this page and `#hash` is inert
+            # (CLAUDE.md); `avail_venue` is read by
+            # `artist-book-gigs-init.js` once the calendar's gigs are in.
+            _cal = ("https://gigsfill.com/app/artist-book-gigs.html"
+                    f"?artist_id={int(v.get('artist_id') or 0)}"
+                    "&tab=calendar"
+                    f"&avail_venue={int(v.get('venue_id') or 0)}")
+            _cta = ("See all their dates &rarr;" if _left == 0
+                    else f"Answer their {_left} open "
+                         f"date{'s' if _left != 1 else ''} &rarr;")
             _blocks.append(
                 "<div style='margin:0 0 14px 0;padding:12px 14px;"
                 "border:1px solid #e5e7eb;border-left:3px solid #0e7490;"
                 "border-radius:6px;background:#f9fafb;'>"
                 f"<div style='font-size:14px;font-weight:700;color:#111827;'>"
-                f"{_head}{_whose}</div>"
-                "<p style='margin:4px 0 8px 0;font-size:13px;line-height:1.55;"
+                f"{_head}{_whose}{_badge}</div>"
+                "<p style='margin:4px 0 10px 0;font-size:13px;line-height:1.55;"
                 "color:#6b7280;'>This venue books its own line-up. Rather than "
                 "booking one of these nights yourself, mark the dates you can "
-                f"play and they choose from the acts who answered. {_esc(_progress)}"
-                "</p>"
-                + "".join(_rows) +
-                f"<div style='padding:8px 0 0 18px;font-size:13.5px;'>"
+                "play and they choose from the acts who answered. "
+                f"{_esc(_progress)}</p>"
+                f"<div style='font-size:13.5px;'>"
                 f"<a href='{_cal}' style='color:#3b82f6;font-weight:600;'>"
-                "Mark your availability &rarr;</a></div>"
+                f"{_cta}</a></div>"
                 "</div>"
             )
         _vn = len(availability_calls)
