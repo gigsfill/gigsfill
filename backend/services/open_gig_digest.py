@@ -931,6 +931,144 @@ def _fetch_artist_open_gigs_live(cursor, artist_id: int, window_days: int = 28,
     return out
 
 
+def _fetch_availability_calls_live(cursor, artist_id: int,
+                                   window_days: int = 28,
+                                   show_test: bool = False) -> list[dict]:
+    """The hand-booking venues asking this artist for its availability.
+
+    2026-11-22, the owner, reading his own digest: *"if venue is like
+    aztec and wanting artist to mark all availability, instead of listing
+    all gigs on this email, add a section alerting artist, Aztec looking
+    for availability for its calendar, etc"*.
+
+    A `venue_books` venue's dates are not an advertisement -- nobody books
+    them, the venue hand-picks from the acts who raised a hand. Listing
+    them under *"Open gigs you can book"* was wrong twice over: every
+    booking door at such a venue answers 409, and it buried the one thing
+    the artist can actually do, which is say which nights it is free.
+    Those rows are now filtered out of the bookable list
+    (`booking_mode.not_venue_books_sql`, 2026-11-22) and arrive here
+    instead, grouped by venue and framed as the request they are.
+
+    Scope is the venue's **approved preferred** artists, the same set every
+    other hand-booking gesture is scoped to (`awaiting_reply`, the Ask, the
+    Invite) and the same set `gig_visibility.roster_only_sql` lets see the
+    calendar at all -- so this email cannot invite an artist to answer a
+    date its own calendar does not show it.
+
+    Plus anyone who has **already answered**, preferred or not. That is not
+    a loophole: an act that marked itself available and then lost preferred
+    status must still see the night it is holding, which is the one case
+    where hiding a row destroys work already done -- `roster_only_sql`
+    carries the same exception for the same reason.
+
+    **`picked_at` is deliberately not read.** The venue's pick is private
+    until it finalizes -- *"they shouldn't receive any confirmation until
+    Aztec says this schedule is final"* -- so a digest that said "you have
+    been picked" would break the single promise this whole feature rests
+    on. `marked` is the artist's OWN answer, which is theirs to be told.
+
+    The clock: `g.date` is venue-local naive text and this process is UTC,
+    5-8 hours ahead of every US venue (CLAUDE.md). This window is
+    deliberately asked in the SAME terms as the sibling fetchers above --
+    `date('now')` -- because the rows span many venues and the digest's
+    own window is already approximate at the edges; what matters is that
+    an off-by-one here shows a date too many, never one too few.
+    """
+    art = cursor.execute(
+        "SELECT latitude, longitude FROM artists WHERE id = ? "
+        "AND deleted_at IS NULL", (artist_id,)
+    ).fetchone()
+    if not art:
+        return []
+    a_lat, a_lon = art[0], art[1]
+
+    from backend.services.booking_mode import venue_books_sql as _bm_vb
+    from backend.services import gig_visibility as _gv
+
+    # The ban rule, read rather than restated -- but `venue_bans`'
+    # `sql_not_banned` fragment binds `:vid`, a NAMED parameter, and every
+    # query in this module uses positional `?`. Mixing the two styles in
+    # one statement is a TypeError at execute time, so the set is read here
+    # and applied in Python. Same predicate, same table, one round trip.
+    banned_venue_ids = {
+        int(r[0]) for r in cursor.execute(
+            "SELECT venue_id FROM venue_artist_bans WHERE artist_id = ?",
+            (artist_id,)
+        ).fetchall()
+    }
+
+    show_test_sql = "1 = 1" if show_test else "1 = 0"
+    rows = cursor.execute(f"""
+        SELECT g.id, g.date, g.start_time, g.end_time, g.title,
+               g.venue_id, v.venue_name, v.city, v.state,
+               v.latitude, v.longitude,
+               (SELECT COUNT(*) FROM gig_slots gs
+                 WHERE gs.gig_id = g.id AND gs.status = 'open')
+                 AS open_slot_count,
+               EXISTS (SELECT 1 FROM gig_waitlist w
+                        WHERE w.gig_id = g.id
+                          AND w.artist_id = ?
+                          AND w.source = 'availability'
+                          AND (w.offer_declined = 0
+                               OR w.offer_declined IS NULL))
+                 AS marked
+          FROM gigs g
+          JOIN venues v ON v.id = g.venue_id
+                       AND (COALESCE(v.is_test, 0) = 0 OR {show_test_sql})
+         WHERE g.status = 'open'
+           AND {_bm_vb('v')} = 1
+           AND g.date >= date('now')
+           AND g.date <= date('now', '+{int(window_days)} days')
+           AND (g.hold_status IS NULL
+                OR g.hold_status NOT IN ('active','exhausted'))
+           {_gv.published_sql('g')}
+           AND COALESCE(v.payment_status, 'active') != 'suspended'
+           AND NOT EXISTS (
+                 SELECT 1 FROM gig_slots gs2
+                  WHERE gs2.gig_id = g.id AND gs2.artist_id = ?
+           )
+           AND (
+                 EXISTS (SELECT 1 FROM preferred_artists pa
+                          WHERE pa.venue_id = v.id
+                            AND pa.artist_id = ?
+                            AND pa.status = 'approved')
+                 OR EXISTS (SELECT 1 FROM gig_waitlist w2
+                             WHERE w2.gig_id = g.id AND w2.artist_id = ?)
+           )
+         ORDER BY v.venue_name COLLATE NOCASE ASC, g.date ASC,
+                  g.start_time ASC
+    """, (artist_id, artist_id, artist_id, artist_id)).fetchall()
+
+    by_venue: dict[int, dict] = {}
+    for r in rows:
+        (gid, gdate, gstart, gend, gtitle, v_id, v_name, v_city, v_state,
+         v_lat, v_lon, open_count, marked) = r
+        v_id = int(v_id)
+        if v_id in banned_venue_ids:
+            continue
+        if v_id not in by_venue:
+            by_venue[v_id] = {
+                "venue_id": v_id, "venue_name": v_name,
+                "city": v_city, "state": v_state,
+                "distance_mi": _haversine_miles(a_lat, a_lon, v_lat, v_lon),
+                "artist_id": int(artist_id),
+                "dates": [],
+            }
+        by_venue[v_id]["dates"].append({
+            "gig_id": int(gid), "date": gdate,
+            "start_time": gstart, "end_time": gend, "title": gtitle,
+            "open_slot_count": int(open_count or 0),
+            "marked": bool(marked),
+        })
+    out = list(by_venue.values())
+    for v in out:
+        v["marked_count"] = sum(1 for d in v["dates"] if d["marked"])
+        v["date_count"] = len(v["dates"])
+    out.sort(key=lambda v: str(v.get("venue_name") or "").lower())
+    return out
+
+
 def _haversine_miles(lat1, lon1, lat2, lon2) -> float | None:
     """Great-circle distance in statute miles. None when any input is
     None or non-numeric. Inlined here (rather than importing from
@@ -964,7 +1102,9 @@ def _render_digest_email_live(*, salutation: str, rows: list[dict],
                                booked_rows: list[dict] = None,
                                nearby_rows: list[dict] = None,
                                nearby_radius_miles: int = 20,
-                               multi_artist_user: bool = False) -> tuple[str, str]:
+                               multi_artist_user: bool = False,
+                               availability_calls: list[dict] = None,
+                               ) -> tuple[str, str]:
     """Single-line-per-gig digest (Jun 2026 redesign). Each row:
 
         Fri, Jun 26, 2026 · 14 Cannons - Thousand Oaks, CA (0.0 mi)
@@ -1042,6 +1182,15 @@ def _render_digest_email_live(*, salutation: str, rows: list[dict],
             label, bg, fg = "Showcase", "#ede9fe", "#6d28d9"
         elif s == "showcase_confirmed":
             label, bg, fg = "Showcase &mdash; Confirmed", "#ede9fe", "#6d28d9"
+        # 2026-11-22, the owner: *"we should add a badge like we do with
+        # Showcase, saying 'Marked as Available' if artist has it marked"*.
+        # Cyan, not the emerald a booked slot wears: the artist has
+        # ANSWERED, which is not the same as having the night. Saying it
+        # in the booked color is the one misreading this badge must not
+        # invite, because at a hand-booking venue nothing is confirmed
+        # until the venue finalizes.
+        elif s == "available":
+            label, bg, fg = "Marked as Available", "#cffafe", "#0e7490"
         else:
             return ""
         # Prefix the separator dot so the badge sits on the same line
@@ -1212,7 +1361,16 @@ def _render_digest_email_live(*, salutation: str, rows: list[dict],
                 # 1+ variants and we list each with its pay.
                 pay_parts = []
                 for v in variants:
-                    variant_slot = {**s, "effective_pay": v.get("effective_pay") or 0}
+                    # `or 0` was here and printed "$0.00" for a night
+                    # nobody had priced (2026-11-22, the owner, on a slot
+                    # whose `pay` is NULL). Pay has three states and NULL
+                    # is TBD, not free -- CLAUDE.md, and `_fmt_pay(None)`
+                    # already says "TBD". The 2026-11-20 sweep that fixed
+                    # this everywhere else missed it because this branch
+                    # only runs for a user with more than one artist.
+                    variant_slot = {**s,
+                                    "effective_pay": v.get("effective_pay"),
+                                    "pay_display": v.get("pay_display")}
                     pay_parts.append(
                         f"<b style='color:#0f172a;'>{_esc(v.get('artist_name') or '')}</b> "
                         f"<span style='color:#111827;font-weight:600;'>{_esc(_slot_pay_html(variant_slot))}</span>"
@@ -1296,6 +1454,88 @@ def _render_digest_email_live(*, salutation: str, rows: list[dict],
         "margin:6px 0 8px 0;"
     )
 
+    # 2026-11-22. A hand-booking venue asking this act for its calendar.
+    #
+    # Its own renderer rather than `_fmt_line`, because these are not
+    # offers and must not read like them: there is no pay column, no
+    # "book it" link and no slot ladder, since the artist cannot book any
+    # of it. What it can do is answer, so every line is a date and a
+    # state, and the one control is a link to its own calendar.
+    availability_calls = availability_calls or []
+    avail_section_html = ""
+    if availability_calls:
+        _blocks = []
+        for v in availability_calls:
+            _dist = v.get("distance_mi")
+            _where = ", ".join(
+                [x for x in (v.get("city"), v.get("state")) if x])
+            _head = _esc(v.get("venue_name") or "This venue")
+            if _where:
+                _head += " \u2014 " + _esc(_where)
+            if _dist is not None:
+                _head += f" ({float(_dist):.1f} mi)"
+            # Named only when the user has several acts. One act and the
+            # whole email is already about it; naming it then is noise.
+            _whose = ""
+            if multi_artist_user and v.get("artist_name"):
+                _whose = (" <span style='color:#9ca3af;'>\u00b7</span> "
+                          f"<b style='color:#0f172a;'>{_esc(v['artist_name'])}</b>")
+            _n, _m = int(v.get("date_count") or 0), int(v.get("marked_count") or 0)
+            # The progress sentence is the whole point of the badge: the
+            # artist needs to know how many are still unanswered without
+            # counting chips.
+            if _m >= _n and _n:
+                _progress = ("You have answered all "
+                             f"{_n} of their open dates \u2014 nothing more to do.")
+            elif _m:
+                _progress = (f"You have marked {_m} of {_n}; "
+                             f"{_n - _m} still waiting on you.")
+            else:
+                _progress = (f"You have not answered any of their {_n} "
+                             f"open date{'s' if _n != 1 else ''} yet.")
+            _rows = []
+            for d in v.get("dates") or []:
+                _badge = _status_badge_html("available") if d.get("marked") else ""
+                _t = _fmt_time(d.get("start_time"))
+                if d.get("end_time"):
+                    _t += " \u2013 " + _fmt_time(d.get("end_time"))
+                _title = (" <span style='color:#9ca3af;'>\u00b7</span> "
+                          f"<i style='color:#6b7280;'>&ldquo;{_esc(d['title'])}&rdquo;</i>"
+                          ) if d.get("title") else ""
+                _rows.append(
+                    "<div style='padding:3px 0 3px 18px;font-size:13.5px;"
+                    "color:#374151;'>"
+                    f"<b style='color:#111827;'>{_esc(_fmt_date(d.get('date')))}</b>"
+                    f" <span style='color:#9ca3af;'>\u00b7</span> "
+                    f"<span>{_esc(_t)}</span>{_title}{_badge}"
+                    "</div>"
+                )
+            _cal = ("https://gigsfill.com/app/artist-book-gigs.html?artist_id="
+                    f"{int(v.get('artist_id') or 0)}")
+            _blocks.append(
+                "<div style='margin:0 0 14px 0;padding:12px 14px;"
+                "border:1px solid #e5e7eb;border-left:3px solid #0e7490;"
+                "border-radius:6px;background:#f9fafb;'>"
+                f"<div style='font-size:14px;font-weight:700;color:#111827;'>"
+                f"{_head}{_whose}</div>"
+                "<p style='margin:4px 0 8px 0;font-size:13px;line-height:1.55;"
+                "color:#6b7280;'>This venue books its own line-up. Rather than "
+                "booking one of these nights yourself, mark the dates you can "
+                f"play and they choose from the acts who answered. {_esc(_progress)}"
+                "</p>"
+                + "".join(_rows) +
+                f"<div style='padding:8px 0 0 18px;font-size:13.5px;'>"
+                f"<a href='{_cal}' style='color:#3b82f6;font-weight:600;'>"
+                "Mark your availability &rarr;</a></div>"
+                "</div>"
+            )
+        _vn = len(availability_calls)
+        avail_section_html = (
+            f"<div style='{section_heading}'>"
+            f"Venues waiting on your availability ({_vn})</div>"
+            + "".join(_blocks)
+        )
+
     booked_section_html = ""
     if booked_lines_html:
         booked_section_html = (
@@ -1355,6 +1595,7 @@ def _render_digest_email_live(*, salutation: str, rows: list[dict],
 <td style="padding: 28px 40px;">
 <p style="margin: 0 0 18px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">{intro_text}</p>
 {booked_section_html}
+{avail_section_html}
 {open_section_html}
 {nearby_section_html}
 <p style="margin: 20px 0 0 0; font-size: 13px; color: #6b7280; line-height: 1.5;">To change which notifications you receive — including turning this digest off — go to <a href="https://gigsfill.com/app/user-profile.html?tab=email" style="color: #3b82f6;">your notification preferences</a>.</p>
@@ -1688,6 +1929,21 @@ def _merge_gig_variants(bucket: dict, artist_name: str,
             slot["variants"].append({
                 "artist_name": artist_name,
                 "effective_pay": _gp.first_stated(s.get("effective_pay")),
+                # 2026-11-22. `pay_display` is THIS artist's own per-lineup
+                # quote -- one rung, or their range across the rungs they
+                # can field -- and it has to travel per variant.
+                #
+                # The slot dict above is copied from whichever artist
+                # contributed the slot FIRST, `pay_display` included, and
+                # the renderer then printed that one string beside every
+                # artist's name. So on a laddered gig a user with three
+                # acts was shown the first act's figure three times: the
+                # owner's Dec 19 row read "Fridays Past $200.00 - $400.00
+                # - Fifty Proof $200.00 - $400.00", when Fifty Proof is
+                # Full Band only and its quote is a flat $400.00. The
+                # error runs DOWNWARD -- it told a band a $400 night might
+                # pay $200.
+                "pay_display": s.get("pay_display"),
             })
 
 
@@ -1710,6 +1966,11 @@ def _finalize_variant_gigs(bucket: dict) -> list[dict]:
             variants.sort(key=lambda v: -float(v.get("effective_pay") or 0))
             if variants:
                 s["effective_pay"] = variants[0]["effective_pay"]
+                # Seeded alongside, for the same reason and off the same
+                # variant: a one-artist user renders through `s` and must
+                # see that artist's quote, not a value left on the slot by
+                # the copy in `_merge_gig_variants`.
+                s["pay_display"] = variants[0].get("pay_display")
         entry["slots"] = slots
         out.append(entry)
     out.sort(key=lambda g: (str(g.get("date") or ""), str(g.get("start_time") or "")))
@@ -1759,6 +2020,12 @@ def build_digest_for_user(cursor, user_id: int) -> dict:
     nearby_by_gig: dict[int, dict] = {}
     booked_by_gig: dict[int, dict] = {}
     external_rows: list[dict] = []  # external gigs bypass variant-merge
+    # One block per (hand-booking venue, artist) -- NOT merged per venue.
+    # A venue may be asking only one of this user's three acts, and a
+    # merged block would have to guess which name to put on the marked
+    # badge. Naming the act the venue actually approved is the whole
+    # value of the row.
+    avail_calls: list[dict] = []
     contributing_artist_names: list[str] = []
     _NEARBY_RADIUS_MI = 20
 
@@ -1781,7 +2048,20 @@ def build_digest_for_user(cursor, user_id: int) -> dict:
             show_test=_show_test,
         )
         exts = _fetch_artist_external_gigs_for_digest(cursor, int(art_id), window_days=28)
-        if opens or books or nearby or exts:
+        try:
+            _calls = _fetch_availability_calls_live(
+                cursor, int(art_id), window_days=28, show_test=_show_test)
+        except Exception as _ce:
+            # Never fatal. This section is an addition to a digest that
+            # already works, and an exception here would cost the artist
+            # the whole email -- including the gigs it CAN book.
+            logger.warning("[DIGEST] availability calls failed artist=%s: %s",
+                           art_id, _ce)
+            _calls = []
+        for _c in _calls:
+            _c["artist_name"] = art_name or ""
+        avail_calls.extend(_calls)
+        if opens or books or nearby or exts or _calls:
             contributing_artist_names.append(art_name)
         _merge_gig_variants(opens_by_gig, art_name or "", opens)
         _merge_gig_variants(nearby_by_gig, art_name or "", nearby,
@@ -1804,7 +2084,14 @@ def build_digest_for_user(cursor, user_id: int) -> dict:
             key=lambda g: (str(g.get("date") or ""), str(g.get("start_time") or ""))
         )
 
-    if not all_open and not all_booked and not all_nearby:
+    # `avail_calls` counts here (2026-11-22). Filtering hand-booking
+    # venues out of the bookable list means an act whose ONLY upcoming
+    # dates are at such a venue now has an empty `all_open` -- so without
+    # this clause the change would have silently stopped mailing exactly
+    # the artists the new section is written for, which is the
+    # under-inclusive failure CLAUDE.md warns runs in the dangerous
+    # direction: nobody gets told anything and nothing looks broken.
+    if not all_open and not all_booked and not all_nearby and not avail_calls:
         return {"ok": False, "reason": "nothing to send", "email": artist_email,
                 "subject": None, "body": None,
                 "counts": {"open": 0, "booked": 0, "nearby": 0}}
@@ -1822,12 +2109,14 @@ def build_digest_for_user(cursor, user_id: int) -> dict:
         salutation=salutation, rows=all_open, booked_rows=all_booked,
         nearby_rows=all_nearby, nearby_radius_miles=_NEARBY_RADIUS_MI,
         multi_artist_user=(len(artists) > 1),
+        availability_calls=avail_calls,
     )
     return {
         "ok": True, "reason": None, "email": artist_email,
         "subject": subj, "body": body,
         "counts": {"open": len(all_open), "booked": len(all_booked),
-                   "nearby": len(all_nearby)},
+                   "nearby": len(all_nearby),
+                   "availability": len(avail_calls)},
         "venue_ids": (
             {g['venue_id'] for g in all_open}
             | {g['venue_id'] for g in all_booked}

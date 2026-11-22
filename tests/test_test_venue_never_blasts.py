@@ -23,6 +23,8 @@ SOLICITING = [
     ("backend/scheduler.py", "process_open_gig_notifications / open-gig blast"),
     ("backend/scheduler.py", "radius blast"),
     ("backend/services/open_gig_digest.py", "open-gig digest"),
+    ("backend/services/open_gig_digest.py",
+     "hand-booking availability call (2026-11-22)"),
 ]
 
 
@@ -44,13 +46,30 @@ def _joins(src):
 
 
 def test_every_soliciting_join_filters_is_test():
-    """The three artist-soliciting queries carry the guard."""
+    """EVERY artist-soliciting venue join in these two files carries the
+    guard.
+
+    The count comes from `SOLICITING`, which NAMES each one -- the registry
+    shape this repo uses for rules like this (`GATED` in
+    `tests/test_a_suspension_that_actually_suspends.py`). Adding a
+    soliciting query means adding a line there, which is the point: the
+    author has to say what they added and why it solicits.
+
+    Not "every venue join in these files is guarded", which was tried on
+    2026-11-22 and is a different and wrong rule: both files also join
+    venues for gigs already BOOKED, to remind the people on them, and a
+    demo booking's reminder reaching the admin's own band is how the
+    mockups get exercised. Only the queries that go looking for an artist
+    to fill a gig carry this guard.
+    """
     sched = (ROOT / "backend/scheduler.py").read_text()
     digest = (ROOT / "backend/services/open_gig_digest.py").read_text()
     guarded = [j for j in _joins(sched) + _joins(digest) if "is_test" in j]
-    assert len(guarded) == 3, (
-        f"expected 3 guarded venue joins, found {len(guarded)}. A soliciting "
-        f"query lost its is_test guard:\n"
+    assert len(guarded) == len(SOLICITING), (
+        f"expected {len(SOLICITING)} guarded venue joins (one per entry in "
+        f"SOLICITING), found {len(guarded)}. Either a soliciting query lost "
+        f"its is_test guard, or a new one was added without a line in "
+        f"SOLICITING saying what it is:\n"
         + "\n---\n".join(_joins(sched) + _joins(digest)))
 
 
