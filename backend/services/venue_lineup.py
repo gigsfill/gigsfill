@@ -335,7 +335,21 @@ def awaiting_reply(db, venue_id, gig_id):
                    -- how a screen comes to disagree with the gate.
                    (SELECT l.sent_at FROM gig_email_log l
                      WHERE l.gig_id = :gid
-                       AND l.notification_key = :nkey || a.id) AS nudged_at
+                       AND l.notification_key = :nkey || a.id) AS nudged_at,
+                   -- When this venue FIRST asked anybody about this night.
+                   --
+                   -- 2026-11-22, the owner: *"automtick new preferred
+                   -- artists that missed initial ask"*. An act approved
+                   -- after the venue had already worked through this date
+                   -- shows up here looking exactly like an act that was
+                   -- asked and stayed silent -- and those are opposite
+                   -- situations: one is a non-answer, the other is a
+                   -- question never put. Same ledger `_claim_nudge`
+                   -- writes, read rather than duplicated.
+                   (SELECT MIN(l2.sent_at) FROM gig_email_log l2
+                     WHERE l2.gig_id = :gid
+                       AND l2.notification_key LIKE :nkey_like) AS first_ask_at,
+                   pa.created_at AS approved_at
               FROM preferred_artists pa
               JOIN artists a ON a.id = pa.artist_id
              WHERE pa.venue_id = :vid
@@ -353,7 +367,8 @@ def awaiting_reply(db, venue_id, gig_id):
                AND {_not_banned}
              ORDER BY a.name COLLATE NOCASE ASC
         """),
-        {"vid": venue_id, "gid": gig_id, "nkey": NUDGE_KEY + ":"}
+        {"vid": venue_id, "gid": gig_id, "nkey": NUDGE_KEY + ":",
+         "nkey_like": NUDGE_KEY + ":%"}
     ).mappings().all()
 
     # Bound rather than asked of SQL, and UTC rather than the venue's day,
@@ -383,6 +398,28 @@ def awaiting_reply(db, venue_id, gig_id):
             "city": r["city"] or "", "state": r["state"] or "",
             "matches_a_slot": bool(slots),
             "nudged_at": str(r["nudged_at"]) if r["nudged_at"] else None,
+            # "The others were asked and this one never was." Both halves
+            # matter: `never_asked` alone is true of every act on a night
+            # the venue has not started, where there is nothing to catch up
+            # WITH and the flag would be noise on the whole list.
+            #
+            # `joined_after_ask` says WHY, and is what makes the label
+            # honest -- an act approved before the asks went out and
+            # skipped on purpose is not a missed one. String compare, not
+            # datetime: both columns are SQLite CURRENT_TIMESTAMP text in
+            # the same UTC clock, and parsing them to compare them would
+            # add a format to get wrong (CLAUDE.md, three clocks).
+            #
+            # CURRENT_TIMESTAMP has SECOND resolution, so an approval in
+            # the same second as the ask compares as "not after". The tie
+            # falls to False deliberately: that under-claims "late
+            # addition" rather than labelling an act the venue skipped on
+            # purpose as one it missed. `never_asked` is what the chip
+            # reads and is unaffected.
+            "never_asked": bool(r["first_ask_at"]) and not r["nudged_at"],
+            "joined_after_ask": bool(
+                r["first_ask_at"] and r["approved_at"]
+                and str(r["approved_at"])[:19] > str(r["first_ask_at"])[:19]),
             # The two reasons a nudge would be refused, answered here so the
             # button can be offered only where it would work. The server
             # decides again at click time -- this is the screen agreeing

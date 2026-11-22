@@ -535,8 +535,18 @@ def test_finalize_and_pick_share_one_spacing():
     # looking very slightly wrong on screen.
     buttons = re.findall(r"<button type=\"button\"(?:[^>]|\n)*?>", src)
     assert len(buttons) >= 5, "%d buttons found" % len(buttons)
+    # Named exceptions, each a control that is deliberately NOT a pill:
+    #   lineup-gig-toggle   the night's full-width disclosure header; a
+    #                       pill's padding would push the date off the row.
+    #   lineup-find-artists  text links out of the chase list (2026-11-22),
+    #   lineup-manage-roster `background:transparent;border:0;padding:0`.
+    #                       Giving them BTN would make them read as two
+    #                       more buttons competing with Ask and Offer
+    #                       Slot, which are the actions on that panel.
+    _NOT_PILLS = ("lineup-gig-toggle", "lineup-find-artists",
+                  "lineup-manage-roster")
     bad = [b[:100] for b in buttons
-           if "BTN" not in b and "lineup-gig-toggle" not in b]
+           if "BTN" not in b and not any(c in b for c in _NOT_PILLS)]
     assert not bad, ("these set their own spacing instead of BTN:\n  "
                      + "\n  ".join(bad))
 

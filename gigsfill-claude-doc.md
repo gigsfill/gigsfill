@@ -8,6 +8,22 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-22i (somewhere to add artists, and who was never asked):**
+
+  > *"lineup tab, if a gig hasnt had anyone click it, we show 'ask an artist', but theres no place to add artists to send invites …we need all these places a place for user to invite more artists, or automtick new preferred artists that missed initial ask…"*
+
+  Investigated first, and the gap was wider than the report. Aztec has **one** approved preferred artist and she has already answered, so the chase list is empty — but a venue with **no** approved preferred artists has an empty chase list on *every* night, and the Line-up card only opened when it had acts available or acts to chase. So every date on a new venue's board was a dead row reading *"Waiting on artists"*, naming no action. That is precisely the venue that needs the door most.
+
+  Two things fixed. Every night is now **openable** — the old rule (*"do not offer a disclosure that opens onto nothing"*) was right when the body held only the available acts, and the body now always carries either the chase list or the sentence saying which kind of empty it is, plus the way to add artists. And the header's fourth label says the action (*"Add artists"*) rather than the situation.
+
+  The door itself links to screens that **were already on the page**: Search Artists is collapsed on the Calendar tab and My Artists is its own tab, with nothing pointing at either from the Line-up tab or the gig bubble. `gfFindArtistsForGig(gig)` lives in `venue.create-gigs.js` because the filters and `applyFilters` are in that file's closure; it switches tab, expands the panel (setting the section and the arrow rather than synthesizing a click, which would toggle it shut if already open), **clears** the previous search and prefills the gig's type / lineup / styles. Clearing matters: a leftover filter would narrow this search silently, and *"no artists match"* is the one answer this screen must never give falsely. The modal's copy closes itself first — the panel it scrolls to is underneath the dialog, so leaving it open would scroll a hidden element into view and read as a dead button.
+
+  **The chase list stays scoped to approved preferred artists.** The owner chose the door over an in-place cold ask, which keeps `awaiting_reply`'s deliberate scope intact: a chase list of strangers is the blast wearing a different hat, and the blast is switched off at a hand-booking venue.
+
+  **"New — never asked"**, also the owner's choice over an automatic send. An act approved after the venue worked through a night has never been asked and looked identical to one that was asked and stayed silent — opposite situations, different responses. `awaiting_reply` gained `first_ask_at` (`MIN(sent_at)` over this gig's nudge log, the same ledger `_claim_nudge` writes) plus `never_asked` and `joined_after_ask`. Both halves of `never_asked` are load-bearing: `nudged_at IS NULL` alone is true of every act on a night the venue has not started, where there is nothing to be late *to* and the chip would mark the whole list. `joined_after_ask` compares SQLite `CURRENT_TIMESTAMP` text at second resolution and lets a tie fall to **False** — under-claiming a late addition rather than labelling an act the venue skipped on purpose as one it missed. A test asserts reading the board mails nobody, which is what would fail if the flag were ever turned into a trigger.
+
+  Nine mutants, all caught. Two existing tripwires fired and were **re-aimed rather than widened**: the artist calendar's param guard (which backs the venue-profile Open Gigs CTA) now *classifies* each param — `avail_venue` names a venue but opens the availability overlay, not a bookable-gig filter, so the CTA's premise still holds — and the one-button-spacing rule now names the two new text links as deliberate non-pills.
+
 - **2026-11-22h (a stale roster panel on the Create Gig form):**
 
   > *"venue user creating new gig, the modal is showing the top section, that say show artists you havent heard from yet…something wrong"*

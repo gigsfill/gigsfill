@@ -86,11 +86,33 @@ console.log('\n— the premise: the artist calendar really has no venue filter �
 {
   // If this ever stops being true, scoping the deep link becomes an
   // option again and this fix is worth revisiting.
+  //
+  // A param that NAMES a venue is not automatically the thing this
+  // guards. 2026-11-22: `avail_venue` arrived with the digest's
+  // "venues waiting on your availability" link, and it opens
+  // `artist-availability-bulk.js`'s one-venue list -- dates to mark
+  // availability FOR at a `venue_books` venue, not gigs to book. The
+  // calendar is untouched; the overlay renders over the top. So the CTA
+  // still has nowhere to send an artist.
+  //
+  // Classified rather than allow-listed, so a genuinely scoping param
+  // cannot be waved through by adding its name. Mirrors
+  // `_CALENDAR_PARAMS` in tests/test_venue_profile.py.
+  const CLASSIFIED = {
+    artist_id: false,    // which of the user's acts the page is for
+    tab: false,          // which tab to open
+    avail_venue: false,  // opens the availability overlay, not a filter
+  };
   const params = [...ARTIST_INIT.matchAll(/params\.get\(['"]([a-z_]+)['"]\)/g)]
     .map(m => m[1]);
   const uniq = [...new Set(params)].sort();
-  check('it reads only artist_id and tab',
-        uniq.join(',') === 'artist_id,tab', uniq.join(','));
+  const unknown = uniq.filter(p => !(p in CLASSIFIED));
+  check('every param the calendar reads is classified', unknown.length === 0,
+        'unclassified: ' + unknown.join(',') + ' -- does a link using it '
+        + "scope the calendar to ONE venue's bookable gigs?");
+  const scoping = uniq.filter(p => CLASSIFIED[p]);
+  check('none of them scopes the calendar to one venue',
+        scoping.length === 0, scoping.join(','));
 }
 
 console.log('\n— the cache-buster —');

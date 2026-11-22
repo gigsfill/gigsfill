@@ -1809,6 +1809,136 @@ def test_the_ask_button_under_node():
     assert "FAIL" not in res.stdout, res.stdout
 
 
+# ══ an act approved after the asks went out ════════════════════════════
+#
+# 2026-11-22, the owner: *"or automtick new preferred artists that missed
+# initial ask"*. He chose flagging over an automatic send, so what is
+# pinned here is the FLAG and the fact that nothing is mailed by it.
+#
+# The distinction the flag exists to draw: an act approved after the venue
+# worked through a night has never been asked, and on this screen it looked
+# exactly like an act that was asked and stayed silent. Those are opposite
+# situations -- a question never put versus a non-answer -- and the venue
+# does different things about them.
+
+
+def _silent_act(db, aid, uid, name, when=None):
+    """A roster act with NO availability row, so it lands in the chase list.
+
+    The `aztec` fixture's three acts have all already answered, so
+    `awaiting_reply` is empty for it -- the first draft of these tests
+    indexed [0] into that empty list. The chase list is by definition the
+    acts who have NOT answered, so every test here has to make one.
+    """
+    from tests.conftest import create_real_table
+    create_real_table(db, "preferred_artists", "venue_artist_bans")
+    db.execute(text("""
+        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        VALUES (:u, 'S', 'Act', :e, 'h')"""),
+        {"u": uid, "e": "silent%d@t.test" % uid})
+    db.execute(text("""
+        INSERT INTO artists (id, user_id, name, city, state, artist_type,
+                             band_formats, styles)
+        VALUES (:a, :u, :n, 'Shawnee', 'OK', 'Live Band', 'Full Band',
+                'Rock')"""),
+        {"a": aid, "u": uid, "n": name})
+    db.execute(text("""
+        INSERT INTO preferred_artists (venue_id, artist_id, status, created_at)
+        VALUES (:v, :a, 'approved', COALESCE(:w, CURRENT_TIMESTAMP))"""),
+        {"v": aztec_venue(db), "a": aid, "w": when})
+    db.commit()
+    return aid
+
+
+def aztec_venue(db):
+    return 900
+
+
+def test_an_act_never_asked_is_flagged_once_the_others_have_been(
+        db, aztec, no_transport):
+    """The reported case, end to end: ask one act, then approve another."""
+    v, g = aztec["venue"], aztec["gig"]
+    _silent_act(db, 320, 320, 'Asked Act')
+    _silent_act(db, 321, 321, 'Late Act')
+
+    rows = {r["artist_id"]: r for r in vl.awaiting_reply(db, v, g)}
+    assert set(rows) == {320, 321}, rows
+    # Nothing has been asked, so nobody is "new" -- there is nothing to be
+    # late TO, and a flag on every row would say nothing.
+    assert not any(r["never_asked"] for r in rows.values()), rows
+
+    vl.send_availability_nudge(db, v, g, 320)
+    db.commit()
+
+    after = {r["artist_id"]: r for r in vl.awaiting_reply(db, v, g)}
+    assert after[320]["never_asked"] is False, (
+        "the act that WAS asked is flagged as never asked")
+    assert after[321]["never_asked"] is True, (
+        "an act the venue never asked is not flagged, so it reads the same "
+        "as one that was asked and stayed silent: %s" % after[321])
+
+
+def test_nobody_is_flagged_before_the_first_ask(db, aztec):
+    """The other direction, and the reason the flag reads `first_ask_at`
+    rather than just `nudged_at IS NULL`. On a night the venue has not
+    started, every roster act is un-asked -- flagging all of them would
+    mark the whole list and mean nothing."""
+    _silent_act(db, 322, 322, 'One')
+    _silent_act(db, 323, 323, 'Two')
+    rows = vl.awaiting_reply(db, aztec["venue"], aztec["gig"])
+    assert len(rows) == 2, rows
+    assert not any(r["never_asked"] for r in rows), rows
+
+
+def test_the_flag_says_whether_they_joined_after_the_ask(
+        db, aztec, no_transport):
+    """`joined_after_ask` is what makes the label honest: an act approved
+    BEFORE the asks went out and skipped on purpose is not a missed one."""
+    v, g = aztec["venue"], aztec["gig"]
+    _silent_act(db, 324, 324, 'Asked Act')
+    _silent_act(db, 325, 325, 'Old Timer', when='2020-01-01 00:00:00')
+
+    vl.send_availability_nudge(db, v, g, 324)
+    db.commit()
+
+    after = {r["artist_id"]: r for r in vl.awaiting_reply(db, v, g)}
+    assert after[325]["never_asked"] is True
+    assert after[325]["joined_after_ask"] is False, (
+        "an act on the roster since 2020 is not a late addition")
+
+    # And the inverse, so this is not a test of one constant: an act
+    # approved AFTER the ask went out is a late addition.
+    #
+    # The timestamp is explicit rather than `CURRENT_TIMESTAMP`, and that
+    # is a real property of the comparison, not test convenience: SQLite's
+    # CURRENT_TIMESTAMP has SECOND resolution, so an approval in the same
+    # second as the ask compares as "not after". The tie falls to False --
+    # the safe direction, since it under-claims "late addition" rather
+    # than labelling an act the venue skipped on purpose as one it missed.
+    # In production the gap is minutes to days.
+    _silent_act(db, 326, 326, 'Joined Today', when='2099-01-01 00:00:00')
+    after2 = {r["artist_id"]: r for r in vl.awaiting_reply(db, v, g)}
+    assert after2[326]["never_asked"] is True
+    assert after2[326]["joined_after_ask"] is True, after2[326]
+
+
+def test_flagging_mails_nobody(db, aztec, no_transport):
+    """The owner chose flagging over an automatic ask. Reading the board
+    must send nothing -- this is the assertion that would fail if someone
+    later turned the flag into a trigger."""
+    v, g = aztec["venue"], aztec["gig"]
+    _silent_act(db, 327, 327, 'Asked Act')
+    _silent_act(db, 328, 328, 'Late Act')
+    vl.send_availability_nudge(db, v, g, 327)
+    db.commit()
+    sent_before = len(no_transport)
+    for _ in range(3):
+        rows = vl.awaiting_reply(db, v, g)
+        assert any(r["never_asked"] for r in rows)
+    assert len(no_transport) == sent_before, (
+        "reading the chase list sent mail: %s" % no_transport[sent_before:])
+
+
 def test_the_two_surfaces_function_the_same_under_node():
     """Drives tests/js/the_two_surfaces_function_the_same.js.
 

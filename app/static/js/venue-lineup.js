@@ -466,6 +466,20 @@
     }
 
     var where = R().where(a);
+    /* "New -- never asked", for an act approved after the venue had
+       already worked through this night. It looks identical to an act
+       that was asked and stayed silent, and those are opposite
+       situations: one is a non-answer, the other is a question never
+       put. The owner asked for exactly this rather than an automatic
+       send. */
+    var fresh = R().isNewToList(a)
+      ? '<span style="margin-left:8px;padding:1px 7px;border-radius:999px;'
+        + 'font-size:0.62rem;font-weight:700;letter-spacing:0.04em;'
+        + 'text-transform:uppercase;background:rgba(6,182,212,0.16);'
+        + 'border:1px solid rgba(6,182,212,0.45);color:#67e8f9;" '
+        + 'title="' + _esc(T.newToListTitle) + '">'
+        + _esc(T.newToListLabel) + '</span>'
+      : '';
     return '<div style="display:flex;gap:10px;align-items:center;'
       + 'justify-content:space-between;padding:7px 10px;margin-bottom:5px;'
       + 'border-radius:7px;border:1px solid var(--border,#1f2937);'
@@ -474,7 +488,7 @@
       + '<a href="/app/artist-profile.html?artist_id=' + aid + '" '
       + 'target="_blank" style="font-size:0.82rem;font-weight:600;'
       + 'color:var(--accent-cyan,#06b6d4);text-decoration:none;">'
-      + _esc(a.artist_name) + '</a>'
+      + _esc(a.artist_name) + '</a>' + fresh
       + '<div style="font-size:0.7rem;color:var(--text-gray);">'
       + _axes(a) + (where ? ' &middot; ' + _esc(where) : '')
       + '</div></div>'
@@ -488,6 +502,38 @@
    * there is nobody on that list to chase at all, which is a prompt to go
    * and approve some acts. Drawing nothing for either is what made the
    * owner read a night as having lost its buttons. */
+  /* The way OUT of a short chase list: where to add artists.
+   *
+   * 2026-11-22, the owner: *"we show 'ask an artist', but theres no place
+   * to add artists to send invites ...we need all these places a place for
+   * user to invite more artists"*. Correct, and the screens that do it
+   * were already on this page -- Search Artists is collapsed on the
+   * Calendar tab and My Artists is its own tab -- with nothing pointing
+   * at either from here.
+   *
+   * Shown on every chase list, not only the empty one: a venue with two
+   * acts on its roster is in the same position as one with none, and
+   * finding out only once the list is empty is finding out too late. */
+  function _findArtistsRow(gig) {
+    var T = R().TEXT;
+    return '<div style="margin-top:8px;display:flex;gap:14px;'
+      + 'flex-wrap:wrap;align-items:center;">'
+      + '<button type="button" class="lineup-find-artists" '
+      + 'data-gig="' + gig.gig_id + '" '
+      + 'title="' + _esc(T.findArtistsTitle) + '" '
+      + 'style="background:transparent;border:0;padding:0;cursor:pointer;'
+      + 'font:inherit;font-size:0.74rem;font-weight:600;'
+      + 'color:var(--accent-cyan,#06b6d4);">'
+      + _esc(T.findArtistsLabel) + '</button>'
+      + '<button type="button" class="lineup-manage-roster" '
+      + 'title="' + _esc(T.manageRosterTitle) + '" '
+      + 'style="background:transparent;border:0;padding:0;cursor:pointer;'
+      + 'font:inherit;font-size:0.74rem;font-weight:600;'
+      + 'color:var(--text-gray,#94a3b8);">'
+      + _esc(T.manageRosterLabel) + '</button>'
+      + '</div>';
+  }
+
   function _chaseBlock(gig) {
     var list = gig.awaiting || [];
     var answered = (gig.available || []).length;
@@ -501,7 +547,7 @@
       return '<div style="margin-top:9px;padding-top:8px;'
         + 'border-top:1px solid var(--border,#1f2937);font-size:0.72rem;'
         + 'color:var(--text-gray,#94a3b8);line-height:1.5;">'
-        + _esc(why) + '</div>';
+        + _esc(why) + _findArtistsRow(gig) + '</div>';
     }
     var open = state.chaseOpen[gig.gig_id] === true;
     return '<div style="margin-top:9px;padding-top:8px;'
@@ -517,6 +563,7 @@
       + (open
           ? '<div style="margin-top:7px;">'
             + list.map(function (a) { return _chaseRow(gig, a); }).join('')
+            + _findArtistsRow(gig)
             + '</div>'
           : '')
       + '</div>';
@@ -571,8 +618,21 @@
        most of a fresh calendar. */
     var hasChase = (gig.awaiting || []).length > 0;
     var hasActs = all.length > 0;
-    var hasRows = hasActs || hasChase;
-    var open = hasRows && state.expanded[gig.gig_id] === true;
+    /* ALWAYS openable (2026-11-22). The rule this replaces was "do not
+       offer a disclosure that opens onto nothing", which was right when
+       the body held only the available acts. It no longer can open onto
+       nothing: `_chaseBlock` renders the acts to chase, or the sentence
+       saying which kind of empty this is, and either way
+       `_findArtistsRow` offers the way to add some.
+       The state this was hiding is the one the owner was looking at --
+       the owner: *"we need all these places a place for user to invite
+       more artists"*. A venue with no approved preferred artists has an
+       empty chase list on EVERY night, so gating the disclosure meant
+       every date on a new venue's board was a dead row reading "Waiting
+       on artists" with no way to act on it. That is precisely the venue
+       that needs the door most. */
+    var hasRows = true;
+    var open = state.expanded[gig.gig_id] === true;
     var shown = Math.min(state.shown[gig.gig_id] || FIRST, all.length);
     var rest = all.length - shown;
 
@@ -603,7 +663,8 @@
                               ? 'Nobody available yet \u00b7 '
                                 + (gig.awaiting || []).length
                                 + ' you could ask'
-                              : 'Nobody available yet'))
+                              : 'Nobody available yet \u00b7 '
+                                + 'nobody on your list to ask'))
       + (pickedActs.length ? ' &middot; ' + pickedActs.length + ' picked' : '')
       + ' &middot; ' + (gig.open_slots || 0) + ' open '
       + ((gig.open_slots === 1) ? 'slot' : 'slots');
@@ -651,10 +712,15 @@
       /* Three labels, because the three states are different things to
          do: close it, read who answered, or go and ask somebody. A
          silent night with nobody to ask stays a plain row. */
+      /* Four labels, because the four states are different things to do:
+         close it, read who answered, ask somebody on the roster, or go
+         and put somebody on the roster. The last one used to read
+         "Waiting on artists", which described the venue's situation and
+         named no action it could take. */
       + (open ? 'Hide'
               : (hasActs ? 'Show Act(s)'
                          : (hasChase ? 'Ask an artist'
-                                     : 'Waiting on artists')))
+                                     : 'Add artists')))
       + '</span>'
       + (hasRows ? '</button>' : '</div>');
 
@@ -977,6 +1043,25 @@
     if (window.confirm(msg)) send();
   }
 
+  /* Hand the gig to the Calendar tab's artist search, prefilled.
+   *
+   * The jump lives in `venue.create-gigs.js` because the search panel's
+   * filters and its `applyFilters` are in that file's closure; this side
+   * only supplies which night the venue was looking at. Absent (a page
+   * that carries this tab without that module), fall back to the My
+   * Artists tab rather than doing nothing -- a dead link here is the
+   * complaint this whole change answers. */
+  function onFindArtists(gigId) {
+    var k = parseInt(gigId, 10) || 0;
+    var gig = ((state.avail && state.avail.gigs) || []).filter(
+      function (g) { return g.gig_id === k; })[0] || {};
+    if (typeof window.gfFindArtistsForGig === 'function') {
+      window.gfFindArtistsForGig(gig);
+      return;
+    }
+    if (typeof window.switchTab === 'function') window.switchTab('artists');
+  }
+
   function toggleChase(gigId) {
     var k = parseInt(gigId, 10);
     if (!k) return;
@@ -1144,6 +1229,20 @@
       onSendNight(sendNight);
       return;
     }
+    var find = t.closest('.lineup-find-artists');
+    if (find) {
+      ev.preventDefault();
+      onFindArtists(find.dataset.gig);
+      return;
+    }
+    var manage = t.closest('.lineup-manage-roster');
+    if (manage) {
+      ev.preventDefault();
+      /* `switchTab` is defined per page and is button-optional since the
+         2026-11-17 fix, so the tab name alone is enough (CLAUDE.md). */
+      if (typeof window.switchTab === 'function') window.switchTab('artists');
+      return;
+    }
     var chase = t.closest('.lineup-chase-toggle');
     if (chase) {
       ev.preventDefault();
@@ -1196,6 +1295,8 @@
     onAsk: onAsk,
     onOffer: onOffer,
     onSendNight: onSendNight,
+    onFindArtists: onFindArtists,
+    _findArtistsRow: _findArtistsRow,
     FIRST: FIRST,
     MORE: MORE,
   };

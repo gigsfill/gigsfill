@@ -215,6 +215,28 @@ def test_the_open_gigs_button_does_not_leave_the_venues_page():
     assert 'href="#sec-dates"' in code
 
 
+# Every query param the artist calendar reads, and what each is FOR.
+#
+# The tripwire below is about one thing: can a link scope that calendar to
+# a single venue's bookable gigs? If it ever can, the venue-profile CTA
+# should link there instead of to `#sec-dates`. So a new param does not get
+# waved through by adding its name -- it has to be classified, and only
+# `False` (does not scope) keeps the CTA's premise intact.
+#
+# 2026-11-22: `avail_venue` was added for the digest's "venues waiting on
+# your availability" link. It names a venue, so it looks like the thing
+# this guards -- and it is not. It opens `artist-availability-bulk.js`'s
+# one-venue list, which exists only at a `venue_books` venue and shows
+# dates to mark availability FOR, not gigs to book. The calendar itself is
+# untouched; the overlay renders over the top. So the CTA still has
+# nowhere to send an artist.
+_CALENDAR_PARAMS = {
+    "artist_id": False,    # which of the user's acts the page is for
+    "tab": False,          # which tab to open; CLAUDE.md on ?tab=
+    "avail_venue": False,  # opens the availability overlay, not a filter
+}
+
+
 def test_the_artist_calendar_still_has_no_venue_filter():
     """The premise of the fix above. If this changes, scoping a deep link
     becomes possible again and the CTA is worth revisiting."""
@@ -223,7 +245,17 @@ def test_the_artist_calendar_still_has_no_venue_filter():
     init = (ROOT / "app" / "static" / "js"
             / "artist-book-gigs-init.js").read_text()
     params = sorted(set(re.findall(r"params\.get\(['\"]([a-z_]+)['\"]\)", init)))
-    assert params == ["artist_id", "tab"], params
+    unclassified = [p for p in params if p not in _CALENDAR_PARAMS]
+    assert not unclassified, (
+        "the artist calendar reads %s, which this guard has never seen. "
+        "Classify it in _CALENDAR_PARAMS: does a link using it scope the "
+        "calendar to ONE venue's bookable gigs? If so, the venue-profile "
+        "Open Gigs CTA should link there instead of #sec-dates."
+        % unclassified)
+    scoping = [p for p in params if _CALENDAR_PARAMS.get(p)]
+    assert not scoping, (
+        "%s scopes the calendar to one venue, so the CTA's premise no "
+        "longer holds and it should be revisited" % scoping)
 
 
 @pytest.mark.skipif(not _NODE, reason="node not installed")

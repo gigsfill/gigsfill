@@ -8358,6 +8358,73 @@ function initializeArtistSearch(venueId, venueData) {
   // artist name typed. Live Band + zero Lineups OR zero Styles → no Live Band
   // artists returned. When artist name or city changes, auto-populate the Type/
   // Lineup/Style pills to whatever appears in the narrowed set.
+  /* Take the venue to the artist search, set up for ONE gig.
+   *
+   * 2026-11-22, the owner, on a Line-up night with nobody available:
+   * *"we show 'ask an artist', but theres no place to add artists to send
+   * invites ...we need all these places a place for user to invite more
+   * artists"*.
+   *
+   * The chase list is scoped to APPROVED preferred artists on purpose
+   * (`awaiting_reply` — a chase list of strangers is the blast wearing a
+   * different hat, and the blast is switched off at a hand-booking
+   * venue). So the answer to "there is nobody to ask" is to go and
+   * approve somebody, and the search panel that does it was already on
+   * this page, collapsed behind a toggle on this very tab. The venue just
+   * had no way to know that from the Line-up tab or the gig bubble.
+   *
+   * Declared here rather than as a free function because it drives
+   * `applyFilters` and the pill elements, which live in this IIFE's
+   * closure. Prefilled from the gig, so the venue lands on acts that
+   * could actually play the night it was looking at — a search that
+   * ignores the gig would make them retype what they were already
+   * looking at.
+   */
+  window.gfFindArtistsForGig = function (gig) {
+    gig = gig || {};
+    try {
+      if (typeof switchTab === 'function') switchTab('calendar');
+    } catch (e) { /* already there */ }
+
+    /* Expand the panel. It is collapsed by default and its toggle lives
+       in the page, so this sets both halves — the section and the arrow —
+       rather than synthesizing a click, which would TOGGLE it shut if the
+       venue had already opened it. */
+    const _sec = document.getElementById('searchArtistsSection');
+    if (_sec) _sec.style.display = 'block';
+    const _icon = document.getElementById('searchToggleIcon');
+    if (_icon) _icon.textContent = '\u25bc';
+
+    /* The gig's own requirements as filters. Cleared first: a filter left
+       over from the venue's last search would silently narrow this one,
+       and "no artists match" is the answer this screen must never give
+       falsely — it is the reason the venue came here. */
+    const _setPills = (sel, attr, wanted) => {
+      const want = new Set(String(wanted || '').split(',')
+        .map(x => x.trim()).filter(Boolean));
+      document.querySelectorAll(sel).forEach((btn) => {
+        _vcgSetPillActive(btn, want.has(btn.dataset[attr]));
+      });
+    };
+    _setPills('.artist-type-toggle', 'type', gig.artist_type || '');
+    _setPills('.band-format-toggle', 'format', gig.band_formats || '');
+    _setPills('.style-toggle', 'style', gig.styles || '');
+    /* Lineup and Styles are Live-Band-only (CLAUDE.md, the four axes), so
+       their rows follow the type rather than standing open empty. */
+    const _lb = String(gig.artist_type || '').trim() === 'Live Band';
+    if (bandFormatBubbles) {
+      bandFormatBubbles.style.display = _lb ? 'block' : 'none';
+    }
+    if (styleBubbles) styleBubbles.style.display = _lb ? 'block' : 'none';
+
+    if (searchArtistInput) searchArtistInput.value = '';
+    try { applyFilters(); } catch (e) { /* the panel reports its own */ }
+
+    if (_sec && _sec.scrollIntoView) {
+      _sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
   function applyFilters() {
     const artistNameFilter = searchArtistInput.value.toLowerCase().trim();
     const cityFilter = searchCityInput.value.toLowerCase().trim();

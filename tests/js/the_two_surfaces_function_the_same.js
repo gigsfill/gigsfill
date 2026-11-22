@@ -408,7 +408,8 @@ function neitherRestatesTheRules() {
                        'askLabel', 'askedLabel', 'draftLabel',
                        'nofitLabel', 'unpickLabel', 'pickedBadge',
                        'preferredLabel', 'sendNightLabel',
-                       'waitingLabel']) {
+                       'waitingLabel', 'newToListLabel',
+                       'findArtistsLabel', 'manageRosterLabel']) {
       const lit = SHARED_TEXT[key];
       check(name + ' does not hardcode "' + lit + '"',
             !code.includes("'" + lit + "'")
@@ -419,10 +420,100 @@ function neitherRestatesTheRules() {
   }
 }
 
+// ── the door out of a short chase list, and the "new" chip ────────────
+
+async function theInviteDoor() {
+  console.log('\n- somewhere to add artists, on both -');
+  const w = build();
+  const T = w.gfLineupRow.TEXT;
+
+  /* The jump lives in `venue.create-gigs.js`, which neither renderer
+     loads here. Both surfaces must render the control when it exists, and
+     the modal must NOT when it does not -- it is also loaded on the
+     artist page, where those tabs are absent. */
+  const seen = [];
+  w.gfFindArtistsForGig = function (gig) { seen.push(gig); };
+  w.switchTab = function () {};
+
+  /* The empty chase list -- the exact state the owner was looking at:
+     "ask an artist" with nobody to ask. */
+  const mEmpty = await modalHtml(w, [], []);
+  const tEmpty = tabHtml(w, [], [], false, []);
+  check('the modal offers a way to add artists when nobody is to ask',
+        text(mEmpty).includes(T.findArtistsLabel), text(mEmpty).slice(-320));
+  check('and so does the tab',
+        text(tEmpty).includes(T.findArtistsLabel), text(tEmpty).slice(-320));
+  check('the modal also points at My Artists',
+        text(mEmpty).includes(T.manageRosterLabel));
+  check('and so does the tab',
+        text(tEmpty).includes(T.manageRosterLabel));
+
+  /* And on a NON-empty list too: a venue with two acts on its roster is in
+     the same position as one with none, and finding out only once the list
+     is empty is finding out too late. */
+  const one = chaseAct({});
+  check('the modal keeps the door on a non-empty list',
+        text(await modalHtml(w, [], [one])).includes(T.findArtistsLabel));
+  check('and so does the tab',
+        text(tabHtml(w, [], [one], false, [])).includes(T.findArtistsLabel));
+
+  /* Pressing it hands over the gig, not just the tab. A search that
+     ignores the night would make the venue retype what it was looking
+     at. */
+  w.gfLineup.onFindArtists(GIG_ID);
+  check('the tab hands the gig to the search',
+        seen.length === 1 && Number(seen[0].gig_id) === GIG_ID,
+        JSON.stringify(seen[0] || null));
+  w._gmFindArtists(GIG_ID);
+  check('and so does the modal',
+        seen.length === 2 && Number(seen[1].id || seen[1].gig_id) === GIG_ID,
+        JSON.stringify(seen[1] || null));
+
+  /* The modal is shared with the artist page, where the search panel and
+     those tabs do not exist. A control that cannot work must not render --
+     it is the complaint this change answers, one page over. */
+  const w2 = build();
+  delete w2.gfFindArtistsForGig;
+  check('the modal renders no door where the jump does not exist',
+        !text(await modalHtml(w2, [], [])).includes(
+          w2.gfLineupRow.TEXT.findArtistsLabel));
+}
+
+async function theNeverAskedChip() {
+  console.log('\n- an act approved after the asks went out -');
+  const w = build();
+  const T = w.gfLineupRow.TEXT;
+
+  const fresh = chaseAct({ never_asked: true });
+  const silent = chaseAct({ never_asked: false, nudged_at: '2026-11-21 10:00:00',
+                            can_nudge: false });
+
+  check('the modal flags the act that was never asked',
+        text(await modalHtml(w, [], [fresh])).includes(T.newToListLabel));
+  check('and so does the tab',
+        text(tabHtml(w, [], [fresh], false, [])).includes(T.newToListLabel));
+
+  /* The other direction, which is the whole point of the flag: an act that
+     WAS asked and stayed silent must not wear it, or the chip marks
+     everyone and says nothing. */
+  check('the modal does not flag an act that was asked and stayed silent',
+        !text(await modalHtml(w, [], [silent])).includes(T.newToListLabel));
+  check('nor does the tab',
+        !text(tabHtml(w, [], [silent], false, []))
+          .includes(T.newToListLabel));
+
+  /* And nothing is sent on their behalf -- the owner chose flagging over
+     an automatic ask. Pressing Ask is still the only thing that mails. */
+  check('the flagged act still has to be asked by hand',
+        text(await modalHtml(w, [], [fresh])).includes(T.askLabel));
+}
+
 (async () => {
   await rosterStates();
   await chaseStates();
   await sendingOneNight();
   await sharedAskedMemory();
+  await theInviteDoor();
+  await theNeverAskedChip();
   neitherRestatesTheRules();
 })();

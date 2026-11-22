@@ -271,6 +271,26 @@
       + 'line-up, so it could not be picked even if it answered.',
     offerLabel: 'Offer Slot',
     sendNightLabel: 'Send Offers for This Night',
+    /* 2026-11-22, the owner: *"or automtick new preferred artists that
+       missed initial ask"*. Flagged, not auto-sent, by his choice -- an
+       approval silently triggering email is a different promise. */
+    newToListLabel: 'New \u2014 never asked',
+    newToListTitle: 'You approved this act after you had already asked the '
+      + 'others about this date, so it has never been asked. Nothing was '
+      + 'sent to them.',
+    /* The door out of an empty chase list. The list is scoped to APPROVED
+       preferred artists on purpose (`awaiting_reply`) -- a chase list of
+       strangers is the blast wearing a different hat, and the blast is
+       switched off at a hand-booking venue. So the answer to "there is
+       nobody to ask" is to go and approve somebody, and this is the way
+       there rather than a sentence telling the venue to find it. */
+    findArtistsLabel: 'Find artists to add \u2192',
+    findArtistsTitle: 'Search artists near you and ask them to join your '
+      + 'preferred list. Once you approve them they appear here and you '
+      + 'can ask them about this date.',
+    manageRosterLabel: 'My Artists \u2192',
+    manageRosterTitle: 'Open My Artists to invite an act by email, or '
+      + 'approve someone who has already asked you.',
     privacyNote: 'Picking is private and reversible — no act is told '
       + 'anything until you send the offers.',
   };
@@ -282,6 +302,15 @@
     return 'Offer them this slot now' + (one ? ' (' + one + ')' : '')
       + '. They get a real offer they can accept, and accepting books them '
       + '— so this is the same commitment as finalizing a pick.';
+  }
+
+  /* "New -- never asked", or "". One definition, because both surfaces
+     show it and the condition is subtle: an act is only NEW relative to a
+     night the venue has already worked, which is what `first_ask_at`
+     establishes server-side. */
+  function isNewToList(a) {
+    a = a || {};
+    return !!a.never_asked;
   }
 
   function ordinalTitle(n) {
@@ -310,6 +339,7 @@
     responseOrder: responseOrder,
     orderKey: orderKey,
     offerTitle: offerTitle,
+    isNewToList: isNewToList,
     ordinalTitle: ordinalTitle,
     TEXT: TEXT,
   };

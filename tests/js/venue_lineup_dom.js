@@ -309,11 +309,34 @@ console.log('\n— a night nobody has answered is still on the board —');
   check('a silent night says so rather than printing a zero',
         /Nobody available yet/.test(qtxt) && !/0 available/.test(qtxt), qtxt);
   check('and still names its open slots', /2 open slots/.test(qtxt), qtxt);
-  check('it offers no control that would open onto nothing',
-        !quiet.querySelector('.lineup-gig-toggle'),
-        'a silent night has a disclosure button');
-  check('saying what it is waiting for instead',
-        /Waiting on artists/.test(qtxt), qtxt);
+  /* 2026-11-22: this used to assert the OPPOSITE -- that a silent night
+     offered no disclosure, because "do not offer a control that opens
+     onto nothing". That was right while the body held only the available
+     acts. It no longer can open onto nothing: the body now carries the
+     chase list, or the sentence saying which kind of empty this is, and
+     either way a way to add artists.
+     And the old rule hid exactly the state the owner reported -- *"we
+     need all these places a place for user to invite more artists"*. A
+     venue with no approved preferred artists has an empty chase list on
+     EVERY night, so gating the disclosure made every date on a new
+     venue's board a dead row that named no action. */
+  check('a silent night still opens, because there is something inside',
+        !!quiet.querySelector('.lineup-gig-toggle'),
+        'a silent night cannot be opened, so its invite door is unreachable');
+  check('and its control names the action rather than the situation',
+        /Add artists/.test(qtxt) && !/Waiting on artists/.test(qtxt), qtxt);
+  check('it says there is nobody on the list to ask',
+        /nobody on your list to ask/.test(qtxt), qtxt);
+
+  /* Opened, it offers the door. The assertion that matters: the reported
+     complaint was reachability, not wording. */
+  w.gfLineup.toggleChase(901);
+  w.gfLineup.toggleGig(901);
+  const qOpen = [...doc.querySelectorAll('.lineup-gig')]
+    .find(c => c.dataset.gig === '901');
+  check('and opening it reveals a way to add artists',
+        !!qOpen.querySelector('.lineup-find-artists'),
+        qOpen.textContent.replace(/\s+/g, ' ').slice(0, 220));
 
   const busy = cards.find(c => c.dataset.gig === '900');
   check('the answered night still has its control',
