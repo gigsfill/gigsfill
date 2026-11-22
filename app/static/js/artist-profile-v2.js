@@ -1062,19 +1062,40 @@
       btn.setAttribute("aria-expanded", open ? "true" : "false");
     }
     if (open) {
+      // Always the month grid, never the day detail. Hide returns the
+      // section to its default state (below), so Show has nothing to
+      // restore and should not try to -- landing back on one night's
+      // detail would be reopening something the visitor closed.
       window.v2BackToCal();
       renderCal();
     } else {
-      // v2BackToCal() sets an INLINE `display:block` on #v2CalMain, and an
-      // inline style outranks a stylesheet rule — so once the calendar had
-      // been opened even once, `#sec-calendar.shut .v2-cal-body{display:none}`
-      // silently lost and Hide did nothing. (It worked before the first open
-      // only because there was no inline style to beat.) Clearing the property
-      // hands control back to the .shut class rather than fighting it with
-      // !important. #v2CalMain wraps the day-names, the grid and the legend,
-      // so this one line collapses all three. 2026-10-24.
-      var main = $("v2CalMain");
-      if (main) main.style.removeProperty("display");
+      // Inline styles outrank the stylesheet, so EVERY inline `display`
+      // inside this section has to be cleared for
+      // `#sec-calendar.shut .v2-cal-body { display: none }` to win.
+      //
+      // That was fixed for #v2CalMain on 2026-10-24 and the fix stopped
+      // one element short. #v2CalDay is its sibling, carries the same
+      // `.v2-cal-body` class, and `v2OpenDay` sets `display:block` on it
+      // -- so after clicking a gig bubble, Hide collapsed the grid and
+      // left the day detail sitting there (2026-11-21, the owner: *"it
+      // opens up the information at the top there. But clicking the Hide
+      // calendar button does not work properly. It should simply hide
+      // everything as if we're in a default state"*).
+      //
+      // `v2BackToCal()` FIRST, so the section goes back to the state it
+      // was in before anybody clicked a night -- day view off, nav group
+      // back, date heading hidden, `.day` off the header. Then the two
+      // inline displays it and `v2OpenDay` left behind are cleared, which
+      // hands control to `.shut` rather than fighting it with !important.
+      //
+      // Order matters: `v2BackToCal` sets `display:block` on #v2CalMain,
+      // so clearing before calling it would put the inline style straight
+      // back and this would be the same bug again.
+      window.v2BackToCal();
+      ["v2CalMain", "v2CalDay"].forEach(function (id) {
+        var el = $(id);
+        if (el) el.style.removeProperty("display");
+      });
     }
   };
 

@@ -19,6 +19,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 EXTJS = ROOT / "app" / "static" / "js" / "artist-external-gigs.js"
 BOOK = ROOT / "app" / "artist-book-gigs.html"
+# The PUBLIC profile's calendar, which is a different module and a
+# different page from the artist's own booking calendar above.
+EXTJS_PROFILE = ROOT / "app" / "static" / "js" / "artist-profile-v2.js"
+BOOK_PROFILE = ROOT / "app" / "artist-profile.html"
 HOVER_JS = ROOT / "app" / "static" / "js" / "gig-hover-card.js"
 HOVER_CSS = ROOT / "app" / "static" / "css" / "gig-hover-card.css"
 
@@ -178,3 +182,120 @@ def test_esc_is_defined_in_the_module_that_calls_it():
     defs = [ln for ln in src.splitlines()
             if ln.strip().startswith(("function _esc(", "const _esc ", "var _esc "))]
     assert len(defs) == 1, defs
+
+
+# ── Hide calendar returns the section to its default state ───────────────
+#
+# 2026-11-21, the owner: *"when user clicks show Calendar and then clicks on
+# a gig bubble it opens up the information at the top there. But clicking
+# the Hyde calendar button does not work properly. It should simply hide
+# everything as if we're in a default state. The show calendar button should
+# go back to the calendar."*
+#
+# `#v2CalDay` and `#v2CalMain` are siblings with the same `.v2-cal-body`
+# class, and `#sec-calendar.shut .v2-cal-body { display: none }` hides both
+# -- but only while nothing has set an INLINE display on them, because an
+# inline style outranks a stylesheet rule. That was fixed for `#v2CalMain`
+# on 2026-10-24 and the fix stopped one element short.
+
+def _js_fn(src, name):
+    """One JS function, sliced to its own braces."""
+    import re
+    for pat in (r"window\.%s = async function" % re.escape(name),
+                r"window\.%s = function" % re.escape(name),
+                r"function %s\(" % re.escape(name)):
+        m = re.search(pat, src)
+        if m:
+            at = m.start()
+            break
+    else:
+        raise AssertionError("not found: %s" % name)
+    i, depth = src.index("{", at), 0
+    for j in range(i, len(src)):
+        if src[j] == "{":
+            depth += 1
+        elif src[j] == "}":
+            depth -= 1
+            if depth == 0:
+                return src[at:j + 1]
+    raise AssertionError("unbalanced braces in %s" % name)
+
+
+def test_hide_undoes_every_inline_display_that_opening_a_day_sets():
+    """The pairing, asserted rather than promised in a comment.
+
+    `v2OpenDay` pins things open with inline `display` values; the hide path
+    has to put every one of them back, or the stylesheet cannot collapse the
+    section. The bug was ONE element missed out of two, so the guard that
+    matters is not "does it clear #v2CalDay" -- it is "does it clear
+    everything the opener touched", which keeps holding when the opener
+    grows a third.
+    """
+    import re
+    src = EXTJS_PROFILE.read_text()
+    opener = _js_fn(src, "v2OpenDay")
+    toggle = _js_fn(src, "v2ToggleCal")
+    back = _js_fn(src, "v2BackToCal")
+    undone = toggle + back
+
+    # Every id the opener sets an inline display on.
+    touched = set(re.findall(
+        r'\$\("(\w+)"\)\.style\.display\s*=', opener))
+    assert touched, "v2OpenDay no longer sets any inline display -- re-read this"
+    assert "v2CalDay" in touched, sorted(touched)
+
+    for el in sorted(touched):
+        assert (re.search(r'\$\("%s"\)\.style\.display\s*=' % el, undone)
+                or re.search(r'"%s"' % el, toggle)), (
+            "v2OpenDay pins #%s open with an inline display and neither "
+            "v2ToggleCal nor v2BackToCal puts it back -- the stylesheet "
+            "cannot hide what an inline style is holding open" % el)
+
+
+def test_hide_clears_the_two_bodies_rather_than_fighting_the_stylesheet():
+    """`removeProperty`, not `display = "none"`.
+
+    Setting none inline would also hide it, and would be wrong: the section
+    is governed by `.shut`, and a second mechanism saying the same thing is
+    one that can disagree later. `!important` in the stylesheet would be the
+    same mistake from the other side.
+    """
+    src = EXTJS_PROFILE.read_text()
+    toggle = _js_fn(src, "v2ToggleCal")
+    assert "removeProperty(\"display\")" in toggle, toggle
+    assert '"v2CalMain", "v2CalDay"' in toggle, (
+        "both bodies have to be cleared; clearing one is the original bug")
+    html = BOOK_PROFILE.read_text()
+    assert "!important" not in html[html.index("#sec-calendar.shut"):
+                                    html.index("#sec-calendar.shut") + 400]
+
+
+def test_hide_resets_before_it_clears():
+    """Order, not presence.
+
+    `v2BackToCal()` SETS `display:block` on #v2CalMain, so clearing the
+    inline styles before calling it would put one straight back and this
+    would be the same bug again.
+    """
+    src = EXTJS_PROFILE.read_text()
+    toggle = _js_fn(src, "v2ToggleCal")
+    # Inside the else-branch, which is the hide path.
+    tail = toggle[toggle.rindex("} else {"):]
+    assert "v2BackToCal()" in tail, tail
+    assert tail.index("v2BackToCal()") < tail.index("removeProperty"), (
+        "the inline styles are cleared before the reset that re-adds one")
+
+
+def test_the_calendar_hide_under_node():
+    """Drives tests/js/calendar_hide_returns_to_default.js, which runs the
+    REAL `v2ToggleCal` and `v2BackToCal` against the section's own markup:
+    show, click a night, hide, show again."""
+    import os
+    import subprocess
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    res = subprocess.run(
+        ["node", os.path.join("tests", "js",
+                              "calendar_hide_returns_to_default.js")],
+        cwd=root, capture_output=True, text=True, timeout=180)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "FAIL" not in res.stdout, res.stdout

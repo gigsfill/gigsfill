@@ -8,6 +8,20 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-21x (Hide calendar returns the section to its default state):**
+
+  > *"when user clicks show Calendar and then clicks on a gig bubble it opens up the information at the top there. But clicking the Hyde calendar button does not work properly. It should simply hide everything as if we're in a default state. The show calendar button should go back to the calendar."*
+
+  `#v2CalMain` (the month grid) and `#v2CalDay` (one night's detail) are siblings with the same `.v2-cal-body` class, and `#sec-calendar.shut .v2-cal-body { display: none }` hides both — **but only while nothing has set an inline `display` on them**, because an inline style outranks a stylesheet rule. That exact trap was fixed for `#v2CalMain` on 2026-10-24, and the fix **stopped one element short**: `v2OpenDay` sets `display:block` on `#v2CalDay`, so after clicking a gig bubble, Hide collapsed the grid and left the night's detail sitting there.
+
+  The hide path now calls `v2BackToCal()` and then clears the inline `display` on **both** bodies. Three details that are each a way to get it wrong:
+
+  * **`removeProperty`, not `display = "none"`.** The section is governed by `.shut`; a second mechanism saying the same thing is one that can disagree later, and `!important` in the stylesheet is the same mistake from the other side.
+  * **Reset before clearing.** `v2BackToCal()` *sets* `display:block` on `#v2CalMain`, so clearing first would put one straight back and this would be the same bug again.
+  * **Show returns to the month grid, never to that night.** Hide leaves the section in its default state, so Show has nothing to restore — reopening one night's detail would be reopening something the visitor closed.
+
+  The guard that matters is not "does it clear `#v2CalDay`" — that is the bug restated. `test_hide_undoes_every_inline_display_that_opening_a_day_sets` reads the ids `v2OpenDay` pins open and asserts the hide path puts **every one** back, so it keeps holding when the opener grows a third. Six mutants, each caught by both halves (jsdom and the source guards), including the original one-element-short fix restored verbatim.
+
 - **2026-11-21w (the tally on the artist's public calendar, and a reply form for anyone who finds it):**
 
   > *"use same gig bubble styling. when hovered or clicked on, show whocount tally, on gig modal allow random people to enter name email and choose yes/maybe/no"*
