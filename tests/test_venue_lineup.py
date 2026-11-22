@@ -1878,6 +1878,59 @@ def test_an_act_never_asked_is_flagged_once_the_others_have_been(
         "as one that was asked and stayed silent: %s" % after[321])
 
 
+def test_the_list_knows_whether_anybody_was_asked(db, aztec, no_transport):
+    """What the disclosure's own label turns on.
+
+    2026-11-22, the owner, on a gig he had just created: *"it is showing
+    'Show the 1 you have not heard from'...when no artists have been
+    notified yet"*. "Not heard from" claims a question was put. Before any
+    ask, the list is who the venue COULD ask.
+
+    Derived server-side rather than inferred by each surface from the rows,
+    because two screens inferring "nobody has been asked" is two chances to
+    define it differently.
+    """
+    v, g = aztec["venue"], aztec["gig"]
+    _silent_act(db, 330, 330, 'One')
+    _silent_act(db, 331, 331, 'Two')
+
+    before = vl.awaiting_reply(db, v, g)
+    assert len(before) == 2, before
+    assert not any(r["anyone_asked"] for r in before), (
+        "the board claims somebody was asked before anything was sent")
+
+    vl.send_availability_nudge(db, v, g, 330)
+    db.commit()
+
+    after = vl.awaiting_reply(db, v, g)
+    assert all(r["anyone_asked"] for r in after), (
+        "one ask went out and the board still reads as nobody asked")
+    # It is a fact about the NIGHT, not about the row: the act that was
+    # never asked carries it too, which is what lets one label describe
+    # the whole list.
+    rows = {r["artist_id"]: r for r in after}
+    assert rows[331]["anyone_asked"] is True
+    assert rows[331]["never_asked"] is True
+
+
+def test_asking_about_one_night_does_not_relabel_another(
+        db, aztec, no_transport):
+    """`first_ask_at` is scoped to the gig. A venue that has worked through
+    Saturday must not see Sunday's untouched list described as acts it has
+    not heard from."""
+    v = aztec["venue"]
+    g1, g2 = aztec["gig"], 901
+    _silent_act(db, 332, 332, 'One')
+    vl.send_availability_nudge(db, v, g1, 332)
+    db.commit()
+
+    assert all(r["anyone_asked"] for r in vl.awaiting_reply(db, v, g1))
+    other = vl.awaiting_reply(db, v, g2)
+    assert other, "the second night has no roster to chase"
+    assert not any(r["anyone_asked"] for r in other), (
+        "asking about one night relabelled another: %s" % other)
+
+
 def test_nobody_is_flagged_before_the_first_ask(db, aztec):
     """The other direction, and the reason the flag reads `first_ask_at`
     rather than just `nudged_at IS NULL`. On a night the venue has not

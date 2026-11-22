@@ -2362,8 +2362,7 @@ window._gmManageRoster = function () {
     + '<button type="button" class="_gig-btn _gig-btn-sm _gig-btn-ghost" '
     + 'style="width:100%;" aria-expanded="' + (open ? 'true' : 'false') + '" '
     + 'onclick="window._gmAwaitingToggle()">'
-    + (open ? '\u25be Hide' : '\u25b8 Show') + ' the ' + list.length
-    + ' you have not heard from</button>'
+    + _esc(_R().chaseToggleLabel(list, open)) + '</button>'
     + (open
         ? '<div style="margin-top:7px;">' + rows
           + _findArtistsRow(data) + '</div>'

@@ -313,6 +313,26 @@
     return !!a.never_asked;
   }
 
+  /* The chase disclosure's own label.
+   *
+   * 2026-11-22, the owner, on a gig he had just created: *"it is showing
+   * 'Show the 1 you have not heard from'...when no artists have been
+   * notified yet"*. "Not heard from" claims a question was put, and on a
+   * brand-new night none was -- the list is who the venue COULD ask.
+   * Different sentence, different thing to do about it, so the label
+   * follows the state rather than describing the commoner case.
+   *
+   * `anyone_asked` is the server's answer (`first_ask_at`), not inferred
+   * from the rows here: inferring it would mean two surfaces each deciding
+   * what "nobody has been asked" means.
+   */
+  function chaseToggleLabel(list, open) {
+    list = list || [];
+    var asked = list.some(function (a) { return !!(a && a.anyone_asked); });
+    return (open ? '\u25be Hide' : '\u25b8 Show') + ' the ' + list.length
+      + (asked ? ' you have not heard from' : ' you could ask');
+  }
+
   function ordinalTitle(n) {
     return 'Answers are listed oldest first. This act was number ' + n
       + ' to say it can play this date.';
@@ -340,6 +360,7 @@
     orderKey: orderKey,
     offerTitle: offerTitle,
     isNewToList: isNewToList,
+    chaseToggleLabel: chaseToggleLabel,
     ordinalTitle: ordinalTitle,
     TEXT: TEXT,
   };

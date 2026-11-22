@@ -416,6 +416,18 @@ def awaiting_reply(db, venue_id, gig_id):
             # addition" rather than labelling an act the venue skipped on
             # purpose as one it missed. `never_asked` is what the chip
             # reads and is unaffected.
+            # Has this venue asked ANYBODY about this night yet? A
+            # list-level fact, carried per row because both feeds return a
+            # bare array and derived server-side so the two surfaces
+            # cannot compute it differently.
+            #
+            # 2026-11-22, the owner, on a gig he had just created: *"it is
+            # showing 'Show the 1 you have not heard from'...when no
+            # artists have been notified yet"*. Right -- "not heard from"
+            # claims a question was put. On a night nobody has been asked
+            # about, the list is who the venue COULD ask, which is a
+            # different sentence and a different thing to do about it.
+            "anyone_asked": bool(r["first_ask_at"]),
             "never_asked": bool(r["first_ask_at"]) and not r["nudged_at"],
             "joined_after_ask": bool(
                 r["first_ask_at"] and r["approved_at"]

@@ -139,7 +139,7 @@ async function modalHtml(w, roster, awaitingList, isDraft) {
   if ((awaitingList || []).length) {
     const t = Array.from(w.document.getElementById('gmRosterPanel')
       .querySelectorAll('button'))
-      .find((b) => /you have not heard from/.test(b.textContent));
+      .find((b) => /you (have not heard from|could ask)/.test(b.textContent));
     if (t && /Show/.test(t.textContent)) w._gmAwaitingToggle();
   }
   return w.document.getElementById('gmRosterPanel').innerHTML;
@@ -508,6 +508,48 @@ async function theNeverAskedChip() {
         text(await modalHtml(w, [], [fresh])).includes(T.askLabel));
 }
 
+// ── the disclosure says whether a question was ever put ───────────────
+
+async function theChaseLabel() {
+  console.log('\n- "not heard from" vs "could ask" -');
+  const w = build();
+
+  /* 2026-11-22, the owner, on a gig he had just created: *"it is showing
+     'Show the 1 you have not heard from'...when no artists have been
+     notified yet"*. On a brand-new night nobody was asked, so the list is
+     who the venue COULD ask -- a different sentence, and a different
+     thing to do about it. */
+  const fresh = chaseAct({ anyone_asked: false });
+  const mFresh = text(await modalHtml(w, [], [fresh]));
+  const tFresh = text(tabHtml(w, [], [fresh], false, []));
+  check('the modal says "you could ask" before anyone has been asked',
+        /you could ask/.test(mFresh) && !/not heard from/.test(mFresh),
+        mFresh.slice(0, 260));
+  check('and so does the tab',
+        /you could ask/.test(tFresh) && !/not heard from/.test(tFresh),
+        tFresh.slice(0, 260));
+
+  /* And the other way, which is what makes this a test of the state and
+     not of one string: once the venue HAS asked somebody about the night,
+     the acts still silent really have not been heard from. */
+  const after = chaseAct({ anyone_asked: true, never_asked: true });
+  const mAfter = text(await modalHtml(w, [], [after]));
+  const tAfter = text(tabHtml(w, [], [after], false, []));
+  check('the modal says "not heard from" once somebody has been asked',
+        /you have not heard from/.test(mAfter), mAfter.slice(0, 260));
+  check('and so does the tab',
+        /you have not heard from/.test(tAfter), tAfter.slice(0, 260));
+
+  /* One act asked, one not: the list is mixed, and "not heard from" is
+     right for it -- the question WAS put about this night. */
+  const mixed = text(await modalHtml(w, [], [
+    chaseAct({ artist_id: 411, anyone_asked: true, nudged_at: '2026-11-21 10:00:00', can_nudge: false }),
+    chaseAct({ artist_id: 412, anyone_asked: true, never_asked: true }),
+  ]));
+  check('a mixed list reads as not heard from',
+        /the 2 you have not heard from/.test(mixed), mixed.slice(0, 300));
+}
+
 (async () => {
   await rosterStates();
   await chaseStates();
@@ -515,5 +557,6 @@ async function theNeverAskedChip() {
   await sharedAskedMemory();
   await theInviteDoor();
   await theNeverAskedChip();
+  await theChaseLabel();
   neitherRestatesTheRules();
 })();

@@ -230,7 +230,8 @@ function moreBtn(w) {
   const panel = () => w.document.getElementById('gmRosterPanel');
   let txt = panel().textContent.replace(/\s+/g, ' ');
   check('the panel offers the not-answered list',
-     /Show the 2 you have not heard from/.test(txt), txt.slice(-160));
+     /Show the 2 you (have not heard from|could ask)/.test(txt),
+     txt.slice(-160));
   check('and keeps it closed, since the answers are the point',
      !/Silent Act/.test(txt), txt.slice(-200));
 

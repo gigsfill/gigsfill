@@ -558,8 +558,7 @@
       + 'style="width:100%;' + BTN + 'font-weight:600;'
       + 'background:transparent;border:1px solid var(--border,#334155);'
       + 'border-radius:7px;color:var(--text-gray,#94a3b8);cursor:pointer;">'
-      + (open ? '\u25be Hide' : '\u25b8 Show') + ' the ' + list.length
-      + ' you have not heard from</button>'
+      + _esc(R().chaseToggleLabel(list, open)) + '</button>'
       + (open
           ? '<div style="margin-top:7px;">'
             + list.map(function (a) { return _chaseRow(gig, a); }).join('')

@@ -8,6 +8,18 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-22j ("not heard from" claimed a question nobody had asked):**
+
+  > *"on gig i just created, it is showing ▸ Show the 1 you have not heard from…when no artists have been notified yet"*
+
+  Right, and it is a wording bug with a real distinction behind it. *"You have not heard from"* claims a question was put; on a night nobody has been asked about, that list is who the venue **could** ask — a different sentence and a different thing to do about it. The disclosure now follows the state: `you could ask` before the first ask on that night, `you have not heard from` after it.
+
+  `awaiting_reply` gained **`anyone_asked`** (`bool(first_ask_at)`), carried per row because both feeds return a bare array, and derived server-side rather than inferred by each surface — two screens inferring *"nobody has been asked"* is two chances to define it differently. It is a fact about the **night**, not the row: the act that was never asked carries it too, which is what lets one label describe a mixed list. Scoped to the gig, so working through Saturday does not relabel Sunday's untouched list.
+
+  The three jsdom harnesses located the toggle by its old wording and so found it in only one state; their locators now accept either phrasing, and the count assertions keep asserting the count. Five mutants, all caught — after `anyone_asked: True` survived the first pass with no backend test covering it at all.
+
+  **And the unpublished-gig banner was correct.** The owner: *"i have 3 unpublished gigs now… i dont think i published the gigs on dec 1 and 4, but maybe i did?"*. Checked the rows: Dec 1 (gig 776) and Dec 4 (777) are both `is_draft = 0` — published. Only the newly created Dec 2 (778) is a draft, so *"1 Unpublished Gig"* is right. The confusion is that gig 776 is **titled** "Test Draft Gig", which reads as a state and is only a name.
+
 - **2026-11-22i (somewhere to add artists, and who was never asked):**
 
   > *"lineup tab, if a gig hasnt had anyone click it, we show 'ask an artist', but theres no place to add artists to send invites …we need all these places a place for user to invite more artists, or automtick new preferred artists that missed initial ask…"*

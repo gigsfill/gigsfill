@@ -112,7 +112,7 @@ async function mount(w, gigId, roster, awaitingList, postAnswer, isDraft) {
 function panel(w) { return w.document.getElementById('gmRosterPanel'); }
 function toggle(w) {
   return Array.from(panel(w).querySelectorAll('button'))
-    .find(b => /you have not heard from/.test(b.textContent));
+    .find(b => /you (have not heard from|could ask)/.test(b.textContent));
 }
 function askButtons(w) {
   return Array.from(panel(w).querySelectorAll('button'))
@@ -157,7 +157,8 @@ async function pressAsk(w, btn) {
     check('an empty roster still offers the chase list',
           !!toggle(w), panel(w).textContent.slice(0, 200));
     check('and it counts the acts it could ask',
-          toggle(w) && /the 2 you have not heard from/.test(toggle(w).textContent),
+          toggle(w) && /the 2 you (have not heard from|could ask)/
+            .test(toggle(w).textContent),
           toggle(w) && toggle(w).textContent.trim());
     check('the empty state still says nobody has answered',
           /No act has marked itself available/.test(panel(w).textContent));
