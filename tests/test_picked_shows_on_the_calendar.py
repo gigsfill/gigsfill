@@ -623,3 +623,71 @@ def test_another_venues_night_is_not_on_this_board(db, picked):
     from backend.routes.waitlist import get_venue_availability
     out = get_venue_availability(picked["venue"], user=_user(2), db=db)
     assert 987 not in {g["gig_id"] for g in out["gigs"]}
+
+
+# ── one booked slot must not take the panel from the others ─────────────
+#
+# 2026-11-22, the owner: *"on the calendar, if user clicks on the slot that
+# is selected with an artist, the modal doesn't show this info at the
+# top...they both should show it, they are the same gig, with 2 separate
+# slots."*
+#
+# `openGigModal`'s open-gig branch checks `_hasBookedSlot` and hands a
+# multi-slot gig off to `_showBookedGigModal` the moment ONE slot is booked.
+# The open branch mounts the availability roster; the booked one never did.
+# So booking the first act removed Pick, Unpick, Ask and Offer Slot for the
+# whole night -- including the slots still waiting to be filled, which is
+# exactly when a hand-booking venue needs them.
+#
+# Source-level, and deliberately so: driving this view in jsdom means
+# standing up a 252KB module, a modal skeleton and a dozen fetches, and the
+# thing that broke is one missing call. What these pin is that the call is
+# there, that it is the SAME renderer as the other call site, and that it
+# runs before the view returns.
+
+def _vcg():
+    return open(os.path.join(JS, "venue.create-gigs.js"), encoding="utf-8").read()
+
+
+def test_both_modal_paths_mount_the_availability_panel():
+    src = _vcg()
+    mounts = src.count("window._gmMountVenueRoster(")
+    assert mounts >= 2, (
+        "only %d call site(s) to _gmMountVenueRoster -- the booked-slot "
+        "view and the open-gig view each need one, or booking the first "
+        "act strips the line-up controls off the rest of the night" % mounts)
+
+
+def test_the_booked_view_mounts_it():
+    """Scoped to that function, so a second call site elsewhere cannot
+    satisfy the count above while this view still goes without."""
+    src = _vcg()
+    at = src.index("async function _showBookedGigModal(")
+    # To the next top-level `async function` / `function` at column 0.
+    nxt = re.search(r"\n(?:async )?function ", src[at + 10:])
+    body = src[at:at + 10 + (nxt.start() if nxt else len(src))]
+    assert "window._gmMountVenueRoster(" in body, (
+        "_showBookedGigModal does not mount the availability roster, so a "
+        "multi-slot gig loses Pick/Unpick/Ask/Offer Slot as soon as one "
+        "slot is booked")
+    assert "venue-gig-roster" in body, body[:200]
+    # And it clears any panel from a previous open first -- the modal is
+    # reused, so without this the venue sees the last gig's roster.
+    assert body.index("getElementById('venue-gig-roster')") \
+        < body.index("window._gmMountVenueRoster("), (
+        "the stale panel is not removed before the new one is mounted")
+
+
+def test_neither_path_decides_for_itself_whether_to_show_it():
+    """`_gmMountVenueRoster` asks the server whether the venue hand-books
+    and renders nothing when it does not. A second rule at either call
+    site is how the two views come to disagree about when the panel
+    belongs."""
+    src = _vcg()
+    for marker in ("venue_books", "booking_mode"):
+        near = [m.start() for m in re.finditer(re.escape(marker), src)]
+        for pos in near:
+            window = src[max(0, pos - 400):pos + 400]
+            assert "window._gmMountVenueRoster(" not in window, (
+                "a %r check sits beside a roster mount -- the decision "
+                "belongs to _gmMountVenueRoster alone" % marker)

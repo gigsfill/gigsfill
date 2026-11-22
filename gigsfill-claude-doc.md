@@ -8,6 +8,16 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-22d (one booked slot was taking the line-up panel from the whole night):**
+
+  > *"these gig modals should always show all the artists so the user can easily cancel one and select another, they should have the Offer Slot and Ask buttons... on the calendar, if user clicks on the slot that is selected with an artist, the modal doesn't show this info at the top...they both should show it, they are the same gig, with 2 separate slots."*
+
+  **Two separate things, and the first was not what it looked like.** Both slot bubbles call `openGigModal(g)` with the same gig, so neither the pick nor which bubble was clicked can change what opens — verified in the code and then against the live rows. What had actually happened: the chase list is *"who I have not heard from"*, Aztec has exactly **one** approved preferred artist, and that artist had already answered. So the list was legitimately empty — and `_awaitingBlock` returned `''`, drawing nothing. An empty section that renders as absence is indistinguishable from a broken one, and the venue reasonably read it as the buttons having disappeared. It now says which empty it is, because the venue does different things about them: *everyone answered* (nothing to chase) versus *nobody is on the preferred list yet* (go and approve some acts).
+
+  **The second is a real bug.** `openGigModal`'s open-gig branch checks `_hasBookedSlot` and hands a multi-slot gig to `_showBookedGigModal` the moment ONE slot is booked. The open branch mounts the availability roster; the booked one never did. So booking the first act stripped Pick, Unpick, Ask and Offer Slot off the entire night — including the slots still waiting to be filled, which is exactly when a hand-booking venue needs them. Same mount, same renderer: `_gmMountVenueRoster` already asks the server whether the venue hand-books and renders nothing when it does not, so neither call site carries a second rule about when the panel belongs — and a test fails if a `venue_books` check ever appears beside one.
+
+  Four mutants, all caught, including "the stale panel is not cleared first" — the modal is reused, so without the `remove()` the venue would see the previous gig's roster.
+
 - **2026-11-22a (a hand-booking venue's calendar is its roster's):**
 
   > *"i'm logged into Fridays Past and looking at my calendar and Aztec Shawnee Theatre is showing up and it shouldn't. Fridays Past is not a preferred artist but we're still seeing Aztec calendar."*

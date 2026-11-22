@@ -2116,7 +2116,33 @@ function _availabilityRoster(data, vType) {
  */
 function _awaitingBlock(data) {
   const list = data.availability_awaiting || [];
-  if (!list.length) return '';
+  if (!list.length) {
+    /* SAY SO (2026-11-22). Returning '' here is why the owner read a
+       picked night as having lost its controls: *"clicking gig bubble that
+       venue user already picked the artist, it appears differently...they
+       should have the Offer Slot and Ask buttons"*.
+       Nothing had been taken away. The chase list is "who I have not heard
+       from", and at that venue the one approved preferred act had already
+       answered -- so the list was legitimately empty and rendered as
+       absence. An empty section that draws nothing is indistinguishable
+       from a broken one, and the venue reasonably concluded the buttons
+       were gone.
+       Two different empties, because the venue does different things about
+       them: everyone answered (nothing to chase) versus there is nobody on
+       the preferred list to chase at all, which is a prompt to go and
+       approve some acts. */
+    const answered = (data.availability_roster || []).length;
+    const why = answered
+      ? 'You have heard back from everyone on your preferred list for this '
+        + 'date. To reach someone new, approve them as a preferred artist '
+        + 'first.'
+      : 'Nobody is on your preferred list for this date yet \u2014 approve '
+        + 'some artists and you can ask them here.';
+    return '<div style="margin-top:10px;padding-top:9px;'
+      + 'border-top:1px solid rgba(255,255,255,0.08);'
+      + 'font-size:0.72rem;color:var(--text-muted,#64748b);line-height:1.5;">'
+      + _esc(why) + '</div>';
+  }
   const gigId = parseInt(data.id, 10) || 0;
   const venueId = parseInt(data.venue_id, 10) || 0;
   const open = !!_awaitingOpen;

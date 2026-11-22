@@ -321,11 +321,43 @@ async function pressAsk(w, btn) {
           !/Publish to ask/.test(panel(w).textContent));
   }
 
-  // ── and nothing is offered when nobody is waiting ─────────────────────
+  // ── an empty chase list SAYS it is empty ──────────────────────────────
+  // Returning '' here is why a picked night read as having lost its
+  // controls: nothing had been taken away, the one approved preferred act
+  // had simply already answered. An empty section that draws nothing is
+  // indistinguishable from a broken one.
   {
     const w = build();
     await mount(w, 979, [], []);
-    check('no chase list when the venue has heard from everyone',
+    check('no chase list and no buttons when nobody is waiting',
           !toggle(w) && askButtons(w).length === 0);
+    check('but it says why, rather than rendering nothing',
+          /preferred list/.test(panel(w).textContent),
+          panel(w).textContent.slice(-240));
+  }
+
+  // ── the two empties are different situations ──────────────────────────
+  {
+    // Somebody answered, so there is nothing left to chase.
+    const w = build();
+    await mount(w, 982, [{
+      waitlist_id: 1, artist_id: 400, artist_name: 'Answered Act',
+      artist_type: 'Live Band', band_formats: 'Full Band', styles: 'Rock',
+      repertoire: '', tribute_to: '', declared_at: '2026-11-01 10:00:00',
+      picked: false, picked_slot_id: null, picked_slot_number: null,
+      matching_slots: [{ slot_id: 1, slot_number: 1,
+                         start_time: '19:00', end_time: '22:00' }],
+    }], []);
+    check('with an answer on file it says you have heard from everyone',
+          /heard back from everyone/.test(panel(w).textContent),
+          panel(w).textContent.slice(-240));
+  }
+  {
+    // Nobody answered AND nobody to chase: the prompt is to approve acts.
+    const w = build();
+    await mount(w, 983, [], []);
+    check('with nothing on file it points at approving artists',
+          /Nobody is on your preferred list/.test(panel(w).textContent),
+          panel(w).textContent.slice(-240));
   }
 })();

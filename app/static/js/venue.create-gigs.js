@@ -5577,6 +5577,39 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
 
     gigArtistInfo.style.display = "block";
 
+    /* The availability panel belongs here too (2026-11-22).
+     *
+     * The owner: *"on the calendar, if user clicks on the slot that is
+     * selected with an artist, the modal doesn't show this info at the
+     * top...they both should show it, they are the same gig, with 2
+     * separate slots."*
+     *
+     * A multi-slot gig lands in THIS view the moment ONE slot is booked --
+     * `openGigModal`'s open-gig branch checks `_hasBookedSlot` and hands
+     * off here. The open-gig branch mounts the roster; this one never did.
+     * So booking the first act removed Pick, Unpick, Ask and Offer Slot
+     * for the whole night, including the slots still waiting to be filled,
+     * which is precisely when a hand-booking venue needs them.
+     *
+     * Same mount, same renderer -- `_gmMountVenueRoster` decides for
+     * itself whether the venue hand-books and renders nothing when it does
+     * not, so there is no second rule here about when to show it. One
+     * renderer either way, as the note on the other call site says.
+     */
+    (function _mountRosterInBookedView() {
+      const _old = document.getElementById('venue-gig-roster');
+      if (_old) _old.remove();
+      if (typeof window._gmMountVenueRoster !== 'function') return;
+      if (!gig || !gig.id || !gig.venue_id) return;
+      const _box = document.createElement('div');
+      _box.id = 'venue-gig-roster';
+      _box.style.cssText = 'margin:0 0 16px 0;';
+      gigArtistInfo.insertAdjacentElement('beforebegin', _box);
+      // Not awaited: the panel fills itself in and the rest of this view
+      // must not wait on a second request.
+      window._gmMountVenueRoster(_box, gig.id, gig.venue_id);
+    })();
+
     let html = `
       <div style="display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; font-size: 0.95rem; line-height: 1.6; margin-bottom: 16px;">
         <div style="font-weight: 600;">Date:</div>
