@@ -926,25 +926,10 @@ TEMPLATES = {
 <td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 600;">{{date}}</td>
 </tr>
 <tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Time</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827;">{{slot_times}}</td>
-</tr>
-<tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Pay</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827;">${{pay}}</td>
-</tr>
-<tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Type</td>
 <td style="padding: 6px 0; font-size: 14px; color: #111827;">{{artist_type}}</td>
 </tr>
-{{#band_formats}}<tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827;">{{band_formats}}</td>
-</tr>{{/band_formats}}
-{{#repertoire}}<tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827;">{{repertoire}}</td>
-</tr>{{/repertoire}}
+{{slots_table_rows}}
 </tbody>
 </table>
 <p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #6b7280;">{{venue_name}} books its own line-up, so there is nothing to claim &mdash; tell them you can play and they pick who plays. Saying yes holds nothing and commits you to nothing.</p>

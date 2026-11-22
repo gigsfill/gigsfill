@@ -2263,6 +2263,19 @@ function _csvA(v) {
  * Styled quieter than Ask on purpose. Ask is the safe gesture and should
  * be the easy one; Offer Slot commits the venue to a booking if the act says
  * yes, which is why the server gates it like posting a gig. */
+/* For a value dropped into a single-quoted JS string inside a
+   double-quoted HTML attribute. Three layers, so three things to neutralize:
+   the backslash first (or it re-escapes what follows), then the quote that
+   would end the JS string, then the one that would end the attribute. A
+   newline would break the attribute outright. */
+function _jsStr(v) {
+  return String(v == null ? '' : v)
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/"/g, '&quot;')
+    .replace(/[\r\n]+/g, ' ');
+}
+
 function _inviteControl(a, aid, venueId, gigId) {
   const slots = a.matching_slots || [];
   if (!slots.length) return '';
@@ -2278,10 +2291,14 @@ function _inviteControl(a, aid, venueId, gigId) {
         + (sl.start_time ? ' \u00b7 ' + _fmtT(sl.start_time) : '')
         + '</option>').join('')
     + '</select>';
-  const one = slots.length === 1
-    ? ' (Slot ' + (slots[0].slot_number || '?')
-      + (slots[0].start_time ? ', ' + _fmtT(slots[0].start_time) : '') + ')'
+  /* Two spellings of the same thing: the tooltip reads as an aside and
+     wants the parentheses, the confirmation dialog is a sentence and must
+     not. Built together so they cannot describe different slots. */
+  const oneBare = slots.length === 1
+    ? 'Slot ' + (slots[0].slot_number || '?')
+      + (slots[0].start_time ? ', ' + _fmtT(slots[0].start_time) : '')
     : '';
+  const one = oneBare ? ' (' + oneBare + ')' : '';
   /* 2026-11-22, the owner: *"Change Invite to 'Offer Slot'"*.
    * "Invite" and "Ask" read as the same gesture at a glance, which was
    * the whole confusion (*"Aren't these the same thing?"*). The two are
@@ -2297,7 +2314,8 @@ function _inviteControl(a, aid, venueId, gigId) {
    * check has matched its own prose. */
   return sel
     + '<button type="button" class="_gig-btn _gig-btn-xs _gig-btn-violet" '
-    + `onclick="window._gmInvite(${venueId},${gigId},${aid},${read},this)" `
+    + `onclick="window._gmInvite(${venueId},${gigId},${aid},${read},this,`
+    + `'${_jsStr(a.artist_name || '')}','${_jsStr(oneBare)}')" `
     + 'title="Offer them this slot now' + one + '. They get a real offer '
     + 'they can accept, and accepting books them \u2014 so this is the same '
     + 'commitment as finalizing a pick.">Offer Slot</button>';
@@ -2340,7 +2358,8 @@ const _nudged = new Set();
  * so the confirm is the browser's own -- and the viewer in an artifact
  * frame is not in play here, this is the app.
  */
-window._gmInvite = function (venueId, gigId, artistId, slotId, btn) {
+window._gmInvite = function (venueId, gigId, artistId, slotId, btn, name,
+                             slotLabel) {
   const sid = parseInt(slotId, 10) || 0;
   const st = document.getElementById('gigRosterStatus');
   if (!sid) {
@@ -2350,21 +2369,64 @@ window._gmInvite = function (venueId, gigId, artistId, slotId, btn) {
     }
     return;
   }
-  const name = (btn && btn.closest('div') && btn.closest('div').parentNode
-                && btn.closest('div').parentNode.textContent.trim().split('\n')[0])
-               || 'this act';
-  if (!window.confirm('Offer ' + name.slice(0, 40)
-      + ' this slot?\n\nThey can accept it straight away, and '
-      + 'accepting books them \u2014 the same as finalizing a pick. There '
-      + 'is no un-send.')) {
+
+  /* The act's name is PASSED IN, not scraped off the page (2026-11-22).
+     Reading `btn.closest('div').parentNode.textContent` swept up the
+     row's axes line too, so the dialog opened with "Offer Test Artist
+     NewLive Band · Solo, Duo, Tr this slot?" -- a name run into a
+     truncated attribute list. The renderer already has the name; the DOM
+     was never the place to ask. */
+  const who = (name || 'this act').trim() || 'this act';
+
+  /* Which slot, for the dialog. On a one-slot match the renderer passed
+     it; on a multi-slot night the venue has just chosen from the dropdown
+     and the only true answer is what is selected RIGHT NOW -- the same
+     reason the slot id itself is read at click time rather than bound at
+     render. Naming the wrong slot in a confirmation is worse than naming
+     none. */
+  let where = (slotLabel || '').trim();
+  if (!where) {
+    const selEl = document.getElementById('chaseSlot_' + (parseInt(artistId, 10) || 0));
+    const opt = selEl && selEl.options[selEl.selectedIndex];
+    if (opt && String(opt.value) === String(sid)) where = opt.textContent.trim();
+  }
+
+  const send = function () {
+    if (btn) { btn.disabled = true; btn.textContent = 'Offering\u2026'; }
+    _gmRosterPost('/api/venues/' + (parseInt(venueId, 10) || 0)
+                  + '/lineup/invite',
+                  { gig_id: parseInt(gigId, 10) || 0,
+                    artist_id: parseInt(artistId, 10) || 0,
+                    slot_id: sid }, 'Offering the slot');
+  };
+
+  /* The site's own modal, not `window.confirm` (2026-11-22, the owner:
+     *"this modal sucks. make it look like all other modals on site, font
+     size color etc"*). `gf-modals` is loaded on both pages that carry
+     this module, and every other confirmation on the platform goes
+     through it.
+
+     `showConfirm` escapes its message and wraps it in one <p>, so the
+     text is one short sentence saying the only thing the venue needs to
+     weigh: they can accept, and accepting books it. The act's type and
+     line-up were in the old text and are not a decision input -- the
+     venue just read that row.
+
+     Falls back to `confirm` only when the helper is absent, because the
+     alternative is sending a real offer with no confirmation at all. */
+  if (typeof window.showConfirm === 'function') {
+    window.showConfirm(
+      'Offer this slot to ' + who + '?',
+      where
+        ? who + ' can accept ' + where + ' straight away, which books them. '
+          + 'There is no un-send.'
+        : who + ' can accept straight away, which books them. There is no '
+          + 'un-send.',
+      send, null,
+      { tone: 'warning', confirmLabel: 'Send Offer', cancelLabel: 'Not Yet' });
     return;
   }
-  if (btn) { btn.disabled = true; btn.textContent = 'Offering\u2026'; }
-  _gmRosterPost('/api/venues/' + (parseInt(venueId, 10) || 0)
-                + '/lineup/invite',
-                { gig_id: parseInt(gigId, 10) || 0,
-                  artist_id: parseInt(artistId, 10) || 0,
-                  slot_id: sid }, 'Offering the slot');
+  if (window.confirm('Offer this slot to ' + who + '?')) send();
 };
 
 window._gmNudge = async function (venueId, gigId, artistId, btn) {

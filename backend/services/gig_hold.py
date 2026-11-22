@@ -1900,6 +1900,30 @@ def _dispatch_template(db, to_email: str, template_key: str, vars: dict):
 # opt-out for a value the caller has already sanitized / composed.
 _HTML_SAFE_UNESCAPED_SUFFIXES = ("_html", "_url", "_href")
 
+# Keys that are COMPOSED HTML but whose names predate that suffix rule.
+#
+# 2026-11-22: `slots_table_rows` is built in Python as a block of `<tr>`s
+# and dropped into `hold_offer_artist`, `hold_offer_reminder_artist` and
+# now `venue_availability_nudge`. It does not end in `_html`, so it was
+# being escaped -- every multi-slot hold offer has been mailing artists a
+# literal `&lt;tr&gt;&lt;td ...` block where the slot table should be,
+# since the day that template shipped. Found while building the nudge's
+# per-slot rows, which hit it immediately.
+#
+# An explicit SET rather than adding a `_rows` suffix: this list is the
+# opt-out from HTML escaping in an email that carries artist and venue
+# names, and the escaping exists because an artist called
+# `<img src=x onerror=...>` once rendered live in every venue's inbox
+# (the Jul 2026 audit note above). A suffix rule would silently exempt the
+# next `_rows` key somebody adds, which may well interpolate a name. Every
+# member here is composed entirely in Python from times and figures.
+#
+# Renaming the variable to `slots_table_rows_html` would be the tidier
+# fix and is the wrong one: admin can edit these templates, the DB copy is
+# what actually sends, and a stored copy still saying
+# `{{slots_table_rows}}` would render empty.
+_HTML_SAFE_UNESCAPED_KEYS = frozenset({"slots_table_rows"})
+
 def _escape_html(s: str) -> str:
     return (str(s)
             .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -1922,7 +1946,8 @@ def _render(template: str, vars: dict) -> str:
     for k, v in vars.items():
         if v is None:
             val = ""
-        elif any(k.endswith(sfx) for sfx in _HTML_SAFE_UNESCAPED_SUFFIXES):
+        elif (k in _HTML_SAFE_UNESCAPED_KEYS
+                or any(k.endswith(sfx) for sfx in _HTML_SAFE_UNESCAPED_SUFFIXES)):
             # Caller marked this key as pre-composed/URL — trust it.
             val = str(v)
         else:

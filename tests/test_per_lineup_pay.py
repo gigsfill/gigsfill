@@ -2250,17 +2250,69 @@ def _gig_email_templates():
                                             "{{slots_html}}"))}
 
 
+# A per-slot block that already names the line-up for each slot.
+#
+# `{{slots_html}}` has always been one. `{{slots_table_rows}}` joined it on
+# 2026-11-22, when the owner read a two-slot nudge and found the times and
+# the line-up could not be matched up: *"it shows the two slots and times
+# then for lineup shows slot 1 only. lets make this more useful and show
+# each together, slot time with lineup, then next line slot 2 with its
+# lineup"*. Those rows now carry time, line-up and pay per slot.
+#
+# The exemption is from the LINE-UP row only. `{{artist_type}}` is still
+# required of every one of these templates, because the act type is one
+# answer for the whole night -- it is the line-up that differs per slot,
+# and that is the whole reason the row moved.
+_PER_SLOT_BLOCKS = ("{{slots_html}}", "{{slots_table_rows}}")
+
+
 def test_every_gig_email_names_the_type_and_lineup():
     missing = []
     for key, t in _gig_email_templates().items():
         body = t["body"]
         if "{{slots_html}}" in body:
-            # its slot table carries Type and Lineup per slot; a gig-level
-            # row would repeat it and on a multi-slot gig contradict it.
+            # Unchanged: its slot table carries Type AND Lineup per slot,
+            # so a gig-level row would repeat them and on a multi-slot gig
+            # contradict them. Left exactly as it was -- tightening this
+            # branch to also demand `{{artist_type}}` would newly fail
+            # `venue_gig_reminder`, a template nobody asked to change.
+            continue
+        if "{{slots_table_rows}}" in body:
+            # Newer block, and a narrower exemption: these rows carry the
+            # LINE-UP per slot but not the act type, which is one answer
+            # for the whole night. So the gig-level Type row is still
+            # required and only the Lineup row may move into the block.
+            if "{{artist_type}}" not in body:
+                missing.append(key)
             continue
         if "{{artist_type}}" not in body or "{{band_formats}}" not in body:
             missing.append(key)
     assert not missing, f"gig emails with no type/lineup: {missing}"
+
+
+def test_the_per_slot_exemption_is_not_a_way_to_say_nothing():
+    """A template may move the Lineup into its slot block; it may not drop
+    it. Pins that each exempted template's SENDER composes a line-up into
+    those rows, so the exemption cannot become a hole."""
+    from backend.email_templates import TEMPLATES
+    import pathlib
+    root = pathlib.Path(__file__).resolve().parents[1]
+    builders = {
+        "{{slots_table_rows}}": [
+            root / "backend" / "services" / "venue_lineup.py",
+            root / "backend" / "services" / "gig_hold.py",
+        ],
+    }
+    for key, t in TEMPLATES.items():
+        body = t["body"]
+        if "{{slots_table_rows}}" not in body:
+            continue
+        if "{{band_formats}}" in body:
+            continue        # it kept the gig-level row; nothing to prove
+        src = "\n".join(p.read_text() for p in builders["{{slots_table_rows}}"])
+        assert "band_formats" in src, (
+            "%s dropped its Lineup row and no builder of slots_table_rows "
+            "puts one in the rows" % key)
 
 
 def test_the_venue_booking_email_puts_them_under_pay():

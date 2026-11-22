@@ -33,7 +33,23 @@ function check(name, cond, extra) {
   if (cond) console.log('  ok   ' + name);
   else { failures++; console.log('  FAIL ' + name + (extra ? '  -- ' + extra : '')); }
 }
+/* A crash must not be able to print ALL PASS.
+   2026-11-22: a circular `JSON.stringify` in a check's `extra` argument
+   threw after every assertion had passed, so `failures` was 0 and this
+   handler cheerfully printed ALL PASS -- then node exited 1. The suite
+   caught it (it reads the exit code) but a human reading the output would
+   have been told the opposite of the truth. Same lesson as the mutation
+   harness that reported CAUGHT for a test file that did not exist. */
+let crashed = null;
+process.on('uncaughtException', (e) => { crashed = e; process.exitCode = 1; });
+process.on('unhandledRejection', (e) => { crashed = e; process.exitCode = 1; });
 process.on('exit', () => {
+  if (crashed) {
+    console.log('\nCRASHED after ' + failures + ' recorded failure(s): '
+                + (crashed && crashed.stack || crashed));
+    process.exitCode = 1;
+    return;
+  }
   if (failures) { console.log('\n' + failures + ' FAILED'); process.exitCode = 1; }
   else console.log('\nALL PASS');
 });
@@ -284,6 +300,111 @@ async function pressAsk(w, btn) {
           askButtons(w).length === 1
           && /Waiting 2/.test(card(askButtons(w)[0]).textContent),
           askButtons(w).map(b => card(b).textContent.trim()).join(' | '));
+  }
+
+  // ── the Offer Slot confirmation ───────────────────────────────────────
+  // 2026-11-22, the owner: *"Offer Test Artist NewLive Band \u00b7 Solo,
+  // Duo, Tr this slot? ... this modal sucks. make it look like all other
+  // modals on site ... and the text sucks and showing info not needed."*
+  //
+  // Two faults. The name was scraped from the DOM
+  // (`btn.closest('div').parentNode.textContent`) and swept up the row's
+  // axes line with it. And it used `window.confirm`, the browser's own
+  // dialog, while every other confirmation on the site goes through
+  // `gf-modals`.
+  {
+    const w = build();
+    await mount(w, 984, [], [waiting(1)]);
+    openChase(w);
+    const btn = [...panel(w).querySelectorAll('button')]
+      .find(b => /Offer Slot/.test(b.textContent));
+    check('the Offer Slot button exists', !!btn);
+
+    const onclick = btn.getAttribute('onclick') || '';
+    check('the act name is passed to the handler, not scraped from the row',
+          /_gmInvite\(\d+,\d+,\d+,[^,]+,this,'Waiting 1'/.test(onclick),
+          onclick);
+    check('and the slot is named without its parentheses',
+          /,'Slot 1, 7:00 PM'\)/.test(onclick), onclick);
+
+    // Drive it with the site's modal present.
+    let asked = null;
+    w.showConfirm = (title, message, onConfirm, onCancel, opts) => {
+      asked = { title, message, opts };
+      onConfirm();                      // the venue says yes
+    };
+    let confirmed = false;
+    w.confirm = () => { confirmed = true; return false; };
+    await w._gmInvite(20, 984, 401, 9701, btn, 'Waiting 1', 'Slot 1, 7:00 PM');
+
+    check('it uses the site modal, not the browser dialog',
+          !!asked && confirmed === false, JSON.stringify(asked));
+    check('the title names the act and nothing else',
+          asked.title === 'Offer this slot to Waiting 1?', asked.title);
+    check('the act type and line-up are NOT in the text',
+          !/Live Band/.test(asked.message) && !/Solo/.test(asked.message),
+          asked.message);
+    check('it names the slot being offered',
+          /Slot 1, 7:00 PM/.test(asked.message), asked.message);
+    check('and says the one thing the venue has to weigh',
+          /books them/.test(asked.message) && /no un-send/.test(asked.message),
+          asked.message);
+    check('the buttons are labelled for the action',
+          asked.opts.confirmLabel === 'Send Offer'
+          && asked.opts.cancelLabel === 'Not Yet',
+          JSON.stringify(asked.opts));
+    check('and it is toned as a warning, like the other commit-shaped ones',
+          asked.opts.tone === 'warning', JSON.stringify(asked.opts));
+    check('saying yes sends it', w.__posts.length === 1,
+          JSON.stringify(w.__posts));
+  }
+
+  // ── saying no sends nothing ───────────────────────────────────────────
+  {
+    const w = build();
+    await mount(w, 985, [], [waiting(1)]);
+    openChase(w);
+    const btn = [...panel(w).querySelectorAll('button')]
+      .find(b => /Offer Slot/.test(b.textContent));
+    w.showConfirm = () => {};           // the venue never confirms
+    await w._gmInvite(20, 985, 401, 9701, btn, 'Waiting 1', 'Slot 1');
+    check('nothing is sent until the venue confirms', w.__posts.length === 0,
+          JSON.stringify(w.__posts));
+    check('and the button is still usable', btn.disabled === false);
+  }
+
+  // ── a quote in an act's name cannot break the attribute ───────────────
+  {
+    const w = build();
+    await mount(w, 986, [], [waiting(1, { artist_name: "O'Malley \"The\" Band" })]);
+    openChase(w);
+    const btn = [...panel(w).querySelectorAll('button')]
+      .find(b => /Offer Slot/.test(b.textContent));
+    check('a name with quotes still produces a working button', !!btn,
+          'the onclick attribute was broken by the name');
+    /* EXECUTE the attribute, do not just read it. jsdom does not run
+       inline handlers and calling `_gmInvite` directly skips the very
+       thing under test -- an unescaped apostrophe would end the JS string
+       early and break the button in a real browser while every
+       direct-call assertion still passed. (It did: the no-op-escaper
+       mutant survived until this check ran the attribute.) */
+    const src = btn.getAttribute('onclick') || '';
+    let got = null;
+    const run = new Function('window', 'return function () { ' + src + ' };');
+    run({ _gmInvite: function () { got = [...arguments]; } })();
+    /* Not `JSON.stringify(got)`: argument 5 is the handler's `this`,
+       which in a function built from an attribute is the global object --
+       circular, so stringifying it throws. And the `extra` argument is
+       evaluated EAGERLY, so it threw even while the check passed. */
+    check('the onclick attribute parses and carries the name whole',
+          !!got && got[5] === "O'Malley \"The\" Band",
+          got ? String(got[5]) : 'the handler was never called');
+
+    let asked = null;
+    w.showConfirm = (t) => { asked = t; };
+    await w._gmInvite(20, 986, 401, 9701, btn, "O'Malley \"The\" Band", 'Slot 1');
+    check('and the name reaches the dialog intact',
+          /O'Malley/.test(asked || ''), asked);
   }
 
   // ── a draft offers neither button ─────────────────────────────────────

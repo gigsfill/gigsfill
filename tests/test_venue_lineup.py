@@ -1417,11 +1417,16 @@ def test_the_nudge_quotes_the_slot_this_act_would_play(db, aztec,
     db.commit()
     vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], aid)
     v = no_transport[0]["vars"]
-    # No leading "$": the template writes it. See
-    # `test_a_priced_night_keeps_its_dollar_sign` for the rendered mail.
-    assert v["pay"] == "425.00", v["pay"]
-    assert "150" not in v["pay"] and "400" not in v["pay"], v["pay"]
-    assert "9:30 PM" in v["slot_times"], v["slot_times"]
+    rows = v["slots_table_rows"]
+    assert "$425.00" in rows, rows
+    assert "9:30 PM" in rows, rows
+    # ONE row: this act is Full Band, so the Duo/Trio opener is not a slot
+    # it could play and has no business in an email asking whether it can.
+    assert rows.count("<tr>") == 1, rows
+    assert "150" not in rows and "$400" not in rows, rows
+    # And the row carries the line-up of the slot it describes, which is
+    # the whole change -- the old shape named one line-up for the night.
+    assert "Full Band" in rows, rows
 
 
 def test_an_unpriced_night_says_TBD_and_not_dollar_TBD(db, aztec,
@@ -1448,7 +1453,8 @@ def test_an_unpriced_night_says_TBD_and_not_dollar_TBD(db, aztec,
     db.commit()
     vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], aid)
     v = no_transport[0]["vars"]
-    assert v["pay"] == "TBD", v["pay"]
+    assert "TBD" in v["slots_table_rows"], v["slots_table_rows"]
+    assert "$TBD" not in v["slots_table_rows"], v["slots_table_rows"]
     # Stripped BEFORE the render, the way `_dispatch_template` does it:
     # the strip matches the literal "${{pay}}", which does not survive
     # substitution, so doing it afterwards is a no-op that still looks
@@ -1458,7 +1464,10 @@ def test_an_unpriced_night_says_TBD_and_not_dollar_TBD(db, aztec,
             TEMPLATES["venue_availability_nudge"]["body"], v), v)
     assert "$TBD" not in body, body[body.find("$TBD") - 60:
                                     body.find("$TBD") + 20]
-    assert ">TBD<" in body, "the TBD row vanished entirely"
+    # Present, but no longer its own cell -- it sits in the slot's line
+    # beside the time and line-up, so the check is on the word not the
+    # markup around it.
+    assert "TBD" in body, "the unpriced slot says nothing about pay at all"
 
 
 def test_a_priced_night_keeps_its_dollar_sign(db, aztec, no_transport):
@@ -1475,7 +1484,6 @@ def test_a_priced_night_keeps_its_dollar_sign(db, aztec, no_transport):
     db.commit()
     vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], aid)
     v = no_transport[0]["vars"]
-    assert not v["pay"].startswith("$"), v["pay"]
     body = _render(
         strip_dollar_before_tbd(
             TEMPLATES["venue_availability_nudge"]["body"], v), v)
@@ -2269,3 +2277,79 @@ def test_an_invited_act_can_accept_through_the_ordinary_door(db, aztec,
         {"s": aztec["slot_head"]}).mappings().first()
     assert slot["artist_id"] == aid, dict(slot)
     assert slot["status"] != "open", dict(slot)
+
+
+def test_each_slot_carries_its_own_line_and_its_own_lineup(db, aztec,
+                                                           no_transport):
+    """2026-11-22, the owner: *"it shows the two slots and times then for
+    lineup shows slot 1 only. lets make this more useful and show each
+    together, slot time with lineup, then next line slot 2 with its
+    lineup"*.
+
+    The old shape listed every matching slot in ONE Time row and put a
+    single line-up underneath it, from `email_lineup_vars` -- which
+    answers for the gig, not for a slot. On a night whose 7pm set wants a
+    duo and whose 9:30 wants a full band, that is the one thing the act
+    needs to know and the one thing it did not say.
+
+    Driven with an act that matches BOTH slots, because an act matching
+    one cannot tell a merged row from a per-slot row.
+    """
+    import re
+    aid = _nudgeable(db, aztec, artist_id=350, name="Plays Anything",
+                     band_formats="Solo,Duo,Trio,Full Band")
+    db.execute(text("UPDATE gig_slots SET pay = 150 WHERE id = :s"),
+               {"s": aztec["slot_open"]})
+    db.execute(text("UPDATE gig_slots SET pay = 425 WHERE id = :s"),
+               {"s": aztec["slot_head"]})
+    db.commit()
+    vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], aid)
+    rows = no_transport[0]["vars"]["slots_table_rows"]
+
+    cells = re.findall(r"<tr>.*?</tr>", rows, re.S)
+    assert len(cells) == 2, rows
+
+    def _text(c):
+        return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", c)).strip()
+
+    first, second = _text(cells[0]), _text(cells[1])
+    # Each row names its slot, its time, its line-up and its figure, and
+    # the two do not borrow from each other.
+    assert "Slot 1" in first and "Slot 2" in second, (first, second)
+    assert "8:00 PM" in first and "Duo" in first and "$150.00" in first, first
+    assert "9:30 PM" in second and "Full Band" in second \
+        and "$425.00" in second, second
+    assert "Full Band" not in first, (
+        "slot 1 is showing slot 2's line-up, which is the bug")
+    assert "$425" not in first and "$150" not in second, (first, second)
+
+
+def test_the_slot_table_is_not_escaped_into_the_email(db, aztec,
+                                                      no_transport):
+    """A PRE-EXISTING bug this change surfaced.
+
+    `gig_hold._render` HTML-escapes every variable whose key does not end
+    in `_html` / `_url` / `_href`. `slots_table_rows` is a block of `<tr>`s
+    composed in Python, so it was escaped -- and `hold_offer_artist` has
+    used that same variable since it shipped, which means every multi-slot
+    hold offer mailed a literal `&lt;tr&gt;&lt;td ...` block where the
+    slot table belonged.
+
+    Fixed with an explicit key allowlist rather than a `_rows` suffix,
+    because this list is the opt-out from the escaping that exists to stop
+    an artist named `<img src=x onerror=...>` rendering live in a venue's
+    inbox -- so the other half of this test matters as much as the first.
+    """
+    from backend.services.gig_hold import _render
+    aid = _nudgeable(db, aztec, artist_id=351, name="Rows Act")
+    vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], aid)
+    v = no_transport[0]["vars"]
+    out = _render("<table>{{slots_table_rows}}</table>", v)
+    assert "&lt;tr" not in out, out[:200]
+    assert "<tr>" in out, out[:200]
+
+    # And a NAME is still escaped. Same renderer, same call.
+    nasty = _render("<p>{{artist_name}}</p>",
+                    {"artist_name": '<img src=x onerror=alert(1)>'})
+    assert "&lt;img" in nasty, nasty
+    assert "<img" not in nasty, nasty

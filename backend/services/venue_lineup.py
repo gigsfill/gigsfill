@@ -626,47 +626,13 @@ def _nudge_vars(db, gig, act):
     ov_cents = _gp.override_cents(db, gig["venue_id"], act["artist_id"])
 
     slots = _open_slots_matching(db, gig["id"], act["artist_id"])
-    times, pays = [], []
-    multi = len(slots) > 1
-    for sl in slots:
-        srow = dict(sl)
-        span = f"{_fmt_time(srow.get('start_time'))} \u2013 " \
-               f"{_fmt_time(srow.get('end_time'))}"
-        times.append(f"Slot {srow.get('slot_number')}: {span}" if multi
-                     else span)
-        pays.append(_nudge_pay_text(_gp, gig_row, artist_row, srow, ov_cents))
-    if not times:
-        # Should be unreachable -- `nudge_for_availability` refuses an act
-        # that matches nothing -- but an email quoting a blank time is
-        # worse than one quoting the night's own hours.
-        times = [f"{_fmt_time(gig_row.get('start_time'))} \u2013 "
-                 f"{_fmt_time(gig_row.get('end_time'))}"]
-        pays = [_gp.pay_text(gig_row.get("pay"))]
-
-    # Distinct, in the order the slots run. Two slots at the same figure
-    # read as one number; two different ones say both rather than picking
-    # whichever happens to be first.
-    seen, distinct = set(), []
-    for p in pays:
-        if p not in seen:
-            seen.add(p)
-            distinct.append(p)
+    rows = _nudge_slot_rows(db, gig_row, artist_row, slots, ov_cents)
 
     out = {
         "artist_name": act["artist_name"] or "there",
         "venue_name": gig["venue_name"] or "the venue",
         "date": date_display,
-        "slot_times": ", ".join(times),
-        # The template renders `${{pay}}`, which is the platform-wide
-        # convention (`tests/test_pay_tbd.py` pins every template to it),
-        # so the variable must not carry the FIRST dollar sign. A range
-        # keeps its second one, and two distinct slot figures keep the
-        # sign on the second -- `quote_without_leading_sign` strips
-        # exactly one leading character for that reason. `PAY_TBD` has no
-        # sign of its own, and `render_template` is what keeps the
-        # template's "$" off it.
-        "pay": _gp.quote_without_leading_sign(
-            " or ".join(distinct)) if distinct else _gp.PAY_TBD,
+        "slots_table_rows": rows,
         "artist_id": int(act["artist_id"]),
         "gig_id": int(gig["id"]),
     }
@@ -675,6 +641,89 @@ def _nudge_vars(db, gig, act):
     # one act locked in.
     out.update(_gp.email_lineup_vars(db, gig["id"]))
     return out
+
+
+def _nudge_slot_rows(db, gig_row, artist_row, slots, ov_cents):
+    """One `<tr>` per slot: its time, its line-up, its pay.
+
+    2026-11-22, the owner: *"it shows the two slots and times then for
+    lineup shows slot 1 only. lets make this more useful and show each
+    together, slot time with lineup, then next line slot 2 with its
+    lineup"*.
+
+    The old shape listed every matching slot in one Time row and put ONE
+    line-up underneath it, from `email_lineup_vars` -- which answers for
+    the gig, not for a slot. So a two-slot night read as two times
+    followed by a line-up belonging to neither of them in particular.
+    Slots differ in exactly the way that matters here: the 7pm set wants a
+    duo and the 9:30 wants a full band, and that is the whole reason an
+    act is being asked.
+
+    Same `{{slots_table_rows}}` shape `hold_offer_artist` already uses, so
+    the two per-slot emails on this platform read alike -- and
+    `_detail_sequences` in the editor tests already understands that
+    variable as a slot block.
+
+    The line-up named is the SLOT's, falling back to the gig's: a slot
+    that states no line-up is accepting the gig's list, and printing
+    nothing there would read as "no line-up required".
+    """
+    from backend.services import gig_pay as _gp
+    from backend.services.gig_hold import _fmt_time
+    import html as _html
+
+    def _cell(label, value):
+        return (
+            '<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280;'
+            ' vertical-align: top;">' + _html.escape(label) + '</td>'
+            '<td style="padding: 6px 0; font-size: 14px; color: #111827;">'
+            + value + '</td></tr>')
+
+    out = []
+    multi = len(slots or []) > 1
+    for sl in (slots or []):
+        srow = dict(sl)
+        span = (f"{_fmt_time(srow.get('start_time'))} \u2013 "
+                f"{_fmt_time(srow.get('end_time'))}").strip(" \u2013")
+        pay = _nudge_pay_text(_gp, gig_row, artist_row, srow, ov_cents)
+        # The slot's own list, or the gig's when the slot states none.
+        raw = srow.get("band_formats") or gig_row.get("band_formats") or ""
+        lineup = ", ".join(
+            x.strip() for x in str(raw).split(",") if x.strip())
+        bits = [b for b in (span, lineup) if b]
+        body = ('<span style="font-weight: 600;">'
+                + _html.escape(" \u00b7 ".join(bits)) + "</span>")
+        if pay:
+            body += ('<span style="color: #059669; font-weight: 600;"> '
+                     "\u00b7 " + _html.escape(_money(pay)) + "</span>")
+        out.append(_cell(
+            f"Slot {srow.get('slot_number')}" if multi else "Time", body))
+
+    if not out:
+        # Unreachable -- `nudge_for_availability` refuses an act that
+        # matches nothing -- but a blank table is worse than the night's
+        # own hours.
+        span = (f"{_fmt_time(gig_row.get('start_time'))} \u2013 "
+                f"{_fmt_time(gig_row.get('end_time'))}").strip(" \u2013")
+        out.append(_cell("Time", '<span style="font-weight: 600;">'
+                         + _html.escape(span or "To be confirmed")
+                         + "</span>"))
+    return "\n".join(out)
+
+
+def _money(pay_text):
+    """`PAY_TBD` reads as a word, a figure reads as money.
+
+    The template used to write the "$" itself (`${{pay}}`) and
+    `strip_dollar_before_tbd` took it back off for TBD. These rows are
+    built in Python, so the sign goes on here -- and must not go on TBD,
+    which is the whole reason that helper exists.
+    """
+    from backend.services import gig_pay as _gp
+    t = str(pay_text or "").strip()
+    if not t or t == _gp.PAY_TBD:
+        return t or _gp.PAY_TBD
+    return t if t.startswith("$") else "$" + t
 
 
 def _nudge_pay_text(_gp, gig_row, artist_row, slot_row, ov_cents):

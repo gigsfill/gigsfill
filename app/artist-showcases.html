@@ -193,13 +193,26 @@
            screen -- which is what "it takes me to the homepage and I
            can't log in again" was. The literal hrefs here are only the
            fallback for a user whose account somehow has no artist. -->
+      <!-- One header across the three artist pages (2026-11-22):
+           Book Gigs | Artist Profile | Edit Artist Profile | Showcases |
+           Messages, each page omitting the link to itself. `Showcases` is
+           this page, so it is the one left out here.
+
+           No `User Profile` button: `user-dropdown.js` appends a dropdown
+           to this same .header-actions and it already carries "My
+           Profile". Two routes to one page, one of which only some pages
+           had, was most of why these headers looked different. -->
       <a class="btn ghost" id="backBtn" href="/app/user-profile.html">Book Gigs</a>
       <a class="btn ghost" id="artistProfileBtn" href="/app/artist-profile.html" target="_blank">Artist Profile</a>
       <a class="btn ghost" id="artistEditBtn" href="/app/user-profile.html">Edit Artist Profile</a>
-      <a class="btn ghost" href="/app/user-profile.html">User Profile</a>
+      <button class="btn ghost" id="headerMsgBtn" onclick="showRecentMessages()" style="position:relative;display:none;">
+        Messages
+        <span class="msg-unread-badge" style="display:none;position:absolute;top:-4px;right:-4px;background:#ef4444;color:#fff;border-radius:9999px;font-size:0.6rem;font-weight:700;padding:2px 5px;min-width:16px;text-align:center;"></span>
+      </button>
     </div>
   </div>
 </header>
+<script src="/app/static/js/messages.js?v=16"></script>
 <script src="/app/static/js/user-dropdown.js?v=40"></script>
 
 <main class="container sh-wrap">
@@ -459,6 +472,29 @@
       set("backBtn", "/app/artist-book-gigs.html?artist_id=" + id);
       set("artistEditBtn", "/app/artist-edit.html?artist_id=" + id);
       set("artistProfileBtn", "/app/artist-profile.html?artist_id=" + id);
+
+      /* Messages (2026-11-22), part of the one header these three pages
+         share now. The other two read `?artist_id=` off their own URL to
+         decide whether there is an artist to show messages for; THIS page
+         never carries one -- it resolves the artist from /api/me, right
+         here -- so the button is revealed at the point the id first
+         exists. Hidden until then, which is also the honest state for an
+         account with no artist: there is no inbox to open.
+
+         `showRecentMessages` is defined per page in this codebase (three
+         copies already, in each page's init). Defined here for the same
+         reason, and it closes over `id` instead of re-parsing a query
+         string that would always be empty. */
+      window.showRecentMessages = function () {
+        if (typeof window.openInboxModal === "function") {
+          window.openInboxModal({ side: "artist", artistId: id });
+        }
+      };
+      var _msgBtn = document.getElementById("headerMsgBtn");
+      if (_msgBtn) _msgBtn.style.display = "";
+      if (typeof window.startUnreadBadgePolling === "function") {
+        window.startUnreadBadgePolling(30000, { artist_id: id });
+      }
       // The vanity URL when the artist has one, exactly as the other
       // pages do it -- this link is the one an artist sends people.
       if (typeof window.applyVanityToLinks === "function") {
