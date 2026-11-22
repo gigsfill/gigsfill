@@ -2285,6 +2285,11 @@ LINEUP_GATED = {
     # itself, for a single act: it sends a real offer the act can accept,
     # and an accepted offer is a booking the venue is charged for.
     "post_invite",
+    # Asking the roster about several nights at once (2026-11-22). Same
+    # obligation as `post_nudge`, multiplied: it asks a group of acts to
+    # keep dates free for a venue that cannot currently finalize any of
+    # them, and a batch makes that worse rather than better.
+    "post_ask_dates",
 }
 
 LINEUP_UNGATED = {

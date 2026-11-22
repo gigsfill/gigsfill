@@ -904,6 +904,51 @@ TEMPLATES = {
     # `venue_books` venue there is nothing for the artist to book, so the
     # ask is "mark yourself available" and the button goes to their
     # availability calendar, deep-linked to the date.
+    # 2026-11-22. ONE email per artist covering several nights, so a venue
+    # that publishes a year does not send thirty acts three hundred
+    # separate asks -- the owner: *"choose multiple new gigs to send
+    # out?"*, right after the digest had been cut down for the same
+    # reason. `dates_table_rows` is built in Python because the number of
+    # nights is the venue's choice and a repeating block cannot be
+    # expressed in the template language (one re.sub pass, no nesting).
+    # Each row carries its own "I can play this date" link through
+    # `open_gig`, the door the single ask already uses; the button goes to
+    # the whole list via `avail_venue`.
+    "venue_availability_multi_ask": {
+        "subject": "{{venue_name}} asked about {{date_count}} {{date_word}}",
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Which of these can you play?</h1>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}} &mdash; <strong>{{venue_name}}</strong> is building its calendar and asked about you for {{date_count}} {{date_word}}.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin: 0 0 20px 0;">
+<tbody>
+{{dates_table_rows}}
+</tbody>
+</table>
+<p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #6b7280;">{{venue_name}} books its own line-up, so there is nothing to claim &mdash; tell them which nights you can play and they pick who plays each one. Saying yes holds nothing and commits you to nothing.</p>
+<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;tab=calendar&amp;avail_venue={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,\'Helvetica Neue\',Arial,sans-serif;">Mark Your Available Dates</a>
+<p style="margin: 20px 0 0 0; font-size: 13px; color: #9ca3af;">If none of these work, you can ignore this &mdash; nothing happens either way.</p>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px 32px 40px; border-top: 1px solid #eee; font-size: 12px; color: #9ca3af;">You are receiving this because you are a preferred artist at {{venue_name}}. <a href="https://gigsfill.com/app/user-profile.html?tab=email" style="color: #6b7280;">Notification preferences</a></td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>''',
+    },
     "venue_availability_nudge": {
         "subject": "{{venue_name}} asked if you can play {{date}}",
         "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">

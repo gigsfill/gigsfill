@@ -90,7 +90,7 @@ A refusal the venue can see and retry is the recoverable direction here.
 import logging
 from datetime import datetime as _dt, timedelta as _td
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 
 from backend.services.member_availability import (
     COMMITTED_SLOT_STATUSES,
@@ -1395,3 +1395,323 @@ def finalize(db, venue_id, gig_ids=None, artist_ids=None):
         "skipped": skipped,
         "errors": errors,
     }
+
+
+# ── asking the roster about several nights at once ──────────────────────
+#
+# 2026-11-22, the owner, looking at a night nobody had been asked about:
+# *"this is where we need ability to send this out, or choose multiple new
+# gigs to send out?"*
+#
+# `send_availability_nudge` is one act, one night, and its docstring says
+# why that was right: *"nudge everybody is the blast wearing a different
+# hat"*. That reasoning was about reaching STRANGERS, which the blast does
+# and which is switched off at a hand-booking venue. This reaches the
+# venue's own approved roster, which is the set every other gesture here is
+# already scoped to -- so the objection does not apply, and the owner asked
+# for the batch.
+#
+# What the volume forces, though, is the SHAPE. Thirty acts across ten
+# nights is three hundred nudges if each pair gets its own email, and the
+# owner had just had the digest cut down for exactly that reason. So this
+# sends **one email per artist** listing the dates it could play. The
+# claim stays per (gig, artist), because the ledger, the cooldown and
+# `release_nudge` are all per pair and re-deriving them per batch would be
+# a second idempotency rule.
+
+
+def _ask_dates_targets(db, venue_id, gig_ids):
+    """artist_id -> {act, gigs: [(gig_row, slots)]}, from one source.
+
+    `awaiting_reply` per gig, which is the whole point: every gate --
+    banned, already answered, already booked, tombstoned, not preferred,
+    wrong type for this night -- is that function's, so a batch cannot
+    reach somebody the single ask would refuse. An act that fits Friday
+    and not Saturday appears under Friday only.
+    """
+    by_artist = {}
+    for gid in gig_ids:
+        try:
+            rows = awaiting_reply(db, venue_id, gid)
+        except Exception as e:
+            logger.warning("ask_dates: awaiting_reply failed venue=%s "
+                           "gig=%s: %s", venue_id, gid, e)
+            continue
+        gig = db.execute(
+            text("""SELECT g.id, g.venue_id, g.date, g.start_time,
+                           g.end_time, g.pay, g.title, g.artist_type,
+                           g.band_formats, g.pay_solo, g.pay_duo,
+                           g.pay_trio, g.pay_full_band,
+                           v.venue_name
+                      FROM gigs g JOIN venues v ON v.id = g.venue_id
+                     WHERE g.id = :gid"""),
+            {"gid": gid}).mappings().first()
+        if not gig:
+            continue
+        for a in rows:
+            # An act that fits no open slot tonight could not be picked
+            # even if it answered, so asking it is a question with no
+            # possible use. Same test the row's own button makes.
+            if not a.get("matches_a_slot"):
+                continue
+            slot = by_artist.setdefault(
+                int(a["artist_id"]), {"act": a, "gigs": []})
+            slot["gigs"].append((dict(gig), a.get("matching_slots") or []))
+    return by_artist
+
+
+def ask_dates(db, venue_id, gig_ids):
+    """Ask the roster about several nights. One email each.
+
+    Every night is validated the way `nudge_for_availability` validates
+    one: published, open, upcoming, this venue's. A draft is refused
+    rather than skipped quietly -- an artist cannot SEE an unpublished
+    date, so the email would link them to a gig that does not exist for
+    anybody, and the picker greys those out for the same reason.
+
+    The report names every skip. A send that quietly covers eight of ten
+    nights is this feature's worst failure, the same one `finalize`'s
+    report exists to prevent.
+    """
+    ids = []
+    for g in (gig_ids or []):
+        try:
+            ids.append(int(g))
+        except (TypeError, ValueError):
+            raise LineupError(400, "gig_ids must be a list of gig ids.")
+    ids = sorted(set(ids))
+    if not ids:
+        raise LineupError(400, "Pick at least one date to ask about.")
+
+    today = venue_today(db, venue_id).isoformat()
+    rows = db.execute(
+        text("""SELECT id, venue_id, date, status,
+                       COALESCE(is_draft, 0) AS is_draft
+                  FROM gigs
+                 WHERE id IN :ids"""
+             ).bindparams(bindparam("ids", expanding=True)),
+        {"ids": ids}).mappings().all()
+    found = {int(r["id"]): r for r in rows}
+
+    askable, skipped = [], []
+    for gid in ids:
+        r = found.get(gid)
+        if not r:
+            skipped.append({"gig_id": gid, "reason": "that date no longer exists"})
+        elif int(r["venue_id"]) != int(venue_id):
+            # Not "not found": the caller named a gig it does not own, and
+            # saying so is the honest answer to a request we refuse.
+            skipped.append({"gig_id": gid,
+                            "reason": "that date belongs to another venue"})
+        elif int(r["is_draft"] or 0):
+            skipped.append({"gig_id": gid, "date": r["date"],
+                            "reason": "still a draft — publish it first"})
+        elif (r["status"] or "") != "open":
+            skipped.append({"gig_id": gid, "date": r["date"],
+                            "reason": f"this date is {r['status']}"})
+        elif str(r["date"])[:10] < today:
+            skipped.append({"gig_id": gid, "date": r["date"],
+                            "reason": "that date has passed"})
+        else:
+            askable.append(gid)
+
+    if not askable:
+        raise LineupError(
+            409, "None of those dates can be asked about yet. "
+                 + (skipped[0]["reason"] if skipped else ""))
+
+    targets = _ask_dates_targets(db, venue_id, askable)
+    if not targets:
+        raise LineupError(
+            409, "Nobody on your preferred list is waiting to be asked "
+                 "about those dates. Approve some artists first, or they "
+                 "have all answered already.")
+
+    sent, cooling, failed = [], [], []
+    for aid, t in sorted(targets.items()):
+        # Claim per (gig, artist), so the cooldown and `release_nudge`
+        # keep working exactly as they do for the single ask.
+        claimed = []
+        for gig, slots in t["gigs"]:
+            if _claim_nudge(db, venue_id, int(gig["id"]), aid):
+                claimed.append((gig, slots))
+        db.commit()
+        if not claimed:
+            cooling.append({"artist_id": aid,
+                            "artist_name": t["act"]["artist_name"],
+                            "reason": f"asked in the last "
+                                      f"{NUDGE_COOLDOWN_HOURS} hours"})
+            continue
+        try:
+            emails = _nudge_recipients(db, aid)
+            if not emails:
+                raise LineupError(409, "no email address on file")
+            variables = _multi_ask_vars(db, t["act"], claimed)
+            from backend.services.gig_hold import _dispatch_template
+            for to in emails:
+                _dispatch_template(
+                    db, to_email=to,
+                    template_key="venue_availability_multi_ask",
+                    vars=variables)
+            _multi_ask_notification(db, claimed, t["act"])
+            sent.append({"artist_id": aid,
+                         "artist_name": t["act"]["artist_name"],
+                         "date_count": len(claimed),
+                         "emailed": len(emails)})
+        except Exception as e:
+            # Every claim back, for the same reason the single ask gives
+            # one back: a nudge nobody received did not happen, and
+            # holding the slot would lock the venue out for two days.
+            for gig, _s in claimed:
+                release_nudge(db, int(gig["id"]), aid)
+            db.commit()
+            logger.warning("ask_dates: send failed venue=%s artist=%s: %s",
+                           venue_id, aid, e)
+            failed.append({"artist_id": aid,
+                           "artist_name": t["act"]["artist_name"],
+                           "reason": str(getattr(e, "message", e))})
+
+    # Nothing sent and nothing even attempted means every act is inside
+    # its cooldown on every night picked. Returning ok with asked_count 0
+    # would read as the button not working -- the silent no-op this
+    # feature keeps having to avoid. A FAILED send is different and still
+    # returns its report, because the venue needs to see which acts to
+    # retry rather than one sentence replacing the whole list.
+    if not sent and not failed and cooling:
+        raise LineupError(
+            429,
+            "You already asked everyone about "
+            + ("that date" if len(askable) == 1 else "those dates")
+            + f" in the last {NUDGE_COOLDOWN_HOURS} hours. Give them a "
+              "little longer, or pick dates you have not asked about yet.")
+
+    logger.info("[LINEUP] venue=%s ask_dates nights=%d asked=%d cooling=%d "
+                "failed=%d", venue_id, len(askable), len(sent), len(cooling),
+                len(failed))
+    return {
+        "ok": True,
+        "night_count": len(askable),
+        "asked_count": len(sent),
+        "asked": sent,
+        "cooling": cooling,
+        "cooling_count": len(cooling),
+        "failed": failed,
+        "failed_count": len(failed),
+        "skipped": skipped,
+        "skipped_count": len(skipped),
+    }
+
+
+def _multi_ask_vars(db, act, claimed):
+    """What `venue_availability_multi_ask` declares, and only that.
+
+    Every variable the template names is here and every variable here is
+    named by it -- one the sender does not supply mails as a literal
+    `{{tag}}` (CLAUDE.md), and a hint promising one is the same bug seen
+    from the admin side.
+
+    `dates_table_rows` is the body: one block per night, with that night's
+    own slots, line-ups and pay. Built here rather than in the template
+    because the number of nights is the venue's choice, and
+    `email_template_sections_dont_nest` means a repeating block cannot be
+    expressed in the template language at all.
+    """
+    import html as _html
+    from backend.services import gig_pay as _gp
+    from backend.services.gig_hold import _fmt_time
+
+    venue_name = ""
+    venue_id = 0
+    rows = []
+    for gig, slots in claimed:
+        venue_name = venue_name or (gig.get("venue_name") or "A venue")
+        venue_id = venue_id or int(gig.get("venue_id") or 0)
+        try:
+            from backend.services.email_dispatch import format_email_date
+            when = format_email_date(gig["date"])
+        except Exception:
+            when = str(gig.get("date") or "")
+
+        ov_cents = _gp.override_cents(db, int(gig.get("venue_id") or 0),
+                                      int(act["artist_id"]))
+        bits = []
+        for sl in (slots or []):
+            srow = dict(sl)
+            span = (f"{_fmt_time(srow.get('start_time'))} – "
+                    f"{_fmt_time(srow.get('end_time'))}").strip(" –")
+            raw = srow.get("band_formats") or gig.get("band_formats") or ""
+            lineup = ", ".join(x.strip() for x in str(raw).split(",")
+                               if x.strip())
+            pay = _nudge_pay_text(_gp, gig, act, srow, ov_cents)
+            piece = " · ".join([b for b in (span, lineup) if b])
+            if pay:
+                piece += " · " + _money(pay)
+            bits.append(piece)
+        if not bits:
+            span = (f"{_fmt_time(gig.get('start_time'))} – "
+                    f"{_fmt_time(gig.get('end_time'))}").strip(" –")
+            bits = [span or "Time to be confirmed"]
+
+        # Per-date link through `open_gig`, the door the single ask
+        # already uses -- so there is one way in from an email and no new
+        # token to expire. The button below goes to the whole list.
+        href = ("https://gigsfill.com/app/artist-book-gigs.html?artist_id="
+                f"{int(act['artist_id'])}&amp;open_gig={int(gig['id'])}")
+        title = gig.get("title")
+        rows.append(
+            '<tr><td style="padding: 10px 0; border-bottom: 1px solid '
+            '#f3f4f6;">'
+            '<div style="font-size: 15px; font-weight: 600; color: #111827;">'
+            + _html.escape(when)
+            + (' <span style="font-weight: 400; color: #6b7280;">&middot; '
+               + _html.escape(str(title)) + '</span>' if title else '')
+            + '</div>'
+            '<div style="font-size: 13px; color: #4b5563; margin-top: 2px;">'
+            + _html.escape("  |  ".join(bits)) + '</div>'
+            '<a href="' + href + '" style="display:inline-block;'
+            'margin-top:6px;font-size:13px;font-weight:600;color:#06b6d4;'
+            'text-decoration:none;">I can play this date &rarr;</a>'
+            '</td></tr>')
+
+    n = len(claimed)
+    return {
+        "artist_name": act["artist_name"],
+        "artist_id": int(act["artist_id"]),
+        "venue_name": venue_name,
+        "venue_id": venue_id,
+        "date_count": str(n),
+        "date_word": "date" if n == 1 else "dates",
+        "dates_table_rows": "\n".join(rows),
+    }
+
+
+def _multi_ask_notification(db, claimed, act):
+    """One in-app line for the whole batch, not one per night.
+
+    The email is one message; a notification per date would make the
+    Activity Center read as ten separate requests and bury everything
+    else the artist has. Same reason the email was shaped this way.
+    """
+    if not claimed:
+        return
+    gig, _slots = claimed[0]
+    venue = gig.get("venue_name") or "A venue"
+    n = len(claimed)
+    try:
+        from backend.services.notification_service import create_notification
+        from backend.utils import get_all_entity_users
+        title = (f"{venue} asked about {n} date" + ("" if n == 1 else "s"))
+        body = (f"{venue} is building its calendar and asked whether you can "
+                f"play {n} upcoming date" + ("" if n == 1 else "s")
+                + ". Open your calendar and mark the ones you can play.")
+        for u in (get_all_entity_users(db, "artist", act["artist_id"]) or []):
+            create_notification(db, u["user_id"], "availability_nudge",
+                                title, body, gig_id=int(gig["id"]),
+                                venue_id=int(gig["venue_id"]),
+                                artist_id=int(act["artist_id"]))
+        db.commit()
+    except Exception as e:
+        # The email is the channel that matters; a notification failure
+        # must not cost the venue its cooldown slots.
+        logger.warning("multi-ask notification failed artist=%s: %s",
+                       act["artist_id"], e)

@@ -1922,7 +1922,15 @@ _HTML_SAFE_UNESCAPED_SUFFIXES = ("_html", "_url", "_href")
 # fix and is the wrong one: admin can edit these templates, the DB copy is
 # what actually sends, and a stored copy still saying
 # `{{slots_table_rows}}` would render empty.
-_HTML_SAFE_UNESCAPED_KEYS = frozenset({"slots_table_rows"})
+# 2026-11-22: `dates_table_rows` joins it, for `venue_availability_multi_ask`
+# -- one block per NIGHT rather than per slot, same contract. It carries a
+# per-date link and a gig title, and the title is the one interpolated
+# value in it, so `_multi_ask_vars` escapes that itself with `html.escape`
+# before it reaches here. Anything added to this set has to do the same:
+# membership means "this string is already safe", not "escaping is
+# optional".
+_HTML_SAFE_UNESCAPED_KEYS = frozenset({"slots_table_rows",
+                                       "dates_table_rows"})
 
 def _escape_html(s: str) -> str:
     return (str(s)

@@ -8,6 +8,22 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-22k (asking the roster about several nights, one email each):**
+
+  > *"this is where we need ability to send this out, or choose multiple new gigs to send out?"*
+
+  `send_availability_nudge`'s docstring says a batch is *"the blast wearing a different hat"*. That reasoning was about reaching **strangers**, which is the blast's job and is switched off at a hand-booking venue; this reaches the venue's own **approved roster**, the set every gesture in this module is already scoped to. So the objection does not apply — but the volume dictates the shape.
+
+  **One email per artist, not one per (artist, night).** Thirty acts across ten nights would otherwise be three hundred emails, and the digest had just been cut down for exactly that. `ask_dates` groups by artist and `venue_availability_multi_ask` lists that act's dates, each with its own slots, line-ups and pay, each carrying an *"I can play this date"* link through **`open_gig`** — the door the single ask already uses, so there is no new token to expire — plus one button to the whole list through **`avail_venue`**, the deep link built for the digest the same day.
+
+  The **claim stays per (gig, artist)**: the ledger, the 48-hour cooldown and `release_nudge` are all per pair, and re-deriving them per batch would be a second idempotency rule. A send that fails releases **every** claim it took, or a transport blip would lock the venue out of ten nights for two days over emails nobody received. `_ask_dates_targets` reads `awaiting_reply` per gig and nothing else, so banned / already-answered / already-booked / tombstoned / not-preferred / wrong-type-for-this-night are all unreachable for free — a batch cannot reach somebody the single ask would refuse, and an act that fits Friday and not Saturday is asked about Friday only.
+
+  **Every refusal is named.** A draft is skipped with *"publish it first"* rather than silently (an artist cannot see an unpublished date, so the email would link to a gig that does not exist for anybody); all-drafts is a 409; another venue's gig says so rather than reporting as missing. And **all-cooling raises 429** rather than returning `ok` with `asked_count: 0` — found by a test, and it is the silent no-op this feature keeps having to avoid.
+
+  The picker's defaults are the owner's choice: **published nights nobody has been asked about**, pre-ticked. An already-asked night is listed and unticked (re-asking after a few days is legitimate, and a date missing from the list reads as a bug); a draft is listed and un-tickable with *"PUBLISH FIRST"*. `dates_table_rows` joins `_HTML_SAFE_UNESCAPED_KEYS` — and `_multi_ask_vars` escapes the gig title itself, because membership in that set means *"already safe"*, not *"escaping optional"*.
+
+  Eleven mutants, all caught across the service and the picker.
+
 - **2026-11-22j ("not heard from" claimed a question nobody had asked):**
 
   > *"on gig i just created, it is showing ▸ Show the 1 you have not heard from…when no artists have been notified yet"*

@@ -1992,6 +1992,251 @@ def test_flagging_mails_nobody(db, aztec, no_transport):
         "reading the chase list sent mail: %s" % no_transport[sent_before:])
 
 
+# ══ asking the roster about several nights at once ═════════════════════
+#
+# 2026-11-22, the owner: *"this is where we need ability to send this out,
+# or choose multiple new gigs to send out?"*
+#
+# `send_availability_nudge`'s docstring says a batch is "the blast wearing
+# a different hat". That reasoning was about reaching STRANGERS; this
+# reaches the venue's own approved roster, which every gesture in this
+# module is already scoped to. What the volume forces is the SHAPE, and
+# that is the property these tests exist for: ONE email per artist, not
+# one per (artist, night).
+
+
+def test_one_email_per_artist_not_one_per_night(db, aztec, no_transport):
+    """The whole reason this is not a loop over the single ask.
+
+    Two acts across three nights is 2 emails, never 6. The owner had just
+    had the digest cut down for exactly this, and a venue that publishes a
+    year would otherwise send its roster hundreds.
+    """
+    v = aztec["venue"]
+    _silent_act(db, 340, 340, 'Act One')
+    _silent_act(db, 341, 341, 'Act Two')
+    # A third published night, so there are three to ask about.
+    db.execute(text("""
+        INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
+                          status, artist_type, is_multi_slot, is_draft, title)
+        VALUES (902, 900, '2099-06-15', '20:00', '23:00', 400, 'open',
+                'Live Band', 1, 0, 'Third Saturday')"""))
+    db.execute(text("""
+        INSERT INTO gig_slots (id, gig_id, slot_number, start_time, end_time,
+                               pay, status, artist_type, band_formats, styles)
+        VALUES (960, 902, 1, '20:00', '23:00', 400, 'open', 'Live Band',
+                'Full Band', 'Rock')"""))
+    db.commit()
+
+    rep = vl.ask_dates(db, v, [aztec["gig"], 901, 902])
+    assert rep["asked_count"] == 2, rep
+    assert len(no_transport) == 2, [c["to"] for c in no_transport]
+    # And each email covers all three nights for that act.
+    assert sorted(a["date_count"] for a in rep["asked"]) == [3, 3], rep["asked"]
+
+
+def test_every_night_appears_in_the_one_email(db, aztec, no_transport):
+    """The flip side of sending one email: it has to actually name every
+    date, or the acts are asked about nights they never see."""
+    v = aztec["venue"]
+    _silent_act(db, 342, 342, 'Act One')
+    rep = vl.ask_dates(db, v, [aztec["gig"], 901])
+    assert rep["asked_count"] == 1, rep
+    # `no_transport` records the template key and its VARIABLES, not a
+    # rendered body -- the rows are what the sender supplies and the
+    # template only drops them in, so this is where they can be checked.
+    rows = no_transport[0]["vars"]["dates_table_rows"]
+    assert "Jun 01" in rows or "June 1" in rows, rows[:400]
+    assert "Jun 08" in rows or "June 8" in rows, rows[:400]
+    # And a per-date link for each, through the door the single ask uses.
+    assert rows.count("open_gig=") == 2, rows.count("open_gig=")
+    assert no_transport[0]["vars"]["date_count"] == "2", no_transport[0]["vars"]
+
+
+def test_a_draft_is_refused_and_named(db, aztec, no_transport):
+    """An artist cannot SEE an unpublished date, so the email would link
+    them to a gig that does not exist for anybody. Refused rather than
+    skipped silently -- a send that quietly covers eight of ten nights is
+    this feature's worst failure."""
+    v = aztec["venue"]
+    _silent_act(db, 343, 343, 'Act One')
+    db.execute(text("UPDATE gigs SET is_draft = 1 WHERE id = 901"))
+    db.commit()
+    rep = vl.ask_dates(db, v, [aztec["gig"], 901])
+    assert rep["asked_count"] == 1, rep
+    reasons = [s["reason"] for s in rep["skipped"]]
+    assert any("draft" in r for r in reasons), rep["skipped"]
+    # The draft's dates must not be in the email.
+    assert no_transport[0]["vars"]["dates_table_rows"].count("open_gig=") == 1
+    assert no_transport[0]["vars"]["date_count"] == "1"
+
+
+def test_every_night_a_draft_is_a_refusal_not_a_silent_no_op(db, aztec):
+    """All drafts means nothing can be asked, and the venue has to be told
+    why rather than seeing a success with zero sends."""
+    v = aztec["venue"]
+    _silent_act(db, 344, 344, 'Act One')
+    db.execute(text("UPDATE gigs SET is_draft = 1 WHERE id IN (900, 901)"))
+    db.commit()
+    with pytest.raises(vl.LineupError) as e:
+        vl.ask_dates(db, v, [aztec["gig"], 901])
+    assert e.value.status == 409
+    assert "draft" in e.value.message.lower(), e.value.message
+
+
+def test_another_venues_date_is_refused(db, aztec):
+    """Named rather than reported as missing: the caller asked about a gig
+    it does not own, and saying so is the honest answer to a refusal."""
+    v = aztec["venue"]
+    _silent_act(db, 345, 345, 'Act One')
+    db.execute(text("""
+        INSERT INTO venues (id, user_id, venue_name, city, state,
+                            booking_mode)
+        VALUES (905, 300, 'Someone Else', 'Shawnee', 'OK', 'venue_books')"""))
+    db.execute(text("""
+        INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
+                          status, artist_type, is_multi_slot, is_draft)
+        VALUES (906, 905, '2099-07-01', '20:00', '23:00', 400, 'open',
+                'Live Band', 1, 0)"""))
+    db.commit()
+    rep = vl.ask_dates(db, v, [aztec["gig"], 906])
+    assert rep["asked_count"] >= 1
+    assert any("another venue" in s["reason"] for s in rep["skipped"]), \
+        rep["skipped"]
+
+
+def test_the_cooldown_is_still_per_night(db, aztec, no_transport):
+    """The claim stays per (gig, artist) so the ledger, the cooldown and
+    `release_nudge` keep working exactly as they do for the single ask.
+    Asking again immediately re-asks nobody; a NEW night still goes."""
+    v = aztec["venue"]
+    _silent_act(db, 346, 346, 'Act One')
+
+    first = vl.ask_dates(db, v, [aztec["gig"]])
+    assert first["asked_count"] == 1
+    assert len(no_transport) == 1
+
+    # Everyone cooling on every night picked is a refusal, not a success
+    # with zero sends -- which would read as the button not working.
+    with pytest.raises(vl.LineupError) as e:
+        vl.ask_dates(db, v, [aztec["gig"]])
+    assert e.value.status == 429, (e.value.status, e.value.message)
+    assert len(no_transport) == 1, "a second email went out inside the cooldown"
+
+    # A night that has NOT been asked about still goes, in the same breath
+    # as the one that is cooling.
+    second = vl.ask_dates(db, v, [aztec["gig"], 901])
+    assert second["asked_count"] == 1, second
+    assert len(no_transport) == 2
+    assert second["asked"][0]["date_count"] == 1, (
+        "the cooling night was included in the email anyway")
+
+
+def test_an_act_is_only_asked_about_nights_it_fits(db, aztec, no_transport):
+    """`awaiting_reply` is the only gate, so an act that fits Friday and
+    not Saturday is asked about Friday only -- a batch must not reach
+    somebody the single ask would refuse."""
+    v = aztec["venue"]
+    # A DJ: the fixture's slots are all Live Band, so it fits nothing.
+    db.execute(text("""
+        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        VALUES (347, 'D', 'J', 'dj347@t.test', 'h')"""))
+    db.execute(text("""
+        INSERT INTO artists (id, user_id, name, city, state, artist_type)
+        VALUES (347, 347, 'Wrong Type', 'Shawnee', 'OK', 'DJ')"""))
+    from tests.conftest import create_real_table
+    create_real_table(db, "preferred_artists", "venue_artist_bans")
+    db.execute(text("""INSERT INTO preferred_artists
+                          (venue_id, artist_id, status)
+                       VALUES (:v, 347, 'approved')"""), {"v": v})
+    _silent_act(db, 348, 348, 'Right Type')
+    db.commit()
+
+    rep = vl.ask_dates(db, v, [aztec["gig"], 901])
+    asked = {a["artist_id"] for a in rep["asked"]}
+    assert 348 in asked, rep
+    assert 347 not in asked, "a DJ was asked about Live Band slots"
+
+
+def test_a_failed_send_gives_every_claim_back(db, aztec, monkeypatch):
+    """Claim-then-send means a transport failure would otherwise lock the
+    venue out of all those nights for two days over emails nobody got.
+    The single ask releases its one claim; this has to release all of
+    them."""
+    v = aztec["venue"]
+    _silent_act(db, 349, 349, 'Act One')
+
+    import backend.services.gig_hold as gh
+    def _boom(*a, **k):
+        raise RuntimeError("smtp down")
+    monkeypatch.setattr(gh, "_dispatch_template", _boom)
+
+    rep = vl.ask_dates(db, v, [aztec["gig"], 901])
+    assert rep["asked_count"] == 0, rep
+    assert rep["failed_count"] == 1, rep
+
+    # Both claims gone, so a retry once the transport is back really sends.
+    monkeypatch.undo()
+    left = db.execute(text("""
+        SELECT COUNT(*) FROM gig_email_log
+         WHERE notification_key = :k AND gig_id IN (:g1, :g2)"""),
+        {"k": vl.NUDGE_KEY + ":349", "g1": aztec["gig"], "g2": 901}).scalar()
+    assert left == 0, "a failed send kept %s cooldown slot(s)" % left
+
+
+def test_an_empty_pick_is_refused(db, aztec):
+    """Nothing selected is a mistake, not an instruction to mail the whole
+    roster about everything."""
+    with pytest.raises(vl.LineupError) as e:
+        vl.ask_dates(db, aztec["venue"], [])
+    assert e.value.status == 400
+
+
+def test_nobody_to_ask_says_so(db, aztec):
+    """Every roster act has answered, so there is nobody waiting. A
+    success with zero sends would read as the button not working."""
+    with pytest.raises(vl.LineupError) as e:
+        vl.ask_dates(db, aztec["venue"], [aztec["gig"]])
+    assert e.value.status == 409
+    assert "preferred" in e.value.message.lower(), e.value.message
+
+
+def test_the_batch_leaves_one_notification_per_artist(db, aztec,
+                                                      no_transport):
+    """One email, one in-app line. A notification per date would make the
+    Activity Center read as ten separate requests."""
+    v = aztec["venue"]
+    _silent_act(db, 350, 350, 'Act One')
+    vl.ask_dates(db, v, [aztec["gig"], 901])
+    db.commit()
+    n = db.execute(text("""
+        SELECT COUNT(*) FROM notifications
+         WHERE notification_type = 'availability_nudge' AND user_id = 350"""
+    )).scalar()
+    assert n == 1, "%s notifications for one batch" % n
+
+
+def test_the_date_picker_under_node():
+    """Drives tests/js/the_venue_asks_about_several_dates.js.
+
+    The picker's DEFAULTS are the design the owner chose -- published
+    nights nobody has been asked about, pre-ticked; already-asked nights
+    listed but unticked; drafts listed and un-tickable -- and none of that
+    is visible to a Python test. It also pins what the POST carries, since
+    posting every night rather than the ticked ones would mail the roster
+    about dates the venue deliberately left out.
+    """
+    import os
+    import subprocess
+    res = subprocess.run(
+        ["node", os.path.join("tests", "js",
+                              "the_venue_asks_about_several_dates.js")],
+        cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        capture_output=True, text=True, timeout=180)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "FAIL" not in res.stdout, res.stdout
+
+
 def test_the_two_surfaces_function_the_same_under_node():
     """Drives tests/js/the_two_surfaces_function_the_same.js.
 

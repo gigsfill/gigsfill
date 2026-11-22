@@ -37,6 +37,7 @@
     artist_preferred_request:          '{{artist_name}}, {{venue_name}}, {{#venue_books}}/{{#artist_books}} sections',
     artist_preferred_invited:          '{{artist_name}}, {{venue_name}}, {{message}}, {{has_message}}, {{requires_w9}}, {{#venue_books}}/{{#artist_books}} sections',
     venue_availability_nudge:            '{{artist_name}}, {{venue_name}}, {{date}}, {{slots_table_rows}}, {{artist_type}}, {{artist_id}}, {{gig_id}}',
+    venue_availability_multi_ask:        '{{artist_name}}, {{venue_name}}, {{date_count}}, {{date_word}}, {{dates_table_rows}}, {{artist_id}}, {{venue_id}}',
     artist_preferred_approved:         '{{artist_name}}, {{venue_name}}, {{artist_id}}, {{requires_w9}}, {{#venue_books}}/{{#artist_books}} sections',
     artist_preferred_denied:           '{{artist_name}}, {{venue_name}}',
     artist_preferred_revoked:          '{{artist_name}}, {{venue_name}}',

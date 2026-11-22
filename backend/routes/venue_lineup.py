@@ -325,3 +325,43 @@ def post_invite(venue_id: int, data: dict, user=Depends(get_current_user),
         # a rollback here could undo that undo.
         raise _unwrap(e)
     return out
+
+
+@router.post("/api/venues/{venue_id}/lineup/ask-dates")
+def post_ask_dates(venue_id: int, data: dict, user=Depends(get_current_user),
+                   db=Depends(get_db)):
+    """Ask the roster about several nights, one email each.
+
+    2026-11-22, the owner, on a night nobody had been asked about: *"this
+    is where we need ability to send this out, or choose multiple new gigs
+    to send out?"*
+
+    `post_nudge` says it is deliberately NOT a batch, and the reasoning
+    there was about reaching STRANGERS -- which is the blast's job and is
+    switched off at a hand-booking venue. This reaches the venue's own
+    approved roster, the set every gesture in this module is already
+    scoped to, so that objection does not apply.
+
+    What the volume forces is the shape: ONE email per artist listing the
+    dates it could play, not one per (artist, night). Thirty acts across
+    ten nights would otherwise be three hundred emails.
+
+    Gated like `post_nudge`, and for the same reason: asking acts to hold
+    nights this venue cannot finalize is worse than saying nothing.
+    """
+    check_venue_access(db, venue_id, user.id)
+
+    from backend.services.venue_suspension import block_if_suspended
+    block_if_suspended(db, venue_id, action="ask artists about dates")
+
+    gig_ids = (data or {}).get("gig_ids")
+    if not isinstance(gig_ids, list):
+        raise HTTPException(400, "gig_ids must be a list of gig ids.")
+    try:
+        rep = vl.ask_dates(db, venue_id, gig_ids)
+    except vl.LineupError as e:
+        # No rollback: `ask_dates` commits each claim as it goes and
+        # releases its own on a failed send, so there is nothing of ours
+        # left open -- and a rollback here could undo those releases.
+        raise _unwrap(e)
+    return rep

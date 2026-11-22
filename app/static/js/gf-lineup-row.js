@@ -284,6 +284,14 @@
        switched off at a hand-booking venue. So the answer to "there is
        nobody to ask" is to go and approve somebody, and this is the way
        there rather than a sentence telling the venue to find it. */
+    /* The batch ask (2026-11-22, the owner: *"this is where we need
+       ability to send this out, or choose multiple new gigs to send
+       out?"*). One email per artist covering the ticked dates. */
+    askDatesLabel: 'Ask About These Dates',
+    askDatesOpenLabel: 'Ask my artists about several dates',
+    askDatesTitle: 'Email everyone on your preferred list who has not '
+      + 'answered yet. Each act gets ONE email listing the dates it could '
+      + 'play. Nothing is held and nothing is booked.',
     findArtistsLabel: 'Find artists to add \u2192',
     findArtistsTitle: 'Search artists near you and ask them to join your '
       + 'preferred list. Once you approve them they appear here and you '

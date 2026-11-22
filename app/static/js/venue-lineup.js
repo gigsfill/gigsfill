@@ -51,6 +51,9 @@
        gig, because on this screen fifty nights are on the board at once
        and one global flag would open every chase list in the month. */
     chaseOpen: {},
+    /* The batch-ask picker, collapsed by default -- the board's job is
+       still night-by-night picking. */
+    askOpen: false,
   };
 
   /* Same two numbers as the gig modal's roster, deliberately: the owner
@@ -205,6 +208,103 @@
       + 'them will appear here, whether or not anybody has answered yet '
       + '&mdash; though artists can only mark themselves available for '
       + '<strong>published</strong> dates.</p>';
+  }
+
+  /* Ask the roster about several nights at once.
+   *
+   * 2026-11-22, the owner, on a night nobody had been asked about: *"this
+   * is where we need ability to send this out, or choose multiple new
+   * gigs to send out?"*
+   *
+   * Collapsed, because the board's job is still night-by-night picking
+   * and this is a once-in-a-while gesture when a batch of dates goes up.
+   * Pre-ticks exactly the gap -- PUBLISHED nights nobody has been asked
+   * about -- which was his choice over "everything" (which re-asks acts
+   * who already answered and silently loses some to the cooldown) and
+   * over nothing pre-ticked (which on a published year is a lot of
+   * ticking).
+   *
+   * Drafts are listed and NOT tickable: an artist cannot see an
+   * unpublished date, so `ask_dates` refuses one, and showing them greyed
+   * is what tells the venue to publish rather than leaving them wondering
+   * where Tuesday went. */
+  function _askablePicks() {
+    /* Every upcoming night this venue could ask about, with the two
+       facts the picker needs. `anyone_asked` is the server's, read off
+       the chase list rather than re-derived here. */
+    return ((state.avail && state.avail.gigs) || []).map(function (g) {
+      var awaiting = g.awaiting || [];
+      return {
+        gig: g,
+        draft: !!g.is_draft,
+        waiting: awaiting.length,
+        asked: awaiting.some(function (a) { return !!a.anyone_asked; }),
+      };
+    }).filter(function (r) { return r.draft || r.waiting > 0; });
+  }
+
+  function _askPanel() {
+    var T = R().TEXT;
+    var rows = _askablePicks();
+    if (!rows.length) return '';
+    var open = state.askOpen === true;
+    var head = '<button type="button" id="lineupAskToggle" '
+      + 'aria-expanded="' + (open ? 'true' : 'false') + '" '
+      + 'title="' + _esc(T.askDatesTitle) + '" '
+      + 'style="width:100%;' + BTN + 'font-weight:600;text-align:left;'
+      + 'background:transparent;border:1px solid var(--border,#334155);'
+      + 'border-radius:7px;color:var(--text-gray,#94a3b8);cursor:pointer;">'
+      + (open ? '\u25be ' : '\u25b8 ') + _esc(T.askDatesOpenLabel)
+      + '</button>';
+    if (!open) {
+      return '<div style="margin:0 0 10px;">' + head + '</div>';
+    }
+
+    var body = rows.map(function (r) {
+      var g = r.gig;
+      var when = _esc(_fmtDate(g.date))
+        + (g.start_time ? ' <span style="color:var(--text-gray);">'
+            + _esc(_fmtTime(g.start_time)) + '</span>' : '')
+        + (g.title ? ' <span style="color:var(--text-gray);">&middot; '
+            + _esc(g.title) + '</span>' : '');
+      if (r.draft) {
+        return '<label style="display:flex;gap:9px;align-items:center;'
+          + 'padding:5px 2px;opacity:0.55;cursor:not-allowed;">'
+          + '<input type="checkbox" disabled '
+          + 'title="' + _esc(T.draftTitle) + '">'
+          + '<span style="font-size:0.8rem;">' + when
+          + ' <span style="font-weight:700;font-size:0.66rem;'
+          + 'letter-spacing:0.05em;color:var(--warning,#fbbf24);">'
+          + 'DRAFT &middot; PUBLISH FIRST</span></span></label>';
+      }
+      /* Pre-ticked when nobody has been asked about this night, which is
+         the gap the venue came here to close. An already-asked night is
+         listed and unticked rather than hidden: re-asking after a few
+         days is legitimate, and a date missing from the list reads as a
+         bug. */
+      var pre = r.asked ? '' : ' checked';
+      return '<label style="display:flex;gap:9px;align-items:center;'
+        + 'padding:5px 2px;cursor:pointer;">'
+        + '<input type="checkbox" class="lineup-ask-date" '
+        + 'value="' + g.gig_id + '"' + pre + '>'
+        + '<span style="font-size:0.8rem;">' + when
+        + ' <span style="color:var(--text-gray);font-size:0.72rem;">&middot; '
+        + r.waiting + (r.waiting === 1 ? ' could answer' : ' could answer')
+        + (r.asked ? ' &middot; already asked' : '') + '</span></span></label>';
+    }).join('');
+
+    return '<div class="content-card" style="margin:0 0 10px;padding:12px 14px;">'
+      + head
+      + '<p style="margin:10px 0 6px;font-size:0.76rem;line-height:1.5;'
+      + 'color:var(--text-gray,#94a3b8);">Each act gets <strong>one</strong> '
+      + 'email listing the dates it could play \u2014 not one per date. '
+      + 'Nothing is held and nothing is booked.</p>'
+      + '<div style="margin-bottom:8px;">' + body + '</div>'
+      + '<div id="lineupAskStatus" style="font-size:0.75rem;margin:0 0 6px;'
+      + 'min-height:1em;"></div>'
+      + '<button type="button" id="lineupAskSend" class="btn-primary" '
+      + 'style="' + BTN + '">' + _esc(T.askDatesLabel) + '</button>'
+      + '</div>';
   }
 
   function _finalizeBar() {
@@ -808,7 +908,7 @@
           : 'Nobody has marked themselves available yet. Published dates '
             + 'appear to artists on their calendar.')
       + '</p>';
-    host.innerHTML = _finalizeBar() + hint
+    host.innerHTML = _finalizeBar() + _askPanel() + hint
       + gigs.map(function (g) { return _gigCard(g, ix); }).join('');
   }
 
@@ -1061,6 +1161,122 @@
     if (typeof window.switchTab === 'function') window.switchTab('artists');
   }
 
+  /* Send the batch. Confirmed first, because it mails real artists and
+     there is no un-send -- and the dialog names the counts rather than
+     the dates, since the venue has the dates on screen and just ticked
+     them. */
+  async function onAskDates(btn) {
+    var boxes = Array.prototype.slice.call(
+      document.querySelectorAll('.lineup-ask-date'));
+    var ids = boxes.filter(function (b) { return b.checked; })
+      .map(function (b) { return parseInt(b.value, 10) || 0; })
+      .filter(Boolean);
+    var say = function (msg, color) {
+      var el = _el('lineupAskStatus');
+      if (el) {
+        el.textContent = msg || '';
+        el.style.color = color || 'var(--text-gray,#94a3b8)';
+      }
+    };
+    if (!ids.length) {
+      say('Tick at least one date first.', 'var(--danger,#f87171)');
+      return;
+    }
+    /* Who it would reach, counted from the same `awaiting` the picker
+       read -- the server decides again, and this only has to be honest
+       enough for the venue to weigh it. */
+    var acts = {};
+    ((state.avail && state.avail.gigs) || []).forEach(function (g) {
+      if (ids.indexOf(g.gig_id) === -1) return;
+      (g.awaiting || []).forEach(function (a) {
+        if (a.matches_a_slot !== false) acts[a.artist_id] = true;
+      });
+    });
+    var n = Object.keys(acts).length;
+    if (!n) {
+      say('Nobody on your preferred list is waiting to be asked about '
+          + 'those dates.', 'var(--danger,#f87171)');
+      return;
+    }
+
+    var go = async function () {
+      _shutDialog();
+      btn.disabled = true;
+      btn.textContent = 'Sending\u2026';
+      say('Sending\u2026');
+      try {
+        var rep = await window.apiPostSafe(
+          '/api/venues/' + state.venueId + '/lineup/ask-dates',
+          {gig_ids: ids});
+        state.askOpen = false;
+        await load();
+        _askReport(rep);
+      } catch (e) {
+        btn.disabled = false;
+        btn.textContent = R().TEXT.askDatesLabel;
+        say(_msg(e), 'var(--danger,#f87171)');
+      }
+    };
+
+    var msg = 'Email ' + n + (n === 1 ? ' act' : ' acts') + ' about '
+      + ids.length + (ids.length === 1 ? ' date' : ' dates')
+      + '? Each one gets a single email listing the dates it could play. '
+      + 'Nothing is held and nothing is booked, but this cannot be '
+      + 'un-sent.';
+    if (typeof window.showConfirm === 'function') {
+      window.showConfirm('Ask about ' + ids.length
+                         + (ids.length === 1 ? ' date?' : ' dates?'),
+                         msg, go, null,
+                         {tone: 'warning', confirmLabel: 'Send',
+                          cancelLabel: 'Not Yet'});
+      return;
+    }
+    if (window.confirm(msg)) go();
+  }
+
+  /* The report, in the same shape Finalize's uses: the skipped half is
+     the important one. A batch that quietly covers eight of ten nights is
+     this feature's worst failure. */
+  function _askReport(rep) {
+    if (!rep) return;
+    var out = [];
+    var n = rep.asked_count || 0;
+    out.push(n + (n === 1 ? ' act emailed' : ' acts emailed')
+             + ' about ' + (rep.night_count || 0)
+             + ((rep.night_count === 1) ? ' date.' : ' dates.'));
+    (rep.asked || []).forEach(function (a) {
+      out.push(a.artist_name + ' \u2014 ' + a.date_count
+               + (a.date_count === 1 ? ' date.' : ' dates.'));
+    });
+    (rep.cooling || []).forEach(function (c) {
+      out.push('Skipped ' + c.artist_name + ' \u2014 ' + c.reason + '.');
+    });
+    (rep.skipped || []).forEach(function (sk) {
+      out.push('Skipped ' + (sk.date ? _fmtDate(sk.date) : 'a date')
+               + ' \u2014 ' + sk.reason + '.');
+    });
+    (rep.failed || []).forEach(function (f) {
+      out.push('Failed for ' + f.artist_name + '. Try again.');
+    });
+    var host = _el('lineupBody');
+    if (!host) { _say(out.join(' '), 'Ask report'); return; }
+    var box = document.createElement('div');
+    box.id = 'lineupAskReport';
+    var bad = (rep.cooling_count || 0) + (rep.failed_count || 0)
+            + (rep.skipped_count || 0);
+    box.style.cssText = 'margin:0 0 16px;padding:12px 14px;'
+      + 'border-radius:8px;font-size:0.82rem;line-height:1.6;border:1px '
+      + 'solid ' + (bad ? 'var(--warning,#fbbf24)'
+                        : 'var(--success,#34d399)') + ';';
+    box.innerHTML = out.map(_esc).join('<br>');
+    host.insertBefore(box, host.firstChild);
+  }
+
+  function toggleAskPanel() {
+    state.askOpen = !state.askOpen;
+    render();
+  }
+
   function toggleChase(gigId) {
     var k = parseInt(gigId, 10);
     if (!k) return;
@@ -1228,6 +1444,17 @@
       onSendNight(sendNight);
       return;
     }
+    if (t.closest('#lineupAskToggle')) {
+      ev.preventDefault();
+      toggleAskPanel();
+      return;
+    }
+    var askSend = t.closest('#lineupAskSend');
+    if (askSend && !askSend.disabled) {
+      ev.preventDefault();
+      onAskDates(askSend);
+      return;
+    }
     var find = t.closest('.lineup-find-artists');
     if (find) {
       ev.preventDefault();
@@ -1295,6 +1522,11 @@
     onOffer: onOffer,
     onSendNight: onSendNight,
     onFindArtists: onFindArtists,
+    onAskDates: onAskDates,
+    toggleAskPanel: toggleAskPanel,
+    _askPanel: _askPanel,
+    _askablePicks: _askablePicks,
+    _askReport: _askReport,
     _findArtistsRow: _findArtistsRow,
     FIRST: FIRST,
     MORE: MORE,
