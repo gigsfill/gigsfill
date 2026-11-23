@@ -77,6 +77,87 @@
     return h + ':' + m[2] + ' ' + (parseInt(m[1], 10) >= 12 ? 'PM' : 'AM');
   }
 
+  /* How long an offer may stay open, and how to say it.
+   *
+   * Mirrors `venue_lineup.OFFER_WINDOW_CHOICES_HOURS` /
+   * `OFFER_WINDOW_DEFAULT_HOURS` / `MIN_OFFER_WINDOW_HOURS`, and
+   * `tests/js/the_offer_window_is_one_list.js` fails if the two drift --
+   * the same guard the taxonomy lists have, for the same reason: a
+   * choice the dialog offers that the route refuses is a 400 the venue
+   * cannot act on.
+   */
+  var OFFER_WINDOW_CHOICES_HOURS = [24, 48, 72, 168, 336, 720];
+  var OFFER_WINDOW_DEFAULT_HOURS = 168;      // a week
+  var MIN_OFFER_WINDOW_HOURS = 2;
+
+  /* "24 hours", "3 days", "2 weeks" -- one speller, so the selector, the
+     confirmation sentence and the report cannot name the same window
+     differently. */
+  function offerWindowText(hours) {
+    var h = parseInt(hours, 10) || 0;
+    if (h < 24) return h + (h === 1 ? ' hour' : ' hours');
+    var d = Math.round(h / 24);
+    if (d === 7) return '1 week';
+    if (d === 14) return '2 weeks';
+    if (d === 21) return '3 weeks';
+    if (d === 30) return '30 days';
+    return d + (d === 1 ? ' day' : ' days');
+  }
+
+  /* Whole days from today until a venue-local `YYYY-MM-DD`, in the
+     BROWSER's clock.
+
+     Deliberately not the server's: `gigs.date` is venue-local naive text
+     and this droplet runs in UTC, so asking the server would be the
+     three-clocks bug (CLAUDE.md). The venue user's browser is in the
+     venue's timezone far more reliably than the server is -- the same
+     reasoning the unpublished-drafts banner already uses.
+
+     Built field by field rather than `new Date('2026-11-26')`, and the
+     reason is CROSS-BROWSER, not arithmetic: ES5 parsed a date-only
+     string as local time and ES2015 as UTC, and Safari carried the old
+     behavior for years. The explicit form gives one answer everywhere.
+     
+     It is NOT what makes the count right -- `Math.round` is. A UTC
+     misparse shifts the difference by the venue's offset, under half a
+     day, which rounds away; a mutation run swapped the two forms and
+     every assertion still passed, in Pacific, across 400 consecutive
+     days. That rounding is load-bearing for a different reason: a DST
+     boundary inside the span makes the true difference n*24 +/- 1 hour,
+     and without rounding every count across one would be off by one. */
+  function daysUntil(dateStr) {
+    var m = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) return null;
+    var gig = new Date(parseInt(m[1], 10), parseInt(m[2], 10) - 1,
+                       parseInt(m[3], 10));
+    var n = new Date();
+    var today = new Date(n.getFullYear(), n.getMonth(), n.getDate());
+    return Math.round((gig - today) / 86400000);
+  }
+
+  /* The windows that fit before this gig, longest-first cap included.
+     Mirrors `venue_lineup.clamp_offer_window`: the server clamps
+     whatever arrives, and this keeps the dialog from offering a setting
+     that would silently be shortened. */
+  function offerWindowOptions(dateStr) {
+    var days = daysUntil(dateStr);
+    if (days === null) {
+      return { choices: OFFER_WINDOW_CHOICES_HOURS.slice(),
+               capped: false, capHours: null };
+    }
+    var cap = Math.max(MIN_OFFER_WINDOW_HOURS, days * 24);
+    var fits = OFFER_WINDOW_CHOICES_HOURS.filter(function (h) {
+      return h <= cap;
+    });
+    if (!fits.length) {
+      /* A gig today or tomorrow: the cap itself is the only answer. */
+      return { choices: [cap], capped: true, capHours: cap };
+    }
+    return { choices: fits,
+             capped: fits.length < OFFER_WINDOW_CHOICES_HOURS.length,
+             capHours: cap };
+  }
+
   /* "Slot 2 · 9:00 PM" for a dropdown option, and `slotSentence` for the
      same slot inside a confirmation sentence, which must not carry the
      interpunct. Built in one place so the dialog and the option it came
@@ -271,6 +352,50 @@
       + 'line-up, so it could not be picked even if it answered.',
     offerLabel: 'Offer Slot',
     sendNightLabel: 'Send Offers for This Night',
+    /* 2026-11-23, the owner, looking at the old confirmation -- *"Send
+       offers to Test Artist New for this date? Each one gets an email
+       they can accept or decline. This cannot be un-sent."*:
+
+         *"what's this for? Is this the nudge button we talked about?...
+         this text doesn't say what this is for. i guess this let's the
+         artist have the date if they respond? don't like that."*
+
+       Two separate failures. It never said that ACCEPTING IS WHAT
+       BOOKS THEM, which is the only thing the venue needs to know at
+       that moment; and it said nothing about what happens when they do
+       not, which is where the fear came from. An act can only accept
+       the slot this venue picked it for -- `pick` refuses a second act
+       on one slot -- and a decline offers the slot to nobody, because
+       the hold rotation only sees `source='hold'` rows and the acts
+       that were not picked are still `source='availability'`. Both
+       facts are now in the sentence. */
+    sendOffersNote: 'Each act you tick gets an email naming the slot, '
+      + 'the time and the pay. Accepting is what BOOKS them \u2014 the '
+      + 'slot is held for them until the offer runs out. Nobody else can '
+      + 'take it meanwhile, and if they decline or run out of time you '
+      + 'are told and the slot is offered to nobody automatically. This '
+      + 'cannot be un-sent.',
+    sendOffersHeading: 'Send this night\u2019s offers to:',
+    /* 2026-11-23, the owner: *"can we make the timeframe user
+       adjustable? 24 hours is too fast. the user might be ok with 2
+       weeks! if we have it on this offer popup, default to 7 days, but
+       make it editable."* */
+    sendWindowLabel: 'How long do they have to answer?',
+    sendWindowCapNote: 'Shortened to fit \u2014 an offer cannot still be '
+      + 'open after the night it is about.',
+    sendOffersNobody: 'Nothing is picked for this date yet. Pick an act '
+      + 'into a slot first, then send its offer from here.',
+    sendBlockedNote: 'Everyone who could play this night is here. The '
+      + 'greyed names cannot be sent an offer yet \u2014 the reason is '
+      + 'beside each one.',
+    /* The reason beside a name that is shown but cannot be ticked. Same
+       shape as `askRowNofit` / `askRowAsked`, and in this one place for
+       the same reason. */
+    sendRowAvailable: 'marked available \u2014 pick a slot for them first',
+    sendRowNoReply: 'has not answered yet',
+    sendRowReaffirm: 'must confirm again \u2014 this night changed after '
+      + 'they answered',
+    sendRowPlaying: 'already playing this night',
     /* 2026-11-22, the owner: *"or automtick new preferred artists that
        missed initial ask"*. Flagged, not auto-sent, by his choice -- an
        approval silently triggering email is a different promise. */
@@ -457,6 +582,12 @@
     isNewToList: isNewToList,
     chaseToggleLabel: chaseToggleLabel,
     ordinalTitle: ordinalTitle,
+    offerWindowText: offerWindowText,
+    offerWindowOptions: offerWindowOptions,
+    daysUntil: daysUntil,
+    OFFER_WINDOW_CHOICES_HOURS: OFFER_WINDOW_CHOICES_HOURS,
+    OFFER_WINDOW_DEFAULT_HOURS: OFFER_WINDOW_DEFAULT_HOURS,
+    MIN_OFFER_WINDOW_HOURS: MIN_OFFER_WINDOW_HOURS,
     TEXT: TEXT,
   };
 })();

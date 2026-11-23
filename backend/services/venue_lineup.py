@@ -88,7 +88,7 @@ real artist a real offer for a night the venue did not choose them for.
 A refusal the venue can see and retry is the recoverable direction here.
 """
 import logging
-from datetime import datetime as _dt, timedelta as _td
+from datetime import datetime as _dt, timedelta as _td, date as _date
 
 from sqlalchemy import bindparam, text
 
@@ -282,6 +282,63 @@ def roster_for_gig(db, gig_id):
             } for sl in (slots or [])],
         })
     return out
+
+
+# How long an offer stays open, when the venue says.
+#
+# 2026-11-23, the owner: *"24 hours is too fast. the user might be ok
+# with 2 weeks! ... default to 7 days, but make it editable."* So the
+# dialog offers these and pre-selects a week.
+#
+# `hold_offer_window_hours` on `gigs` is NOT where this is written. That
+# column is read by the cancellation-waitlist rotation too (`gig_hold`,
+# four sites), where a 7-day hold per act would mean three weeks to work
+# through three acts. The window a venue picks here belongs to the send,
+# and the send records its result as the row's own `offer_expires_at`,
+# which is what every downstream reader actually uses.
+OFFER_WINDOW_CHOICES_HOURS = (24, 48, 72, 168, 336, 720)
+OFFER_WINDOW_DEFAULT_HOURS = 168          # a week
+#: An offer has to be answerable for SOME time, even for a gig tonight.
+MIN_OFFER_WINDOW_HOURS = 2
+#: Nothing above a month, whatever the caller asks for.
+MAX_OFFER_WINDOW_HOURS = 720
+
+
+def clamp_offer_window(requested_hours, gig_date, venue_today_date,
+                       fallback_hours):
+    """How long this one gig's offer may stay open.
+
+    Returns `(hours, capped_by_gig_date)`.
+
+    The cap is the whole point: an offer that expires AFTER the night it
+    is about leaves the venue holding a slot for an answer that can
+    arrive once the show is over. Computed as whole days between the
+    venue's today and the gig's date -- both plain dates in the venue's
+    own clock, which is the only comparison that is safe here.
+    `gigs.date` is venue-local naive text while `offer_expires_at` is
+    UTC, so subtracting one from the other is exactly the three-clocks
+    bug (CLAUDE.md).
+
+    A gig today gives `days == 0`, which would be a zero-length offer,
+    so the floor applies: a couple of hours is short but answerable, and
+    the venue chose to send on the day.
+    """
+    try:
+        want = int(requested_hours) if requested_hours else int(fallback_hours)
+    except (TypeError, ValueError):
+        want = int(fallback_hours)
+    want = max(MIN_OFFER_WINDOW_HOURS, min(MAX_OFFER_WINDOW_HOURS, want))
+    try:
+        gd = _date.fromisoformat(str(gig_date)[:10])
+    except (TypeError, ValueError):
+        # No readable date: the caller's window stands. `_why_not_sendable`
+        # is what refuses an unusable gig, not this.
+        return want, False
+    days = (gd - venue_today_date).days
+    cap = max(MIN_OFFER_WINDOW_HOURS, days * 24)
+    if want > cap:
+        return cap, True
+    return want, False
 
 
 # How long before a venue may ask the same act about the same night again.
@@ -1319,7 +1376,8 @@ def _drop_invite_row(db, waitlist_id):
         logger.warning("could not undo invite row %s: %s", waitlist_id, e)
 
 
-def finalize(db, venue_id, gig_ids=None, artist_ids=None):
+def finalize(db, venue_id, gig_ids=None, artist_ids=None,
+             window_hours=None):
     """Send the offers for every pick the venue has made. The one moment
     anything goes out.
 
@@ -1340,12 +1398,25 @@ def finalize(db, venue_id, gig_ids=None, artist_ids=None):
     this feature has rather than a parallel copy of it -- the expiry, the
     `hold_status` guard, the accept and decline links, the rotation and
     every notification come from here.
+
+    `window_hours` is how long the offers stay open (2026-11-23, the
+    owner: *"24 hours is too fast. the user might be ok with 2 weeks!"*).
+    Omitted, each gig keeps its own `hold_offer_window_hours` -- so
+    `invite_to_slot` and every caller that predates the setting behave
+    exactly as before. Given, it is clamped PER GIG so an offer cannot
+    outlive the night it is about; `clamp_offer_window` explains why that
+    arithmetic is in the venue's clock. Each sent row reports the window
+    it actually got and whether the gig's date shortened it.
     """
     import secrets
     from backend.services import gig_hold
 
     picks = picks_for_venue(db, venue_id, gig_ids, artist_ids)
-    today_iso = venue_today(db, venue_id).isoformat()
+    # Bound once, in the venue's clock, and reused for both the
+    # past-date refusal and the offer-window clamp (CLAUDE.md: bind the
+    # result rather than asking SQL for the time).
+    today_date = venue_today(db, venue_id)
+    today_iso = today_date.isoformat()
 
     sent, skipped, errors = [], [], []
     touched_gigs = set()
@@ -1358,12 +1429,18 @@ def finalize(db, venue_id, gig_ids=None, artist_ids=None):
             skipped.append({**label, "reason": reason})
             continue
         try:
-            # Window: the gig's own setting, the hold default otherwise.
-            win = db.execute(
+            # Window: what the venue asked for on THIS send, clamped so
+            # the offer cannot expire after the show; the gig's own
+            # setting when the caller named nothing.
+            gig_win = db.execute(
                 text("""SELECT COALESCE(hold_offer_window_hours, 24) AS win
                         FROM gigs WHERE id = :gid"""),
                 {"gid": p["gig_id"]}
             ).scalar() or 24
+            win, capped = clamp_offer_window(
+                window_hours, p["date"], today_date, gig_win)
+            label["window_hours"] = int(win)
+            label["window_capped_by_date"] = bool(capped)
             token = secrets.token_urlsafe(24)
             expires = (_dt.utcnow() + _td(hours=int(win))
                        ).strftime("%Y-%m-%d %H:%M:%S")

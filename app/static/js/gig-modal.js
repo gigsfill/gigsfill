@@ -2213,9 +2213,8 @@ function _availabilityRoster(data, vType) {
  * `onSendNight` is the same call with the same confirmation, because the
  * owner asked for the two surfaces to function the same and this was the
  * one gesture only one of them had. */
-window._gmSendNight = function (venueId, gigId, names, dateText, btn) {
+window._gmSendNight = async function (venueId, gigId, names, dateText, btn) {
   const who = String(names || '').trim();
-  const when = String(dateText || 'this date').trim();
   if (!who) {
     const st0 = document.getElementById('gigRosterStatus');
     if (st0) {
@@ -2224,25 +2223,33 @@ window._gmSendNight = function (venueId, gigId, names, dateText, btn) {
     }
     return;
   }
-  const send = function () {
-    if (btn) { btn.disabled = true; btn.textContent = 'Sending\u2026'; }
-    /* Through `_gmRosterPost`, like Pick and Offer Slot: sending changes
-       what every other row may do, so the panel and the calendar both
-       have to be re-read. */
-    _gmRosterPost('/api/venues/' + (parseInt(venueId, 10) || 0)
-                  + '/lineup/finalize',
-                  { gig_ids: [parseInt(gigId, 10) || 0] },
-                  'Sending this night\u2019s offers');
-  };
-  const msg = 'Send offers to ' + who + ' for ' + when + '? Each one gets '
-    + 'an email they can accept or decline. This cannot be un-sent.';
-  if (typeof window.showConfirm === 'function') {
-    window.showConfirm('Send this night\u2019s offers?', msg, send, null,
-      { tone: 'warning', confirmLabel: 'Send Offers',
-        cancelLabel: 'Not Yet' });
-    return;
-  }
-  if (window.confirm(msg)) send();
+  /* The shared dialog, not a sentence built here.
+
+     2026-11-23, the owner: *"It should have the same functionality as
+     other modal that shows all preferred artists, and show any results
+     next to their name (No Reply) or (Marked as Available), etc...
+     this text doesn't say what this is for."* Both right. The old
+     confirmation named only the picked acts and never said that
+     accepting is what BOOKS them -- so the venue could not tell this
+     button from the nudge. */
+  const data = (_rosterData
+                && parseInt(_rosterData.id, 10) === parseInt(gigId, 10))
+    ? _rosterData : null;
+  if (!data) return;
+  const answer = await _sendOffersDialog(data);
+  if (!answer) return;                        /* cancelled */
+  if (!answer.artist_ids.length) return;      /* every box un-ticked */
+
+  if (btn) { btn.disabled = true; btn.textContent = 'Sending\u2026'; }
+  /* Through `_gmRosterPost`, like Pick and Offer Slot: sending changes
+     what every other row may do, so the panel and the calendar both
+     have to be re-read. */
+  const body = { gig_ids: [parseInt(gigId, 10) || 0],
+                 artist_ids: answer.artist_ids };
+  if (answer.window_hours) body.window_hours = answer.window_hours;
+  _gmRosterPost('/api/venues/' + (parseInt(venueId, 10) || 0)
+                + '/lineup/finalize', body,
+                'Sending this night\u2019s offers');
 };
 
 /* Close whichever gig dialog is actually open.
@@ -2605,6 +2612,260 @@ function _askArtistsDialog(data, askable) {
             style: 'primary', onClick: () => done(ticked()) }] });
   });
 }
+
+/* ── the send-offers dialog ──────────────────────────────────────────
+ *
+ * 2026-11-23, the owner, on the "Send Offers for This Night" button:
+ *
+ *   *"what's this for? Is this the nudge button we talked about? It
+ *   should have the same functionality as other modal that shows all
+ *   preferred artists, and show any results next to their name (No
+ *   Reply) or (Marked as Available), etc... this text doesn't say what
+ *   this is for. i guess this let's the artist have the date if they
+ *   respond? don't like that."*
+ *
+ * and, on keeping the accept step:
+ *
+ *   *"can we make the timeframe user adjustable? 24 hours is too fast.
+ *   the user might be ok with 2 weeks! if we have it on this offer
+ *   popup, default to 7 days, but make it editable."*
+ *
+ * So: the whole line-up for the night, each name carrying its own
+ * state; the picked acts ticked and sendable; a window selector
+ * defaulting to a week; and copy that finally says accepting is what
+ * BOOKS them and that a decline offers the slot to nobody.
+ *
+ * Returns `{artist_ids, window_hours}`, or null on cancel. Both
+ * surfaces call this one function -- the gig modal's `_gmSendNight`
+ * and the Line-up tab's `onSendNight` -- because two confirmations for
+ * one irreversible gesture is how they come to describe it
+ * differently.
+ */
+function _sendRowState(r, kind) {
+  const T = _R().TEXT;
+  if (kind === 'roster') {
+    /* Through `pickState`, never a local `already_on_this_gig` test.
+       `tests/js/the_two_surfaces_function_the_same.js` fails on a
+       restated one and was right to fail on the first draft of this
+       function: a copy of a decision is correct exactly until the real
+       one is tightened (CLAUDE.md, the `flyers.py` gates). */
+    const ps = _R().pickState(r);
+    if (ps.kind === 'booked') return { can: false, why: T.sendRowPlaying };
+    if (ps.kind === 'picked') {
+      /* `finalize` skips a pick whose night changed after the act
+         answered, so offering a tick here would be a silent skip in
+         the report. The test is `needs_reaffirm` ALONE, because that
+         is exactly what `_why_not_sendable` reads
+         (`if p["reaffirm_needed_at"]`) and re-confirming NULLs the
+         column; an extra `&& !reaffirmed_at` would be a second, laxer
+         copy of that rule. */
+      if (r.needs_reaffirm) return { can: false, why: T.sendRowReaffirm };
+      return { can: true,
+               why: 'picked for ' + _R().slotSentence({
+                 slot_number: ps.slotNumber,
+                 start_time: r.picked_slot_start }) };
+    }
+    return { can: false, why: T.sendRowAvailable };
+  }
+  /* Awaiting an answer. `askState` owns the no-fit test, so this reads
+     the same verdict the ask dialog shows for the same act -- and the
+     cooldown is not consulted at all here, because a cooldown silences
+     the ASK and says nothing about sending an offer. */
+  if (_R().askState(r, { draft: false }).kind === 'nofit') {
+    return { can: false, why: T.askRowNofit };
+  }
+  return { can: false, why: T.sendRowNoReply };
+}
+
+function _sendOffersDialog(data) {
+  const T = _R().TEXT;
+  const R = _R();
+  return new Promise((resolve) => {
+    /* The whole night: who answered, then who has not. Each row keeps
+       which feed it came from, because the same artist shape means two
+       different things in the two lists. */
+    const everyone = []
+      .concat((data.availability_roster || []).map(
+        (r) => ({ a: r, kind: 'roster' })))
+      .concat((data.availability_awaiting || []).map(
+        (r) => ({ a: r, kind: 'awaiting' })));
+    const scored = everyone.map((e) => {
+      const st = _sendRowState(e.a, e.kind);
+      return { a: e.a, can: st.can, why: st.why };
+    });
+    /* Sendable first, then the rest in the order the server sent them
+       -- `Array.prototype.sort` is stable. */
+    scored.sort((x, y) => (x.can ? 0 : 1) - (y.can ? 0 : 1));
+    const sendable = scored.filter((e) => e.can);
+    const nobody = !sendable.length;
+
+    const wrap = document.createElement('div');
+
+    const note = document.createElement('p');
+    note.style.cssText = 'margin:0 0 12px 0;line-height:1.55;';
+    note.textContent = nobody ? T.sendOffersNobody : T.sendOffersNote;
+    wrap.appendChild(note);
+
+    /* ── how long they have to answer ── */
+    let winSel = null;
+    const opts = R.offerWindowOptions(data.date);
+    if (!nobody) {
+      const wrapWin = document.createElement('div');
+      wrapWin.style.cssText = 'display:flex;gap:8px;align-items:center;'
+        + 'flex-wrap:wrap;margin:0 0 10px 0;';
+      const lab = document.createElement('label');
+      lab.style.cssText = 'font-size:0.78rem;font-weight:600;';
+      lab.textContent = T.sendWindowLabel;
+      winSel = document.createElement('select');
+      winSel.style.cssText = 'font:inherit;font-size:0.78rem;padding:4px 8px;'
+        + 'border-radius:5px;border:1px solid '
+        + 'var(--border,rgba(255,255,255,0.18));'
+        + 'background:var(--bg-input,rgba(255,255,255,0.04));color:inherit;';
+      opts.choices.forEach((h) => {
+        const op = document.createElement('option');
+        op.value = String(h);
+        op.textContent = R.offerWindowText(h);
+        winSel.appendChild(op);
+      });
+      /* A week when a week fits, otherwise the longest that does --
+         never a value the server would shorten behind the venue's
+         back. */
+      const want = opts.choices.indexOf(R.OFFER_WINDOW_DEFAULT_HOURS) >= 0
+        ? R.OFFER_WINDOW_DEFAULT_HOURS
+        : opts.choices[opts.choices.length - 1];
+      winSel.value = String(want);
+      lab.appendChild(winSel);
+      wrapWin.appendChild(lab);
+      wrap.appendChild(wrapWin);
+      if (opts.capped) {
+        const cap = document.createElement('p');
+        cap.style.cssText = 'margin:-4px 0 10px 0;font-size:0.72rem;'
+          + 'color:var(--text-gray,#94a3b8);line-height:1.5;';
+        cap.textContent = T.sendWindowCapNote;
+        wrap.appendChild(cap);
+      }
+    }
+
+    const head = document.createElement('p');
+    head.style.cssText = 'margin:0 0 8px 0;font-weight:600;';
+    head.textContent = T.sendOffersHeading;
+    if (scored.length) wrap.appendChild(head);
+
+    /* ── Select All / Select None, with a live count ── */
+    let countEl = null;
+    let toggleEl = null;
+    if (!nobody) {
+      const bar = document.createElement('div');
+      bar.style.cssText = 'display:flex;gap:10px;align-items:center;'
+        + 'justify-content:space-between;margin:0 0 6px 0;flex-wrap:wrap;';
+      countEl = document.createElement('span');
+      countEl.style.cssText = 'font-size:0.74rem;'
+        + 'color:var(--text-gray,#94a3b8);';
+      toggleEl = document.createElement('button');
+      toggleEl.type = 'button';
+      toggleEl.style.cssText = 'font:inherit;font-size:0.74rem;'
+        + 'padding:3px 9px;border-radius:5px;cursor:pointer;'
+        + 'border:1px solid var(--border,rgba(255,255,255,0.18));'
+        + 'background:transparent;color:var(--accent-cyan,#06b6d4);';
+      bar.appendChild(countEl);
+      bar.appendChild(toggleEl);
+      wrap.appendChild(bar);
+    }
+
+    const list = document.createElement('div');
+    list.style.cssText = 'max-height:260px;overflow-y:auto;border:1px solid '
+      + 'var(--border,rgba(255,255,255,0.12));border-radius:6px;'
+      + 'padding:6px 8px;';
+    const boxes = [];
+    scored.forEach((e) => {
+      const aid = parseInt(e.a.artist_id, 10) || 0;
+      const row = document.createElement('label');
+      row.style.cssText = 'display:flex;gap:8px;align-items:center;'
+        + 'padding:4px 2px;font-size:0.8rem;'
+        + (e.can ? 'cursor:pointer;' : 'cursor:default;opacity:0.55;');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = e.can;
+      cb.disabled = !e.can;
+      cb.value = String(aid);
+      if (e.can) boxes.push(cb);
+      const nm = document.createElement('span');
+      const where = R.where(e.a);
+      nm.textContent = (e.a.artist_name || 'Artist')
+        + (where ? ' · ' + where : '');
+      row.appendChild(cb);
+      row.appendChild(nm);
+      /* The state beside the name, which is what the owner asked for:
+         *"show any results next to their name (No Reply) or (Marked as
+         Available), etc."* */
+      const why = document.createElement('span');
+      why.style.cssText = 'font-size:0.72rem;'
+        + 'color:var(--text-gray,#94a3b8);';
+      why.textContent = '· ' + e.why;
+      row.appendChild(why);
+      list.appendChild(row);
+    });
+    if (scored.length) {
+      wrap.appendChild(list);
+      const foot = document.createElement('p');
+      foot.style.cssText = 'margin:8px 0 0 0;font-size:0.72rem;'
+        + 'color:var(--text-gray,#94a3b8);line-height:1.5;';
+      foot.textContent = (scored.length > boxes.length)
+        ? T.sendBlockedNote : '';
+      if (foot.textContent) wrap.appendChild(foot);
+    }
+
+    let settled = false;
+    const done = (v) => { if (!settled) { settled = true; resolve(v); } };
+    const ticked = () =>
+      boxes.filter((b) => b.checked).map((b) => Number(b.value));
+
+    const sync = () => {
+      const n = boxes.filter((b) => b.checked).length;
+      if (countEl) {
+        countEl.textContent = n + ' of ' + boxes.length + ' selected';
+      }
+      if (toggleEl) {
+        toggleEl.textContent = (n === boxes.length && n > 0)
+          ? T.selectNoneLabel : T.selectAllLabel;
+      }
+    };
+    boxes.forEach((b) => b.addEventListener('change', sync));
+    if (toggleEl) {
+      toggleEl.addEventListener('click', (ev) => {
+        if (ev && ev.preventDefault) ev.preventDefault();
+        const all = boxes.length > 0 && boxes.every((b) => b.checked);
+        boxes.forEach((b) => { b.checked = !all; });
+        sync();
+      });
+    }
+    sync();
+
+    const answer = () => ({
+      artist_ids: ticked(),
+      window_hours: winSel ? (parseInt(winSel.value, 10) || null) : null,
+    });
+
+    if (typeof window.showConfirm !== 'function') {
+      if (nobody) { window.alert(T.sendOffersNobody); return done(null); }
+      if (!window.confirm(T.sendOffersNote)) return done(null);
+      return done(answer());
+    }
+    window.showConfirm(
+      nobody ? 'Nothing to send yet' : 'Send this night’s offers?',
+      '', null, null,
+      { content: wrap, size: 'md', tone: nobody ? '' : 'warning',
+        buttons: nobody
+          ? [{ text: 'Close', style: 'ghost', onClick: () => done(null) }]
+          : [{ text: 'Not Yet', style: 'ghost', onClick: () => done(null) },
+             { text: 'Send Offers', style: 'primary',
+               onClick: () => done(answer()) }] });
+  });
+}
+
+/* One dialog for both surfaces -- the gig modal's bubble and the
+ * Line-up tab. */
+window.gfSendOffersDialog = _sendOffersDialog;
 
 /* Exported for anything else on the page that needs to know who can be
  * asked about a night -- never a second copy of the rule, which is

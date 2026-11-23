@@ -81,6 +81,12 @@ def get_picks(venue_id: int, user=Depends(get_current_user),
             "slot_start": r["slot_start"], "slot_end": r["slot_end"],
             "slot_status": r["slot_status"],
             "picked_at": r["picked_at"],
+            # 2026-11-23: the Line-up tab's send dialog needs this to
+            # grey a pick `finalize` would skip. `_why_not_sendable`
+            # refuses a pick whose night changed after the act answered,
+            # and without it here that refusal only ever appeared
+            # afterwards, in the skipped half of the report.
+            "needs_reaffirm": bool(r["reaffirm_needed_at"]),
         })
     return {
         "venue_id": venue_id,
@@ -241,7 +247,18 @@ def post_finalize(venue_id: int, data: dict = None,
     """Send the offers. The one call in this feature that reaches a user.
 
     `gig_ids` limits it to some nights; omitted, it finalizes everything
-    picked, which is the *"Finalize Calendar"* button.
+    picked, which is the *"Finalize Calendar"* button. `artist_ids`
+    narrows it further, which is what the confirmation's tick list
+    sends: the venue may have picked four acts and want to offer two of
+    them today.
+
+    `window_hours` is how long the offers stay open (2026-11-23, the
+    owner: *"24 hours is too fast. the user might be ok with 2 weeks!
+    ... default to 7 days, but make it editable"*). Omitted, each gig
+    keeps its own `hold_offer_window_hours`, so nothing that predates
+    the setting changes. `finalize` clamps it per gig so an offer cannot
+    expire after the show, and the report says which rows were
+    shortened.
 
     The report is returned whole, skipped rows included, because a
     Finalize that quietly sends nine of twelve is this feature's worst
@@ -264,7 +281,39 @@ def post_finalize(venue_id: int, data: dict = None,
         if not gig_ids:
             gig_ids = None
 
-    rep = vl.finalize(db, venue_id, gig_ids=gig_ids)
+    # An empty list means "nobody", which `finalize` would read as
+    # "everybody" if it arrived as None -- the same `or None` trap the
+    # gig_ids branch above guards. Distinguished explicitly: a tick list
+    # the venue emptied must send nothing, not everything.
+    artist_ids = (data or {}).get("artist_ids")
+    if artist_ids is not None:
+        try:
+            artist_ids = [int(a) for a in artist_ids]
+        except (TypeError, ValueError):
+            raise HTTPException(400,
+                                "artist_ids must be a list of artist ids.")
+        if not artist_ids:
+            return {"ok": True, "sent": [], "sent_count": 0,
+                    "skipped": [], "skipped_count": 0,
+                    "errors": [], "error_count": 0,
+                    "message": "Nobody was ticked, so no offers were sent."}
+
+    window_hours = (data or {}).get("window_hours")
+    if window_hours is not None:
+        try:
+            window_hours = int(window_hours)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "window_hours must be a whole number "
+                                     "of hours.")
+        if not (vl.MIN_OFFER_WINDOW_HOURS <= window_hours
+                <= vl.MAX_OFFER_WINDOW_HOURS):
+            raise HTTPException(
+                400, f"How long an offer stays open must be between "
+                     f"{vl.MIN_OFFER_WINDOW_HOURS} and "
+                     f"{vl.MAX_OFFER_WINDOW_HOURS} hours.")
+
+    rep = vl.finalize(db, venue_id, gig_ids=gig_ids, artist_ids=artist_ids,
+                      window_hours=window_hours)
     logger.info(f"[LINEUP] venue={venue_id} finalize sent={rep['sent_count']} "
                 f"skipped={rep['skipped_count']} errors={rep['error_count']}")
     return rep

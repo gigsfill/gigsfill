@@ -1114,14 +1114,18 @@
       }
       return;
     }
-    var send = async function () {
+    var send = async function (answer) {
       _shutDialog();
       btn.disabled = true;
       btn.textContent = 'Sending\u2026';
       try {
+        var body = {gig_ids: [gigId]};
+        if (answer && answer.artist_ids) body.artist_ids = answer.artist_ids;
+        if (answer && answer.window_hours) {
+          body.window_hours = answer.window_hours;
+        }
         var rep = await window.apiPostSafe(
-          '/api/venues/' + state.venueId + '/lineup/finalize',
-          {gig_ids: [gigId]});
+          '/api/venues/' + state.venueId + '/lineup/finalize', body);
         await load();
         _report(rep);
       } catch (e) {
@@ -1130,16 +1134,57 @@
         _cardSay(gigId, _msg(e), 'var(--danger,#f87171)');
       }
     };
+
+    /* The SHARED dialog, the same one the gig modal's bubble opens
+     * (2026-11-23). The owner asked for it there -- *"It should have
+     * the same functionality as other modal that shows all preferred
+     * artists, and show any results next to their name (No Reply) or
+     * (Marked as Available), etc."* -- and this surface had its own
+     * sentence saying even less. Two confirmations for one irreversible
+     * gesture is how they come to describe it differently, which is
+     * the thing the two-surfaces rule exists to stop.
+     *
+     * This tab's feeds are shaped differently from the gig modal's, so
+     * they are mapped rather than the dialog being taught a second
+     * shape: `available` + the pick index become the roster, `awaiting`
+     * passes straight through.
+     */
+    if (typeof window.gfSendOffersDialog === 'function') {
+      var roster = (gig.available || []).map(function (a) {
+        var p = ix[gigId + ':' + a.artist_id];
+        var row = {};
+        Object.keys(a).forEach(function (k) { row[k] = a[k]; });
+        row.picked = !!p;
+        row.picked_slot_number = p ? p.slot_number : null;
+        row.picked_slot_start = p ? p.slot_start : null;
+        row.needs_reaffirm = !!(p && p.needs_reaffirm);
+        return row;
+      });
+      window.gfSendOffersDialog({
+        id: gigId, venue_id: state.venueId, date: gig.date,
+        is_draft: !!gig.is_draft,
+        availability_roster: roster,
+        availability_awaiting: gig.awaiting || [],
+      }).then(function (answer) {
+        if (!answer) return;                       /* cancelled */
+        if (!answer.artist_ids.length) return;     /* all un-ticked */
+        send(answer);
+      });
+      return;
+    }
+    /* A page served before that module: the old sentence, which at
+       least names who is affected. Never a dead button. */
     var msg = 'Send offers to ' + names.join(', ') + ' for '
       + _fmtDate(gig.date) + '? Each one gets an email they can accept or '
       + 'decline. This cannot be un-sent.';
     if (typeof window.showConfirm === 'function') {
-      window.showConfirm('Send this night\u2019s offers?', msg, send, null,
+      window.showConfirm('Send this night\u2019s offers?', msg,
+                         function () { send(null); }, null,
                          {tone: 'warning', confirmLabel: 'Send Offers',
                           cancelLabel: 'Not Yet'});
       return;
     }
-    if (window.confirm(msg)) send();
+    if (window.confirm(msg)) send(null);
   }
 
   /* Hand the gig to the Calendar tab's artist search, prefilled.
@@ -1317,8 +1362,7 @@
       + (drafts ? drafts + ' draft '
           + (drafts === 1 ? 'night is' : 'nights are')
           + ' skipped (publish first).\n\n' : '')
-      + 'Each act gets an email they can accept or decline. '
-      + 'This cannot be un-sent.';
+      + R().TEXT.sendOffersNote;
   }
 
   async function onFinalize(btn) {
@@ -1329,12 +1373,20 @@
       return;
     }
     var go = async function () {
+      /* Read BEFORE `_shutDialog`, which removes the node the selector
+         lives in. Reading it after gives `null` and silently sends the
+         gig's own 24 hours -- the owner's complaint, restored by a
+         line's ordering. */
+      var sel = document.getElementById('lineupFinalizeWindow');
+      var hrs = sel ? (parseInt(sel.value, 10) || null) : null;
       _shutDialog();
       btn.disabled = true;
       btn.textContent = 'Sending\u2026';
       try {
+        var body = {};
+        if (hrs) body.window_hours = hrs;
         var rep = await window.apiPostSafe(
-          '/api/venues/' + state.venueId + '/lineup/finalize', {});
+          '/api/venues/' + state.venueId + '/lineup/finalize', body);
         await load();
         _report(rep);
       } catch (e) {
@@ -1343,6 +1395,34 @@
         btn.textContent = 'Finalize Calendar';
       }
     };
+
+    /* How long they have to answer, on the all-nights send as well.
+     *
+     * Every choice is offered here rather than the per-gig filtering the
+     * single-night dialog does: this send spans many dates, and capping
+     * the list by the soonest of them would shorten the offers on nights
+     * months away. The server clamps PER GIG (`clamp_offer_window`), and
+     * the report below names every night that was shortened.
+     */
+    var _winHtml = (function () {
+      var R0 = R();
+      if (!R0 || !R0.OFFER_WINDOW_CHOICES_HOURS) return '';
+      var opts = R0.OFFER_WINDOW_CHOICES_HOURS.map(function (h) {
+        return '<option value="' + h + '"'
+          + (h === R0.OFFER_WINDOW_DEFAULT_HOURS ? ' selected' : '')
+          + '>' + _esc(R0.offerWindowText(h)) + '</option>';
+      }).join('');
+      return '<p style="margin:10px 0 4px;font-size:0.8rem;'
+        + 'font-weight:600;">' + _esc(R0.TEXT.sendWindowLabel)
+        + ' <select id="lineupFinalizeWindow" style="font:inherit;'
+        + 'font-size:0.8rem;padding:3px 7px;border-radius:5px;'
+        + 'border:1px solid var(--border,rgba(255,255,255,0.18));'
+        + 'background:var(--bg-input,rgba(255,255,255,0.04));'
+        + 'color:inherit;">' + opts + '</select></p>'
+        + '<p style="margin:0;font-size:0.72rem;'
+        + 'color:var(--text-gray,#94a3b8);line-height:1.5;">'
+        + _esc(R0.TEXT.sendWindowCapNote) + '</p>';
+    })();
     /* The site's own dialog, not the browser's (2026-11-22, the owner on
        the Offer Slot confirmation: *"make it look like all other modals
        on site, font size color etc"*). This one is a LIST of acts and
@@ -1353,7 +1433,7 @@
     if (typeof window.showStyledModal === 'function') {
       window.showStyledModal(
         'Send these offers?',
-        '<p style="white-space:pre-line;">' + _esc(text) + '</p>',
+        '<p style="white-space:pre-line;">' + _esc(text) + '</p>' + _winHtml,
         [{text: 'Not Yet', style: 'ghost'},
          {text: 'Send Offers', style: 'primary', onClick: go}],
         {tone: 'warning'});
@@ -1381,6 +1461,17 @@
     var out = [];
     out.push(rep.sent_count + (rep.sent_count === 1 ? ' offer sent.'
                                                     : ' offers sent.'));
+    /* A window the gig's own date shortened is reported per night, not
+       swallowed. The venue picked a fortnight; being quietly given two
+       days on the nights that could not take one is the kind of silence
+       this report exists to break. */
+    (rep.sent || []).forEach(function (r) {
+      if (r.window_capped_by_date && r.window_hours) {
+        out.push(r.artist_name + ' on ' + _fmtDate(r.date)
+                 + ' has ' + R().offerWindowText(r.window_hours)
+                 + ' to answer — the night is too close for longer.');
+      }
+    });
     (rep.skipped || []).forEach(function (s) {
       out.push('Skipped ' + s.artist_name + ' on ' + _fmtDate(s.date)
                + ' — ' + s.reason + '.');

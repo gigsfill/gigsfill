@@ -386,6 +386,277 @@ def test_finalize_can_be_limited_to_some_gigs(db, aztec, no_mail):
     assert _rows(db, id=960)[0]["source"] == "availability"
 
 
+# ── how long an offer stays open ─────────────────────────────────────────
+#
+# 2026-11-23, the owner, on keeping the accept step: *"but can we make
+# the timeframe user adjustable? 24 hours is too fast. the user might be
+# ok with 2 weeks! if we have it on this offer popup, default to 7 days,
+# but make it editable, so user can change if they want."*
+#
+# The clamp is not in the request and is the part most worth testing: a
+# 14-day window on a night five days out would leave the venue holding a
+# slot for an answer that can arrive after the show.
+
+
+def _expiry_hours(db, gig_id, artist_id):
+    """Hours from now until that offer expires, as the row stores it.
+
+    `offer_expires_at` is written from `_dt.utcnow()`, so it is read back
+    against the same clock -- the one comparison that is safe here
+    (CLAUDE.md, three clocks).
+    """
+    from datetime import datetime as _dt
+    raw = db.execute(text("""SELECT offer_expires_at FROM gig_waitlist
+                              WHERE gig_id = :g AND artist_id = :a"""),
+                     {"g": gig_id, "a": artist_id}).scalar()
+    assert raw, "no expiry was written"
+    exp = _dt.strptime(str(raw)[:19], "%Y-%m-%d %H:%M:%S")
+    return (exp - _dt.utcnow()).total_seconds() / 3600.0
+
+
+def _move_gig(db, gig_id, venue_id, days_out):
+    """Put a gig `days_out` days from the VENUE's today."""
+    from datetime import timedelta
+    d = vl.venue_today(db, venue_id) + timedelta(days=days_out)
+    db.execute(text("UPDATE gigs SET date = :d WHERE id = :g"),
+               {"d": d.isoformat(), "g": gig_id})
+    db.execute(text("""UPDATE gig_slots SET status = 'open'
+                        WHERE gig_id = :g"""), {"g": gig_id})
+    db.commit()
+    return d
+
+
+def test_without_a_window_the_gig_keeps_its_own(db, aztec, no_mail):
+    """The back-compatible path, and the reason the 7-day default lives
+    in the dialog rather than in `finalize`.
+
+    `invite_to_slot` and the cancellation-waitlist rotation share
+    `gigs.hold_offer_window_hours`; a new default here would have given
+    every act in a rotation chain a week.
+    """
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    db.commit()
+    rep = vl.finalize(db, aztec["venue"])
+    assert rep["sent_count"] == 1, rep
+    assert 23.0 < _expiry_hours(db, aztec["gig"], aztec["head"]) <= 24.0
+    assert rep["sent"][0]["window_hours"] == 24, rep["sent"][0]
+
+
+def test_an_offer_window_the_venue_chose_is_used(db, aztec, no_mail):
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    db.commit()
+    rep = vl.finalize(db, aztec["venue"], window_hours=168)
+    assert rep["sent_count"] == 1, rep
+    got = _expiry_hours(db, aztec["gig"], aztec["head"])
+    assert 167.0 < got <= 168.0, got
+    assert rep["sent"][0]["window_hours"] == 168, rep["sent"][0]
+    assert rep["sent"][0]["window_capped_by_date"] is False, rep["sent"][0]
+    # And it really is longer than the old fixed window, which is the
+    # whole of the owner's complaint.
+    assert got > 24.0
+
+
+def test_an_offer_cannot_outlive_the_show(db, aztec, no_mail):
+    """The clamp. A fortnight to answer about a gig three days away is an
+    offer that can be accepted after the night has passed.
+    """
+    _move_gig(db, aztec["gig"], aztec["venue"], 3)
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    db.commit()
+    rep = vl.finalize(db, aztec["venue"], window_hours=336)   # 14 days
+    assert rep["sent_count"] == 1, rep
+    got = _expiry_hours(db, aztec["gig"], aztec["head"])
+    assert 71.0 < got <= 72.0, got            # three days, not fourteen
+    assert rep["sent"][0]["window_hours"] == 72, rep["sent"][0]
+    # The venue is TOLD it was shortened, rather than quietly given
+    # something other than what it picked.
+    assert rep["sent"][0]["window_capped_by_date"] is True, rep["sent"][0]
+
+
+def test_an_offer_on_the_day_still_has_a_floor(db, aztec, no_mail):
+    """A gig today gives zero whole days, and a zero-length offer is one
+    the act cannot answer at all.
+    """
+    _move_gig(db, aztec["gig"], aztec["venue"], 0)
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    db.commit()
+    rep = vl.finalize(db, aztec["venue"], window_hours=168)
+    assert rep["sent_count"] == 1, rep
+    got = _expiry_hours(db, aztec["gig"], aztec["head"])
+    assert 1.0 < got <= 2.0, got
+    assert rep["sent"][0]["window_hours"] == vl.MIN_OFFER_WINDOW_HOURS
+
+
+def test_the_window_is_clamped_per_gig_not_per_batch(db, aztec, no_mail):
+    """One Finalize across two nights: the near one is shortened and the
+    far one is not. A batch-level clamp would punish every night for the
+    soonest one.
+    """
+    _move_gig(db, aztec["gig"], aztec["venue"], 2)       # near
+    _move_gig(db, aztec["gig2"], aztec["venue"], 60)     # far
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    vl.pick(db, aztec["venue"], aztec["gig2"], aztec["head"],
+            slot_id=aztec["slot2"])
+    db.commit()
+    rep = vl.finalize(db, aztec["venue"], window_hours=336)
+    assert rep["sent_count"] == 2, rep
+    by_gig = {r["gig_id"]: r for r in rep["sent"]}
+    assert by_gig[aztec["gig"]]["window_hours"] == 48
+    assert by_gig[aztec["gig"]]["window_capped_by_date"] is True
+    assert by_gig[aztec["gig2"]]["window_hours"] == 336
+    assert by_gig[aztec["gig2"]]["window_capped_by_date"] is False
+
+
+def test_the_clamp_has_its_own_upper_bound(db, aztec, no_mail):
+    """`clamp_offer_window` caps on its own, not only via the route.
+
+    A mutation run found this untested: the route refuses anything over
+    `MAX_OFFER_WINDOW_HOURS` before the clamp ever sees it, so removing
+    the clamp's `min(MAX, ...)` broke nothing visible -- while
+    `finalize` is a service function with other callers, and one of
+    them passing a silly number would have written a year-long offer.
+    Asserted at BOTH layers for that reason.
+    """
+    # The unit, directly: a distant gig, so only the ceiling can bind.
+    hours, capped = vl.clamp_offer_window(
+        99999, '2099-06-01', vl.venue_today(db, aztec["venue"]), 24)
+    assert hours == vl.MAX_OFFER_WINDOW_HOURS, hours
+
+    # And through `finalize`, which is what any other caller reaches.
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    db.commit()
+    rep = vl.finalize(db, aztec["venue"], window_hours=99999)
+    assert rep["sent_count"] == 1, rep
+    assert rep["sent"][0]["window_hours"] == vl.MAX_OFFER_WINDOW_HOURS, \
+        rep["sent"][0]
+    got = _expiry_hours(db, aztec["gig"], aztec["head"])
+    assert got <= vl.MAX_OFFER_WINDOW_HOURS, got
+
+
+def test_the_clamp_has_its_own_floor(db, aztec, no_mail):
+    """The other end of the same unit: nothing shorter than the floor,
+    whatever a caller asks for.
+    """
+    today = vl.venue_today(db, aztec["venue"])
+    for asked in (0, 1, -10):
+        hours, _ = vl.clamp_offer_window(asked, '2099-06-01', today, 24)
+        # 0 and a negative are falsy/invalid, so the gig's own window
+        # stands; 1 is a real number below the floor and is raised to it.
+        assert hours >= vl.MIN_OFFER_WINDOW_HOURS, (asked, hours)
+
+
+def test_the_choices_the_dialog_offers_are_all_sendable(db, aztec, no_mail):
+    """Every value in `OFFER_WINDOW_CHOICES_HOURS` must be one the route
+    accepts, or the dialog offers a setting that 400s.
+    """
+    for h in vl.OFFER_WINDOW_CHOICES_HOURS:
+        assert vl.MIN_OFFER_WINDOW_HOURS <= h <= vl.MAX_OFFER_WINDOW_HOURS, h
+    assert vl.OFFER_WINDOW_DEFAULT_HOURS in vl.OFFER_WINDOW_CHOICES_HOURS
+    # The owner's two numbers, both reachable.
+    assert 168 in vl.OFFER_WINDOW_CHOICES_HOURS      # "default to 7 days"
+    assert 336 in vl.OFFER_WINDOW_CHOICES_HOURS      # "might be ok with 2 weeks"
+
+
+# ── the route: the tick list, and a window it will not accept ───────────
+
+def _route_finalize(db, aztec, **body):
+    """Call `post_finalize` directly. `Depends` only applies under
+    FastAPI, so the route body is reachable with a stub user -- and this
+    is the layer where `artist_ids` and `window_hours` are parsed, which
+    is the thing under test.
+    """
+    from backend.routes import venue_lineup as vlr
+    return vlr.post_finalize(aztec["venue"], body,
+                             user=types.SimpleNamespace(id=300), db=db)
+
+
+def test_an_emptied_tick_list_sends_nothing(db, aztec, no_mail):
+    """The `or None` trap, which would have been the worst bug in this
+    change: an empty list is falsy, so `(data or {}).get(...) or None`
+    turns "nobody" into None, and None means EVERYBODY to `finalize`.
+    The venue un-ticks all four acts, presses send, and all four are
+    emailed.
+    """
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["open"],
+            slot_id=aztec["slot_open"])
+    db.commit()
+    rep = _route_finalize(db, aztec, artist_ids=[])
+    assert rep["sent_count"] == 0, rep
+    assert no_mail == [], no_mail
+    # And the picks are untouched, so the venue can send them later.
+    still = _rows(db, gig_id=aztec["gig"], source='availability')
+    assert sum(1 for r in still if r["picked_at"]) == 2
+
+
+def test_a_ticked_subset_is_the_only_one_offered(db, aztec, no_mail):
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["open"],
+            slot_id=aztec["slot_open"])
+    db.commit()
+    rep = _route_finalize(db, aztec, artist_ids=[aztec["head"]])
+    assert rep["sent_count"] == 1, rep
+    assert [c["artist_id"] for c in no_mail] == [aztec["head"]]
+    # The un-ticked act keeps its pick and is still sendable.
+    other = db.execute(text("""SELECT source, finalized_at FROM gig_waitlist
+                                WHERE gig_id = :g AND artist_id = :a"""),
+                       {"g": aztec["gig"], "a": aztec["open"]}).mappings().first()
+    assert other["source"] == 'availability' and not other["finalized_at"]
+
+
+def test_the_route_passes_the_window_through(db, aztec, no_mail):
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    db.commit()
+    rep = _route_finalize(db, aztec, window_hours=336)
+    assert rep["sent_count"] == 1, rep
+    got = _expiry_hours(db, aztec["gig"], aztec["head"])
+    assert 335.0 < got <= 336.0, got
+
+
+@pytest.mark.parametrize("bad", [0, 1, 99999, -5])
+def test_a_window_outside_the_bounds_is_refused(db, aztec, no_mail, bad):
+    from fastapi import HTTPException
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    db.commit()
+    with pytest.raises(HTTPException) as e:
+        _route_finalize(db, aztec, window_hours=bad)
+    assert e.value.status_code == 400, e.value.detail
+    assert no_mail == [], "a refused window must send nothing"
+
+
+def test_a_window_that_is_not_a_number_is_refused(db, aztec, no_mail):
+    from fastapi import HTTPException
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    db.commit()
+    with pytest.raises(HTTPException) as e:
+        _route_finalize(db, aztec, window_hours="a fortnight")
+    assert e.value.status_code == 400, e.value.detail
+    assert no_mail == []
+
+
+def test_no_window_through_the_route_is_still_the_gigs_own(db, aztec, no_mail):
+    """A page that has not been reloaded sends no `window_hours`, and
+    must keep behaving exactly as it did.
+    """
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    db.commit()
+    rep = _route_finalize(db, aztec)
+    assert rep["sent_count"] == 1, rep
+    assert 23.0 < _expiry_hours(db, aztec["gig"], aztec["head"]) <= 24.0
+
+
 def test_a_second_finalize_revives_an_exhausted_hold(db, aztec, monkeypatch):
     """The ordinary second move at a hand-booking venue, and it used to end
     in an offer nobody could accept.
@@ -3006,6 +3277,63 @@ def test_the_modal_asks_in_place_under_node():
     import subprocess
     res = subprocess.run(
         ["node", os.path.join("tests", "js", "the_modal_asks_in_place.js")],
+        cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        capture_output=True, text=True, timeout=180)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "FAIL" not in res.stdout, res.stdout
+    assert "ALL PASS" in res.stdout, res.stdout
+
+
+def test_the_send_offers_dialog_says_what_it_does_under_node():
+    """Drives tests/js/the_send_offers_dialog_says_what_it_does.js.
+
+    2026-11-23, the owner, on "Send Offers for This Night": *"what's
+    this for? Is this the nudge button we talked about? It should have
+    the same functionality as other modal that shows all preferred
+    artists, and show any results next to their name (No Reply) or
+    (Marked as Available), etc... this text doesn't say what this is
+    for. i guess this let's the artist have the date if they respond?
+    don't like that."*
+
+    The fear came from a confirmation that never said what happens when
+    an act does NOT accept. An act can only accept the slot this venue
+    picked it for (`pick` refuses a second act on one slot), and a
+    decline offers the slot to nobody: `send_next_hold_offer` filters
+    `source = 'hold'`, and the acts that were not picked are still
+    `source = 'availability'`. Both are copy now, and the suite fails if
+    either sentence goes missing.
+
+    Also the window selector (*"24 hours is too fast. the user might be
+    ok with 2 weeks!"*), defaulting to a week and capped per night so an
+    offer cannot still be open after the show.
+    """
+    import os
+    import subprocess
+    res = subprocess.run(
+        ["node", os.path.join("tests", "js",
+                              "the_send_offers_dialog_says_what_it_does.js")],
+        cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        capture_output=True, text=True, timeout=180)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "FAIL" not in res.stdout, res.stdout
+    assert "ALL PASS" in res.stdout, res.stdout
+
+
+def test_the_offer_window_is_one_list_under_node():
+    """Drives tests/js/the_offer_window_is_one_list.js.
+
+    The offer-window choices live in `venue_lineup` and in
+    `gf-lineup-row.js`, and drift between them is not cosmetic: the
+    route validates against the Python bounds, so a choice only the
+    dialog knows about is a 400 the venue cannot act on, and a Python
+    bound the dialog does not know about is a setting it can never
+    reach. The same guard the taxonomy lists have.
+    """
+    import os
+    import subprocess
+    res = subprocess.run(
+        ["node", os.path.join("tests", "js",
+                              "the_offer_window_is_one_list.js")],
         cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
         capture_output=True, text=True, timeout=180)
     assert res.returncode == 0, res.stdout + res.stderr
