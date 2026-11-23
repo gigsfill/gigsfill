@@ -1838,6 +1838,12 @@ function _availabilityBtn(data) {
    * a cached older modal-data payload. */
   const _av = data.availability_status || {};
   const already = !!(_av.declared || (data.waitlist_status || {}).on_waitlist);
+  /* The venue changed this night after the act answered, so the answer
+   * on file is about a different night (2026-11-23). Until they answer
+   * again `finalize` refuses the pick, so the modal has to ASK -- a
+   * greyed-out "you responded" here would leave the act unable to
+   * resolve a state that is blocking the venue. */
+  const _needsReaffirm = already && !!_av.needs_reaffirm;
   const multi = openBookable.length > 1;
   /* The no-open-slots guard applies to the OFFER, never to the withdrawal.
      It used to sit at the top of this function, which meant a venue that
@@ -1848,6 +1854,20 @@ function _availabilityBtn(data) {
   if (!already && !openBookable.length) return '';
   const gigId = parseInt(data.id, 10) || 0;
   const viewerId = parseInt(data.viewer_id, 10) || 0;
+  if (_needsReaffirm) {
+    /* Two buttons, both plain words: the owner is color-blind, so green
+       and red carry nothing on their own here. */
+    return `<button class="_gig-btn _gig-btn-primary" id="gmStillAvailBtn"
+      title="Confirm you can still play this date now the venue has changed it."
+      onclick="window._gmReaffirm(${gigId},${viewerId},1)">
+      I'm Still Available
+    </button>
+    <button class="_gig-btn _gig-btn-danger" id="gmCantPlayBtn"
+      title="Tell the venue the change does not work for you. You come off this date and they are told, so they can pick somebody else."
+      onclick="window._gmReaffirm(${gigId},${viewerId},0)">
+      No, Can't play now
+    </button>`;
+  }
   if (already) {
     /* 2026-11-21, the owner: *"the artist needs to be able to mark this as
      * UnAvailable also. So, maybe instead of blackening out the I'm
@@ -1876,6 +1896,47 @@ function _availabilityBtn(data) {
     I'm Available${multi ? ' This Date' : ''}
   </button>`;
 }
+
+/* The act's answer to a changed night, from inside the modal.
+ *
+ * Same decision as the email's two links -- `venue_lineup.reaffirm` owns
+ * the rules and both doors are thin. Declared at module scope, not inside
+ * a renderer: an inline `onclick` fires against `window`, and a
+ * column-0 assignment nested in a render function is defined only after
+ * that function has run (2026-11-23, the two dead invite buttons).
+ */
+window._gmReaffirm = async function (gigId, artistId, stillOk) {
+  const still = !!Number(stillOk);
+  try {
+    const res = await fetch(
+      `/api/gigs/${gigId}/availability/reaffirm?artist_id=${artistId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ still_available: still })
+      });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.detail || ('HTTP ' + res.status));
+    try { window._gmClose && window._gmClose(); } catch (e) {}
+    const vm = document.getElementById('gigModal');
+    if (vm) vm.classList.add('hidden');
+    if (window.showSuccessModal) {
+      window.showSuccessModal(still ? 'Still Available' : 'Thanks for telling them',
+                              body.message || 'Saved.');
+    }
+    /* Repaint: the bubble's own state changed either way -- the pick is
+       live again, or the night is back to Open. */
+    if (typeof window._abgRefreshCalendar === 'function') {
+      try { await window._abgRefreshCalendar(); } catch (e) {}
+    } else if (typeof window.location !== 'undefined') {
+      window.location.reload();
+    }
+  } catch (e) {
+    if (window.showErrorModal) {
+      window.showErrorModal('Could not save that', String(e.message || e));
+    }
+  }
+};
 
 /* The venue's own roster for one night: who answered, and who it has
  * picked so far.

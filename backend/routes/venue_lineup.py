@@ -357,8 +357,14 @@ def post_ask_dates(venue_id: int, data: dict, user=Depends(get_current_user),
     gig_ids = (data or {}).get("gig_ids")
     if not isinstance(gig_ids, list):
         raise HTTPException(400, "gig_ids must be a list of gig ids.")
+    # 2026-11-23: optional, and absent means "everyone awaiting", which is
+    # what every existing caller sends. Present means the venue ticked a
+    # subset in the Publish All dialog.
+    artist_ids = (data or {}).get("artist_ids")
+    if artist_ids is not None and not isinstance(artist_ids, list):
+        raise HTTPException(400, "artist_ids must be a list of artist ids.")
     try:
-        rep = vl.ask_dates(db, venue_id, gig_ids)
+        rep = vl.ask_dates(db, venue_id, gig_ids, artist_ids=artist_ids)
     except vl.LineupError as e:
         # No rollback: `ask_dates` commits each claim as it goes and
         # releases its own on a failed send, so there is nothing of ours

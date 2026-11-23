@@ -642,7 +642,7 @@ def get_gig_modal_data(
         # artist has been told, so the modal says only that they answered.
         try:
             _av = db.execute(text("""
-                SELECT id, picked_at, created_at
+                SELECT id, picked_at, created_at, reaffirm_needed_at
                   FROM gig_waitlist
                  WHERE gig_id = :gid AND artist_id = :aid
                    AND source = 'availability'
@@ -654,6 +654,20 @@ def get_gig_modal_data(
                     "declared": True,
                     "declared_at": str(_av["created_at"]) if _av["created_at"] else None,
                     "picked": bool(_av["picked_at"]),
+                    # 2026-11-23: the venue changed this night after the
+                    # act answered, so the modal asks again rather than
+                    # showing the usual button. The owner: *"they can
+                    # answer directly from email or in the gig modal on
+                    # the calendar, the Im Available button should show Im
+                    # Still Available, or No, Cant play now."*
+                    #
+                    # SELECTED as well as read -- a filter reading a
+                    # column its query never selected looks perfectly
+                    # correct and answers None, which here would mean
+                    # "nothing to confirm" and hide the question entirely
+                    # (CLAUDE.md, and `tests/test_repertoire.py` exists
+                    # for that exact trap).
+                    "needs_reaffirm": bool(_av["reaffirm_needed_at"]),
                 }
         except Exception as _ae:
             logger.warning("availability_status lookup failed for gig %s "

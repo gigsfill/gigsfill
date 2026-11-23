@@ -210,6 +210,7 @@ def roster_for_gig(db, gig_id):
         text(f"""
             SELECT w.id AS waitlist_id, w.artist_id, w.created_at,
                    w.picked_at, w.picked_slot_id,
+                   w.reaffirm_needed_at, w.reaffirmed_at,
                    a.name AS artist_name, a.artist_type, a.band_formats,
                    a.repertoire, a.styles, a.tribute_to,
                    a.city, a.state,
@@ -263,6 +264,12 @@ def roster_for_gig(db, gig_id):
             "already_on_this_gig": bool(r["already_on_this_gig"]),
             "declared_at": str(r["created_at"]) if r["created_at"] else None,
             "picked": bool(r["picked_at"]),
+            # 2026-11-23: the venue changed this night after the act
+            # answered, and the act has not answered again. The board
+            # shows the pick as unconfirmed and `finalize` refuses it.
+            "needs_reaffirm": bool(r["reaffirm_needed_at"]),
+            "reaffirmed_at": (str(r["reaffirmed_at"])
+                              if r["reaffirmed_at"] else None),
             "picked_slot_id": r["picked_slot_id"],
             "picked_slot_number": r["picked_slot_number"],
             "picked_slot_start": r["picked_slot_start"],
@@ -889,6 +896,7 @@ def picks_for_venue(db, venue_id, gig_ids=None, artist_ids=None):
         text(f"""
             SELECT w.id AS waitlist_id, w.gig_id, w.artist_id,
                    w.picked_at, w.picked_slot_id,
+                   w.reaffirm_needed_at,
                    g.date, g.start_time, g.title,
                    COALESCE(g.is_draft, 0) AS is_draft,
                    g.status AS gig_status,
@@ -1139,6 +1147,18 @@ def _why_not_sendable(db, p, today_iso, venue_id=None):
         # withhold an offer the venue has decided to send.
         logger.warning("_why_not_sendable: member lookup failed gig=%s "
                        "artist=%s: %s", p["gig_id"], p["artist_id"], e)
+    # 2026-11-23. The venue changed the night after this act answered, so
+    # the answer is about a different night until they say otherwise. The
+    # owner's rule: *"i think we should make them choose yes the change is
+    # fine they can still play, or no now they cant play."* Silence is not
+    # consent here -- sending the offer anyway is how an act gets booked
+    # for hours it never agreed to, which is the whole reason the change
+    # notice exists. Named rather than filtered, like every skip in this
+    # function: a row that vanishes from Finalize leaves the venue
+    # believing it sent something it did not.
+    if p["reaffirm_needed_at"]:
+        return ("they have not confirmed they can still play since you "
+                "changed that night")
     if not p["picked_slot_id"]:
         return "no slot was recorded for the pick"
     if (p["slot_status"] or "") != "open":
@@ -1510,8 +1530,16 @@ def _ask_dates_targets(db, venue_id, gig_ids):
     return by_artist
 
 
-def ask_dates(db, venue_id, gig_ids):
+def ask_dates(db, venue_id, gig_ids, artist_ids=None):
     """Ask the roster about several nights. One email each.
+
+    `artist_ids` narrows WHO is asked, not what they are asked about.
+    2026-11-23, the owner, on the Publish All modal: *"so user can choose
+    to send an email to all or whomever they choose from the list"*. The
+    filter is applied to `_ask_dates_targets`' result rather than inside
+    it, so every gate still comes from `awaiting_reply` and a named
+    artist cannot be reached here that the single ask would refuse --
+    naming somebody is a narrowing, never a licence.
 
     Every night is validated the way `nudge_for_availability` validates
     one: published, open, upcoming, this venue's. A draft is refused
@@ -1532,6 +1560,18 @@ def ask_dates(db, venue_id, gig_ids):
     ids = sorted(set(ids))
     if not ids:
         raise LineupError(400, "Pick at least one date to ask about.")
+
+    wanted = None
+    if artist_ids is not None:
+        wanted = set()
+        for a in (artist_ids or []):
+            try:
+                wanted.add(int(a))
+            except (TypeError, ValueError):
+                raise LineupError(400,
+                                  "artist_ids must be a list of artist ids.")
+        if not wanted:
+            raise LineupError(400, "Pick at least one artist to ask.")
 
     today = venue_today(db, venue_id).isoformat()
     rows = db.execute(
@@ -1576,6 +1616,22 @@ def ask_dates(db, venue_id, gig_ids):
             409, "Nobody on your preferred list is waiting to be asked "
                  "about those dates. Approve some artists first, or they "
                  "have all answered already.")
+    if wanted is not None:
+        # Narrowing only. An id the venue named that `awaiting_reply` did
+        # not return is dropped here rather than reached, and said so --
+        # the alternative is a send that quietly covers three of the five
+        # acts the venue ticked, which is this feature's worst failure
+        # shape (see `finalize`'s report).
+        missing = sorted(wanted - set(targets))
+        targets = {a: t for a, t in targets.items() if a in wanted}
+        if not targets:
+            raise LineupError(
+                409, "None of the artists you picked can be asked about "
+                     "those dates -- they may have answered already, be "
+                     "booked on them, or not match what any night needs.")
+        for aid in missing:
+            skipped.append({"artist_id": aid,
+                            "reason": "not waiting on any of those dates"})
 
     sent, cooling, failed = [], [], []
     for aid, t in sorted(targets.items()):
@@ -1951,7 +2007,28 @@ def _notify_availability_of_edit(db, gig_id, before):
 
     from backend.services.gig_hold import _dispatch_template
     sent = []
-    for act in roster_for_gig(db, gig_id):
+    # 2026-11-23, the owner: *"every act who said yes is marked stale...
+    # only if nobody is selected for gig by user. if artist is already
+    # picked, and user edits gig, only notify the artist that is
+    # selected."*
+    #
+    # Right, and it is the difference between a notice and noise: once the
+    # venue has decided, the acts it did not pick are not playing that
+    # night and have nothing to re-confirm. Only when NOBODY is picked is
+    # the whole hand-raised list still in the running.
+    #
+    # Note what this leaves deliberately un-flagged: an unpicked act's
+    # answer is now about the old hours, and nobody asks them. That is
+    # safe because of where consent is taken -- *"if they say no, the user
+    # will pick another artist then theyll be notified with new edit gig
+    # data"*. Finalize sends that act an OFFER carrying the night's
+    # current time, which they accept or decline. The re-confirm exists
+    # for the act the venue has already settled on, because that is the
+    # one whose silence would otherwise read as agreement.
+    _roster = [a for a in roster_for_gig(db, gig_id)
+               if not a.get("already_on_this_gig")]
+    _picked = [a for a in _roster if a.get("picked")]
+    for act in (_picked or _roster):
         if act.get("already_on_this_gig"):
             # Booked on the night by some other door. They are not waiting
             # on an answer, and a booked act's edit email is
@@ -1971,8 +2048,15 @@ def _notify_availability_of_edit(db, gig_id, before):
         emails = _nudge_recipients(db, act["artist_id"])
         if not emails:
             continue
+        # The answer this act gave was about a DIFFERENT night, so it is
+        # stale until they say otherwise (2026-11-23). Stamped before the
+        # send: the mail carries the two links, and a mail that went out
+        # against an unstamped row would hand the act buttons the server
+        # would then refuse.
+        mark_needs_reaffirm(db, gig_id, int(act["artist_id"]))
         variables = _nudge_vars(db, dict(gig), act)
         variables["what_changed"] = what
+        variables.update(reaffirm_links(gig_id, int(act["artist_id"])))
         for to in emails:
             _dispatch_template(db, to_email=to,
                                template_key="venue_availability_changed",
@@ -2030,3 +2114,315 @@ def notify_availability_of_edits(db, befores):
         total += int(notify_availability_of_edit(db, gid, before)
                      .get("notified") or 0)
     return {"notified": total}
+
+
+# ── a pick survives the slot being rewritten ────────────────────────────
+#
+# 2026-11-23, the owner: *"venue calendar, when picking artists for gigs,
+# after choosing, the calendar gig bubble still says Open and green."*
+#
+# The calendar was right. `picked_slot_id` pointed at a slot row that no
+# longer existed: gig 776's pick named slot 1094 while the gig's slots
+# were 1101 and 1102. `update_gig` DELETEs every open slot and re-INSERTs
+# it on every save (the renumber-by-start_time pass needs them rebuilt),
+# so a pick made before any later edit of that night dangles -- the name
+# vanishes from the bubble, `roster_for_gig` stops reporting the pick, and
+# Finalize would skip it with "no slot was recorded for the pick".
+#
+# Silent, and it looked like the pick had never been stored. One live row
+# was in that state when this was found, on a venue actively using the
+# feature.
+#
+# Re-pointed by **slot_number**, which is the only stable handle across a
+# rebuild: the ids are all new whether anything moved or not, and
+# `update_gig` renumbers by `start_time` at the end, so number N before
+# and after is the same position in the night. Where the venue removed
+# slots and the number is gone, the pick is dropped rather than left
+# dangling -- a pick is "this act, on this slot", and that slot does not
+# exist any more. The act goes back on the available list, which is where
+# the venue can see it and pick again, on the night they are already
+# looking at.
+
+def picks_by_slot_number(db, gig_id):
+    """`{artist_id: slot_number}` for this gig's picks, before an edit.
+
+    None when nothing is picked, so the common case is one cheap read and
+    the caller can skip the restore entirely.
+    """
+    try:
+        rows = db.execute(
+            text("""SELECT w.artist_id, s.slot_number
+                      FROM gig_waitlist w
+                      JOIN gig_slots s ON s.id = w.picked_slot_id
+                     WHERE w.gig_id = :gid
+                       AND w.source = 'availability'
+                       AND w.picked_at IS NOT NULL
+                       AND w.finalized_at IS NULL"""),
+            {"gid": gig_id}).mappings().all()
+    except Exception as e:
+        logger.warning("picks_by_slot_number failed gig=%s: %s", gig_id, e)
+        return None
+    out = {int(r["artist_id"]): int(r["slot_number"])
+           for r in rows if r["slot_number"] is not None}
+    return out or None
+
+
+def repoint_picks(db, gig_id, before):
+    """Re-aim each pick at the slot now holding its number.
+
+    Called after the slots have been rewritten AND renumbered. Never
+    raises: it runs inside the venue's Save, where failing would report a
+    successful edit as a failure.
+    """
+    if not before:
+        return {"repointed": 0, "dropped": 0}
+    try:
+        now = {int(r["slot_number"]): int(r["id"]) for r in db.execute(
+            text("""SELECT id, slot_number FROM gig_slots
+                     WHERE gig_id = :gid"""),
+            {"gid": gig_id}).mappings().all()}
+        repointed, dropped = 0, 0
+        for artist_id, number in before.items():
+            sid = now.get(number)
+            if sid:
+                db.execute(
+                    text("""UPDATE gig_waitlist SET picked_slot_id = :sid
+                             WHERE gig_id = :gid AND artist_id = :aid
+                               AND source = 'availability'
+                               AND finalized_at IS NULL"""),
+                    {"sid": sid, "gid": gig_id, "aid": artist_id})
+                repointed += 1
+            else:
+                # The slot the venue had picked them for is gone. Drop the
+                # pick rather than leave it aimed at nothing: the act stays
+                # AVAILABLE, which is the state the venue can act on.
+                db.execute(
+                    text("""UPDATE gig_waitlist
+                               SET picked_at = NULL, picked_slot_id = NULL
+                             WHERE gig_id = :gid AND artist_id = :aid
+                               AND source = 'availability'
+                               AND finalized_at IS NULL"""),
+                    {"gid": gig_id, "aid": artist_id})
+                dropped += 1
+        if repointed or dropped:
+            logger.info("[LINEUP] gig=%s slots rewritten: %d pick(s) "
+                        "re-pointed, %d dropped", gig_id, repointed, dropped)
+        return {"repointed": repointed, "dropped": dropped}
+    except Exception as e:
+        logger.error("repoint_picks failed gig=%s: %s", gig_id, e,
+                     exc_info=True)
+        return {"repointed": 0, "dropped": 0, "error": str(e)}
+
+
+# ── the act answers the change ──────────────────────────────────────────
+#
+# 2026-11-23, the owner: *"i think we should make them choose yes the
+# change is fine they can still play, or no now they cant play. if no,
+# venue gets alerted and the gig goes back to green and Open."* And:
+# *"they can answer directly from email or in the gig modal on the
+# calendar, the Im Available button should show Im Still Available, or
+# No, Cant play now."*
+#
+# Why silence cannot mean yes
+# ---------------------------
+# The act said it could play a night with different hours. Treating no
+# reply as "still fine" books somebody into a night they never agreed to
+# -- the trap the whole edit notice exists to close. So while
+# `reaffirm_needed_at` is set the pick is NOT sendable: `finalize` skips
+# it by name, exactly as it does for a ban or a vanished slot, and the
+# venue's board shows the pick as unconfirmed rather than ready.
+#
+# The token is stateless (`itsdangerous`, its own salt) rather than a
+# column, following `demo_requests`' prospect links: the row state
+# decides what the answer DOES, so a replayed token cannot do anything
+# the current state does not allow.
+
+REAFFIRM_SALT = "availability-reaffirm"
+
+#: A year, because a venue drafts a calendar months out and the act's
+#: answer has to stay actionable for as long as the night is.
+REAFFIRM_MAX_AGE = 60 * 60 * 24 * 400
+
+
+def mark_needs_reaffirm(db, gig_id, artist_id):
+    """The act's answer is stale until they confirm the new shape."""
+    try:
+        db.execute(
+            text("""UPDATE gig_waitlist
+                       SET reaffirm_needed_at = CURRENT_TIMESTAMP,
+                           reaffirmed_at = NULL
+                     WHERE gig_id = :gid AND artist_id = :aid
+                       AND source = 'availability'
+                       AND finalized_at IS NULL"""),
+            {"gid": gig_id, "aid": artist_id})
+        db.commit()
+    except Exception as e:
+        # The EMAIL is the channel that matters; a failed stamp must not
+        # stop the act being told the night moved.
+        logger.warning("mark_needs_reaffirm failed gig=%s artist=%s: %s",
+                       gig_id, artist_id, e)
+
+
+def reaffirm_token(gig_id, artist_id) -> str:
+    from itsdangerous import URLSafeTimedSerializer
+    from backend.utils import signing_keys
+    return URLSafeTimedSerializer(
+        signing_keys()[0], salt=REAFFIRM_SALT).dumps(
+            {"g": int(gig_id), "a": int(artist_id)})
+
+
+def verify_reaffirm_token(token):
+    """`(gig_id, artist_id)`, or None when the token does not check out."""
+    from backend.utils import loads_rotating
+    try:
+        payload = loads_rotating(REAFFIRM_SALT, token, REAFFIRM_MAX_AGE)
+        return int(payload["g"]), int(payload["a"])
+    except Exception as e:
+        logger.info("reaffirm token rejected: %s", e)
+        return None
+
+
+def reaffirm_links(gig_id, artist_id):
+    """The two URLs the changed-night email puts behind its buttons.
+
+    Same literal base as the hold offer's own links (`gig_hold` ~1285),
+    which is the shape every token link on this platform uses.
+    """
+    base = "https://gigsfill.com"
+    tok = reaffirm_token(gig_id, artist_id)
+    return {
+        "still_ok_url": f"{base}/availability/reaffirm?token={tok}&answer=yes",
+        "cannot_play_url": f"{base}/availability/reaffirm?token={tok}&answer=no",
+    }
+
+
+def needs_reaffirm(db, gig_id, artist_id) -> bool:
+    """Is this act's availability waiting on an answer to a change?"""
+    try:
+        row = db.execute(
+            text("""SELECT 1 FROM gig_waitlist
+                     WHERE gig_id = :gid AND artist_id = :aid
+                       AND source = 'availability'
+                       AND finalized_at IS NULL
+                       AND reaffirm_needed_at IS NOT NULL LIMIT 1"""),
+            {"gid": gig_id, "aid": artist_id}).first()
+        return row is not None
+    except Exception as e:
+        logger.warning("needs_reaffirm lookup failed gig=%s artist=%s: %s",
+                       gig_id, artist_id, e)
+        return False
+
+
+def reaffirm(db, gig_id, artist_id, still_available: bool):
+    """The act's answer to a changed night. Both branches end here.
+
+    YES clears the flag and keeps everything: the pick, if the venue made
+    one, stands and becomes sendable again.
+
+    NO withdraws the availability outright and drops any pick with it,
+    which is what puts the night back to green and Open -- the owner's
+    *"venue gets alerted and the gig goes back to green and Open. user has
+    to choose another artist."* The row is deleted rather than flagged,
+    because an act that cannot play is not waiting on anything, and a
+    `source='availability'` row that means "no" would be read as "yes" by
+    every consumer that counts them.
+    """
+    # NOT filtered on `source` here, deliberately. `gig_waitlist` is
+    # UNIQUE(gig_id, artist_id), so this is THE row for this pair whatever
+    # its source has become -- and `finalize` flips it to 'hold'. With the
+    # filter on, a finalized row simply was not found and the act was told
+    # "that date is no longer on your list" while an offer sat in their
+    # inbox. The source is read below instead, so each state gets its own
+    # sentence.
+    row = db.execute(
+        text("""SELECT w.id, w.picked_at, w.reaffirm_needed_at,
+                       w.finalized_at, w.source, a.name AS artist_name,
+                       g.venue_id, g.date, v.venue_name
+                  FROM gig_waitlist w
+                  JOIN artists a ON a.id = w.artist_id
+                  JOIN gigs g ON g.id = w.gig_id
+                  JOIN venues v ON v.id = g.venue_id
+                 WHERE w.gig_id = :gid AND w.artist_id = :aid"""),
+        {"gid": gig_id, "aid": artist_id}).mappings().first()
+    if not row:
+        # Already withdrawn, already finalized, or never there. Reported
+        # as a state rather than an error: the act clicked a link in an
+        # email and deserves a sentence, not a 404.
+        return {"ok": True, "state": "gone",
+                "message": "That date is no longer on your list, so there "
+                           "is nothing to confirm."}
+    if row["finalized_at"] or (row["source"] or "") == "hold":
+        return {"ok": True, "state": "offered",
+                "message": "The venue has already sent you an offer for "
+                           "this date -- check your email for it and "
+                           "accept or decline there."}
+    if (row["source"] or "") != "availability":
+        # A cancellation-queue row for the same pair. A reaffirm token is
+        # only ever minted against an availability row, so reaching this
+        # means the availability was withdrawn and something else took the
+        # pair's one row -- not a question this function can answer.
+        return {"ok": True, "state": "gone",
+                "message": "That date is no longer on your list, so there "
+                           "is nothing to confirm."}
+
+    if still_available:
+        db.execute(
+            text("""UPDATE gig_waitlist
+                       SET reaffirm_needed_at = NULL,
+                           reaffirmed_at = CURRENT_TIMESTAMP
+                     WHERE id = :id"""), {"id": row["id"]})
+        db.commit()
+        logger.info("[LINEUP] artist=%s re-confirmed gig=%s", artist_id,
+                    gig_id)
+        return {"ok": True, "state": "confirmed",
+                "message": "Thanks -- you are still down as available for "
+                           "this date."}
+
+    was_picked = bool(row["picked_at"])
+    db.execute(text("DELETE FROM gig_waitlist WHERE id = :id"),
+               {"id": row["id"]})
+    db.commit()
+    _alert_venue_of_withdrawal(db, dict(row), gig_id, artist_id, was_picked)
+    logger.info("[LINEUP] artist=%s withdrew from gig=%s after a change "
+                "(was_picked=%s)", artist_id, gig_id, was_picked)
+    return {"ok": True, "state": "withdrawn", "was_picked": was_picked,
+            "message": "Thanks for letting them know -- you are off this "
+                       "date and the venue has been told."}
+
+
+def _alert_venue_of_withdrawal(db, row, gig_id, artist_id, was_picked):
+    """Tell the venue, in-app, that the night is open again.
+
+    In-app only, and deliberately: this fires when the venue has just
+    edited its own calendar and is looking at it. A picked act dropping
+    out is the louder case and says so, because that night went from
+    decided back to needing a decision.
+    """
+    try:
+        from backend.services.notification_service import create_notification
+        from backend.utils import get_all_entity_users
+        try:
+            from backend.services.email_dispatch import format_email_date
+            when = format_email_date(row.get("date"))
+        except Exception:
+            when = str(row.get("date") or "that date")
+        who = row.get("artist_name") or "An artist"
+        if was_picked:
+            title = f"{who} can no longer play {when}"
+            body = (f"You had picked {who} for {when}, but after your change "
+                    f"to that night they say they can no longer play it. The "
+                    f"slot is open again \u2014 open the date to pick "
+                    f"somebody else.")
+        else:
+            title = f"{who} is no longer available {when}"
+            body = (f"{who} has withdrawn their availability for {when} "
+                    f"following your change to that night.")
+        for u in (get_all_entity_users(db, "venue", row["venue_id"]) or []):
+            create_notification(db, u["user_id"], "availability_withdrawn",
+                                title, body, gig_id=int(gig_id),
+                                venue_id=int(row["venue_id"]),
+                                artist_id=int(artist_id))
+        db.commit()
+    except Exception as e:
+        logger.warning("withdrawal alert failed gig=%s artist=%s: %s",
+                       gig_id, artist_id, e)

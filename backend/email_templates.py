@@ -1026,9 +1026,16 @@ TEMPLATES = {
 {{slots_table_rows}}
 </tbody>
 </table>
-<p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #6b7280;">Your name is still on {{venue_name}}&rsquo;s list for this night, so there is nothing to do if the new details work for you. If they do not, open the date and withdraw &mdash; that way they do not pick you for a night you cannot play.</p>
-<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,\'Helvetica Neue\',Arial,sans-serif;">Check The Date</a>
-<p style="margin: 20px 0 0 0; font-size: 13px; color: #9ca3af;">Nothing is booked either way &mdash; {{venue_name}} books its own line-up and would send you an offer to accept first.</p></td>
+<p style="margin: 0 0 20px 0; font-size: 14px; line-height: 1.6; color: #6b7280;">Please let {{venue_name}} know either way. They are building this night around who can play it, so an answer is what keeps you in the running &mdash; or takes you off a night you cannot make.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 0 0 18px 0;">
+<tbody>
+<tr>
+<td style="padding-right: 10px;"><a href="{{still_ok_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Yes &mdash; I can still play</a></td>
+<td><a href="{{cannot_play_url}}" style="display:inline-block;background-color:#ffffff;border:1px solid #dc2626;color:#dc2626;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">No &mdash; I can&rsquo;t play now</a></td>
+</tr>
+</tbody>
+</table>
+<p style="margin: 0; font-size: 13px; color: #9ca3af; line-height: 1.6;">Saying yes holds nothing and books nothing &mdash; {{venue_name}} picks its own line-up and would send you an offer to accept first. You can also answer from <a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}" style="color:#6b7280;">the date on your calendar</a>.</p></td>
 </tr>
 <tr>
 <td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">

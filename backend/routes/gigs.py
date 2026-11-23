@@ -1190,6 +1190,24 @@ def _venue_requires_non_preferred_approval(db, venue_id: int) -> bool:
 
     Defaults to True (safe): venue not found OR column NULL → require approval.
     """
+    # 2026-11-23, the owner: *"same day approval doesnt apply when venue
+    # books themselves."* At a `venue_books` venue the only way anybody is
+    # booked is the venue picking them and pressing Finalize, so routing
+    # that to `pending_venue_approval` asks the venue to approve its own
+    # decision -- and nothing auto-approves, so the act sat waiting on a
+    # rubber stamp. Checked FIRST and short-circuited, rather than added
+    # to the COALESCE: the venue's toggle is about strangers booking
+    # themselves, which cannot happen in that mode at all.
+    #
+    # On a lookup failure this falls through to the existing read, which
+    # defaults to requiring approval -- the direction this function has
+    # always failed in, and not one to invert from inside a mode check.
+    try:
+        if _booking_mode.venue_books(db, venue_id):
+            return False
+    except Exception as _vbe:
+        logger.warning("[APPROVAL] booking_mode check fell through for "
+                       "venue %s: %s", venue_id, _vbe)
     try:
         row = db.execute(text("""
             SELECT COALESCE(require_same_day_approval, 1) as req
@@ -1645,6 +1663,11 @@ def list_gigs(request: Request, artist_id: int = None,
               user=Depends(get_current_user), db=Depends(get_db)):
     from backend.services.gig_visibility import published_or_owned_sql as _gv_pub_owned
     from backend.services.gig_visibility import roster_only_sql as _gv_roster
+    # 2026-11-23: a venue that has not switched itself live is nobody
+    # else's to see, its gigs included. Beside the draft and roster
+    # clauses rather than instead of them -- the three hide different
+    # things and a venue can be all three at once.
+    from backend.services.gig_visibility import venue_live_sql as _gv_live
 
     # `?artist_id=` makes the hand-booking rule ask about THAT artist
     # rather than about the account (2026-11-22). The artist calendar
@@ -1847,6 +1870,8 @@ def list_gigs(request: Request, artist_id: int = None,
                 -- the draft rule typed into it by hand once already and
                 -- `test_the_rule_is_defined_once` objected.
                 """ + _gv_roster(aid_param=("aid" if _aid else None)) + """
+                """ + _gv_live("v", alias="g",
+                               aid_param=("aid" if _aid else None)) + """
                 ORDER BY g.date ASC
             """),
             # `aid` only when the fragment actually references it.
@@ -2053,10 +2078,15 @@ def list_public_gigs(request: Request, db=Depends(get_db),
     # `suffix="rp"` so the correlated aliases cannot collide with this
     # query's own `eu` / `gs2` / `gc2`.
     from backend.services.gig_visibility import roster_only_sql as _ro_sql
+    from backend.services.gig_visibility import venue_live_sql as _gv_live
 
     def _gv_roster_pub():
-        return _ro_sql(alias="g", venue_alias="v", uid_param="uid",
-                       suffix="rp")
+        # Both clauses, one helper each: a venue still setting itself up
+        # has no public calendar at all, and with `:uid` NULL the live
+        # clause is the only one of the two that can be true.
+        return (_ro_sql(alias="g", venue_alias="v", uid_param="uid",
+                        suffix="rp")
+                + "\n" + _gv_live("v", suffix="lvp", alias="g"))
 
     try:
         rows = db.execute(
@@ -4755,6 +4785,11 @@ def update_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=Depen
     # raised a hand. See `venue_lineup.notify_availability_of_edit`.
     from backend.services import venue_lineup as _vl
     _avail_before = _vl.edit_snapshot(db, gig_id)
+    # Which SLOT NUMBER each pick was for, because the slot rewrite below
+    # deletes and re-inserts every open row and the ids all change
+    # (2026-11-23). Without this the pick dangles and the night reads as
+    # Open again -- one live row was in that state when it was found.
+    _picks_before = _vl.picks_by_slot_number(db, gig_id)
 
     db.execute(
         text("""
@@ -4842,6 +4877,9 @@ def update_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=Depen
                 text("UPDATE gig_slots SET slot_number = :num WHERE id = :sid"),
                 {"num": i, "sid": slot_row[0]}
             )
+        # AFTER the renumber, so a pick lands on the slot that now holds
+        # its number rather than on whatever id happened to be reused.
+        _vl.repoint_picks(db, gig_id, _picks_before)
         
         # Update parent gig start/end + pay from all slots so other endpoints
         # (gig list, modal, effective-pay, scheduler) read the correct values.
@@ -4972,6 +5010,11 @@ def booked_edit_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=
     # BOOKED.
     from backend.services import venue_lineup as _vl
     _avail_before = _vl.edit_snapshot(db, gig_id)
+    # This endpoint keeps a slot's row (it UPDATEs by slot_number) but
+    # DELETEs the open slots the venue removed, so a pick on a removed
+    # slot would dangle. Same capture, same restore: the kept slots
+    # re-point to themselves and a removed one drops the pick.
+    _picks_before = _vl.picks_by_slot_number(db, gig_id)
 
     # Update title, notes on the gig (any status)
     db.execute(
@@ -5072,6 +5115,10 @@ def booked_edit_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=
             )
             from backend.services.gig_pay import save_slot_ladder as _sl
             _sl(db, gig_id, slot_num, s)
+
+    # After the slot set is settled: a pick on a slot this edit removed
+    # would otherwise point at a deleted row (2026-11-23).
+    _vl.repoint_picks(db, gig_id, _picks_before)
 
     # Update parent gig start/end + pay from all slots so other endpoints
     # (gig list, modal, effective-pay, scheduler) read the correct values.
@@ -6141,6 +6188,11 @@ def get_gig_slots_public(gig_id: int, request: Request, db=Depends(get_db)):
     Anonymous viewers should never see actual cash receipts from a
     venue's door.
     """
+    # 2026-11-23: and never a venue that has not gone live. The venue
+    # lists were gated and this was not, so a direct gig id still
+    # returned a hidden venue's per-slot breakdown.
+    from backend.services.gig_visibility import block_gig_if_venue_hidden
+    block_gig_if_venue_hidden(db, gig_id)
     # 2026-11-20 draft sweep: anonymous. Per-slot times and pay for a gig nobody should know of.
     from backend.services.gig_visibility import block_if_draft
     block_if_draft(db, gig_id, audience="artist")
@@ -9730,6 +9782,10 @@ def get_public_flyer(gig_id: int, db=Depends(get_db)):
     # 2026-11-20 draft sweep: anonymous. A flyer for an unannounced date is the date, announced.
     from backend.services.gig_visibility import block_if_draft
     block_if_draft(db, gig_id, audience="artist")
+    # 2026-11-23: and the same sentence applies one level up -- a flyer
+    # for a venue that has not gone live is that venue, announced.
+    from backend.services.gig_visibility import block_gig_if_venue_hidden
+    block_gig_if_venue_hidden(db, gig_id)
     def get_gig_info(gid):
         row = db.execute(text("""
             SELECT g.id, g.date, g.start_time, g.end_time,

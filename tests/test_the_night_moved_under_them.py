@@ -534,3 +534,417 @@ def test_the_editor_still_works_when_the_notice_cannot_be_sent(db, night,
     row = db.execute(text("SELECT start_time FROM gigs "
                           "WHERE id = 400")).mappings().first()
     assert row["start_time"] == "21:00"
+
+
+# ── a pick survives the slot rewrite ────────────────────────────────────
+
+def _picked_slot(db, gig_id=400, artist_id=410):
+    return db.execute(text("""SELECT picked_at, picked_slot_id
+                                FROM gig_waitlist
+                               WHERE gig_id=:g AND artist_id=:a"""),
+                      {"g": gig_id, "a": artist_id}).mappings().first()
+
+
+def test_a_pick_follows_its_slot_through_an_edit(db, night, no_transport):
+    """2026-11-23, the owner: *"gig bubble turned green again and says Open
+    even though artist is still selected ... i think everything should stay
+    the same, blue gig bubble, artist attached."*
+
+    `update_gig` DELETEs every open slot and re-INSERTs it on every save,
+    so every slot id is new. A pick stored against the old id pointed at a
+    row that no longer existed: the calendar's `picked_artist_name`
+    subquery joins on `picked_slot_id = gs.id`, found nothing, and the
+    night painted Open and green again. ONE LIVE ROW was in that state
+    when this was found (gig 776, pick aimed at deleted slot 1094).
+    """
+    import types
+    from backend.routes.gigs import update_gig
+    vl.pick(db, night["venue"], night["gig"], night["head"],
+            slot_id=night["slot_head"])
+    db.commit()
+    before = _picked_slot(db)
+    assert before["picked_slot_id"] == night["slot_head"]
+
+    update_gig(night["gig"], {
+        "title": "Saturday Night", "start_time": "20:00", "end_time": "23:00",
+        "pay": 400, "artist_type": "Live Band",
+        "slots": [
+            {"start_time": "20:00", "end_time": "21:00", "pay": 150,
+             "artist_type": "Live Band", "band_formats": "Duo,Trio",
+             "styles": "Rock"},
+            {"start_time": "21:30", "end_time": "23:00", "pay": 400,
+             "artist_type": "Live Band", "band_formats": "Full Band",
+             "styles": "Rock"},
+        ]}, user=types.SimpleNamespace(id=400), db=db)
+
+    after = _picked_slot(db)
+    assert after["picked_at"] is not None, (
+        "the edit un-picked the act: %s" % dict(after))
+    assert after["picked_slot_id"] != before["picked_slot_id"], (
+        "the slots were not actually rewritten, so this test proves "
+        "nothing -- check update_gig still deletes and re-inserts them")
+    # Slot 2 before, slot 2 after: the number is the stable handle.
+    num = db.execute(text("SELECT slot_number FROM gig_slots WHERE id=:s"),
+                     {"s": after["picked_slot_id"]}).scalar()
+    assert num == 2, num
+    # And the calendar can see it again, which is the reported symptom.
+    name = db.execute(text(
+        """SELECT pa.name FROM gig_waitlist pw
+             JOIN artists pa ON pa.id = pw.artist_id
+            WHERE pw.picked_slot_id = :s AND pw.source='availability'
+              AND pw.picked_at IS NOT NULL AND pw.finalized_at IS NULL"""),
+        {"s": after["picked_slot_id"]}).scalar()
+    assert name == "Headline Act", name
+
+
+def test_a_pick_whose_slot_the_venue_removed_is_dropped_not_dangled(
+        db, night, no_transport):
+    """A pick is "this act, on this slot". When the venue deletes that
+    slot there is nothing to re-point to, so the pick goes and the act
+    returns to the AVAILABLE list -- the state the venue can act on, on
+    the night it is already looking at. Leaving `picked_at` set with no
+    slot would show PICKED on the roster and then skip at Finalize with
+    "no slot was recorded for the pick"."""
+    import types
+    from backend.routes.gigs import update_gig
+    vl.pick(db, night["venue"], night["gig"], night["head"],
+            slot_id=night["slot_head"])
+    db.commit()
+    update_gig(night["gig"], {
+        "title": "Saturday Night", "start_time": "20:00", "end_time": "21:00",
+        "pay": 150, "artist_type": "Live Band",
+        "slots": [
+            {"start_time": "20:00", "end_time": "21:00", "pay": 150,
+             "artist_type": "Live Band", "band_formats": "Duo,Trio",
+             "styles": "Rock"},
+        ]}, user=types.SimpleNamespace(id=400), db=db)
+    after = _picked_slot(db)
+    assert after["picked_at"] is None and after["picked_slot_id"] is None, (
+        "the pick was left pointing at a slot that no longer exists: %s"
+        % dict(after))
+    # Still available, so the venue can pick them for what remains.
+    assert [a["artist_id"] for a in vl.roster_for_gig(db, night["gig"])
+            if not a["picked"]].count(night["head"]) == 1
+
+
+def test_nothing_is_read_or_written_when_no_pick_exists(db, night):
+    """The common case at every venue on the platform: one cheap read and
+    no restore pass."""
+    assert vl.picks_by_slot_number(db, night["gig"]) is None
+    assert vl.repoint_picks(db, night["gig"], None) == {"repointed": 0,
+                                                        "dropped": 0}
+
+
+@pytest.mark.parametrize("flip,why", [
+    ("source='hold', finalized_at='2099-01-01'", "the real finalized state"),
+    ("finalized_at='2099-01-01'", "finalized_at alone"),
+    ("source='hold'", "source alone"),
+])
+def test_a_finalized_row_is_left_alone_by_the_repoint(db, night, flip, why):
+    """A finalized row is a booking with an offer out and the hold
+    machinery owns it; `picked_slot_id` is what the acceptance validates
+    against, so moving it would re-aim a live offer.
+
+    Parametrized over each filter ALONE as well as the real state, because
+    `finalize` flips both at once -- so with only the real state here, a
+    mutant that drops either filter survives on the other one. Which is
+    exactly what happened: the first draft asserted the `finalized_at`
+    filter and the `source` filter was carrying it.
+    """
+    vl.pick(db, night["venue"], night["gig"], night["head"],
+            slot_id=night["slot_head"])
+    db.execute(text("UPDATE gig_waitlist SET " + flip
+                    + " WHERE gig_id=:g AND artist_id=:a"),
+               {"g": night["gig"], "a": night["head"]})
+    db.commit()
+    assert vl.picks_by_slot_number(db, night["gig"]) is None, why
+    vl.repoint_picks(db, night["gig"], {night["head"]: 2})
+    db.commit()
+    assert _picked_slot(db)["picked_slot_id"] == night["slot_head"], \
+        "a finalized row's picked_slot_id was moved (%s)" % why
+
+
+# ── the act answers the change ──────────────────────────────────────────
+#
+# 2026-11-23, the owner: *"i think forcing the artist to reaffirm is the
+# right thing to do"* ... *"if no, venue gets alerted and the gig goes back
+# to green and Open. user has to choose another artist."*
+
+@pytest.fixture
+def changed(db, night, no_transport, monkeypatch):
+    """A night the venue picked an act for and then re-timed."""
+    from tests.conftest import create_real_table
+    create_real_table(db, "notifications")
+    import backend.services.gig_hold as gh
+    monkeypatch.setattr(gh, "_send_hold_offer_email", lambda *a, **k: None)
+    vl.pick(db, night["venue"], night["gig"], night["head"],
+            slot_id=night["slot_head"])
+    db.commit()
+    out = _retime(db, night["gig"], "21:00", "23:59")
+    # ONE, not three: the venue has decided, so the acts it did not pick
+    # are not playing this night and have nothing to re-confirm.
+    assert out["notified"] == 1, out
+    assert out["artist_ids"] == [night["head"]], out
+    return {"vars": no_transport[0]["vars"], **night}
+
+
+def _wl(db, gig_id=400, artist_id=410):
+    return db.execute(text("""SELECT picked_at, reaffirm_needed_at,
+                                     reaffirmed_at
+                                FROM gig_waitlist
+                               WHERE gig_id=:g AND artist_id=:a"""),
+                      {"g": gig_id, "a": artist_id}).mappings().first()
+
+
+def test_a_changed_night_leaves_the_answer_stale(db, changed):
+    assert _wl(db)["reaffirm_needed_at"] is not None
+    assert vl.needs_reaffirm(db, changed["gig"], changed["head"]) is True
+
+
+def test_finalize_refuses_a_pick_nobody_has_re_confirmed(db, changed):
+    """The whole point. Silence is not consent: sending the offer anyway
+    books an act into hours it never agreed to, which is the trap the
+    change notice exists to close.
+
+    Named, not filtered -- a row that vanishes from Finalize leaves the
+    venue believing it sent something it did not.
+    """
+    rep = vl.finalize(db, changed["venue"], gig_ids=[changed["gig"]])
+    assert rep["sent_count"] == 0, rep
+    assert len(rep["skipped"]) == 1, rep
+    assert "not confirmed" in rep["skipped"][0]["reason"], rep["skipped"]
+    assert rep["skipped"][0]["artist_name"] == "Headline Act", rep["skipped"]
+
+
+def test_yes_releases_the_pick(db, changed):
+    out = vl.reaffirm(db, changed["gig"], changed["head"], True)
+    assert out["state"] == "confirmed", out
+    row = _wl(db)
+    assert row["reaffirm_needed_at"] is None and row["picked_at"] is not None
+    assert row["reaffirmed_at"] is not None, "the yes was not recorded"
+    rep = vl.finalize(db, changed["venue"], gig_ids=[changed["gig"]])
+    assert rep["sent_count"] == 1, rep
+
+
+def test_no_takes_them_off_the_date_and_drops_the_pick(db, changed):
+    """*"if no, venue gets alerted and the gig goes back to green and
+    Open."* The row is deleted rather than flagged: an act that cannot
+    play is not waiting on anything, and a `source='availability'` row
+    meaning "no" would be counted as a yes by every consumer."""
+    out = vl.reaffirm(db, changed["gig"], changed["head"], False)
+    assert out["state"] == "withdrawn" and out["was_picked"] is True, out
+    assert _wl(db) is None, "the act is still on the date"
+    # The night reads as Open again, which is the reported symptom's cure:
+    # nothing is picked, so the calendar's `picked_artist_name` is NULL.
+    assert db.execute(text(
+        """SELECT COUNT(*) FROM gig_waitlist
+            WHERE gig_id=:g AND picked_at IS NOT NULL"""),
+        {"g": changed["gig"]}).scalar() == 0
+    # And the other two acts are untouched, so the venue has somebody to
+    # pick instead.
+    assert len(vl.roster_for_gig(db, changed["gig"])) == 2
+
+
+def test_the_venue_is_told_and_told_that_it_had_picked_them(db, changed):
+    """A picked act dropping out is the louder case: that night went from
+    decided back to needing a decision, and the alert says so."""
+    vl.reaffirm(db, changed["gig"], changed["head"], False)
+    rows = [dict(r) for r in db.execute(text(
+        """SELECT notification_type, title, message FROM notifications
+            WHERE notification_type='availability_withdrawn'""")).mappings()]
+    assert len(rows) == 1, rows
+    assert "can no longer play" in rows[0]["title"], rows[0]
+    assert "picked" in rows[0]["message"], rows[0]["message"]
+    assert "pick somebody else" in rows[0]["message"], rows[0]["message"]
+
+
+def test_an_unpicked_act_saying_no_is_a_quieter_alert(db, night,
+                                                       no_transport,
+                                                       monkeypatch):
+    """Nothing was decided, so nothing was undecided. Separate wording
+    because a venue reading "you had picked them" about an act it never
+    picked would not trust the next one."""
+    from tests.conftest import create_real_table
+    create_real_table(db, "notifications")
+    # Nobody picked, so the whole hand-raised list is asked -- which is
+    # what makes this act's row flagged and its answer meaningful.
+    out = _retime(db, night["gig"], "21:00", "23:59")
+    assert out["notified"] == 3, out
+    vl.reaffirm(db, night["gig"], night["open"], False)
+    rows = [dict(r) for r in db.execute(text(
+        """SELECT title, message FROM notifications
+            WHERE notification_type='availability_withdrawn'""")).mappings()]
+    assert len(rows) == 1, rows
+    assert "no longer available" in rows[0]["title"], rows[0]
+    assert "picked" not in rows[0]["message"], rows[0]["message"]
+
+
+# ── the two doors the act answers from ──────────────────────────────────
+
+def test_the_email_carries_both_answers_as_links(db, changed):
+    from backend.email_templates import TEMPLATES
+    from backend.services.gig_hold import _render
+    v = changed["vars"]
+    assert "still_ok_url" in v and "cannot_play_url" in v, sorted(v)
+    body = _render(TEMPLATES["venue_availability_changed"]["body"], v)
+    assert v["still_ok_url"] in body, "the yes link did not render"
+    assert v["cannot_play_url"] in body, "the no link did not render"
+    assert "{{" not in body, re.findall(r"\{\{[^}]*\}\}", body)
+    flat = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body))
+    assert "I can still play" in flat, flat
+    assert "play now" in flat, flat
+
+
+def test_the_token_names_this_gig_and_this_act(db, changed):
+    """Stateless, like `demo_requests`' prospect links -- but it must not
+    be a bearer token for somebody else's date."""
+    tok = changed["vars"]["still_ok_url"].split("token=")[1].split("&")[0]
+    assert vl.verify_reaffirm_token(tok) == (changed["gig"], changed["head"])
+    assert vl.verify_reaffirm_token("not-a-token") is None
+    assert vl.verify_reaffirm_token(tok + "x") is None, \
+        "a tampered token verified"
+
+
+def test_the_email_link_answers_without_a_login(db, changed):
+    """Driven through the real route, because the token IS the
+    authorization there and a session is exactly what an artist reading
+    email does not have."""
+    from backend.routes.waitlist import reaffirm_from_email
+    tok = changed["vars"]["cannot_play_url"].split("token=")[1].split("&")[0]
+    resp = reaffirm_from_email(tok, answer="no", db=db)
+    assert resp.status_code == 200
+    assert _wl(db) is None, "the No did not take"
+
+
+def test_a_bad_link_says_so_instead_of_crashing(db, changed):
+    from backend.routes.waitlist import reaffirm_from_email
+    resp = reaffirm_from_email("garbage", answer="yes", db=db)
+    assert resp.status_code == 400
+    assert b"expired" in bytes(resp.body).lower()
+
+
+def test_the_in_app_button_answers_too(db, changed):
+    """The modal's own door. Same decision, no token -- it carries a
+    session instead, and a second copy of the rules in either would drift
+    from the other inside a month."""
+    import types
+    from backend.routes.waitlist import reaffirm_in_app
+    out = reaffirm_in_app(changed["gig"], changed["head"],
+                          {"still_available": True},
+                          user=types.SimpleNamespace(id=401), db=db)
+    assert out["state"] == "confirmed", out
+    assert _wl(db)["reaffirm_needed_at"] is None
+
+
+def test_answering_twice_is_harmless(db, changed):
+    """The act clicks the email link, then opens the modal and clicks
+    again. The row state decides what an answer DOES, which is what makes
+    a stateless token safe to replay."""
+    assert vl.reaffirm(db, changed["gig"], changed["head"], False)["state"] \
+        == "withdrawn"
+    again = vl.reaffirm(db, changed["gig"], changed["head"], False)
+    assert again["ok"] is True and again["state"] == "gone", again
+
+
+def test_an_act_with_a_live_offer_is_sent_to_the_offer(db, changed):
+    """Once finalized the hold machinery owns the row and the act has an
+    accept/decline link with an expiry. Answering this question instead
+    would be two live answers to one night."""
+    db.execute(text("""UPDATE gig_waitlist
+                          SET source='hold', finalized_at='2099-01-01'
+                        WHERE gig_id=:g AND artist_id=:a"""),
+               {"g": changed["gig"], "a": changed["head"]})
+    db.commit()
+    out = vl.reaffirm(db, changed["gig"], changed["head"], False)
+    assert out["state"] == "offered", out
+    assert db.execute(text(
+        "SELECT COUNT(*) FROM gig_waitlist WHERE gig_id=:g AND artist_id=:a"),
+        {"g": changed["gig"], "a": changed["head"]}).scalar() == 1, \
+        "a finalized row was deleted by a reaffirm answer"
+
+
+def test_the_board_and_the_modal_can_both_see_the_question(db, changed):
+    """`roster_for_gig` feeds the venue's board and the gig modal's roster
+    panel; `modal-data` feeds the artist's button. All three need the flag,
+    and a surface that cannot see it shows a pick as ready when Finalize
+    will refuse it."""
+    me = [a for a in vl.roster_for_gig(db, changed["gig"])
+          if a["artist_id"] == changed["head"]][0]
+    assert me["needs_reaffirm"] is True, me
+    assert me["picked"] is True, me
+    vl.reaffirm(db, changed["gig"], changed["head"], True)
+    me2 = [a for a in vl.roster_for_gig(db, changed["gig"])
+           if a["artist_id"] == changed["head"]][0]
+    assert me2["needs_reaffirm"] is False and me2["reaffirmed_at"], me2
+
+
+def test_only_the_picked_act_is_asked_to_re_confirm(db, night, no_transport,
+                                                     monkeypatch):
+    """2026-11-23, the owner: *"only if nobody is selected for gig by user.
+    if artist is already picked, and user edits gig, only notify the artist
+    that is selected."*
+
+    Once the venue has decided, the acts it did not pick are not playing
+    that night. Mailing all three would be noise, and flagging all three
+    would make Finalize refuse acts nobody had asked anything of.
+    """
+    import backend.services.gig_hold as gh
+    monkeypatch.setattr(gh, "_send_hold_offer_email", lambda *a, **k: None)
+    vl.pick(db, night["venue"], night["gig"], night["head"],
+            slot_id=night["slot_head"])
+    db.commit()
+    out = _retime(db, night["gig"], "21:00", "23:59")
+    assert out["notified"] == 1, out
+    assert [c["to"] for c in no_transport] == ["head@t.test"], no_transport
+    # And the others' rows are left alone, so a later pick of one of them
+    # is sendable -- consent is taken at the OFFER, which carries the new
+    # time.
+    for aid in (night["open"], night["dj"]):
+        assert vl.needs_reaffirm(db, night["gig"], aid) is False, aid
+
+
+def test_with_nobody_picked_the_whole_list_is_asked(db, night, no_transport):
+    """The other half. A night with no decision on it still has every
+    hand-raised act in the running, and all of them answered about hours
+    that have changed."""
+    out = _retime(db, night["gig"], "21:00", "23:59")
+    assert out["notified"] == 3, out
+    assert sorted(out["artist_ids"]) == sorted(
+        [night["head"], night["open"], night["dj"]]), out
+    for aid in (night["head"], night["open"], night["dj"]):
+        assert vl.needs_reaffirm(db, night["gig"], aid) is True, aid
+
+
+def test_a_second_pick_after_a_no_is_sendable_without_re_asking(
+        db, night, no_transport, monkeypatch):
+    """The owner's own sequence: *"if they say no, the user will pick
+    another artist then theyll be notified with new edit gig data."*
+
+    The replacement was never asked to re-confirm, so Finalize must not
+    refuse them -- their consent is taken by the offer email, which
+    carries the night as it now stands.
+    """
+    import backend.services.gig_hold as gh
+    monkeypatch.setattr(gh, "_send_hold_offer_email", lambda *a, **k: None)
+    from tests.conftest import create_real_table
+    create_real_table(db, "notifications", "entity_payment_settings",
+                      "venue_tax_settings", "preferred_artists")
+    vl.pick(db, night["venue"], night["gig"], night["head"],
+            slot_id=night["slot_head"])
+    db.commit()
+    _retime(db, night["gig"], "21:00", "23:59")
+    vl.reaffirm(db, night["gig"], night["head"], False)      # "can't play"
+
+    # The venue picks the opener for the slot it matches instead.
+    db.execute(text("""INSERT OR REPLACE INTO entity_payment_settings
+        (entity_type, entity_id, stripe_connect_account_id,
+         stripe_connect_onboarding_complete)
+        VALUES ('artist', :a, 'acct_test', 1)"""), {"a": night["open"]})
+    db.commit()
+    vl.pick(db, night["venue"], night["gig"], night["open"],
+            slot_id=night["slot_open"])
+    db.commit()
+    assert vl.needs_reaffirm(db, night["gig"], night["open"]) is False
+    rep = vl.finalize(db, night["venue"], gig_ids=[night["gig"]])
+    assert rep["sent_count"] == 1, rep
+    assert rep["sent"][0]["artist_id"] == night["open"], rep["sent"]

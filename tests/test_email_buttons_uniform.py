@@ -140,7 +140,15 @@ def test_only_backing_out_gets_the_outlined_style():
     """A refusal is outlined; everything else is the primary. Guards against
     a later edit quietly turning a call to action into a decline."""
     BACK_OUT_WORDS = ("decline", "deny", "not available", "play this one",
-                      "no thanks", "not now")
+                      "no thanks", "not now",
+                      # 2026-11-23: the changed-night email's No button,
+                      # *"No - I can't play now"*. Added to the registry
+                      # rather than the button being reworded to match an
+                      # existing phrase: the RULE under test is "a refusal
+                      # is outlined", and this is a refusal. Both
+                      # spellings, because the label reaches this test
+                      # HTML-escaped.
+                      "can't play", "can&rsquo;t play")
     for key, style, label in buttons():
         looks_like_refusal = any(w in label.lower() for w in BACK_OUT_WORDS)
         is_outlined = GRADIENT not in style

@@ -2636,6 +2636,32 @@ def setup_database():
     # were bookable by any artist who signed up, which would have had a real
     # musician arranging a Saturday around a test record.
     _add_columns(cursor, "venues", ["is_test INTEGER DEFAULT 0"])
+
+    # 2026-11-23, the owner: *"Master show/hide preference so when new
+    # venue is getting setup, they dont appear anywhere on gigsfill. so
+    # they can build their page, create gigs, get their calendar set,
+    # then when comfortable, the click this setting to Active and their
+    # venue goes live on the site."*
+    #
+    # **DEFAULT 1, and the direction is the whole reason this is one
+    # line.** `_add_columns` backfills every existing row with the
+    # default, so a `DEFAULT 0` here would hide every venue already on
+    # the platform the moment this deployed. The venues that must start
+    # hidden are the NEW ones, and that is set where they are created:
+    # `models.Venue.is_live` defaults to 0, and both creation paths
+    # (`auth.py` signup and `venues.py` add-another) go through the ORM,
+    # so neither can forget.
+    #
+    # NOT `is_test`. That flag means "this venue is not real" and does
+    # three more things: it redirects the venue's mail to the platform
+    # admin (`services/demo_mail`), makes a payment method impossible
+    # (`billing_mode`), and drops it out of analytics. A venue setting
+    # itself up is real -- it needs its mail delivered and its card
+    # accepted -- so reusing that flag would have a venue go live with
+    # no card and with its setup emails silently in the owner's inbox.
+    # Same HIDING, different meaning: see `gig_visibility.venue_live_sql`,
+    # which both flags feed.
+    _add_columns(cursor, "venues", ["is_live INTEGER DEFAULT 1"])
     # Mirrors venues.is_test. Needed because a demo venue's calendar can only
     # show a booked gig by joining a real `artists` row for the name
     # (routes/gigs.py:1491), so placeholder bands have to exist — and without
@@ -4408,6 +4434,26 @@ def setup_database():
         "picked_at DATETIME",
         "picked_slot_id INTEGER",
         "finalized_at DATETIME",
+        # 2026-11-23. The venue edited a night acts had already said they
+        # could play, and the owner: *"i think we should make them choose
+        # yes the change is fine they can still play, or no now they
+        # cant play. if no, venue gets alerted and the gig goes back to
+        # green and Open."*
+        #
+        # `reaffirm_needed_at` is stamped when the night changes under an
+        # availability row, and cleared when the act answers. While it is
+        # set the answer is STALE: the act said yes to a different night.
+        # So `finalize` refuses the pick (naming it, like every other
+        # skip) and the venue's board shows the pick as unconfirmed --
+        # otherwise silence reads as consent for a night nobody agreed
+        # to, which is the trap this whole column exists to close.
+        #
+        # `reaffirmed_at` is the yes. Kept rather than just clearing the
+        # first column, because "answered again, on the new shape" is
+        # what the board needs to show and what makes a second edit
+        # distinguishable from a first.
+        "reaffirm_needed_at DATETIME",
+        "reaffirmed_at DATETIME",
     ])
 
     # gig_cancelled_artists (May 2026 part 9):
