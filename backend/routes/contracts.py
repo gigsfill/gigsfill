@@ -2727,6 +2727,14 @@ def book_with_contract(gig_id: int, data: dict, request: Request, user=Depends(g
     hold_token = data.get("hold_token") or request.query_params.get("hold_token")
     from backend.services.booking_mode import block_direct_booking
     block_direct_booking(db, gig_id, hold_token=hold_token)
+    # 2026-11-23: and not at a venue that has not gone live -- the
+    # owner's *"2 no shouldnt happen"*. The hold token goes through,
+    # because this is the path a hand-booking venue uses to book the act
+    # it picked, and a hidden venue booking its own line-up is the one
+    # booking that must still work. Reading it before the gate rather
+    # than after, for the reason the comment above this one records.
+    from backend.services.gig_visibility import block_booking_if_venue_hidden
+    block_booking_if_venue_hidden(db, gig_id, hold_token=hold_token)
 
     artist_id = data.get("artist_id") or request.query_params.get("artist_id")
     if not artist_id:

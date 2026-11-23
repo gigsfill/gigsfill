@@ -305,6 +305,9 @@ def list_public_venues(request: Request, city: str = None, state: str = None,
     An unknown city returns empty rather than falling back to everything:
     a typo must not open the catalog.
     """
+
+    from backend.services.gig_visibility import (
+        venue_live_or_roster_sql as _gv_live_or_roster)
     from backend.us_cities import find_city as _find_city
 
     _q = (q or "").strip()
@@ -385,7 +388,19 @@ def list_public_venues(request: Request, city: str = None, state: str = None,
               -- reach their venue through `/api/my/venues` (the account
               -- switcher) and their own dashboard, neither of which
               -- comes through here.
-              AND COALESCE(is_live, 1) = 1
+              --
+              -- 2026-11-23, the owner's *"1 yes"*: a hidden venue is
+              -- invisible to STRANGERS, and its own roster is not one.
+              -- So the rule is now `venue_live_or_roster_sql` -- live,
+              -- or hand-booking and one of this user's artists is on
+              -- its approved list. That is still not the hatch this
+              -- comment is about: roster membership is a relationship
+              -- the venue itself granted, while "you own the place" is
+              -- an answer about the account. Without it a roster artist
+              -- sees the venue's dates on their calendar (the gig lists
+              -- carry the same branch) and cannot find the venue those
+              -- dates belong to.
+            """ + _gv_live_or_roster("venues") + """
             ORDER BY venue_name ASC
         """),
         {"show_test": 1 if to_admin_bool(getattr(user, "is_admin", None)) else 0,

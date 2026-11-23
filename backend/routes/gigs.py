@@ -3332,6 +3332,14 @@ def book_gig(
     # never chose.
     from backend.services.booking_mode import block_direct_booking
     block_direct_booking(db, gig_id)
+    # 2026-11-23: and not at a venue that has not gone live. The owner,
+    # asked whether a stale link should still be able to book one:
+    # *"2 no shouldnt happen."* AFTER `block_direct_booking`, so a
+    # hand-booking venue's own roster -- the only artists who can
+    # legitimately see a hidden venue's dates -- get that gate's answer
+    # in the venue's terms rather than a bare 404.
+    from backend.services.gig_visibility import block_booking_if_venue_hidden
+    block_booking_if_venue_hidden(db, gig_id)
 
     # CRITICAL FIX: Get artist_id from query params
     artist_id = request.query_params.get('artist_id')
@@ -6178,7 +6186,8 @@ def my_gigs(
 
 @router.get("/api/gigs/{gig_id}/slots/public")
 @limiter.limit("60/minute")
-def get_gig_slots_public(gig_id: int, request: Request, db=Depends(get_db)):
+def get_gig_slots_public(gig_id: int, request: Request,
+                         user=Depends(get_optional_user), db=Depends(get_db)):
     """Public slot list — used by anonymous calendar pages
     (artist-profile, venue-profile, public-gigs) to render per-slot
     hover breakdowns. REDACTS internal financial fields that the
@@ -6191,8 +6200,17 @@ def get_gig_slots_public(gig_id: int, request: Request, db=Depends(get_db)):
     # 2026-11-23: and never a venue that has not gone live. The venue
     # lists were gated and this was not, so a direct gig id still
     # returned a hidden venue's per-slot breakdown.
+    # 2026-11-23: `user_id` passed, because a hidden venue now has
+    # viewers who are allowed in -- its own approved roster at a
+    # hand-booking venue (the owner's *"1 yes"*). The date shows on
+    # their calendar and this is what the modal behind it reads, so a
+    # bare 404 here would leave every bubble with a dead breakdown.
+    # Anonymous callers are unaffected: with no user the gate answers
+    # exactly as it did before.
     from backend.services.gig_visibility import block_gig_if_venue_hidden
-    block_gig_if_venue_hidden(db, gig_id)
+    block_gig_if_venue_hidden(db, gig_id,
+                              user_id=(getattr(user, "id", None)
+                                       if user else None))
     # 2026-11-20 draft sweep: anonymous. Per-slot times and pay for a gig nobody should know of.
     from backend.services.gig_visibility import block_if_draft
     block_if_draft(db, gig_id, audience="artist")
@@ -6287,6 +6305,14 @@ def book_slot(
     # never chose.
     from backend.services.booking_mode import block_direct_booking
     block_direct_booking(db, gig_id)
+    # 2026-11-23: and not at a venue that has not gone live. The owner,
+    # asked whether a stale link should still be able to book one:
+    # *"2 no shouldnt happen."* AFTER `block_direct_booking`, so a
+    # hand-booking venue's own roster -- the only artists who can
+    # legitimately see a hidden venue's dates -- get that gate's answer
+    # in the venue's terms rather than a bare 404.
+    from backend.services.gig_visibility import block_booking_if_venue_hidden
+    block_booking_if_venue_hidden(db, gig_id)
     artist_id = request.query_params.get('artist_id')
     
     if not artist_id:
@@ -9774,7 +9800,8 @@ def get_flyer_for_gig(gig_id: int, user=Depends(get_current_user), db=Depends(ge
     return d
 
 @router.get("/api/gigs/{gig_id}/flyer/public")
-def get_public_flyer(gig_id: int, db=Depends(get_db)):
+def get_public_flyer(gig_id: int, user=Depends(get_optional_user),
+                     db=Depends(get_db)):
     """Public flyer endpoint — no auth required.
     Priority: thumbnail_data > canvas_data from saved flyer > canvas_data from venue template
     Always returns canvas_data + gig_info when no thumbnail so client can render live.
@@ -9784,8 +9811,14 @@ def get_public_flyer(gig_id: int, db=Depends(get_db)):
     block_if_draft(db, gig_id, audience="artist")
     # 2026-11-23: and the same sentence applies one level up -- a flyer
     # for a venue that has not gone live is that venue, announced.
+    # 2026-11-23: with the viewer, for the reason on the slots endpoint
+    # above -- the artist calendar fetches this flyer for every bubble it
+    # draws, so a roster artist at a hidden hand-booking venue would see
+    # the date and no flyer on it.
     from backend.services.gig_visibility import block_gig_if_venue_hidden
-    block_gig_if_venue_hidden(db, gig_id)
+    block_gig_if_venue_hidden(db, gig_id,
+                              user_id=(getattr(user, "id", None)
+                                       if user else None))
     def get_gig_info(gid):
         row = db.execute(text("""
             SELECT g.id, g.date, g.start_time, g.end_time,
