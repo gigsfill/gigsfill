@@ -8,6 +8,23 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-23m (one door per state: publish on a draft, nudge after it):**
+
+  > *"OK, so why do we need the button towards the top 'Publish & Ask About This Date', it's redundant. I can see after the gig is published, to have a button to 'nudge' artists, or certain artists to update thier availalbility, if nothing is happening. But, in general, Publish This Gig, let's the user publish and choose who to send email to. so preferred artists are notified. after that, the user can wait and see who replies, or 'nudge' artists if haven't heard from some of them, OR they can 'Search for New artists', and find new artists to hopefully become preferred. am i right on all this?"*
+
+  **Right, and "redundant" was the exact word.** 11-23l had made `#publishGigBtn` open `gfAskArtistsDialog`, which left the panel's draft button running the same dialog, the same publish and the same asks — and additionally hiding itself whenever nobody was askable, so it was a strict *subset* of the button sitting below it in the same window. `_askArtistsRow` now renders its ask only on a **published** date, where it is the nudge the owner describes and has no rival, because `_applyDraftModalState` shows `#publishGigBtn` on a draft and hides it the moment the date goes live. Each state has one door and neither label has to explain the other:
+
+  | state | the panel offers | the modal's foot offers |
+  |---|---|---|
+  | draft | Search For New Artists | **Publish This Gig** → the dialog |
+  | published | **Ask Artists About This Date** + Search For New Artists | — (hidden) |
+
+  `publishAndAskLabel` stays, now used in exactly one place: the dialog's own confirm button, which is the one surface where publish-and-ask really is a single act.
+
+  **The owner's four-step flow, confirmed against the code, with one correction.** Publish → tick who to email (the ticks are the only mail: `not_venue_books_sql` gates the open-gig sweep and the radius blast, so publishing itself emails nobody at a hand-booking venue) → wait → nudge whoever has not answered (the panel's button appears while somebody is outside the `NUDGE_COOLDOWN_HOURS` 48-hour window and vanishes when there is nobody left to chase) → or widen the roster. The correction is the last step: **"Search For New Artists" adds nobody.** It opens this page's own search panel prefilled with the gig's axes, and the action there is `invitePreferredFromSearch` — *Invite as Preferred…*, an email the artist accepts or declines. They become preferred only on acceptance, and only then do they appear in any ask list. So it grows the list for the next date rather than filling this one.
+
+  `_gmAskArtists` keeps its publish-first branch as a belt although nothing in the UI now reaches it, and the test asserts it directly rather than through a render — restoring a draft ask stays a one-line change instead of a 409, since `ask_dates` refuses a draft and an email about an invisible date links nowhere. The three suites that pinned the draft button were **inverted, not deleted** (the assertion that it is absent is the one that catches it coming back), each keeping a positive control in the same block so a renderer returning `''` for everything could not pass, and the draft check now also runs **by handler** — a button under a third spelling would clear both label checks and still be the redundant button. 7 mutants, all caught; the survivor on the first pass was the nudge's **tooltip**, which could have carried *"This date is not published yet"* on a published date with nothing noticing.
+
 - **2026-11-23l (one confirmation for publishing, and it says what publishing does):**
 
   > *"clicking the button 'Publish & Ask About This Date', brings up a confirmation modal…Make sure the 'Publish This Gig' button at the bottom of modal brings up the same confirmation modal. After publishing, the modal shows the button 'Ask Artists About This Date', which allows user to ask a specfici artists to play this show…seems like this button should be available to the user BEFORE the publish the gig to all of their preferred artists. Then, after publishing gig, the user needs to now that publishing sends an email to all of their preferred artists…so i think we have this backwards."*

@@ -493,22 +493,26 @@ async function theInviteDoor() {
   check('the tab keeps its door on a non-empty list',
         text(tabHtml(w, [], [one], false, [])).includes(T.findArtistsLabel));
 
-  /* ONE PUBLISH DOOR (2026-11-23, second round). The owner: *"At the
-     bottom of this modal is 'Publish This Gig' button, but clicking it
-     just publishes it, when at the top we have the 'Ask Artists About
-     This Date' button, so it's confusing... we need to get these buttons
-     and functions in line with each other."*
+  /* ONE DOOR PER STATE (2026-11-23, third round). The owner, reading
+     the pair the second round left: *"why do we need the button
+     towards the top 'Publish & Ask About This Date', it's redundant. I
+     can see after the gig is published, to have a button to 'nudge'
+     artists... But, in general, Publish This Gig, let's the user
+     publish and choose who to send email to."*
 
-     Two buttons in one window both published, one doing more. Split by
-     what they are ABOUT: the top panel is PEOPLE, the bottom is the
-     GIG's state. So on a draft the panel offers no ask at all -- an act
-     cannot answer about a date it cannot see -- and names the button
-     that changes that. */
+     Correct, and it had become literally redundant: once the bottom
+     `#publishGigBtn` opened the same dialog it ran the same publish
+     and sent the same asks, while the panel's copy additionally hid
+     itself whenever nobody was askable -- a strict subset of the
+     button below it. `_applyDraftModalState` shows that button on a
+     draft and hides it once the date is live, so the two states each
+     have exactly one door and the panel's ask is purely the nudge. */
   const mDraft = text(await modalHtml(w, [], [one], true));
-  check('a draft is asked about under a label that names the publish',
-        mDraft.includes(T.publishAndAskLabel), mDraft.slice(-400));
-  check('and not under the ask-only label',
-        !mDraft.includes(T.askTheseLabel), mDraft.slice(-400));
+  check('a draft offers no ask in the panel, under either label',
+        !mDraft.includes(T.publishAndAskLabel)
+        && !mDraft.includes(T.askTheseLabel), mDraft.slice(-400));
+  check('and the search is still there, so the panel is not empty',
+        mDraft.includes(T.findArtistsLabel), mDraft.slice(-400));
   check('the tab agrees that a draft cannot be asked about',
         text(tabHtml(w, [], [one], true, [])).includes(T.draftLabel));
 

@@ -206,20 +206,36 @@ const panel = (w) =>
           w.__repainted === true && w.__invalidated === true);
   }
 
-  console.log('\n── a draft publishes and asks, and says so ──');
+  console.log('\n── a draft offers no ask, and the handler still works ──');
   {
     const w = await build({ draft: true, press: 'Publish & Ask' });
     const T = w.gfLineupRow.TEXT;
-    /* The owner's question -- *"is this button just asking an artist
-       about this particular date, before it's published?"* -- answered
-       in the button's own text. A label reading only "Ask" over a
-       gesture that also publishes is the confusion this round fixes. */
-    check('the button names both halves',
-          panel(w).includes(T.publishAndAskLabel), panel(w).slice(-320));
-    check('and not the ask-only label',
-          !panel(w).includes(T.askTheseLabel), panel(w).slice(-320));
+    /* 2026-11-23, the owner: *"why do we need the button towards the
+       top 'Publish & Ask About This Date', it's redundant."* It was:
+       the bottom `#publishGigBtn` opens the same dialog and sends the
+       same asks, and that button is shown on exactly the draft state
+       this one was. So the panel offers no ask here at all -- both
+       spellings are checked, since either is how it could come back. */
+    check('the panel offers no ask on a draft',
+          !panel(w).includes(T.publishAndAskLabel)
+          && !panel(w).includes(T.askTheseLabel), panel(w).slice(-320));
     check('it still offers the artist search',
           panel(w).includes(T.findArtistsLabel));
+    /* By HANDLER as well as by label, because a button carrying a
+       third spelling of the same gesture would pass the two label
+       checks above and still be the redundant button. The search is
+       the only thing this panel wires on a draft. */
+    check('and wires nothing but the search',
+          [...new Set([...panel(w).matchAll(
+            /onclick="window\.([A-Za-z_]\w*)\(/g)].map((m) => m[1]))]
+            .filter((n) => n !== '_gmFindArtists').length === 0,
+          panel(w).slice(-320));
+
+    /* The handler's publish-first branch is kept as a belt and is
+       asserted directly, because nothing in the UI reaches it now. It
+       is what makes restoring a draft ask a one-line change instead of
+       a 409: an artist cannot answer about a date it cannot see, so
+       asking from a draft has to publish first or not happen. */
 
     await w._gmAskArtists(VENUE_ID, GIG_ID);
     const urls = w.__posts.map((p) => p.url);
@@ -359,7 +375,9 @@ const panel = (w) =>
   {
     /* A generic "Confirm" over a publish is what made the old pair
        unreadable, so the confirm carries the label itself -- and the
-       ask-only variant must NOT offer a publish. */
+       ask-only variant must NOT offer a publish. This is now the only
+       surface that says "Publish & Ask": the dialog's confirm button,
+       which the bottom `#publishGigBtn` opens. */
     const w = await build({ draft: true, press: 'Publish & Ask' });
     const T = w.gfLineupRow.TEXT;
     let seen = null;

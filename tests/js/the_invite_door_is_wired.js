@@ -62,6 +62,12 @@ process.on('exit', () => {
   else console.log('\nALL PASS');
 });
 
+/* Titles go through `_esc`, so compare against the escaped form rather
+   than decoding the whole document -- a title containing an `&` or a
+   quote would otherwise look absent on a correct render. */
+const _esc_amp = (t) => String(t).replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
 const GIG_ID = 900;
 
 /* The venue calendar page as the modal really finds it: its own
@@ -205,10 +211,12 @@ console.log('\n── the empty chase list is the state the door exists for ─�
 }
 
 {
-  /* The state the owner was actually looking at: a DRAFT with acts left
-     to chase. Every per-act Ask and Offer is refused on a draft, so
-     before this change the only live controls on this screen were two
-     that led out of it. */
+  /* A DRAFT with acts left to chase. Every per-act Ask and Offer is
+     refused on a draft (an artist cannot answer about a date it cannot
+     see), and the panel's own bulk ask is gone too -- so what this
+     block pins is that the one control left here is the search, and
+     that publishing lives in the button below the modal rather than
+     being offered twice. */
   const w = build();
   const act = '{artist_id:410,artist_name:"Not Replied",matches_a_slot:true,'
     + 'can_nudge:true,nudged_at:null,matching_slots:[{slot_id:9701,'
@@ -232,23 +240,25 @@ console.log('\n── the empty chase list is the state the door exists for ─�
      hardcode the escaped form into the test. */
   const txt = (h) => String(h).replace(/&amp;/g, '&')
     .replace(/&rarr;/g, '\u2192').replace(/&mdash;/g, '\u2014');
-  /* ONE PUBLISH DOOR (2026-11-23). The panel offers no ask on a draft
-     and no publish either -- it names the bottom button instead. The
-     owner: *"we need to get these buttons and functions in line with
-     each other."* */
-  /* 2026-11-23, the owner, on the first attempt at this -- which had
-     taken the ask off a draft entirely: *"i like the idea of user being
-     able to ask an artist about a specific date, if this was the
-     purpose of this button, let's make this clear...since the gig
-     wasn't published yet."* So it stays, and the LABEL carries the
-     whole gesture: it publishes AND asks, which is what the old "Ask"
-     label failed to say. */
-  check('a draft offers the ask', txt(html).includes(T.publishAndAskLabel),
+  /* ONE DOOR PER STATE (2026-11-23). The panel offers NO ask on a
+     draft: publishing is the bottom `#publishGigBtn`, which opens the
+     same dialog and sends the same asks, so a second button here was
+     a strict subset of it. The owner: *"why do we need the button
+     towards the top 'Publish & Ask About This Date', it's redundant."*
+
+     Both labels are checked for, because the button's two historical
+     spellings are the two ways it could come back. */
+  check('a draft offers no ask at all',
+        !txt(html).includes(T.publishAndAskLabel)
+        && !txt(html).includes(T.askTheseLabel), html.slice(0, 300));
+  /* The positive control. Without it this block would pass on an
+     `_askArtistsRow` that had stopped rendering anything whatsoever,
+     which is the failure the owner reported in the first place: *"on a
+     draft those two were the only live controls in the panel."* */
+  check('but still offers the search', txt(html).includes(T.findArtistsLabel),
         html.slice(0, 300));
-  check('named so it says it publishes too',
+  check('and the dialog keeps the publish-and-ask wording',
         /Publish/.test(T.publishAndAskLabel), T.publishAndAskLabel);
-  check('and not under the ask-only label',
-        !txt(html).includes(T.askTheseLabel), html.slice(0, 300));
   const named = [...new Set(
     [...html.matchAll(/onclick="window\.([A-Za-z_]\w*)\(/g)].map(m => m[1]))];
   const dead = named.filter(n => typeof w[n] !== 'function');
@@ -271,6 +281,15 @@ console.log('\n── the empty chase list is the state the door exists for ─�
   const T = w.gfLineupRow.TEXT;
   check('a published date offers the ask', html.includes(T.askTheseLabel),
         html.slice(0, 240));
+  /* Its TOOLTIP too, which a mutation run found unpinned: the button
+     could carry `publishAndAskTitle` -- *"This date is not published
+     yet..."* -- on a date that is published, and nothing noticed. The
+     hover text is the longest explanation either button gives, so a
+     wrong one is worse than none. */
+  check('under the ask-only tooltip', html.includes(_esc_amp(T.askTheseTitle)),
+        html.slice(0, 400));
+  check('and not the one that says it is unpublished',
+        !html.includes(_esc_amp(T.publishAndAskTitle)), html.slice(0, 400));
   const named = [...new Set(
     [...html.matchAll(/onclick="window\.([A-Za-z_]\w*)\(/g)].map(m => m[1]))];
   check('and the ask handler is one of the two it names',

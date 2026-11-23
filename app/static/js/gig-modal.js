@@ -2311,18 +2311,35 @@ function _askArtistsRow(data) {
   const draft = !!data.is_draft;
   const askable = _askableNow(data);
 
-  /* Offered on a draft too, and the LABEL is what makes that honest
-     (2026-11-23). The owner: *"i like the idea of user being able to ask
-     an artist about a specific date, if this was the purpose of this
-     button, let's make this clear...since the gig wasn't published
-     yet."* It publishes and asks, so it says so -- a plain superset of
-     the bottom button's "Publish This Gig", with nothing hidden behind
-     either. */
-  const ask = askable.length
+  /* PUBLISHED dates only, and that is the whole of this button's job
+     now: it is the nudge.
+
+     2026-11-23, the owner: *"why do we need the button towards the top
+     'Publish & Ask About This Date', it's redundant. I can see after
+     the gig is published, to have a button to 'nudge' artists... if
+     nothing is happening."* Redundant was the exact word -- once the
+     bottom `#publishGigBtn` started opening `gfAskArtistsDialog`
+     (11-23l) the two buttons ran the same dialog, published the same
+     way and sent the same asks, and this one additionally vanished
+     whenever nobody was askable. A strict subset of the button
+     directly below it.
+
+     So the states divide cleanly, one door each, because
+     `_applyDraftModalState` shows `#publishGigBtn` only on a draft and
+     hides it the moment the date is live:
+
+       draft      -> Publish This Gig (bottom) + Search For New Artists
+       published  -> this nudge               + Search For New Artists
+
+     `askable.length` still gates it, and on a published date that
+     reads the way the owner describes it: the nudge appears while
+     somebody has not answered and is outside the 48-hour cooldown, and
+     goes away when there is nobody left to chase. */
+  const ask = (!draft && askable.length)
     ? `<button type="button" class="_gig-btn _gig-btn-xs _gig-btn-cyan"
-         title="${_esc(draft ? T.publishAndAskTitle : T.askTheseTitle)}"
+         title="${_esc(T.askTheseTitle)}"
          onclick="window._gmAskArtists(${vid},${gid})"
-        >${_esc(draft ? T.publishAndAskLabel : T.askTheseLabel)}</button>`
+        >${_esc(T.askTheseLabel)}</button>`
     : '';
 
   /* A REAL button, on both surfaces. It was muted text that still
