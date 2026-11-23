@@ -2944,6 +2944,39 @@ def test_the_slot_table_is_not_escaped_into_the_email(db, aztec,
     assert "<img" not in nasty, nasty
 
 
+def test_the_publish_button_confirms_the_same_way_under_node():
+    """Drives tests/js/the_publish_button_confirms_the_same_way.js.
+
+    2026-11-23, the owner: *"clicking the button 'Publish & Ask About
+    This Date', brings up a confirmation modal...Make sure the 'Publish
+    This Gig' button at the bottom of modal brings up the same
+    confirmation modal."*
+
+    And, in the same message: *"after publishing gig, the user needs to
+    now that publishing sends an email to all of their preferred
+    artists...so i think we have this backwards."* It does not send one
+    -- `process_open_gig_notifications` and `process_radius_blast` both
+    carry `booking_mode.not_venue_books_sql`, so publishing at a
+    hand-booking venue mails nobody, which is exactly why the ask
+    exists. Nothing was backwards in the code; the screen had simply
+    never said which button sends mail.
+
+    Both buttons now open the one dialog (identity, not a lookalike),
+    and it separates the two consequences: publishing makes the date
+    VISIBLE, and the ticks are the only email.
+    """
+    import os
+    import subprocess
+    res = subprocess.run(
+        ["node", os.path.join("tests", "js",
+                              "the_publish_button_confirms_the_same_way.js")],
+        cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        capture_output=True, text=True, timeout=180)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "FAIL" not in res.stdout, res.stdout
+    assert "ALL PASS" in res.stdout, res.stdout
+
+
 def test_the_modal_asks_in_place_under_node():
     """Drives tests/js/the_modal_asks_in_place.js.
 

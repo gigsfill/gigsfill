@@ -2384,11 +2384,24 @@ function _askArtistsDialog(data, askable) {
       wrap.appendChild(d);
     }
 
+    /* Nobody to tick is a real state for this dialog now that the
+       bottom Publish button opens it too: an empty roster, or everyone
+       already asked inside the cooldown. The publish still confirms,
+       because publishing is still what makes the date visible. */
+    const nobody = !askable.length;
+    if (nobody) {
+      const n = document.createElement('p');
+      n.style.cssText = 'margin:0 0 4px 0;line-height:1.55;'
+        + 'color:var(--text-gray,#94a3b8);';
+      n.textContent = T.publishNoAskNote;
+      wrap.appendChild(n);
+    }
+
     const head = document.createElement('p');
     head.style.cssText = 'margin:0 0 8px 0;font-weight:600;';
     head.textContent = publishing ? T.publishThenAskHeading
                                   : T.askTheseHeading;
-    wrap.appendChild(head);
+    if (!nobody) wrap.appendChild(head);
 
 
     const list = document.createElement('div');
@@ -2413,13 +2426,14 @@ function _askArtistsDialog(data, askable) {
       row.appendChild(nm);
       list.appendChild(row);
     });
-    wrap.appendChild(list);
-
-    const note = document.createElement('p');
-    note.style.cssText = 'margin:8px 0 0 0;font-size:0.72rem;'
-      + 'color:var(--text-gray,#94a3b8);line-height:1.5;';
-    note.textContent = T.askTheseNote;
-    wrap.appendChild(note);
+    if (!nobody) {
+      wrap.appendChild(list);
+      const note = document.createElement('p');
+      note.style.cssText = 'margin:8px 0 0 0;font-size:0.72rem;'
+        + 'color:var(--text-gray,#94a3b8);line-height:1.5;';
+      note.textContent = T.askTheseNote;
+      wrap.appendChild(note);
+    }
 
     let settled = false;
     const done = (v) => { if (!settled) { settled = true; resolve(v); } };
@@ -2442,12 +2456,16 @@ function _askArtistsDialog(data, askable) {
        dialog (a Promise would keep it open -- the standing rule in that
        module). */
     window.showConfirm(
-      publishing ? 'Publish this date and ask?' : 'Ask about this date?',
+      publishing
+        ? (nobody ? 'Publish this date?' : 'Publish this date and ask?')
+        : 'Ask about this date?',
       '', null, null,
       { content: wrap, size: 'md',
         buttons: [
           { text: 'Cancel', style: 'ghost', onClick: () => done(null) },
-          { text: publishing ? T.publishAndAskLabel : 'Send Asks',
+          { text: publishing
+              ? (nobody ? 'Publish This Gig' : T.publishAndAskLabel)
+              : 'Send Asks',
             style: 'primary', onClick: () => done(ticked()) }] });
   });
 }
@@ -2458,6 +2476,13 @@ function _askArtistsDialog(data, askable) {
  * `flyers.py` gates).
  */
 window.gfAskableNow = _askableNow;
+/* Exported so the bottom "Publish This Gig" button opens the SAME
+ * confirmation -- 2026-11-23, the owner: *"Make sure the 'Publish This
+ * Gig' button at the bottom of modal brings up the same confirmation
+ * modal."* One dialog, not a second one that could word the same
+ * consequences differently.
+ */
+window.gfAskArtistsDialog = _askArtistsDialog;
 
 /* Publish (if a draft), ask, then repaint in place.
  *
@@ -2473,7 +2498,12 @@ window._gmAskArtists = async function (venueId, gigId) {
   if (!askable.length) return;
   const picked = await _askArtistsDialog(data, askable);
   if (!picked) return;                       /* cancelled */
-  if (!picked.length) return;                /* every box un-ticked */
+  /* Every box un-ticked, from the PANEL's ask: there is nothing to
+     publish here (this branch only runs on an already-published date
+     when nobody is ticked) and nothing to send, so it is a no-op.
+     The bottom button's handler treats the same answer differently --
+     there it means "publish, email nobody". */
+  if (!picked.length && !data.is_draft) return;
 
   /* The element is looked up on every call, NOT captured once. The
      repaint below replaces the whole panel, so a `say` holding the old

@@ -8,6 +8,24 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-23l (one confirmation for publishing, and it says what publishing does):**
+
+  > *"clicking the button 'Publish & Ask About This Date', brings up a confirmation modal…Make sure the 'Publish This Gig' button at the bottom of modal brings up the same confirmation modal. After publishing, the modal shows the button 'Ask Artists About This Date', which allows user to ask a specfici artists to play this show…seems like this button should be available to the user BEFORE the publish the gig to all of their preferred artists. Then, after publishing gig, the user needs to now that publishing sends an email to all of their preferred artists…so i think we have this backwards."*
+
+  **The third sentence is a belief about behavior, and it was measured before anything changed: publishing a gig at a hand-booking venue emails NOBODY.** `process_open_gig_notifications` and `process_radius_blast` both carry `booking_mode.not_venue_books_sql` in their venue query (2026-11-21), and `fire_catchup_blasts` calls the first of those — so it selects no venues and sends nothing. The only mail publishing can produce is a hold rotation the venue staged itself at creation. That is *why* the ask exists at all (11-23d: *"how do artists know this gig is now wanting their availability?"*).
+
+  So nothing was backwards in the code. What was backwards was **what the screen let them infer**: a button called "Publish This Gig" that silently did nothing visible, beside one that published *and* emailed, with no copy anywhere saying which of the two sends mail. Two fixes, both theirs:
+
+  **One confirmation, from both buttons.** `window.gfAskArtistsDialog` is exported and the bottom button opens it — identity, not a lookalike, so the two entry points cannot word the same consequences differently. It gained a nobody-to-tick state (empty roster, or everyone inside the 48-hour cooldown), where it still confirms, because publishing is still what makes the date visible; the confirm then reads **Publish This Gig** rather than Publish & Ask over a list that is not there. `null` is cancel and `[]` is *publish and email nobody* — different answers, and a test pins that they are not conflated.
+
+  **Copy that separates the two consequences in as many words.** *"Publishing makes this date VISIBLE to every artist on your preferred list. It does not email anyone: because you pick your own line-up, GigsFill sends no open-gig blast about your dates. The only emails are the ones you tick below."* Four assertions pin it, including one that the sentence cannot be reworded into *"publishing emails/notifies/tells"* — the belief the copy exists to correct. The success line is mode-aware too: *"can see and book"* is false at a hand-booking venue, where nobody books anything.
+
+  **On "ask before publish":** the targeted ask is available at publish time — leave one artist ticked and only that act is emailed, which is what the note now says. What is *not* possible is asking while the date is still invisible: `ask_dates` refuses a draft because the email links to a gig the artist cannot open, so a true pre-publish ask would need a per-(gig, artist) exception to the draft rule, the same shape as a hold invitation. Not built; the owner's call.
+
+  **The pre-flight got a second belt, and a mutation run is why.** `_askableForGig` is a courtesy lookup and must never be able to kill a button that published long before the ask existed — with its own catch removed, the whole click handler rejected: no publish, no error, nothing. The handler now treats a failed lookup as "nobody to ask" and still confirms, while a dialog that cannot *open* refuses to publish and says so, because the venue confirmed nothing. The two belts are deliberately redundant, so only removing **both** is detectable, and that mutant can only ever surface as an escaped exception — the runner records it as caught for that reason rather than pretending it failed cleanly.
+
+  34 mutants, all caught. 23 tests in the new `tests/js/the_publish_button_confirms_the_same_way.js`, 50 in `the_modal_asks_in_place.js`.
+
 - **2026-11-23k (the gig modal asks the artists it names, and each button says what it does):**
 
   Three reports in a row, and the third reversed the second — worth reading in order, because the first fix was right and the second was an over-correction.

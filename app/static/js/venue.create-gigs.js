@@ -3140,37 +3140,133 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   }
 
+  /* Who could be asked about this one night, from the server's own
+   * answer. `window.gfAskableNow` is the rule the gig modal's panel
+   * uses -- borrowed, never restated, because a second copy of "who is
+   * askable" is how two controls in the same window come to disagree
+   * about it. Returns [] on anything it cannot read, so a failed lookup
+   * leaves this button publishing exactly as it did before the ask
+   * existed.
+   */
+  async function _askableForGig(gigId) {
+    if (typeof window.gfAskableNow !== 'function') return [];
+    try {
+      const res = await fetch(
+        `/api/venues/${venueId}/gigs/${gigId}/availability`,
+        { credentials: 'include' });
+      if (!res.ok) return [];
+      const d = await res.json();
+      if (d.venue_books === false) return [];
+      /* `is_draft: false` on purpose, and `gfAskableNow` documents why:
+         on a draft `askState` answers 'draft' for everybody, which is
+         true of today and useless to a dialog whose first step is to
+         publish. The question is who will be askable once it is live. */
+      return window.gfAskableNow({ id: gigId, venue_id: venueId,
+                                   is_draft: false,
+                                   availability_awaiting: d.awaiting || [] });
+    } catch (e) {
+      return [];
+    }
+  }
+
   // "Publish This Gig" (2026-11-20). The banner's Publish All is the bulk
   // route; this is the owner's *"publish one gig at a time if they don't
   // wanna publish the entire gig string"*. Same endpoint family, so the
   // server-side guards (venue scoping, suspension, idempotent no-op on an
   // already-published gig) are the ones already tested.
+  //
+  // 2026-11-23, the owner: *"Make sure the 'Publish This Gig' button at
+  // the bottom of modal brings up the same confirmation modal."* So it
+  // opens `gfAskArtistsDialog` -- the one the panel's button opens, not
+  // a second dialog that could word the same consequences differently.
+  //
+  // At a hand-booking venue publishing emails NOBODY on its own
+  // (`not_venue_books_sql` gates the open-gig sweep and the radius
+  // blast), which is the thing the venue could not tell from this
+  // screen and assumed the opposite of. The dialog now says it, and the
+  // ticks in it are the only mail that goes anywhere.
   (function _wirePublishOneGig() {
     const btn = document.getElementById('publishGigBtn');
     if (!btn || btn.dataset.wired) return;
     btn.dataset.wired = '1';
     btn.addEventListener('click', async () => {
       if (!selectedGig || !selectedGig.id) return;
+      const gid = selectedGig.id;
       const _was = btn.textContent;
+
+      /* Confirm BEFORE publishing, because publishing is not undoable
+         from here. `null` is cancel; `[]` means publish and email
+         nobody, which is a real answer and not the same as cancelling. */
+      let askIds = [];
+      if (typeof window.gfAskArtistsDialog === 'function') {
+        /* The lookup is a COURTESY and must never be able to kill this
+           button, which published long before the ask existed. Its own
+           try/catch makes a throw unreachable today; this is the second
+           belt, because a mutation run showed the whole click handler
+           rejecting -- no publish, no error, nothing -- when that
+           catch was removed. An empty list is a fine answer: the dialog
+           still opens and still confirms the publish. */
+        let askable = [];
+        try {
+          askable = await _askableForGig(gid);
+        } catch (e) {
+          askable = [];
+        }
+        /* The DIALOG is different: if the confirmation cannot be shown
+           we must not publish, because publishing is not undoable from
+           here and the venue has confirmed nothing. */
+        let answer;
+        try {
+          answer = await window.gfAskArtistsDialog(
+            { id: gid, venue_id: venueId, is_draft: true,
+              availability_awaiting: askable }, askable);
+        } catch (e) {
+          if (window.showErrorModal) {
+            window.showErrorModal('Could not open the publish '
+              + 'confirmation, so nothing was published. Try again.');
+          }
+          return;
+        }
+        if (answer === null) return;        // cancelled: nothing published
+        askIds = answer;
+      }
+
       btn.disabled = true;
       btn.textContent = 'Publishing...';
       try {
-        const res = await fetch(`/api/gigs/${selectedGig.id}/publish`, {
+        const res = await fetch(`/api/gigs/${gid}/publish`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include'
         });
         const body = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(body.detail || 'Could not publish.');
+
+        /* AFTER the publish, because `ask_dates` refuses a draft -- an
+           artist cannot open an unpublished date, so the email would
+           link them to a gig that does not exist for anybody. Never
+           throws: the publish has already succeeded. */
+        let askNote = '';
+        if (askIds && askIds.length) {
+          askNote = await _pubAskRoster([gid], askIds);
+        }
+
         const modalEl = document.getElementById('gigModal');
         if (modalEl) modalEl.classList.add('hidden');
         invalidateGigs();
         await renderCalendar();
         if (window.showSuccessModal) {
+          /* "and book" is false at a hand-booking venue, where no artist
+             books anything -- the venue picks. The dialog only appears
+             there, so having been offered it is the mode test. */
+          const _handBooked = typeof window.gfAskArtistsDialog === 'function'
+            && (venueGigsCache || []).some(g => Number(g.venue_books) === 1);
           window.showSuccessModal('Gig Published',
-            body.already_published
+            (body.already_published
               ? 'That gig was already published.'
-              : 'Artists can see and book this gig now.');
+              : (_handBooked
+                  ? 'Artists on your preferred list can see this date now.'
+                  : 'Artists can see and book this gig now.')) + askNote);
         }
       } catch (e) {
         if (window.showErrorModal) window.showErrorModal(String(e.message || e));

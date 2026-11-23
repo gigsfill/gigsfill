@@ -344,17 +344,31 @@
     publishThenAskHeading: 'Publish this date, and email these artists to '
       + 'ask about it:',
     askTheseNote: 'One email each. Un-tick anyone you would rather not '
-      + 'email. An act asked in the last 48 hours is skipped '
-      + 'automatically.',
-    /* The dialog's first line on a draft. It names BOTH halves before
-       anything happens, because publishing is not undoable from here
-       and the owner's question -- *"is this button just asking an
-       artist about this particular date, before it's published?"* --
-       has to be answered before the click, not after. */
-    publishFirstNote: 'This date is not published yet, so publishing it '
-      + 'is part of this step: it becomes visible to artists, and the '
-      + 'ones you tick below also get an email asking whether they can '
-      + 'play it.',
+      + 'email \u2014 leave just one ticked to ask a single act. An act '
+      + 'asked in the last 48 hours is skipped automatically.',
+    /* The dialog's first line on a draft, and it separates the two
+       consequences on purpose.
+
+       2026-11-23, the owner: *"after publishing gig, the user needs to
+       now that publishing sends an email to all of their preferred
+       artists...so i think we have this backwards."* It does not.
+       `process_open_gig_notifications` and `process_radius_blast` both
+       carry `not_venue_books_sql`, so publishing at a hand-booking
+       venue mails NOBODY -- which is exactly why the ask exists. The
+       screen had simply never said so, and a silent Publish button
+       beside one that emails is enough to infer the opposite. */
+    publishFirstNote: 'Publishing makes this date VISIBLE to every '
+      + 'artist on your preferred list. It does not email anyone: '
+      + 'because you pick your own line-up, GigsFill sends no open-gig '
+      + 'blast about your dates. The only emails are the ones you tick '
+      + 'below.',
+    /* Same dialog, nobody to tick -- an empty roster, or everyone
+       already asked inside the 48-hour window. The publish still
+       confirms, because it is still the thing that makes the date
+       visible. */
+    publishNoAskNote: 'Nobody on your preferred list is waiting to be '
+      + 'asked about this date right now, so no email goes out. You can '
+      + 'ask them from this panel afterwards.',
     privacyNote: 'Picking is private and reversible — no act is told '
       + 'anything until you send the offers.',
   };

@@ -47,7 +47,7 @@ function check(name, cond, extra) {
    That happened on 2026-11-23: a stub stopped resolving the dialog, the
    await hung, and this file reported ALL PASS having run ZERO
    assertions. Hence the explicit `.catch` at the bottom and this floor. */
-const MIN_CHECKS = 41;
+const MIN_CHECKS = 50;
 let crashed = null;
 process.on('uncaughtException', (e) => { crashed = e; process.exitCode = 1; });
 process.on('unhandledRejection', (e) => { crashed = e; process.exitCode = 1; });
@@ -384,6 +384,77 @@ const panel = (w) =>
     const labels2 = ((seen2 || {}).buttons || []).map((b) => b.text);
     check('a published date is never offered a publish',
           !labels2.some((x) => /Publish/.test(x)), JSON.stringify(labels2));
+  }
+
+  console.log('\n── the dialog says what publishing does, and does not ──');
+  {
+    /* 2026-11-23, the owner: *"after publishing gig, the user needs to
+       now that publishing sends an email to all of their preferred
+       artists...so i think we have this backwards."*
+
+       It does not send one. `process_open_gig_notifications` and
+       `process_radius_blast` both carry `not_venue_books_sql`, so
+       publishing at a hand-booking venue mails nobody -- which is
+       exactly why the ask exists. The screen had never said so, and a
+       silent Publish button beside one that emails is enough to infer
+       the opposite. So the copy has to separate the two consequences in
+       as many words. */
+    const w = await build({ draft: true, press: 'Publish & Ask' });
+    const T = w.gfLineupRow.TEXT;
+    let body = '';
+    w.showConfirm = function (t, m, c, x, o) {
+      body = (o.content && o.content.textContent) || '';
+      clickButton(o, 'Cancel');
+    };
+    await w._gmAskArtists(VENUE_ID, GIG_ID);
+    check('the dialog says publishing makes the date visible',
+          /visible/i.test(body), body.slice(0, 200));
+    check('and that it emails nobody by itself',
+          /does not email/i.test(body), body.slice(0, 200));
+    check('and that the ticks are the only mail',
+          /only emails/i.test(body), body.slice(0, 260));
+    /* The two halves must not be collapsed into one sentence that could
+       be read as "publishing emails everyone", which is the belief this
+       copy exists to correct. */
+    check('it does not claim publishing notifies the roster',
+          !/publishing (emails|notifies|tells)/i.test(body),
+          body.slice(0, 260));
+    check('the note is the shared constant, not typed here',
+          body.includes(T.publishFirstNote.slice(0, 40)),
+          T.publishFirstNote.slice(0, 40));
+  }
+
+  console.log('\n── nobody to tick still confirms the publish ──');
+  {
+    /* A real state now that the bottom Publish button opens this same
+       dialog: an empty roster, or everyone already asked inside the
+       cooldown. Publishing is still what makes the date visible, so it
+       still confirms -- and the confirm says Publish, not Publish & Ask
+       over a list that is not there. */
+    const w = await build({ draft: true, awaiting: [] });
+    const T = w.gfLineupRow.TEXT;
+    let seen = null;
+    let body = '';
+    w.showConfirm = function (t, m, c, x, o) {
+      seen = o;
+      body = (o.content && o.content.textContent) || '';
+      clickButton(o, 'Publish This Gig');
+    };
+    const answer = await w.gfAskArtistsDialog(
+      { id: GIG_ID, venue_id: VENUE_ID, is_draft: true,
+        availability_awaiting: [] }, []);
+    const labels = ((seen || {}).buttons || []).map((b) => b.text);
+    check('it still confirms with nobody to tick', labels.length === 2,
+          JSON.stringify(labels));
+    check('and the confirm reads as a plain publish',
+          labels.includes('Publish This Gig'), JSON.stringify(labels));
+    check('it says why no email goes out',
+          body.includes(T.publishNoAskNote.slice(0, 40)), body.slice(0, 200));
+    /* `[]`, not null: publish and email nobody is an answer, cancelling
+       is a different one. */
+    check('and answers with an empty list, not a cancel',
+          Array.isArray(answer) && answer.length === 0,
+          JSON.stringify(answer));
   }
 
 })().catch((e) => {
