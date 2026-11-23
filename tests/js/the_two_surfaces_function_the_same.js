@@ -460,12 +460,19 @@ async function theInviteDoor() {
      now carries the ask itself and keeps the search as a demoted link;
      the tab keeps both buttons. */
 
-  /* Nobody to ask: the one case where leaving the panel IS the answer,
-     because the next move is to go and approve somebody. */
+  /* Both surfaces offer the artist search, with the SAME label -- the
+     owner renamed it on 2026-11-23 (*"maybe call this button 'Search
+     For New Artists', maybe more clear this way"*) and made it a real
+     button, which it had not been on the modal: *"is it blacked out for
+     a reason? it still works though, so it is misleading."* */
   const mEmpty = await modalHtml(w, [], []);
   const tEmpty = tabHtml(w, [], [], false, []);
-  check('the modal points at approving somebody when nobody is to ask',
-        text(mEmpty).includes(T.noneToAskLabel), text(mEmpty).slice(-320));
+  check('the modal offers the artist search when nobody is to ask',
+        text(mEmpty).includes(T.findArtistsLabel), text(mEmpty).slice(-320));
+  check('as a real button, not muted text',
+        /<button[^>]*>[^<]*Search For New Artists/.test(mEmpty)
+        || /Search For New Artists[^<]*<\/button>/.test(mEmpty),
+        mEmpty.slice(-320));
   check('and offers no ask it would have to refuse',
         !text(mEmpty).includes(T.askTheseLabel), text(mEmpty).slice(-320));
   check('the tab still offers its own way to add artists',
@@ -473,28 +480,37 @@ async function theInviteDoor() {
   check('and the tab still points at My Artists',
         text(tEmpty).includes(T.manageRosterLabel));
 
-  /* Somebody to ask: the modal's gesture is the ask, in place. */
+  /* Somebody to ask, on a PUBLISHED date: the modal's gesture is the
+     ask, in place. */
   const one = chaseAct({});
   const mOne = text(await modalHtml(w, [], [one]));
   check('the modal asks about the night from the panel',
         mOne.includes(T.askTheseLabel), mOne.slice(-320));
-  check('and keeps the search as a secondary door',
+  check('and keeps the search beside it',
         mOne.includes(T.findArtistsLabel));
   check('and no longer sends the venue to the My Artists tab',
         !mOne.includes(T.manageRosterLabel), mOne.slice(-320));
   check('the tab keeps its door on a non-empty list',
         text(tabHtml(w, [], [one], false, [])).includes(T.findArtistsLabel));
 
-  /* The reported case. On a draft every per-act Ask and Offer in the
-     panel is refused -- an act cannot see an unpublished date -- so
-     before this the two navigation buttons were the ONLY live controls
-     on the one screen that could not ask anybody. The ask now publishes
-     as part of the same step and says so on the button. */
+  /* ONE PUBLISH DOOR (2026-11-23, second round). The owner: *"At the
+     bottom of this modal is 'Publish This Gig' button, but clicking it
+     just publishes it, when at the top we have the 'Ask Artists About
+     This Date' button, so it's confusing... we need to get these buttons
+     and functions in line with each other."*
+
+     Two buttons in one window both published, one doing more. Split by
+     what they are ABOUT: the top panel is PEOPLE, the bottom is the
+     GIG's state. So on a draft the panel offers no ask at all -- an act
+     cannot answer about a date it cannot see -- and names the button
+     that changes that. */
   const mDraft = text(await modalHtml(w, [], [one], true));
-  check('a draft offers Publish & Ask rather than a way out',
+  check('a draft is asked about under a label that names the publish',
         mDraft.includes(T.publishAndAskLabel), mDraft.slice(-400));
-  check('and not the plain ask, which the server would refuse',
-        !mDraft.includes(T.askTheseLabel));
+  check('and not under the ask-only label',
+        !mDraft.includes(T.askTheseLabel), mDraft.slice(-400));
+  check('the tab agrees that a draft cannot be asked about',
+        text(tabHtml(w, [], [one], true, [])).includes(T.draftLabel));
 
   /* An act inside the 48-hour cooldown is not askable, so the button
      must not appear for it alone -- it would be a click the server
@@ -503,8 +519,8 @@ async function theInviteDoor() {
   const mCool = text(await modalHtml(w, [], [cooling]));
   check('an act inside its cooldown is not offered an ask',
         !mCool.includes(T.askTheseLabel), mCool.slice(-320));
-  check('and the panel says where to find somebody else',
-        mCool.includes(T.noneToAskLabel));
+  check('and the search is still offered',
+        mCool.includes(T.findArtistsLabel));
 
   /* Pressing it hands over the gig, not just the tab. A search that
      ignores the night would make the venue retype what it was looking
@@ -525,8 +541,8 @@ async function theInviteDoor() {
   delete w2.gfFindArtistsForGig;
   const mNoJump = text(await modalHtml(w2, [], [chaseAct({})]));
   check('the modal renders no door where the jump does not exist',
-        !mNoJump.includes(w2.gfLineupRow.TEXT.findArtistsLabel)
-        && !mNoJump.includes(w2.gfLineupRow.TEXT.noneToAskLabel), mNoJump.slice(-200));
+        !mNoJump.includes(w2.gfLineupRow.TEXT.findArtistsLabel),
+        mNoJump.slice(-200));
   /* ...and no ask either. The whole row is gated on the venue page's
      own function, because on the artist page there is no venue to ask on
      behalf of -- the same reason the previous row was gated. */

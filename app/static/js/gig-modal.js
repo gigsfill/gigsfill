@@ -2311,29 +2311,31 @@ function _askArtistsRow(data) {
   const draft = !!data.is_draft;
   const askable = _askableNow(data);
 
-  /* Nobody to ask: the one case where leaving IS the answer, because the
-     next move is to go and approve somebody. A link rather than a
-     button, so it does not compete with the gesture above it. */
-  if (!askable.length) {
-    return `<div style="margin-top:8px;">
-      <a href="#" onclick="window._gmFindArtists(${gid});return false;"
-         title="${_esc(T.findArtistsTitle)}"
-         style="font-size:0.72rem;font-weight:600;
-                color:var(--accent-cyan,#06b6d4);text-decoration:none;"
-        >${_esc(T.noneToAskLabel)}</a>
-    </div>`;
-  }
+  /* Offered on a draft too, and the LABEL is what makes that honest
+     (2026-11-23). The owner: *"i like the idea of user being able to ask
+     an artist about a specific date, if this was the purpose of this
+     button, let's make this clear...since the gig wasn't published
+     yet."* It publishes and asks, so it says so -- a plain superset of
+     the bottom button's "Publish This Gig", with nothing hidden behind
+     either. */
+  const ask = askable.length
+    ? `<button type="button" class="_gig-btn _gig-btn-xs _gig-btn-cyan"
+         title="${_esc(draft ? T.publishAndAskTitle : T.askTheseTitle)}"
+         onclick="window._gmAskArtists(${vid},${gid})"
+        >${_esc(draft ? T.publishAndAskLabel : T.askTheseLabel)}</button>`
+    : '';
 
-  return `<div style="margin-top:8px;display:flex;gap:14px;flex-wrap:wrap;align-items:center;">
-    <button type="button" class="_gig-btn _gig-btn-xs _gig-btn-cyan"
-      title="${_esc(draft ? T.publishAndAskTitle : T.askTheseTitle)}"
-      onclick="window._gmAskArtists(${vid},${gid})"
-      >${_esc(draft ? T.publishAndAskLabel : T.askTheseLabel)}</button>
-    <a href="#" onclick="window._gmFindArtists(${gid});return false;"
-       title="${_esc(T.findArtistsTitle)}"
-       style="font-size:0.7rem;color:var(--text-muted,#64748b);
-              text-decoration:none;"
-      >${_esc(T.findArtistsLabel)}</a>
+  /* A REAL button, on both surfaces. It was muted text that still
+     worked, which the owner read exactly as it looked: *"is it blacked
+     out for a reason? it still works though, so it is misleading."* */
+  const find = `<button type="button" class="_gig-btn _gig-btn-xs _gig-btn-ghost"
+      title="${_esc(T.findArtistsTitle)}"
+      onclick="window._gmFindArtists(${gid})"
+     >${_esc(T.findArtistsLabel)}</button>`;
+
+  return `<div style="margin-top:8px;">
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;"
+      >${ask}${find}</div>
   </div>`;
 }
 
@@ -2368,21 +2370,26 @@ function _askableNow(data) {
  */
 function _askArtistsDialog(data, askable) {
   const T = _R().TEXT;
-  const draft = !!data.is_draft;
+  /* On a draft the dialog names both halves before anything happens:
+     publishing is not undoable from here, so "it will also go live" has
+     to be read BEFORE the click. */
+  const publishing = !!data.is_draft;
   return new Promise((resolve) => {
     const wrap = document.createElement('div');
 
-    if (draft) {
+    if (publishing) {
       const d = document.createElement('p');
-      d.style.cssText = 'margin:0 0 12px 0;line-height:1.55;color:#fbbf24;';
+      d.style.cssText = 'margin:0 0 12px 0;line-height:1.55;';
       d.textContent = T.publishFirstNote;
       wrap.appendChild(d);
     }
 
     const head = document.createElement('p');
     head.style.cssText = 'margin:0 0 8px 0;font-weight:600;';
-    head.textContent = T.askTheseHeading;
+    head.textContent = publishing ? T.publishThenAskHeading
+                                  : T.askTheseHeading;
     wrap.appendChild(head);
+
 
     const list = document.createElement('div');
     list.style.cssText = 'max-height:210px;overflow-y:auto;border:1px solid '
@@ -2417,23 +2424,40 @@ function _askArtistsDialog(data, askable) {
     let settled = false;
     const done = (v) => { if (!settled) { settled = true; resolve(v); } };
 
+    const ticked = () =>
+      boxes.filter((b) => b.checked).map((b) => Number(b.value));
+
     /* gf-modals is on the venue page, but a button that does NOTHING is
        the failure this whole change exists to end -- so fall back to the
-       native confirm, which cannot be missing, and ask everybody. */
+       native confirm, which cannot be missing. */
     if (typeof window.showConfirm !== 'function') {
-      const plain = (draft ? T.publishFirstNote + '\n\n' : '')
+      const plain = (publishing ? T.publishFirstNote + '\n\n' : '')
         + askable.length + ' artist(s) will be emailed about this date.';
       if (!window.confirm(plain)) return done(null);
       return done(boxes.map((b) => Number(b.value)));
     }
+    /* `buttons` overrides the pair `showConfirm` builds, so the confirm
+       can carry the whole gesture in its own text rather than a generic
+       "Confirm". A handler returning undefined lets gf-modals close the
+       dialog (a Promise would keep it open -- the standing rule in that
+       module). */
     window.showConfirm(
-      draft ? 'Publish this date and ask?' : 'Ask about this date?', '',
-      () => done(boxes.filter((b) => b.checked).map((b) => Number(b.value))),
-      () => done(null),
+      publishing ? 'Publish this date and ask?' : 'Ask about this date?',
+      '', null, null,
       { content: wrap, size: 'md',
-        confirmLabel: draft ? 'Publish & Ask' : 'Send Asks' });
+        buttons: [
+          { text: 'Cancel', style: 'ghost', onClick: () => done(null) },
+          { text: publishing ? T.publishAndAskLabel : 'Send Asks',
+            style: 'primary', onClick: () => done(ticked()) }] });
   });
 }
+
+/* Exported for anything else on the page that needs to know who can be
+ * asked about a night -- never a second copy of the rule, which is
+ * correct exactly until the real one is tightened (CLAUDE.md, the
+ * `flyers.py` gates).
+ */
+window.gfAskableNow = _askableNow;
 
 /* Publish (if a draft), ask, then repaint in place.
  *
@@ -2468,6 +2492,11 @@ window._gmAskArtists = async function (venueId, gigId) {
   const gid = parseInt(gigId, 10) || 0;
 
   try {
+    /* A draft is published first, because `ask_dates` refuses one and
+       is right to: an artist cannot open an unpublished date, so the
+       email would link them to a gig that does not exist for anybody.
+       The button's own label says it publishes, so this is the gesture
+       the venue pressed rather than a side effect. */
     if (data.is_draft) {
       say('Publishing\u2026');
       /* Explicit id, the same form Publish All uses: this publishes the

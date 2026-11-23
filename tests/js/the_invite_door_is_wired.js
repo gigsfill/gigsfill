@@ -111,6 +111,34 @@ function shut(w) {
   return w.document.getElementById('gigModal').classList.contains('hidden');
 }
 
+console.log('\n── the labels are capitalized the way the owner asked ──');
+
+{
+  /* 2026-11-23, the owner: *"the button 'Find artist to add' (and the
+     other button to the left), capitalize each word."* Each WORD, which
+     is stricter than editorial title case -- "For", "About" and "This"
+     are capitalized too. Asserted over the TEXT constants rather than
+     over rendered markup, because that is where a label can be changed
+     without anyone reading it. */
+  const w = build();
+  const T = w.gfLineupRow.TEXT;
+  const titled = ['askTheseLabel', 'findArtistsLabel', 'manageRosterLabel',
+                  'publishAndAskLabel'];
+  for (const key of titled) {
+    const lit = String(T[key] || '');
+    const words = lit.split(/\s+/).filter((x) => /[A-Za-z]/.test(x));
+    const lower = words.filter((x) => /^[a-z]/.test(x));
+    check(key + ' capitalizes every word ("' + lit + '")',
+          words.length > 0 && lower.length === 0, JSON.stringify(lower));
+  }
+  /* And the one the owner renamed, by name -- a capitalization check
+     alone would pass on the old wording. */
+  check('the search button is called what they asked for',
+        T.findArtistsLabel === 'Search For New Artists', T.findArtistsLabel);
+  check('and it is no longer a navigation arrow',
+        !/\u2192/.test(T.findArtistsLabel), T.findArtistsLabel);
+}
+
 console.log('\n── the handlers exist as soon as the file is loaded ──');
 
 {
@@ -154,8 +182,8 @@ console.log('\n── the empty chase list is the state the door exists for ─�
      buttons arent doing what i want. they remove user from this page and
      dont think they can choose artists to notify."* An ask offered here
      would be a click the server refuses. */
-  check('the empty state points at approving somebody',
-        html.includes(T.noneToAskLabel), html.slice(0, 200));
+  check('the empty state offers the artist search',
+        html.includes(T.findArtistsLabel), html.slice(0, 200));
   check('and offers no ask it would have to refuse',
         !html.includes(T.askTheseLabel) && !html.includes(T.publishAndAskLabel),
         html.slice(0, 200));
@@ -198,21 +226,63 @@ console.log('\n── the empty chase list is the state the door exists for ─�
     "_askArtistsRow({id:" + GIG_ID + ",venue_id:20,is_draft:true,"
     + "availability_awaiting:[" + act + "],availability_roster:[]})");
   const T = w.gfLineupRow.TEXT;
-  /* Entities decoded before comparing. The label contains an `&`, which
-     the renderer escapes to `&amp;` -- so a raw `includes` against the
-     TEXT constant fails on the one label that has one, and would have
-     been "fixed" by hardcoding the escaped string into the test. */
+  /* Entities decoded before comparing: a label containing an `&` is
+     escaped to `&amp;` by the renderer, so a raw `includes` against the
+     TEXT constant fails on a correct render and invites somebody to
+     hardcode the escaped form into the test. */
   const txt = (h) => String(h).replace(/&amp;/g, '&')
     .replace(/&rarr;/g, '\u2192').replace(/&mdash;/g, '\u2014');
-  check('a draft offers Publish & Ask',
-        txt(html).includes(T.publishAndAskLabel), html.slice(0, 240));
+  /* ONE PUBLISH DOOR (2026-11-23). The panel offers no ask on a draft
+     and no publish either -- it names the bottom button instead. The
+     owner: *"we need to get these buttons and functions in line with
+     each other."* */
+  /* 2026-11-23, the owner, on the first attempt at this -- which had
+     taken the ask off a draft entirely: *"i like the idea of user being
+     able to ask an artist about a specific date, if this was the
+     purpose of this button, let's make this clear...since the gig
+     wasn't published yet."* So it stays, and the LABEL carries the
+     whole gesture: it publishes AND asks, which is what the old "Ask"
+     label failed to say. */
+  check('a draft offers the ask', txt(html).includes(T.publishAndAskLabel),
+        html.slice(0, 300));
+  check('named so it says it publishes too',
+        /Publish/.test(T.publishAndAskLabel), T.publishAndAskLabel);
+  check('and not under the ask-only label',
+        !txt(html).includes(T.askTheseLabel), html.slice(0, 300));
   const named = [...new Set(
     [...html.matchAll(/onclick="window\.([A-Za-z_]\w*)\(/g)].map(m => m[1]))];
   const dead = named.filter(n => typeof w[n] !== 'function');
   check('every control it names is defined', dead.length === 0,
         JSON.stringify(dead));
-  check('and the ask is one of them', named.includes('_gmAskArtists'),
+}
+
+{
+  /* The ask, on a PUBLISHED date -- which is the only state it exists
+     in now. Asserted through the row renderer, because the row lives
+     inside a collapsed disclosure whose flag cannot be reached from an
+     indirect eval. */
+  const w = build();
+  const act = '{artist_id:410,artist_name:"Not Replied",matches_a_slot:true,'
+    + 'can_nudge:true,nudged_at:null,matching_slots:[{slot_id:9701,'
+    + 'slot_number:1,start_time:"19:00",end_time:"21:00"}]}';
+  const html = w.eval(
+    "_askArtistsRow({id:" + GIG_ID + ",venue_id:20,is_draft:false,"
+    + "availability_awaiting:[" + act + "],availability_roster:[]})");
+  const T = w.gfLineupRow.TEXT;
+  check('a published date offers the ask', html.includes(T.askTheseLabel),
+        html.slice(0, 240));
+  const named = [...new Set(
+    [...html.matchAll(/onclick="window\.([A-Za-z_]\w*)\(/g)].map(m => m[1]))];
+  check('and the ask handler is one of the two it names',
+        named.includes('_gmAskArtists') && named.includes('_gmFindArtists'),
         JSON.stringify(named));
+  const dead = named.filter(n => typeof w[n] !== 'function');
+  check('both are defined', dead.length === 0, JSON.stringify(dead));
+  /* Both are real buttons now, which is half of what the owner asked
+     for: *"make it a real button, is it blacked out for a reason?"* */
+  check('both are rendered as buttons',
+        (html.match(/<button/g) || []).length === 2,
+        String((html.match(/<button/g) || []).length));
 }
 
 console.log('\n── pressing them ──');

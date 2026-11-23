@@ -292,7 +292,13 @@
     askDatesTitle: 'Email everyone on your preferred list who has not '
       + 'answered yet. Each act gets ONE email listing the dates it could '
       + 'play. Nothing is held and nothing is booked.',
-    findArtistsLabel: 'Find artists to add \u2192',
+    /* 2026-11-23, the owner: *"the Find Artists to Add button, make it a
+       real button, is it blacked out for a reason? it still works
+       though, so it is misleading. maybe call this button 'Search For
+       New Artists', maybe more clear this way."* Both: the label is
+       theirs, and the control is a real button on both surfaces now
+       rather than muted text that still worked. */
+    findArtistsLabel: 'Search For New Artists',
     findArtistsTitle: 'Search artists near you and ask them to join your '
       + 'preferred list. Once you approve them they appear here and you '
       + 'can ask them about this date.',
@@ -307,27 +313,48 @@
        both counts -- on a draft those two were the only live controls in
        the panel, so the one screen that could not ask anybody was also
        the one offering nothing but a way out of itself. */
-    askTheseLabel: 'Ask artists about this date\u2026',
+    askTheseLabel: 'Ask Artists About This Date',
     askTheseTitle: 'Pick who to email about this night. Each act gets one '
       + 'email asking whether it can play; nothing is held and nothing is '
       + 'booked.',
-    publishAndAskLabel: 'Publish & ask artists\u2026',
-    publishAndAskTitle: 'Publish this date and email the artists you pick '
-      + 'to ask whether they can play it. An act cannot see an '
-      + 'unpublished date, so there is nothing to ask about until it is '
-      + 'published.',
+    /* 2026-11-23, in two reports. First: *"At the bottom of this modal
+       is 'Publish This Gig' button, but clicking it just publishes it,
+       when at the top we have the 'Ask Artists About This Date' button,
+       so it's confusing. is this button just asking an artist about
+       this particular date, before it's published? we need to get these
+       buttons and functions in line with each other."*
+
+       Then, after a first attempt had moved publishing to the bottom
+       button and taken the ask off a draft altogether: *"i like the
+       idea of user being able to ask an artist about a specific date,
+       if this was the purpose of this button, let's make this
+       clear...since the gig wasn't published yet."*
+
+       So the capability was never the problem -- the LABELS were. Two
+       buttons both published and neither said so. Each is now named
+       exactly what it does, which leaves a plain superset pair: the
+       bottom one publishes, this one publishes AND asks. The question
+       the owner asked of the old button is answered in its text. */
+    publishAndAskLabel: 'Publish & Ask About This Date',
+    publishAndAskTitle: 'This date is not published yet. This publishes '
+      + 'it and emails the artists you pick, asking whether they can '
+      + 'play it \u2014 an act cannot answer about a date it cannot '
+      + 'see, so the two happen together.',
     askTheseHeading: 'Email these artists to ask about this date:',
+    publishThenAskHeading: 'Publish this date, and email these artists to '
+      + 'ask about it:',
     askTheseNote: 'One email each. Un-tick anyone you would rather not '
       + 'email. An act asked in the last 48 hours is skipped '
       + 'automatically.',
-    publishFirstNote: 'This date is still a draft, so publishing it is '
-      + 'part of the same step \u2014 an act cannot answer about a date '
-      + 'it cannot see.',
-    /* The ONE case where leaving this panel is the right answer: there is
-       nobody to ask, so the next move is to go and approve somebody. A
-       link, not a button, because it is a last resort rather than the
-       thing the venue came here to do. */
-    noneToAskLabel: 'Approve more artists \u2192',
+    /* The dialog's first line on a draft. It names BOTH halves before
+       anything happens, because publishing is not undoable from here
+       and the owner's question -- *"is this button just asking an
+       artist about this particular date, before it's published?"* --
+       has to be answered before the click, not after. */
+    publishFirstNote: 'This date is not published yet, so publishing it '
+      + 'is part of this step: it becomes visible to artists, and the '
+      + 'ones you tick below also get an email asking whether they can '
+      + 'play it.',
     privacyNote: 'Picking is private and reversible — no act is told '
       + 'anything until you send the offers.',
   };
