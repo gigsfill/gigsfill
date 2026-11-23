@@ -229,6 +229,73 @@ def hold_invited(db, gig_id, hold_token, artist_id=None) -> bool:
     return bool(row)
 
 
+def roster_member(db, venue_id, artist_id) -> bool:
+    """Is this act on the venue's APPROVED preferred list?
+
+    One definition, here rather than a 39th copy of the SELECT, because
+    this one is a GATE -- and a local copy of a gate is correct exactly
+    until the real one is tightened (CLAUDE.md, with `flyers.py` as the
+    standing example).
+
+    Deliberately NARROWER than `gig_visibility.roster_only_sql`, which
+    also admits anyone already engaged with the night. That is right for
+    SEEING a date -- an act that answered before losing its approval must
+    not watch the date vanish -- and wrong for ADDING one: an existing
+    row is not a licence to put yourself on the venue's calendar for a
+    night you were never invited to.
+    """
+    from sqlalchemy import text
+    if not venue_id or not artist_id:
+        return False
+    row = db.execute(
+        text("""SELECT 1 FROM preferred_artists
+                 WHERE venue_id = :vid AND artist_id = :aid
+                   AND status = 'approved' LIMIT 1"""),
+        {"vid": int(venue_id), "aid": int(artist_id)}
+    ).first()
+    return row is not None
+
+
+def block_if_not_roster(db, venue_id, artist_id,
+                        action="mark yourself available"):
+    """Refuse an act that is not on a hand-booking venue's own roster.
+
+    2026-11-23, the owner: *"artists have to be preferred to add their
+    availability for venue calendar too."*
+
+    `roster_only_sql` already hides a `venue_books` venue's dates from a
+    stranger, so no button offered this -- but a direct POST or a page
+    left open from before an approval was revoked would have put a
+    non-roster act on the venue's own picking list, and `pick` does not
+    check approval either. Exactly the shape of the ban gap closed at
+    this same door on 2026-11-21.
+
+    Falls **OPEN** on a lookup failure, and the direction is the
+    important part: refusing wrongly loses an answer the venue is
+    waiting for and leaves it staring at a calendar nobody could fill --
+    the failure `gig_visibility`'s docstring calls the dangerous one.
+    One unexpected name on a picking list is recoverable; the venue can
+    ignore it or ban them.
+    """
+    from fastapi import HTTPException
+    try:
+        if not venue_books(db, venue_id):
+            return
+        on_roster = roster_member(db, venue_id, artist_id)
+    except Exception as e:
+        logger.warning(
+            f"block_if_not_roster fell open venue={venue_id} "
+            f"artist={artist_id}: {e}")
+        return
+    if not on_roster:
+        raise HTTPException(
+            403,
+            "This venue picks its line-up from its own list of artists, so "
+            f"you need to be one of theirs before you can {action} for "
+            "their dates. Ask them to add you as a preferred artist."
+        )
+
+
 def block_direct_booking(db, gig_id, hold_token=None):
     """Refuse an artist's attempt to book a hand-booked venue's gig.
 

@@ -274,9 +274,21 @@ def test_the_source_value_is_not_one_of_the_existing_two():
 
 @pytest.fixture
 def hand_booked(db, seed_entities):
-    """Venue 20 books its own line-up; one open multi-slot gig on it."""
+    """Venue 20 books its own line-up; one open multi-slot gig on it.
+
+    Artist 10 is on the venue's approved roster, because since 2026-11-23
+    that is what declaring availability requires (the owner: *"artists
+    have to be preferred to add their availability for venue calendar
+    too"*). `test_a_stranger_cannot_mark_availability` below is the
+    counterpart, and the two have to be separate fixtures or this one's
+    tests would start passing on the roster refusal.
+    """
+    from tests.conftest import create_real_table
     db.execute(text("UPDATE venues SET booking_mode = 'venue_books' "
                     "WHERE id = 20"))
+    create_real_table(db, "preferred_artists")
+    db.execute(text("""INSERT INTO preferred_artists (venue_id, artist_id, status)
+                       VALUES (20, 10, 'approved')"""))
     db.execute(text("""
         INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
                           status, is_multi_slot, artist_type)
@@ -369,6 +381,111 @@ def test_an_artist_can_mark_availability_on_an_OPEN_gig(db, hand_booked):
     assert row and row["source"] == bm.SOURCE_AVAILABILITY, (
         f"the row was written as {row and row['source']!r} — anything other "
         f"than 'availability' puts it into an auto-offer queue")
+
+
+def test_a_stranger_cannot_mark_availability_at_a_hand_booking_venue(
+        db, hand_booked):
+    """2026-11-23, the owner: *"artists have to be preferred to add their
+    availability for venue calendar too."*
+
+    `roster_only_sql` already hides these dates from a stranger, so no
+    button offered this -- but a direct POST, or a page left open from
+    before an approval was revoked, would have put a non-roster act on the
+    venue's own picking list, and `pick` does not check approval either.
+    The same gap the ban gate closed at this door on 2026-11-21.
+    """
+    from fastapi import HTTPException
+
+    from backend.routes.waitlist import join_waitlist
+    db.execute(text("DELETE FROM preferred_artists WHERE artist_id = 10"))
+    db.commit()
+    with pytest.raises(HTTPException) as e:
+        join_waitlist(hand_booked, artist_id=10, user=_user(1), db=db)
+    assert e.value.status_code == 403
+    assert "preferred artist" in str(e.value.detail), e.value.detail
+    assert db.execute(text(
+        "SELECT COUNT(*) FROM gig_waitlist WHERE gig_id = :g"),
+        {"g": hand_booked}).scalar() == 0, "the row was written anyway"
+
+
+def test_a_revoked_approval_also_closes_the_door(db, hand_booked):
+    """`revoked` and `denied` are not `approved`. Parametrized away from
+    the deletion above because a row that EXISTS with the wrong status is
+    the likelier state, and a gate written as `if not pref` would pass the
+    test above and fail here."""
+    from fastapi import HTTPException
+
+    from backend.routes.waitlist import join_waitlist
+    for status in ("revoked", "denied", "invited", "pending"):
+        db.execute(text("""UPDATE preferred_artists SET status = :s
+                            WHERE venue_id = 20 AND artist_id = 10"""),
+                   {"s": status})
+        db.commit()
+        with pytest.raises(HTTPException) as e:
+            join_waitlist(hand_booked, artist_id=10, user=_user(1), db=db)
+        assert e.value.status_code == 403, (status, e.value.detail)
+
+
+def test_the_roster_gate_is_itself_scoped_to_the_mode(db, seed_entities):
+    """`block_if_not_roster` asks the mode question ITSELF, not just at its
+    call site.
+
+    Pinned directly because the call site is inside `join_waitlist`'s
+    `venue_books` branch already, so a mutant that deletes the check
+    inside the function changes nothing observable through that door --
+    an equivalent mutant, and the kind that makes a suite look like it
+    covers a rule it never exercises. The guard is there for the NEXT
+    call site, and this is what keeps it honest.
+    """
+    db.execute(text("UPDATE venues SET booking_mode = 'artist_books' "
+                    "WHERE id = 20"))
+    db.commit()
+    # No preferred row at all, and no exception: the rule does not apply.
+    bm.block_if_not_roster(db, 20, 10)
+
+    db.execute(text("UPDATE venues SET booking_mode = 'venue_books' "
+                    "WHERE id = 20"))
+    db.commit()
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as e:
+        bm.block_if_not_roster(db, 20, 10)
+    assert e.value.status_code == 403
+
+
+def test_the_roster_gate_falls_open_when_it_cannot_tell(db, seed_entities,
+                                                        monkeypatch):
+    """The direction matters more than the gate. Refusing wrongly loses an
+    answer the venue is waiting for and leaves it staring at a calendar
+    nobody could fill -- the failure `gig_visibility`'s docstring calls
+    the dangerous one. One unexpected name on a picking list is
+    recoverable."""
+    db.execute(text("UPDATE venues SET booking_mode = 'venue_books' "
+                    "WHERE id = 20"))
+    db.commit()
+    monkeypatch.setattr(bm, "roster_member",
+                        lambda *a, **k: (_ for _ in ()).throw(
+                            RuntimeError("db gone")))
+    bm.block_if_not_roster(db, 20, 10)      # must not raise
+
+
+def test_the_roster_gate_does_not_apply_at_an_ordinary_venue(db,
+                                                             seed_entities):
+    """Through the real door, too. At an ordinary venue the cancellation
+    waitlist is open to anyone who can see the gig, and narrowing that
+    would be a different product."""
+    from backend.routes.waitlist import join_waitlist
+    db.execute(text("""
+        INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
+                          status, is_multi_slot, artist_type)
+        VALUES (943, 20, '2027-09-14', '19:00', '22:00', 200, 'booked', 1,
+                'Live Band')"""))
+    db.execute(text("""
+        INSERT INTO gig_slots (id, gig_id, slot_number, start_time, end_time,
+                               pay, status, artist_type, artist_id)
+        VALUES (9431, 943, 1, '19:00', '22:00', 200, 'booked', 'Live Band', 11)"""))
+    db.commit()
+    out = join_waitlist(943, artist_id=10, user=_user(1), db=db)
+    assert out["status"] == "joined", out
 
 
 def test_an_open_gig_at_an_ORDINARY_venue_still_refuses(db, seed_entities):

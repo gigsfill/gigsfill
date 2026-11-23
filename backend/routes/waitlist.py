@@ -281,6 +281,15 @@ def join_waitlist(gig_id: int, artist_id: int, user=Depends(get_current_user), d
         block_if_banned(db, gig["venue_id"], artist_id,
                         action="perform at this venue")
 
+        # 2026-11-23, the owner: *"artists have to be preferred to add
+        # their availability for venue calendar too."* Beside the ban for
+        # the same reason it is here: `roster_only_sql` hides these dates
+        # from a stranger so no button offered this, but a direct POST or
+        # a page left open from before an approval was revoked would have
+        # put a non-roster act on the venue's own picking list -- and
+        # `pick` does not check approval either.
+        _bm.block_if_not_roster(db, gig["venue_id"], artist_id)
+
         # 2026-11-21, the owner: *"we need to check availability with bands.
         # Bands override everything."*
         #
@@ -437,6 +446,75 @@ def leave_waitlist(gig_id: int, artist_id: int, user=Depends(get_current_user), 
         logger.warning(f"[WAITLIST] advance_waitlist_offer after leave: {_e}", exc_info=True)
 
     return {"status": "removed", "had_offer": bool(had_active_offer)}
+
+
+# ── the act answers a changed night ─────────────────────────────────────
+#
+# 2026-11-23, the owner: *"i think we should make them choose yes the
+# change is fine they can still play, or no now they cant play"* ... *"they
+# can answer directly from email or in the gig modal on the calendar."*
+#
+# TWO doors, one decision. `venue_lineup.reaffirm` holds the rules and both
+# of these are thin: the email link needs no session (it carries a signed
+# token) and the in-app button needs no token (it carries a session). A
+# copy of the rules in either would drift from the other within a month.
+
+
+@router.get("/availability/reaffirm", include_in_schema=False)
+def reaffirm_from_email(token: str, answer: str = "", db=Depends(get_db)):
+    """The Yes / No buttons in the changed-night email.
+
+    No login: the token IS the authorization, the way the hold offer's
+    accept link works. It names the gig and the artist, so it cannot
+    answer for anybody else.
+    """
+    from fastapi.responses import HTMLResponse
+    from backend.routes.gigs import _hold_simple_page
+
+    pair = _vl.verify_reaffirm_token(token)
+    if not pair:
+        return HTMLResponse(_hold_simple_page(
+            "Link expired",
+            "This link is too old or has been changed. Open the date on "
+            "your GigsFill calendar and answer there instead.",
+            color="#fbbf24"), status_code=400)
+    gig_id, artist_id = pair
+    said_yes = str(answer or "").strip().lower() in ("yes", "y", "1", "true")
+    try:
+        out = _vl.reaffirm(db, gig_id, artist_id, said_yes)
+    except Exception as e:
+        logger.error("[REAFFIRM] email answer failed gig=%s artist=%s: %s",
+                     gig_id, artist_id, e, exc_info=True)
+        return HTMLResponse(_hold_simple_page(
+            "Something went wrong",
+            "We could not record that. Please open the date on your "
+            "calendar and answer there.", color="#fbbf24"), status_code=500)
+    # Green for "still on", amber for "off the date" -- neither is an
+    # error, and the owner is color-blind, so each page says it in words
+    # first and the accent is the weaker channel.
+    titles = {"confirmed": ("You are still available", "#10b981"),
+              "withdrawn": ("Thanks for telling them", "#fbbf24"),
+              "offered": ("You already have an offer", "#a78bfa"),
+              "gone": ("Nothing to confirm", "#a78bfa")}
+    title, color = titles.get(out.get("state"),
+                              ("Thanks", "#a78bfa"))
+    return HTMLResponse(_hold_simple_page(title, out.get("message") or "",
+                                          color=color))
+
+
+@router.post("/api/gigs/{gig_id}/availability/reaffirm")
+def reaffirm_in_app(gig_id: int, artist_id: int, data: dict = None,
+                    user=Depends(get_current_user), db=Depends(get_db)):
+    """The same answer from the gig modal's own button.
+
+    The modal shows *"I'm Still Available"* / *"No, Can't play now"* in
+    place of the usual button while an answer is outstanding, so the act
+    never has to go and find the email.
+    """
+    from backend.utils import check_artist_access
+    check_artist_access(db, artist_id, user.id)
+    still = bool((data or {}).get("still_available"))
+    return _vl.reaffirm(db, gig_id, artist_id, still)
 
 
 @router.delete("/api/gigs/{gig_id}/availability")

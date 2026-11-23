@@ -68,6 +68,17 @@ def band(db, seed_entities):
                (5, 'artist', 10, 'member')"""))
     db.execute(text("UPDATE venues SET booking_mode = 'venue_books', "
                     "timezone = 'America/Chicago' WHERE id = 20"))
+    # 2026-11-23: declaring availability at a hand-booking venue now
+    # requires being on that venue's approved roster (the owner: *"artists
+    # have to be preferred to add their availability for venue calendar
+    # too"*). These tests are about the BAND's own calendar overriding an
+    # availability, so the acts are made roster members here -- otherwise
+    # every one of them would refuse at the new gate and pass for the
+    # wrong reason.
+    create_real_table(db, "preferred_artists")
+    db.execute(text("""
+        INSERT INTO preferred_artists (venue_id, artist_id, status)
+        VALUES (20, 10, 'approved'), (20, 11, 'approved')"""))
     # The acts have to MATCH the slot, or `_why_not_sendable` skips them for
     # that instead and the Finalize tests below would pass on the wrong
     # reason -- which is how a vacuous test looks from the outside.
