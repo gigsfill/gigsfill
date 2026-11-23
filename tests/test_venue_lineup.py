@@ -2942,3 +2942,34 @@ def test_the_slot_table_is_not_escaped_into_the_email(db, aztec,
                     {"artist_name": '<img src=x onerror=alert(1)>'})
     assert "&lt;img" in nasty, nasty
     assert "<img" not in nasty, nasty
+
+
+def test_the_invite_door_is_wired_under_node():
+    """Drives tests/js/the_invite_door_is_wired.js.
+
+    2026-11-23, the owner: *"these buttons not working in venue edit gig
+    modal"* -- the two "go and add some artists" buttons on the gig
+    modal's roster panel.
+
+    Both handlers were written at column 0 but sat INSIDE
+    `_awaitingBlock`, after its empty-chase-list `return`. The function
+    declaration beside them hoisted, so the buttons rendered perfectly;
+    the two `window.` assignments are statements, so on that path they
+    never ran and both `onclick` attributes pointed at `undefined`. The
+    empty chase list is the state the door exists FOR.
+
+    Invisible to every check this repo had: the file contains every name
+    it is supposed to contain, so grep, source-text tests and reading all
+    agree it is correct. Only the runtime disagrees -- hence a jsdom
+    suite that loads the real module and asks what is actually on
+    `window` before anything renders, over EVERY column-0 assignment in
+    the file rather than only the two that broke.
+    """
+    import os
+    import subprocess
+    res = subprocess.run(
+        ["node", os.path.join("tests", "js", "the_invite_door_is_wired.js")],
+        cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        capture_output=True, text=True, timeout=180)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "FAIL" not in res.stdout, res.stdout

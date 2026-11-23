@@ -2184,6 +2184,79 @@ window._gmSendNight = function (venueId, gigId, names, dateText, btn) {
   if (window.confirm(msg)) send();
 };
 
+/* Close whichever gig dialog is actually open.
+ *
+ * 2026-11-23: `window._gmClose` is assigned by `renderGigModal`, and the
+ * venue calendar never routes an OPEN gig through it -- it opens its own
+ * `#gigModal` edit form and mounts this panel into it. So on the one page
+ * these two buttons exist, `_gmClose` was undefined, the `try` swallowed
+ * it, and the modal stayed up while the search panel scrolled into view
+ * behind it. The comment below already predicted that exact failure; it
+ * just named the wrong closer. `#gigModal` lives only on
+ * `venue-create-gigs.html`, and `.modal-overlay.hidden` is `display:none
+ * !important`, so adding the class is the whole close there.
+ */
+function _gmShutAnyGigDialog() {
+  try { window._gmClose && window._gmClose(); } catch (e) {}
+  try {
+    const vm = document.getElementById('gigModal');
+    if (vm) vm.classList.add('hidden');
+  } catch (e) {}
+}
+
+
+/* HOISTED TO MODULE SCOPE, and that is the bug (2026-11-23). All three of
+ * these were declared INSIDE `_awaitingBlock`, after its empty-list
+ * `return`. `_findArtistsRow` is a function declaration so it hoisted
+ * within that body and the buttons rendered -- but the two `window.`
+ * assignments are STATEMENTS, so on the empty-chase-list path they never
+ * ran and both buttons were wired to `undefined`. The owner: *"these
+ * buttons not working in venue edit gig modal"*. The empty chase list is
+ * the state the door exists FOR, so it was dead in exactly the case it
+ * was built for, and alive only after a render that had acts to chase.
+ */
+
+/* The way out of a short chase list, same as the Line-up tab's.
+ *
+ * 2026-11-22, the owner: *"we need all these places a place for user to
+ * invite more artists"* -- "all these places" being both surfaces, so
+ * this is on both. The jump itself lives in `venue.create-gigs.js`, which
+ * owns the search panel's filters; this module is also loaded on the
+ * artist page, where neither that function nor those tabs exist, so both
+ * controls are rendered only when the jump is actually available.
+ */
+function _findArtistsRow(data) {
+  if (typeof window.gfFindArtistsForGig !== 'function') return '';
+  const T = _R().TEXT;
+  const gid = parseInt(data.id, 10) || 0;
+  return `<div style="margin-top:8px;display:flex;gap:14px;flex-wrap:wrap;align-items:center;">
+    <button type="button" class="_gig-btn _gig-btn-xs _gig-btn-ghost"
+      title="${_esc(T.findArtistsTitle)}"
+      onclick="window._gmFindArtists(${gid})">${_esc(T.findArtistsLabel)}</button>
+    <button type="button" class="_gig-btn _gig-btn-xs _gig-btn-ghost"
+      title="${_esc(T.manageRosterTitle)}"
+      onclick="window._gmManageRoster()">${_esc(T.manageRosterLabel)}</button>
+  </div>`;
+}
+
+/* Closes the modal first. The search panel it jumps to is on the page
+ * UNDER this dialog, so leaving the modal open would scroll a hidden
+ * element into view and read as the button doing nothing -- the same
+ * shape as the gf-modals async-handler bug, one layer out. */
+window._gmFindArtists = function (gigId) {
+  const gig = (_rosterData && parseInt(_rosterData.id, 10) === parseInt(gigId, 10))
+    ? _rosterData : { id: gigId };
+  _gmShutAnyGigDialog();
+  if (typeof window.gfFindArtistsForGig === 'function') {
+    window.gfFindArtistsForGig(gig);
+  }
+};
+
+window._gmManageRoster = function () {
+  _gmShutAnyGigDialog();
+  if (typeof window.switchTab === 'function') window.switchTab('artists');
+};
+
 /* Who the venue asked and has not heard from.
  *
  * 2026-11-21. The panel said who answered yes and had no way to say who
@@ -2227,46 +2300,6 @@ function _awaitingBlock(data) {
       + _esc(why) + _findArtistsRow(data) + '</div>';
   }
 
-/* The way out of a short chase list, same as the Line-up tab's.
- *
- * 2026-11-22, the owner: *"we need all these places a place for user to
- * invite more artists"* -- "all these places" being both surfaces, so
- * this is on both. The jump itself lives in `venue.create-gigs.js`, which
- * owns the search panel's filters; this module is also loaded on the
- * artist page, where neither that function nor those tabs exist, so both
- * controls are rendered only when the jump is actually available.
- */
-function _findArtistsRow(data) {
-  if (typeof window.gfFindArtistsForGig !== 'function') return '';
-  const T = _R().TEXT;
-  const gid = parseInt(data.id, 10) || 0;
-  return `<div style="margin-top:8px;display:flex;gap:14px;flex-wrap:wrap;align-items:center;">
-    <button type="button" class="_gig-btn _gig-btn-xs _gig-btn-ghost"
-      title="${_esc(T.findArtistsTitle)}"
-      onclick="window._gmFindArtists(${gid})">${_esc(T.findArtistsLabel)}</button>
-    <button type="button" class="_gig-btn _gig-btn-xs _gig-btn-ghost"
-      title="${_esc(T.manageRosterTitle)}"
-      onclick="window._gmManageRoster()">${_esc(T.manageRosterLabel)}</button>
-  </div>`;
-}
-
-/* Closes the modal first. The search panel it jumps to is on the page
- * UNDER this dialog, so leaving the modal open would scroll a hidden
- * element into view and read as the button doing nothing -- the same
- * shape as the gf-modals async-handler bug, one layer out. */
-window._gmFindArtists = function (gigId) {
-  const gig = (_rosterData && parseInt(_rosterData.id, 10) === parseInt(gigId, 10))
-    ? _rosterData : { id: gigId };
-  try { window._gmClose && window._gmClose(); } catch (e) {}
-  if (typeof window.gfFindArtistsForGig === 'function') {
-    window.gfFindArtistsForGig(gig);
-  }
-};
-
-window._gmManageRoster = function () {
-  try { window._gmClose && window._gmClose(); } catch (e) {}
-  if (typeof window.switchTab === 'function') window.switchTab('artists');
-};
   const gigId = parseInt(data.id, 10) || 0;
   const venueId = parseInt(data.venue_id, 10) || 0;
   const open = !!_awaitingOpen;

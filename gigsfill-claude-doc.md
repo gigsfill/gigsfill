@@ -8,6 +8,20 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-23b (column 0 is not top level, and the "universal" closer closed the wrong modal):**
+
+  > *"these buttons not working in venue edit gig modal"*
+
+  The two doors added the day before — **Find artists to add →** and **My Artists →** on the gig modal's roster panel. Two independent defects, and the first is the one worth recording.
+
+  **`window._gmFindArtists` and `window._gmManageRoster` were declared inside `_awaitingBlock`, after its empty-list `return`.** Both are written at column 0, which is why the file reads as if they were module scope — JavaScript does not care about indentation. `_findArtistsRow` beside them is a *function declaration*, so it hoisted within that body and **the buttons rendered perfectly**; the two `window.` lines are *statements*, so the early-return path never reached them and both `onclick` attributes pointed at `undefined`. The empty chase list is the state this door exists FOR, so it was dead in exactly the case it was built for — and alive afterwards if the venue had first opened a night that did have acts to chase, which is why it read as intermittent.
+
+  **Invisible to every check this repo had.** The file contains every name it is supposed to contain, so grep, source-text assertions and reading all agree it is correct; only the runtime disagrees. `tests/js/the_invite_door_is_wired.js` loads the real module and asks what is on `window` **before anything renders**, over every `^window\.X = ` in the file rather than the two that broke, and separately reads the handler names out of the rendered markup (`onclick="window\.(\w+)\(`) and looks each one up — so a button wired to a name nobody defines fails too. `venue-lineup.js` is immune: it is an IIFE with no `window.` assignments at all, checked.
+
+  **Second defect: `window._gmClose` does not close this modal.** It is assigned by `renderGigModal`, and the venue calendar never routes an OPEN gig through it — it opens its own `#gigModal` edit form and mounts the panel into that. So `_gmClose` was undefined on the one page these buttons exist, the `try` swallowed it, and the search panel scrolled into view behind a modal still covering the screen. The comment above the handler had predicted that exact failure and named the wrong closer. New `_gmShutAnyGigDialog()` closes both: `_gmClose` when a shared modal assigned one, plus `#gigModal` — which exists only on `venue-create-gigs.html`, where `.modal-overlay.hidden` is `display:none !important`, so the class is the whole close. A test pins that rule, since the fix depends on it.
+
+  `gig-modal.js ?v=80 → ?v=81` on both pages that load it. Four mutants: the shipped original fails four checks, and removing the `#gigModal` half fails two.
+
 - **2026-11-23a (the night moved and nobody told the acts who said yes):**
 
   > *"yes, notify artists that date has changed ask them if still available."*
@@ -1217,6 +1231,8 @@ The list below tracks meaningful changes after the initial sync from the codebas
   `backend/services/venue_lineup.py` holds the rules, `backend/routes/venue_lineup.py` the four endpoints (`GET lineup/picks`, `POST lineup/pick`, `POST lineup/unpick`, `POST lineup/finalize`), `app/static/js/venue-lineup.js` the picking surface — a **Line-up** tab on `venue-create-gigs.html`, hidden unless the venue books its own (driven off the same `booking_mode` value the Preferences toggle reads, so the tab and the preference cannot disagree) and loaded on tab entry rather than page load.
 
   The screen has exactly two kinds of control, and the distinction is the feature: Pick/Un-pick change only a stored decision and every row says **PICKED — NOT SENT**; **Finalize Calendar** is the one button that sends, and the only one that confirms — naming the acts, the dates and the count, because a count alone ("send 12 offers?") is not something a venue can check. A draft among the picks is warned about *before* the button rather than reported after it, since that is the one pick Finalize refuses. `tests/js/venue_lineup_dom.js` drives the real module (40 checks, two mutants caught); it says nothing about how the panel looks, since there is no browser here.
+
+  **The two invite doors are top-level on purpose.** `_gmFindArtists`, `_gmManageRoster` and `_findArtistsRow` live at module scope in `gig-modal.js`, not inside the renderer that draws them — they were nested there once and the buttons were dead on the empty-chase-list path while rendering fine (2026-11-23b). Their close is `_gmShutAnyGigDialog()`, not `_gmClose`: the venue calendar's open-gig editor is `#gigModal`, which `renderGigModal` never touches.
 
   **An availability answer survives the night being edited, and the acts are told.** Four endpoints re-time a gig (`update_gig`, `booked_edit_gig`, `update_recurring_gigs`, `update_recurring_series`), and each one takes `venue_lineup.edit_snapshot` before the write and `notify_availability_of_edit` after the commit — the `venue_availability_changed` template, plus an in-app line, to everyone who had raised a hand. The row is **not** withdrawn: the venue may still pick that act, and that is safe because Finalize sends an offer the act has to accept carrying the night's current time, so consent is taken again against the new shape. Nothing writes `gigs.date` anywhere in the codebase, so the change in practice is always a time change; the date arm exists for the day that stops being true. `tests/test_the_night_moved_under_them.py` derives the editor list from the source, so a fifth one fails until it is wired.
 
