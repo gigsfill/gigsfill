@@ -288,15 +288,29 @@ def test_a_secondary_user_on_the_demo_venue_sees_it_too(db):
     assert "Demo Room" in _names(db, _U(7703))
 
 
+def _public_venues_fn():
+    """`list_public_venues`, sliced to the next top-level `def`.
+
+    2026-11-23: this was a 7000-character window, and adding a comment to
+    the endpoint's WHERE clause pushed the cap past the end of it -- the
+    test failed while the cap was still there, which is the fixed-window
+    trap CLAUDE.md records (*"fixed windows and def-to-def slices widen or
+    truncate silently"*). A window that is too small fails loudly, as it
+    did; one that is too large passes on the NEXT function's code, which
+    is the half that does not announce itself.
+    """
+    import re
+    src = VENUES_PY.read_text()
+    i = src.index("def list_public_venues")
+    m = re.search(r"^(@router|def )", src[i + 10:], re.M)
+    return src[i: i + 10 + m.start()] if m else src[i:]
+
+
 def test_the_rule_is_copied_not_restated():
     """The same three-part clause as the artist-side venue list. A local
     variant is correct exactly until the real one is tightened -- the
     `flyers.check_venue_access` lesson."""
-    src = VENUES_PY.read_text()
-    i = src.index("def list_public_venues")
-    # The function grew when the city/radius scoping went in, so the
-    # window has to cover it.
-    block = src[i:i + 7000]
+    block = _public_venues_fn()
     assert ":show_test = 1" in block
     assert "COALESCE(is_test, 0) = 0" in block
     assert "entity_users" in block
@@ -880,13 +894,22 @@ def test_turning_it_on_also_clears_the_venue_box():
 def test_all_means_every_venue_currently_in_range():
     """`_venueIdsInView` is refreshed by the renderer, which is the only
     thing that knows what "all" currently means -- and it is recorded
-    BEFORE the one-venue early return, or a single-venue view would leave
-    the button acting on a stale list."""
+    BEFORE the remaining early return, or an empty view would leave the
+    button acting on a stale list.
+
+    It used to be read against the ONE-venue return, and that ordering
+    was what made the single-venue state dangerous rather than merely
+    quiet: the id was recorded, so Show All Venues could switch a venue
+    off that had no button to switch back on. The guard now only fires
+    at zero, where there is nothing to record either way, so this pins
+    the ordering against the return that is actually left.
+    """
     js = BG_JS.read_text()
+    fn = _bg_fn("_renderVenueToggles")
     assert "let _venueIdsInView = [];" in js
     assert js.count("_venueIdsInView = venues.map(v => v.id);") == 1
-    i = js.index("_venueIdsInView = venues.map(v => v.id);")
-    j = js.index("if (venues.length < 2) {")
+    i = fn.index("_venueIdsInView = venues.map(v => v.id);")
+    j = fn.index("if (!venues.length) {")
     assert i < j, "it must be set before the early return"
 
 
@@ -910,21 +933,82 @@ def test_the_arrow_stays_independent_of_the_button():
     assert "applyFilters" not in block
 
 
-def test_one_venue_is_not_a_choice():
-    """A single button that can only hide everything is a trap."""
-    js = BG_JS.read_text()
-    i = js.index("function _renderVenueToggles(inRange)")
-    block = js[i:i + 2400]
-    assert "venues.length < 2" in block
-    assert "display = 'none'" in block
+def _bg_fn(name):
+    """One function out of `artist.book-gigs.js`, sliced to its braces.
+
+    Replaces the 2400-character windows these tests used to read.
+    `_renderVenueToggles` grew past one of them while being fixed, and a
+    window that is too SMALL fails loudly while one that is too large
+    passes on the next function's code -- the half that does not
+    announce itself (CLAUDE.md: *"fixed windows and def-to-def slices
+    widen or truncate silently"*).
+    """
+    src = BG_JS.read_text()
+    m = re.search(r"function\s+%s\s*\(" % re.escape(name), src)
+    assert m, "not found: %s" % name
+    at = m.start()
+    i, depth = src.index("{", at), 0
+    for j in range(i, len(src)):
+        if src[j] == "{":
+            depth += 1
+        elif src[j] == "}":
+            depth -= 1
+            if depth == 0:
+                return src[at:j + 1]
+    raise AssertionError("unbalanced braces in %s" % name)
+
+
+def test_one_venue_is_still_a_choice():
+    """Reversed on 2026-11-23, and the reversal is the interesting part.
+
+    This test used to assert the opposite -- `venues.length < 2` returned
+    early, on the reasoning that *"a single button that can only hide
+    everything is a trap"*. Then the owner: *"fridays past calendar, show
+    all venues, the arrow doesnt show Venue Dmoe but its gigs show on
+    calendar."*
+
+    Measured before touching anything: `GET /api/gigs?artist_id=1`
+    returns 32 gigs and all 32 are Venue Demo's -- Wolfe Canyon is
+    hidden and the Aztec hand-books, so both are correctly gone for that
+    artist. One venue in view, so the list was emptied and the arrow
+    opened onto nothing above a calendar full of gigs.
+
+    And the trap was the other way round. `_venueIdsInView` is recorded
+    ABOVE the return, so Show All Venues switched that single venue off,
+    emptied the calendar and left the list closed, because
+    `_setVenueListOpen` will not open a wrap with no children. A blank
+    calendar, no visible cause, and the only route back is the control
+    that caused it.
+
+    ZERO stays an early return: the wrap carries its own bottom padding.
+    """
+    fn = _bg_fn("_renderVenueToggles")
+    assert "venues.length < 2" not in fn, (
+        "one venue in view must still get a button -- see this test's "
+        "docstring for what suppressing it did")
+    assert "if (!venues.length) {" in fn, (
+        "zero venues must still return early, or an empty flex row "
+        "leaves a strip of dead space under an empty calendar")
+    # The behavior itself is driven in tests/js/one_venue_is_still_a_choice.js;
+    # this pins the source so the early return cannot come back silently.
+
+
+def test_the_one_venue_list_is_driven_in_a_browser():
+    """Source text is not behavior. A green assertion over a string
+    proves the characters are present, not that the function renders a
+    button -- which is how a helper that had never once run looked like
+    coverage here before (CLAUDE.md / memory)."""
+    import subprocess
+    res = subprocess.run(["node", "tests/js/one_venue_is_still_a_choice.js"],
+                         cwd=str(ROOT), capture_output=True, text=True)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "ALL PASS" in res.stdout
 
 
 def test_a_venue_that_left_the_area_does_not_stay_hidden():
     """Otherwise narrowing the city, then widening it again, silently
     keeps gigs hidden at a venue whose button is no longer on screen."""
-    js = BG_JS.read_text()
-    i = js.index("function _renderVenueToggles(inRange)")
-    block = js[i:i + 2400]
+    block = _bg_fn("_renderVenueToggles")
     assert "_venueOff.delete(id)" in block
     assert "!byId.has(id)" in block
 
@@ -1066,33 +1150,9 @@ def test_the_radius_is_clamped_on_the_server(db):
     does not. The point of this endpoint is that no caller can widen its
     way to the catalog."""
     _seed_venues(db)
-    src = VENUES_PY.read_text()
-    i = src.index("def list_public_venues")
-    block = src[i:i + 7000]
-    assert "min(100, max(0, int(radius or 20)))" in block
-    # Same rule, read off the brace-bounded slice as well, so this one
-    # cannot start passing on a neighbouring function's code either.
     assert "min(100, max(0, int(radius or 20)))" in _public_venues_fn()
     # And it really does not widen: Shawnee is ~700 miles from Austin.
     assert _names(db, _U(7703), city="Shawnee", state="KS", radius=5000) == set()
-
-
-def _public_venues_fn():
-    """`list_public_venues`, sliced to the next top-level `def`.
-
-    2026-11-23: this was a 7000-character window, and adding a comment to
-    the endpoint's WHERE clause pushed the cap past the end of it -- the
-    test failed while the cap was still there, which is the fixed-window
-    trap CLAUDE.md records (*"fixed windows and def-to-def slices widen or
-    truncate silently"*). A window that is too small fails loudly, as it
-    did; one that is too large passes on the NEXT function's code, which
-    is the half that does not announce itself.
-    """
-    import re
-    src = VENUES_PY.read_text()
-    i = src.index("def list_public_venues")
-    m = re.search(r"^(@router|def )", src[i + 10:], re.M)
-    return src[i: i + 10 + m.start()] if m else src[i:]
 
 
 def test_a_name_search_is_capped(db):

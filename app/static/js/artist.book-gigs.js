@@ -388,8 +388,32 @@ document.addEventListener("DOMContentLoaded", async () => {
     // leave the Show All Venues button acting on a stale list.
     _venueIdsInView = venues.map(v => v.id);
 
-    // One venue is not a choice.
-    if (venues.length < 2) {
+    // One venue IS still a choice, and suppressing it broke two things.
+    //
+    // 2026-11-23, the owner: *"fridays past calendar, show all venues,
+    // the arrow doesnt show Venue Demo but its gigs show on calendar."*
+    // Measured: `GET /api/gigs?artist_id=1` returns 32 gigs at Venue
+    // Demo and nothing else -- Wolfe Canyon is hidden and the Aztec
+    // hand-books, so both are correctly gone for that artist. One venue
+    // in view, so this early return emptied the list and the arrow
+    // opened onto nothing while the calendar was full of gigs.
+    //
+    // The second failure was worse and silent: `_venueIdsInView` is
+    // recorded ABOVE this return, so Show All Venues happily switched
+    // that one venue off, emptied the calendar, and left the list
+    // closed -- `_setVenueListOpen` will not open a wrap with no
+    // children. A blank calendar with no visible cause and no control
+    // to undo it.
+    //
+    // Both go away by rendering the single button: it carries the
+    // venue's name and gig count, says plainly what the calendar is
+    // showing, and is its own way back.
+    //
+    // ZERO is still not a choice, and that half of the old return
+    // stays: the wrap carries its own bottom padding, so an empty flex
+    // row leaves a strip of dead space under a calendar that has
+    // nothing on it anyway.
+    if (!venues.length) {
       wrap.innerHTML = '';
       wrap.style.display = 'none';
       return;
