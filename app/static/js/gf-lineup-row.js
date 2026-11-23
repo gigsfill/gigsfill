@@ -346,6 +346,23 @@
     askTheseNote: 'One email each. Un-tick anyone you would rather not '
       + 'email \u2014 leave just one ticked to ask a single act. An act '
       + 'asked in the last 48 hours is skipped automatically.',
+    /* The reason beside a name the dialog shows but cannot tick
+       (2026-11-23). Separate constants from `nofitLabel` / `askedLabel`
+       on purpose: those are chips standing alone in a row, these are
+       sentence fragments read after a name, and the owner wrote the
+       shape himself -- *"Mike's DJ Set - doesn't fit any open slot on
+       this night"*. Both still live in this one TEXT object, which is
+       the rule that matters: one speller, no copies. */
+    askRowNofit: 'does not fit any open slot on this night',
+    askRowAsked: 'asked in the last 48 hours',
+    /* Above the list. The count is live, so it doubles as the thing
+       that makes a scrolling list obvious -- "8 of 12 selected" over a
+       box showing nine rows says there is more to see. */
+    selectAllLabel: 'Select All',
+    selectNoneLabel: 'Select None',
+    askBlockedNote: 'Everyone on your preferred list is here. The greyed '
+      + 'names cannot be asked about this night \u2014 the reason is '
+      + 'beside each one.',
     /* The dialog's first line on a draft, and it separates the two
        consequences on purpose.
 

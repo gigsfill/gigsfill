@@ -3140,16 +3140,21 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   }
 
-  /* Who could be asked about this one night, from the server's own
-   * answer. `window.gfAskableNow` is the rule the gig modal's panel
-   * uses -- borrowed, never restated, because a second copy of "who is
-   * askable" is how two controls in the same window come to disagree
-   * about it. Returns [] on anything it cannot read, so a failed lookup
-   * leaves this button publishing exactly as it did before the ask
-   * existed.
+  /* Everyone on this venue's preferred list still awaiting an answer
+   * about this one night, from the server's own answer -- the WHOLE
+   * list, not the askable subset.
+   *
+   * 2026-11-23, the owner: *"Show the non-matching acts, greyed and
+   * unticked, with the reason... That way 'everyone is here' is
+   * literally true."* So the filtering moved INTO the dialog, which is
+   * also where it belongs: `_askableNow` is the rule, and this button
+   * handing over a pre-filtered list was a second place that had to
+   * agree with it.
+   *
+   * Returns [] on anything it cannot read, so a failed lookup leaves
+   * this button publishing exactly as it did before the ask existed.
    */
-  async function _askableForGig(gigId) {
-    if (typeof window.gfAskableNow !== 'function') return [];
+  async function _awaitingForGig(gigId) {
     try {
       const res = await fetch(
         `/api/venues/${venueId}/gigs/${gigId}/availability`,
@@ -3157,13 +3162,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (!res.ok) return [];
       const d = await res.json();
       if (d.venue_books === false) return [];
-      /* `is_draft: false` on purpose, and `gfAskableNow` documents why:
-         on a draft `askState` answers 'draft' for everybody, which is
-         true of today and useless to a dialog whose first step is to
-         publish. The question is who will be askable once it is live. */
-      return window.gfAskableNow({ id: gigId, venue_id: venueId,
-                                   is_draft: false,
-                                   availability_awaiting: d.awaiting || [] });
+      return d.awaiting || [];
     } catch (e) {
       return [];
     }
@@ -3206,20 +3205,27 @@ document.addEventListener("DOMContentLoaded", async () => {
            rejecting -- no publish, no error, nothing -- when that
            catch was removed. An empty list is a fine answer: the dialog
            still opens and still confirms the publish. */
-        let askable = [];
+        let awaiting = [];
         try {
-          askable = await _askableForGig(gid);
+          awaiting = await _awaitingForGig(gid);
         } catch (e) {
-          askable = [];
+          awaiting = [];
         }
         /* The DIALOG is different: if the confirmation cannot be shown
            we must not publish, because publishing is not undoable from
            here and the venue has confirmed nothing. */
         let answer;
         try {
+          /* No second argument: the dialog applies `_askableNow`
+             itself, which hardcodes `draft: false` for the reason it
+             documents -- on a draft `askState` answers 'draft' for
+             everybody, which is true of today and useless to a dialog
+             whose first step is to publish. `is_draft: true` here is
+             what the dialog's COPY reads, so it still says it is about
+             to publish. */
           answer = await window.gfAskArtistsDialog(
             { id: gid, venue_id: venueId, is_draft: true,
-              availability_awaiting: askable }, askable);
+              availability_awaiting: awaiting });
         } catch (e) {
           if (window.showErrorModal) {
             window.showErrorModal('Could not open the publish '

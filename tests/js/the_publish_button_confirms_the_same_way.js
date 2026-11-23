@@ -49,7 +49,7 @@ function check(name, cond, extra) {
   if (cond) console.log('  ok   ' + name);
   else { failures++; console.log('  FAIL ' + name + (extra ? '  -- ' + extra : '')); }
 }
-const MIN_CHECKS = 23;
+const MIN_CHECKS = 29;
 let crashed = null;
 process.on('uncaughtException', (e) => { crashed = e; process.exitCode = 1; });
 process.on('unhandledRejection', (e) => { crashed = e; process.exitCode = 1; });
@@ -88,11 +88,20 @@ function slice(fnName) {
   throw new Error('unbalanced: ' + fnName);
 }
 
-const ASKABLE_FN = slice('_askableForGig');
+const AWAITING_FN = slice('_awaitingForGig');
 const WIRE_FN = slice('_wirePublishOneGig');
 check('sliced the real functions',
-      ASKABLE_FN.includes('gfAskableNow') && WIRE_FN.includes('publishGigBtn'),
-      ASKABLE_FN.length + ' / ' + WIRE_FN.length + ' chars');
+      AWAITING_FN.includes('/availability')
+      && WIRE_FN.includes('publishGigBtn'),
+      AWAITING_FN.length + ' / ' + WIRE_FN.length + ' chars');
+/* 2026-11-23: the lookup hands over the WHOLE awaiting list and the
+   dialog filters it, so this button is no longer a second place that
+   has to agree with `_askableNow`. Pinned, because reintroducing the
+   filter here is exactly how the greyed rows would silently vanish
+   again from this one of the two entry points. */
+check('and the lookup filters nobody',
+      !AWAITING_FN.includes('gfAskableNow')
+      && !AWAITING_FN.includes('askState'), AWAITING_FN);
 
 const GIG_ID = 901;
 const VENUE_ID = 20;
@@ -121,18 +130,26 @@ function build(opts) {
                      publishedFirst: log.posts.length > 0 });
     return ' Asked ' + artistIds.length + '.';
   };
-  /* The modal's own rule and its own dialog. Faithful to the real
-     `gfAskableNow`, `is_draft` included: it answers nothing for a draft,
-     so a stub that ignored that argument would be more forgiving than
-     the thing it stands in for. */
+  /* The modal's own rule and its own dialog. The dialog now does the
+     filtering itself -- it is handed everyone awaiting an answer and
+     greys whoever cannot be asked -- so the stub filters too, and
+     records BOTH numbers. A stub that counted only what it was given
+     would pass whether or not the whole list arrived, which is the
+     thing this round changed. */
   w.gfAskableNow = (data) => (data.is_draft
     ? []
-    : (data.availability_awaiting || []).filter((a) => a.can_nudge !== false));
-  w.gfAskArtistsDialog = async (data, askable) => {
-    log.dialogs.push({ count: askable.length, is_draft: data.is_draft,
+    : (data.availability_awaiting || []).filter(
+        (a) => a.can_nudge !== false && a.matches_a_slot !== false));
+  w.gfAskArtistsDialog = async (data) => {
+    const shown = data.availability_awaiting || [];
+    const tickable = shown.filter(
+      (a) => a.can_nudge !== false && a.matches_a_slot !== false);
+    log.dialogs.push({ shown: shown.length, count: tickable.length,
+                       names: shown.map((a) => a.artist_name),
+                       is_draft: data.is_draft,
                        gig: data.id, venue: data.venue_id });
     if (opts.dialogThrows) throw new Error('modal layer missing');
-    return opts.answer === undefined ? askable.map((a) => a.artist_id)
+    return opts.answer === undefined ? tickable.map((a) => a.artist_id)
                                      : opts.answer;
   };
   if (opts.noModalHelpers) {
@@ -164,7 +181,7 @@ function build(opts) {
     }) };
   };
 
-  w.eval(ASKABLE_FN + '\n' + WIRE_FN + '\n_wirePublishOneGig();');
+  w.eval(AWAITING_FN + '\n' + WIRE_FN + '\n_wirePublishOneGig();');
   return w;
 }
 
@@ -193,9 +210,10 @@ const press = async (w) => {
           dlg.gig === GIG_ID && dlg.venue === VENUE_ID, JSON.stringify(dlg));
     check('as a draft, so it carries the publish copy',
           dlg.is_draft === true, JSON.stringify(dlg));
-    /* `is_draft: false` is handed to `gfAskableNow` on purpose: on a
-       draft `askState` answers 'draft' for everybody, which is true of
-       today and useless to a dialog whose first step is to publish. */
+    /* The dialog hardcodes `draft: false` in its own filter, for the
+       reason it documents: on a draft `askState` answers 'draft' for
+       everybody, which is true of today and useless to a dialog whose
+       first step is to publish. */
     check('and lists who WILL be askable once it is live',
           dlg.count === 1, JSON.stringify(dlg));
     check('the gig is published', L.posts.some((u) => /\/publish$/.test(u)),
@@ -220,6 +238,35 @@ const press = async (w) => {
           JSON.stringify(L.success));
     check('and it reports the ask', /Asked 1/.test(L.success[0] || ''),
           JSON.stringify(L.success));
+  }
+
+  console.log('\n── everyone awaiting arrives, askable or not ──');
+  {
+    /* 2026-11-23, the owner: *"Show the non-matching acts, greyed and
+       unticked, with the reason... That way 'everyone is here' is
+       literally true, and you learn why someone can't be asked rather
+       than wondering where they went."* This button used to filter
+       before handing over, so the greyed rows could never appear on
+       THIS of the two entry points. */
+    const w = build({ awaiting: [
+      { artist_id: 410, artist_name: 'Fits', can_nudge: true },
+      { artist_id: 411, artist_name: 'Wrong Act Type',
+        can_nudge: true, matches_a_slot: false },
+      { artist_id: 412, artist_name: 'Asked Yesterday', can_nudge: false },
+    ] });
+    await press(w);
+    const L = w.__log;
+    const dlg = L.dialogs[0] || {};
+    check('all three reach the dialog', dlg.shown === 3, JSON.stringify(dlg));
+    check('including the one that does not fit the night',
+          (dlg.names || []).includes('Wrong Act Type'), JSON.stringify(dlg));
+    check('and the one inside its cooldown',
+          (dlg.names || []).includes('Asked Yesterday'), JSON.stringify(dlg));
+    check('but only one of them is tickable', dlg.count === 1,
+          JSON.stringify(dlg));
+    check('and only that one is emailed',
+          JSON.stringify((L.asked[0] || {}).artist_ids) === '[410]',
+          JSON.stringify(L.asked));
   }
 
   console.log('\n── emailing nobody is not the same as cancelling ──');

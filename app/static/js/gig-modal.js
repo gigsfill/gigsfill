@@ -2401,11 +2401,31 @@ function _askArtistsDialog(data, askable) {
       wrap.appendChild(d);
     }
 
-    /* Nobody to tick is a real state for this dialog now that the
-       bottom Publish button opens it too: an empty roster, or everyone
-       already asked inside the cooldown. The publish still confirms,
-       because publishing is still what makes the date visible. */
-    const nobody = !askable.length;
+    /* EVERYONE awaiting an answer is shown; `tickableIds` is who may
+       actually be emailed.
+
+       2026-11-23, the owner: *"Show the non-matching acts, greyed and
+       unticked, with the reason... That way 'everyone is here' is
+       literally true."* Before this the dialog was handed the filtered
+       list, so an act that did not fit the night was simply absent and
+       the venue could not tell that from "not on my list".
+
+       `askable` is advisory: the rule is `_askableNow`, applied HERE,
+       so the panel's button and the bottom Publish button cannot
+       disagree about who can be asked. */
+    const everyone = data.availability_awaiting || [];
+    const tickable = askable || _askableNow(data);
+    const tickableIds = new Set(
+      tickable.map((a) => parseInt(a.artist_id, 10) || 0));
+    /* Nobody to tick is a real state: an empty roster, everyone already
+       asked inside the cooldown, or nobody who fits the night. The
+       publish still confirms, because publishing is still what makes
+       the date visible. */
+    const nobody = !tickable.length;
+    /* The list is still worth showing with nobody tickable -- that is
+       the case where it says WHY. Only a genuinely empty roster has
+       nothing to render. */
+    const showList = everyone.length > 0;
     if (nobody) {
       const n = document.createElement('p');
       n.style.cssText = 'margin:0 0 4px 0;line-height:1.55;'
@@ -2418,37 +2438,107 @@ function _askArtistsDialog(data, askable) {
     head.style.cssText = 'margin:0 0 8px 0;font-weight:600;';
     head.textContent = publishing ? T.publishThenAskHeading
                                   : T.askTheseHeading;
-    if (!nobody) wrap.appendChild(head);
+    if (showList) wrap.appendChild(head);
 
+    /* Select All / Select None, with a live count.
+     *
+     * 2026-11-23, the owner: *"ideally user can see everyone here, and
+     * pick and choose who to send to, or click Select All, that should
+     * be the default."* All-ticked already WAS the default; what was
+     * missing was the way back after un-ticking three of twelve. The
+     * count is denominated in the TICKABLE acts, not in everyone shown,
+     * because a denominator the venue can never reach reads as a bug.
+     */
+    let countEl = null;
+    let toggleEl = null;
+    const bar = document.createElement('div');
+    bar.style.cssText = 'display:flex;gap:10px;align-items:center;'
+      + 'justify-content:space-between;margin:0 0 6px 0;flex-wrap:wrap;';
+    if (!nobody) {
+      countEl = document.createElement('span');
+      countEl.style.cssText = 'font-size:0.74rem;'
+        + 'color:var(--text-gray,#94a3b8);';
+      toggleEl = document.createElement('button');
+      toggleEl.type = 'button';
+      toggleEl.style.cssText = 'font:inherit;font-size:0.74rem;'
+        + 'padding:3px 9px;border-radius:5px;cursor:pointer;'
+        + 'border:1px solid var(--border,rgba(255,255,255,0.18));'
+        + 'background:transparent;color:var(--accent-cyan,#06b6d4);';
+      bar.appendChild(countEl);
+      bar.appendChild(toggleEl);
+      wrap.appendChild(bar);
+    }
 
+    /* ~10 rows before it scrolls (was ~8), per the owner's *"raise the
+       scroll window to ~10 rows"*. The live count above is what makes
+       the scrolling evident. */
     const list = document.createElement('div');
-    list.style.cssText = 'max-height:210px;overflow-y:auto;border:1px solid '
+    list.style.cssText = 'max-height:260px;overflow-y:auto;border:1px solid '
       + 'var(--border,rgba(255,255,255,0.12));border-radius:6px;'
       + 'padding:6px 8px;';
     const boxes = [];
-    askable.forEach((a) => {
+    /* Tickable first, then the rest, alphabetical within each group --
+       `Array.prototype.sort` is stable, and the server already ordered
+       by name. Without this an act the venue CAN ask sits below three it
+       cannot, which is the scrolling the count is there to warn about. */
+    const ordered = everyone.slice().sort(
+      (x, y) => (tickableIds.has(Number(x.artist_id) || 0) ? 0 : 1)
+              - (tickableIds.has(Number(y.artist_id) || 0) ? 0 : 1));
+    ordered.forEach((a) => {
+      const aid = parseInt(a.artist_id, 10) || 0;
+      const can = tickableIds.has(aid);
       const row = document.createElement('label');
       row.style.cssText = 'display:flex;gap:8px;align-items:center;'
-        + 'padding:4px 2px;font-size:0.8rem;cursor:pointer;';
+        + 'padding:4px 2px;font-size:0.8rem;'
+        + (can ? 'cursor:pointer;'
+               : 'cursor:default;opacity:0.55;');
       const cb = document.createElement('input');
       cb.type = 'checkbox';
-      cb.checked = true;          /* all of them, which is the common answer */
-      cb.value = String(parseInt(a.artist_id, 10) || 0);
-      boxes.push(cb);
+      /* All of them, which is the common answer -- and the owner's
+         *"that should be the default"*. A row that cannot be asked is
+         never ticked and never tickable, and is kept out of `boxes`
+         entirely, so `ticked()` cannot return an id the server would
+         refuse. */
+      cb.checked = can;
+      cb.disabled = !can;
+      cb.value = String(aid);
+      if (can) boxes.push(cb);
       const nm = document.createElement('span');
       const where = _R().where(a);
       nm.textContent = (a.artist_name || 'Artist')
         + (where ? ' \u00b7 ' + where : '');
       row.appendChild(cb);
       row.appendChild(nm);
+      /* WHY, beside the name. The owner: *"you learn why someone can't
+         be asked rather than wondering where they went."* The state
+         comes from the shared `askState`, so this cannot disagree with
+         the chip the panel's own row shows for the same act. */
+      if (!can) {
+        const st = _R().askState(a, { draft: false,
+                                      locallyAsked: _R().wasAsked(
+                                        parseInt(data.id, 10) || 0, aid) });
+        const why = st.kind === 'nofit' ? T.askRowNofit : T.askRowAsked;
+        const r = document.createElement('span');
+        r.style.cssText = 'font-size:0.72rem;'
+          + 'color:var(--text-gray,#94a3b8);';
+        r.textContent = '\u00b7 ' + why;
+        row.title = st.kind === 'nofit' ? T.nofitTitle : T.askedTitle;
+        row.appendChild(r);
+      }
       list.appendChild(row);
     });
-    if (!nobody) {
+    if (showList) {
       wrap.appendChild(list);
       const note = document.createElement('p');
       note.style.cssText = 'margin:8px 0 0 0;font-size:0.72rem;'
         + 'color:var(--text-gray,#94a3b8);line-height:1.5;';
-      note.textContent = T.askTheseNote;
+      /* With nobody tickable the per-email sentence is false, so the
+         note explains the greyed list instead of describing a send
+         that is not going to happen. */
+      note.textContent = nobody
+        ? T.askBlockedNote
+        : (T.askTheseNote
+           + (everyone.length > boxes.length ? ' ' + T.askBlockedNote : ''));
       wrap.appendChild(note);
     }
 
@@ -2457,6 +2547,35 @@ function _askArtistsDialog(data, askable) {
 
     const ticked = () =>
       boxes.filter((b) => b.checked).map((b) => Number(b.value));
+
+    /* The count and the toggle's own label are both derived from the
+       boxes, never tracked in a counter of their own -- a second copy
+       of "how many are ticked" is how a count comes to disagree with
+       the list it sits above. */
+    const sync = () => {
+      const n = boxes.filter((b) => b.checked).length;
+      if (countEl) {
+        countEl.textContent = n + ' of ' + boxes.length + ' selected';
+      }
+      if (toggleEl) {
+        toggleEl.textContent = (n === boxes.length && n > 0)
+          ? T.selectNoneLabel : T.selectAllLabel;
+      }
+    };
+    boxes.forEach((b) => b.addEventListener('change', sync));
+    if (toggleEl) {
+      toggleEl.addEventListener('click', (ev) => {
+        /* The button sits inside no label, but the rows are labels and
+           a stray submit would close the dialog -- cheaper to stop it
+           here than to rely on the markup staying this way. */
+        if (ev && ev.preventDefault) ev.preventDefault();
+        const all = boxes.length > 0
+          && boxes.every((b) => b.checked);
+        boxes.forEach((b) => { b.checked = !all; });
+        sync();
+      });
+    }
+    sync();
 
     /* gf-modals is on the venue page, but a button that does NOTHING is
        the failure this whole change exists to end -- so fall back to the

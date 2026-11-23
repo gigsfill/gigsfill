@@ -3013,6 +3013,40 @@ def test_the_modal_asks_in_place_under_node():
     assert "ALL PASS" in res.stdout, res.stdout
 
 
+def test_the_ask_dialog_shows_everyone_under_node():
+    """Drives tests/js/the_ask_dialog_shows_everyone.js.
+
+    2026-11-23, the owner, after asking what the "Publish this date and
+    ask?" dialog lists: *"ideally user can see everyone here, and pick
+    and choose who to send to, or click Select All, that should be the
+    default"*, then approving all three answers -- the Select All /
+    Select None toggle with a live count, a scroll window of about ten
+    rows, and *"Show the non-matching acts, greyed and unticked, with
+    the reason... instead of omitting them."*
+
+    The third was the behavior change. The dialog was handed an
+    ALREADY-FILTERED list, so an act that did not fit the night or had
+    been asked yesterday was simply absent -- indistinguishable, from
+    the venue's side, from not being on its preferred list at all. The
+    filtering moved into the dialog, which also made it the single
+    place that knows the rule: the bottom Publish button used to build
+    its own argument and had to agree with `_askableNow` by hand.
+
+    Driven through `window.gfAskArtistsDialog`, the exported contract
+    BOTH buttons use, so what is asserted is the thing they share.
+    """
+    import os
+    import subprocess
+    res = subprocess.run(
+        ["node", os.path.join("tests", "js",
+                              "the_ask_dialog_shows_everyone.js")],
+        cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        capture_output=True, text=True, timeout=180)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "FAIL" not in res.stdout, res.stdout
+    assert "ALL PASS" in res.stdout, res.stdout
+
+
 def test_the_invite_door_is_wired_under_node():
     """Drives tests/js/the_invite_door_is_wired.js.
 
