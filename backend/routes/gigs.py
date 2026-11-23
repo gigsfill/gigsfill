@@ -4724,6 +4724,13 @@ def update_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=Depen
                 f"at this venue on the same day. Please choose a different time."
             )
 
+    # Who said they could play this night, and what they were told about
+    # it (2026-11-23). Taken BEFORE the edit so the notice afterwards can
+    # name what moved; None -- and free -- at every venue where nobody has
+    # raised a hand. See `venue_lineup.notify_availability_of_edit`.
+    from backend.services import venue_lineup as _vl
+    _avail_before = _vl.edit_snapshot(db, gig_id)
+
     db.execute(
         text("""
             UPDATE gigs
@@ -4854,6 +4861,12 @@ def update_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=Depen
                  artist_type=data.get("artist_type"))
 
     db.commit()
+
+    # The acts that told this venue they were free on this night have just
+    # had it moved under them. They are asked again rather than withdrawn
+    # (2026-11-23) -- nothing here changes who the venue may pick.
+    _vl.notify_availability_of_edit(db, gig_id, _avail_before)
+
     return {"ok": True}
 
 
@@ -4926,6 +4939,14 @@ def booked_edit_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=
     if not gig:
         raise HTTPException(404, "Gig not found")
     check_venue_access(db, gig[0], user.id)
+
+    # Same availability snapshot `update_gig` takes (2026-11-23): a
+    # part-booked night still has OPEN slots, this endpoint re-times and
+    # deletes them, and the acts waiting on those slots are told nothing
+    # by `send_gig_edited_emails` -- which mails the artists who are
+    # BOOKED.
+    from backend.services import venue_lineup as _vl
+    _avail_before = _vl.edit_snapshot(db, gig_id)
 
     # Update title, notes on the gig (any status)
     db.execute(
@@ -5118,6 +5139,8 @@ def booked_edit_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=
     except Exception as e:
         logger.error(f"[BOOKED_EDIT] gig-edited notify/email error: {e}", exc_info=True)
 
+    _vl.notify_availability_of_edit(db, gig_id, _avail_before)
+
     return {"ok": True}
 @router.put("/venues/{venue_id}/gigs/recurring/{recurring_group_id}")
 def update_recurring_gigs(venue_id: int, recurring_group_id: str, data: dict, request: Request, user=Depends(get_current_user), db=Depends(get_db)):
@@ -5176,6 +5199,21 @@ def update_recurring_gigs(venue_id: int, recurring_group_id: str, data: dict, re
                 "Time change would overlap existing gigs on: " + ", ".join(_dates) +
                 ". Adjust the time or edit those gigs first."
             )
+
+    # Every night in the series gets its own before-shape (2026-11-23):
+    # the acts waiting on the 6th and the acts waiting on the 13th are
+    # different people. Same WHERE as the UPDATE below, so the two cannot
+    # disagree about which nights were touched.
+    from backend.services import venue_lineup as _vl
+    _avail_before = _vl.edit_snapshots(db, [
+        r[0] for r in db.execute(
+            text("""SELECT id FROM gigs
+                     WHERE recurring_group_id = :group_id
+                       AND venue_id = :venue_id
+                       AND date >= :from_date
+                       AND status = 'open'"""),
+            {"group_id": recurring_group_id, "venue_id": venue_id,
+             "from_date": from_date}).fetchall()])
 
     result = db.execute(
         text("""
@@ -5252,6 +5290,8 @@ def update_recurring_gigs(venue_id: int, recurring_group_id: str, data: dict, re
 
     db.commit()
 
+    _vl.notify_availability_of_edits(db, _avail_before)
+
     return {"ok": True, "updated": result.rowcount}
 
 # v97: UPDATE RECURRING SERIES WITH ADD/REMOVE GIGS
@@ -5284,6 +5324,12 @@ def update_recurring_series(venue_id: int, recurring_group_id: str, data: dict, 
     ).mappings().all()
     
     existing_dates = {g['date']: {'id': g['id'], 'status': g['status']} for g in existing_gigs}
+
+    # Same availability snapshot the other three editors take
+    # (2026-11-23). `existing_gigs` is already every future occurrence
+    # this call may re-time.
+    from backend.services import venue_lineup as _vl
+    _avail_before = _vl.edit_snapshots(db, [g['id'] for g in existing_gigs])
 
     # Spec overrides apply to every future occurrence in the series, which is
     # what "we're bringing the PA for this residency" means. Past gigs are
@@ -5732,7 +5778,9 @@ def update_recurring_series(venue_id: int, recurring_group_id: str, data: dict, 
                 _sl(db, og_id, i, s)
     
     db.commit()
-    
+
+    _vl.notify_availability_of_edits(db, _avail_before)
+
     return {
         "ok": True,
         "added": gigs_added,

@@ -1087,9 +1087,9 @@ def _why_not_sendable(db, p, today_iso, venue_id=None):
     """
     if (p["gig_status"] or "") == "cancelled":
         return "the gig was cancelled"
-    # Bracket-indexed: these rows come from , which supports
-    # both, and bracket access is the form that also works if this is ever
-    # handed a raw `sqlite3.Row` (CLAUDE.md).
+    # Bracket-indexed: these rows come from `picks_for_venue`'s
+    # `.mappings()`, and bracket access is the form that also works if
+    # this is ever handed a raw `sqlite3.Row` (CLAUDE.md).
     if p["artist_deleted_at"]:
         return "that act's profile has been removed"
     if venue_id is not None:
@@ -1765,3 +1765,268 @@ def _multi_ask_notification(db, claimed, act):
         # must not cost the venue its cooldown slots.
         logger.warning("multi-ask notification failed artist=%s: %s",
                        act["artist_id"], e)
+
+
+# ── a night that changed under the acts who said yes ────────────────────
+#
+# 2026-11-23, from the end-to-end audit of this feature. An act marks
+# itself available for a night, the venue then EDITS that night, and the
+# availability row survives pointing at something the act never agreed to.
+# The owner's answer: *"yes, notify artists that date has changed ask them
+# if still available."*
+#
+# One correction to the question, because it changes what this watches.
+# **A gig's date cannot be edited at all** -- no endpoint in the codebase
+# writes `gigs.date`, and the one editor that accepts a `date` in its
+# payload (`update_gig`) ignores it. What a venue really changes after the
+# fact is the TIMES: `update_gig` rewrites the gig's start/end and deletes
+# and reinserts every open slot, `booked_edit_gig` re-times the slots of a
+# part-booked night, and `update_recurring_gigs` re-times a whole series.
+# So this fires on a change of date OR of times, and the date arm is
+# written and tested even though nothing can reach it today -- it is two
+# lines, and the day someone adds a reschedule door is not the day to
+# remember this existed.
+#
+# What this deliberately does NOT do is withdraw the row. The venue may
+# still pick that act, and the act may still be offered the night -- which
+# is safe because Finalize sends an OFFER the act has to accept, carrying
+# the night's current time, so the act's consent is taken again against
+# the new shape. The gap the audit found was never that an act could be
+# booked without agreeing; it was that it was never TOLD. This closes
+# that, and leaves the venue's board alone.
+
+def edit_snapshot(db, gig_id):
+    """The shape of this night, for comparing after an edit. Or None.
+
+    None when nobody has raised a hand, which is the common case and the
+    reason this is a separate call: every venue on the platform saves a
+    gig edit, and all but a hand-booking one should pay a single COUNT for
+    the privilege.
+
+    Swallows everything. This runs in the middle of the venue's Save, and
+    a snapshot that raises would turn a failure to describe an email into
+    a failure to edit the gig.
+    """
+    try:
+        n = db.execute(
+            text("""SELECT COUNT(*) AS n FROM gig_waitlist
+                     WHERE gig_id = :gid AND source = 'availability'
+                       AND finalized_at IS NULL
+                       AND (offer_declined = 0 OR offer_declined IS NULL)"""),
+            {"gid": gig_id}).mappings().first()
+        if not n or not int(n["n"] or 0):
+            return None
+        return _night_shape(db, gig_id)
+    except Exception as e:
+        logger.warning("edit_snapshot failed gig=%s: %s", gig_id, e)
+        return None
+
+
+def _night_shape(db, gig_id):
+    """Date, the night's hours, and every open slot's hours.
+
+    The slot list is in here because the parent gig's start/end is
+    DERIVED from it (`update_gig` recomputes it as slot 1's start and the
+    last slot's end), so two slots swapping their times, or a middle slot
+    moving, changes what an act was asked about while leaving the envelope
+    identical. Compared as a sorted list of pairs rather than by slot id,
+    because `update_gig` deletes and reinserts every open slot on every
+    save -- so every id is new whether anything moved or not, and keying
+    on them would mail every act on every save.
+    """
+    g = db.execute(
+        text("SELECT date, start_time, end_time FROM gigs WHERE id = :gid"),
+        {"gid": gig_id}).mappings().first()
+    if not g:
+        return None
+    slots = db.execute(
+        text("""SELECT start_time, end_time FROM gig_slots
+                 WHERE gig_id = :gid AND status = 'open'"""),
+        {"gid": gig_id}).mappings().all()
+    return {
+        "date": str(g["date"] or "")[:10],
+        "start_time": str(g["start_time"] or ""),
+        "end_time": str(g["end_time"] or ""),
+        "slots": sorted((str(s["start_time"] or ""), str(s["end_time"] or ""))
+                        for s in slots),
+    }
+
+
+def _what_changed(before, after):
+    """One sentence naming the change, or None when nothing moved.
+
+    None is the idempotency rule for this whole gesture, and it is why
+    there is no `gig_email_log` claim here. A venue double-clicking Save
+    applies the change once; the second request compares the new shape
+    against itself and sends nothing. A ledger row keyed on the change
+    would do the same job and then suppress the venue's NEXT, real edit --
+    and a ledger row keyed on anything looser would mail every act every
+    time a venue touched a gig.
+    """
+    from backend.services.gig_hold import _fmt_time
+    bits = []
+    if before["date"] != after["date"]:
+        def _d(iso):
+            try:
+                from backend.services.email_dispatch import format_email_date
+                return format_email_date(iso)
+            except Exception:
+                return iso
+        bits.append(f"the date moved from {_d(before['date'])} to "
+                    f"{_d(after['date'])}")
+
+    def _span(sh):
+        # En dash, not the word "to": "moved from 8:00 PM to 11:00 PM to
+        # 9:00 PM to 11:59 PM" was the first draft of this sentence and it
+        # is not parseable by a human being.
+        a, b = _fmt_time(sh["start_time"]), _fmt_time(sh["end_time"])
+        return f"{a} \u2013 {b}" if a and b else (a or b or "")
+
+    if (before["start_time"], before["end_time"]) != \
+            (after["start_time"], after["end_time"]):
+        was, now = _span(before), _span(after)
+        if was and now:
+            bits.append(f"the set time moved from {was} to {now}")
+        elif now:
+            bits.append(f"the set time is now {now}")
+    elif before["slots"] != after["slots"]:
+        # The envelope held but the sets inside it moved. Named vaguely on
+        # purpose: the act is about to be shown each slot it could play,
+        # with its current time, which says it better than a diff would.
+        bits.append("the set times for the night changed")
+    return " and ".join(bits) or None
+
+
+def notify_availability_of_edit(db, gig_id, before):
+    """Tell everyone who said they could play that the night has changed.
+
+    Called after the edit has COMMITTED, with the snapshot taken before
+    it. Everyone who raised a hand hears, picked or not -- a picked act
+    does not know it is picked (nothing has gone out), so from its side
+    there is one thing it said yes to and that thing has moved.
+
+    Swallows everything, for the same reason `edit_snapshot` does: the
+    venue's edit has already succeeded by the time this runs, and failing
+    the request now would tell the venue its save did not happen.
+    """
+    try:
+        return _notify_availability_of_edit(db, gig_id, before)
+    except Exception as e:
+        logger.error("notify_availability_of_edit failed gig=%s: %s",
+                     gig_id, e, exc_info=True)
+        return {"notified": 0, "error": str(e)}
+
+
+def _notify_availability_of_edit(db, gig_id, before):
+    if not before:
+        return {"notified": 0, "reason": "nobody had raised a hand"}
+    after = _night_shape(db, gig_id)
+    if not after:
+        return {"notified": 0, "reason": "the gig is gone"}
+    what = _what_changed(before, after)
+    if not what:
+        return {"notified": 0, "reason": "nothing an act was told changed"}
+
+    gig = db.execute(
+        text("""SELECT g.id, g.venue_id, g.date, g.status,
+                       COALESCE(g.is_draft, 0) AS is_draft,
+                       v.venue_name
+                  FROM gigs g JOIN venues v ON v.id = g.venue_id
+                 WHERE g.id = :gid"""),
+        {"gid": gig_id}).mappings().first()
+    if not gig:
+        return {"notified": 0, "reason": "the gig is gone"}
+    # The same three refusals `_reachable` makes, for the same reasons: a
+    # cancelled night is the cancellation email's business, a draft cannot
+    # be opened by the artist the link would send them to, and a past one
+    # is nobody's problem any more. Not routed through `_reachable`
+    # because that one is per-act and raises; this is a sweep that must
+    # not raise.
+    if (gig["status"] or "") == "cancelled":
+        return {"notified": 0, "reason": "the gig is cancelled"}
+    if int(gig["is_draft"] or 0):
+        return {"notified": 0, "reason": "the gig is a draft"}
+    if str(gig["date"] or "")[:10] < venue_today(db, gig["venue_id"]).isoformat():
+        return {"notified": 0, "reason": "the date has passed"}
+
+    from backend.services.gig_hold import _dispatch_template
+    sent = []
+    for act in roster_for_gig(db, gig_id):
+        if act.get("already_on_this_gig"):
+            # Booked on the night by some other door. They are not waiting
+            # on an answer, and a booked act's edit email is
+            # `send_gig_edited_emails`' job, not this one's.
+            continue
+        try:
+            from backend.services.venue_bans import is_banned
+            if is_banned(db, int(gig["venue_id"]), int(act["artist_id"])):
+                continue
+        except Exception as e:
+            # Falls OPEN, like every other ban read in this module: not
+            # being able to check is no reason to leave an act in the dark
+            # about a night it offered to play.
+            logger.warning("edit notice: ban lookup failed venue=%s "
+                           "artist=%s: %s", gig["venue_id"],
+                           act["artist_id"], e)
+        emails = _nudge_recipients(db, act["artist_id"])
+        if not emails:
+            continue
+        variables = _nudge_vars(db, dict(gig), act)
+        variables["what_changed"] = what
+        for to in emails:
+            _dispatch_template(db, to_email=to,
+                               template_key="venue_availability_changed",
+                               vars=variables)
+        _edit_notification(db, dict(gig), act, variables["date"], what)
+        sent.append(int(act["artist_id"]))
+
+    logger.info("[LINEUP] gig=%s changed (%s) -- told %d available act%s",
+                gig_id, what, len(sent), "" if len(sent) == 1 else "s")
+    return {"notified": len(sent), "artist_ids": sent, "what_changed": what}
+
+
+def _edit_notification(db, gig, act, date_display, what):
+    """An in-app line too, same as the nudge's and for the same reason."""
+    venue = gig.get("venue_name") or "A venue"
+    try:
+        from backend.services.notification_service import create_notification
+        from backend.utils import get_all_entity_users
+        title = f"{venue} changed {date_display}"
+        body = (f"You told {venue} you could play {date_display}, and "
+                f"{what}. Open the date and check it still works -- you can "
+                f"withdraw your availability if it does not.")
+        for u in (get_all_entity_users(db, "artist", act["artist_id"]) or []):
+            create_notification(db, u["user_id"], "availability_nudge",
+                                title, body, gig_id=int(gig["id"]),
+                                venue_id=int(gig["venue_id"]),
+                                artist_id=int(act["artist_id"]))
+        db.commit()
+    except Exception as e:
+        logger.warning("edit notification failed artist=%s gig=%s: %s",
+                       act["artist_id"], gig["id"], e)
+
+
+def edit_snapshots(db, gig_ids):
+    """`edit_snapshot` for a whole recurring series.
+
+    The two series endpoints re-time every future open gig in the group in
+    one UPDATE, so each night needs its own before-and-after: the acts
+    waiting on the 6th and the acts waiting on the 13th are different
+    people and were told different things. Returns only the nights
+    somebody is waiting on, which at most venues is none of them.
+    """
+    out = {}
+    for gid in (gig_ids or []):
+        shape = edit_snapshot(db, int(gid))
+        if shape:
+            out[int(gid)] = shape
+    return out
+
+
+def notify_availability_of_edits(db, befores):
+    """`notify_availability_of_edit` across a series. Never raises."""
+    total = 0
+    for gid, before in (befores or {}).items():
+        total += int(notify_availability_of_edit(db, gid, before)
+                     .get("notified") or 0)
+    return {"notified": total}

@@ -2,11 +2,29 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** November 21, 2026.
+**Last updated:** November 23, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-11-23a (the night moved and nobody told the acts who said yes):**
+
+  > *"yes, notify artists that date has changed ask them if still available."*
+
+  From the end-to-end audit. An act marks itself available, the venue then edits that night, and the `source='availability'` row survives pointing at something the act never agreed to.
+
+  **One correction to the question, and it changes what this watches: a gig's date cannot be edited at all.** No endpoint in the codebase writes `gigs.date` — `update_gig` accepts a `date` in its payload and ignores it (the audit probe had to change it with raw SQL to see the problem), and "reschedule" in this repo is the demo-request feature, unrelated. What a venue really moves after the fact is the **times**. The date arm is written and tested anyway, because it is two lines and the day somebody adds a reschedule door is not the day to remember this existed.
+
+  **Four endpoints re-time a night**, which is the part a per-case fix would have got wrong: `update_gig` (rewrites the gig's start/end and deletes and re-inserts every open slot), `booked_edit_gig` (re-times the slots of a part-booked night — and `send_gig_edited_emails` beside it mails the artists who are **booked**, not the ones waiting on the open slots), `update_recurring_gigs` and `update_recurring_series` (both re-time every future open gig in a group in one UPDATE, so each night needs its own before-and-after). `tests/test_the_night_moved_under_them.py` **derives** that list from the source rather than hardcoding it, so a fifth editor joins it the moment it is written and fails until it is wired.
+
+  `venue_lineup.edit_snapshot(db, gig_id)` before the write, `notify_availability_of_edit(db, gig_id, before)` after the commit; `edit_snapshots` / `notify_availability_of_edits` for the series pair. The snapshot is `None` — one `COUNT` — at every venue where nobody has raised a hand, which is almost all of them.
+
+  **The comparison IS the idempotency rule**, and that is why there is no `gig_email_log` claim behind this. A venue double-clicking Save applies the change once; the second request compares the new shape against itself and sends nothing. A ledger row keyed on the change would do the same job and then suppress the venue's *next*, real edit. The shape includes **every open slot's hours, as a sorted list of time pairs** — not slot ids, because `update_gig` deletes and re-inserts every open slot on every save, so keying on ids would mail every act on every save; and not just the gig's start/end, because that is *derived* from the slots, so two sets swapping times leaves the envelope identical.
+
+  **The row is deliberately NOT withdrawn.** The venue may still pick that act and the act may still be offered the night — which is safe because Finalize sends an **offer the act has to accept**, carrying the night's current time, so consent is taken again against the new shape. The gap was never that an act could be booked without agreeing; it was that it was never told. New template `venue_availability_changed` (77 now), `?v=14` on `admin-templates.js`, plus an in-app `availability_nudge` notification. Recipients are `roster_for_gig`'s — so finalized, declined and tombstoned rows are out for free — minus banned acts and minus anyone already booked on the night. Cancelled / draft / past nights tell nobody, the same three refusals `_reachable` makes.
+
+  Both halves run inside the venue's Save, so both swallow everything and log: a failure to describe an email must not read as a failure to edit the gig. Ten mutants, all caught.
 
 - **2026-11-22l (Finalize re-checked the night but not the act):**
 
@@ -1199,6 +1217,8 @@ The list below tracks meaningful changes after the initial sync from the codebas
   `backend/services/venue_lineup.py` holds the rules, `backend/routes/venue_lineup.py` the four endpoints (`GET lineup/picks`, `POST lineup/pick`, `POST lineup/unpick`, `POST lineup/finalize`), `app/static/js/venue-lineup.js` the picking surface — a **Line-up** tab on `venue-create-gigs.html`, hidden unless the venue books its own (driven off the same `booking_mode` value the Preferences toggle reads, so the tab and the preference cannot disagree) and loaded on tab entry rather than page load.
 
   The screen has exactly two kinds of control, and the distinction is the feature: Pick/Un-pick change only a stored decision and every row says **PICKED — NOT SENT**; **Finalize Calendar** is the one button that sends, and the only one that confirms — naming the acts, the dates and the count, because a count alone ("send 12 offers?") is not something a venue can check. A draft among the picks is warned about *before* the button rather than reported after it, since that is the one pick Finalize refuses. `tests/js/venue_lineup_dom.js` drives the real module (40 checks, two mutants caught); it says nothing about how the panel looks, since there is no browser here.
+
+  **An availability answer survives the night being edited, and the acts are told.** Four endpoints re-time a gig (`update_gig`, `booked_edit_gig`, `update_recurring_gigs`, `update_recurring_series`), and each one takes `venue_lineup.edit_snapshot` before the write and `notify_availability_of_edit` after the commit — the `venue_availability_changed` template, plus an in-app line, to everyone who had raised a hand. The row is **not** withdrawn: the venue may still pick that act, and that is safe because Finalize sends an offer the act has to accept carrying the night's current time, so consent is taken again against the new shape. Nothing writes `gigs.date` anywhere in the codebase, so the change in practice is always a time change; the date arm exists for the day that stops being true. `tests/test_the_night_moved_under_them.py` derives the editor list from the source, so a fifth one fails until it is wired.
 
   **The thing worth checking, and it was checked rather than assumed:** does flipping to `'hold'` hand the gig to the hold ROTATION, which would auto-offer the next act — the one behavior the owner ruled out (*"giving bands the ability to auto plug bands in is probably a bad idea too"*)? **It does not.** Both of `send_next_hold_offer`'s queries — the in-flight check and the next-candidate pick — filter `wl.source = 'hold'`, and an UNPICKED availability row is still `'availability'`. The rotation cannot see the acts the venue did not choose; on a decline it finds no candidate and the venue is told. No suppression layer was needed.
 
