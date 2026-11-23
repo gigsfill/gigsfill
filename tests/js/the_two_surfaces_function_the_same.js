@@ -173,7 +173,15 @@ function tabHtml(w, available, awaitingList, isDraft, pickedArtistIds) {
   return w.document.getElementById('lineupBody').innerHTML;
 }
 
-const text = (h) => h.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+/* Tags out, then ENTITIES back. Decoding matters for exactly one of the
+   shared labels -- `publishAndAskLabel` contains an `&`, which the
+   renderers escape -- and without it an assertion against that TEXT
+   constant fails on a correct render, inviting somebody to hardcode
+   `&amp;` into the test instead. */
+const text = (h) => h.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ')
+  .replace(/&amp;/g, '&').replace(/&rarr;/g, '\u2192')
+  .replace(/&mdash;/g, '\u2014').replace(/&middot;/g, '\u00b7')
+  .replace(/&nbsp;/g, ' ');
 
 // ── the states a roster row can be in ─────────────────────────────────
 
@@ -435,27 +443,68 @@ async function theInviteDoor() {
   w.gfFindArtistsForGig = function (gig) { seen.push(gig); };
   w.switchTab = function () {};
 
-  /* The empty chase list -- the exact state the owner was looking at:
-     "ask an artist" with nobody to ask. */
+  /* THE TWO SURFACES DIVERGE HERE, deliberately, since 2026-11-23.
+     Everything else in this file exists to stop them drifting; this is
+     the one place they are supposed to differ, so it is written down
+     rather than left for the next reader to "fix".
+
+     The owner, on the two buttons the modal used to carry: *"draft gig
+     gig modal, Find artists to add / My Artists, these buttons arent
+     doing what i want. they remove user from this page and dont think
+     they can choose artists to notify."*
+
+     The Line-up TAB is a roster screen -- growing the roster is what it
+     is for, and its own multi-date ask already lives there. The gig
+     MODAL is about one night, and from it the venue wants to notify
+     people about that night, not be moved somewhere else. So the modal
+     now carries the ask itself and keeps the search as a demoted link;
+     the tab keeps both buttons. */
+
+  /* Nobody to ask: the one case where leaving the panel IS the answer,
+     because the next move is to go and approve somebody. */
   const mEmpty = await modalHtml(w, [], []);
   const tEmpty = tabHtml(w, [], [], false, []);
-  check('the modal offers a way to add artists when nobody is to ask',
-        text(mEmpty).includes(T.findArtistsLabel), text(mEmpty).slice(-320));
-  check('and so does the tab',
+  check('the modal points at approving somebody when nobody is to ask',
+        text(mEmpty).includes(T.noneToAskLabel), text(mEmpty).slice(-320));
+  check('and offers no ask it would have to refuse',
+        !text(mEmpty).includes(T.askTheseLabel), text(mEmpty).slice(-320));
+  check('the tab still offers its own way to add artists',
         text(tEmpty).includes(T.findArtistsLabel), text(tEmpty).slice(-320));
-  check('the modal also points at My Artists',
-        text(mEmpty).includes(T.manageRosterLabel));
-  check('and so does the tab',
+  check('and the tab still points at My Artists',
         text(tEmpty).includes(T.manageRosterLabel));
 
-  /* And on a NON-empty list too: a venue with two acts on its roster is in
-     the same position as one with none, and finding out only once the list
-     is empty is finding out too late. */
+  /* Somebody to ask: the modal's gesture is the ask, in place. */
   const one = chaseAct({});
-  check('the modal keeps the door on a non-empty list',
-        text(await modalHtml(w, [], [one])).includes(T.findArtistsLabel));
-  check('and so does the tab',
+  const mOne = text(await modalHtml(w, [], [one]));
+  check('the modal asks about the night from the panel',
+        mOne.includes(T.askTheseLabel), mOne.slice(-320));
+  check('and keeps the search as a secondary door',
+        mOne.includes(T.findArtistsLabel));
+  check('and no longer sends the venue to the My Artists tab',
+        !mOne.includes(T.manageRosterLabel), mOne.slice(-320));
+  check('the tab keeps its door on a non-empty list',
         text(tabHtml(w, [], [one], false, [])).includes(T.findArtistsLabel));
+
+  /* The reported case. On a draft every per-act Ask and Offer in the
+     panel is refused -- an act cannot see an unpublished date -- so
+     before this the two navigation buttons were the ONLY live controls
+     on the one screen that could not ask anybody. The ask now publishes
+     as part of the same step and says so on the button. */
+  const mDraft = text(await modalHtml(w, [], [one], true));
+  check('a draft offers Publish & Ask rather than a way out',
+        mDraft.includes(T.publishAndAskLabel), mDraft.slice(-400));
+  check('and not the plain ask, which the server would refuse',
+        !mDraft.includes(T.askTheseLabel));
+
+  /* An act inside the 48-hour cooldown is not askable, so the button
+     must not appear for it alone -- it would be a click the server
+     answers 429 to, which is this panel's oldest failure shape. */
+  const cooling = chaseAct({ can_nudge: false, nudged_at: '2026-11-22 10:00:00' });
+  const mCool = text(await modalHtml(w, [], [cooling]));
+  check('an act inside its cooldown is not offered an ask',
+        !mCool.includes(T.askTheseLabel), mCool.slice(-320));
+  check('and the panel says where to find somebody else',
+        mCool.includes(T.noneToAskLabel));
 
   /* Pressing it hands over the gig, not just the tab. A search that
      ignores the night would make the venue retype what it was looking
@@ -474,9 +523,15 @@ async function theInviteDoor() {
      it is the complaint this change answers, one page over. */
   const w2 = build();
   delete w2.gfFindArtistsForGig;
+  const mNoJump = text(await modalHtml(w2, [], [chaseAct({})]));
   check('the modal renders no door where the jump does not exist',
-        !text(await modalHtml(w2, [], [])).includes(
-          w2.gfLineupRow.TEXT.findArtistsLabel));
+        !mNoJump.includes(w2.gfLineupRow.TEXT.findArtistsLabel)
+        && !mNoJump.includes(w2.gfLineupRow.TEXT.noneToAskLabel), mNoJump.slice(-200));
+  /* ...and no ask either. The whole row is gated on the venue page's
+     own function, because on the artist page there is no venue to ask on
+     behalf of -- the same reason the previous row was gated. */
+  check('nor an ask it has no venue for',
+        !mNoJump.includes(w2.gfLineupRow.TEXT.askTheseLabel));
 }
 
 async function theNeverAskedChip() {

@@ -2266,44 +2266,296 @@ function _gmShutAnyGigDialog() {
 }
 
 
-/* HOISTED TO MODULE SCOPE, and that is the bug (2026-11-23). All three of
- * these were declared INSIDE `_awaitingBlock`, after its empty-list
- * `return`. `_findArtistsRow` is a function declaration so it hoisted
- * within that body and the buttons rendered -- but the two `window.`
- * assignments are STATEMENTS, so on the empty-chase-list path they never
- * ran and both buttons were wired to `undefined`. The owner: *"these
- * buttons not working in venue edit gig modal"*. The empty chase list is
- * the state the door exists FOR, so it was dead in exactly the case it
- * was built for, and alive only after a render that had acts to chase.
+/* MODULE SCOPE, and the reason is a bug worth keeping written down
+ * (2026-11-23). The row renderer and its `window.` handlers were once
+ * declared INSIDE `_awaitingBlock`, after its empty-list `return`. The
+ * renderer is a function declaration, so it hoisted within that body and
+ * the buttons appeared -- but the `window.X = ...` assignments are
+ * STATEMENTS, so on the empty-chase-list path they never ran and every
+ * button was wired to `undefined`. The empty list is the state this door
+ * exists FOR, so it was dead in exactly the case it was built for.
+ * Anything the modal's HTML names by `window.` belongs out here.
  */
 
-/* The way out of a short chase list, same as the Line-up tab's.
+/* Pick who to email about THIS night, without leaving the panel.
  *
  * 2026-11-22, the owner: *"we need all these places a place for user to
- * invite more artists"* -- "all these places" being both surfaces, so
- * this is on both. The jump itself lives in `venue.create-gigs.js`, which
- * owns the search panel's filters; this module is also loaded on the
- * artist page, where neither that function nor those tabs exist, so both
- * controls are rendered only when the jump is actually available.
+ * invite more artists"*. The first answer was two buttons that closed the
+ * modal and moved the venue to the artist-search panel / the My Artists
+ * tab. 2026-11-23, on those: *"these buttons arent doing what i want.
+ * they remove user from this page and dont think they can choose artists
+ * to notify."*
+ *
+ * So the row now carries the gesture itself: a multi-select ask, the same
+ * shape as the Publish All dialog the owner asked for on 11-23 (*"this
+ * modal needs to have the same artist list we already built, so user can
+ * choose to send an email to all or whomever they choose"*), scoped to
+ * one night.
+ *
+ * **On a draft it publishes first, in the same step.** `ask_dates`
+ * refuses a draft and is right to -- the email would link the act to a
+ * date that does not exist for anybody. A dialog that asked and then
+ * failed would be the fourth version of this button that does nothing, so
+ * publishing is part of the gesture and the dialog says so.
+ *
+ * Rendered only where the jump target exists, i.e. on
+ * `venue-create-gigs.html`: this module is also loaded on the artist
+ * page, where there is no venue to ask on behalf of. Same guard the
+ * previous row used, kept for the same reason.
  */
-function _findArtistsRow(data) {
+function _askArtistsRow(data) {
   if (typeof window.gfFindArtistsForGig !== 'function') return '';
   const T = _R().TEXT;
   const gid = parseInt(data.id, 10) || 0;
+  const vid = parseInt(data.venue_id, 10) || 0;
+  const draft = !!data.is_draft;
+  const askable = _askableNow(data);
+
+  /* Nobody to ask: the one case where leaving IS the answer, because the
+     next move is to go and approve somebody. A link rather than a
+     button, so it does not compete with the gesture above it. */
+  if (!askable.length) {
+    return `<div style="margin-top:8px;">
+      <a href="#" onclick="window._gmFindArtists(${gid});return false;"
+         title="${_esc(T.findArtistsTitle)}"
+         style="font-size:0.72rem;font-weight:600;
+                color:var(--accent-cyan,#06b6d4);text-decoration:none;"
+        >${_esc(T.noneToAskLabel)}</a>
+    </div>`;
+  }
+
   return `<div style="margin-top:8px;display:flex;gap:14px;flex-wrap:wrap;align-items:center;">
-    <button type="button" class="_gig-btn _gig-btn-xs _gig-btn-ghost"
-      title="${_esc(T.findArtistsTitle)}"
-      onclick="window._gmFindArtists(${gid})">${_esc(T.findArtistsLabel)}</button>
-    <button type="button" class="_gig-btn _gig-btn-xs _gig-btn-ghost"
-      title="${_esc(T.manageRosterTitle)}"
-      onclick="window._gmManageRoster()">${_esc(T.manageRosterLabel)}</button>
+    <button type="button" class="_gig-btn _gig-btn-xs _gig-btn-cyan"
+      title="${_esc(draft ? T.publishAndAskTitle : T.askTheseTitle)}"
+      onclick="window._gmAskArtists(${vid},${gid})"
+      >${_esc(draft ? T.publishAndAskLabel : T.askTheseLabel)}</button>
+    <a href="#" onclick="window._gmFindArtists(${gid});return false;"
+       title="${_esc(T.findArtistsTitle)}"
+       style="font-size:0.7rem;color:var(--text-muted,#64748b);
+              text-decoration:none;"
+      >${_esc(T.findArtistsLabel)}</a>
   </div>`;
 }
 
-/* Closes the modal first. The search panel it jumps to is on the page
- * UNDER this dialog, so leaving the modal open would scroll a hidden
- * element into view and read as the button doing nothing -- the same
- * shape as the gf-modals async-handler bug, one layer out. */
+/* Who this night could actually be asked about, right now.
+ *
+ * `askState` with **`draft: false`**, deliberately, and that is the whole
+ * trick: on a draft it answers `'draft'` for every act, which is true of
+ * today and useless for a dialog whose first step is to publish. The
+ * question here is "would this act be askable once the date is live",
+ * which is the same test the server will apply after the publish.
+ *
+ * Everything else comes from the shared module -- the fit test, the
+ * server's `can_nudge` (the 48-hour cooldown) and this page's own
+ * just-asked memory -- so the dialog cannot offer an act that the single
+ * Ask on the same row would refuse.
+ */
+function _askableNow(data) {
+  const gid = parseInt(data.id, 10) || 0;
+  return (data.availability_awaiting || []).filter((a) => {
+    const aid = parseInt(a.artist_id, 10) || 0;
+    const st = _R().askState(a, { draft: false,
+                                  locallyAsked: _R().wasAsked(gid, aid) });
+    return st.kind === 'ask';
+  });
+}
+
+/* The dialog. Resolves an array of artist ids, or null on cancel.
+ *
+ * Built with DOM nodes and `textContent`, not a template string: an
+ * artist name is text somebody else typed (the escaping rule this file
+ * already follows for the roster rows).
+ */
+function _askArtistsDialog(data, askable) {
+  const T = _R().TEXT;
+  const draft = !!data.is_draft;
+  return new Promise((resolve) => {
+    const wrap = document.createElement('div');
+
+    if (draft) {
+      const d = document.createElement('p');
+      d.style.cssText = 'margin:0 0 12px 0;line-height:1.55;color:#fbbf24;';
+      d.textContent = T.publishFirstNote;
+      wrap.appendChild(d);
+    }
+
+    const head = document.createElement('p');
+    head.style.cssText = 'margin:0 0 8px 0;font-weight:600;';
+    head.textContent = T.askTheseHeading;
+    wrap.appendChild(head);
+
+    const list = document.createElement('div');
+    list.style.cssText = 'max-height:210px;overflow-y:auto;border:1px solid '
+      + 'var(--border,rgba(255,255,255,0.12));border-radius:6px;'
+      + 'padding:6px 8px;';
+    const boxes = [];
+    askable.forEach((a) => {
+      const row = document.createElement('label');
+      row.style.cssText = 'display:flex;gap:8px;align-items:center;'
+        + 'padding:4px 2px;font-size:0.8rem;cursor:pointer;';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = true;          /* all of them, which is the common answer */
+      cb.value = String(parseInt(a.artist_id, 10) || 0);
+      boxes.push(cb);
+      const nm = document.createElement('span');
+      const where = _R().where(a);
+      nm.textContent = (a.artist_name || 'Artist')
+        + (where ? ' \u00b7 ' + where : '');
+      row.appendChild(cb);
+      row.appendChild(nm);
+      list.appendChild(row);
+    });
+    wrap.appendChild(list);
+
+    const note = document.createElement('p');
+    note.style.cssText = 'margin:8px 0 0 0;font-size:0.72rem;'
+      + 'color:var(--text-gray,#94a3b8);line-height:1.5;';
+    note.textContent = T.askTheseNote;
+    wrap.appendChild(note);
+
+    let settled = false;
+    const done = (v) => { if (!settled) { settled = true; resolve(v); } };
+
+    /* gf-modals is on the venue page, but a button that does NOTHING is
+       the failure this whole change exists to end -- so fall back to the
+       native confirm, which cannot be missing, and ask everybody. */
+    if (typeof window.showConfirm !== 'function') {
+      const plain = (draft ? T.publishFirstNote + '\n\n' : '')
+        + askable.length + ' artist(s) will be emailed about this date.';
+      if (!window.confirm(plain)) return done(null);
+      return done(boxes.map((b) => Number(b.value)));
+    }
+    window.showConfirm(
+      draft ? 'Publish this date and ask?' : 'Ask about this date?', '',
+      () => done(boxes.filter((b) => b.checked).map((b) => Number(b.value))),
+      () => done(null),
+      { content: wrap, size: 'md',
+        confirmLabel: draft ? 'Publish & Ask' : 'Send Asks' });
+  });
+}
+
+/* Publish (if a draft), ask, then repaint in place.
+ *
+ * The modal stays open throughout, which is the point of the change. The
+ * status line under the roster is the same one `_gmNudge` writes to, so
+ * one ask and a batch report in the same place.
+ */
+window._gmAskArtists = async function (venueId, gigId) {
+  const data = (_rosterData && parseInt(_rosterData.id, 10) === parseInt(gigId, 10))
+    ? _rosterData : null;
+  if (!data) return;
+  const askable = _askableNow(data);
+  if (!askable.length) return;
+  const picked = await _askArtistsDialog(data, askable);
+  if (!picked) return;                       /* cancelled */
+  if (!picked.length) return;                /* every box un-ticked */
+
+  /* The element is looked up on every call, NOT captured once. The
+     repaint below replaces the whole panel, so a `say` holding the old
+     node writes into a detached element and the venue sees an empty
+     status line after a successful send -- found by the test that reads
+     the line after the repaint, having been written as a captured
+     `const` first. */
+  const say = (msg, color) => {
+    const st = document.getElementById('gigRosterStatus');
+    if (st) {
+      st.textContent = msg;
+      st.style.color = color || 'var(--text-muted,#64748b)';
+    }
+  };
+  const vid = parseInt(venueId, 10) || 0;
+  const gid = parseInt(gigId, 10) || 0;
+
+  try {
+    if (data.is_draft) {
+      say('Publishing\u2026');
+      /* Explicit id, the same form Publish All uses: this publishes the
+         night the venue is looking at and nothing else. */
+      const pr = await fetch('/api/venues/' + vid + '/gigs/publish', {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ gig_ids: [gid] }),
+      });
+      if (!pr.ok) {
+        let detail = 'Could not publish this date (HTTP ' + pr.status + ').';
+        try { const j = await pr.json(); if (j && j.detail) detail = j.detail; }
+        catch (e) {}
+        throw new Error(detail);
+      }
+    }
+
+    say('Asking\u2026');
+    /* The batch the Line-up tab and Publish All both send: one email per
+       artist, claimed per (gig, artist) so the 48-hour cooldown is the
+       same one the single Ask respects. */
+    const res = await fetch('/api/venues/' + vid + '/lineup/ask-dates', {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ gig_ids: [gid], artist_ids: picked }),
+    });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error((out && out.detail)
+                      || 'Could not send those (HTTP ' + res.status + ').');
+    }
+
+    /* Same page-level memory the single Ask writes, so the per-row Ask
+       buttons for these acts do not immediately offer a click the
+       cooldown would refuse. */
+    (out.asked || []).forEach((a) => {
+      window.gfLineupRow.markAsked(gid, a.artist_id);
+    });
+
+    const n = out.asked_count || 0;
+    let msg = n
+      ? 'Asked ' + n + ' act' + (n === 1 ? '' : 's')
+        + '. They will see it by email and in their Activity Center.'
+      : 'Nobody new was asked.';
+    /* The report names every skip, for the reason `ask_dates` builds one:
+       a send that quietly covered three of the five acts the venue ticked
+       is this feature's worst failure. */
+    if (out.cooling_count) {
+      msg += ' ' + out.cooling_count + ' asked in the last 48 hours'
+        + (n ? ' and skipped.' : ' \u2014 give them a little longer.');
+    }
+    if (out.failed_count) {
+      msg += ' ' + out.failed_count + ' could not be emailed.';
+    }
+    /* Repaint FIRST, report after -- and the order is the whole reason
+       this is written down. The date may have just stopped being a
+       draft, which changes this panel and every per-row control in it,
+       so it has to be redrawn. But the redraw replaces
+       `#gigRosterStatus` with a fresh empty one, so a report written
+       before it is wiped by it: the asks go out and the venue sees
+       nothing happen, which is the exact failure this change exists to
+       end. `say` resolves the element at call time, so after the
+       repaint it writes into the new one. */
+    if (_rosterMount && _rosterMount.el
+        && document.body.contains(_rosterMount.el)) {
+      await window._gmMountVenueRoster(_rosterMount.el, _rosterMount.gigId,
+                                       _rosterMount.venueId, true);
+    } else if (_rosterData) {
+      _rosterData.is_draft = false;
+      const el = document.getElementById('gmRosterPanel');
+      if (el) el.outerHTML = _availabilityRoster(_rosterData, 'venue');
+    }
+    try {
+      if (typeof window.invalidateGigs === 'function') window.invalidateGigs();
+      if (typeof window.renderCalendar === 'function') window.renderCalendar();
+    } catch (e) { /* the asks are sent; a repaint is not worth an error */ }
+    say(msg, n ? '#22c55e' : '#fbbf24');
+  } catch (e) {
+    say((e && e.message) || 'Could not send those.', '#ef4444');
+  }
+};
+
+/* Still the way to a roster that has nobody on it. Closes the modal
+ * first: the search panel it reveals is on the page UNDER this dialog, so
+ * leaving the modal open would scroll a hidden element into view and read
+ * as the link doing nothing. Demoted from a button to a link on
+ * 2026-11-23 -- it is the last resort, not the gesture.
+ */
 window._gmFindArtists = function (gigId) {
   const gig = (_rosterData && parseInt(_rosterData.id, 10) === parseInt(gigId, 10))
     ? _rosterData : { id: gigId };
@@ -2313,10 +2565,13 @@ window._gmFindArtists = function (gigId) {
   }
 };
 
-window._gmManageRoster = function () {
-  _gmShutAnyGigDialog();
-  if (typeof window.switchTab === 'function') window.switchTab('artists');
-};
+/* `window._gmManageRoster` is GONE (2026-11-23). It closed the modal and
+ * switched to the My Artists tab, which is navigation dressed as an
+ * action: it did nothing about the night the venue was looking at, and
+ * the one thing it was for -- approving somebody when there is nobody to
+ * ask -- is what the link above does, from the panel that knows there is
+ * nobody to ask.
+ */
 
 /* Who the venue asked and has not heard from.
  *
@@ -2358,7 +2613,7 @@ function _awaitingBlock(data) {
     return '<div style="margin-top:10px;padding-top:9px;'
       + 'border-top:1px solid rgba(255,255,255,0.08);'
       + 'font-size:0.72rem;color:var(--text-muted,#64748b);line-height:1.5;">'
-      + _esc(why) + _findArtistsRow(data) + '</div>';
+      + _esc(why) + _askArtistsRow(data) + '</div>';
   }
 
   const gigId = parseInt(data.id, 10) || 0;
@@ -2459,7 +2714,7 @@ function _awaitingBlock(data) {
     + _esc(_R().chaseToggleLabel(list, open)) + '</button>'
     + (open
         ? '<div style="margin-top:7px;">' + rows
-          + _findArtistsRow(data) + '</div>'
+          + _askArtistsRow(data) + '</div>'
         : '')
     + '</div>';
 }

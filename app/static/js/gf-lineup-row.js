@@ -299,6 +299,35 @@
     manageRosterLabel: 'My Artists \u2192',
     manageRosterTitle: 'Open My Artists to invite an act by email, or '
       + 'approve someone who has already asked you.',
+    /* The gig modal's own ask (2026-11-23). It used to carry the two
+       labels above, as buttons that CLOSED the modal and moved the venue
+       to another tab. The owner: *"these buttons arent doing what i
+       want. they remove user from this page and dont think they can
+       choose artists to notify...lets rethink these buttons"*. Right on
+       both counts -- on a draft those two were the only live controls in
+       the panel, so the one screen that could not ask anybody was also
+       the one offering nothing but a way out of itself. */
+    askTheseLabel: 'Ask artists about this date\u2026',
+    askTheseTitle: 'Pick who to email about this night. Each act gets one '
+      + 'email asking whether it can play; nothing is held and nothing is '
+      + 'booked.',
+    publishAndAskLabel: 'Publish & ask artists\u2026',
+    publishAndAskTitle: 'Publish this date and email the artists you pick '
+      + 'to ask whether they can play it. An act cannot see an '
+      + 'unpublished date, so there is nothing to ask about until it is '
+      + 'published.',
+    askTheseHeading: 'Email these artists to ask about this date:',
+    askTheseNote: 'One email each. Un-tick anyone you would rather not '
+      + 'email. An act asked in the last 48 hours is skipped '
+      + 'automatically.',
+    publishFirstNote: 'This date is still a draft, so publishing it is '
+      + 'part of the same step \u2014 an act cannot answer about a date '
+      + 'it cannot see.',
+    /* The ONE case where leaving this panel is the right answer: there is
+       nobody to ask, so the next move is to go and approve somebody. A
+       link, not a button, because it is a last resort rather than the
+       thing the venue came here to do. */
+    noneToAskLabel: 'Approve more artists \u2192',
     privacyNote: 'Picking is private and reversible — no act is told '
       + 'anything until you send the offers.',
   };

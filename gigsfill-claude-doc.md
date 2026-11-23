@@ -8,6 +8,26 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-23k (the gig modal asks the artists it names, instead of showing the venue the door):**
+
+  > *"draft gig gig modal, Find artists to add → / My Artists, these buttons arent doing what i want. they remove user from this page and dont think they can choose artists to notify…lets rethink these buttons"*
+
+  Both complaints were right, and **on a draft they compounded**. Every per-act Ask and Offer in that panel is refused on a draft — an act cannot see an unpublished date — so those two navigation buttons were the *only live controls* on the one screen that could not ask anybody. The screen's entire offer was a way out of itself. They were also only two days old: 11-22 answered *"we need all these places a place for user to invite more artists"* with navigation, which turned out to be the wrong read of it.
+
+  **`_askArtistsRow` / `window._gmAskArtists`.** The row now carries the gesture: a multi-select ask scoped to one night, the same component the owner asked for on the Publish All dialog (*"the same artist list we already built, so user can choose to send an email to all or whomever they choose"*). Checkboxes, all ticked, names via `textContent` because an artist name is text somebody else typed. On confirm it POSTs `lineup/ask-dates` with `{gig_ids: [this one], artist_ids: [ticked]}` — the same batch the Line-up tab and Publish All send, so one sender, one 48-hour claim per (gig, artist), one report.
+
+  **On a draft it publishes first, in the same step**, and the button says so (`Publish & ask artists…`). `ask_dates` refuses a draft and is right to; a dialog that asked and then failed would have been the *fourth* version of this button that does nothing. Order is asserted, not just presence — asking first is a 409.
+
+  **`_askableNow` calls `askState` with `draft: false`, deliberately.** On a draft that function answers `'draft'` for every act, which is true of today and useless to a dialog whose first step is to publish; the question here is *"would this act be askable once the date is live"*, which is the test the server applies after the publish. Everything else (the fit test, the server's `can_nudge` cooldown, the page's just-asked memory) comes from the shared module, so the dialog cannot offer an act the single Ask on the same row would refuse — and when nobody is askable, no ask is offered at all.
+
+  **One navigation door survives, demoted to a link**, for the single case where leaving IS the answer: there is nobody to ask, so the next move is to go and approve somebody. `window._gmManageRoster` is **gone** — it closed the modal and switched to the My Artists tab, which is navigation dressed as an action: it did nothing about the night the venue was looking at.
+
+  **The two surfaces now diverge on purpose**, and `tests/js/the_two_surfaces_function_the_same.js` says so in the one place it allows it: the Line-up **tab** is a roster screen where growing the roster is the point and its own multi-date ask already lives, while the gig **modal** is about one night. Everything else in that file still pins them together.
+
+  **The jsdom suite found two bugs no source reading would have.** The report was written *before* the repaint that replaces the element it was written into, and `say` captured `#gigRosterStatus` once instead of resolving it per call — so a successful ask reported nothing at all, which is the "work lands, nothing visibly changes, the venue presses again" shape this panel has produced before. Repaint now runs first and `say` looks the element up every time.
+
+  17 mutants, all caught. Two of the first batch were **invalid rather than surviving** — they assigned to a `const`, so they crashed the harness instead of changing behavior, and one read as "survived" until the runner learned to treat a crash as neither. A third was equivalent: it *duplicated* the report call instead of moving it, so the later one still won. And one early block reading `w.__posts[0].body` unguarded hid every later assertion in the file from the mutation run, which is a harness lying by omission; it reads defensively now.
+
 - **2026-11-23j (the venue stops hand-booking, and the acts waiting on it are told):**
 
   > *"3, yes that sounds good"* — to the middle answer: keep the rows AND tell the artists.

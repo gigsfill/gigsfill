@@ -2944,6 +2944,42 @@ def test_the_slot_table_is_not_escaped_into_the_email(db, aztec,
     assert "<img" not in nasty, nasty
 
 
+def test_the_modal_asks_in_place_under_node():
+    """Drives tests/js/the_modal_asks_in_place.js.
+
+    2026-11-23, the owner, on the two buttons that panel used to carry:
+    *"draft gig gig modal, Find artists to add / My Artists, these
+    buttons arent doing what i want. they remove user from this page and
+    dont think they can choose artists to notify...lets rethink these
+    buttons"*
+
+    Both complaints were right, and on a DRAFT they compounded: every
+    per-act Ask and Offer there is refused on a draft, so those two were
+    the only live controls on the one screen that could not ask anybody
+    -- its entire offer was a way out of itself.
+
+    The panel now carries the gesture: pick who to email, and on a draft
+    publish as part of the same step (`ask_dates` refuses a draft, and is
+    right to). The jsdom suite drives the real handler against a stubbed
+    transport and asserts the two calls, their ORDER, that only ticked
+    acts are sent, and that the modal stays open.
+
+    It found two bugs that no source reading would have: the status
+    report was written before the repaint that replaces the element it
+    was written into, and `say` captured that element once instead of
+    resolving it per call -- so a successful ask reported nothing at all.
+    """
+    import os
+    import subprocess
+    res = subprocess.run(
+        ["node", os.path.join("tests", "js", "the_modal_asks_in_place.js")],
+        cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        capture_output=True, text=True, timeout=180)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "FAIL" not in res.stdout, res.stdout
+    assert "ALL PASS" in res.stdout, res.stdout
+
+
 def test_the_invite_door_is_wired_under_node():
     """Drives tests/js/the_invite_door_is_wired.js.
 

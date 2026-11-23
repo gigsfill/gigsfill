@@ -120,8 +120,8 @@ console.log('\n── the handlers exist as soon as the file is loaded ──');
   const w = build();
   check('window._gmFindArtists is a function at load',
         typeof w._gmFindArtists === 'function', typeof w._gmFindArtists);
-  check('window._gmManageRoster is a function at load',
-        typeof w._gmManageRoster === 'function', typeof w._gmManageRoster);
+  check('window._gmAskArtists is a function at load',
+        typeof w._gmAskArtists === 'function', typeof w._gmAskArtists);
 
   /* The general form, so the NEXT one is caught by the same file. Every
      `window.x = ...` written at column 0 in this module must really be at
@@ -148,20 +148,71 @@ console.log('\n── the empty chase list is the state the door exists for ─�
     "_awaitingBlock({id:" + GIG_ID + ",venue_id:20,is_draft:false,"
     + "availability_awaiting:[],availability_roster:[]})");
   const T = w.gfLineupRow.TEXT;
-  check('the empty state still offers both doors',
-        html.includes(T.findArtistsLabel) && html.includes(T.manageRosterLabel),
-        html.slice(0, 160));
+  /* 2026-11-23: with nobody to chase there is nobody to ask, so what
+     this state offers is the way to go and approve somebody -- and ONLY
+     that. The owner, on the two buttons that used to be here: *"these
+     buttons arent doing what i want. they remove user from this page and
+     dont think they can choose artists to notify."* An ask offered here
+     would be a click the server refuses. */
+  check('the empty state points at approving somebody',
+        html.includes(T.noneToAskLabel), html.slice(0, 200));
+  check('and offers no ask it would have to refuse',
+        !html.includes(T.askTheseLabel) && !html.includes(T.publishAndAskLabel),
+        html.slice(0, 200));
+  check('and no longer sends the venue to the My Artists tab',
+        !html.includes(T.manageRosterLabel), html.slice(0, 200));
 
-  /* Every handler the rendered buttons NAME is callable. Read out of the
-     markup rather than hardcoded, so renaming a button's target without
-     defining it fails here. */
+  /* Every handler the rendered markup NAMES is callable. Read out of the
+     markup rather than hardcoded, so renaming a control's target without
+     defining it fails here -- which is the bug this file was written
+     for: three `window.` assignments sat below an early `return`, so the
+     buttons rendered and every one of them was wired to `undefined`. */
   const named = [...new Set(
     [...html.matchAll(/onclick="window\.([A-Za-z_]\w*)\(/g)].map(m => m[1]))];
-  check('the empty state names two handlers', named.length === 2,
+  check('the empty state names a handler', named.length === 1,
         JSON.stringify(named));
   const dead = named.filter(n => typeof w[n] !== 'function');
-  check('and both are defined, so neither click is a no-op',
+  check('and it is defined, so the click is not a no-op',
         dead.length === 0, JSON.stringify(dead));
+}
+
+{
+  /* The state the owner was actually looking at: a DRAFT with acts left
+     to chase. Every per-act Ask and Offer is refused on a draft, so
+     before this change the only live controls on this screen were two
+     that led out of it. */
+  const w = build();
+  const act = '{artist_id:410,artist_name:"Not Replied",matches_a_slot:true,'
+    + 'can_nudge:true,nudged_at:null,matching_slots:[{slot_id:9701,'
+    + 'slot_number:1,start_time:"19:00",end_time:"21:00"}]}';
+  /* `_askArtistsRow`, not `_awaitingBlock`: the row lives inside a
+     collapsed disclosure, and `_awaitingOpen` cannot be reached from
+     here -- `w.eval` is an INDIRECT eval, so the module's `let`
+     bindings live in a declarative environment that later evals do not
+     share (its function declarations do become global properties, which
+     is why calling them works at all). The expanded render is driven
+     through the real mount in
+     `tests/js/the_two_surfaces_function_the_same.js`; this asserts the
+     unit. */
+  const html = w.eval(
+    "_askArtistsRow({id:" + GIG_ID + ",venue_id:20,is_draft:true,"
+    + "availability_awaiting:[" + act + "],availability_roster:[]})");
+  const T = w.gfLineupRow.TEXT;
+  /* Entities decoded before comparing. The label contains an `&`, which
+     the renderer escapes to `&amp;` -- so a raw `includes` against the
+     TEXT constant fails on the one label that has one, and would have
+     been "fixed" by hardcoding the escaped string into the test. */
+  const txt = (h) => String(h).replace(/&amp;/g, '&')
+    .replace(/&rarr;/g, '\u2192').replace(/&mdash;/g, '\u2014');
+  check('a draft offers Publish & Ask',
+        txt(html).includes(T.publishAndAskLabel), html.slice(0, 240));
+  const named = [...new Set(
+    [...html.matchAll(/onclick="window\.([A-Za-z_]\w*)\(/g)].map(m => m[1]))];
+  const dead = named.filter(n => typeof w[n] !== 'function');
+  check('every control it names is defined', dead.length === 0,
+        JSON.stringify(dead));
+  check('and the ask is one of them', named.includes('_gmAskArtists'),
+        JSON.stringify(named));
 }
 
 console.log('\n── pressing them ──');
@@ -181,14 +232,19 @@ console.log('\n── pressing them ──');
 }
 
 {
+  /* `_gmManageRoster` is GONE (2026-11-23), and this pins the removal.
+     It closed the modal and switched to the My Artists tab, which is
+     navigation dressed as an action: it did nothing about the night the
+     venue was looking at. The one thing it was for -- approving somebody
+     when there is nobody to ask -- is what the link above does, from the
+     panel that knows there is nobody to ask. */
   const w = build();
-  w._gmManageRoster();
-  check('My Artists switches to the roster tab',
-        w.__tabbed.length === 1 && w.__tabbed[0] === 'artists',
-        JSON.stringify(w.__tabbed));
-  check('the My Artists panel is the active one',
-        w.document.getElementById('artists-tab').classList.contains('active'));
-  check('and it closes the modal too', shut(w));
+  check('the My Artists jump is gone, not just unused',
+        typeof w._gmManageRoster !== 'function');
+  check('and nothing in the panel still names it',
+        !w.eval("_awaitingBlock({id:" + GIG_ID + ",venue_id:20,"
+                + "is_draft:false,availability_awaiting:[],"
+                + "availability_roster:[]})").includes('_gmManageRoster'));
 }
 
 {
