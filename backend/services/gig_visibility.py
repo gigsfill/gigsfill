@@ -242,6 +242,263 @@ def block_if_draft(db, gig_id: int, audience: str = "artist"):
         raise HTTPException(404, "Gig not found")
 
 
+def venue_live_sql(venue_alias: str = "v", uid_param: str = "uid",
+                   suffix: str = "lv", alias: str = None,
+                   aid_param: str = None) -> str:
+    """A venue that has not switched itself live is nobody else's to see.
+
+    2026-11-23, the owner: *"Master show/hide preference so when new venue
+    is getting setup, they dont appear anywhere on gigsfill. so they can
+    build their page, create gigs, get their calendar set, then when
+    comfortable, the click this setting to Active and their venue goes
+    live on the site."* And: *"i want venue to have complete control to
+    fully setup their account and calendar, then the switch this setting
+    and they are live to the world."*
+
+    Visible to, in order:
+
+      * every venue that IS live -- the normal case, and first so the
+        common path is also the cheap one;
+      * its own people (`venues.user_id` + `entity_users`), the same
+        ownership test `check_venue_access` uses, so "complete control to
+        fully setup" means the venue sees its own page, its own calendar
+        and its own gigs exactly as it will look when it goes live.
+
+      * an artist who is already BOOKED on the night. 2026-11-23, the
+        owner: *"confirm what happens if venue has booked gigs but then
+        hides their site ... maybe booked gigs still show and a pop comes
+        up alerting venue user, your site is hidden but the following
+        gigs still show up since the booked artists are booked and
+        planning on playing these nights."*
+
+        Right, and the first draft of this function got it wrong by
+        hiding everything: a venue that books three acts and then flips
+        the switch would have taken three gigs off three artists'
+        calendars -- nights they hold a signed contract for and are
+        planning around. A venue may stop advertising; it cannot
+        un-tell somebody they are playing. `pending_contract`,
+        `awaiting_venue_contract` and `pending_venue_approval` count the
+        same way: each is a booking in flight, with the artist waiting
+        on it.
+
+    NOT an approved preferred artist merely on the roster, and not
+    somebody holding an availability row -- unlike `roster_only_sql`,
+    which admits both. That difference is the point: a hand-booking
+    venue's dates are hidden from STRANGERS while the venue is open for
+    business, while a venue still setting itself up is not open to
+    anybody it has not already committed to.
+
+    `alias` is the gig table, needed only for that clause; pass it when
+    the query has gigs in scope. Without it the rule is venue-level --
+    correct for a venue LIST, where there is no night to be booked on.
+
+    Two modes, and the difference is the whole point
+    ------------------------------------------------
+    Pass `aid_param` and the question becomes *"may THIS ARTIST see
+    it"*: the booked test is scoped to that one artist, and **the
+    venue-owner escape hatch is dropped**.
+
+    That is not a detail. 2026-11-23, the owner, twice: *"fridays past
+    still sees wolfe canyon."* Their account holds Fridays Past (an
+    artist) AND Wolfe Canyon (the venue they had just hidden), so the
+    account-level rule answered "yes, you own the place" and left six
+    open, unbooked Wolfe Canyon dates on the artist calendar. On an
+    artist's calendar the viewer is acting AS an artist, the venue is not
+    theirs in that capacity, and who the account happens to own elsewhere
+    is not the question being asked.
+
+    `roster_only_sql` carries this same pair for the same reason, from
+    the day before, about the same account and the same artist. Two
+    functions, one lesson: an artist-facing surface must not read an
+    account-level answer.
+
+    Without `aid_param` the rule is account-level and keeps the owner
+    clause, which is what the venue's own lookups through these shared
+    endpoints need -- the countersign modal fetches one of its OWN gigs
+    through `GET /api/gigs`, and a hidden venue must not lose it.
+
+    `COALESCE(..., 1)` is load-bearing twice over: the column is added by
+    `_add_columns` with `DEFAULT 1` so existing venues stay live, and a
+    row written before the column existed reads NULL, which must also
+    mean live. A venue hidden by accident is worse than one shown by
+    accident -- it cannot be found, cannot be booked, and nothing tells
+    anybody why -- so every uncertain case here resolves to visible.
+
+    **This is NOT `is_test`.** That flag means "not a real venue" and
+    carries three more behaviors (mail redirected to the platform admin,
+    no payment method possible, out of analytics). Both flags hide, and
+    callers that want "hidden either way" apply this clause beside the
+    `is_test` one rather than conflating them.
+
+    Anonymous callers get the first clause only, which is the right
+    answer for the public city calendar: with `:uid` NULL a venue that
+    has not gone live simply is not public.
+
+    `suffix` keeps the correlated alias unique, because a caller may
+    already have `eu`/`eu2` in scope.
+    """
+    for a in (venue_alias, uid_param, suffix):
+        if not a or not str(a).replace("_", "").isalnum():
+            raise ValueError(f"bad SQL identifier: {a!r}")
+    for a in (alias, aid_param):
+        if a is not None and (
+                not a or not str(a).replace("_", "").isalnum()):
+            raise ValueError(f"bad SQL identifier: {a!r}")
+    from backend.services.member_availability import COMMITTED_SLOT_STATUSES
+
+    if aid_param is not None:
+        # Per-ARTIST. No owner clause: see "Two modes" above. The booked
+        # test needs no hop through `artists`, because the parameter IS
+        # the artist id.
+        if alias is None:
+            return f"AND COALESCE({venue_alias}.is_live, 1) = 1"
+        return (
+            f"AND (COALESCE({venue_alias}.is_live, 1) = 1\n"
+            f"     OR (:{aid_param} IS NOT NULL AND (\n"
+            f"           {alias}.artist_id = :{aid_param}\n"
+            f"           OR EXISTS (SELECT 1 FROM gig_slots gba_{suffix}\n"
+            f"                       WHERE gba_{suffix}.gig_id = {alias}.id\n"
+            f"                         AND gba_{suffix}.artist_id = :{aid_param}\n"
+            f"                         AND gba_{suffix}.status IN "
+            f"{COMMITTED_SLOT_STATUSES}))))"
+        )
+    booked = ""
+    if alias is not None:
+        # Both shapes, because single-slot gigs carry the artist on the
+        # GIG and multi-slot ones carry it per slot (CLAUDE.md). Checking
+        # only one would drop half the bookings this clause exists to
+        # protect.
+        booked = (
+            f"           OR EXISTS (SELECT 1 FROM artists ab_{suffix}\n"
+            f"                       WHERE (ab_{suffix}.user_id = :{uid_param}\n"
+            f"                              OR EXISTS (\n"
+            f"                                   SELECT 1 FROM entity_users eb_{suffix}\n"
+            f"                                    WHERE eb_{suffix}.entity_type = 'artist'\n"
+            f"                                      AND eb_{suffix}.entity_id = ab_{suffix}.id\n"
+            f"                                      AND eb_{suffix}.user_id = :{uid_param}))\n"
+            f"                         AND (ab_{suffix}.id = {alias}.artist_id\n"
+            f"                              OR EXISTS (\n"
+            f"                                   SELECT 1 FROM gig_slots gb_{suffix}\n"
+            f"                                    WHERE gb_{suffix}.gig_id = {alias}.id\n"
+            f"                                      AND gb_{suffix}.artist_id = ab_{suffix}.id\n"
+            f"                                      AND gb_{suffix}.status IN "
+            f"{COMMITTED_SLOT_STATUSES})))\n"
+        )
+    return (
+        f"AND (COALESCE({venue_alias}.is_live, 1) = 1\n"
+        f"     OR (:{uid_param} IS NOT NULL AND (\n"
+        f"           {venue_alias}.user_id = :{uid_param}\n"
+        f"           OR EXISTS (SELECT 1 FROM entity_users eu_{suffix}\n"
+        f"                       WHERE eu_{suffix}.entity_type = 'venue'\n"
+        f"                         AND eu_{suffix}.entity_id = {venue_alias}.id\n"
+        f"                         AND eu_{suffix}.user_id = :{uid_param})\n"
+        + booked +
+        f"           )))"
+    )
+
+
+def venue_live_only_sql(venue_alias: str = "v") -> str:
+    """`venue_live_sql` with no viewer: for the sweeps.
+
+    A scheduler run has no logged-in user, so there is no owner clause to
+    apply and no `:uid` to bind -- and binding one would break the raw
+    DBAPI connections the sweeps use. What is left is the rule itself.
+
+    2026-11-23. The venue-facing copy for this switch promises *"no
+    email, blast or digest goes out about you"*, and that promise lives
+    here: `process_open_gig_notifications` (which is also the only thing
+    that enqueues the daily digest), `process_radius_blast`, and the two
+    digest queries. Without it a venue could set itself hidden and still
+    have GigsFill advertising its dates to every artist in range.
+    """
+    if not venue_alias or not str(venue_alias).replace("_", "").isalnum():
+        raise ValueError(f"bad SQL identifier: {venue_alias!r}")
+    return f"AND COALESCE({venue_alias}.is_live, 1) = 1"
+
+
+def venue_is_live(db, venue_id) -> bool:
+    """The Python side of `venue_live_sql`, for the per-venue endpoints.
+
+    Falls OPEN (True) on anything it cannot answer, for the reason that
+    function's docstring gives: a venue wrongly hidden is unfindable with
+    no explanation, while one wrongly shown is a half-built page its
+    owner can hide again.
+    """
+    from sqlalchemy import text
+    if not venue_id:
+        return True
+    try:
+        row = db.execute(
+            text("SELECT COALESCE(is_live, 1) FROM venues WHERE id = :vid"),
+            {"vid": int(venue_id)}).first()
+    except Exception as e:
+        logger.warning(f"venue_is_live lookup failed for {venue_id}: {e}")
+        return True
+    if not row:
+        return True
+    return bool(int(row[0] or 0))
+
+
+def block_gig_if_venue_hidden(db, gig_id, user_id=None):
+    """`block_if_venue_hidden` for an endpoint that only knows a gig id.
+
+    Shaped like `block_if_draft(db, gig_id)` so the anonymous per-gig
+    endpoints can carry both with one line each. 2026-11-23: found
+    auditing the switch after the owner reported a hidden venue twice --
+    the LISTS were gated and the per-gig public endpoints were not, so a
+    direct gig id still returned a hidden venue's slot breakdown and its
+    flyer. `get_public_flyer`'s own comment had already made the
+    argument: *"A flyer for an unannounced date is the date,
+    announced."*
+    """
+    from sqlalchemy import text
+    try:
+        vid = db.execute(text("SELECT venue_id FROM gigs WHERE id = :g"),
+                         {"g": gig_id}).scalar()
+    except Exception as e:
+        logger.warning(f"block_gig_if_venue_hidden fell open for gig "
+                       f"{gig_id}: {e}")
+        return
+    if vid:
+        block_if_venue_hidden(db, vid, user_id=user_id)
+
+
+def block_if_venue_hidden(db, venue_id, user_id=None,
+                          audience: str = "artist"):
+    """404 a hidden venue's page for everyone but its own people.
+
+    404 rather than 403, matching `block_if_draft`: a venue that has not
+    gone live should not be confirmable as existing by a stranger poking
+    at ids, and "not found" is the honest answer to "is there a venue
+    here" when there is not one yet, publicly.
+    """
+    from fastapi import HTTPException
+    from sqlalchemy import text
+    try:
+        if venue_is_live(db, venue_id):
+            return
+        if user_id:
+            owns = db.execute(
+                text("""SELECT 1 FROM venues v
+                         WHERE v.id = :vid AND (
+                               v.user_id = :uid
+                               OR EXISTS (SELECT 1 FROM entity_users eu
+                                           WHERE eu.entity_type = 'venue'
+                                             AND eu.entity_id = v.id
+                                             AND eu.user_id = :uid))
+                         LIMIT 1"""),
+                {"vid": int(venue_id), "uid": int(user_id)}).first()
+            if owns:
+                return
+    except HTTPException:
+        raise
+    except Exception as e:
+        # Falls OPEN, like the gate above and for the same reason.
+        logger.warning(f"block_if_venue_hidden fell open for {venue_id}: {e}")
+        return
+    raise HTTPException(404, "Venue not found")
+
+
 def roster_only_sql(alias: str = "g", venue_alias: str = "v",
                     uid_param: str = "uid", suffix: str = "ro",
                     aid_param: str = None) -> str:

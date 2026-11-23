@@ -675,8 +675,22 @@ def sitemap_xml(db=Depends(get_db)):
         (f"{_PUBLIC_HOST}/app/legal.html", "monthly", "0.3"),
     ]
     try:
+        # 2026-11-23: not a venue that has not gone live. This is the
+        # worst of the leaks found auditing the switch -- the lists were
+        # gated while the SITEMAP still handed a hidden venue's URL to
+        # every crawler, which is the one form of exposure the venue
+        # cannot undo by flipping the toggle back.
+        #
+        # Artists and every other entity type are untouched: the filter
+        # only has an opinion about rows that point at a venue.
         rows = db.execute(
-            text("SELECT slug FROM vanity_urls ORDER BY slug")
+            text("""SELECT vu.slug FROM vanity_urls vu
+                     WHERE NOT EXISTS (
+                           SELECT 1 FROM venues v
+                            WHERE v.id = vu.entity_id
+                              AND LOWER(TRIM(COALESCE(vu.entity_type,''))) = 'venue'
+                              AND COALESCE(v.is_live, 1) = 0)
+                     ORDER BY vu.slug""")
         ).fetchall()
         for (slug_row,) in rows:
             urls.append((f"{_PUBLIC_HOST}/{slug_row}", "weekly", "0.8"))
@@ -770,6 +784,18 @@ def resolve_vanity(slug: str, request: Request, db=Depends(get_db)):
             except Exception:
                 pass
             raise HTTPException(404)
+        # 2026-11-23: a venue that has not switched itself live has no
+        # public profile, and its vanity URL is the most direct way in --
+        # a shareable link that outlives any list filter. 404, matching
+        # the tombstone check above and `block_if_draft`: a venue that is
+        # not public should not be confirmable as existing.
+        #
+        # No owner exemption: this route reads no session, and the venue
+        # previews its own page from inside the app.
+        if entity_type == 'venue':
+            from backend.services.gig_visibility import venue_is_live
+            if not venue_is_live(db, entity_id):
+                raise HTTPException(404)
         template = 'artist-profile.html' if entity_type == 'artist' else 'venue-profile.html'
         try:
             html = _load_profile_html(template)

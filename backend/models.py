@@ -109,6 +109,13 @@ class Venue(Base):
     # stays fully usable for an admin. Off for everyone who signs up —
     # it is only ever turned on deliberately, from the admin directory.
     is_test = Column(Integer, default=0)
+    # Whether this venue is visible to the world. **0 here and DEFAULT 1
+    # in the schema**, and the split is deliberate: the column default
+    # backfills the venues already on the platform as LIVE, while every
+    # venue created from now on starts hidden and goes live when its
+    # owner says so. Both creation paths use this model, so neither has
+    # to remember. See `gig_visibility.venue_live_sql`.
+    is_live = Column(Integer, default=0)
 
     venue_name = Column(String)
     description = Column(Text)

@@ -111,6 +111,71 @@
   align-items: center;
 }
 
+/* ── The hidden-venue banner, in a page whose top is three fixed bars ──
+ *
+ * 2026-11-23, the owner: *"banner is now cut off under header...and tabs
+ * that have row of tabs under, banner is gone."*
+ *
+ * Both symptoms are the same cause. This page's top is a stack of bars
+ * pulled OUT of flow: `.app-header` is sticky at top:0 (60px, z-index
+ * 100), `.tabs` is fixed at top:60 (50px, z-index 90), and a sub-tab bar
+ * is fixed at top:110 (38px, z-index 85). A banner placed in normal flow
+ * after the header therefore renders UNDERNEATH the tab bar -- clipped
+ * on a plain tab, and gone entirely on a tab that also has a sub-tab
+ * row, because that covers the rest of it.
+ *
+ * So the banner joins the stack rather than fighting it: fixed at top:60,
+ * z-index 95 (above the tabs, below the header), and everything below it
+ * shifts down by its height.
+ *
+ * `--hidden-banner-h` is MEASURED by `_paintHiddenBanner` rather than
+ * hardcoded, because the text wraps to two or three lines on a narrow
+ * window and a fixed number would clip it there -- which is the bug this
+ * block is fixing, reintroduced one breakpoint down. It is 0 and the
+ * `body.venue-hidden` class is absent for every live venue and every
+ * other page, so all of this is inert unless a venue really is hidden.
+ */
+:root { --hidden-banner-h: 0px; }
+
+#venueHiddenBanner {
+  position: fixed;
+  top: 60px;
+  left: 0;
+  right: 0;
+  z-index: 95;
+  /* OPAQUE, like `.tabs` and `.app-header`.
+   *
+   * 2026-11-23, the owner: *"the page scolling shows the page under the
+   * banner, we had it not showing under tabs etc, so do the same for the
+   * banner."* A flat `rgba(...)` tint let the scrolling panel ghost
+   * through it -- the same thing the header comment above records
+   * fixing, when it went from translucent+blur to solid `var(--bg)`.
+   *
+   * The amber has to stay a TINT, though, or it is a solid amber block.
+   * So: the tint as a background-IMAGE layer over an opaque
+   * background-COLOR. Two layers, one element, nothing shows through.
+   */
+  background-color: var(--bg);
+  background-image: linear-gradient(rgba(251,191,36,0.12),
+                                    rgba(251,191,36,0.12));
+  border-bottom: 1px solid #fbbf24;
+}
+
+body.venue-hidden .tabs {
+  top: calc(60px + var(--hidden-banner-h)) !important;
+}
+body.venue-hidden .ec-subtabs,
+body.venue-hidden .legal-subtabs,
+body.venue-hidden .artist-legal-subtabs,
+body.venue-hidden .ps-subtabs {
+  top: calc(110px + var(--hidden-banner-h)) !important;
+}
+body.venue-hidden .book-gigs-container:has(> .tabs),
+body.venue-hidden .profile-container:has(> .tabs),
+body.venue-hidden .admin-container:has(> .tabs) {
+  padding-top: calc(66px + var(--hidden-banner-h)) !important;
+}
+
 /* Reserve space in flow where the tabs USED to sit — 50px tabs height
    plus the container's normal 40px padding minus a bit so content sits
    comfortably below the fixed tab bar. `:has()` targets only the

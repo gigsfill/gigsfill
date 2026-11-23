@@ -828,6 +828,12 @@ def process_open_gig_notifications(cursor, smtp_config, notification_key):
             -- (booking confirmations, reminders, review requests) is deliberately
             -- NOT filtered: if a gig does get booked, both sides must still hear.
             JOIN venues v ON v.id = g.venue_id AND COALESCE(v.is_test, 0) = 0
+            -- 2026-11-23: and not a venue that has hidden itself.
+            -- The switch's own copy promises no blast and no digest
+            -- goes out about a hidden venue; this is that promise.
+            -- Spelled out rather than imported because these sweeps
+            -- run on a raw DBAPI connection with no bound params.
+            AND COALESCE(v.is_live, 1) = 1
             WHERE g.venue_id = ?
               AND g.date = ?
               AND g.status = 'open'
@@ -1462,6 +1468,12 @@ def process_radius_blast(cursor, smtp_config):
             -- A test venue never solicits real artists; see the note in
             -- scheduler.process_open_gig_notifications.
             JOIN venues v ON v.id = g.venue_id AND COALESCE(v.is_test, 0) = 0
+            -- 2026-11-23: and not a venue that has hidden itself.
+            -- The switch's own copy promises no blast and no digest
+            -- goes out about a hidden venue; this is that promise.
+            -- Spelled out rather than imported because these sweeps
+            -- run on a raw DBAPI connection with no bound params.
+            AND COALESCE(v.is_live, 1) = 1
             WHERE g.venue_id = ?
               AND g.status = 'open'
               -- Jul 2026: dropped `AND (g.artist_id IS NULL OR g.artist_id = '')`

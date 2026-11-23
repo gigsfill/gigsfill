@@ -474,14 +474,17 @@ def test_an_act_the_venue_invited_is_not_refused_after_signing(
     answer "Artist is not approved for this venue" AFTER the act had
     signed.
 
-    Asserted as "not that 403" rather than "booked", because a venue with
-    its non-preferred approval toggle on legitimately routes this to
-    `pending_venue_approval` -- that is a venue setting, and this test is
-    about the dead end, not about the setting.
+    2026-11-23, the owner on the approval step that used to follow:
+    *"same day approval doesnt apply when venue books themselves."* So
+    this now asserts the whole way through -- the act the venue picked is
+    booked pending countersign, not parked waiting for the venue to
+    approve its own decision.
     """
     from fastapi import HTTPException
     w = two_venues
     _require_contracts(db, w["hand_venue"])
+    db.execute(text("""UPDATE venues SET require_same_day_approval = 1
+                        WHERE id = :v"""), {"v": w["hand_venue"]})
     db.execute(text("""UPDATE preferred_artists SET status='revoked'
                         WHERE venue_id=:v AND artist_id=:a"""),
                {"v": w["hand_venue"], "a": w["act"]})
@@ -492,6 +495,87 @@ def test_an_act_the_venue_invited_is_not_refused_after_signing(
         pytest.fail("the act the venue hand-picked was refused after "
                     "signing: %s %s" % (e.status_code, e.detail))
     assert out.get("ok") is True, out
+    assert not out.get("pending_approval"), (
+        "the venue was asked to approve the act it had just picked and "
+        "finalized: %s" % out)
+    snap = _snapshot(db, w["hand_gig"], w["hand_slot"])
+    assert snap["slot"] == {"status": "awaiting_venue_contract",
+                            "artist_id": w["act"]}, snap
+
+
+def test_the_approval_toggle_still_applies_at_an_ordinary_venue(db,
+                                                                two_venues,
+                                                                monkeypatch):
+    """The other half of that decision, and the reason it is a MODE check
+    and not a deletion: at an `artist_books` venue the toggle is about
+    strangers booking themselves, which is a real thing there.
+
+    Without this the fix above reads as "the approval step was removed",
+    and the next person to touch it cannot tell which it was.
+
+    Reached the way it really is: a non-preferred act gets past
+    `_run_prebooking_checks` on the gig's blast token (a revoked act
+    booking ITSELF is 403'd there and never sees the approval branch at
+    all), and the approval branch then does its own preferred lookup.
+    """
+    w = two_venues
+    _require_contracts(db, w["open_venue"])
+    db.execute(text("""UPDATE venues SET require_same_day_approval = 1
+                        WHERE id = :v"""), {"v": w["open_venue"]})
+    db.execute(text("""UPDATE preferred_artists SET status='revoked'
+                        WHERE venue_id=:v AND artist_id=:a"""),
+               {"v": w["open_venue"], "a": w["act"]})
+    db.execute(text("""UPDATE gigs SET radius_blast_token = 'blasttok'
+                        WHERE id = :g"""), {"g": w["open_gig"]})
+    db.commit()
+    out = _book(db, w, "open", monkeypatch)
+    assert out.get("pending_approval") is True, (
+        "a non-preferred booking at an ordinary venue with the approval "
+        "toggle ON must still wait for the venue: %s" % out)
+    assert _snapshot(db, w["open_gig"], w["open_slot"])["slot"] == {
+        "status": "pending_venue_approval", "artist_id": w["act"]}
+
+
+def test_nothing_auto_books_at_a_hand_booking_venue(db, two_venues,
+                                                     monkeypatch):
+    """2026-11-23, the owner: *"artists never auto book with this mode."*
+
+    Pinned as a property of the END STATE rather than of one endpoint: a
+    slot at a hand-booking venue only ever leaves `open` because the
+    venue invited somebody. Every door an artist can reach is tried here,
+    and the slot is re-read after each.
+    """
+    from fastapi import HTTPException
+    from backend.routes.contracts import book_with_contract
+    from backend.routes.gigs import book_gig, book_slot
+    w = two_venues
+    _require_contracts(db, w["hand_venue"])
+    calls = [
+        lambda: book_slot(w["hand_gig"], w["hand_slot"],
+                          _req(artist_id=str(w["act"])),
+                          user=types.SimpleNamespace(id=w["act_user"]), db=db),
+        lambda: book_gig(w["hand_gig"], _req(artist_id=str(w["act"])),
+                         user=types.SimpleNamespace(id=w["act_user"]), db=db),
+        lambda: book_with_contract(
+            w["hand_gig"],
+            {"artist_id": w["act"], "slot_id": w["hand_slot"],
+             "signature_name": "The Act", "filled_fields": {}},
+            _req(), user=types.SimpleNamespace(id=w["act_user"]), db=db),
+    ]
+    for i, call in enumerate(calls):
+        try:
+            out = call()
+        except HTTPException as e:
+            assert e.status_code in (400, 403, 409), (i, e.status_code)
+        except TypeError:
+            # A door whose signature differs here is still a door: fall
+            # through to the slot assertion rather than skipping it.
+            pass
+        else:
+            assert not (isinstance(out, dict) and out.get("ok")), (i, out)
+        snap = _snapshot(db, w["hand_gig"], w["hand_slot"])
+        assert snap["slot"] == {"status": "open", "artist_id": None}, (i, snap)
+        assert snap["txns"] == [], (i, snap)
 
 
 def test_a_bogus_hold_token_does_not_stand_the_hold_guard_down(

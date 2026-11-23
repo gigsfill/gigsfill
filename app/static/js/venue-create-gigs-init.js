@@ -447,6 +447,22 @@ async function _syncLineupTabOnLoad() {
     if (!v.ok) return;
     const data = await v.json();
     _revealLineupTab(String(data.booking_mode || '') === 'venue_books');
+    /* The hidden banner, for exactly the reason the line above is here.
+     *
+     * 2026-11-23, the owner: *"refreshing page the calendar page, banner
+     * goes away, then comes back when clicking other tabs, should always
+     * show no matter what."* It was painted only inside
+     * `loadVenueEmailNotifications`, which `switchTab` calls from one
+     * branch -- `tabName === 'emailcenter'`. So on a fresh load the
+     * banner stayed hidden and a venue only learned it was invisible by
+     * wandering into Settings. The same mistake this function was
+     * written for on 2026-11-20, one row down.
+     *
+     * Three call sites now, like the tab: page load, the Settings load,
+     * and the toggle's own save.
+     */
+    _paintHiddenBanner(data.is_live === undefined || data.is_live === null
+                       ? true : !!Number(data.is_live));
   } catch (e) {
     // Leave it hidden. A venue that books its own line-up sees the tab a
     // moment later from Settings; a venue that does not must never see it.
@@ -528,6 +544,16 @@ async function loadVenueEmailNotifications(venueId) {
       const _vbooks = String(v.booking_mode || '').trim().toLowerCase()
                       === 'venue_books';
       if (_bmEl) _bmEl.checked = _vbooks;
+      /* COALESCE-equivalent on the client: the column is added with
+         DEFAULT 1 and a row written before it existed reads null, which
+         must also mean live. A venue wrongly shown as hidden would see a
+         banner telling it nobody can find it, which is alarming and
+         false. */
+      const _isLive = (v.is_live === undefined || v.is_live === null)
+        ? true : !!Number(v.is_live);
+      const _lvEl = _el('venue_is_live');
+      if (_lvEl) _lvEl.checked = _isLive;
+      _paintHiddenBanner(_isLive);
       // Phase 3 (2026-11-20): the Line-up tab exists only for a venue
       // that books its own. Driven off the SAME value as the toggle
       // above, so the tab and the preference cannot disagree -- and
@@ -617,6 +643,152 @@ window.saveVenueRequireSameDayApproval = saveVenueRequireSameDayApproval;
 // 2026-11-20 (Phase 1): how this venue fills its dates. Sends the MODE
 // STRING, not a boolean -- the column is TEXT because a third mode is
 // foreseeable, and `venue_books=0` would then mean two different things.
+/* Live / hidden (2026-11-23).
+ *
+ * The owner: *"i want venue to have complete control to fully setup their
+ * account and calendar, then the switch this setting and they are live to
+ * the world."*
+ *
+ * The banner is repainted from the SAME value that was just saved rather
+ * than from a reload, because the whole point of the switch is that the
+ * venue sees the result of flipping it.
+ */
+function _paintHiddenBanner(isLive) {
+  const b = document.getElementById('venueHiddenBanner');
+  if (!b) return;
+  b.hidden = !!isLive;
+  /* The banner is `position: fixed`, so it takes no space in flow and
+   * the three fixed bars below it would sit on top of it. The class
+   * turns on the CSS that shifts them; the measured height is how far.
+   *
+   * MEASURED, not hardcoded: the copy wraps to two or three lines on a
+   * narrow window, and a fixed number clips it there -- which is the
+   * reported bug one breakpoint down. `offsetHeight` is read AFTER the
+   * `hidden` flip so the box being measured is the one on screen.
+   */
+  document.body.classList.toggle('venue-hidden', !isLive);
+  /* The measured box plus a gap. 2026-11-23: *"add just a little more
+   * space under the banner."* Added to the ONE number every shift rule
+   * reads, rather than to each of the three -- a gap applied in three
+   * places is a gap that disagrees with itself at the first edit. */
+  const h = isLive ? 0 : ((b.offsetHeight || 0) + 10);
+  document.documentElement.style.setProperty('--hidden-banner-h', h + 'px');
+}
+
+/* Re-measure when the window changes width: the copy rewraps, and the
+ * bars below have to follow it. Idempotent, so a resize storm is
+ * harmless, and a no-op while the venue is live. */
+window.addEventListener('resize', function () {
+  if (!document.body.classList.contains('venue-hidden')) return;
+  _paintHiddenBanner(false);
+});
+
+/* The nights a hidden venue still owes somebody.
+ *
+ * 2026-11-23, the owner: *"confirm what happens if venue has booked gigs
+ * but then hides their site ... maybe booked gigs still show and a pop
+ * comes up alerting venue user, your site is hidden but the following
+ * gigs still show up since the booked artists are booked and planning on
+ * playing these nights."*
+ *
+ * Read from the calendar's own cache rather than a new endpoint: the
+ * venue page already holds every one of its gigs, and a second source
+ * for "which of my nights are booked" would answer differently from the
+ * calendar sooner or later. `gfVenueGigsCache` is what
+ * `venue.create-gigs.js` exposes for exactly this kind of reader.
+ */
+function _bookedNightsFromCache() {
+  const gigs = (typeof window.gfVenueGigsCache === 'function')
+    ? (window.gfVenueGigsCache() || []) : [];
+  const committed = ['booked', 'pending_contract',
+                     'awaiting_venue_contract', 'pending_venue_approval'];
+  const today = new Date().toISOString().slice(0, 10);
+  return gigs.filter(function (g) {
+    if (String(g.date || '') < today) return false;     // over and done
+    if (committed.indexOf(String(g.status || '')) >= 0) return true;
+    return (g.slots || []).some(function (sl) {
+      return committed.indexOf(String(sl.status || '')) >= 0;
+    });
+  }).sort(function (a, b) {
+    return String(a.date || '').localeCompare(String(b.date || ''));
+  });
+}
+
+function _tellThemBookedGigsStayVisible(nights) {
+  if (!nights.length) return;
+  const lines = nights.slice(0, 12).map(function (g) {
+    const who = (g.artist_name
+      || (g.slots || []).map(function (s) { return s.artist_name; })
+           .filter(Boolean).join(', '));
+    return '\u2022 ' + String(g.date || '') + (who ? ' \u2014 ' + who : '');
+  }).join('\n');
+  const more = nights.length > 12
+    ? '\n\u2026 and ' + (nights.length - 12) + ' more' : '';
+  const msg = 'Your venue is now hidden, so artists cannot find you or '
+    + 'see your open dates.\n\nThese nights DO still show, because the '
+    + 'artists are booked and planning to play them:\n\n'
+    + lines + more
+    + '\n\nThey keep seeing their own booking and nothing else of '
+    + 'yours. Cancel a night if you no longer want it played.';
+  if (window.showModalHTML || window.showSuccessModal) {
+    /* `showSuccessModal` escapes its message and renders it in a <p>, so
+       the line breaks need the pre-wrap the title-less variant does not
+       give. Plain alert is the honest fallback -- this message must not
+       be the thing that fails to appear. */
+    try {
+      window.showSuccessModal('Hidden \u2014 with exceptions', msg);
+      return;
+    } catch (e) { /* fall through */ }
+  }
+  try { window.alert(msg); } catch (e) {}
+}
+
+async function saveVenueIsLive() {
+  if (!window._emailNotifLoaded) return;
+  const vid = window.venueId || new URLSearchParams(window.location.search).get('venue_id');
+  if (!vid) return;
+  const el = _el('venue_is_live');
+  if (!el) return;
+  try {
+    const res = await fetch(`/api/venues/${vid}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ is_live: !!el.checked })
+    });
+    if (res.ok) {
+      _flashSaved();
+      _paintHiddenBanner(el.checked);
+      /* Only on the way OUT, and only when there is something to say. */
+      if (!el.checked) {
+        _tellThemBookedGigsStayVisible(_bookedNightsFromCache());
+      }
+    } else {
+      /* Put the checkbox back: leaving it where the venue clicked would
+         say "you are live" about a venue that is not. */
+      el.checked = !el.checked;
+      _paintHiddenBanner(el.checked);
+      console.error('Save is_live failed:', res.status, await res.text());
+    }
+  } catch (e) {
+    el.checked = !el.checked;
+    _paintHiddenBanner(el.checked);
+    console.error('Error saving is_live:', e);
+  }
+}
+window.saveVenueIsLive = saveVenueIsLive;
+
+/* The banner's own link just takes the venue to the switch. */
+document.addEventListener('click', function (e) {
+  const t = e.target;
+  if (!t || t.id !== 'venueGoLiveLink') return;
+  if (typeof switchTab === 'function') switchTab('emailcenter');
+  const el = document.getElementById('venue_is_live');
+  if (el && el.scrollIntoView) {
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+});
+
 // The server normalizes whatever arrives, so a typo here cannot store a
 // value that reads as neither mode.
 async function saveVenueBookingMode() {

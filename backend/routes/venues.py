@@ -356,6 +356,36 @@ def list_public_venues(request: Request, city: str = None, state: str = None,
                                      WHERE eu.entity_type = 'venue'
                                        AND eu.entity_id = venues.id
                                        AND eu.user_id = :uid))))
+              -- 2026-11-23, the owner: *"fridays past still sees Wolfe
+              -- Canyon, so i dont think theyre hidden from everyone."*
+              -- They were not: the live gate had gone on the two GIG
+              -- lists and not on the venue list itself, which is the
+              -- surface "Find Venues" actually reads. Beside the
+              -- `is_test` clause, not instead of it -- the two flags
+              -- hide for different reasons and a venue can be both.
+              --
+              -- **NO owner escape hatch on this one, unlike the
+              -- `is_test` clause above**, and that difference is the
+              -- whole reason the report came in twice.
+              --
+              -- The owner's account holds Fridays Past (an artist) AND
+              -- Wolfe Canyon (the venue). An account-level "you own the
+              -- place" clause therefore answered yes, and the venue they
+              -- had just hidden kept appearing on the artist-facing
+              -- list. `gig_visibility.roster_only_sql` documents the
+              -- identical trap at length from 2026-11-22: on an
+              -- artist-facing surface the viewer is acting AS an artist,
+              -- and who their account happens to own elsewhere is not
+              -- the question being asked.
+              --
+              -- Nothing is lost by dropping it here: this endpoint feeds
+              -- `venue-discovery.html` ("Find Venues") and the
+              -- venue-name autocomplete, both of which are artists
+              -- looking for SOMEBODY ELSE'S venue. A venue's own people
+              -- reach their venue through `/api/my/venues` (the account
+              -- switcher) and their own dashboard, neither of which
+              -- comes through here.
+              AND COALESCE(is_live, 1) = 1
             ORDER BY venue_name ASC
         """),
         {"show_test": 1 if to_admin_bool(getattr(user, "is_admin", None)) else 0,
@@ -401,6 +431,14 @@ def list_public_venues(request: Request, city: str = None, state: str = None,
 @limiter.limit("60/minute")
 def get_venue_public(venue_id: int, request: Request, gig_id: int = None,
                      user=Depends(get_optional_user), db=Depends(get_db)):
+    # 2026-11-23: a venue that has not switched itself live has no public
+    # profile either -- a direct link or a walked id would otherwise show
+    # the page the venue list has just stopped listing. 404 rather than
+    # 403, matching `block_if_draft`: a venue that is not public should
+    # not be confirmable as existing.
+    from backend.services.gig_visibility import block_if_venue_hidden
+    block_if_venue_hidden(db, venue_id,
+                          user_id=(getattr(user, "id", None) if user else None))
     """Public endpoint to view any venue profile.
 
     Audit fix (Jun 2026): `user_id` was exposed in the response,
@@ -751,6 +789,18 @@ def split_default_pay(raw):
 
 
 # UPDATE (SAFE AUTOSAVE)
+def _truthy_flag(v) -> bool:
+    """`True` for the handful of shapes a checkbox can arrive as.
+
+    Not `bool(v)`: the string `"false"` is truthy in Python, which is the
+    bug CLAUDE.md records shipping once already for `is_admin`.
+    """
+    if isinstance(v, bool):
+        return v
+    return str(v).strip().lower() in ("1", "true", "yes", "on", "live",
+                                      "active")
+
+
 @router.put("/api/venues/{venue_id}")
 @router.put("/venues/{venue_id}")  # Keep old route for compatibility
 # Audit fix (May 2026 part 3): autosaved on every keystroke (debounced
@@ -989,6 +1039,17 @@ def update_venue(venue_id: int, data: dict, request: Request,
         # platform fee. Only ever moves cost off the artist; the
         # platform take is unchanged.
         "absorbs_artist_fee": data.get("absorbs_artist_fee"),
+        # 2026-11-23, the owner: *"i want venue to have complete control
+        # to fully setup their account and calendar, then the switch this
+        # setting and they are live to the world."*
+        #
+        # The venue's own switch, so it goes through this endpoint beside
+        # its other preferences rather than through admin. Coerced to 0/1
+        # and left ALONE when absent (the COALESCE below), so an older
+        # client that does not send the field cannot take a live venue
+        # off the site.
+        "is_live": (None if data.get("is_live") is None
+                    else (1 if _truthy_flag(data.get("is_live")) else 0)),
     }
     
     # Geocode city to get coordinates
@@ -1096,7 +1157,8 @@ def update_venue(venue_id: int, data: dict, request: Request,
             default_flyer_template_id = COALESCE(:default_flyer_template_id, default_flyer_template_id),
             require_same_day_approval = COALESCE(:require_same_day_approval, require_same_day_approval),
             booking_mode = COALESCE(:booking_mode, booking_mode),
-            absorbs_artist_fee = COALESCE(:absorbs_artist_fee, absorbs_artist_fee)
+            absorbs_artist_fee = COALESCE(:absorbs_artist_fee, absorbs_artist_fee),
+            is_live = COALESCE(:is_live, is_live)
         WHERE id = :id
     """),
     {

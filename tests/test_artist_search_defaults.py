@@ -1070,16 +1070,38 @@ def test_the_radius_is_clamped_on_the_server(db):
     i = src.index("def list_public_venues")
     block = src[i:i + 7000]
     assert "min(100, max(0, int(radius or 20)))" in block
+    # Same rule, read off the brace-bounded slice as well, so this one
+    # cannot start passing on a neighbouring function's code either.
+    assert "min(100, max(0, int(radius or 20)))" in _public_venues_fn()
     # And it really does not widen: Shawnee is ~700 miles from Austin.
     assert _names(db, _U(7703), city="Shawnee", state="KS", radius=5000) == set()
+
+
+def _public_venues_fn():
+    """`list_public_venues`, sliced to the next top-level `def`.
+
+    2026-11-23: this was a 7000-character window, and adding a comment to
+    the endpoint's WHERE clause pushed the cap past the end of it -- the
+    test failed while the cap was still there, which is the fixed-window
+    trap CLAUDE.md records (*"fixed windows and def-to-def slices widen or
+    truncate silently"*). A window that is too small fails loudly, as it
+    did; one that is too large passes on the NEXT function's code, which
+    is the half that does not announce itself.
+    """
+    import re
+    src = VENUES_PY.read_text()
+    i = src.index("def list_public_venues")
+    m = re.search(r"^(@router|def )", src[i + 10:], re.M)
+    return src[i: i + 10 + m.start()] if m else src[i:]
 
 
 def test_a_name_search_is_capped(db):
     """`q=a` must not be a way to walk the catalog a letter at a time."""
     _seed_venues(db)
-    src = VENUES_PY.read_text()
-    i = src.index("def list_public_venues")
-    assert "out[:25]" in src[i:i + 7000]
+    fn = _public_venues_fn()
+    assert "out[:25]" in fn, (
+        "the 25-row cap on a name search is gone, so `q=a` walks the "
+        "catalog a letter at a time")
 
 
 def test_the_name_search_still_honours_the_test_gate(db):

@@ -8,6 +8,56 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-23g (a venue goes live when it says so, and the three times "hidden" was not):**
+
+  > *"Master show/hide preference so when new venue is getting setup, they dont appear anywhere on gigsfill ... then when comfortable, the click this setting to Active and their venue goes live on the site."* ... *"i want venue to have complete control to fully setup their account and calendar, then the switch this setting and they are live to the world."*
+
+  `venues.is_live`, the venue's own switch (Preferences → **Venue Visibility**, its own amber section above Booking Policies, branded to match the banner), plus a non-dismissible banner fixed under the header.
+
+  **The two defaults are split and it is the thing most likely to be "tidied" wrongly.** The COLUMN defaults to **1**, because `_add_columns` backfills every existing row with the default and a `DEFAULT 0` would have taken every venue on the platform off the site on deploy. The MODEL (`models.Venue.is_live`) defaults to **0**, because the venues that must start hidden are the new ones. Both creation paths go through the ORM, and a test fails if a raw `INSERT INTO venues` ever appears.
+
+  **Not `is_test`**, which the owner asked about directly. That flag means *"this venue is not real"* and carries three more behaviors: its mail is redirected to the platform admin (`services/demo_mail`), it can never have a payment method (`billing_mode`), and it is out of analytics. A venue setting itself up is real — reusing that flag would have it go live with no card and with its setup emails in the owner's inbox. Same hiding, different meaning; the clauses sit side by side.
+
+  **`gig_visibility.venue_live_sql` is the one rule, and it has two modes for the reason `roster_only_sql` already documents.** The owner reported a hidden venue **three times**, and each report was a different surface:
+
+  1. *"fridays past still sees Wolfe Canyon"* — the gate had gone on the two GIG lists and **not on the venue list itself**, which is what Find Venues reads. Gated, plus `block_if_venue_hidden` on the public profile (404, matching `block_if_draft`).
+  2. *"fridays past still sees wolfe canyon"* again — the **account-level owner clause**. Their account holds Fridays Past (an artist) AND Wolfe Canyon, so "you own the place" answered yes and left six open, unbooked dates on the artist calendar. `venue_live_sql` gained an `aid_param` mode that **drops the owner hatch**, and `list_gigs` passes it exactly as it already did for `roster_only_sql`. Same account, same artist, same lesson, one day apart: **an artist-facing surface must not read an account-level answer.**
+  3. Found by auditing rather than reported — four **anonymous** doors that bypass every list: `/api/gigs/{id}/slots/public`, `/api/gigs/{id}/flyer/public` (whose own comment already made the argument: *"A flyer for an unannounced date is the date, announced"*), the venue's **vanity page**, and the **sitemap**. The sitemap is the worst of them: a crawler that has the URL keeps it, so it is the one exposure flipping the toggle back cannot undo. `block_gig_if_venue_hidden` is the per-gig shape, beside `block_if_draft`.
+
+  **A booked artist keeps the night it is playing.** The owner: *"maybe booked gigs still show and a pop comes up alerting venue user ... since the booked artists are booked and planning on playing these nights."* The first draft hid everything, which would have pulled nights off the calendars of artists holding signed contracts. The exception covers `booked`, `pending_contract`, `awaiting_venue_contract` and `pending_venue_approval`, is scoped to the asking artist, and is **per night** — being booked on the 9th does not reveal the venue's other dates. Switching to hidden shows a dialog naming exactly which nights still show and why.
+
+  **The "no email, blast or digest goes out about you" line in the UI copy is now true.** It was copy without code: `venue_live_only_sql` (no viewer, for the raw-DBAPI sweeps) gates `process_open_gig_notifications`, `process_radius_blast` and both digest queries. A test counts them against the existing `is_test` gates so a fifth artist-facing sweep cannot be added ungated.
+
+  **The banner took three passes, each a different layout fact.** Painted only from `loadVenueEmailNotifications` (which `switchTab` calls from one branch), so a fresh load left it hidden — the identical bug `_revealLineupTab` was written for on 2026-11-20, and the fix is the same: three call sites, page load included. Then it was inside `#calendar-tab`, so it showed on one tab. Then, moved under the header, it rendered **beneath** the fixed bars — this page's top is a sticky header at 0 (60px), `.tabs` fixed at 60 (50px) and a sub-tab bar fixed at 110 (38px), so an in-flow banner is clipped on a plain tab and gone entirely on a tab with sub-tabs. It joins the stack instead: fixed at 60, z-index 95, with `--hidden-banner-h` **measured** (the copy wraps on a narrow window, and a hardcoded height reintroduces the clipping one breakpoint down) shifting the bars and the content below it. Opaque like `.tabs`, with the amber as a background-**image** layer over a `var(--bg)` background-**colour**, because a flat `rgba` tint let the scrolling panel ghost through.
+
+  **Open, not changed:** a hidden `venue_books` venue **cannot collect availability** — its dates are invisible even to its approved preferred roster (verified: 0 visible hidden, 3 live). So "get their calendar set" cannot include collecting availability. And the booking doors are not gated on `is_live`: a stale link or direct POST can still book at a hidden venue. Gating them needs the invited-exemption `block_direct_booking` carries, or a hidden venue could not finalize its own picks. Both are the owner's calls.
+
+  57 tests in `tests/test_a_venue_goes_live_when_it_says_so.py`, 30 in `tests/js/the_hidden_venue_banner.js`. Eleven mutants caught, including one that only the endpoint-level reproduction caught — the clause-level tests pass whichever mode the endpoint asks for, and asking for the wrong one was the bug.
+
+- **2026-11-23f (the night moved, and the act has to say whether it can still play):**
+
+  > *"i think forcing the artist to reaffirm is the right thing to do"* ... *"if no, venue gets alerted and the gig goes back to green and Open. user has to choose another artist."*
+
+  `gig_waitlist.reaffirm_needed_at` / `reaffirmed_at`. A changed night marks the answer **stale**, and `_why_not_sendable` refuses the pick by name — *"they have not confirmed they can still play since you changed that night"*. Silence is not consent: sending the offer anyway books an act for hours it never agreed to, which is the whole reason the change notice exists.
+
+  **Scoped to the picked act** (the owner: *"only if nobody is selected for gig by user. if artist is already picked ... only notify the artist that is selected"*). Once the venue has decided, the acts it did not pick are not playing that night. With nobody picked, the whole hand-raised list is asked. A replacement picked after a No is **not** asked to re-confirm — its consent is taken by the offer email, which carries the night's current time.
+
+  **Two doors, one decision.** `venue_lineup.reaffirm` holds the rules; the email's Yes/No buttons carry a stateless signed token (`demo_requests`' prospect-link pattern — the row state decides what an answer DOES, so a replay is safe) and the modal's **I'm Still Available** / **No, Can't play now** carry a session instead. No answers withdraw the row outright and alert the venue, with different wording for a pick ("you had picked them … pick somebody else") than for an unpicked act.
+
+- **2026-11-23e (a pick survived the slot rewrite, and "9pm to 12pm" became 12am):**
+
+  > *"venue calendar, when picking artists for gigs, after choosing, the calendar gig bubble still says Open and green."*
+
+  The calendar was right. `picked_slot_id` pointed at a deleted row: `update_gig` DELETEs every open slot and re-INSERTs it on every save, so a pick made before any later edit dangles and `picked_artist_name` finds nothing. **One live row was in that state.** Picks now follow their **slot_number** — the only stable handle across a rebuild — and a pick whose slot the venue removed is dropped rather than left aimed at nothing, so the act returns to the available list.
+
+  Same message: *"i chose 9pm to 12pm, clicking save did not auto correct to 12am, like we have in create gig."* It did not in **either** flow — `addSlotRow` wires the check for both. The sanity gate measured the suggested length same-day, and an overnight suggestion is before the start by construction (9 PM → 12 AM reads as **−1260 minutes**), so the overnight branch had never once fired while the AM-typo branch always had. `timeCorrection` is lifted to module scope (the `slotPickState` pattern) and `validateSlots` asks it too, because clicking Save moves focus and the save raced the focus-out prompt.
+
+- **2026-11-23d (Publish All asks the artists, and stopped promising a blast that does not fire):**
+
+  > *"how do artists know this gig is now wanting their availability? i think this modal needs to have the same artist list we already built."*
+
+  The old `window.confirm` also promised *"the open-gig blast goes out"*, which is false at a hand-booking venue where every blast is gated off. Now a real dialog with mode-correct copy and the venue's approved roster as checkboxes (all ticked); on confirm it publishes and then sends the ask. It reuses the Line-up tab's batch, so one email per artist listing that act's dates, with the same 48-hour cooldown. `ask_dates` gained an optional `artist_ids` filter applied **after** `_ask_dates_targets`, so naming an artist only ever narrows and cannot reach somebody the single ask would refuse.
+
 - **2026-11-23c (both models verified end to end; a hold invitation now authorizes the contract path):**
 
   > *"venue choses option in settings, this completely changes [the] gigsfill model they use ... if contract enabled, artist fills out contract, venue countersigns, gig is booked and shows on calendar as such. gigs cancel from artist or venue is handled same. then, verify that our original model is still in place."*

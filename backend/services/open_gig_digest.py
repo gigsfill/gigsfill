@@ -488,6 +488,9 @@ def _fetch_artist_open_gigs_live(cursor, artist_id: int, window_days: int = 28,
         -- a time, so nobody else is ever shown a demo.
         JOIN venues v ON v.id = g.venue_id
                      AND (COALESCE(v.is_test, 0) = 0 OR {show_test_sql})
+                     -- 2026-11-23: a hidden venue is not digested
+                     -- either. Same promise as the blasts.
+                     AND COALESCE(v.is_live, 1) = 1
         WHERE g.status = 'open'
           AND g.date >= date('now')
           AND g.date <= date('now', '+{int(window_days)} days')
@@ -1016,6 +1019,9 @@ def _fetch_availability_calls_live(cursor, artist_id: int,
           FROM gigs g
           JOIN venues v ON v.id = g.venue_id
                        AND (COALESCE(v.is_test, 0) = 0 OR {show_test_sql})
+                     -- 2026-11-23: a hidden venue is not digested
+                     -- either. Same promise as the blasts.
+                     AND COALESCE(v.is_live, 1) = 1
          WHERE g.status = 'open'
            AND {_bm_vb('v')} = 1
            AND g.date >= date('now')
