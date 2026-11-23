@@ -3066,7 +3066,8 @@ def _check_artist_matches_gig(db, gig: dict, artist_id: int, slot_id: int = None
 
 
 def _run_prebooking_checks(db, gig_id: int, artist_id: int, venue_id: int,
-                           gig_date: str, blast_token: str = "") -> dict:
+                           gig_date: str, blast_token: str = "",
+                           hold_token: str = "") -> dict:
     """
     Run ALL pre-booking checks for any booking path.
     Returns dict with check results (pref, token_valid, etc).
@@ -3097,6 +3098,30 @@ def _run_prebooking_checks(db, gig_id: int, artist_id: int, venue_id: int,
             # "any artist can book this gig" email would hit this 403.
             if _open_blast_bypass_active(db, venue_id, gig_id):
                 pref = {"status": "blast", "frequency_days_override": None}
+            elif _booking_mode.hold_invited(db, gig_id, hold_token,
+                                            artist_id=artist_id):
+                # 2026-11-23: a hold offer the VENUE sent is the venue's own
+                # authorization, exactly as a blast token is -- and the
+                # bypass is placed beside that one so both widen the same
+                # gate in the same way and keep every check below.
+                #
+                # Found verifying the two booking models end to end. Without
+                # this the SAME offer books or 403s depending on whether the
+                # venue has contracts switched on: `respond_to_hold_offer`
+                # (no contract) has no preferred gate and books it, while
+                # `book_with_contract` runs this function and answered
+                # "Artist is not approved for this venue" -- AFTER the act
+                # had signed. At a `venue_books` venue every booking arrives
+                # through an offer, so there it refused the act the venue
+                # had hand-picked; the hold rotation at an ordinary venue
+                # hits it too, which is why the fix is here and not in the
+                # hand-booking module.
+                #
+                # `hold_invited` verifies the token against an undeclined
+                # `source='hold'` row for THIS gig and THIS artist. A bare
+                # truthiness test would turn a product fix into an
+                # authorization bypass.
+                pref = {"status": "hold", "frequency_days_override": None}
             else:
                 raise HTTPException(403, "Artist is not approved for this venue")
     else:

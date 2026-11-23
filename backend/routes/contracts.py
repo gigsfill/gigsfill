@@ -2807,8 +2807,17 @@ def book_with_contract(gig_id: int, data: dict, request: Request, user=Depends(g
     # for a non-offered artist → hold_status left inconsistent.
     # Exempt calls presenting a valid hold_token so the currently-
     # offered artist's contract-flow path still works.
+    # 2026-11-23: "valid" above was a promise this code did not keep -- it
+    # tested the token for NON-EMPTINESS, so any string at all stood the
+    # gate down. An approved-preferred artist could pass
+    # `hold_token: "x"` and book a slot on a gig held for somebody else.
+    # `booking_mode.hold_invited` is the verification, already used by
+    # `block_direct_booking` two gates up, and it is scoped to this artist.
     _hold_token = (data.get("hold_token") or "").strip()
-    if gig.get("hold_status") in ("active", "exhausted") and not _hold_token:
+    from backend.services.booking_mode import hold_invited as _hold_invited
+    if (gig.get("hold_status") in ("active", "exhausted")
+            and not _hold_invited(db, gig_id, _hold_token,
+                                  artist_id=artist_id)):
         raise HTTPException(
             403,
             "This gig is currently held for another artist and cannot be booked directly."
@@ -2852,7 +2861,9 @@ def book_with_contract(gig_id: int, data: dict, request: Request, user=Depends(g
         _enforce_no_artist_time_overlap, _check_artist_matches_gig,
         _venue_requires_non_preferred_approval,
     )
-    _check_result = _run_prebooking_checks(db, gig_id, artist_id, venue_id, str(gig.get("date", "")), _blast_token)
+    _check_result = _run_prebooking_checks(
+        db, gig_id, artist_id, venue_id, str(gig.get("date", "")),
+        _blast_token, hold_token=_hold_token)
     # Slot-aware match gate (multi-slot gigs can override per slot).
     # _run_prebooking_checks already ran the gig-level version; this
     # call wins when slot_id is supplied with its own artist_type /

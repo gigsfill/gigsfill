@@ -188,7 +188,7 @@ def booking_vars(db, venue_id) -> dict:
             "artist_books": "" if vb else "1"}
 
 
-def hold_invited(db, gig_id, hold_token) -> bool:
+def hold_invited(db, gig_id, hold_token, artist_id=None) -> bool:
     """True when this token is a real, live hold offer on this gig.
 
     The venue chose this act, so the booking that follows is the
@@ -196,6 +196,14 @@ def hold_invited(db, gig_id, hold_token) -> bool:
     from `block_direct_booking`. Verified rather than trusted: a token
     that does not match an undeclined `source='hold'` row on this gig
     exempts nothing, or the parameter would just be a bypass.
+
+    `artist_id` narrows it to "the venue invited THIS act", which is what
+    a caller asking about authorization needs -- `_run_prebooking_checks`
+    uses it that way. Optional because `block_direct_booking` asks the
+    weaker question ("is this gig's booking the venue's own doing?") on
+    behalf of three doors, only one of which knows the artist at the time
+    it calls. One definition either way: a second copy of this SELECT is
+    how the ban check ended up in nine places (CLAUDE.md).
     """
     from sqlalchemy import text
     if not hold_token:
@@ -207,8 +215,10 @@ def hold_invited(db, gig_id, hold_token) -> bool:
                       AND offer_token = :tok
                       AND source = 'hold'
                       AND (offer_declined = 0 OR offer_declined IS NULL)
+                      AND (:aid IS NULL OR artist_id = :aid)
                     LIMIT 1"""),
-            {"gid": gig_id, "tok": str(hold_token)}
+            {"gid": gig_id, "tok": str(hold_token),
+             "aid": int(artist_id) if artist_id else None}
         ).first()
     except Exception as e:
         # Falls CLOSED here, unlike the gate itself: this function only
