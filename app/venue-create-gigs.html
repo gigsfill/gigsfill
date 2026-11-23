@@ -2674,7 +2674,7 @@
 <script src="/app/static/js/timezone-utils.js"></script>
 <script src="/app/static/js/auth.guard.js?v=5"></script>
 <script src="/app/static/js/time-format.js"></script>
-<link href="/app/static/css/gigsfill.css?v=16" rel="stylesheet"/>
+<link href="/app/static/css/gigsfill.css?v=18" rel="stylesheet"/>
 
 <link href="/app/static/css/gig-hover-card.css?v=10" rel="stylesheet"/>
   <link href="/app/static/css/mobile.css?v=6" rel="stylesheet"/>
@@ -2699,6 +2699,51 @@
 </div>
 </header>
 <script src="/app/static/js/user-dropdown.js?v=40"></script>
+
+<!-- ────────────────────────────────────────────────────────────────────
+     HIDDEN VENUE banner (2026-11-23).
+
+     The owner: *"if Hiden, we need a banner at the top header letting
+     them kmow."* A venue in this state is invisible to every artist on
+     the platform, and the one thing worse than that is not knowing it.
+     So this banner is NOT dismissible and says exactly what to do.
+
+     DIRECTLY UNDER THE HEADER, outside `.book-gigs-container` and
+     outside every tab panel. The owner: *"lets put the banner just under
+     header so its visible no matter where the user goes."*
+
+     It was first placed above the draft banner, which is inside
+     `#calendar-tab` -- so it showed on the Calendar tab and nowhere
+     else. A venue that is invisible to the platform needs telling on the
+     Payments tab and the Settings tab just as much as on its calendar.
+
+     Full-width, with its own horizontal padding: out here it inherits
+     none of the container's, and a strip whose text runs to the window
+     edge reads as broken rather than as a notice.
+
+     Revealed by `venue-create-gigs-init.js` from three places -- page
+     load, the Settings load, and the toggle's own save -- for the reason
+     `_revealLineupTab` documents: a thing painted only from the Settings
+     loader is invisible until the venue happens to open Settings.
+──────────────────────────────────────────────────────────────────── -->
+<div id="venueHiddenBanner" hidden
+     style="padding:10px max(16px, env(safe-area-inset-left, 0px));">
+  <div style="max-width:var(--container-max); margin:0 auto;">
+  <div style="font-weight:700; color:var(--text); margin-bottom:4px;">
+    Your venue is hidden &mdash; no artist can see it yet
+  </div>
+  <div style="color:var(--text-gray); font-size:0.82rem; line-height:1.5;">
+    Take your time: build your page, add your gigs and get the calendar
+    the way you want it. Nothing you do here reaches an artist while this
+    is off. When you are ready, turn on
+    <button type="button" id="venueGoLiveLink"
+            style="background:none; border:none; padding:0; font:inherit;
+                   color:var(--cyan); text-decoration:underline;
+                   cursor:pointer;">Make my venue live</button>
+    in Settings and you are on the site.
+  </div>
+  </div>
+</div>
 
 <div class="book-gigs-container" style="max-width: var(--container-max); margin: 0 auto; padding: 40px 20px;">
 
@@ -3100,6 +3145,41 @@
         <span class="section-header gradient-title" style="font-size: 1rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;">Preferences</span>
         <span style="font-size: 0.8rem; color: var(--text-gray); font-style: italic; margin-left: 10px;">How this venue takes bookings.</span>
       </div>
+      <!-- ════════════════════════════════════════════════════════════
+           VENUE VISIBILITY — its own section, above everything else.
+
+           2026-11-23, the owner: *"make rhe setting in preferences its
+           own section, above booking policies...brand it like the
+           banner, color so its very visible to user."*
+
+           Its own section rather than a row in Booking Policies, because
+           it is not a policy about bookings: it decides whether anybody
+           can see this venue at all, which makes every setting below it
+           moot. Carries the SAME amber as `#venueHiddenBanner`, so the
+           two read as one thing — the banner says "you are hidden" and
+           points here, and this is the switch it points at.
+
+           The colour is the SECOND channel, never the only one: the
+           owner is colour-blind, so the heading, the copy and the banner
+           each say it in words.
+
+           NOT the admin Test? flag. That one means "not a real venue"
+           and also redirects this venue's mail to the platform admin and
+           refuses it a payment method — see
+           `gig_visibility.venue_live_sql`.
+      ════════════════════════════════════════════════════════════════ -->
+      <div style="margin: 4px 0 18px 0; padding: 14px 16px; border-radius: 10px;
+                  background: rgba(251,191,36,0.10);
+                  border: 1px solid #fbbf24;">
+        <div style="font-size: 0.75rem; font-weight: 700; color: #fbbf24;
+                    text-transform: uppercase; letter-spacing: 0.05em;
+                    margin: 0 0 10px 0;">Venue Visibility</div>
+        <div style="display: flex; align-items: flex-start; gap: 10px;">
+          <label class="toggle-switch" style="flex-shrink: 0; margin-top: 2px;"><input type="checkbox" id="venue_is_live" onchange="saveVenueIsLive()"><span class="toggle-slider"></span></label>
+          <span style="flex: 1; min-width: 0; color: var(--text-gray); font-size: 0.8rem; line-height: 1.5;"><strong style="color: var(--text);">Make my venue live on GigsFill</strong><br><em style="color: var(--cyan);">When ON: artists can find your venue, see your calendar and your open dates. When OFF: nobody but your own team can see you &mdash; your page, your gigs and your calendar are all private while you set them up, and no email, blast or digest goes out about you. Any night an artist is already booked on stays visible to that artist, because they are planning to play it. Turn it on when you are ready; you can turn it back off at any time.</em></span>
+        </div>
+      </div>
+
       <!-- ─── Booking Policies — venue-level, apply to this venue only ── -->
       <!-- 2026-08-10: same-day approval gate moved from a per-user email
            pref to a per-venue booking policy. Owner used to control this
@@ -4646,7 +4726,7 @@
 <script src="/app/static/js/artist-reviews.js?v=2"></script>
 <script src="/app/static/js/gig-lineup-text.js?v=4"></script>
 <script src="/app/static/js/gf-lineup-row.js?v=4"></script>
-<script src="/app/static/js/gig-modal.js?v=81"></script>
+<script src="/app/static/js/gig-modal.js?v=82"></script>
 <script src="/app/static/js/venue-gig-details-modal.js?v=7"></script>
 <script src="/app/static/js/gf-modals.js?v=15"></script>
 <script src="/app/static/js/hold-mgmt.js?v=13"></script>
@@ -4660,7 +4740,7 @@
      artist page deliberately does not load it. -->
 <script src="/app/static/js/venue-relineup.js?v=2"></script>
 <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-<script src="/app/static/js/venue.create-gigs.js?v=311"></script>
+<script src="/app/static/js/venue.create-gigs.js?v=315"></script>
 <script src="/app/static/js/venue-lineup.js?v=11"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/venue.contracts.js?v=4" defer></script>
@@ -4681,7 +4761,7 @@
 </footer>
 
 <script src="/app/static/js/vanity-url-editor.js?v=4"></script>
-<script src="/app/static/js/venue-create-gigs-init.js?v=24"></script>
+<script src="/app/static/js/venue-create-gigs-init.js?v=28"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=6"></script>
 <script src="/app/static/js/maintenance-banner.js"></script>
 <script src="/app/static/js/gig-hover-card.js?v=27"></script>

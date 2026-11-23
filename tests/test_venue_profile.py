@@ -281,3 +281,33 @@ def test_the_spec_block_never_prints_a_raw_enum():
         [_NODE, str(ROOT / "tests" / "js" / "venue_profile_spec_block.js")],
         cwd=ROOT, capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_the_time_correction_offers_overnight_under_node():
+    """Drives tests/js/the_time_correction_offers_overnight.js.
+
+    2026-11-23, the owner: *"Edit Gig modal, the times didnt auto correct.
+    i chose 9pm to 12pm, clicking save did not auto correct to 12am, like
+    we have in create gig."*
+
+    It did not in either flow. `addSlotRow` builds the rows for the create
+    form and the edit modal from the same code, so the two were equally
+    silent -- the sanity gate measured the suggested set length by
+    same-day subtraction, and an overnight suggestion is before the start
+    by construction (9 PM to 12 AM reads as -1260 minutes). The overnight
+    branch had never once fired; the AM-typo branch always had, which is
+    why one flow felt like it corrected.
+    """
+    import os
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        import pytest as _pt
+        _pt.skip("node not available")
+    res = subprocess.run(
+        ["node", os.path.join("tests", "js",
+                              "the_time_correction_offers_overnight.js")],
+        cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        capture_output=True, text=True, timeout=180)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "FAIL" not in res.stdout, res.stdout

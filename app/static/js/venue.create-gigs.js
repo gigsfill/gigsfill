@@ -1569,50 +1569,16 @@ document.addEventListener("DOMContentLoaded", async () => {
     function _checkSlotTimes() {
       const startInput = row.querySelector('.slot-start');
       const endInput   = row.querySelector('.slot-end');
-      // 2026-09-17: switched inputs from type="time" to type="text" (12h
-      // display, 24h canonical on dataset.time24). Read the canonical
-      // value so the same-day / AM-vs-PM math below still gets HH:MM.
+      // 2026-09-17: inputs are type="text" (12h display, 24h canonical on
+      // dataset.time24). Read the canonical value so the math gets HH:MM.
       const s = _slot24Get(startInput);
       const e = _slot24Get(endInput);
-      if (!s || !e || e === s) return;
-
-      const [sh, sm] = s.split(':').map(Number);
-      const [eh, em] = e.split(':').map(Number);
-      const startMins = sh * 60 + sm;
-      const endMins   = eh * 60 + em;
-
-      // End is after start — no issue
-      if (endMins > startMins) return;
-
-      // End equals start — validateSlots handles this
-      if (endMins === startMins) return;
-
-      // End is before start — MIGHT be an AM/PM typo. Compute the
-      // suggested flip and check whether it gives a reasonable
-      // same-day gig duration (30 min – 8 h). If it does, ask.
-      // If not, the user's input is more consistent with an
-      // intentional overnight booking (e.g. 9 PM → 12 AM = 3 h across
-      // midnight is real, but the "flip" would suggest 9 PM → 12 PM
-      // which is negative — clearly nonsense).
-      let suggested, hint;
-      if (eh < 12) {
-        // e.g. end=11:00 (AM), start=19:00 → suggest 23:00 (11pm)
-        suggested = _addHours(e, 12);
-        hint = 'Looks like you meant PM — end time is before start.';
-      } else {
-        // e.g. end=13:00 (1pm), start=19:00 → suggest 01:00 (1am overnight)
-        suggested = _addHours(e, -12);
-        hint = 'Looks like an overnight gig — end time is before start.';
-      }
-      // Sanity gate: only fire the popup when the suggestion yields a
-      // reasonable positive gig length. Otherwise the "fix" is worse
-      // than the input (or the input was a legit overnight all along).
-      const [_sh, _sm] = suggested.split(':').map(Number);
-      const _suggMins = _sh * 60 + _sm;
-      const _suggestedDelta = _suggMins - startMins;
-      if (_suggestedDelta < 30 || _suggestedDelta > 8 * 60) {
-        return;
-      }
+      // The decision is `timeCorrection`, top-level and tested; this
+      // function is the DOM half only.
+      const _fix = timeCorrection(s, e);
+      if (!_fix) return;
+      const suggested = _fix.suggested;
+      const hint = _fix.hint;
 
       // Phase 2 migration: was an inline DOM-builder time-correction
       // prompt. Now uses showStyledModal — neutral default tone (purple
@@ -1994,6 +1960,26 @@ document.addEventListener("DOMContentLoaded", async () => {
     // Time / overlap checks — first failure wins, shown in #slotError.
     for (let i = 0; i < slots.length; i++) {
       const s = slots[i];
+      /* An end BEFORE the start is a real overnight (11pm-1am) or an
+       * AM/PM slip, and the two look identical in the data. `focusout`
+       * offers the correction, but clicking Save moves focus and the
+       * save then races the prompt -- 2026-11-23, the owner: *"clicking
+       * save did not auto correct to 12am"*. So the save asks the same
+       * question itself, deterministically, and refuses rather than
+       * storing a 15-hour "overnight" the venue did not mean.
+       *
+       * Same `timeCorrection` the widget uses: one decision, so Save and
+       * the prompt can never disagree about what 9 PM to 12 PM means.
+       */
+      const _tcFix = (typeof timeCorrection === 'function')
+        ? timeCorrection(s.start_time, s.end_time) : null;
+      if (_tcFix) {
+        showSlotError(
+          `Slot ${i + 1}: ${_tcFix.hint} Did you mean `
+          + `${_fmt12Global(s.start_time)} to ${_fmt12Global(_tcFix.suggested)}?`
+          + ' Fix the end time and save again.');
+        return false;
+      }
       // Allow end_time <= start_time for overnight slots (e.g. 11pm–1am; end is next day)
       if (s.end_time === s.start_time) {
         showSlotError(`Slot ${i + 1}: End time cannot equal start time.`);
@@ -2691,6 +2677,16 @@ document.addEventListener("DOMContentLoaded", async () => {
   
   // Gig cache - avoids fetching from API on every calendar render
   let venueGigsCache = [];
+  /* Exposed as a READER, not the array itself (2026-11-23).
+   *
+   * `venue-create-gigs-init.js` needs "which of my nights are booked" to
+   * warn a venue that is hiding itself, and a second query for that
+   * would answer differently from the calendar sooner or later. A
+   * function rather than `window.venueGigsCache = venueGigsCache`
+   * because this binding is REASSIGNED on every refresh, and the
+   * exported reference would go stale at the first one -- silently
+   * reporting the gigs as they were on page load. */
+  window.gfVenueGigsCache = function () { return venueGigsCache; };
   let gigsCacheDirty = true;
 
   // Expose the cache + venue id/name to page-level scripts (the "Show
@@ -2935,6 +2931,152 @@ document.addEventListener("DOMContentLoaded", async () => {
       });
     }
 
+  /* Publishing at a hand-booking venue tells nobody, so the dialog asks.
+   *
+   * 2026-11-23, the owner, on the old `window.confirm`: *"how do artists
+   * know this gig is now wanting their availability? i think this modal
+   * needs to have the same artist list we already built, so user can
+   * choose to send an email to all or whomever they choose from the
+   * list"*.
+   *
+   * The old copy also promised something that does not happen: *"the
+   * open-gig blast goes out for any date close enough to send"* is false
+   * at a `venue_books` venue, where `process_open_gig_notifications`,
+   * `process_radius_blast` and `fire_cancelled_gig_blast` are all gated
+   * off (2026-11-21). The blast banner three hundred lines up already
+   * branches on the same flag for the same reason.
+   */
+  async function _pubLoadRoster() {
+    try {
+      const res = await fetch(`/api/venues/${venueId}/preferred-artists`,
+                              { credentials: 'include' });
+      if (!res.ok) return [];
+      const data = await res.json();
+      return (Array.isArray(data) ? data : (data.preferred_artists || []))
+        .filter(a => (a.status || 'approved') === 'approved')
+        .map(a => ({ id: Number(a.artist_id || a.id),
+                     name: String(a.name || a.artist_name || 'Artist'),
+                     city: String(a.city || ''), state: String(a.state || '') }))
+        .filter(a => a.id);
+    } catch (e) {
+      /* The publish must not be blocked by the ask's list. */
+      return [];
+    }
+  }
+
+  /* Resolves `{artist_ids}` on confirm, or null on cancel. */
+  function _pubConfirm(count, venueBooks, roster) {
+    return new Promise((resolve) => {
+      const wrap = document.createElement('div');
+      const p = document.createElement('p');
+      p.style.cssText = 'margin:0 0 12px 0;line-height:1.55;';
+      p.textContent = venueBooks
+        ? 'They become visible to your artists straight away. Nothing is '
+          + 'sent automatically \u2014 your venue picks its own line-up, so '
+          + 'no open-gig blast goes out.'
+        : 'They become visible to artists immediately and the open-gig '
+          + 'blast goes out for any date close enough to send.';
+      wrap.appendChild(p);
+
+      const boxes = [];
+      if (venueBooks) {
+        const ask = document.createElement('p');
+        ask.style.cssText = 'margin:0 0 8px 0;font-weight:600;';
+        ask.textContent = roster.length
+          ? 'Email these artists to ask for their availability:'
+          : 'Nobody is on your artist list yet, so there is nobody to ask. '
+            + 'Approve artists under My Artists and you can ask them from '
+            + 'the Line-up tab.';
+        wrap.appendChild(ask);
+        if (roster.length) {
+          const list = document.createElement('div');
+          list.style.cssText = 'max-height:210px;overflow-y:auto;border:1px '
+            + 'solid var(--border,rgba(255,255,255,0.12));border-radius:6px;'
+            + 'padding:6px 8px;';
+          roster.forEach((a) => {
+            const row = document.createElement('label');
+            row.style.cssText = 'display:flex;gap:8px;align-items:center;'
+              + 'padding:4px 2px;font-size:0.8rem;cursor:pointer;';
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = true;      /* all, which is the common answer */
+            cb.value = String(a.id);
+            boxes.push(cb);
+            const nm = document.createElement('span');
+            /* textContent: an artist name is user-entered text. */
+            nm.textContent = a.name
+              + (a.city ? ' \u00b7 ' + a.city + (a.state ? ', ' + a.state : '')
+                        : '');
+            row.appendChild(cb); row.appendChild(nm);
+            list.appendChild(row);
+          });
+          wrap.appendChild(list);
+          const note = document.createElement('p');
+          note.style.cssText = 'margin:8px 0 0 0;font-size:0.72rem;'
+            + 'color:var(--text-gray);line-height:1.5;';
+          note.textContent = 'One email each, listing the dates that act '
+            + 'could play. Un-tick anyone you would rather not email. An '
+            + 'act asked in the last 48 hours is skipped automatically.';
+          wrap.appendChild(note);
+        }
+      }
+
+      let settled = false;
+      const done = (v) => { if (!settled) { settled = true; resolve(v); } };
+      /* gf-modals is loaded on this page, but a Publish button that does
+       * NOTHING is the worst failure available here -- the venue clicks,
+       * no dialog appears, and the calendar stays unpublished with no
+       * error. So fall back to the native confirm, which cannot be
+       * missing, and ask everybody on the roster. */
+      if (typeof window.showConfirm !== 'function') {
+        const plain = p.textContent
+          + (venueBooks && roster.length
+             ? '\n\n' + roster.length + ' artist(s) will be emailed to ask '
+               + 'for their availability.' : '');
+        if (!window.confirm(`Publish ${count} gig${count === 1 ? '' : 's'}?`
+                            + '\n\n' + plain)) return done(null);
+        return done({ artist_ids: boxes.map(b => Number(b.value)) });
+      }
+      window.showConfirm(
+        `Publish ${count} gig${count === 1 ? '' : 's'}?`, '',
+        () => done({ artist_ids: boxes.filter(b => b.checked)
+                                      .map(b => Number(b.value)) }),
+        () => done(null),
+        { content: wrap,
+          confirmLabel: venueBooks && roster.length
+            ? 'Publish & Ask' : 'Publish',
+          size: 'md' });
+    });
+  }
+
+  /* The ask itself, reusing the batch the Line-up tab already sends --
+   * one email per artist listing its dates, the claim per (gig, artist)
+   * so the 48-hour cooldown is the same one. Returns a sentence for the
+   * success modal; never throws, because the publish has already succeeded and
+   * telling the venue otherwise would be wrong. */
+  async function _pubAskRoster(gigIds, artistIds) {
+    try {
+      const res = await fetch(`/api/venues/${venueId}/lineup/ask-dates`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ gig_ids: gigIds, artist_ids: artistIds })
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return ' The dates are published, but the emails did not go out: '
+               + String(body.detail || ('HTTP ' + res.status));
+      }
+      const n = Number(body.asked_count || 0);
+      const cooling = (body.cooling || []).length;
+      return ` ${n} artist${n === 1 ? '' : 's'} emailed for availability.`
+             + (cooling ? ` ${cooling} asked too recently to ask again.` : '');
+    } catch (e) {
+      return ' The dates are published, but the emails did not go out: '
+             + String(e.message || e);
+    }
+  }
+
     const btn = document.getElementById('venueDraftPublishBtn');
     if (btn && !btn.dataset.wired) {
       btn.dataset.wired = '1';
@@ -2942,14 +3084,18 @@ document.addEventListener("DOMContentLoaded", async () => {
         // Confirm, because this is what makes a year of dates solicit
         // artists -- and because `confirm()` does not exist inside an
         // artifact but this is an ordinary page, where it does.
-        const ids = ((venueGigsCache || [])
-          .filter(g => Number(g.is_draft) === 1)).map(g => g.id);
+        const drafts = (venueGigsCache || [])
+          .filter(g => Number(g.is_draft) === 1);
+        const ids = drafts.map(g => g.id);
         if (!ids.length) { box.hidden = true; return; }
-        if (!window.confirm(
-              `Publish ${ids.length} gig${ids.length === 1 ? '' : 's'}?\n\n`
-              + `They become visible to artists immediately and the `
-              + `open-gig blast goes out for any date close enough to send.`
-            )) return;
+        // The mode comes off the gig rows themselves (`venue_books_sql`
+        // in `list_venue_gigs`), the same flag the blast banner above
+        // already branches on -- no second fetch and no second rule.
+        const _vbooks = (venueGigsCache || [])
+          .some(g => Number(g.venue_books) === 1);
+        const roster = _vbooks ? await _pubLoadRoster() : [];
+        const picked = await _pubConfirm(ids.length, _vbooks, roster);
+        if (!picked) return;                 // cancelled
         btn.disabled = true;
         const _was = btn.textContent;
         btn.textContent = 'Publishing...';
@@ -2967,9 +3113,21 @@ document.addEventListener("DOMContentLoaded", async () => {
           if (!res.ok) throw new Error(body.detail || 'Could not publish.');
           invalidateGigs();
           await renderCalendar();
+          // 2026-11-23, the owner: *"how do artists know this gig is now
+          // wanting their availability?"* -- at a hand-booking venue
+          // publishing is silent by design (every blast is gated off),
+          // so the dates became visible and nobody was told. The ask
+          // runs AFTER the publish, because `ask_dates` refuses a draft:
+          // an artist cannot open an unpublished date, so the email
+          // would link them to a gig that does not exist for anybody.
+          let askNote = '';
+          if (_vbooks && picked.artist_ids && picked.artist_ids.length) {
+            askNote = await _pubAskRoster(ids, picked.artist_ids);
+          }
           if (window.showSuccessModal) {
             window.showSuccessModal('Calendar Published',
-              `${body.published || 0} gig(s) are now visible to artists.`);
+              `${body.published || 0} gig(s) are now visible to artists.`
+              + askNote);
           }
         } catch (e) {
           if (window.showErrorModal) window.showErrorModal(String(e.message || e));
@@ -3271,6 +3429,77 @@ document.addEventListener("DOMContentLoaded", async () => {
          || 'OPEN');
     return { picked: picked, label: label };
   }
+
+  /* Should the AM/PM / overnight correction be offered, and what for?
+   *
+   * Pure, named and top-level for the same reason `slotPickState` above
+   * is: the caller lives inside `addSlotRow`, 300 lines into the page's
+   * IIFE, and cannot be reached from a test any other way. `addSlotRow`
+   * builds the rows for the CREATE form and for the edit modal alike
+   * (one call site each), so one decision covers both -- which is what
+   * the owner asked for on 2026-11-23: *"make it same functionality as
+   * we already have."*
+   *
+   * Returns `{suggested, hint}` or null. Null means leave it alone: the
+   * end time is already after the start, or the only correction on offer
+   * would be worse than what was typed.
+   */
+  /* 12-hour display for a canonical HH:MM. Module scope beside
+   * `timeCorrection` because `validateSlots` needs it too, and the
+   * existing `_fmt12` lives inside `addSlotRow`'s closure. */
+  function _fmt12Global(hhmm) {
+    if (!hhmm) return '';
+    const [h, m] = String(hhmm).split(':').map(Number);
+    if (!Number.isFinite(h) || !Number.isFinite(m)) return String(hhmm);
+    const ampm = h >= 12 ? 'PM' : 'AM';
+    return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${ampm}`;
+  }
+
+  function timeCorrection(s, e) {
+    const _add = (hhmm, hrs) => {
+      const [h, m] = String(hhmm).split(':').map(Number);
+      const total = ((h + hrs) % 24 + 24) % 24;
+      return `${String(total).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+    };
+    if (!s || !e || e === s) return null;
+    const [sh, sm] = String(s).split(':').map(Number);
+    const [eh, em] = String(e).split(':').map(Number);
+    if ([sh, sm, eh, em].some(n => !Number.isFinite(n))) return null;
+    const startMins = sh * 60 + sm;
+    const endMins = eh * 60 + em;
+    /* After the start, or exactly on it -- `validateSlots` owns that one. */
+    if (endMins >= startMins) return null;
+
+    let suggested, hint;
+    if (eh < 12) {
+      /* end=11:00 (AM), start=19:00 -> suggest 23:00 (11pm). */
+      suggested = _add(e, 12);
+      hint = 'Looks like you meant PM \u2014 end time is before start.';
+    } else {
+      /* end=12:00 (12pm), start=21:00 -> suggest 00:00 (12am overnight). */
+      suggested = _add(e, -12);
+      hint = 'Looks like an overnight gig \u2014 end time is before start.';
+    }
+
+    /* Only offer it when the suggestion yields a plausible set length.
+     *
+     * 2026-11-23, the owner: *"i chose 9pm to 12pm, clicking save did not
+     * auto correct to 12am, like we have in create gig."* It did not in
+     * either flow. The gate subtracted same-day, and an overnight
+     * suggestion is ALWAYS before the start by construction -- 9 PM to
+     * 12 AM reads as 00:00 - 21:00 = -1260 minutes, which fails `< 30`
+     * every time. So the overnight branch above had never once fired,
+     * while the AM-typo branch worked; hence "create does it, edit does
+     * not" when the two are the same code. Wrap across midnight and both
+     * branches can offer.
+     */
+    const [_sh, _sm] = suggested.split(':').map(Number);
+    let delta = (_sh * 60 + _sm) - startMins;
+    if (delta <= 0) delta += 24 * 60;
+    if (delta < 30 || delta > 8 * 60) return null;
+    return { suggested: suggested, hint: hint };
+  }
+  window.gfTimeCorrection = timeCorrection;
 
   // Returns inline CSS string for a blinking gig bubble, or null if no blink.
   // Uses per-venue blink settings keyed by last_notification_key.
