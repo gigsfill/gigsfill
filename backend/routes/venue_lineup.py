@@ -168,6 +168,30 @@ def get_gig_roster(venue_id: int, gig_id: int, user=Depends(get_current_user),
     }
 
 
+@router.get("/api/venues/{venue_id}/lineup/mode-flip-impact")
+def get_mode_flip_impact(venue_id: int, user=Depends(get_current_user),
+                         db=Depends(get_db)):
+    """Who is left waiting if this venue stops hand-booking its dates.
+
+    Read-only, and it reads the same function the action does
+    (`venue_lineup.mode_flip_impact`), so the confirmation the venue
+    sees and the emails that go out cannot disagree about who is
+    affected -- the pairing `get_picks` exists for, and the failure that
+    feature cannot have.
+
+    Safe to call in any mode: at an `artist_books` venue there is
+    nothing outstanding, so it answers zeros rather than refusing. The
+    Preferences toggle asks before every flip and decides from the
+    numbers whether to say anything at all.
+    """
+    check_venue_access(db, venue_id, user.id)
+    out = vl.mode_flip_impact(db, venue_id)
+    # `_targets` carries the raw rows for the sender; the browser gets
+    # the summary only.
+    out.pop("_targets", None)
+    return out
+
+
 @router.post("/api/venues/{venue_id}/lineup/pick")
 def post_pick(venue_id: int, data: dict, user=Depends(get_current_user),
               db=Depends(get_db)):

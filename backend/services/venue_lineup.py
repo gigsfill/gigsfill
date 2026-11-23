@@ -1851,6 +1851,299 @@ def _multi_ask_notification(db, claimed, act):
 # booked without agreeing; it was that it was never TOLD. This closes
 # that, and leaves the venue's board alone.
 
+MODE_FLIP_KEY = "lineup-mode-flip"
+
+#: A flip-flop inside a day sends one notice, not two. Longer than the
+#: 48-hour ask cooldown would be wrong: flipping BACK to hand-booking
+#: makes the hands live again, and a venue that then flips away again
+#: next week has to be able to tell them so.
+MODE_FLIP_COOLDOWN_HOURS = 24
+
+
+def mode_flip_impact(db, venue_id):
+    """Who is left waiting if this venue stops hand-booking its dates.
+
+    2026-11-23, the owner, on what should happen when `booking_mode`
+    goes back to `artist_books` with availability outstanding: *"3, yes
+    that sounds good"* -- to keeping the rows and telling the artists.
+
+    Why anything has to happen at all. Until now, flipping the mode did
+    nothing to the rows. The Line-up tab is mode-specific, so it simply
+    disappeared -- and with it the venue's only way to see or act on
+    them -- while the dates became directly bookable. Three things
+    followed, none of them visible from either side:
+
+      * an act that raised a hand sat waiting on an answer that could
+        never come, because the screen that sends it was gone;
+      * a pick the venue had already made was inert, and invisible;
+      * a stranger could book the night out from under that pick.
+
+    The rows **stay**. That is the half worth keeping: flipping the mode
+    is then reversible with no data loss, and a venue that hit the wrong
+    toggle loses nothing. What was missing is the other half -- the
+    artists being told -- and that is what `notify_mode_flip` does.
+
+    This is the read-only half, so the confirmation screen and the
+    action cannot disagree about who is affected (the pairing
+    `get_picks` exists for). Returns the acts, how many dates each
+    offered, and how many of those the venue had already picked them
+    for.
+
+    Only FUTURE, open, published nights count. A past date is nobody's
+    problem, a cancelled one is the cancellation email's business, and
+    an act cannot have raised a hand on a draft because it cannot see
+    one. `source = 'availability'` only: a row that has become a
+    `'hold'` is a live offer the act has already been emailed about, and
+    the mode changing underneath it does not un-send that offer.
+    """
+    today = venue_today(db, venue_id).isoformat()
+    # The published rule comes from `gig_visibility`, never typed out:
+    # that module exists because this one condition was pasted into
+    # query after query until the copies drifted, and a sweep is where a
+    # copy goes unnoticed longest.
+    from backend.services.gig_visibility import published_sql as _gv_pub
+    rows = db.execute(
+        text("""SELECT w.gig_id, w.artist_id, w.picked_at,
+                       g.date, g.start_time, g.title,
+                       a.name AS artist_name
+                  FROM gig_waitlist w
+                  JOIN gigs g ON g.id = w.gig_id
+                  JOIN artists a ON a.id = w.artist_id
+                 WHERE g.venue_id = :vid
+                   AND w.source = 'availability'
+                   AND (w.offer_declined = 0 OR w.offer_declined IS NULL)
+                   AND g.status = 'open'
+                   AND a.deleted_at IS NULL
+                   AND g.date >= :today
+                   """ + _gv_pub("g") + """
+                 ORDER BY g.date, g.start_time, a.name"""),
+        {"vid": int(venue_id), "today": today}).mappings().all()
+
+    by_artist, dates = {}, set()
+    for r in rows:
+        dates.add(str(r["date"])[:10])
+        t = by_artist.setdefault(int(r["artist_id"]), {
+            "artist_id": int(r["artist_id"]),
+            "artist_name": r["artist_name"],
+            "gigs": [], "picked_count": 0,
+        })
+        t["gigs"].append(dict(r))
+        if r["picked_at"]:
+            t["picked_count"] += 1
+
+    acts = sorted(by_artist.values(), key=lambda a: (a["artist_name"] or ""))
+    return {
+        "venue_id": int(venue_id),
+        "date_count": len(dates),
+        "act_count": len(acts),
+        "picked_count": sum(a["picked_count"] for a in acts),
+        "acts": [{"artist_id": a["artist_id"],
+                  "artist_name": a["artist_name"],
+                  "date_count": len(a["gigs"]),
+                  "picked_count": a["picked_count"]} for a in acts],
+        "_targets": by_artist,
+    }
+
+
+def notify_mode_flip(db, venue_id):
+    """Tell every act still waiting that this venue now takes bookings.
+
+    Called AFTER the mode change has committed, so it swallows
+    everything: the venue's save has already succeeded, and failing the
+    request at this point would tell them it did not happen.
+
+    The message is not an apology, it is an instruction: the date they
+    offered to play is now theirs to book. That turns the worst outcome
+    of the flip -- an act waiting forever on an answer nobody can send
+    -- into the best one available, which is the act booking the night
+    itself.
+
+    Claims first, then sends, then writes the in-app rows. Not an
+    ordering preference: `_claim_nudge`-style claims go through the raw
+    connection while `create_notification` holds a `SessionLocal`
+    transaction open, and interleaving them makes SQLite answer
+    "database is locked" -- the claim then returns False and the work is
+    silently skipped with only a WARNING (CLAUDE.md).
+    """
+    try:
+        return _notify_mode_flip(db, venue_id)
+    except Exception as e:
+        logger.error("notify_mode_flip failed venue=%s: %s", venue_id, e,
+                     exc_info=True)
+        return {"notified": 0, "error": str(e)}
+
+
+def _claim_mode_flip(db, venue_id, gig_id, artist_id) -> bool:
+    """One claim per (gig, artist), the same shape as `_claim_nudge`.
+
+    Keyed off its own prefix so it cannot consume the ASK cooldown: a
+    venue that asked about Friday this morning and flips the mode this
+    afternoon must still be able to tell that act, and must not have the
+    flip notice suppressed by an unrelated cooldown.
+    """
+    key = f"{MODE_FLIP_KEY}:{int(artist_id)}"
+    cutoff = (_dt.utcnow() - _td(hours=MODE_FLIP_COOLDOWN_HOURS)) \
+        .strftime("%Y-%m-%d %H:%M:%S")
+    res = db.execute(
+        text("""INSERT INTO gig_email_log
+                    (gig_id, venue_id, notification_key, recipient_count)
+                VALUES (:gid, :vid, :key, 1)
+                ON CONFLICT(gig_id, notification_key) DO UPDATE
+                    SET sent_at = CURRENT_TIMESTAMP,
+                        recipient_count = gig_email_log.recipient_count + 1
+                  WHERE gig_email_log.sent_at <= :cutoff"""),
+        {"gid": int(gig_id), "vid": int(venue_id), "key": key,
+         "cutoff": cutoff})
+    return bool(res.rowcount)
+
+
+def _notify_mode_flip(db, venue_id):
+    impact = mode_flip_impact(db, venue_id)
+    if not impact["_targets"]:
+        return {"notified": 0, "reason": "nobody was waiting"}
+
+    venue_name = db.execute(
+        text("SELECT venue_name FROM venues WHERE id = :v"),
+        {"v": int(venue_id)}).scalar() or "The venue"
+
+    # ── claim everything first ──────────────────────────────────────
+    claimed = {}
+    for aid, t in sorted(impact["_targets"].items()):
+        mine = [g for g in t["gigs"]
+                if _claim_mode_flip(db, venue_id, int(g["gig_id"]), aid)]
+        if mine:
+            claimed[aid] = (t, mine)
+    db.commit()
+    if not claimed:
+        return {"notified": 0, "reason": "already told in the last "
+                                        f"{MODE_FLIP_COOLDOWN_HOURS} hours"}
+
+    from backend.services.gig_hold import _dispatch_template
+    sent, failed = [], []
+    for aid, (t, gigs) in sorted(claimed.items()):
+        try:
+            from backend.services.venue_bans import is_banned
+            if is_banned(db, int(venue_id), aid):
+                continue
+        except Exception as e:
+            # Falls OPEN, like every other ban read in this module. Not
+            # being able to check is no reason to leave an act waiting
+            # on an answer that is never coming.
+            logger.warning("mode flip: ban lookup failed venue=%s "
+                           "artist=%s: %s", venue_id, aid, e)
+        emails = _nudge_recipients(db, aid)
+        if not emails:
+            failed.append({"artist_id": aid, "reason": "no email on file"})
+            continue
+        try:
+            variables = _mode_flip_vars(db, venue_name, venue_id, t,
+                                        gigs)
+            for to in emails:
+                _dispatch_template(
+                    db, to_email=to,
+                    template_key="venue_now_takes_direct_bookings",
+                    vars=variables)
+            sent.append({"artist_id": aid,
+                         "artist_name": t["artist_name"],
+                         "date_count": len(gigs)})
+        except Exception as e:
+            logger.warning("mode flip: send failed venue=%s artist=%s: %s",
+                           venue_id, aid, e)
+            failed.append({"artist_id": aid,
+                           "reason": str(getattr(e, "message", e))})
+
+    # ── and only now the ORM session ────────────────────────────────
+    for aid, (t, gigs) in sorted(claimed.items()):
+        if any(x["artist_id"] == aid for x in sent):
+            _mode_flip_notification(db, venue_id, venue_name, t, gigs)
+
+    logger.info("[LINEUP] venue=%s stopped hand-booking -- told %d act%s "
+                "about %d night%s", venue_id, len(sent),
+                "" if len(sent) == 1 else "s", impact["date_count"],
+                "" if impact["date_count"] == 1 else "s")
+    return {"notified": len(sent), "told": sent, "failed": failed,
+            "date_count": impact["date_count"]}
+
+
+def _mode_flip_vars(db, venue_name, venue_id, t, gigs):
+    """What `venue_now_takes_direct_bookings` declares, and only that.
+
+    Every variable the template names is here and every variable here is
+    named by it: one the sender does not supply mails as a literal
+    `{{tag}}`, and a `TEMPLATE_VARS` hint promising one is the same bug
+    from the admin side (CLAUDE.md).
+
+    Shaped like `_multi_ask_vars`, down to the per-date `open_gig` link,
+    because it is the same gesture pointed the other way -- that email
+    asks the act to raise a hand, this one tells it the hand is no
+    longer how the night gets filled and the date is theirs to take.
+    """
+    import html as _html
+    from backend.services.gig_hold import _fmt_time
+    rows = []
+    for g in gigs:
+        try:
+            from backend.services.email_dispatch import format_email_date
+            when = format_email_date(g["date"])
+        except Exception:
+            when = str(g.get("date") or "")
+        span = (f"{_fmt_time(g.get('start_time'))}").strip()
+        title = g.get("title")
+        href = ("https://gigsfill.com/app/artist-book-gigs.html?artist_id="
+                f"{int(t['artist_id'])}&amp;open_gig={int(g['gig_id'])}")
+        rows.append(
+            '<tr><td style="padding: 10px 0; border-bottom: 1px solid '
+            '#f3f4f6;">'
+            '<div style="font-size: 15px; font-weight: 600; color: #111827;">'
+            + _html.escape(when)
+            + (' <span style="font-weight: 400; color: #6b7280;">&middot; '
+               + _html.escape(str(title)) + '</span>' if title else '')
+            + '</div>'
+            + ('<div style="font-size: 13px; color: #4b5563; '
+               'margin-top: 2px;">' + _html.escape(span) + '</div>'
+               if span else '')
+            + '<a href="' + href + '" style="display:inline-block;'
+            'margin-top:6px;font-size:13px;font-weight:600;color:#06b6d4;'
+            'text-decoration:none;">Book this date &rarr;</a>'
+            '</td></tr>')
+    n = len(gigs)
+    return {
+        "artist_name": t["artist_name"] or "there",
+        "artist_id": int(t["artist_id"]),
+        "venue_name": venue_name,
+        "venue_id": int(venue_id),
+        "date_count": str(n),
+        "date_word": "date" if n == 1 else "dates",
+        "dates_table_rows": "\n".join(rows),
+    }
+
+
+def _mode_flip_notification(db, venue_id, venue_name, t, gigs):
+    """An in-app line too, same as the nudge's and for the same reason:
+    an email is the only channel some of these acts read, and the badge
+    is the only one others do."""
+    try:
+        from backend.services.notification_service import create_notification
+        from backend.utils import get_all_entity_users
+        n = len(gigs)
+        title = f"{venue_name} now takes direct bookings"
+        body = (f"You told {venue_name} you were free for {n} "
+                f"{'date' if n == 1 else 'dates'}. They have switched to "
+                f"taking bookings directly, so nobody is picking a line-up "
+                f"any more \u2014 open their calendar and book the "
+                f"{'night' if n == 1 else 'nights'} you want.")
+        for u in (get_all_entity_users(db, "artist", t["artist_id"]) or []):
+            create_notification(db, u["user_id"], "availability_nudge",
+                                title, body,
+                                gig_id=int(gigs[0]["gig_id"]),
+                                venue_id=int(venue_id),
+                                artist_id=int(t["artist_id"]))
+        db.commit()
+    except Exception as e:
+        logger.warning("mode flip notification failed artist=%s venue=%s: "
+                       "%s", t["artist_id"], venue_id, e)
+
+
 def edit_snapshot(db, gig_id):
     """The shape of this night, for comparing after an edit. Or None.
 

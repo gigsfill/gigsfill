@@ -306,8 +306,6 @@ def list_public_venues(request: Request, city: str = None, state: str = None,
     a typo must not open the catalog.
     """
 
-    from backend.services.gig_visibility import (
-        venue_live_or_roster_sql as _gv_live_or_roster)
     from backend.us_cities import find_city as _find_city
 
     _q = (q or "").strip()
@@ -389,18 +387,15 @@ def list_public_venues(request: Request, city: str = None, state: str = None,
               -- switcher) and their own dashboard, neither of which
               -- comes through here.
               --
-              -- 2026-11-23, the owner's *"1 yes"*: a hidden venue is
-              -- invisible to STRANGERS, and its own roster is not one.
-              -- So the rule is now `venue_live_or_roster_sql` -- live,
-              -- or hand-booking and one of this user's artists is on
-              -- its approved list. That is still not the hatch this
-              -- comment is about: roster membership is a relationship
-              -- the venue itself granted, while "you own the place" is
-              -- an answer about the account. Without it a roster artist
-              -- sees the venue's dates on their calendar (the gig lists
-              -- carry the same branch) and cannot find the venue those
-              -- dates belong to.
-            """ + _gv_live_or_roster("venues") + """
+              -- And no roster hatch either. Built briefly on
+              -- 2026-11-23 and taken straight back out, the owner:
+              -- *"1 no, if venue is hidden, nobody sees it thats the
+              -- point. then the venue can create draft gigs nobody sees
+              -- until they publish them."* Right -- `is_draft` is the
+              -- per-gig tool for building a calendar in private, and a
+              -- hidden VENUE is the stronger statement, so it takes no
+              -- exceptions at all.
+              AND COALESCE(is_live, 1) = 1
             ORDER BY venue_name ASC
         """),
         {"show_test": 1 if to_admin_bool(getattr(user, "is_admin", None)) else 0,
@@ -842,7 +837,8 @@ def update_venue(venue_id: int, data: dict, request: Request,
     # via entity_type + entity_id to grab it.
     current_venue = db.execute(
         text("""
-            SELECT v.city, v.state, v.venue_name, eps.stripe_customer_id
+            SELECT v.city, v.state, v.venue_name, eps.stripe_customer_id,
+                   v.booking_mode
               FROM venues v
               LEFT JOIN entity_payment_settings eps
                 ON eps.entity_type = 'venue' AND eps.entity_id = v.id
@@ -864,7 +860,8 @@ def update_venue(venue_id: int, data: dict, request: Request,
         raise HTTPException(403)
 
     # Use current values if not provided in update
-    current_city, current_state, _prior_venue_name, _stripe_customer_id = current_venue
+    (current_city, current_state, _prior_venue_name, _stripe_customer_id,
+     _prior_booking_mode) = current_venue
 
     # 2026-10-01: cover photo + framing, same contract as artists. The
     # media id is validated below against THIS venue's own uploads before
@@ -1193,6 +1190,51 @@ def update_venue(venue_id: int, data: dict, request: Request,
 )
     
     db.commit()
+
+    # ── the venue stopped hand-booking, and acts were still waiting ──
+    #
+    # 2026-11-23, the owner, on what should happen to outstanding
+    # availability when `booking_mode` goes back to `artist_books`:
+    # *"3, yes that sounds good"* -- keep the rows, tell the artists.
+    #
+    # Until now the flip did nothing to them. The Line-up tab is
+    # mode-specific, so it simply disappeared, and with it the venue's
+    # only way to answer -- while the dates became directly bookable. An
+    # act that had raised a hand sat waiting on an answer that could
+    # never come, a pick the venue had already made went inert and
+    # invisible, and a stranger could book the night out from under it.
+    #
+    # The rows STAY, which is what keeps a mis-flip costless: flip back
+    # and the whole list is exactly where it was. What was missing is the
+    # artists being told, and being told the useful thing -- the date is
+    # now theirs to book.
+    #
+    # Fires on the TRANSITION only, which is also its idempotency: a
+    # second save with the mode unchanged reads `_prior_booking_mode`
+    # as already `artist_books` and does nothing. `normalize` on both
+    # sides, so a venue stored as 'Venue_Books' is not read as having
+    # been artist-books all along -- the drift `booking_mode.venue_books_sql`
+    # exists to prevent, here in the direction that would tell nobody.
+    #
+    # Swallowed: the venue's save has already committed, and failing the
+    # request now would tell them it did not happen.
+    try:
+        from backend.services import booking_mode as _bm_mod
+        _new_mode = params.get("booking_mode")
+        # The constants, never the literals: `tests/test_booking_mode.py`
+        # refuses a hand-written `== "venue_books"` anywhere outside that
+        # module, because a literal is the rule copied and a copy cannot
+        # honour `normalize`.
+        if (_new_mode is not None
+                and _bm_normalize(_prior_booking_mode) == _bm_mod.VENUE_BOOKS
+                and _bm_normalize(_new_mode) == _bm_mod.ARTIST_BOOKS):
+            from backend.services import venue_lineup as _vl_flip
+            _flip = _vl_flip.notify_mode_flip(db, venue_id)
+            logger.info("[LINEUP] venue %s left hand-booking: %s",
+                        venue_id, _flip)
+    except Exception as _fe:
+        logger.error("mode-flip notice failed for venue %s: %s",
+                     venue_id, _fe, exc_info=True)
 
     # Mirror the venue-name change into Stripe so the Customer.name
     # (visible on the Stripe dashboard, hosted invoices, and any

@@ -175,18 +175,19 @@ def test_a_secondary_user_of_the_venue_sees_it_too(db, venues):
                                                  uid=venues["artist_user"])
 
 
-def test_an_approved_preferred_artist_of_an_ARTIST_BOOKS_venue_cannot(
-        db, venues):
-    """And the mode is the whole reason, as of 2026-11-23.
+def test_an_approved_preferred_artist_still_cannot_see_it(db, venues):
+    """Narrower than `roster_only_sql` on purpose, in every mode.
 
-    Venue 701 does not set `booking_mode`, so it is `artist_books`.
-    There an open date is an advertisement and the only thing an artist
-    does with it is BOOK it -- which a hidden venue now refuses
-    (`block_booking_if_venue_hidden`). A date whose one button is
-    refused reads as a broken platform, so it stays hidden.
-
-    The hand-booking case is the opposite and is covered below; see
-    `_live_roster_branch` for why the two differ.
+    A hand-booking venue hides its dates from STRANGERS while it is open
+    for business; a venue still setting itself up is not open to anybody
+    yet. **A roster exception was built on 2026-11-23 and taken straight
+    back out** -- the owner: *"1 no, if venue is hidden, nobody sees it
+    thats the point. then the venue can create draft gigs nobody sees
+    until they publish them."* `is_draft` is the per-gig tool for
+    building a calendar in private; a hidden venue is the stronger
+    statement and takes no exceptions. See
+    `test_not_even_a_hand_booking_venues_own_roster` for the mode that
+    the exception had been written for.
     """
     db.execute(text("""INSERT INTO preferred_artists (venue_id,artist_id,status)
         VALUES (701,710,'approved')"""))
@@ -768,28 +769,38 @@ def test_every_anonymous_per_gig_endpoint_carries_the_gate():
             "name -- it needs the live gate" % name)
 
 
-# ── 2026-11-23: "1 yes" -- a hidden hand-booking venue's own roster ─────
+# ── hidden takes NO exceptions, and one was briefly built ───────────────
 #
-# The owner, answering whether a hidden venue should be able to collect
-# availability from the artists it picks from: **"1 yes"**.
+# 2026-11-23, in order. Asked whether a hidden hand-booking venue should
+# be able to collect availability from the artists it picks from, the
+# owner first said **"1 yes"**, and then, the same day:
 #
-# Before this, a hidden `venue_books` venue showed 0 of its dates to its
-# approved preferred roster and 3 once live -- so "build your page,
-# create gigs, get your calendar set, THEN go live" was impossible for
-# the one mode that needs artists before it opens.
+#   *"1 no, if venue is hidden, nobody sees it thats the point. then the
+#   venue can create draft gigs nobody sees until they publish them."*
+#
+# Which is the better rule, and the reason is already in the codebase:
+# `is_draft` is the PER-GIG tool for building a calendar nobody can see,
+# with a publish step at the end. A hidden VENUE is the stronger
+# statement of the same idea, so it does not need a weaker one carved
+# inside it. The branch that existed for a few hours is gone whole --
+# these tests exist so it cannot come back by halves, because a
+# mode-scoped half-exception is exactly the shape nobody would notice.
 
 @pytest.fixture
 def handbooked(db, venues):
-    """Turn the hidden venue into a hand-booking one, with one roster act.
-
-    The approval row is NOT created here: several tests below need the
-    without-it case, and a fixture that grants it would make the
-    negative tests silently vacuous.
-    """
+    """The hidden venue as a hand-booking one, which is the case the
+    removed exception was written for."""
     db.execute(text("UPDATE venues SET booking_mode = 'venue_books' "
                     "WHERE id = 701"))
     db.commit()
     return venues
+
+
+def _approve(db, venue_id=701, artist_id=710, status="approved"):
+    db.execute(text("""INSERT INTO preferred_artists (venue_id,artist_id,status)
+        VALUES (:v,:a,:s)"""),
+               {"v": venue_id, "a": artist_id, "s": status})
+    db.commit()
 
 
 def _public_venue_names(db, uid):
@@ -805,33 +816,14 @@ def _public_venue_names(db, uid):
     return [r.get("venue_name") for r in rows]
 
 
-def _approve(db, venue_id=701, artist_id=710, status="approved"):
-    db.execute(text("""INSERT INTO preferred_artists (venue_id,artist_id,status)
-        VALUES (:v,:a,:s)"""),
-               {"v": venue_id, "a": artist_id, "s": status})
-    db.commit()
+def test_not_even_a_hand_booking_venues_own_roster(db, handbooked):
+    """The mode the exception was built for, pinned shut.
 
-
-def test_a_hidden_hand_booking_venue_shows_its_roster_the_dates(
-        db, handbooked):
-    """The positive one, and the one that matters.
-
-    An under-inclusive visibility rule shows the venue's roster NOTHING
-    and the venue then waits for availability nobody was ever offered the
-    chance to give -- the silent direction this module's docstring calls
-    the dangerous one.
+    A hidden `venue_books` venue therefore cannot collect availability,
+    and that is deliberate: it publishes its dates when it goes live,
+    and drafts let it build the calendar first.
     """
     _approve(db)
-    seen = _visible_as_artist(db, handbooked["artist"])
-    assert handbooked["hidden_gig"] in seen, (
-        "the venue's own approved artist cannot see the dates it is "
-        "waiting for them to answer about")
-
-
-def test_but_a_stranger_still_cannot(db, handbooked):
-    """No approval row, so nothing changes for anybody else. Without
-    this the test above would pass just as well against a clause that
-    simply stopped hiding hand-booking venues."""
     seen = _visible_as_artist(db, handbooked["artist"])
     assert handbooked["hidden_gig"] not in seen, seen
     assert handbooked["live_gig"] in seen, (
@@ -839,140 +831,98 @@ def test_but_a_stranger_still_cannot(db, handbooked):
         "this assertion is passing on an empty result")
 
 
-@pytest.mark.parametrize("status", ["pending", "denied", "revoked", "banned"])
-def test_an_unapproved_row_is_not_a_roster(db, handbooked, status):
-    """`status = 'approved'`, not merely a row. An artist who asked and
-    was never answered is not one of the venue's own."""
-    _approve(db, status=status)
-    assert handbooked["hidden_gig"] not in _visible_as_artist(
-        db, handbooked["artist"])
-
-
-def test_another_venues_roster_does_not_get_in(db, handbooked):
-    """The clause joins on `venue_id`. Approved at the LIVE venue is not
-    approval at the hidden one."""
-    _approve(db, venue_id=700)
-    assert handbooked["hidden_gig"] not in _visible_as_artist(
-        db, handbooked["artist"])
-
-
-def test_the_account_level_form_carries_the_same_branch(db, handbooked):
-    """`list_public_gigs` and the venue list ask at the account level, so
-    the branch has to exist in both shapes or the artist calendar and
-    Find Venues disagree about the same venue."""
+def test_nor_at_the_account_level(db, handbooked):
+    """`list_public_gigs` and the venue's countersign lookup ask at the
+    account level, so both shapes have to agree -- two resolvers
+    disagreeing about one venue is the failure this module exists to
+    prevent."""
     _approve(db)
-    assert handbooked["hidden_gig"] in _visible_gigs(
-        db, uid=handbooked["artist_user"])
-
-
-def test_a_deleted_artist_is_not_a_route_in(db, handbooked):
-    """The account-level hop joins `artists` and must keep its
-    `deleted_at IS NULL` -- the omission that made all 13 of `flyers.py`'s
-    gates accept a tombstoned venue (CLAUDE.md)."""
-    _approve(db)
-    db.execute(text("UPDATE artists SET deleted_at = '2020-01-01' "
-                    "WHERE id = 710"))
-    db.commit()
     assert handbooked["hidden_gig"] not in _visible_gigs(
         db, uid=handbooked["artist_user"])
 
 
-def test_a_secondary_user_of_the_roster_artist_gets_in(db, handbooked):
-    """Multi-user artist accounts: a band's second member reaches the
-    venue through `entity_users`, the same way every other gate here
-    resolves one."""
-    _approve(db)
-    db.execute(text("""INSERT INTO users (id,first_name,last_name,email,
-                         password_hash)
-        VALUES (703,'Second','Member','two@t.test','h')"""))
-    db.execute(text("""INSERT INTO entity_users (user_id,entity_type,
-                         entity_id,role)
-        VALUES (703,'artist',710,'member')"""))
-    db.commit()
-    assert handbooked["hidden_gig"] in _visible_gigs(db, uid=703)
-
-
-def test_the_mode_test_is_not_a_bare_comparison(db, handbooked):
-    """A venue saved as `'Venue_Books'` is VENUE_BOOKS to `normalize`
-    and would be artist-books to a bare `=` -- the drift
-    `booking_mode.venue_books_sql` exists to prevent, here in the
-    direction that would hide the dates from the roster."""
-    _approve(db)
-    db.execute(text("UPDATE venues SET booking_mode = ' Venue_Books ' "
-                    "WHERE id = 701"))
-    db.commit()
-    assert handbooked["hidden_gig"] in _visible_as_artist(
-        db, handbooked["artist"])
-
-
-def test_the_roster_finds_the_venue_the_dates_belong_to(db, handbooked):
-    """Seeing a venue's gigs and not being able to open the venue is its
-    own bug, so `GET /api/venues/public` carries the branch as well --
-    without the ownership hatch it deliberately dropped."""
+def test_the_venue_list_has_no_roster_hatch(db, handbooked):
+    """Find Venues, which is where the owner saw this twice."""
     _approve(db)
     names = _public_venue_names(db, uid=handbooked["artist_user"])
-    assert "Still Building" in names, names
+    assert "Still Building" not in names, names
     assert "Open Doors" in names, (
         "positive control: the live venue must be in the same answer")
 
 
-def test_and_a_stranger_does_not(db, handbooked):
-    db.execute(text("""INSERT INTO users (id,first_name,last_name,email,
-                         password_hash)
-        VALUES (704,'No','Body','nb@t.test','h')"""))
-    db.commit()
-    names = _public_venue_names(db, uid=704)
-    assert "Still Building" not in names, names
-    assert "Open Doors" in names, "positive control"
+def test_the_live_rule_admits_nothing_but_live_and_booked():
+    """Read off the clause itself, so a hatch cannot be added through a
+    surface this file does not happen to drive. `preferred_artists` has
+    no business in a rule about whether a venue has gone live."""
+    for sql in (gv.venue_live_sql("v", alias="g"),
+                gv.venue_live_sql("v", alias="g", aid_param="aid"),
+                gv.venue_live_sql("v", aid_param="aid"),
+                gv.venue_live_only_sql("v")):
+        assert "preferred_artists" not in sql, sql
+        assert "booking_mode" not in sql, (
+            "the live rule must not branch on the booking mode: hidden "
+            "means hidden in both of them -- %s" % sql)
 
 
-def test_the_venue_list_rule_has_no_owner_hatch():
-    """The reason the report came in twice. `venue_live_or_roster_sql` is
-    a separate function precisely so a default cannot grow one back."""
-    sql = gv.venue_live_or_roster_sql("venues")
-    assert "venues.user_id" not in sql, (
-        "an ownership clause is back on the artist-facing venue list")
-    assert "entity_type = 'venue'" not in sql
-    assert "preferred_artists" in sql
-
-
-def test_the_per_venue_page_opens_for_the_roster(db, handbooked):
-    """`GET /api/venues/{id}/public?gig_id=` is what the shared Venue Gig
-    Details modal reads. 404ing it would leave the dates on the calendar
-    with a dead modal behind every one of them."""
-    _approve(db)
-    gv.block_if_venue_hidden(db, 701, user_id=handbooked["artist_user"])
-
-
-def test_and_still_404s_a_stranger(db, handbooked):
-    from fastapi import HTTPException
-    db.execute(text("""INSERT INTO users (id,first_name,last_name,email,
-                         password_hash)
-        VALUES (705,'No','Body','nb2@t.test','h')"""))
-    db.commit()
-    with pytest.raises(HTTPException) as e:
-        gv.block_if_venue_hidden(db, 701, user_id=705)
-    assert e.value.status_code == 404
-
-
-def test_and_404s_the_roster_of_an_artist_books_venue(db, venues):
-    """Mode-scoped in the Python gate too, or the two resolvers disagree
-    about the same venue -- which is the failure `gig_visibility` exists
-    to prevent."""
+def test_the_per_venue_page_still_404s_the_roster(db, handbooked):
+    """And the Python gate agrees with the SQL, which is the pairing
+    `tests/test_draft_gigs.py` pins for the draft rule."""
     from fastapi import HTTPException
     _approve(db)
     with pytest.raises(HTTPException) as e:
-        gv.block_if_venue_hidden(db, 701, user_id=venues["artist_user"])
+        gv.block_if_venue_hidden(db, 701,
+                                 user_id=handbooked["artist_user"])
     assert e.value.status_code == 404
 
 
 def test_the_sweeps_still_say_nothing_about_a_hidden_venue():
-    """`venue_live_only_sql` has NO roster branch and must not grow one.
-    The venue-facing copy promises no email, blast or digest goes out
-    about you, and the availability ask is the venue's own doing -- not
-    a sweep's."""
+    """`venue_live_only_sql` is the rule with no viewer, and there is
+    nothing left for it to make an exception for. The venue-facing copy
+    promises no email, blast or digest goes out about you."""
     sql = gv.venue_live_only_sql("v")
     assert sql.strip() == "AND COALESCE(v.is_live, 1) = 1", sql
+
+
+def test_the_venues_own_team_still_gets_its_flyer(db, venues):
+    """The one thing kept from the reverted work, and it was a real bug
+    on its own.
+
+    `/slots/public` and `/flyer/public` passed no viewer at all, so the
+    venue's own people got a 404 on their own hidden gig's flyer -- and
+    the artist calendar fetches that flyer for every bubble it draws.
+    *"Complete control to fully setup"* means the venue sees its own page
+    exactly as it will look when live. Both endpoints stay anonymous by
+    design; the viewer is optional.
+    """
+    import types
+    from backend.routes.gigs import get_gig_slots_public, get_public_flyer
+    me = types.SimpleNamespace(id=venues["hidden_user"])
+    get_gig_slots_public.__wrapped__(venues["hidden_gig"], _req(),
+                                     user=me, db=db)
+    get_public_flyer(venues["hidden_gig"], user=me, db=db)
+
+
+def test_but_not_a_stranger_who_happens_to_be_logged_in(db, handbooked):
+    """Passing the viewer must widen the gate for the venue only. A
+    logged-in nobody -- and an approved roster act -- is still a
+    stranger to a hidden venue."""
+    import types
+    from fastapi import HTTPException
+    from backend.routes.gigs import get_gig_slots_public, get_public_flyer
+    _approve(db)
+    for uid in (handbooked["artist_user"], 706):
+        if uid == 706:
+            db.execute(text("""INSERT INTO users (id,first_name,last_name,
+                                 email,password_hash)
+                VALUES (706,'Log','Gedin','li@t.test','h')"""))
+            db.commit()
+        who = types.SimpleNamespace(id=uid)
+        with pytest.raises(HTTPException) as e:
+            get_gig_slots_public.__wrapped__(handbooked["hidden_gig"],
+                                            _req(), user=who, db=db)
+        assert e.value.status_code == 404, uid
+        with pytest.raises(HTTPException):
+            get_public_flyer(handbooked["hidden_gig"], user=who, db=db)
 
 
 # ── 2026-11-23: "2 no shouldnt happen" -- no booking at a hidden venue ──
@@ -1119,42 +1069,3 @@ def test_hold_accept_is_deliberately_not_gated():
     not get fixed into a regression."""
     fn = _py_fn("backend/routes/gigs.py", "hold_accept_slot")
     assert "block_booking_if_venue_hidden" not in fn
-
-
-def test_the_roster_gets_the_flyer_and_the_slot_breakdown(db, handbooked):
-    """Both of these are reached FROM a bubble the roster artist is now
-    allowed to see, so refusing them leaves the date on the calendar with
-    a dead modal and no flyer behind it.
-
-    The two endpoints are anonymous by design and stay that way: the
-    viewer is optional, and with nobody logged in the gate answers
-    exactly as it did before (pinned by the two tests above, which pass
-    no user at all).
-    """
-    import types
-    from backend.routes.gigs import get_gig_slots_public, get_public_flyer
-    _approve(db)
-    me = types.SimpleNamespace(id=handbooked["artist_user"])
-    # Neither raises.
-    get_gig_slots_public.__wrapped__(handbooked["hidden_gig"], _req(),
-                                     user=me, db=db)
-    get_public_flyer(handbooked["hidden_gig"], user=me, db=db)
-
-
-def test_but_not_a_stranger_who_happens_to_be_logged_in(db, handbooked):
-    """Passing the viewer must widen the gate only for the roster. A
-    logged-in nobody is still a stranger."""
-    import types
-    from fastapi import HTTPException
-    from backend.routes.gigs import get_gig_slots_public, get_public_flyer
-    db.execute(text("""INSERT INTO users (id,first_name,last_name,email,
-                         password_hash)
-        VALUES (706,'Log','Gedin','li@t.test','h')"""))
-    db.commit()
-    nobody = types.SimpleNamespace(id=706)
-    with pytest.raises(HTTPException) as e:
-        get_gig_slots_public.__wrapped__(handbooked["hidden_gig"], _req(),
-                                        user=nobody, db=db)
-    assert e.value.status_code == 404
-    with pytest.raises(HTTPException):
-        get_public_flyer(handbooked["hidden_gig"], user=nobody, db=db)

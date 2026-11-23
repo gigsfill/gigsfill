@@ -242,103 +242,6 @@ def block_if_draft(db, gig_id: int, audience: str = "artist"):
         raise HTTPException(404, "Gig not found")
 
 
-def _live_roster_branch(venue_alias: str, suffix: str,
-                        aid_param: str = None,
-                        uid_param: str = None) -> str:
-    """"...and this artist is one of the venue's own" -- one definition.
-
-    2026-11-23, the owner answering what a hidden venue may still do:
-    *"1 yes"* to hidden meaning *invisible to strangers, visible to my
-    own artists*.
-
-    The reason it is needed at all is measurable: a hidden `venue_books`
-    venue showed 0 of its dates to its approved preferred roster while
-    hidden and 3 while live. That venue fills its calendar by asking
-    those artists which nights they can play, so "build your page,
-    create gigs, get your calendar set, THEN go live" was impossible for
-    the one mode that needs artists before it opens -- the venue would
-    have had to go live, collect availability, and only then curate,
-    which is the order the switch exists to avoid.
-
-    **Scoped to hand-booking venues on purpose.** At an `artist_books`
-    venue an open date is an advertisement and the only thing an artist
-    does with it is BOOK it -- which a hidden venue now refuses
-    (`block_booking_if_venue_hidden`, the owner's *"2 no shouldnt
-    happen"*). Showing a roster artist a date whose only button is
-    refused is worse than not showing it: it reads as a broken platform
-    rather than a venue that is not open yet. At a `venue_books` venue
-    nobody books anything, so there is no contradiction -- the artist
-    marks availability and the venue picks.
-
-    The mode test comes from `booking_mode`, never typed out here, for
-    the reason `roster_only_sql` gives: a bare `= 'venue_books'` reads a
-    venue saved as `'Venue_Books'` as artist-books.
-
-    Two shapes, matching the two modes of `venue_live_sql`:
-
-      * `aid_param` -- *is THIS artist on the roster*, the artist-facing
-        form, no hop through `artists` because the parameter is the
-        artist id;
-      * `uid_param` -- *is any of this USER's artists on the roster*.
-        Still not an owner hatch: roster membership is a real
-        relationship the venue granted, unlike "you happen to own the
-        place", which is the clause that made the same bug ship three
-        times (see this module's `roster_only_sql`).
-    """
-    from backend.services.booking_mode import venue_books_sql
-    vb = venue_books_sql(venue_alias)
-    if aid_param is not None:
-        return (
-            f"({vb} = 1\n"
-            f"            AND EXISTS (SELECT 1 FROM preferred_artists par_{suffix}\n"
-            f"                         WHERE par_{suffix}.venue_id = {venue_alias}.id\n"
-            f"                           AND par_{suffix}.artist_id = :{aid_param}\n"
-            f"                           AND par_{suffix}.status = 'approved'))"
-        )
-    return (
-        f"({vb} = 1\n"
-        f"            AND EXISTS (SELECT 1 FROM preferred_artists par_{suffix}\n"
-        f"                         JOIN artists mya_{suffix}\n"
-        f"                           ON mya_{suffix}.id = par_{suffix}.artist_id\n"
-        f"                        WHERE par_{suffix}.venue_id = {venue_alias}.id\n"
-        f"                          AND par_{suffix}.status = 'approved'\n"
-        f"                          AND mya_{suffix}.deleted_at IS NULL\n"
-        f"                          AND (mya_{suffix}.user_id = :{uid_param}\n"
-        f"                               OR EXISTS (\n"
-        f"                                    SELECT 1 FROM entity_users ep_{suffix}\n"
-        f"                                     WHERE ep_{suffix}.entity_type = 'artist'\n"
-        f"                                       AND ep_{suffix}.entity_id = mya_{suffix}.id\n"
-        f"                                       AND ep_{suffix}.user_id = :{uid_param}))))"
-    )
-
-
-def venue_live_or_roster_sql(venue_alias: str = "venues",
-                             uid_param: str = "uid",
-                             suffix: str = "lvl") -> str:
-    """Live, or hand-booking-and-mine: for the artist-facing venue LIST.
-
-    `venue_live_sql`'s account-level form keeps the venue-owner escape
-    hatch, which `GET /api/venues/public` deliberately drops -- the
-    owner's account holds both an artist and the venue they had just
-    hidden, so "you own the place" put it straight back on an
-    artist-facing list (reported twice on 2026-11-23). This is that
-    endpoint's rule: the live test, plus the roster branch, and no
-    ownership clause at all.
-
-    Separate function rather than an argument, so the endpoint that must
-    not have the hatch cannot acquire one by someone tidying a default.
-    """
-    for a in (venue_alias, uid_param, suffix):
-        if not a or not str(a).replace("_", "").isalnum():
-            raise ValueError(f"bad SQL identifier: {a!r}")
-    return (
-        f"AND (COALESCE({venue_alias}.is_live, 1) = 1\n"
-        f"     OR (:{uid_param} IS NOT NULL AND\n"
-        f"           " + _live_roster_branch(venue_alias, suffix,
-                                             uid_param=uid_param) + "))"
-    )
-
-
 def venue_live_sql(venue_alias: str = "v", uid_param: str = "uid",
                    suffix: str = "lv", alias: str = None,
                    aid_param: str = None) -> str:
@@ -447,14 +350,8 @@ def venue_live_sql(venue_alias: str = "v", uid_param: str = "uid",
         # Per-ARTIST. No owner clause: see "Two modes" above. The booked
         # test needs no hop through `artists`, because the parameter IS
         # the artist id.
-        _roster = _live_roster_branch(venue_alias, suffix,
-                                      aid_param=aid_param)
         if alias is None:
-            return (
-                f"AND (COALESCE({venue_alias}.is_live, 1) = 1\n"
-                f"     OR (:{aid_param} IS NOT NULL AND\n"
-                f"           " + _roster + "))"
-            )
+            return f"AND COALESCE({venue_alias}.is_live, 1) = 1"
         return (
             f"AND (COALESCE({venue_alias}.is_live, 1) = 1\n"
             f"     OR (:{aid_param} IS NOT NULL AND (\n"
@@ -463,8 +360,7 @@ def venue_live_sql(venue_alias: str = "v", uid_param: str = "uid",
             f"                       WHERE gba_{suffix}.gig_id = {alias}.id\n"
             f"                         AND gba_{suffix}.artist_id = :{aid_param}\n"
             f"                         AND gba_{suffix}.status IN "
-            f"{COMMITTED_SLOT_STATUSES})\n"
-            f"           OR " + _roster + ")))"
+            f"{COMMITTED_SLOT_STATUSES}))))"
         )
     booked = ""
     if alias is not None:
@@ -497,8 +393,6 @@ def venue_live_sql(venue_alias: str = "v", uid_param: str = "uid",
         f"                         AND eu_{suffix}.entity_id = {venue_alias}.id\n"
         f"                         AND eu_{suffix}.user_id = :{uid_param})\n"
         + booked +
-        f"           OR " + _live_roster_branch(venue_alias, suffix,
-                                                uid_param=uid_param) + "\n"
         f"           )))"
     )
 
@@ -601,12 +495,16 @@ def block_booking_if_venue_hidden(db, gig_id, hold_token=None,
     **404, not 403 or 409**, matching `block_if_draft`. To anybody who
     is not the venue, a gig at a venue that has not gone live does not
     exist -- and a distinct status would confirm that a hidden venue is
-    there to be found by walking ids. The one caller who legitimately
-    sees such a gig is an approved preferred artist at a hand-booking
-    venue (`_live_roster_branch`), and they reach `block_direct_booking`
-    first, which refuses them in that venue's own terms and tells them
-    to mark themselves available instead. So order matters at the call
-    sites: this gate goes AFTER that one.
+    there to be found by walking ids. Nobody outside the venue can see
+    such a gig at all (2026-11-23, the owner: *"if venue is hidden,
+    nobody sees it thats the point"*), so this gate only ever fires on a
+    stale page, a bookmarked link or a direct POST.
+
+    It still goes AFTER `block_direct_booking` at each door, so that a
+    venue which is hand-booking *and* hidden answers in its own terms --
+    *"mark yourself available and the venue will be in touch"* -- rather
+    than with a bare "Gig not found" that says nothing about what to do
+    instead.
 
     Falls OPEN on a lookup failure, like every other gate in this
     module: a venue that cannot be read must not become an outage on
@@ -661,37 +559,6 @@ def block_if_venue_hidden(db, venue_id, user_id=None,
                          LIMIT 1"""),
                 {"vid": int(venue_id), "uid": int(user_id)}).first()
             if owns:
-                return
-            # ...and the venue's own roster, at a hand-booking venue.
-            # 2026-11-23, the owner's *"1 yes"*: hidden means invisible
-            # to strangers, not to the artists this venue picks from.
-            # Without this the dates show on the roster artist's
-            # calendar (`venue_live_sql`) and the Venue Gig Details
-            # modal behind them 404s -- `GET /api/venues/{id}/public`
-            # is what that modal reads. Same rule as the SQL branch,
-            # reached through whichever of this user's artists holds
-            # the row; see `_live_roster_branch` for why this is not an
-            # ownership hatch.
-            on_roster = db.execute(
-                text("""SELECT 1 FROM venues v
-                         WHERE v.id = :vid
-                           AND LOWER(TRIM(COALESCE(v.booking_mode, '')))
-                               = 'venue_books'
-                           AND EXISTS (
-                                 SELECT 1 FROM preferred_artists pa
-                                   JOIN artists a ON a.id = pa.artist_id
-                                  WHERE pa.venue_id = v.id
-                                    AND pa.status = 'approved'
-                                    AND a.deleted_at IS NULL
-                                    AND (a.user_id = :uid
-                                         OR EXISTS (
-                                              SELECT 1 FROM entity_users eu
-                                               WHERE eu.entity_type = 'artist'
-                                                 AND eu.entity_id = a.id
-                                                 AND eu.user_id = :uid)))
-                         LIMIT 1"""),
-                {"vid": int(venue_id), "uid": int(user_id)}).first()
-            if on_roster:
                 return
     except HTTPException:
         raise

@@ -949,6 +949,46 @@ TEMPLATES = {
 </tbody>
 </table>''',
     },
+    # 2026-11-23. The venue stopped hand-booking while acts were still
+    # waiting on it. Every one of them had told the venue it was free for
+    # a night and could never be answered, because the screen that sends
+    # the answer is mode-specific and had just disappeared. This is not
+    # an apology, it is an instruction: the date is now theirs to book.
+    "venue_now_takes_direct_bookings": {
+        "subject": "{{venue_name}} now takes bookings directly \u2014 your {{date_count}} {{date_word}}",
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">You can book these yourself now</h1>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}} &mdash; you told <strong>{{venue_name}}</strong> you were free for {{date_count}} {{date_word}}, and they were going to pick the line-up. They have changed how they fill their calendar: they now take bookings directly, so nobody is choosing between acts any more.</p>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;"><strong>If you still want one of these nights, book it.</strong> First come, first served from here.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin: 0 0 20px 0;">
+<tbody>
+{{dates_table_rows}}
+</tbody>
+</table>
+<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;tab=calendar&amp;avail_venue={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Book These Dates</a>
+<p style="margin: 20px 0 0 0; font-size: 13px; color: #9ca3af;">Your note that you were free is still on file, so if {{venue_name}} goes back to picking its own line-up you do not have to tell them again.</p>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px 32px 40px; border-top: 1px solid #eee; font-size: 12px; color: #9ca3af;">You are receiving this because you told {{venue_name}} you were available for one or more of their dates. <a href="https://gigsfill.com/app/user-profile.html?tab=email" style="color: #6b7280;">Notification preferences</a></td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>''',
+    },
     "venue_availability_nudge": {
         "subject": "{{venue_name}} asked if you can play {{date}}",
         "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">

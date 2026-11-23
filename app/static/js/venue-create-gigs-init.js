@@ -789,6 +789,81 @@ document.addEventListener('click', function (e) {
   }
 });
 
+/* What is still outstanding if this venue stops hand-booking.
+ *
+ * Read from the same function the sender reads
+ * (`venue_lineup.mode_flip_impact`), so what the venue is told here and
+ * what goes out afterwards cannot disagree -- the pairing Finalize's
+ * confirmation already uses. Returns null when it cannot be read: this
+ * is a courtesy before a reversible change, so a failed lookup must not
+ * be able to block the toggle.
+ */
+async function _modeFlipImpact(vid) {
+  try {
+    const res = await fetch(
+      `/api/venues/${vid}/lineup/mode-flip-impact`, { credentials: 'include' });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (e) { return null; }
+}
+
+/* Ask before leaving hand-booking, and only when there is something to
+ * ask about.
+ *
+ * 2026-11-23, the owner: *"3, yes that sounds good"* -- to keeping the
+ * availability rows and telling the artists. This is the "ask" half.
+ * Nothing is deleted either way, so the question is not "are you sure"
+ * in the destructive sense; it is "these N acts are waiting on you, and
+ * they are about to be told to book it themselves instead."
+ *
+ * Resolves true to go ahead, false to leave the mode alone. Returns the
+ * promise so the handler can await it: gf-modals keeps the dialog open
+ * for a handler that returns one, and this one owns its own close by
+ * resolving (see the "async modal handler owns the close" rule -- a
+ * forgotten resolve reads as a dead button).
+ */
+function _confirmLeavingHandBooking(impact) {
+  const acts = (impact && impact.act_count) || 0;
+  if (!acts) return Promise.resolve(true);   // nobody waiting: just do it
+  const dates = impact.date_count || 0;
+  const picked = impact.picked_count || 0;
+  const names = (impact.acts || []).slice(0, 4)
+    .map(a => a.artist_name).filter(Boolean).join(', ');
+  const more = Math.max(0, acts - 4);
+
+  let msg = `${acts} ${acts === 1 ? 'act has' : 'acts have'} told you they `
+    + `can play ${dates} of your ${dates === 1 ? 'date' : 'dates'}`
+    + (names ? ` (${names}${more ? ` and ${more} more` : ''})` : '')
+    + '. ';
+  if (picked) {
+    msg += `You have already picked ${picked} of `
+      + `${picked === 1 ? 'them' : 'those'}, and no offer has gone out yet. `;
+  }
+  msg += 'Switching to direct bookings means nobody picks a line-up any '
+    + 'more, so we will email them that the dates are now theirs to book. '
+    + 'Nothing is deleted \u2014 switch back and your list is exactly '
+    + 'where you left it.';
+
+  return new Promise(function (resolve) {
+    if (typeof window.showConfirm !== 'function') {
+      /* No modal layer: ask with what the browser has rather than
+         changing the mode silently. */
+      let ok = true;
+      try { ok = window.confirm(msg); } catch (e) { ok = true; }
+      resolve(ok);
+      return;
+    }
+    window.showConfirm(
+      'Tell them you now take bookings?', msg,
+      function () { resolve(true); },
+      function () { resolve(false); },
+      { tone: 'warning', size: 'md',
+        confirmLabel: 'Switch and tell them',
+        cancelLabel: 'Keep booking my own line-up' }
+    );
+  });
+}
+
 // The server normalizes whatever arrives, so a typo here cannot store a
 // value that reads as neither mode.
 async function saveVenueBookingMode() {
@@ -797,6 +872,19 @@ async function saveVenueBookingMode() {
   if (!vid) return;
   const el = _el('venue_books_own_lineup');
   if (!el) return;
+  /* Only on the way OUT of hand-booking. Turning it ON creates no
+     obligation to anybody and has nothing to warn about. */
+  if (!el.checked) {
+    const _impact = await _modeFlipImpact(vid);
+    const _go = await _confirmLeavingHandBooking(_impact);
+    if (!_go) {
+      /* Put the tick back. Leaving the box where they clicked would say
+         "artists book themselves" about a venue that still hand-books --
+         the same reason `saveVenueIsLive` reverts on failure. */
+      el.checked = true;
+      return;
+    }
+  }
   try {
     const res = await fetch(`/api/venues/${vid}`, {
       method: 'PUT',

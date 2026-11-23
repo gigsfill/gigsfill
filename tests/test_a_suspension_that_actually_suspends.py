@@ -2305,6 +2305,12 @@ LINEUP_UNGATED = {
     # would mean a venue that pays its bill discovers it missed a month of
     # answers it was never shown. Same reasoning as `get_picks`.
     "get_gig_roster",
+    # What is outstanding if this venue stops hand-booking (2026-11-23).
+    # A read, and specifically a read the venue needs BEFORE it changes
+    # a preference -- the same reasoning that keeps every preference
+    # open while suspended. Gating it would refuse the warning and let
+    # the flip go through unexplained, which is the worse of the two.
+    "get_mode_flip_impact",
 }
 
 
