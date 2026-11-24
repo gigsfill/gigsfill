@@ -202,6 +202,40 @@ def send_next_hold_offer(db, gig_id: int, send_email: Optional[bool] = None) -> 
     if NOTHING is active across all buckets, marks hold exhausted
     and fires the venue email.
     """
+    # 2026-11-24, the owner: *"no artists should get notifications about
+    # anything until venue is active."* Every offer here carries an
+    # accept link to the gig, and `block_gig_if_venue_hidden` refuses an
+    # artist-facing read of a hidden venue's gig -- so the mail would
+    # land on a page the act cannot open.
+    #
+    # Rows CAN exist at a hidden venue: an artist joins a waitlist while
+    # the venue is live, the venue then switches itself off. The rows are
+    # left alone -- they are the act's own standing interest and the
+    # rotation resumes when the venue comes back -- but nothing goes out
+    # meanwhile.
+    #
+    # Falls OPEN on a lookup error, like every other gate on this rule.
+    try:
+        # `text` is imported per-function in this module, not at module
+        # level -- the first version of this gate relied on a global that
+        # does not exist, the NameError landed in the `except` below, and
+        # the gate fell OPEN while looking correct. A broad `except`
+        # around a block that can raise a NameError turns a coding
+        # mistake into a graceful degradation, which is the worst way to
+        # be wrong. Caught by the test the same minute.
+        from sqlalchemy import text as _sa_text
+        from backend.services.gig_visibility import venue_is_live as _gv_vil
+        _vrow = db.execute(
+            _sa_text("SELECT venue_id FROM gigs WHERE id = :g"),
+            {"g": gig_id}).first()
+        if _vrow and not _gv_vil(db, int(_vrow[0])):
+            logger.info("[HOLD] gig %s is at a venue that is not live; "
+                        "no offer goes out", gig_id)
+            return []
+    except Exception as _live_err:
+        logger.warning("[HOLD] live check fell open for gig %s: %s",
+                       gig_id, _live_err)
+
     from sqlalchemy import text
     # Open slot types still needing an artist. DISTINCT keeps two
     # Live Band slots from running two parallel LB rotations — one

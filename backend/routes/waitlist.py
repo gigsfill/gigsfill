@@ -1263,6 +1263,32 @@ def notify_waitlist(db, gig_id: int):
     Within 36h: 2-hour window per artist. Otherwise: 24-hour window.
     Blast fires only after all waitlisted artists have passed.
     """
+    # 2026-11-24, the owner: *"no artists should get notifications about
+    # anything until venue is active."* Every offer here carries an
+    # accept link to the gig, and `block_gig_if_venue_hidden` refuses an
+    # artist-facing read of a hidden venue's gig -- so the mail would
+    # land on a page the act cannot open.
+    #
+    # Rows CAN exist at a hidden venue: an artist joins a waitlist while
+    # the venue is live, the venue then switches itself off. The rows are
+    # left alone -- they are the act's own standing interest and the
+    # rotation resumes when the venue comes back -- but nothing goes out
+    # meanwhile.
+    #
+    # Falls OPEN on a lookup error, like every other gate on this rule.
+    try:
+        from backend.services.gig_visibility import venue_is_live as _gv_vil
+        _vrow = db.execute(
+            text("SELECT venue_id FROM gigs WHERE id = :g"),
+            {"g": gig_id}).first()
+        if _vrow and not _gv_vil(db, int(_vrow[0])):
+            logger.info("[WAITLIST] gig %s is at a venue that is not live; "
+                        "no offer goes out", gig_id)
+            return None
+    except Exception as _live_err:
+        logger.warning("[WAITLIST] live check fell open for gig %s: %s",
+                       gig_id, _live_err)
+
     try:
         # Reset offer cycle state so offers can be re-sent after a new cancellation.
         # Only reset offer_sent/token/expiry — NOT offer_declined.

@@ -8302,6 +8302,28 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
     # straight through to the blast rather than to `notify_waitlist` --
     # the acts who had said they were free got nothing, and every
     # preferred artist in range got an invitation to book.
+    # 2026-11-24, the owner: *"makeing sure if a venue is Hidden, that
+    # all the blasts don't go out regarding gigs etc...no artists should
+    # get notifications about anything until venue is active."* Every
+    # one of these emails links to a gig, and
+    # `block_gig_if_venue_hidden` refuses an artist-facing read of a
+    # hidden venue's gig whether or not it is published -- so the mail
+    # would be a dead link on arrival.
+    #
+    # Falls OPEN on a lookup error, like the booking-mode gate and
+    # `block_if_venue_hidden` itself: one blast too many is recoverable,
+    # a lookup failure silencing every blast on the platform is an
+    # outage.
+    try:
+        from backend.services.gig_visibility import venue_is_live as _gv_vil
+        if not _gv_vil(db, venue_id):
+            logger.info("[BLAST] venue %s is not live; no blast -- "
+                        "nothing about it is visible to an artist yet",
+                        venue_id)
+            return
+    except Exception as _live_err:
+        logger.warning("[BLAST] live check fell open for venue %s: %s",
+                       venue_id, _live_err)
     try:
         if _booking_mode.venue_books(db, venue_id):
             logger.info("[BLAST] gig %s is at a venue_books venue "
@@ -9292,6 +9314,21 @@ def new_gig_blast(request: Request, gig_id: int, data: dict = None, user=Depends
     check_venue_access(db, gig["venue_id"], user.id)
     from backend.services.venue_suspension import block_if_suspended
     block_if_suspended(db, gig["venue_id"], "blast artists")
+    # This endpoint sends no mail -- it sets the token `/batch-blast`
+    # reads -- but refusing HERE tells the venue at the first gesture
+    # rather than letting it arm a blast that the sender will refuse.
+    try:
+        from backend.services.gig_visibility import venue_is_live as _gv_vil
+        _nb_live = _gv_vil(db, gig["venue_id"])
+    except Exception as _nb_err:
+        logger.warning("[BLAST] live check fell open for venue %s: %s",
+                       gig["venue_id"], _nb_err)
+        _nb_live = True
+    if not _nb_live:
+        raise HTTPException(
+            409, "Your venue is not live on GigsFill yet, so artists "
+                 "cannot see this date. Switch your venue live under "
+                 "Settings and you can blast it.")
     if gig["status"] != "open":
         raise HTTPException(400, "Gig is not open")
     blast_token = _secrets.token_urlsafe(32)
@@ -9326,6 +9363,29 @@ def batch_blast(request: Request, venue_id: int, data: dict, background_tasks: B
     check_venue_access(db, venue_id, user.id)
     from backend.services.venue_suspension import block_if_suspended
     block_if_suspended(db, venue_id, "blast artists")
+    # 2026-11-24, the owner: *"makeing sure if a venue is Hidden, that
+    # all the blasts don't go out regarding gigs etc...no artists should
+    # get notifications about anything until venue is active."*
+    #
+    # Refused rather than silently dropped, because this one is a button
+    # the venue just pressed and an endpoint that answers "ok, sent 0"
+    # teaches them the blast is broken. The sweeps drop silently because
+    # nobody is watching them.
+    #
+    # Falls OPEN on a lookup error, like `block_if_suspended` above it.
+    try:
+        from backend.services.gig_visibility import venue_is_live as _gv_vil
+        _is_live = _gv_vil(db, venue_id)
+    except Exception as _live_err:
+        logger.warning("[BATCH_BLAST] live check fell open for venue %s: %s",
+                       venue_id, _live_err)
+        _is_live = True
+    if not _is_live:
+        raise HTTPException(
+            409, "Your venue is not live on GigsFill yet, so artists "
+                 "cannot see these dates \u2014 a blast would link them to "
+                 "a page they cannot open. Switch your venue live under "
+                 "Settings and you can blast these dates.")
     gig_requests = data.get("gigs", [])
     if not gig_requests:
         logger.warning("[BATCH_BLAST] No gig_requests received")

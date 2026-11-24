@@ -521,6 +521,40 @@ class NudgeRefused(LineupError):
     route unwraps it the way it already unwraps everything else."""
 
 
+#: The sentence every refusal below shares, so the venue reads the same
+#: reason whichever button it pressed.
+NOT_LIVE_REASON = (
+    "your venue is not live on GigsFill yet, so the act cannot see this "
+    "date"
+)
+
+
+def venue_can_reach_artists(db, venue_id):
+    """False while this venue is hidden.
+
+    2026-11-24, the owner: *"no artists should get notifications about
+    anything until venue is active."*
+
+    Delegates to `gig_visibility.venue_is_live` rather than reading the
+    column -- that helper is what every artist-facing READ already asks,
+    so a send can never be allowed for a venue whose pages are refused.
+    A local copy of a gate is correct exactly until the real one is
+    tightened (CLAUDE.md).
+
+    Falls back to ALLOWING on a lookup failure, matching
+    `block_if_venue_hidden`, which falls open for the same reason: a
+    transient database error must not silently stop a live venue's mail,
+    and the read side fails open too, so the two stay consistent.
+    """
+    try:
+        from backend.services.gig_visibility import venue_is_live
+        return bool(venue_is_live(db, venue_id))
+    except Exception as e:
+        logger.warning("venue_can_reach_artists fell open for %s: %s",
+                       venue_id, e)
+        return True
+
+
 def _reachable(db, venue_id, gig_id, artist_id, refuse, doing):
     """The gig and the act, or a refusal. Shared by nudge and invite.
 
@@ -558,6 +592,15 @@ def _reachable(db, venue_id, gig_id, artist_id, refuse, doing):
         raise refuse(
             409, f"This date is still a draft, so the act cannot see it "
                  f"yet. Publish it first and you can {doing}.")
+    # And the same thing one level up: a HIDDEN VENUE's gigs are refused
+    # to every artist by `block_gig_if_venue_hidden`, published or not,
+    # so this email would 404 on arrival exactly as a draft's would
+    # (2026-11-24). Checked after the draft clause so a venue that is
+    # both reads the more specific answer first.
+    if not venue_can_reach_artists(db, venue_id):
+        raise refuse(
+            409, f"{NOT_LIVE_REASON.capitalize()}. Switch your venue live "
+                 f"under Settings and you can {doing}.")
 
     # The suspension gate is on the ENDPOINTS (`routes.venue_lineup`), not
     # here, beside `post_finalize`'s and for the same reason: CLAUDE.md
@@ -1184,6 +1227,14 @@ def _why_not_sendable(db, p, today_iso, venue_id=None):
         # refuses every artist-facing route for it, so the offer link
         # itself would 404 on arrival.
         return "the gig is still a draft — publish it first"
+    # 2026-11-24: and the same one level up. A hidden venue's gigs are
+    # refused to every artist whether or not they are published, so an
+    # offer emailed from one links nowhere. Reported as a SKIP rather
+    # than raised, because Finalize's contract is that every row it does
+    # not send names its reason -- a silent nothing is this feature's
+    # worst failure.
+    if venue_id is not None and not venue_can_reach_artists(db, venue_id):
+        return NOT_LIVE_REASON
     if str(p["date"] or "") < today_iso:
         return "the date has passed"
     # 2026-11-21: the band overrides the pick. An availability can be weeks
@@ -1649,6 +1700,17 @@ def ask_dates(db, venue_id, gig_ids, artist_ids=None):
                                   "artist_ids must be a list of artist ids.")
         if not wanted:
             raise LineupError(400, "Pick at least one artist to ask.")
+
+    # 2026-11-24: venue-level, so it is asked once rather than per gig.
+    # Every id below belongs to this venue or is skipped as another's, so
+    # one answer covers the whole call -- and refusing the CALL rather
+    # than every row keeps the venue from reading a list of twelve
+    # identical reasons.
+    if not venue_can_reach_artists(db, venue_id):
+        raise LineupError(
+            409, f"{NOT_LIVE_REASON.capitalize()}. Switch your venue live "
+                 f"under Settings and you can ask your artists about "
+                 f"these dates.")
 
     today = venue_today(db, venue_id).isoformat()
     rows = db.execute(

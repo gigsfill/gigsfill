@@ -742,17 +742,53 @@ def test_the_sitemap_does_not_publish_a_hidden_venue(db, venues):
 
 
 def test_the_vanity_page_of_a_hidden_venue_is_a_404(db, venues):
-    """A shareable link outlives any list filter."""
-    from fastapi import HTTPException
+    """A shareable link outlives any list filter.
+
+    2026-11-24: still 404 to a stranger, but the SHAPE changed on
+    purpose -- a branded 404 page rather than a bare `HTTPException`,
+    because this is a whole navigation and the resolver's docstring
+    already promised a real page for a slug that resolves to nothing
+    public. The owner's own view is the test below.
+    """
+    import types
     from tests.conftest import create_real_table
     create_real_table(db, "vanity_urls")
     db.execute(text("""INSERT INTO vanity_urls (slug,entity_type,entity_id)
         VALUES ('still-building','venue',:h)"""), {"h": venues["hidden"]})
     db.commit()
     from backend.routes.vanity import resolve_vanity
-    with pytest.raises(HTTPException) as e:
-        resolve_vanity("still-building", _req(), db=db)
-    assert e.value.status_code == 404
+    res = resolve_vanity("still-building", _req(), user=None, db=db)
+    assert res.status_code == 404, res.status_code
+    body = res.body.decode("utf-8", "replace")
+    # And it must not name the venue it just withheld.
+    assert "Still Building" not in body, body[:400]
+
+
+def test_the_hidden_venues_own_team_can_open_its_vanity_page(db, venues):
+    """2026-11-24, the owner: *"the user is building their page, they
+    need to see this page, so can we create a fake link that only they
+    can see?"*
+
+    This is that link -- their real public URL, answering only them. The
+    previous version of the resolver carried the comment *"No owner
+    exemption: this route reads no session, and the venue previews its
+    own page from inside the app"*, and the second half was false:
+    `applyVanityToLinks` upgrades the Venue Profile button's href to the
+    vanity URL, so the venue's own preview came through here and got a
+    bare 404.
+    """
+    import types
+    from tests.conftest import create_real_table
+    create_real_table(db, "vanity_urls")
+    db.execute(text("""INSERT INTO vanity_urls (slug,entity_type,entity_id)
+        VALUES ('still-building','venue',:h)"""), {"h": venues["hidden"]})
+    db.commit()
+    from backend.routes.vanity import resolve_vanity
+    res = resolve_vanity("still-building", _req(),
+                         user=types.SimpleNamespace(id=venues["hidden_user"]),
+                         db=db)
+    assert res.status_code == 200, res.status_code
+    assert "Still Building" in res.body.decode("utf-8", "replace")
 
 
 def test_every_anonymous_per_gig_endpoint_carries_the_gate():

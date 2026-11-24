@@ -34,7 +34,7 @@ from fastapi.responses import HTMLResponse
 from sqlalchemy import text
 
 from backend.db import get_db
-from backend.routes.auth import get_current_user
+from backend.routes.auth import get_current_user, get_optional_user
 from backend.utils import check_artist_access, check_venue_access
 from backend.rate_limiter import limiter
 import logging
@@ -467,6 +467,21 @@ def _suggest_for_unknown_slug(db, slug: str):
     for city, city_slug in _all_city_slug_pairs(db):
         candidates.append(('city', city, city_slug))
     # Then artist/venue slugs from vanity_urls.
+    # 2026-11-24: a suggestion NAMES the thing it points at, so this
+    # list has to carry the same restrictions as serving the page --
+    # found by the hidden-venue preview tests, which caught a stranger
+    # being correctly refused the page and then offered it by name.
+    #
+    #   * `is_live = 0`: withholding the page and then printing the
+    #     venue's name on the 404 is the refusal undone. It was live in
+    #     production -- `wolfecanyontaphouse` is hidden, and a near-miss
+    #     slug suggested "Wolfe Canyon Taphouse" with a working link.
+    #   * `deleted_at`: `resolve_vanity` already refuses to SERVE a
+    #     tombstoned profile and deletes the orphan row when it meets
+    #     one, but nothing stopped this naming "[Deleted] X" first.
+    #
+    # Filtered in the SQL, not in the loop below: a row that must not be
+    # named should never become a candidate at all.
     try:
         rows = db.execute(text("""
             SELECT v.slug, v.entity_type, v.entity_id,
@@ -475,6 +490,15 @@ def _suggest_for_unknown_slug(db, slug: str):
                         ELSE (SELECT venue_name FROM venues WHERE id = v.entity_id)
                    END AS label
             FROM vanity_urls v
+            WHERE (v.entity_type = 'artist' AND EXISTS (
+                       SELECT 1 FROM artists a
+                        WHERE a.id = v.entity_id
+                          AND a.deleted_at IS NULL))
+               OR (v.entity_type = 'venue' AND EXISTS (
+                       SELECT 1 FROM venues ve
+                        WHERE ve.id = v.entity_id
+                          AND ve.deleted_at IS NULL
+                          AND COALESCE(ve.is_live, 1) = 1))
         """)).fetchall()
         for slug_row, _etype, _eid, label in rows:
             candidates.append(('profile', label or slug_row, slug_row))
@@ -716,7 +740,8 @@ def sitemap_xml(db=Depends(get_db)):
 
 
 @router.get("/{slug}", response_class=HTMLResponse, include_in_schema=False)
-def resolve_vanity(slug: str, request: Request, db=Depends(get_db)):
+def resolve_vanity(slug: str, request: Request,
+                   user=Depends(get_optional_user), db=Depends(get_db)):
     """Catch-all resolver. Returns the profile HTML for a known slug,
     a branded not-found page for unknown slugs. Registered LAST."""
     original_input = slug
@@ -790,12 +815,38 @@ def resolve_vanity(slug: str, request: Request, db=Depends(get_db)):
         # the tombstone check above and `block_if_draft`: a venue that is
         # not public should not be confirmable as existing.
         #
-        # No owner exemption: this route reads no session, and the venue
-        # previews its own page from inside the app.
+        # The venue's OWN TEAM may open it; nobody else may know it
+        # exists. 2026-11-24, the owner: *"the user is building their
+        # page, they need to see this page, so can we create a fake link
+        # that only they can see?"* This is that link -- their real
+        # public URL, answering only them until they switch the venue
+        # live, so there is no second URL to mint and nothing that stops
+        # working when they do go live.
+        #
+        # The previous version said *"No owner exemption: this route
+        # reads no session, and the venue previews its own page from
+        # inside the app."* The second half was false and is what broke
+        # this: `applyVanityToLinks` upgrades the Venue Profile button's
+        # href to the vanity URL, so the venue's own preview came
+        # through here -- the one path with no exemption -- and got a
+        # bare 404. An assumption the code leaned on and nothing
+        # enforced.
+        #
+        # `block_if_venue_hidden` owns the rule, including which users
+        # count as the venue's own; a local copy of a gate is correct
+        # exactly until the real one is tightened (CLAUDE.md).
         if entity_type == 'venue':
-            from backend.services.gig_visibility import venue_is_live
-            if not venue_is_live(db, entity_id):
-                raise HTTPException(404)
+            from backend.services.gig_visibility import block_if_venue_hidden
+            try:
+                block_if_venue_hidden(
+                    db, entity_id,
+                    user_id=(getattr(user, "id", None) if user else None))
+            except HTTPException:
+                # Branded, not a bare 404 -- this is a whole navigation,
+                # and the docstring already promises a real page for a
+                # slug that resolves to nothing public.
+                return _render_not_found(db, slug,
+                                         original_input=original_input)
         template = 'artist-profile.html' if entity_type == 'artist' else 'venue-profile.html'
         try:
             html = _load_profile_html(template)

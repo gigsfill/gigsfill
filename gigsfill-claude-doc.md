@@ -8,6 +8,32 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-24b (a hidden venue can see its own page, and emails nobody):**
+
+  > *"when venue has make my venue live on GigsFill off, we need to add a catch popup for 'Venue Profile', this is the public probile page that throws an error now... But, actually, wrong, the user is building their page, they need to see this page, so can we create a fake link that only they can see?"* — then, on a first attempt that captioned the page: *"just show the page exactly as they will see it."*
+
+  **Why it threw, and the comment beside it was the bug.** `resolve_vanity` gained the hidden-venue check on 11-23 with this note: *"No owner exemption: this route reads no session, and the venue previews its own page from inside the app."* The second clause is false — `applyVanityToLinks` **upgrades the Venue Profile button's href to the vanity URL**, so the venue's own preview went through that exact route, the one path with no exemption, and got a bare `HTTPException(404)`. An assumption the code leaned on and nothing enforced.
+
+  The resolver now takes `get_optional_user` and calls **`block_if_venue_hidden`** (not a local copy of the team rule), so the venue's own team — owner *and* `entity_users` — gets its page and nobody else learns it exists. **That is the "fake link": their real vanity URL, answering only them until they switch the venue live**, so there is no second URL to mint and nothing that changes when they go live. A stranger now gets the **branded** not-found page rather than a bare 404, which is the owner's first instinct in the form a whole navigation takes. **No preview chrome** — no banner, no badge: the venue sees precisely what an artist will, which is the only version worth checking while building. A first attempt added a sticky PREVIEW bar and a `preview_only` flag; both were reverted on the owner's word, and `tests/test_a_hidden_venue_previews_its_own_page.py` now fails if either creeps back.
+
+  **The 404 was naming what it had just withheld.** `_suggest_for_unknown_slug` read every row of `vanity_urls` with no filter, so the "Looking for X?" line could name a venue with `is_live = 0` — **live in production**: `wolfecanyontaphouse` is hidden, and a near-miss slug printed "Wolfe Canyon Taphouse" with a working link. It could also name a **tombstoned** entity, which `resolve_vanity` already refuses to serve. Both filtered in the SQL, so a row that must not be named is never a candidate.
+
+  ---
+
+  > *"makeing sure if a venue is Hidden, that all the blasts don't go out regarding gigs etc...no artists should get notifications about anything until venue is active."*
+
+  The **sweeps** were gated on 11-23 (open-gig blast, radius blast, daily digest — all filter `COALESCE(v.is_live, 1) = 1`). Six senders were not, and `grep -c is_live backend/services/venue_lineup.py` was **0**. Reproduced before fixing: a hidden venue could Ask, Nudge, Offer Slot and Send Offers, and every one of those emails links to a gig `block_gig_if_venue_hidden` refuses — a dead link by construction, which is the identical reason `ask_dates` already refused a *draft*.
+
+  Now gated, each in the shape its own failure takes: `_reachable` (the shared guard behind Nudge and Offer Slot — one guard, two senders) and `ask_dates` **raise**, with a sentence naming the switch; `_why_not_sendable` returns a **reason**, because Finalize's contract is that every row it does not send says why; `fire_cancelled_gig_blast` and the hold rotation **drop silently** (nobody is watching a sweep); `batch_blast` and `new_gig_blast` **refuse out loud with 409**, because those are buttons the venue just pressed and "sent 0" teaches them the blast is broken. `notify_waitlist` too. All fall OPEN on a lookup error, matching `block_if_venue_hidden` and the booking-mode gate beside it.
+
+  **Deliberately NOT gated**, and both are in the toggle's own copy: **picking** (it sends nothing, and a venue setting itself up is exactly who needs to plan a line-up — the same reasoning that lets a draft be picked for) and the **booked-act reminder sweep**, because *"Any night an artist is already booked on stays visible to that artist, because they are planning to play it."* Gating that would let a visibility setting silently cancel a commitment. A test asserts the reminder is scoped to `gig_slots.artist_id` and that it is **not** gated.
+
+  **Three bugs of my own, all caught by the tests within the minute.** (1) The hold gate used a module-level `text` that `gig_hold.py` does not have — the `NameError` landed in the gate's own broad `except` and it **fell open while looking correct**. A broad `except` around a block that can raise a `NameError` turns a coding mistake into graceful degradation, which is the worst way to be wrong. (2) A `%`-formatted patch template ate a log placeholder, so the cancellation blast logged `venue {'ret': ''}` and called `logger.info` with an argument no placeholder consumed. (3) `git checkout --` as root to revert the banner **stole three files from `www-data`** — the exact trap CLAUDE.md names; `chown`'d back and `test_app_written_files_stay_writable.py` re-run.
+
+  13 mutants, all caught — after two survivors exposed two of my own tests asserting `"venue_is_live" in inspect.getsource(...)`, which **still passed with the gate's body deleted and only its import left**. Both are behavioral now; the waitlist one keys off the reset `notify_waitlist` performs past its gate, chosen because a live venue may legitimately send nothing there for half a dozen unrelated reasons — which is what made the first positive control fail.
+
+  3949 passed.
+
 - **2026-11-24a (second deep dive: the dialogs met the real modal layer for the first time):**
 
   > *"well you keep finding issues, so go again, do another deep dive, think about it differently, click every possible path, go through it."*
