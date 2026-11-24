@@ -8,6 +8,32 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-24l (a venue person's name is private, and now provably so):**
+
+  > *"i noticed Brittney set up her user name as First Name is Wolfe Canyon and Last name is Taphouse. She is doing this to stay annonymous to the world, but this isn't necessary right? Or do artists or anyone else ever actually see a user's name from a Venue?"* — then: *"i want to tell her she can use her real name, nobody will every be able to find it or see it on the site. but, i want to make sure this is completely true."*
+
+  **Audited every read of `users.first_name` / `last_name` tied to a venue: twelve, and exactly ONE reached an artist.**
+
+  | Where | Who sees it |
+  |---|---|
+  | **`contracts.py` PARTIES block** | **the artist** — on screen and in the signed PDF |
+  | `/api/check-duplicate` | nobody: SELECTs `owner_name`, does not return it |
+  | `/api/request-access` | the venue's own owner, in their own email |
+  | `/api/me` | the caller, their own name |
+  | `admin.py` ×3, `affiliate.py`, `analytics.py` | admin only |
+
+  Every artist-facing surface resolves to **`venues.venue_name`** — messages explicitly as `COALESCE(v.venue_name, a.name, m.sender_name)`, which is now pinned by a test, plus the public profile, discovery, the gig modal and preferred requests.
+
+  **`venues.booking_contact`** is the fix: the name artists see as the venue's contact on a contract. Mirrors `artists.booking_contact`, which exists for the same reason on the other side. NULL falls back to the account holder's name, which is exactly what every existing venue shows today, and `.strip() or` not `or` — a field somebody cleared is whitespace, and *"Contact:&nbsp;&nbsp;&nbsp;"* on a signed agreement is worse than the account name. In the venue editor under the venue name, wired into **both** of `venue.edit.js`'s lists (one populates the form, the other binds the autosave — a field in only one either never loads or never saves).
+
+  **It also fixed a second bug:** `preview_auto_contract` — the venue's *own* preview of its auto-contract — read the account name while the real document would print something else. That is the screen a venue checks *before* deciding whether its real name goes out, so a preview that disagrees is its own defect. Both resolve identically now.
+
+  **The promise is guarded, not merely true.** `tests/test_a_venue_person_stays_private.py` fails if a NEW read of a venue person's name appears anywhere in `backend/`; all twelve known reads are listed with who can see each, so a thirteenth is a decision rather than an accident. It carries a positive control (the scan must find ≥4, or an empty result reads as "all clear"). 7/7 mutants caught.
+
+  **A test of mine checked its own copy of the rule.** The whitespace case reimplemented the resolution inside the test file, so a mutation making whitespace valid in production left it green. It drives the real `preview_auto_contract` endpoint now — the one real contract builder reachable without a gig. Same shape as the mocked `invite_to_slot` on 2026-11-24c.
+
+  `venue.edit.js?v=32`. 4106 passed.
+
 - **2026-11-24k (every artist thing on one tab; and a venue's team is one venue):**
 
   Two things, from one question. > *"where is the Invite Artists button on the Venue page? I see it in the upper right corner drop down menu, but i thought we had it listed on the My Artists tab page too?"*

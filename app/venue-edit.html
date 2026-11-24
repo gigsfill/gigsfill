@@ -545,7 +545,7 @@
   <script src="/app/static/js/time-format.js"></script>
   <script src="/app/static/js/city-autocomplete.js?v=3"></script>
   <script src="/app/static/js/gf-modals.js?v=15"></script>
-  <script defer src="/app/static/js/venue.edit.js?v=31"></script>
+  <script defer src="/app/static/js/venue.edit.js?v=32"></script>
   
 <style>
     .hero-btn {
@@ -792,7 +792,30 @@
           <label>Venue Name</label>
           <input type="text" id="venue_name" />
         </div>
-        
+
+        <!-- 2026-11-24: the name an ARTIST sees as this venue's contact.
+             A real venue manager had set her ACCOUNT's first/last name to
+             the venue's name to stay anonymous. She did not need to: an
+             audit of every read of a venue user's personal name found
+             exactly one artist-facing surface -- the contract's PARTIES
+             block -- and this field is what it prints now. Left blank it
+             falls back to the account holder's name, which is what every
+             existing venue already shows. -->
+        <div class="form-row">
+          <label>Booking Contact <span style="color:var(--text-gray);font-weight:400;">(optional)</span></label>
+          <input type="text" id="booking_contact" maxlength="120"
+                 placeholder="Booking" />
+          <div style="font-size:0.78rem;color:var(--text-gray);line-height:1.5;margin-top:4px;">
+            The name artists see as your contact <strong>on contracts</strong>.
+            Put anything you like &mdash; a person, &ldquo;Booking&rdquo;, or
+            your venue&rsquo;s name. Nowhere else on GigsFill shows an
+            artist a person&rsquo;s name: messages, your public page, the
+            calendar and booking requests all show
+            <strong>your venue&rsquo;s name</strong>. Leave this blank and
+            the contract uses your account name.
+          </div>
+        </div>
+
         <div class="form-row">
           <label>Address Line 1</label>
           <input type="text" id="address_line_1" />

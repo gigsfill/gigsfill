@@ -975,6 +975,14 @@ def update_venue(venue_id: int, data: dict, request: Request,
         "hero_logo_x": _logo_x,
         "hero_logo_y": _logo_y,
         "venue_name": data.get("venue_name"),
+        # The name an artist sees as this venue's contact on a contract
+        # (2026-11-24). NULL leaves it alone, like every other field here;
+        # an empty string CLEARS it, which falls the contract back to the
+        # account holder's name -- so "" has to reach the column rather
+        # than being coalesced away.
+        "booking_contact": (data.get("booking_contact")
+                            if data.get("booking_contact") is not None
+                            else None),
         "description": data.get("description"),
         "address_line_1": data.get("address_line_1"),
         "address_line_2": data.get("address_line_2"),
@@ -1105,6 +1113,7 @@ def update_venue(venue_id: int, data: dict, request: Request,
             hero_logo_x = COALESCE(:hero_logo_x, hero_logo_x),
             hero_logo_y = COALESCE(:hero_logo_y, hero_logo_y),
             venue_name = COALESCE(:venue_name, venue_name),
+            booking_contact = COALESCE(:booking_contact, booking_contact),
             description = COALESCE(:description, description),
             address_line_1 = COALESCE(:address_line_1, address_line_1),
             address_line_2 = COALESCE(:address_line_2, address_line_2),

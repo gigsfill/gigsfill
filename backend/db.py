@@ -1013,6 +1013,28 @@ def setup_database():
         "rate_card_enabled INTEGER DEFAULT 0",
     ])
 
+    # 2026-11-24: the name an ARTIST sees as this venue's contact.
+    #
+    # The owner, about a real venue manager who had set her account's
+    # first/last name to "Wolfe Canyon" / "Taphouse" to stay anonymous:
+    # *"i want to tell her she can use her real name, nobody will every be
+    # able to find it or see it on the site."*
+    #
+    # That was true everywhere except ONE surface, and an audit pinned it:
+    # the contract's PARTIES block prints
+    # `users.first_name || ' ' || users.last_name` of the venue's account
+    # owner as "Contact:", which the artist reads on screen and in the
+    # signed PDF. Everywhere else -- messages (`COALESCE(v.venue_name,
+    # a.name, ...)`), the public profile, discovery, the gig modal,
+    # preferred requests -- artists see `venues.venue_name` and never a
+    # person.
+    #
+    # So the contract reads this instead of the account name. Mirrors
+    # `artists.booking_contact`, which exists for the same reason on the
+    # other side. NULL means "fall back to the account name", which is
+    # exactly what every existing venue does today.
+    _add_columns(cursor, "venues", ["booking_contact TEXT"])
+
     # 2026-08-10: two one-shot data migrations for require_same_day_approval
     # used to live here, ~1,000 lines above the CREATE TABLE for
     # `platform_settings` they both read their "already done" marker from.

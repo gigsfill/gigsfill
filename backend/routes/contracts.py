@@ -349,7 +349,21 @@ def generate_auto_contract(db, gig_id: int, venue_id: int, artist_id: int, slot_
     artist_location = _ce(", ".join(filter(None, [artist.get("city", ""), artist.get("state", "")])))
     # Pre-escaped views of owner contact + per-section fields so the f-strings
     # below don't need _ce() at every interpolation site.
-    venue_owner_name  = _ce(venue.get("owner_name")  or "")
+    # The venue's chosen booking contact, falling back to the account
+    # holder's name (2026-11-24).
+    #
+    # This line is the ONLY artist-facing surface in the product that
+    # printed a venue user's personal name -- an audit of every read of
+    # `users.first_name`/`last_name` joined to a venue found exactly one
+    # other, `/api/check-duplicate`, which SELECTs it and does not return
+    # it. So a venue manager who wants to stay anonymous had to disguise
+    # her account name; now she names a contact instead and her account
+    # is hers.
+    #
+    # `.strip() or` not `or`: a field somebody cleared is whitespace, and
+    # "Contact:   " on a signed agreement is worse than the account name.
+    venue_owner_name  = _ce((venue.get("booking_contact") or "").strip()
+                            or venue.get("owner_name") or "")
     venue_owner_email = _ce(venue.get("owner_email") or "")
     venue_owner_phone = _ce(venue.get("owner_phone") or "")
     artist_owner_name  = _ce(artist.get("owner_name")  or "")
@@ -2360,7 +2374,13 @@ def preview_auto_contract(venue_id: int, user=Depends(get_current_user), db=Depe
         venue.get("state", ""),
         venue.get("postal_code", "")
     ]))
-    owner_name = owner["name"] if owner else ""
+    # Same resolution as the real contract builder (2026-11-24): the
+    # venue's chosen booking contact, else the account holder. A preview
+    # that names somebody the signed document will not is its own bug --
+    # this is the screen a venue checks BEFORE deciding whether its real
+    # name goes out.
+    owner_name = ((venue.get("booking_contact") or "").strip()
+                  or (owner["name"] if owner else ""))
     owner_email = owner["email"] if owner else ""
     owner_phone = owner["phone"] if owner else ""
     
