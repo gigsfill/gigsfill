@@ -592,7 +592,13 @@ def announce_venue(showcase_id: int, request: Request, payload: dict = Body(...)
             address=payload.get("address") or "",
             city=payload.get("city") or "",
             state=payload.get("state") or "",
-            message=payload.get("message") or None)
+            message=payload.get("message") or None,
+            audience=payload.get("audience") or "replied",
+            # None, not [], means "the whole pool": an empty list is the
+            # artist unticking everybody, which must send to nobody
+            # rather than quietly to everyone.
+            emails=(list(payload["emails"])
+                    if isinstance(payload.get("emails"), list) else None))
     except ValueError as e:
         raise HTTPException(400, str(e))
 
@@ -1046,6 +1052,37 @@ def blast_showcase(showcase_id: int, request: Request, payload: dict = Body(...)
             contact_ids=(list(ids) if isinstance(ids, list) else None))
     except ValueError as e:
         raise HTTPException(400, str(e))
+
+
+@router.get("/api/showcases/{showcase_id}/announce-preview")
+def announce_preview(showcase_id: int, user=Depends(get_current_user),
+                     db=Depends(get_db)):
+    """Who "We Got A Venue" would tell, by name, before it is pressed.
+
+    2026-11-24, the owner: *"who does this message go out to? we need to
+    be clear, i think we should list all the people that responded and
+    will receive this message"*.
+
+    Both pools in ONE payload, so toggling between them cannot re-fetch a
+    list that disagrees with the count beside it, and each person carries
+    their answer and -- if they cannot be mailed -- the reason, rather
+    than being left out of a list that claims to be everyone.
+    """
+    from backend.services import venue_pitch
+
+    artist_id, row = _owned_showcase(db, showcase_id, user)
+    out = {"artist_id": artist_id}
+    for aud in venue_pitch.ANNOUNCE_AUDIENCES:
+        pool = venue_pitch.announce_recipients(db, artist_id, showcase_id, aud)
+        mailable = venue_pitch.announce_mailable(pool)
+        out[aud] = {
+            "people": pool,
+            "count": len(mailable),
+            "blocked": len(pool) - len(mailable),
+            "refusal": venue_pitch.check_announce_allowed(
+                db, artist_id, len(mailable)),
+        }
+    return out
 
 
 @router.get("/api/showcases/{showcase_id}/blast-preview")

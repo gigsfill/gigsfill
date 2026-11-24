@@ -8,6 +8,28 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-24h (We Got A Venue says who it is about to tell):**
+
+  > *"we got a venu button, who does this message go out to? we need to be clear, i think we should list all the people that responded and will receive this message...but, at the same time, the artist is announcing a gig, so wouldnt they want everyone to be told? so we should have the option for them to choose everyone on the list not just yes and maybe reaponses"*
+
+  It went to `showcase_rsvps` where `answer IN ('yes','maybe')` and nobody else, so somebody on the artist's list who never replied heard nothing — and the only statement of that was a sentence in the dialog's blurb.
+
+  **Two pools**, in `venue_pitch.announce_recipients`: `replied` (yes or maybe — the default, and what this always did) and `everyone` (the whole email list plus anyone who replied, **a no included**, because it is an announcement rather than another ask and the list shows each person's answer beside their name). Built as a **UNION of `artist_contacts` and `showcase_rsvps`**, not from contacts alone: one RSVP with no contact row exists in production, from before `upsert_from_rsvp` was wired in, and reading contacts only would have quietly *shrunk* an audience this already had.
+
+  **The dialog names the people.** Every person, with their answer as a chip (`yes` / `maybe` / `said no` / `no reply`), all ticked, individually untickable, Select All / Clear and a live count. This is the third place the same control appears rather than a third design — the shape is the owner's own, settled on the creation flow (2026-11-21, *"just list them and user can uncheck the ones they dont want"*) and the ask dialog (2026-11-23). Both pools arrive in **one** payload from `GET /api/showcases/{id}/announce-preview`, so the count on a radio cannot disagree with the rows beneath it and switching pools needs no refetch; the roster redraws in place, leaving the venue, address and half-written message alone.
+
+  **The bug the reading turned up: the unsubscribe flag was never consulted.** It lives on `artist_contacts` and this path read `showcase_rsvps`, so somebody who said yes and then used the unsubscribe link still got this email — after a page that told them *"You won't hear from this artist again."* Suppressed people are now dropped from the send and **shown in the list, greyed, with the reason**, per the owner's rule that "everyone is here" must be literally true. The count is the **mailable** count; the list is everyone.
+
+  **A second, smaller one: an opt-out could be unrecordable.** `artist_contacts.unsubscribe` was an `UPDATE` with no row to hit for an address that replied without ever joining the list, so the opt-out was accepted and stored nowhere. It now writes a suppression row (`source = 'unsubscribe'`).
+
+  **`emails` narrows the pool and is never the pool** — it is intersected server-side, or a crafted request could send mail from the artist's own From to anybody. `[]` means the artist unticked everyone and must send to nobody; the dialog therefore omits the key entirely when the roster failed to load, where `[]` would tell nobody while looking like it worked. The Confirm button is **never disabled** — a venue is locked in whether or not anyone is told — and its label says what will happen (`Confirm & Tell 4` / `Confirm & Tell Nobody`).
+
+  **Caps, but not the throttle.** `check_announce_allowed` applies `MAX_PER_SEND` and `MAX_PER_DAY`, because `everyone` can now mean the whole list. Deliberately **not** `artist_blast.check_allowed`: that also refuses a send within ten minutes of the last, and ten minutes after asking the list is exactly when a venue says yes.
+
+  19 mutants, all caught — **including one that only the second pass found**: a mutant making the *endpoint* ignore `audience` survived, because the Python tests called the service directly and the browser test only checked what was POSTED. Nothing covered the inch between them, which is the same seam that cost three rounds of reporting in 2026-11-24g. Three route-level tests now drive it with the real service underneath and only the transport replaced.
+
+  `showcase-actions.js?v=13`.
+
 - **2026-11-24g (each act has its own list, and the caller says which):**
 
   > *"looking at Test Artist New, click Show Showcases, takes me to showcases page. but im seeing Fridays Past showcases."*

@@ -196,9 +196,53 @@ def test_unsubscribing_twice_keeps_the_first_timestamp(db):
 
 def test_unsubscribing_an_address_that_is_not_on_the_list_is_quiet(db):
     """The link is public, so it must not become a way to ask whether an
-    address is on an artist's list."""
+    address is on an artist's list.
+
+    2026-11-24: this used to assert that NOTHING was written, and that was
+    the wrong guarantee. What protects against enumeration is the
+    endpoint's answer being identical either way -- `public_unsubscribe`
+    returns the same body for an address it has never seen -- and that is
+    asserted below. Writing nothing instead meant the opt-out was
+    ACCEPTED AND STORED NOWHERE for an address with no contact row, which
+    one production row had (a showcase reply from before
+    `upsert_from_rsvp` was wired in). The announcement path then mailed
+    them anyway, after a page promising they would not hear again.
+
+    There is no leak in recording it: the token is signed per (artist,
+    email), so a row can only appear for an address this artist actually
+    mailed, and the artist is the owner of the list either way.
+    """
     ac.unsubscribe(db, 1, "stranger@x.com")
-    assert ac.count_contacts(db, 1) == 0
+    # Recorded, so the promise can be kept...
+    assert ac.mailable_contacts(db, 1) == []
+    row = ac.list_contacts(db, 1)[0]
+    assert row["email"] == "stranger@x.com"
+    assert row["unsubscribed_at"]
+    # ...and never mailable again, which is the whole point.
+    ac.import_contacts(db, 1, "stranger@x.com")
+    assert ac.mailable_contacts(db, 1) == [], (
+        "a re-import must not resurrect an opt-out")
+
+
+def test_the_public_unsubscribe_answers_the_same_either_way(db):
+    """The actual enumeration guarantee, asserted where it lives: in the
+    response, not in whether a row was written."""
+    from starlette.requests import Request
+    from backend.routes import showcases as sc
+    from backend.services.artist_blast import unsubscribe_token
+
+    # The endpoint is rate limited, and slowapi insists on a real Request.
+    def req():
+        return Request({"type": "http", "method": "GET", "path": "/",
+                        "headers": [], "query_string": b"",
+                        "client": ("203.0.113.7", 0)})
+
+    ac.import_contacts(db, 1, "known@x.com")
+    known = sc.public_unsubscribe(
+        request=req(), t=unsubscribe_token(1, "known@x.com"), db=db)
+    stranger = sc.public_unsubscribe(
+        request=req(), t=unsubscribe_token(1, "nobody@x.com"), db=db)
+    assert known == stranger, (known, stranger)
 
 
 def test_a_bounced_address_stops_being_mailed(db):

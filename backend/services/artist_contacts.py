@@ -324,13 +324,32 @@ def delete_contact(db, artist_id, contact_id):
 
 def unsubscribe(db, artist_id, email, reason="link"):
     """Permanent, and idempotent. Called from the public unsubscribe link,
-    so it must never reveal whether the address was on the list."""
-    db.execute(
+    so it must never reveal whether the address was on the list.
+
+    It also RECORDS the opt-out when there is no row to flag (2026-11-24).
+    An UPDATE alone matched nothing for an address that had replied to a
+    showcase without ever being added to the list -- one such row exists
+    in production, from before `upsert_from_rsvp` was wired in -- so the
+    opt-out was accepted, answered *"You won't hear from this artist
+    again"*, and stored nowhere. A suppression row is the only way to keep
+    that promise for an address the artist does not otherwise have.
+    """
+    email = normalise_email(email)
+    if not email:
+        return
+    res = db.execute(
         text("""UPDATE artist_contacts
                    SET unsubscribed_at = COALESCE(unsubscribed_at, CURRENT_TIMESTAMP),
                        unsubscribe_reason = COALESCE(unsubscribe_reason, :r)
                  WHERE artist_id = :a AND LOWER(email) = :e"""),
-        {"a": artist_id, "e": normalise_email(email), "r": reason})
+        {"a": artist_id, "e": email, "r": reason})
+    if not (res.rowcount or 0):
+        db.execute(
+            text("""INSERT INTO artist_contacts
+                       (artist_id, email, source, unsubscribed_at,
+                        unsubscribe_reason)
+                    VALUES (:a, :e, 'unsubscribe', CURRENT_TIMESTAMP, :r)"""),
+            {"a": artist_id, "e": email, "r": reason})
     db.commit()
 
 

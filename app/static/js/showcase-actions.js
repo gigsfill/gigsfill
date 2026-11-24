@@ -131,7 +131,22 @@
     ".gfsc-pick .rows .who { flex:1 1 auto; min-width:0; overflow:hidden;",
     "  text-overflow:ellipsis; white-space:nowrap; }",
     ".gfsc-pick .rows .mail { flex:0 0 auto; color:#94a3b8; font-size:0.74rem; }",
-    ".gfsc-pick .rows input { accent-color:#8b5cf6; }"
+    ".gfsc-pick .rows input { accent-color:#8b5cf6; }",
+    /* The answer beside each name in the announcement list, and the
+       reason beside anyone who cannot be mailed. Shown rather than
+       omitted, per the owner's rule on the ask dialog (2026-11-23):
+       "That way 'everyone is here' is literally true, and you learn why
+       someone can't be asked rather than wondering where they went." */
+    ".gfsc-pick .rows .ans { flex:0 0 auto; font-size:0.66rem; font-weight:700;",
+    "  letter-spacing:0.04em; text-transform:uppercase; padding:1px 6px;",
+    "  border-radius:999px; }",
+    ".gfsc-pick .rows .ans.yes { color:#34d399; background:rgba(52,211,153,0.14); }",
+    ".gfsc-pick .rows .ans.maybe { color:#fbbf24; background:rgba(251,191,36,0.14); }",
+    ".gfsc-pick .rows .ans.no { color:#f87171; background:rgba(248,113,113,0.14); }",
+    ".gfsc-pick .rows .ans.none { color:#94a3b8; background:rgba(148,163,184,0.12); }",
+    ".gfsc-pick .rows label.off { opacity:0.55; cursor:default; }",
+    ".gfsc-pick .rows label.off:hover { background:none; }",
+    ".gfsc-pick .rows .why { flex:0 0 auto; color:#fca5a5; font-size:0.7rem; }"
   ].join("\n");
 
   function style() { return "<style>" + CSS + "</style>"; }
@@ -456,26 +471,150 @@
       "told us, it helps to know for sure now there's a room and a time.";
   }
 
-  function lockIn(showcaseId, showcase, onDone) {
+  /* ── who hears about it ────────────────────────────
+   *
+   * 2026-11-24, the owner: *"we got a venu button, who does this message
+   * go out to? we need to be clear, i think we should list all the
+   * people that responded and will receive this message...but, at the
+   * same time, the artist is announcing a gig, so wouldnt they want
+   * everyone to be told? so we should have the option for them to choose
+   * everyone on the list not just yes and maybe reaponses"*
+   *
+   * Both halves. The pool is a choice -- the repliers, or the whole list
+   * -- and underneath it every person is named, with their answer, all
+   * ticked and untickable one by one. The shape is the one the owner
+   * settled on the ask dialog and the blast picker, so this is the third
+   * place the same control appears rather than a third design.
+   */
+  var ANN = { data: null, audience: "replied" };
+
+  function annPool() {
+    var d = ANN.data || {};
+    return (d[ANN.audience] || {}).people || [];
+  }
+
+  function annRows() {
+    var ANSWERS = { yes: "yes", maybe: "maybe", no: "said no" };
+    return annPool().map(function (p) {
+      var cls = p.answer === "yes" ? "yes" : p.answer === "maybe" ? "maybe"
+              : p.answer === "no" ? "no" : "none";
+      var named = !!(p.name && String(p.name).trim());
+      return '<label' + (p.blocked ? ' class="off"' : "") + ">" +
+        '<input type="checkbox" class="gfsc-ann-cb" value="' + esc(p.email) + '"' +
+        (p.blocked ? " disabled" : " checked") + ">" +
+        '<span class="who">' + esc(named ? p.name : p.email) + "</span>" +
+        (named ? '<span class="mail">' + esc(p.email) + "</span>" : "") +
+        (p.blocked
+          ? '<span class="why">' + esc(p.blocked) + "</span>"
+          : '<span class="ans ' + cls + '">' +
+            esc(ANSWERS[p.answer] || "no reply") + "</span>") +
+        "</label>";
+    }).join("");
+  }
+
+  /* The two pools, each with the number it would actually mail. The
+     counts arrive from the server alongside the rows, so the label and
+     the list under it cannot disagree. */
+  function annHtml() {
+    var d = ANN.data || {};
+    var r = d.replied || { count: 0 }, e = d.everyone || { count: 0 };
+    return '<div class="gfsc-who">' +
+        '<label><input type="radio" name="gfsc-ann" value="replied"' +
+        (ANN.audience === "replied" ? " checked" : "") +
+        "> Said yes or maybe (" + (r.count || 0) + ")</label>" +
+        '<label><input type="radio" name="gfsc-ann" value="everyone"' +
+        (ANN.audience === "everyone" ? " checked" : "") +
+        "> Everyone on my list (" + (e.count || 0) + ")</label>" +
+      "</div>" +
+      '<div class="gfsc-pick">' +
+        '<div class="hd"><button type="button" id="gfsc-ann-all">Select All</button>' +
+        '<button type="button" id="gfsc-ann-none">Clear</button>' +
+        '<span class="n" id="gfsc-ann-n"></span></div>' +
+        '<div class="rows" id="gfsc-ann-rows">' + annRows() + "</div>" +
+      "</div>" +
+      '<div class="gfsc-hint" style="margin:-5px 0 13px;">' +
+      (ANN.audience === "everyone"
+        ? "Everybody you have an address for, whatever they answered " +
+          "\u2014 it is an announcement, not another ask."
+        : "The people who put their hand up. Switch to " +
+          "<strong>Everyone on my list</strong> to tell the rest too.") +
+      " Anyone who unsubscribed or bounced is listed here and cannot be " +
+      "ticked.</div>";
+  }
+
+  function annTicked() {
+    return Array.prototype.map.call(
+      document.querySelectorAll(".gfsc-ann-cb:checked"),
+      function (b) { return b.value; });
+  }
+
+  function annWire(redrawAll) {
+    var count = function () {
+      var n = annTicked().length;
+      var all = document.querySelectorAll(".gfsc-ann-cb:not(:disabled)").length;
+      var lbl = $("gfsc-ann-n");
+      if (lbl) lbl.textContent = n + " of " + all + " selected";
+      var btn = document.getElementById("gfsc-ann-send");
+      if (btn) {
+        btn.textContent = n ? "Confirm & Tell " + n : "Confirm & Tell Nobody";
+        /* Never disabled: the venue is locked in whether or not anybody
+           is told, so an artist who unticks everyone has made a choice
+           the button should let them make. The label says what will
+           happen instead of refusing. */
+        btn.disabled = false;
+      }
+    };
+    var rows = $("gfsc-ann-rows");
+    if (rows) rows.addEventListener("change", count);
+    var set = function (on) {
+      Array.prototype.forEach.call(
+        document.querySelectorAll(".gfsc-ann-cb:not(:disabled)"),
+        function (b) { b.checked = on; });
+      count();
+    };
+    var a = $("gfsc-ann-all"), n = $("gfsc-ann-none");
+    if (a) a.addEventListener("click", function () { set(true); });
+    if (n) n.addEventListener("click", function () { set(false); });
+    Array.prototype.forEach.call(
+      document.querySelectorAll('input[name="gfsc-ann"]'), function (r) {
+        r.addEventListener("change", function () {
+          if (!r.checked) return;
+          ANN.audience = r.value;
+          redrawAll();
+        });
+      });
+    count();
+  }
+
+  async function lockIn(showcaseId, showcase, onDone) {
     var sc = showcase || {};
-    var c = counts(sc.tally);
+
+    ANN.audience = "replied";
+    ANN.data = null;
+    try {
+      ANN.data = await window.apiGetSafe(
+        "/api/showcases/" + showcaseId + "/announce-preview");
+    } catch (e) {
+      /* The venue still has to be lockable in. Without the roster the
+         dialog sends no `emails` and the server mails its own default
+         pool, which is exactly what this did before the roster existed. */
+      ANN.data = null;
+    }
 
     window.showStyledModal(
       "We Got A Venue",
       style() +
-      // Who is about to hear from you, before you press the button.
-      (sc.tally ? tallyHtml(sc.tally) +
-        '<div class="gfsc-hint" style="margin:6px 0 14px;">' +
-        "Yes and Maybe get the email \u2014 " + (c.no === 1 ? "the 1 who" : "the " +
-        c.no + " who") + " said no " + (c.no === 1 ? "is" : "are") +
-        " left alone.</div>" : "") +
-      '<p style="margin:0 0 14px;font-size:0.9rem;line-height:1.6;">' +
-      "This turns the showcase into a real gig. Everyone who said " +
-      "<strong>yes</strong> or <strong>maybe</strong> gets an email with the " +
-      "venue, the address, the date and the time — and the same " +
-      "yes / maybe / no buttons, so you find out who is still in now that " +
-      "there is somewhere to go. People who said they couldn't make it are " +
-      "left alone.</p>" +
+      /* The headcount stays at the top. Rebuilding this dialog around the
+         roster dropped it, and `test_both_outgoing_dialogs_show_the_headcount`
+         caught it: these are the numbers the artist is about to quote to a
+         room or mail, and they should see them before either. */
+      (sc.tally ? tallyHtml(sc.tally) + '<div style="height:12px;"></div>' : "") +
+      '<p style="margin:0 0 12px;font-size:0.9rem;line-height:1.6;">' +
+      "This turns the showcase into a real gig. The people you tick below " +
+      "get an email with the venue, the address, the date and the time " +
+      "\u2014 and the same yes / maybe / no buttons, so you find out who " +
+      "is still in now that there is somewhere to go.</p>" +
+      '<div id="gfsc-annwrap">' + (ANN.data ? annHtml() : "") + "</div>" +
 
       field("gfsc-venue", "Venue Name", "The Mint",
             { required: true, maxlength: 160 }) +
@@ -498,7 +637,8 @@
       '<div class="gfsc-err" id="gfsc-err"></div>',
       [
         { text: "Cancel", style: "ghost" },
-        { text: "Confirm & Tell Everyone", style: "primary", onClick: async function () {
+        { text: "Confirm & Tell Everyone", style: "primary",
+          id: "gfsc-ann-send", onClick: async function () {
             if (!val("gfsc-venue")) {
               return fail("gfsc-err", "Which venue? Your people need a name.");
             }
@@ -514,7 +654,13 @@
                   address: val("gfsc-address"),
                   city: val("gfsc-city"),
                   state: val("gfsc-state"),
-                  message: ($("gfsc-message") || {}).value || ""
+                  message: ($("gfsc-message") || {}).value || "",
+                  audience: ANN.audience,
+                  /* Only when the roster loaded. Sending [] because the
+                     fetch failed would tell nobody while looking like it
+                     worked; omitting it lets the server mail its own
+                     pool, which is what this did before the roster. */
+                  emails: ANN.data ? annTicked() : undefined
                 });
               if (window.closeAllModals) window.closeAllModals();
               window.showSuccessModal("Locked In",
@@ -533,6 +679,17 @@
       // so a routine form came up in the red error livery.
       { size: "md", tone: "" }
     );
+
+    /* The roster, redrawn in place when the pool changes. The venue,
+       address and half-written message are untouched: they live in other
+       nodes, and re-rendering the whole dialog would lose them. */
+    var redrawAnn = function () {
+      var wrap = $("gfsc-annwrap");
+      if (!wrap || !ANN.data) return;
+      wrap.innerHTML = annHtml();
+      annWire(redrawAnn);
+    };
+    if (ANN.data) annWire(redrawAnn);
 
     /* Keep rewriting the announcement until the artist types in it.
        A flag, not a value comparison: someone who deletes a word has

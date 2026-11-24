@@ -3710,3 +3710,389 @@ def test_the_showcases_page_sends_the_act_on_every_call():
         assert needed in res.stdout, (
             "the suite no longer covers %r:\n%s" % (needed, res.stdout))
     assert "ALL PASS" in res.stdout, res.stdout
+
+
+# ── who "We Got A Venue" tells ───────────────────────────────────────────
+#
+# 2026-11-24, the owner: *"we got a venu button, who does this message go
+# out to? we need to be clear, i think we should list all the people that
+# responded and will receive this message...but, at the same time, the
+# artist is announcing a gig, so wouldnt they want everyone to be told?
+# so we should have the option for them to choose everyone on the list
+# not just yes and maybe reaponses"*
+#
+# It went to `showcase_rsvps` where answer IN ('yes','maybe'), and nobody
+# else -- so somebody on the artist's list who never replied heard
+# nothing, and the dialog's own blurb was the only statement of that.
+#
+# Two pools now: `replied` (the old behavior, still the default) and
+# `everyone` (the whole list plus anyone who replied, a no included).
+#
+# And a bug the reading turned up: that query never consulted the
+# unsubscribe flag, which lives on `artist_contacts`. So somebody who said
+# yes and then used the unsubscribe link still got this email -- after a
+# page that told them "You won't hear from this artist again."
+
+def _showcase_with_people(db, artist, rsvps=(), extra_contacts=()):
+    """A showcase, some replies, and some list-only contacts."""
+    from backend.routes import showcases as sc
+    row = mk(db, artist["user"])
+    for email in extra_contacts:
+        sc.add_contacts(request=None, payload={"contacts": email},
+                        artist_id=artist["artist_id"], user=artist["user"], db=db)
+    for email, answer in rsvps:
+        sc.public_rsvp(slug=row["slug"], request=None,
+                       payload={"email": email, "answer": answer,
+                                "name": email.split("@")[0]}, db=db)
+    return row
+
+
+def test_replied_is_yes_and_maybe_only(db, artists):
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = _showcase_with_people(
+        db, a,
+        rsvps=[("y@example.com", "yes"), ("m@example.com", "maybe"),
+               ("n@example.com", "no")],
+        extra_contacts=["quiet@example.com"])
+    people = vp.announce_recipients(db, a["artist_id"], row["id"], "replied")
+    assert sorted(p["email"] for p in people) \
+        == ["m@example.com", "y@example.com"]
+
+
+def test_everyone_is_the_list_plus_every_reply(db, artists):
+    """The owner's ask. A no IS included here -- it is an announcement, and
+    the dialog shows each person's answer beside their name, so nobody is
+    told something about this list that it does not say."""
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = _showcase_with_people(
+        db, a,
+        rsvps=[("y@example.com", "yes"), ("n@example.com", "no")],
+        extra_contacts=["quiet@example.com"])
+    people = vp.announce_recipients(db, a["artist_id"], row["id"], "everyone")
+    assert sorted(p["email"] for p in people) \
+        == ["n@example.com", "quiet@example.com", "y@example.com"]
+
+
+def test_each_person_carries_their_answer(db, artists):
+    """What makes the list worth showing: "will this person be told, and
+    what did they say" in one row."""
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = _showcase_with_people(
+        db, a,
+        rsvps=[("y@example.com", "yes"), ("m@example.com", "maybe"),
+               ("n@example.com", "no")],
+        extra_contacts=["quiet@example.com"])
+    got = {p["email"]: p["answer"] for p in
+           vp.announce_recipients(db, a["artist_id"], row["id"], "everyone")}
+    assert got == {"y@example.com": "yes", "m@example.com": "maybe",
+                   "n@example.com": "no", "quiet@example.com": ""}
+
+
+def test_an_unsubscribed_yes_is_listed_and_not_mailable(db, artists):
+    """The bug. They said yes, then unsubscribed; the old query read
+    showcase_rsvps alone and mailed them anyway.
+
+    Listed rather than dropped, per the owner's rule on the ask dialog --
+    'everyone is here' has to be literally true, with the reason."""
+    from backend.services import artist_contacts as ac
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = _showcase_with_people(db, a, rsvps=[("y@example.com", "yes"),
+                                              ("ok@example.com", "yes")])
+    ac.unsubscribe(db, a["artist_id"], "y@example.com")
+
+    people = vp.announce_recipients(db, a["artist_id"], row["id"], "replied")
+    blocked = {p["email"]: p["blocked"] for p in people}
+    assert blocked["y@example.com"] == "unsubscribed"
+    assert blocked["ok@example.com"] == ""
+    assert [p["email"] for p in vp.announce_mailable(people)] \
+        == ["ok@example.com"]
+
+
+def test_a_bounced_address_says_so_too(db, artists):
+    from backend.services import artist_contacts as ac
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = _showcase_with_people(db, a, rsvps=[("b@example.com", "maybe")])
+    ac.mark_bounced(db, a["artist_id"], "b@example.com")
+    people = vp.announce_recipients(db, a["artist_id"], row["id"], "replied")
+    assert [p["blocked"] for p in people] == ["bounced"]
+    assert vp.announce_mailable(people) == []
+
+
+def test_a_reply_with_no_contact_row_is_still_told(db, artists):
+    """Built as a UNION for this: one such row exists in production, from
+    before `upsert_from_rsvp` was wired in. Reading `artist_contacts`
+    alone would have quietly shrunk an audience this already had."""
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = _showcase_with_people(db, a, rsvps=[("orphan@example.com", "yes")])
+    db.execute(text("DELETE FROM artist_contacts WHERE artist_id = :a"),
+               {"a": a["artist_id"]})
+    db.commit()
+    people = vp.announce_recipients(db, a["artist_id"], row["id"], "replied")
+    assert [p["email"] for p in people] == ["orphan@example.com"]
+    assert vp.announce_mailable(people), "the orphan must still be mailable"
+
+
+def test_an_optout_is_recorded_even_with_no_row_to_flag(db, artists):
+    """Otherwise the promise on the unsubscribe page is not kept: the
+    UPDATE matched nothing and the opt-out was stored nowhere."""
+    from backend.services import artist_contacts as ac
+    a = artists[0]
+    ac.unsubscribe(db, a["artist_id"], "stranger@example.com")
+    got = db.execute(
+        text("""SELECT unsubscribed_at, unsubscribe_reason, source
+                  FROM artist_contacts
+                 WHERE artist_id = :a AND email = 'stranger@example.com'"""),
+        {"a": a["artist_id"]}).mappings().first()
+    assert got is not None, "the opt-out was accepted and stored nowhere"
+    assert got["unsubscribed_at"]
+    assert ac.mailable_contacts(db, a["artist_id"]) == []
+
+
+def test_the_announcement_goes_to_the_chosen_pool(db, artists, outbox):
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = _showcase_with_people(
+        db, a, rsvps=[("y@example.com", "yes"), ("n@example.com", "no")],
+        extra_contacts=["quiet@example.com"])
+    out = vp.announce_venue(db, a["artist_id"], row["id"], venue_name="The Mint",
+                            address="6010 W Pico", audience="everyone",
+                            sender=outbox)
+    assert out["recipients"] == 3, out
+    assert sorted(m["to"] for m in outbox.sent) \
+        == ["n@example.com", "quiet@example.com", "y@example.com"]
+
+
+def test_the_default_pool_is_unchanged(db, artists, outbox):
+    """The positive control: no `audience` behaves exactly as before."""
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = _showcase_with_people(
+        db, a, rsvps=[("y@example.com", "yes"), ("n@example.com", "no")],
+        extra_contacts=["quiet@example.com"])
+    vp.announce_venue(db, a["artist_id"], row["id"], venue_name="The Mint",
+                      address="6010 W Pico", sender=outbox)
+    assert [m["to"] for m in outbox.sent] == ["y@example.com"]
+
+
+def test_unticking_narrows_the_send(db, artists, outbox):
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = _showcase_with_people(
+        db, a, rsvps=[("y@example.com", "yes"), ("m@example.com", "maybe")])
+    vp.announce_venue(db, a["artist_id"], row["id"], venue_name="The Mint",
+                      address="6010 W Pico", emails=["y@example.com"],
+                      sender=outbox)
+    assert [m["to"] for m in outbox.sent] == ["y@example.com"]
+
+
+def test_a_posted_address_cannot_borrow_the_artists_name(db, artists, outbox):
+    """`emails` narrows the pool; it is never the pool. Trusting it would
+    let a crafted request send mail from this artist to anybody."""
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = _showcase_with_people(db, a, rsvps=[("y@example.com", "yes")])
+    with pytest.raises(ValueError, match="Nobody to tell"):
+        vp.announce_venue(db, a["artist_id"], row["id"], venue_name="The Mint",
+                          address="6010 W Pico",
+                          emails=["victim@elsewhere.com"], sender=outbox)
+    assert outbox.sent == []
+
+
+def test_unticking_everybody_still_locks_the_venue_in(db, artists, outbox):
+    """A venue is locked in whether or not anybody is told, so the dialog
+    does not disable the button -- but the SERVICE must not then mail the
+    whole pool because the list came in empty."""
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = _showcase_with_people(db, a, rsvps=[("y@example.com", "yes")])
+    with pytest.raises(ValueError, match="Nobody to tell"):
+        vp.announce_venue(db, a["artist_id"], row["id"], venue_name="The Mint",
+                          address="6010 W Pico", emails=[], sender=outbox)
+    assert outbox.sent == []
+    # ...and the refusal happened before any mail, not after some of it.
+    assert db.execute(
+        text("SELECT status FROM artist_showcases WHERE id = :i"),
+        {"i": row["id"]}).scalar() == "confirmed"
+
+
+def test_the_preview_hands_the_dialog_both_pools(db, artists):
+    from backend.routes import showcases as sc
+    a = artists[0]
+    row = _showcase_with_people(
+        db, a, rsvps=[("y@example.com", "yes"), ("n@example.com", "no")],
+        extra_contacts=["quiet@example.com"])
+    pre = sc.announce_preview(showcase_id=row["id"], user=a["user"], db=db)
+    assert pre["replied"]["count"] == 1
+    assert pre["everyone"]["count"] == 3
+    assert len(pre["everyone"]["people"]) == 3
+    # The count is what would be MAILED; the list is everyone, flagged.
+    assert pre["replied"]["blocked"] == 0
+
+
+def test_the_preview_count_is_the_mailable_count_not_the_row_count(
+        db, artists):
+    """The number on the radio and the rows under it describe different
+    things on purpose, and the dialog says which: the count is who gets
+    the email, the list is everyone with a reason."""
+    from backend.routes import showcases as sc
+    from backend.services import artist_contacts as ac
+    a = artists[0]
+    row = _showcase_with_people(
+        db, a, rsvps=[("y@example.com", "yes"), ("gone@example.com", "yes")])
+    ac.unsubscribe(db, a["artist_id"], "gone@example.com")
+    pre = sc.announce_preview(showcase_id=row["id"], user=a["user"], db=db)
+    assert pre["replied"]["count"] == 1
+    assert len(pre["replied"]["people"]) == 2
+    assert pre["replied"]["blocked"] == 1
+
+
+def test_an_announcement_is_not_throttled_by_a_recent_blast(db, artists,
+                                                            outbox, monkeypatch):
+    """Deliberately NOT artist_blast.check_allowed: that refuses a send
+    within ten minutes of the last, and ten minutes after asking the list
+    is exactly when a venue says yes."""
+    from backend.services import artist_blast as ab
+    from backend.services import venue_pitch as vp
+    from backend.utils import utcnow_naive
+    a = artists[0]
+    row = _showcase_with_people(db, a, rsvps=[("y@example.com", "yes")])
+    monkeypatch.setattr(ab, "last_blast_at",
+                        lambda *x: utcnow_naive().strftime("%Y-%m-%d %H:%M:%S"))
+    vp.announce_venue(db, a["artist_id"], row["id"], venue_name="The Mint",
+                      address="6010 W Pico", sender=outbox)
+    assert [m["to"] for m in outbox.sent] == ["y@example.com"]
+
+
+def test_the_daily_cap_still_applies(db, artists, outbox, monkeypatch):
+    """`everyone` can now mean the whole list, where this was once bounded
+    by however many people had replied."""
+    from backend.services import artist_blast as ab
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = _showcase_with_people(db, a, rsvps=[("y@example.com", "yes")])
+    monkeypatch.setattr(ab, "sent_today", lambda *x: ab.MAX_PER_DAY)
+    with pytest.raises(ValueError, match="daily limit"):
+        vp.announce_venue(db, a["artist_id"], row["id"], venue_name="The Mint",
+                          address="6010 W Pico", sender=outbox)
+    assert outbox.sent == []
+
+
+def test_the_announcement_dialog_names_who_hears_it():
+    """Drives the real showcase-actions.js in jsdom.
+
+    The server half above is two pools and a suppression filter. What only
+    exists in the browser is the thing the owner actually asked for -- the
+    PEOPLE, by name, with their answer, and the ones who cannot be mailed
+    shown greyed with the reason instead of being left out of a list that
+    claims to be everyone.
+    """
+    if not shutil.which("node"):
+        pytest.skip("node not available")
+    script = os.path.join(ROOT_DIR, "tests", "js",
+                          "who_hears_we_got_a_venue.js")
+    res = subprocess.run(["node", script], capture_output=True, text=True,
+                         timeout=120, cwd=ROOT_DIR)
+    assert res.returncode == 0, res.stdout + res.stderr
+    for needed in ("three rows for the repliers",
+                   "yes is marked yes",
+                   "the unsubscribed person is still listed",
+                   "saying why",
+                   "and not tickable",
+                   "said yes or maybe shows 2",
+                   "everyone on my list shows 4",
+                   "five rows now",
+                   "the no is there, marked as a no",
+                   "no second request -- both pools came in one payload",
+                   "the message survives",
+                   "the button says nobody",
+                   "and is still pressable -- the venue locks in either way",
+                   "but never the unsubscribed one",
+                   "it names the pool",
+                   "only the one still ticked",
+                   "sending NO emails list, so the server mails its own pool"):
+        assert needed in res.stdout, (
+            "the suite no longer covers %r:\n%s" % (needed, res.stdout))
+    assert "ALL PASS" in res.stdout, res.stdout
+
+
+def test_the_endpoint_passes_the_chosen_pool_through(db, artists, monkeypatch):
+    """The seam, not the service.
+
+    A mutant that made the endpoint ignore `audience` and always announce
+    to the repliers SURVIVED the first version of these tests: the Python
+    ones called `venue_pitch.announce_venue` directly and the browser one
+    only checked what was POSTED, so nothing covered the inch between
+    them. That is the same gap that cost three rounds of reporting earlier
+    today -- `/api/showcases` took an `artist_id` that no caller passed --
+    so this drives the route function with the real service underneath and
+    only the transport replaced.
+    """
+    from backend.routes import showcases as sc
+    import backend.scheduler as _sched
+
+    a = artists[0]
+    row = _showcase_with_people(
+        db, a, rsvps=[("y@example.com", "yes"), ("n@example.com", "no")],
+        extra_contacts=["quiet@example.com"])
+
+    got = []
+    monkeypatch.setattr(_sched, "send_email",
+                        lambda cfg, to, subj, html, **kw: got.append(to) or True)
+
+    sc.announce_venue(
+        showcase_id=row["id"], request=None,
+        payload={"venue_name": "The Mint", "address": "6010 W Pico",
+                 "audience": "everyone"},
+        user=a["user"], db=db)
+    assert sorted(got) == ["n@example.com", "quiet@example.com",
+                           "y@example.com"], got
+
+
+def test_the_endpoint_defaults_to_the_repliers(db, artists, monkeypatch):
+    """And the positive control for the same seam: no `audience` in the
+    payload must still mean yes-and-maybe, or every existing caller
+    quietly starts mailing the whole list."""
+    from backend.routes import showcases as sc
+    import backend.scheduler as _sched
+
+    a = artists[0]
+    row = _showcase_with_people(
+        db, a, rsvps=[("y@example.com", "yes"), ("n@example.com", "no")],
+        extra_contacts=["quiet@example.com"])
+
+    got = []
+    monkeypatch.setattr(_sched, "send_email",
+                        lambda cfg, to, subj, html, **kw: got.append(to) or True)
+
+    sc.announce_venue(
+        showcase_id=row["id"], request=None,
+        payload={"venue_name": "The Mint", "address": "6010 W Pico"},
+        user=a["user"], db=db)
+    assert got == ["y@example.com"], got
+
+
+def test_the_endpoint_passes_the_ticks_through(db, artists, monkeypatch):
+    """Same seam, the other parameter."""
+    from backend.routes import showcases as sc
+    import backend.scheduler as _sched
+
+    a = artists[0]
+    row = _showcase_with_people(
+        db, a, rsvps=[("y@example.com", "yes"), ("m@example.com", "maybe")])
+
+    got = []
+    monkeypatch.setattr(_sched, "send_email",
+                        lambda cfg, to, subj, html, **kw: got.append(to) or True)
+
+    sc.announce_venue(
+        showcase_id=row["id"], request=None,
+        payload={"venue_name": "The Mint", "address": "6010 W Pico",
+                 "emails": ["m@example.com"]},
+        user=a["user"], db=db)
+    assert got == ["m@example.com"], got

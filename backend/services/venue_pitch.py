@@ -548,14 +548,147 @@ Sent with <a href="https://gigsfill.com" style="color:#9ca3af;text-decoration:no
 </td></tr></tbody></table>"""
 
 
+# ──────────────────────────────────────────────────────────────────────
+# Who the announcement reaches
+# ──────────────────────────────────────────────────────────────────────
+
+ANNOUNCE_AUDIENCES = ("replied", "everyone")
+
+
+def announce_recipients(db, artist_id, showcase_id, audience="replied"):
+    """Everyone this announcement would reach, and everyone it must not.
+
+    2026-11-24, the owner: *"we got a venu button, who does this message
+    go out to? we need to be clear, i think we should list all the people
+    that responded and will receive this message...but, at the same time,
+    the artist is announcing a gig, so wouldnt they want everyone to be
+    told? so we should have the option for them to choose everyone on the
+    list not just yes and maybe reaponses"*
+
+    Two pools, because an **announcement** is not a repeated ask:
+
+      ``replied``   -- said yes or maybe. What this always did.
+      ``everyone``  -- every address this artist has in connection with
+                       this showcase: the whole email list plus anyone
+                       who replied, including a no.
+
+    Returned WHOLE, suppressed people included and flagged, never
+    silently dropped -- the owner's rule from the ask dialog (2026-11-23):
+    *"Show the non-matching acts, greyed and unticked, with the reason...
+    That way 'everyone is here' is literally true, and you learn why
+    someone can't be asked rather than wondering where they went."*
+    Callers mail ``[p for p in ... if not p["blocked"]]``.
+
+    **The suppression check is the bug fix.** This path used to read
+    `showcase_rsvps` alone, and the unsubscribe flag lives on
+    `artist_contacts`, so somebody who said yes and then used the
+    unsubscribe link still got this email -- after a page that told them
+    *"You won't hear from this artist again."*
+
+    Built as a UNION rather than from `artist_contacts` alone, because an
+    RSVP with no contact row exists in the data (one, from before
+    `upsert_from_rsvp` was wired in). Reading contacts only would have
+    quietly shrunk the audience this already had.
+    """
+    audience = audience if audience in ANNOUNCE_AUDIENCES else "replied"
+    from backend.services import artist_contacts as _ac
+
+    people = {}      # normalised email -> row
+
+    def put(email, name, **kw):
+        key = _ac.normalise_email(email)
+        if not key:
+            return None
+        row = people.setdefault(key, {
+            "email": key, "name": "", "answer": "", "blocked": "",
+            "on_list": False})
+        if name and not row["name"]:
+            row["name"] = str(name).strip()
+        row.update(kw)
+        return row
+
+    for r in db.execute(
+            text("""SELECT email, name FROM artist_contacts
+                     WHERE artist_id = :a AND deleted_at IS NULL
+                       AND email IS NOT NULL AND email != ''
+                     ORDER BY id"""), {"a": artist_id}).mappings():
+        put(r["email"], r["name"], on_list=True)
+
+    for r in db.execute(
+            text("""SELECT email, name, answer FROM showcase_rsvps
+                     WHERE showcase_id = :s
+                       AND email IS NOT NULL AND email != ''
+                     ORDER BY id"""), {"s": showcase_id}).mappings():
+        put(r["email"], r["name"], answer=(r["answer"] or ""))
+
+    # Why each one cannot be mailed, read from the contact row -- the only
+    # place an opt-out is recorded.
+    for r in db.execute(
+            text("""SELECT email, unsubscribed_at, bounced FROM artist_contacts
+                     WHERE artist_id = :a"""), {"a": artist_id}).mappings():
+        row = people.get(_ac.normalise_email(r["email"]))
+        if not row:
+            continue
+        if r["unsubscribed_at"]:
+            row["blocked"] = "unsubscribed"
+        elif r["bounced"]:
+            row["blocked"] = "bounced"
+
+    out = list(people.values())
+    if audience == "replied":
+        out = [p for p in out if p["answer"] in ("yes", "maybe")]
+    # Answered first, then the rest -- the people who put their hand up
+    # are the ones the artist is looking for in this list.
+    rank = {"yes": 0, "maybe": 1, "no": 2, "": 3}
+    out.sort(key=lambda p: (rank.get(p["answer"], 3),
+                            (p["name"] or p["email"]).lower()))
+    return out
+
+
+def announce_mailable(people):
+    return [p for p in people if not p["blocked"]]
+
+
+def check_announce_allowed(db, artist_id, count):
+    """Returns a refusal string, or None.
+
+    The per-send and per-day caps, because `everyone` can now mean the
+    whole list where this was once bounded by however many people had
+    replied. Deliberately NOT `artist_blast.check_allowed`: that one also
+    refuses a send within ten minutes of the last, and ten minutes after
+    asking the list is exactly when a venue says yes. Throttling the one
+    email the artist most needs to send, to prevent a double-send of a
+    thing that can only be announced once, is the wrong trade.
+    """
+    from backend.services import artist_blast as _ab
+    if count <= 0:
+        return ("Nobody to tell. Everyone who could hear about this has "
+                "unsubscribed, or nobody has replied yet.")
+    if count > _ab.MAX_PER_SEND:
+        return f"That's more than {_ab.MAX_PER_SEND:,} people in one send."
+    already = _ab.sent_today(db, artist_id)
+    if already + count > _ab.MAX_PER_DAY:
+        return (f"You've emailed {already:,} people in the last 24 hours. "
+                f"The daily limit is {_ab.MAX_PER_DAY:,}.")
+    return None
+
+
 def announce_venue(db, artist_id, showcase_id, venue_name, message=None,
                    address=None, city=None, state=None,
-                   base_url="https://gigsfill.com", sender=None):
-    """Lock in the room and tell everyone who said yes or maybe.
+                   base_url="https://gigsfill.com", sender=None,
+                   audience="replied", emails=None):
+    """Lock in the room and tell the people the artist chose.
 
-    Only yes and maybe: someone who said they could not make it has not
-    asked for a follow-up, and mailing them anyway is how a band's own
-    list turns into a list people leave.
+    `audience` is `"replied"` (said yes or maybe -- the default, and what
+    this always did) or `"everyone"` (the whole email list plus anyone who
+    replied). `emails` narrows that pool to the ones still ticked in the
+    dialog; it is INTERSECTED with the resolved pool and never trusted as
+    the list itself, or a posted address would borrow the artist's From.
+
+    Whoever has unsubscribed or bounced is dropped on both paths. That is
+    a fix, not a refinement: this read `showcase_rsvps` alone and the
+    unsubscribe flag lives on `artist_contacts`, so somebody who said yes
+    and then used the unsubscribe link still got this email.
 
     The venue, street, town and state are WRITTEN to the showcase row
     before the emails render, so the details block in the mail and the
@@ -597,11 +730,16 @@ def announce_venue(db, artist_id, showcase_id, venue_name, message=None,
         text("SELECT * FROM artist_showcases WHERE id = :i"),
         {"i": showcase_id}).mappings().first()
 
-    people = db.execute(
-        text("""SELECT name, email FROM showcase_rsvps
-                 WHERE showcase_id = :s AND answer IN ('yes', 'maybe')
-                 ORDER BY id"""),
-        {"s": showcase_id}).mappings().all()
+    pool = announce_recipients(db, artist_id, showcase_id, audience)
+    people = announce_mailable(pool)
+    if emails is not None:
+        from backend.services import artist_contacts as _ac
+        want = {_ac.normalise_email(e) for e in emails if e}
+        people = [p for p in people if p["email"] in want]
+
+    refusal = check_announce_allowed(db, artist_id, len(people))
+    if refusal:
+        raise ValueError(refusal)
 
     artist_name = db.execute(
         text("SELECT name FROM artists WHERE id = :a"), {"a": artist_id}
