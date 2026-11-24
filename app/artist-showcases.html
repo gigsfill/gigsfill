@@ -20,7 +20,7 @@
      gig modal on the calendar. Both degrade to plain text if absent. -->
 <script src="/app/static/js/us-states.js"></script>
 <script src="/app/static/js/city-autocomplete.js"></script>
-<script src="/app/static/js/showcase-actions.js?v=8"></script>
+<script src="/app/static/js/showcase-actions.js?v=9"></script>
 <!-- Branded tooltips. Every other app page loads this; without it the
      title= attributes on this page drew the browser's own white box. -->
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
@@ -374,18 +374,20 @@
 
       '<div class="sh-actions">' +
         (closed ? "" :
-          '<button class="sh-btn small" title="Send your saved list the ask, ' +
-          'prefilled with what you sent last time." onclick="shBlast(' + s.id + ')">' +
-          "Email My List" + (state.mailable ? " (" + state.mailable + ")" : "") + "</button>") +
+          '<button class="sh-btn small" title="Step one: send your saved list the ' +
+          'ask, prefilled with what you sent last time. The replies are the ' +
+          'headcount you pitch with." onclick="shBlast(' + s.id + ')">' +
+          "1. Email My List" + (state.mailable ? " (" + state.mailable + ")" : "") + "</button>") +
         (s.status === "confirmed" ? "" :
           '<button class="sh-btn small" style="background:#1a1a2e;border:1px solid ' +
-          'rgba(139,92,246,0.5);color:#a78bfa;" title="Email a venue&#39;s booker ' +
-          'with these numbers. You type one address; we write the pitch." ' +
-          'onclick="shPitchVenue(' + s.id + ')">Email A Venue</button>' +
+          'rgba(139,92,246,0.5);color:#a78bfa;" title="Step two: email a venue&#39;s ' +
+          'booker these numbers. You type one address; we write the pitch, and they ' +
+          'can answer yes or no from the email." ' +
+          'onclick="shPitchVenue(' + s.id + ')">2. Email A Venue</button>' +
           '<button class="sh-btn ghost small" style="color:#34d399;' +
-          'border-color:rgba(52,211,153,0.4);" title="A room said yes. Puts the ' +
-          'venue on the gig and tells everyone who said yes or maybe." ' +
-          'onclick="shLockIn(' + s.id + ')">We Got A Venue</button>') +
+          'border-color:rgba(52,211,153,0.4);" title="Step three: a room said yes. ' +
+          'Puts the venue on the gig and tells everyone who said yes or maybe." ' +
+          'onclick="shLockIn(' + s.id + ')">3. We Got A Venue</button>') +
         '<button class="sh-btn ghost small" title="Everyone who answered, and ' +
         'what they said." onclick="shWho(' + s.id + ')">Who Replied</button>' +
         '<button class="sh-btn ghost small" title="Delete the page and its ' +

@@ -32,6 +32,8 @@
 
   // Variables available per template key
   const TEMPLATE_VARS = {
+    showcase_pitch_reply_yes:          '{{artist_name}}, {{venue_name}}, {{venue_email}}, {{date}}, {{slot_times}}, {{yes_count}}, {{note}}, {{showcases_url}}, {{artist_type}}, {{band_formats}}, {{repertoire}}',
+    showcase_pitch_reply_no:           '{{artist_name}}, {{venue_name}}, {{venue_email}}, {{date}}, {{slot_times}}, {{yes_count}}, {{note}}, {{showcases_url}}, {{artist_type}}, {{band_formats}}, {{repertoire}}',
     artist_gig_booked:                 '{{artist_name}}, {{venue_name}}, {{gig_date}}, {{gig_time}}, {{gig_pay}}, {{city}}, {{state}}',
     artist_gig_cancelled:              '{{artist_name}}, {{venue_name}}, {{gig_date}}, {{gig_time}}, {{city}}, {{state}}',
     artist_preferred_request:          '{{artist_name}}, {{venue_name}}, {{#venue_books}}/{{#artist_books}} sections',

@@ -416,25 +416,27 @@
       // Buttons, not links dressed as buttons, and each says what it does
       // on hover: "Manage" and "Open Page" are not self-explanatory.
       '<div style="display:flex;gap:7px;flex-wrap:wrap;">' +
-        // The two actions a headcount exists FOR, first.
+        // 2026-11-24: the three steps, numbered, in the order they run --
+        // and in the SAME order as artist-showcases.html, which listed
+        // them differently. Asking the list is step one because the
+        // headcount is what the pitch is made of; this page used to lead
+        // with the pitch. The dialog remembers who was picked last time.
+        '<button class="btn ghost sc-act" ' +
+          'title="Step one: send the ask \u2014 to everyone, or to the people ' +
+          'you pick. It opens with whoever you chose last time already ticked. ' +
+          'The replies are the headcount you pitch with." ' +
+          'onclick="window.emailShowcaseList(' + sc.id + ')">1. Email My List</button>' +
         (sc.status === 'confirmed' ? '' :
           '<button class="btn primary sc-act" ' +
-            'title="Email a venue&#39;s booker with these numbers. You type one ' +
-            'address; we write the pitch and send it with your name on it." ' +
-            'onclick="window.pitchVenue(' + sc.id + ')">Email A Venue</button>' +
+            'title="Step two: email a venue&#39;s booker these numbers. You type ' +
+            'one address; we write the pitch and send it with your name on it, ' +
+            'and they can answer yes or no from the email." ' +
+            'onclick="window.pitchVenue(' + sc.id + ')">2. Email A Venue</button>' +
           '<button class="btn ghost sc-act" style="color:#34d399 !important;' +
             'border-color:rgba(52,211,153,0.4) !important;" ' +
-            'title="A room said yes. Puts the venue on this gig and emails ' +
-            'everyone who said yes or maybe with the details." ' +
-            'onclick="window.lockInVenue(' + sc.id + ')">We Got A Venue</button>') +
-        // Asking more people is how the number grows, and until now the
-        // only way back to it was the Showcases page -- "go back and edit
-        // the gig and choose this option again" had nowhere to happen.
-        // The dialog remembers who was picked last time.
-        '<button class="btn ghost sc-act" ' +
-          'title="Send the ask again \u2014 to everyone, or to the people you ' +
-          'pick. It opens with whoever you chose last time already ticked." ' +
-          'onclick="window.emailShowcaseList(' + sc.id + ')">Email My List</button>' +
+            'title="Step three: a room said yes. Puts the venue on this gig and ' +
+            'emails everyone who said yes or maybe with the details." ' +
+            'onclick="window.lockInVenue(' + sc.id + ')">3. We Got A Venue</button>') +
         '<button class="btn ghost sc-act" ' +
           'title="Copy the link to share: ' + esc(url) + '" ' +
           'onclick="window.copyShowcaseLink(&quot;' + esc(url) + '&quot;, this)">Copy Link</button>' +

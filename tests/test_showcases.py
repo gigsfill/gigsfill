@@ -17,11 +17,15 @@ The rules under test, in order of what they would cost to get wrong:
      venue gets told the wrong number.
 """
 import os
+import shutil
+import subprocess
 import tempfile
 import uuid
 from pathlib import Path
 
 import pytest
+
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 from fastapi import HTTPException
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
@@ -914,7 +918,12 @@ def test_the_pitch_carries_the_numbers_and_the_night(db, artists, outbox):
     assert "6</strong> counting the people they" in html   # party sizes
     assert "1</strong> said maybe" in html
     assert "7:00 PM – 10:00 PM" in html
-    assert f"/s/{row['slug']}" in html
+    # 2026-11-24: it used to carry `/s/<slug>`, the public FAN page, under
+    # a "See who's coming" button -- so the booker being pitched was one
+    # click from being counted in the headcount shown to them as evidence.
+    # The link is now this pitch's own reply page.
+    assert f"/s/{row['slug']}" not in html, "the fan RSVP link is back"
+    assert "/app/showcase-reply.html?t=" in html
     assert "Cannons" in html
 
 
@@ -2230,3 +2239,535 @@ def test_a_walkup_with_no_email_is_refused(db, artists):
                                request=None,
                                payload=dict(bad, answer="yes"), db=db)
         assert status_of(e) == 400, (bad, status_of(e))
+
+
+# ── the venue's end of a pitch ────────────────────────────────────────────
+#
+# 2026-11-24, the owner, reading a real pitch email as the booker would:
+#
+#     *"the 'See who's coming' button in email takes the venue user that
+#     the artist is trying to convince to book them, to the response page,
+#     that asks if people are coming or not. this is the wrong page...
+#     The other thing, is communication is now off GigsFill. what happens
+#     if venue user says yes, let's book you that night?"*
+#
+# It was not only the wrong page. `rsvp_url` is the public FAN page, so the
+# booker was one click from being counted in the headcount that had just
+# been shown to them as evidence -- the artist's own proof, corrupted by
+# the person they showed it to.
+
+
+def _pitch(db, artist, showcase_id, email="booker@theroom.example",
+           venue_name="The Room", ok=True):
+    """Send one pitch with the transport stubbed, and return its row."""
+    from backend.services import venue_pitch as vp
+    sent = {}
+
+    def sender(to_email, subject, body_html):
+        sent.update(to=to_email, subject=subject, html=body_html)
+        return ok
+
+    vp.send_pitch(db, artist["artist_id"], showcase_id, email,
+                  "Hi, we'd like to play.", venue_name=venue_name,
+                  contact_name="Jimbo", sender=sender,
+                  tally={"yes": {"replies": 2}})
+    row = db.execute(text("SELECT * FROM showcase_venue_pitches "
+                          "ORDER BY id DESC LIMIT 1")).mappings().first()
+    return dict(row), sent
+
+
+def test_the_pitch_email_no_longer_sends_the_booker_to_the_fan_page(db, artists):
+    """The link that was there counted the booker as an attendee."""
+    a = artists[0]
+    row = mk(db, a["user"])
+    _p, sent = _pitch(db, a, row["id"])
+    html = sent["html"]
+    assert "See who's coming" not in html
+    # The fan page is reached by slug; no form of it may appear.
+    assert row["slug"] not in html, "the pitch still carries the fan RSVP link"
+    assert "/app/showcase.html" not in html
+
+
+def test_the_pitch_email_offers_both_answers(db, artists):
+    a = artists[0]
+    row = mk(db, a["user"])
+    p, sent = _pitch(db, a, row["id"])
+    html = sent["html"]
+    assert p["reply_token"], "no token was stored"
+    assert "/app/showcase-reply.html?t=" + p["reply_token"] in html
+    assert "r=yes" in html and "r=no" in html
+    assert "Book It" in html and "Not This Time" in html
+    # Nothing is answered by the email itself.
+    assert p["reply"] is None and p["replied_at"] is None
+
+
+def test_a_pitch_that_never_sent_cannot_be_answered(db, artists):
+    """No token on a failed send: nobody received it, so there is no
+    answer to record -- and a token in the table that nothing in the world
+    holds is a loose capability."""
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"])
+    with pytest.raises(ValueError):
+        vp.send_pitch(db, a["artist_id"], row["id"], "x@y.example", "Hi",
+                      sender=lambda *_a, **_k: False, tally={})
+    p = db.execute(text("SELECT * FROM showcase_venue_pitches "
+                        "ORDER BY id DESC LIMIT 1")).mappings().first()
+    assert p["sent"] == 0
+    assert p["reply_token"] is None
+
+
+def test_the_reply_page_reads_a_pitch_by_its_token(db, artists):
+    from backend.routes import showcases as sc
+    a = artists[0]
+    row = mk(db, a["user"], city="Ventura", state="CA")
+    p, _sent = _pitch(db, a, row["id"])
+    view = sc.public_pitch_reply_view(token=p["reply_token"], request=None, db=db)
+    assert view["artist_name"] == a["name"]
+    assert view["venue_name"] == "The Room"
+    assert view["yes_count"] == 2
+    assert view["already"] is None
+    assert "Ventura" in view["town"]
+    # It discloses nothing the booker was not already emailed.
+    assert "reply_token" not in view
+
+
+def test_an_unknown_token_is_a_404(db, artists):
+    from backend.routes import showcases as sc
+    for bad in ("", "nope", "x" * 90):
+        with pytest.raises(HTTPException) as e:
+            sc.public_pitch_reply_view(token=bad, request=None, db=db)
+        assert status_of(e) == 404, bad
+
+
+def test_yes_is_recorded_and_the_artist_is_told(db, artists, monkeypatch):
+    from backend.routes import showcases as sc
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"])
+    p, _sent = _pitch(db, a, row["id"])
+
+    mailed = {}
+    monkeypatch.setattr(vp, "notify_artist_of_reply",
+                        lambda db, pitch, reply, note="": mailed.update(
+                            pitch=pitch["id"], reply=reply, note=note) or True)
+    out = sc.public_pitch_reply(token=p["reply_token"], request=None,
+                                payload={"reply": "yes"}, db=db)
+    after = db.execute(text("SELECT * FROM showcase_venue_pitches WHERE id = :i"),
+                       {"i": p["id"]}).mappings().first()
+    assert after["reply"] == "yes"
+    assert after["replied_at"], "the answer was not stamped"
+    assert mailed["reply"] == "yes" and mailed["pitch"] == p["id"]
+    assert out["already"] == "yes"
+
+
+def test_a_decline_carries_the_venues_own_note(db, artists, monkeypatch):
+    """The owner: *"have the option for the user to send a note back to
+    artist too, so it's not just a cold No."*"""
+    from backend.routes import showcases as sc
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"])
+    p, _sent = _pitch(db, a, row["id"])
+
+    seen = {}
+    monkeypatch.setattr(vp, "notify_artist_of_reply",
+                        lambda db, pitch, reply, note="": seen.update(
+                            reply=reply, note=note) or True)
+    sc.public_pitch_reply(token=p["reply_token"], request=None,
+                          payload={"reply": "no",
+                                   "note": "Nothing till March, try us then."},
+                          db=db)
+    after = db.execute(text("SELECT * FROM showcase_venue_pitches WHERE id = :i"),
+                       {"i": p["id"]}).mappings().first()
+    assert after["reply"] == "no"
+    assert after["reply_note"] == "Nothing till March, try us then."
+    assert seen["note"] == "Nothing till March, try us then.", (
+        "the artist was told no, without the reason the venue typed")
+
+
+def test_an_empty_note_is_stored_as_nothing_not_as_blank(db, artists, monkeypatch):
+    """`{{#note}}` in the template has to evaluate falsy."""
+    from backend.routes import showcases as sc
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"])
+    p, _sent = _pitch(db, a, row["id"])
+    monkeypatch.setattr(vp, "notify_artist_of_reply", lambda *_a, **_k: True)
+    sc.public_pitch_reply(token=p["reply_token"], request=None,
+                          payload={"reply": "no", "note": "   "}, db=db)
+    after = db.execute(text("SELECT reply_note FROM showcase_venue_pitches "
+                            "WHERE id = :i"), {"i": p["id"]}).mappings().first()
+    assert after["reply_note"] is None
+
+
+def test_only_yes_or_no_is_an_answer(db, artists):
+    from backend.routes import showcases as sc
+    a = artists[0]
+    row = mk(db, a["user"])
+    p, _sent = _pitch(db, a, row["id"])
+    for bad in ({}, {"reply": "maybe"}, {"reply": "YES please"}, {"reply": 1}):
+        with pytest.raises(HTTPException) as e:
+            sc.public_pitch_reply(token=p["reply_token"], request=None,
+                                  payload=bad, db=db)
+        assert status_of(e) == 400, bad
+
+
+def test_an_answer_can_be_changed_and_the_artist_hears_again(db, artists,
+                                                             monkeypatch):
+    """A misclick has no other way back to the band, which is the whole
+    complaint this endpoint answers."""
+    from backend.routes import showcases as sc
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"])
+    p, _sent = _pitch(db, a, row["id"])
+    calls = []
+    monkeypatch.setattr(vp, "notify_artist_of_reply",
+                        lambda db, pitch, reply, note="": calls.append(reply) or True)
+    sc.public_pitch_reply(token=p["reply_token"], request=None,
+                          payload={"reply": "no"}, db=db)
+    out = sc.public_pitch_reply(token=p["reply_token"], request=None,
+                               payload={"reply": "yes"}, db=db)
+    assert calls == ["no", "yes"]
+    assert out["already"] == "yes"
+
+
+def _venue(db, email, name="The Room", deleted=None, via_team=False):
+    """A venue reachable from `email`, as owner or as a team member."""
+    db.execute(text("INSERT INTO users (first_name, email, password) "
+                    "VALUES ('V', :e, 'x')"), {"e": email})
+    uid = db.execute(text("SELECT id FROM users ORDER BY id DESC LIMIT 1")).scalar()
+    owner = uid if not via_team else None
+    if owner is None:
+        db.execute(text("INSERT INTO users (first_name, email, password) "
+                        "VALUES ('Other', :e, 'x')"),
+                   {"e": f"other-{uuid.uuid4().hex[:8]}@example.com"})
+        owner = db.execute(text("SELECT id FROM users ORDER BY id DESC LIMIT 1")).scalar()
+    db.execute(text("INSERT INTO venues (user_id, venue_name, city, state, deleted_at) "
+                    "VALUES (:u, :n, 'Ventura', 'CA', :d)"),
+               {"u": owner, "n": name, "d": deleted})
+    vid = db.execute(text("SELECT id FROM venues ORDER BY id DESC LIMIT 1")).scalar()
+    if via_team:
+        db.execute(text("INSERT INTO entity_users (entity_type, entity_id, user_id, role) "
+                        "VALUES ('venue', :v, :u, 'admin')"), {"v": vid, "u": uid})
+    db.commit()
+    return vid
+
+
+def test_a_yes_from_a_gigsfill_venue_points_at_that_venue(db, artists, monkeypatch):
+    from backend.routes import showcases as sc
+    from backend.services import venue_pitch as vp
+    monkeypatch.setattr(vp, "notify_artist_of_reply", lambda *_a, **_k: True)
+    a = artists[0]
+    row = mk(db, a["user"])
+    email = f"booker-{uuid.uuid4().hex[:8]}@theroom.example"
+    vid = _venue(db, email)
+    p, _sent = _pitch(db, a, row["id"], email=email)
+    out = sc.public_pitch_reply(token=p["reply_token"], request=None,
+                               payload={"reply": "yes"}, db=db)
+    assert out["venue"] and out["venue"]["id"] == vid
+    assert out["next"]["kind"] == "venue"
+    assert f"venue_id={vid}" in out["next"]["url"]
+
+
+def test_a_team_member_counts_as_the_venue(db, artists, monkeypatch):
+    """A booker invited onto the team is as much the venue as the account
+    that created it -- the pair every other surface treats as its people."""
+    from backend.routes import showcases as sc
+    from backend.services import venue_pitch as vp
+    monkeypatch.setattr(vp, "notify_artist_of_reply", lambda *_a, **_k: True)
+    a = artists[0]
+    row = mk(db, a["user"])
+    email = f"team-{uuid.uuid4().hex[:8]}@theroom.example"
+    vid = _venue(db, email, via_team=True)
+    p, _sent = _pitch(db, a, row["id"], email=email)
+    out = sc.public_pitch_reply(token=p["reply_token"], request=None,
+                               payload={"reply": "yes"}, db=db)
+    assert out["venue"] and out["venue"]["id"] == vid, out["venue"]
+
+
+def test_a_tombstoned_venue_is_not_a_venue(db, artists, monkeypatch):
+    from backend.routes import showcases as sc
+    from backend.services import venue_pitch as vp
+    monkeypatch.setattr(vp, "notify_artist_of_reply", lambda *_a, **_k: True)
+    a = artists[0]
+    row = mk(db, a["user"])
+    email = f"gone-{uuid.uuid4().hex[:8]}@theroom.example"
+    _venue(db, email, deleted="2026-01-01 00:00:00")
+    p, _sent = _pitch(db, a, row["id"], email=email)
+    out = sc.public_pitch_reply(token=p["reply_token"], request=None,
+                               payload={"reply": "yes"}, db=db)
+    assert out["venue"] is None
+    assert out["next"]["kind"] == "signup", out["next"]
+
+
+def test_a_yes_from_a_stranger_walks_them_into_signup(db, artists, monkeypatch):
+    """The owner: *"if they don't, take them to the create venue page and
+    get them signed up."*  The pitch token rides along so the next pass
+    can pick the thread back up on the other side."""
+    from backend.routes import showcases as sc
+    from backend.services import venue_pitch as vp
+    monkeypatch.setattr(vp, "notify_artist_of_reply", lambda *_a, **_k: True)
+    a = artists[0]
+    row = mk(db, a["user"])
+    p, _sent = _pitch(db, a, row["id"],
+                      email=f"nobody-{uuid.uuid4().hex[:8]}@elsewhere.example")
+    out = sc.public_pitch_reply(token=p["reply_token"], request=None,
+                               payload={"reply": "yes"}, db=db)
+    assert out["venue"] is None
+    assert out["next"]["kind"] == "signup"
+    assert "role=venue" in out["next"]["url"]
+    assert "pitch=" + p["reply_token"] in out["next"]["url"]
+
+
+def test_a_decline_sends_nobody_anywhere(db, artists, monkeypatch):
+    """A room that passed is not a signup lead."""
+    from backend.routes import showcases as sc
+    from backend.services import venue_pitch as vp
+    monkeypatch.setattr(vp, "notify_artist_of_reply", lambda *_a, **_k: True)
+    a = artists[0]
+    row = mk(db, a["user"])
+    p, _sent = _pitch(db, a, row["id"])
+    out = sc.public_pitch_reply(token=p["reply_token"], request=None,
+                               payload={"reply": "no"}, db=db)
+    assert out["next"] is None
+
+
+def test_the_answer_survives_a_mail_failure(db, artists, monkeypatch):
+    """The venue clicked; losing that because SMTP coughed would make them
+    click again and change nothing."""
+    from backend.routes import showcases as sc
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"])
+    p, _sent = _pitch(db, a, row["id"])
+
+    def boom(*_a, **_k):
+        raise RuntimeError("smtp down")
+    monkeypatch.setattr(vp, "notify_artist_of_reply", boom)
+    out = sc.public_pitch_reply(token=p["reply_token"], request=None,
+                               payload={"reply": "yes"}, db=db)
+    after = db.execute(text("SELECT reply FROM showcase_venue_pitches "
+                            "WHERE id = :i"), {"i": p["id"]}).scalar()
+    assert after == "yes", "the answer was rolled back by a mail failure"
+    assert out["already"] == "yes"
+
+
+def test_both_replies_are_templates_admin_can_see(db, artists):
+    """The owner's standing rule: every communication to a user is a
+    template, and reachable in the admin UI."""
+    from backend.email_templates import TEMPLATES
+    for key in ("showcase_pitch_reply_yes", "showcase_pitch_reply_no"):
+        assert key in TEMPLATES, key
+        body = TEMPLATES[key]["body"]
+        assert "{{artist_name}}" in body and "{{venue_name}}" in body
+        # The branded shell, not a bare fragment.
+        assert "gigsfill-logo_light.png" in body
+    yes = TEMPLATES["showcase_pitch_reply_yes"]["body"]
+    no = TEMPLATES["showcase_pitch_reply_no"]["body"]
+    # The venue's note is optional in both, so it must be sectioned.
+    assert "{{#note}}" in yes and "{{/note}}" in yes
+    assert "{{#note}}" in no and "{{/note}}" in no
+
+
+def test_the_reply_notification_supplies_what_the_templates_declare(db, artists):
+    """A variable the body names and the sender does not supply mails as
+    literal `{{text}}` -- but only outside a section.
+
+    `{{#artist_type}}` is different in kind: an absent key makes that row
+    not render, which is the point of sectioning it, and is what an act
+    that never answered should get. So the rule is per shape: a BARE
+    `{{x}}` must be supplied; a `{{#x}}`-guarded one may be missing.
+    """
+    import re
+    from backend.email_templates import TEMPLATES
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"])
+    p, _sent = _pitch(db, a, row["id"])
+    v = vp.reply_vars(db, p, "yes", "a note")
+    for key in ("showcase_pitch_reply_yes", "showcase_pitch_reply_no"):
+        t = TEMPLATES[key]
+        text_ = t["body"] + t["subject"]
+        named = set(re.findall(r"\{\{#?/?(\w+)\}\}", text_))
+        optional = set(re.findall(r"\{\{#(\w+)\}\}", text_))
+        missing = sorted((named - optional) - set(v))
+        assert not missing, (key, missing)
+    assert v["artist_name"] == a["name"]
+    assert v["venue_name"] == "The Room"
+    assert v["yes_count"] == "2"
+
+
+def test_the_reply_names_the_act_type_when_the_act_has_answered(db, artists):
+    """The owner's rule, 2026-11-15: *"just make sure all emails contain
+    artist type and lineup for gig"*. A showcase has no `gigs` row, so
+    these come off the ACT -- and the absence above has to be a genuine
+    "not answered", not a lookup that never works.
+    """
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    db.execute(text("UPDATE artists SET artist_type = 'Live Band', "
+                    "band_formats = 'Trio,Full Band', "
+                    "repertoire = 'Covers,Originals' WHERE id = :i"),
+               {"i": a["artist_id"]})
+    db.commit()
+    row = mk(db, a["user"])
+    p, _sent = _pitch(db, a, row["id"])
+    v = vp.reply_vars(db, p, "yes")
+    assert v["artist_type"] == "Live Band"
+    assert v["band_formats"] == "Trio,Full Band"
+    # Repertoire travels with Lineup: a `{{#band_formats}}` row obliges a
+    # `{{#repertoire}}` one, and a cover band whose email says "Trio"
+    # without saying "Covers" has told the reader the less useful half.
+    assert v["repertoire"] == "Covers,Originals"
+    # And an act that has not answered leaves the rows out entirely,
+    # rather than mailing an empty label.
+    db.execute(text("UPDATE artists SET artist_type = NULL, "
+                    "band_formats = '', repertoire = NULL WHERE id = :i"),
+               {"i": a["artist_id"]})
+    db.commit()
+    v2 = vp.reply_vars(db, p, "yes")
+    for k in ("artist_type", "band_formats", "repertoire"):
+        assert k not in v2, (k, v2)
+
+
+def test_the_notifier_picks_the_template_from_the_answer(db, artists, monkeypatch):
+    """Two keys, and sending the wrong one tells the artist the opposite
+    of what the room said."""
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"])
+    p, _sent = _pitch(db, a, row["id"])
+    used = []
+
+    class FakeES:
+        def __init__(self, _db):
+            pass
+
+        def send_notification_email(self, email, uid, key, variables):
+            used.append((key, email, variables.get("note", "")))
+            return True
+
+    import backend.email_service as es
+    monkeypatch.setattr(es, "EmailService", FakeES)
+    assert vp.notify_artist_of_reply(db, p, "yes") is True
+    assert vp.notify_artist_of_reply(db, p, "no", "sorry") is True
+    assert [u[0] for u in used] == ["showcase_pitch_reply_yes",
+                                    "showcase_pitch_reply_no"]
+    assert used[1][2] == "sorry"
+
+
+def test_the_reply_page_exists_and_asks_the_server(db):
+    """The pitch email now links it, so a missing page is a dead button in
+    front of the one person the artist most wants to reach."""
+    page = (Path(__file__).resolve().parent.parent / "app"
+            / "showcase-reply.html").read_text()
+    assert "/api/public/showcase-pitch/" in page
+    # It READS the intent out of the link rather than deciding for them.
+    assert 'params.get("r")' in page
+    # Both screens exist, and each offers the other answer -- a booker who
+    # clicked the wrong button in the email has nowhere else to go.
+    assert "renderYes" in page and "renderNo" in page
+    # Each screen by its OWN label, not a count: `>= 2` passed with one of
+    # the three deleted, which is how a mutant survived this file.
+    for screen, label in (("yes", "Actually, not this time"),
+                          ("no", "Wait &mdash; yes"),
+                          ("answered", "Change my answer")):
+        assert label in page, (
+            "the %s screen no longer offers the other answer" % screen)
+    # And a link with no intent still asks, rather than assuming one.
+    assert "renderAsk" in page
+    # Answering is a POST: a link scanner prefetching the email's GET must
+    # not be able to answer for the venue.
+    assert 'method: "POST"' in page
+    assert "noindex" in page
+
+
+def test_the_same_answer_twice_does_not_mail_twice(db, artists, monkeypatch):
+    """A booker who taps YES, loses the page and taps YES again from the
+    email has told the artist nothing new -- and the rate limit would
+    allow twenty of those an hour."""
+    from backend.routes import showcases as sc
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"])
+    p, _sent = _pitch(db, a, row["id"])
+    calls = []
+    monkeypatch.setattr(vp, "notify_artist_of_reply",
+                        lambda db, pitch, reply, note="": calls.append(reply) or True)
+    for _ in range(3):
+        out = sc.public_pitch_reply(token=p["reply_token"], request=None,
+                                    payload={"reply": "yes"}, db=db)
+    assert calls == ["yes"], calls
+    # Still idempotent for the page: the answer and the response stand.
+    assert out["already"] == "yes"
+    stamped = db.execute(text("SELECT replied_at FROM showcase_venue_pitches "
+                              "WHERE id = :i"), {"i": p["id"]}).scalar()
+    assert stamped, "the repeat click left the row unstamped"
+
+
+def test_a_changed_mind_does_mail_again(db, artists, monkeypatch):
+    """The misclick this endpoint exists to allow is news."""
+    from backend.routes import showcases as sc
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"])
+    p, _sent = _pitch(db, a, row["id"])
+    calls = []
+    monkeypatch.setattr(vp, "notify_artist_of_reply",
+                        lambda db, pitch, reply, note="": calls.append(reply) or True)
+    sc.public_pitch_reply(token=p["reply_token"], request=None,
+                          payload={"reply": "no"}, db=db)
+    sc.public_pitch_reply(token=p["reply_token"], request=None,
+                          payload={"reply": "yes"}, db=db)
+    assert calls == ["no", "yes"], calls
+
+
+def test_a_second_thought_in_the_note_is_news_too(db, artists, monkeypatch):
+    """Same answer, different words -- that is the venue talking, and the
+    artist has not seen it."""
+    from backend.routes import showcases as sc
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    row = mk(db, a["user"])
+    p, _sent = _pitch(db, a, row["id"])
+    notes = []
+    monkeypatch.setattr(vp, "notify_artist_of_reply",
+                        lambda db, pitch, reply, note="": notes.append(note) or True)
+    sc.public_pitch_reply(token=p["reply_token"], request=None,
+                          payload={"reply": "no", "note": "Not this month."}, db=db)
+    sc.public_pitch_reply(token=p["reply_token"], request=None,
+                          payload={"reply": "no",
+                                   "note": "Not this month, but try March."}, db=db)
+    assert notes == ["Not this month.", "Not this month, but try March."], notes
+
+
+def test_email_my_list_can_add_people_without_leaving():
+    """Drives the real showcase-actions.js in jsdom.
+
+    The rule that matters is invisible to a grep: a pasted address counts
+    as CHOSEN. Its ids are not in the picker that was drawn a minute ago,
+    so without ticking them, typing somebody in saves them to the list and
+    then leaves them out of the send -- which looks like it worked. The
+    creation flow learned this the hard way; this is the send dialog
+    learning it once.
+    """
+    if not shutil.which("node"):
+        pytest.skip("node not available")
+    script = os.path.join(ROOT_DIR, "tests", "js",
+                          "email_my_list_can_add_people.js")
+    res = subprocess.run(["node", script], capture_output=True, text=True,
+                         timeout=120, cwd=ROOT_DIR)
+    assert res.returncode == 0, res.stdout + res.stderr
+    for needed in ("an add control exists",
+                   "it posted to the contacts API",
+                   "the pasted people are ticked",
+                   "the send carries them",
+                   "the old tick survives and the new ones join it",
+                   "and the send names nobody, so the server mails whoever is mailable",
+                   "the message survives the redraw",
+                   "it reports the server message"):
+        assert needed in res.stdout, (
+            "the suite no longer covers %r:\n%s" % (needed, res.stdout))
+    assert "ALL PASS" in res.stdout, res.stdout

@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Reply to the band – GigsFill</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <!-- Not indexed, for the reason showcase.html gives: this is one
+       artist's private pitch to one booker. -->
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="icon" type="image/svg+xml" href="/app/static/img/GIGSFILL-LOGO-BRANDMARK-FULLCOLOR.svg">
+  <link rel="icon" type="image/png" href="/app/static/img/GIGSFILL-LOGO-BRANDMARK-FULLCOLOR-SMALL.png">
+  <meta name="theme-color" content="#0f1419">
+  <link href="/app/static/css/gigsfill.css?v=14" rel="stylesheet">
+  <link href="/app/static/css/mobile.css" rel="stylesheet">
+  <style>
+    /* 2026-11-24. The venue's end of a showcase pitch.
+     *
+     * The button in the pitch email used to be "See who's coming", which
+     * pointed at the public FAN page -- so the booker being pitched was
+     * one click from being counted in the headcount that had just been
+     * shown to them as evidence. This page replaces it: two answers, and
+     * on a yes, somewhere to go.
+     *
+     * Nothing is recorded by arriving here. The email's link carries the
+     * INTENT in ?r=, and the answer is a POST from this page, because a
+     * link scanner that prefetches a GET must not be able to answer on
+     * the venue's behalf. */
+    body { background:#0f1419; }
+    .pr-wrap { max-width: 540px; margin: 0 auto; padding: 28px 18px 60px; }
+    .pr-brand { text-align:center; margin-bottom: 22px; }
+    .pr-brand img { height: 34px; width:auto; opacity:0.95; }
+    .pr-card {
+      background: linear-gradient(135deg, #1a1f2e 0%, #0f1419 100%);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 16px; padding: 28px 24px;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.4);
+    }
+    .pr-eyebrow {
+      font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase;
+      color: #8b5cf6; font-weight: 700; margin-bottom: 10px;
+    }
+    .pr-card h1 { color:#f3f4f6; font-size:1.45rem; line-height:1.3; font-weight:700; margin:0 0 14px; }
+    .pr-lede { color:#cbd5e1; font-size:0.95rem; line-height:1.65; margin:0 0 18px; }
+    .pr-facts {
+      display:flex; flex-wrap:wrap; gap:6px 18px; margin:0 0 16px;
+      padding:14px 16px; border-radius:10px;
+      background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.07);
+    }
+    .pr-facts div { color:#e5e7eb; font-size:0.9rem; }
+    .pr-facts strong { color:#fff; }
+    .pr-head {
+      margin:0 0 20px; padding:12px 16px; border-radius:0 10px 10px 0;
+      background:rgba(139,92,246,0.12); border-left:3px solid #8b5cf6;
+      color:#ddd6fe; font-size:0.9rem; line-height:1.6;
+    }
+    .pr-head span { display:block; margin-top:4px; color:#a78bfa; font-size:0.8rem; }
+    .pr-btn {
+      display:block; width:100%; padding:14px 18px; border-radius:10px;
+      border:none; cursor:pointer; font-family:inherit;
+      font-size:0.98rem; font-weight:700; color:#fff;
+    }
+    .pr-btn-yes { background:linear-gradient(135deg,#059669,#10b981); }
+    .pr-btn-no  { background:rgba(255,255,255,0.07); color:#e5e7eb; border:1px solid rgba(255,255,255,0.16); }
+    .pr-btn:disabled { opacity:0.6; cursor:default; }
+    .pr-note {
+      width:100%; box-sizing:border-box; margin:0 0 14px; padding:12px 14px;
+      border-radius:10px; background:rgba(255,255,255,0.04); color:#e5e7eb;
+      border:1px solid rgba(255,255,255,0.14); font-family:inherit;
+      font-size:0.9rem; line-height:1.55; resize:vertical;
+    }
+    .pr-label { display:block; color:#cbd5e1; font-size:0.85rem; font-weight:600; margin:0 0 7px; }
+    .pr-hint { color:#94a3b8; font-size:0.8rem; line-height:1.55; margin:0 0 16px; }
+    .pr-switch { margin-top:18px; text-align:center; }
+    .pr-switch button {
+      background:none; border:none; color:#a78bfa; cursor:pointer;
+      font-family:inherit; font-size:0.84rem; text-decoration:underline;
+    }
+    .pr-steps { margin:0 0 18px; padding:0; list-style:none; }
+    .pr-steps li {
+      color:#cbd5e1; font-size:0.9rem; line-height:1.6;
+      padding:0 0 10px 26px; position:relative;
+    }
+    .pr-steps li::before {
+      content: counter(pr-step); counter-increment: pr-step;
+      position:absolute; left:0; top:1px;
+      width:18px; height:18px; border-radius:50%;
+      background:rgba(139,92,246,0.2); color:#c4b5fd;
+      font-size:0.72rem; font-weight:700; text-align:center; line-height:18px;
+    }
+    .pr-steps { counter-reset: pr-step; }
+    .pr-err { color:#fca5a5; font-size:0.9rem; line-height:1.6; }
+    .pr-ok { color:#6ee7b7; font-size:0.88rem; line-height:1.6; margin:0 0 14px; }
+  </style>
+</head>
+<body class="dark-ui">
+  <div class="pr-wrap">
+    <div class="pr-brand">
+      <a href="https://gigsfill.com"><img src="/app/static/img/gigsfill-logo.png" alt="GigsFill"></a>
+    </div>
+    <div class="pr-card" id="prCard">
+      <div class="pr-lede">Loading&hellip;</div>
+    </div>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  var card = document.getElementById("prCard");
+  var params = new URLSearchParams(window.location.search);
+  var token = (params.get("t") || "").trim();
+  // The email's button carries the intent; it is not the answer.
+  var intent = (params.get("r") || "").trim().toLowerCase();
+  if (intent !== "yes" && intent !== "no") intent = "";
+  var data = null;
+
+  function fail(msg) {
+    card.innerHTML = '<div class="pr-eyebrow">GigsFill</div>'
+      + '<h1>This link doesn\'t work any more</h1>'
+      + '<p class="pr-err">' + esc(msg) + '</p>'
+      + '<p class="pr-hint">You can always reply straight to the band\'s email instead '
+      + '&mdash; that still reaches them.</p>';
+  }
+
+  function facts() {
+    var bits = [];
+    if (data.date_label) bits.push("<div><strong>" + esc(data.date_label) + "</strong></div>");
+    if (data.time_label) bits.push("<div>" + esc(data.time_label) + "</div>");
+    if (data.town) bits.push("<div>" + esc(data.town) + "</div>");
+    return bits.length ? '<div class="pr-facts">' + bits.join("") + "</div>" : "";
+  }
+
+  function headcount() {
+    var yes = parseInt(data.yes_count, 10) || 0;
+    if (!yes) return "";
+    return '<div class="pr-head">' + yes + " " + (yes === 1 ? "person has" : "people have")
+      + " said they would come."
+      + "<span>These are replies, not ticket sales &mdash; people telling "
+      + (yes === 1 ? "the band" : "the band") + " they intend to come.</span></div>";
+  }
+
+  function who() { return esc(data.artist_name || "The band"); }
+
+  /* ── the yes screen ─────────────────────────────────────────────── */
+  function renderYes() {
+    card.innerHTML = '<div class="pr-eyebrow">Replying to ' + who() + "</div>"
+      + "<h1>Yes &mdash; let's book " + who() + "</h1>"
+      + '<p class="pr-lede">Confirm and ' + who() + " hears straight away. "
+      + "Nothing is booked by this on its own: you and the band still agree the "
+      + "times and what the night pays.</p>"
+      + facts() + headcount()
+      + '<button class="pr-btn pr-btn-yes" id="prGo">Confirm &mdash; tell them yes</button>'
+      + '<div class="pr-switch"><button id="prFlip">Actually, not this time</button></div>';
+    document.getElementById("prGo").onclick = function () { send("yes", ""); };
+    document.getElementById("prFlip").onclick = function () { intent = "no"; renderNo(); };
+  }
+
+  /* ── the no screen ──────────────────────────────────────────────── */
+  function renderNo() {
+    card.innerHTML = '<div class="pr-eyebrow">Replying to ' + who() + "</div>"
+      + "<h1>Not this time</h1>"
+      + '<p class="pr-lede">' + who() + " will be told you can't take this date. "
+      + "If you want to say why, or point them at another night, put it here "
+      + "&mdash; it goes to them with your answer.</p>"
+      + facts()
+      + '<label class="pr-label" for="prNote">A note back (optional)</label>'
+      + '<textarea class="pr-note" id="prNote" rows="4" maxlength="2000"'
+      + ' placeholder="Nothing free until the spring, but try us again in March."></textarea>'
+      + '<button class="pr-btn pr-btn-no" id="prGo">Send my reply</button>'
+      + '<div class="pr-switch"><button id="prFlip">Wait &mdash; yes, let\'s book it</button></div>';
+    document.getElementById("prGo").onclick = function () {
+      send("no", (document.getElementById("prNote") || {}).value || "");
+    };
+    document.getElementById("prFlip").onclick = function () { intent = "yes"; renderYes(); };
+  }
+
+  /* ── pick one, when the email didn't ────────────────────────────── */
+  function renderAsk() {
+    card.innerHTML = '<div class="pr-eyebrow">Replying to ' + who() + "</div>"
+      + "<h1>Can you take this date?</h1>"
+      + '<p class="pr-lede">' + who() + " asked about the night below. Either answer "
+      + "goes straight back to them.</p>"
+      + facts() + headcount()
+      + '<button class="pr-btn pr-btn-yes" id="prYes" style="margin-bottom:10px;">'
+      + "YES &mdash; let's book it</button>"
+      + '<button class="pr-btn pr-btn-no" id="prNo">No, sorry, not this time</button>';
+    document.getElementById("prYes").onclick = function () { intent = "yes"; renderYes(); };
+    document.getElementById("prNo").onclick = function () { intent = "no"; renderNo(); };
+  }
+
+  /* ── after the answer ───────────────────────────────────────────── */
+  function renderDone(res) {
+    var yes = res.already === "yes";
+    var next = res.next;
+    var html = '<div class="pr-eyebrow">Replying to ' + who() + "</div>";
+    if (yes) {
+      html += "<h1>" + who() + " has been told</h1>"
+        + '<p class="pr-ok">Your yes went to them just now.</p>'
+        + '<p class="pr-lede">Here is what makes it real:</p>'
+        + '<ul class="pr-steps">'
+        + "<li>Agree the times and the pay with the band directly.</li>"
+        + (next && next.kind === "venue"
+            ? "<li>Post the date on your GigsFill calendar and put them on it.</li>"
+            : "<li>Set your venue up on GigsFill &mdash; it is free, and it is where the "
+              + "date, the details and the paperwork live instead of in a text thread.</li>")
+        + "<li>They tell the people who said they would come.</li>"
+        + "</ul>";
+      if (next && next.url) {
+        html += '<a class="pr-btn pr-btn-yes" style="text-decoration:none;text-align:center;"'
+          + ' href="' + esc(next.url) + '">' + esc(next.label) + "</a>";
+      }
+    } else {
+      html += "<h1>Thanks for answering</h1>"
+        + '<p class="pr-ok">' + who() + " has been told this one is not for you"
+        + (res.already_note ? ", with your note" : "") + ".</p>"
+        + '<p class="pr-lede">That is genuinely more use to a band than silence. '
+        + "If a night does come free, they are easy to reach &mdash; their email is on "
+        + "the message they sent you.</p>";
+    }
+    html += '<div class="pr-switch"><button id="prFlip">'
+      + (yes ? "Change my answer to no" : "Change my answer to yes") + "</button></div>";
+    card.innerHTML = html;
+    document.getElementById("prFlip").onclick = function () {
+      intent = yes ? "no" : "yes";
+      if (intent === "yes") renderYes(); else renderNo();
+    };
+  }
+
+  function send(reply, note) {
+    var btn = document.getElementById("prGo");
+    if (btn) { btn.disabled = true; btn.textContent = "Sending…"; }
+    fetch("/api/public/showcase-pitch/" + encodeURIComponent(token), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reply: reply, note: note })
+    }).then(function (r) {
+      return r.json().then(function (b) {
+        if (!r.ok) throw new Error((b && b.detail) || "That didn't send.");
+        return b;
+      });
+    }).then(function (res) {
+      data = res;
+      renderDone(res);
+    }).catch(function (e) {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = reply === "yes" ? "Confirm — tell them yes" : "Send my reply";
+      }
+      var p = document.createElement("p");
+      p.className = "pr-err";
+      p.textContent = (e && e.message) || "That didn't send. Try again in a moment.";
+      card.appendChild(p);
+    });
+  }
+
+  if (!token) { fail("The link is missing its code."); return; }
+  fetch("/api/public/showcase-pitch/" + encodeURIComponent(token))
+    .then(function (r) {
+      return r.json().then(function (b) {
+        if (!r.ok) throw new Error((b && b.detail) || "We can't find that pitch.");
+        return b;
+      });
+    })
+    .then(function (b) {
+      data = b;
+      // An answer already on file is shown back, rather than asking again
+      // as though the first click had not happened.
+      if (b.already) renderDone(b);
+      else if (intent === "yes") renderYes();
+      else if (intent === "no") renderNo();
+      else renderAsk();
+    })
+    .catch(function (e) { fail((e && e.message) || "We can't find that pitch."); });
+})();
+</script>
+<!-- Same tracker, and the same shape, as showcase.html: one public page
+     per `data-page`. tests/test_analytics_dedupe.py fails for any page
+     that records nothing. -->
+<script src="/app/static/js/gf-track.js?v=4" data-page="showcase_pitch_reply"></script>
+</body>
+</html>

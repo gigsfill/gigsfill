@@ -45,6 +45,7 @@ PAGE_NAMES = {
     "invite_accept":  "a band invitation",
     "invite_declined":"a declined invitation",
     "showcase_rsvp":  "an artist's \"are you coming?\" page",
+    "showcase_pitch_reply": "a venue answering an artist's pitch",
 }
 
 # Signed-in pages, keyed by the filename app-activity.js reports. Anything

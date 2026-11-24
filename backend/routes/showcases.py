@@ -809,6 +809,141 @@ def public_rsvp(slug: str, request: Request, payload: dict = Body(...),
             "yes_count": t["yes"]["replies"], "yes_heads": t["yes"]["heads"]}
 
 
+def _pitch_by_token(db, token):
+    row = db.execute(text(
+        "SELECT * FROM showcase_venue_pitches WHERE reply_token = :t"),
+        {"t": (token or "").strip()[:80]}).mappings().first()
+    if not row or not row["reply_token"]:
+        raise HTTPException(404, "That link has expired or was never sent")
+    return row
+
+
+def _venue_for_email(db, email):
+    """The GigsFill venue belonging to the address we pitched, if any.
+
+    Owner row OR `entity_users`, the pair every other surface treats as
+    "this venue's people" -- a booker invited onto the team is as much
+    the venue as the account that created it. Tombstoned venues do not
+    count, and a hidden one does: its own team can still reach it.
+    """
+    row = db.execute(text("""
+        SELECT v.id, v.venue_name
+          FROM users u
+          JOIN venues v
+            ON v.user_id = u.id
+            OR EXISTS (SELECT 1 FROM entity_users eu
+                        WHERE eu.entity_type = 'venue'
+                          AND eu.entity_id = v.id
+                          AND eu.user_id = u.id)
+         WHERE LOWER(u.email) = LOWER(:e)
+           AND v.deleted_at IS NULL
+         ORDER BY v.id ASC LIMIT 1"""), {"e": (email or "").strip()}
+    ).mappings().first()
+    return {"id": row["id"], "name": row["venue_name"]} if row else None
+
+
+def _pitch_reply_view(db, row):
+    from backend.services import venue_pitch
+
+    sc = db.execute(text("SELECT * FROM artist_showcases WHERE id = :i"),
+                    {"i": row["showcase_id"]}).mappings().first()
+    artist = db.execute(text("SELECT name FROM artists WHERE id = :a"),
+                        {"a": row["artist_id"]}).mappings().first()
+    sc = dict(sc) if sc else {}
+    venue = _venue_for_email(db, row["venue_email"])
+    return {
+        "artist_name": (artist["name"] if artist else None) or "The band",
+        "artist_id": row["artist_id"],
+        "contact_name": row["contact_name"] or "",
+        # What the artist typed in the dialog, which is how the booker
+        # knows the email was meant for them.
+        "venue_name": row["venue_name"] or "",
+        "date_label": venue_pitch._pretty_date(sc.get("target_date"))
+                      or (sc.get("window_text") or ""),
+        "time_label": venue_pitch.time_range(sc),
+        "town": ", ".join(x for x in (sc.get("city"), sc.get("state")) if x),
+        "yes_count": row["yes_count"] or 0,
+        "maybe_count": row["maybe_count"] or 0,
+        # What they already said, so a second visit shows their answer
+        # back rather than asking again as though nothing happened.
+        "already": row["reply"] or None,
+        "already_note": row["reply_note"] or "",
+        "venue": venue,
+    }
+
+
+@router.get("/api/public/showcase-pitch/{token}")
+@limiter.limit("120/hour")
+def public_pitch_reply_view(token: str, request: Request, db=Depends(get_db)):
+    """What the reply page shows. Reads only."""
+    return _pitch_reply_view(db, _pitch_by_token(db, token))
+
+
+@router.post("/api/public/showcase-pitch/{token}")
+@limiter.limit("20/hour")
+def public_pitch_reply(token: str, request: Request, payload: dict = Body(...),
+                       db=Depends(get_db)):
+    """Record the venue's answer and tell the artist, now.
+
+    Changing the answer is allowed and re-notifies: somebody who clicked
+    the wrong button has no other way back to the band, which is the
+    whole complaint this endpoint exists to answer.
+    """
+    from backend.services import venue_pitch
+
+    row = _pitch_by_token(db, token)
+    reply = str(payload.get("reply") or "").strip().lower()
+    if reply not in ("yes", "no"):
+        raise HTTPException(400, "Answer yes or no")
+    note = str(payload.get("note") or "").strip()[:2000]
+
+    # Whether this says anything the artist does not already know. A
+    # booker who taps YES, loses the page and taps it again from the email
+    # has told them nothing new, and the rate limit would allow twenty of
+    # those an hour -- mail that repeats itself is how an artist learns to
+    # ignore it. A changed note counts, because that is the venue talking.
+    is_news = (reply != (row["reply"] or "")
+               or note != (row["reply_note"] or ""))
+
+    db.execute(text("""UPDATE showcase_venue_pitches
+                          SET reply = :r, replied_at = CURRENT_TIMESTAMP,
+                              reply_note = NULLIF(:n, '')
+                        WHERE reply_token = :t"""),
+               {"r": reply, "n": note, "t": row["reply_token"]})
+    db.commit()
+
+    # The artist hears within seconds, which is the point. A failure here
+    # must not lose the answer that is already committed above.
+    if is_news:
+        try:
+            venue_pitch.notify_artist_of_reply(db, dict(row), reply, note)
+        except Exception as err:
+            logger.warning("[VenuePitch] reply recorded but artist not mailed "
+                           "(pitch %s): %s", row["id"], err)
+    else:
+        logger.info("[VenuePitch] pitch %s answered %s again; the artist was "
+                    "not mailed twice", row["id"], reply)
+
+    view = _pitch_reply_view(db, _pitch_by_token(db, token))
+    if reply == "no":
+        view["next"] = None
+    elif view["venue"]:
+        view["next"] = {
+            "kind": "venue",
+            "url": f"/app/venue-create-gigs.html?venue_id={view['venue']['id']}",
+            "label": "Open " + (view["venue"]["name"] or "your venue"),
+        }
+    else:
+        # The pitch token rides along so the next pass can pick this
+        # thread back up on the other side of signup.
+        view["next"] = {
+            "kind": "signup",
+            "url": f"/app/signup-new.html?role=venue&pitch={row['reply_token']}",
+            "label": "Set up your venue on GigsFill",
+        }
+    return view
+
+
 @router.get("/api/public/showcase-unsubscribe")
 @limiter.limit("60/hour")
 def public_unsubscribe(request: Request, t: str = None, db=Depends(get_db)):

@@ -102,6 +102,19 @@
     ".gfsc-pick .hd button { background:none; border:0; padding:0; cursor:pointer;",
     "  font-family:inherit; font-size:0.74rem; color:#a78bfa; text-decoration:underline; }",
     ".gfsc-pick .hd .n { margin-left:auto; }",
+    ".gfsc-add { margin:-4px 0 12px; }",
+    ".gfsc-add > button { background:none; border:0; padding:0; cursor:pointer;",
+    "  color:#a78bfa; font:inherit; font-size:0.78rem; text-decoration:underline; }",
+    ".gfsc-add .body { margin-top:8px; }",
+    ".gfsc-add textarea { min-height:64px !important; }",
+    ".gfsc-add .row { display:flex; gap:9px; align-items:center; margin-top:7px; }",
+    ".gfsc-add .row button { padding:6px 13px; border-radius:6px; cursor:pointer;",
+    "  background:rgba(139,92,246,0.18); border:1px solid rgba(139,92,246,0.5);",
+    "  color:#ddd6fe; font:inherit; font-size:0.78rem; font-weight:600; }",
+    ".gfsc-add .row button:disabled { opacity:0.6; cursor:default; }",
+    ".gfsc-add .msg { font-size:0.75rem; color:#94a3b8; }",
+    ".gfsc-add .msg.ok { color:#6ee7b7; }",
+    ".gfsc-add .msg.bad { color:#fca5a5; }",
     ".gfsc-pick .rows { max-height:190px; overflow:auto; padding:4px; }",
     ".gfsc-pick .rows label { display:flex; gap:8px; align-items:center;",
     "  padding:5px 7px; border-radius:6px; cursor:pointer; font-size:0.82rem;",
@@ -781,6 +794,116 @@
 
   var _allCount = 0;
 
+  /* "Add people to my list", collapsed until asked for.
+   *
+   * Collapsed because the common case is sending to the list that is
+   * already there, and an open paste box above the message reads as
+   * something that must be filled in. */
+  function addHtml() {
+    return '<div class="gfsc-add">' +
+      '<button type="button" id="gfsc-add-open">+ Add people to my list</button>' +
+      '<div class="body" id="gfsc-add-body" style="display:none;">' +
+        '<div class="gfsc-f" style="margin-bottom:0;">' +
+          '<label>Paste addresses \u2014 commas, spaces, or one per line</label>' +
+          '<textarea id="gfsc-add-emails" ' +
+            'placeholder="sam@example.com, Jo Blake &lt;jo@example.com&gt;">' +
+          '</textarea>' +
+        '</div>' +
+        '<div class="row">' +
+          '<button type="button" id="gfsc-add-save">Add To My List</button>' +
+          '<span class="msg" id="gfsc-add-msg"></span>' +
+        '</div>' +
+        '<div class="gfsc-hint">They are saved to your list straight away, ' +
+          'so they are still there if you do not send now \u2014 and they ' +
+          'are included in this send.</div>' +
+      '</div>' +
+    '</div>';
+  }
+
+  /* Redraw the picker around a list that just grew.
+   *
+   * The mode and the ticks are carried across, and the new ids are ticked
+   * when the artist is choosing -- see the header of this change. The
+   * message and subject are never touched: this runs while they are
+   * half-written. */
+  function redrawPicker(people, newIds) {
+    var wrap = $("gfsc-whowrap");
+    if (!wrap) return;
+    var mode = document.querySelector('input[name="gfsc-who"]:checked');
+    var some = !!(mode && mode.value === "some");
+    var chosen = null;
+    if (some) {
+      var ticked = Array.prototype.map.call(
+        document.querySelectorAll(".gfsc-cb:checked"), function (b) { return +b.value; });
+      var seen = {};
+      chosen = ticked.concat(newIds || []).filter(function (id) {
+        if (seen[id]) return false;
+        seen[id] = 1;
+        return true;
+      });
+    }
+    wrap.innerHTML = pickerHtml(people, chosen);
+    wirePicker();
+  }
+
+  function wireAdd(showcaseId) {
+    var open = $("gfsc-add-open");
+    if (open) open.addEventListener("click", function () {
+      var body = $("gfsc-add-body");
+      if (!body) return;
+      var shut = body.style.display === "none";
+      body.style.display = shut ? "" : "none";
+      open.textContent = shut ? "\u2013 Hide" : "+ Add people to my list";
+      if (shut && $("gfsc-add-emails")) $("gfsc-add-emails").focus();
+    });
+
+    var save = $("gfsc-add-save");
+    if (!save) return;
+    save.addEventListener("click", async function () {
+      var box = $("gfsc-add-emails");
+      var msg = $("gfsc-add-msg");
+      var blob = box ? (box.value || "").trim() : "";
+      var say = function (t, cls) {
+        if (!msg) return;
+        msg.textContent = t;
+        msg.className = "msg" + (cls ? " " + cls : "");
+      };
+      if (!blob) return say("Paste an address or two first.", "bad");
+      save.disabled = true;
+      say("Saving\u2026", "");
+      try {
+        var out = await window.apiPostSafe("/api/artist/contacts",
+                                          { contacts: blob });
+        var bits = [];
+        if (out.added) bits.push(out.added + " added");
+        if (out.updated) bits.push(out.updated + " updated");
+        if (out.restored) bits.push(out.restored + " back on");
+        if (out.duplicates) bits.push(out.duplicates + " already there");
+        if (out.skipped && out.skipped.length) {
+          bits.push(out.skipped.length + " not an address");
+        }
+        if (out.over_cap) bits.push(out.over_cap + " over your limit");
+        say(bits.length ? bits.join(", ") + "." : "Nothing new to add.", "ok");
+        if (box) box.value = "";
+        // Re-read the MAILABLE list, which is where "who can be emailed"
+        // is decided -- an unsubscribed address must not reappear in the
+        // picker just because it is in the table.
+        try {
+          var fresh = await window.apiGetSafe(
+            "/api/showcases/" + showcaseId + "/blast-preview");
+          _allCount = fresh.recipients;
+          redrawPicker(fresh.contacts || [], out.ids || []);
+        } catch (e) {
+          say((bits.join(", ") || "Saved") +
+              " \u2014 reopen this to see them in the list.", "ok");
+        }
+      } catch (e) {
+        say(e.message || "Could not save those.", "bad");
+      }
+      save.disabled = false;
+    });
+  }
+
   async function emailList(showcaseId, onDone) {
     var pre;
     try {
@@ -803,7 +926,8 @@
       style() +
       '<p style="margin:0 0 11px;font-size:0.9rem;line-height:1.6;">' +
       "This goes to the people you pick below, with a link to your page.</p>" +
-      pickerHtml(people, chosen) +
+      '<div id="gfsc-whowrap">' + pickerHtml(people, chosen) + '</div>' +
+      addHtml() +
 
       '<div class="gfsc-subject" id="gfsc-subjrow">' +
       "<span><strong>Subject:</strong> " + esc(subject) + "</span>" +
@@ -858,6 +982,7 @@
     );
 
     wirePicker();
+    wireAdd(showcaseId);
 
     var edit = $("gfsc-subjedit");
     if (edit) edit.addEventListener("click", function () {

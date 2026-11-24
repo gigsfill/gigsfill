@@ -3227,6 +3227,17 @@ def setup_database():
     """)
     c2.execute("CREATE INDEX IF NOT EXISTS idx_venue_pitch_showcase "
                "ON showcase_venue_pitches(showcase_id)")
+    # 2026-11-24: a pitch is a question, so it has an answer. The token
+    # is minted before the body renders -- the YES / NO buttons carry it
+    # -- and is what the public reply page is allowed to read a pitch by.
+    _add_columns(c2, "showcase_venue_pitches", [
+        "reply_token TEXT",
+        "reply TEXT",                 # 'yes' | 'no', NULL until answered
+        "replied_at DATETIME",
+        "reply_note TEXT",            # the venue's own line back
+    ])
+    c2.execute("CREATE INDEX IF NOT EXISTS idx_venue_pitch_reply_token "
+               "ON showcase_venue_pitches(reply_token)")
 
     # SUPPORT TICKETS
     c2.execute("""

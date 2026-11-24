@@ -2,11 +2,47 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** November 23, 2026.
+**Last updated:** November 24, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-11-24d (a venue can answer a pitch, and the answer goes somewhere):**
+
+  > *"the 'See who's coming' button in email takes the venue user that the artist is trying to convince to book them, to the response page, that asks if people are coming or not. this is the wrong page... The other thing, is communication is now off GigsFill. what happens if venue user says yes, let's book you that night? Artist has to send them a gigsfill invite, blah blah...not easy. we should build the infrastructure for them to communicate."*
+
+  **It was not merely the wrong page.** `venue_pitch.render_pitch` was passed `rsvp_url` — `share_url()`, the **public FAN page** — under a "See who's coming" button. That page's job is to ask the reader whether *they* are coming, and it takes an answer without an account. So the booker being pitched was one click from being **counted in the headcount that had just been shown to them as evidence**: the artist's own proof, corrupted by the person they showed it to. The link is gone; no form of the slug appears in the pitch any more, and `tests/test_showcases.py` fails if it returns.
+
+  **Two buttons instead.** `reply_buttons()` renders YES / NO in the one-`<td>`-per-button table `showcase_rsvp_links.answer_buttons` already uses, for the reason given there (Outlook eats the whitespace between inline-blocks). Both are plain links to **a page**, carrying the intent in `?r=`; nothing is recorded by the GET, because a link scanner that prefetches a button must not be able to answer on the venue's behalf — and a decline has a note box to fill in besides.
+
+  `showcase_venue_pitches` gained `reply_token`, `reply`, `replied_at`, `reply_note`. The token is minted **before** the body renders, since the buttons carry it, and stored **only when the send succeeded** — a token in the table that nothing in the world holds is a loose capability, and nobody received that pitch to answer it.
+
+  **The page and the two endpoints.** `app/showcase-reply.html` (noindex, the `showcase.html` visual shell) reads `GET /api/public/showcase-pitch/{token}` and answers with `POST` to the same path. Both are unauthenticated and rate limited like the three public RSVP routes above them, and disclose nothing the booker was not already emailed. An answer already on file is shown back rather than asked again, and either screen offers the other answer — a booker who clicked the wrong button in the email has nowhere else to go.
+
+  **The artist hears within seconds, through templates.** `notify_artist_of_reply` sends `showcase_pitch_reply_yes` / `showcase_pitch_reply_no` (80 templates now), per the owner's standing rule that every communication to a user is a template. A decline carries the venue's own note — *"have the option for the user to send a note back to artist too, so it's not just a cold No"* — and `{{#note}}` sections it, so an empty box leaves nothing behind (stored `NULLIF(:n, '')`, not `''`). A mail failure **must not** take the answer with it: the UPDATE commits first and the send is wrapped.
+
+  **Where a yes goes.** `_venue_for_email` resolves the pitched address to a GigsFill venue by owner row **or** `entity_users` — a booker invited onto the team is as much the venue as the account that created it — excluding tombstoned venues. Found: the venue's own calendar. Not found: `signup-new.html?role=venue`, carrying `pitch=<token>` so the next pass can pick the thread up on the other side of signup. A **decline** routes nowhere; a room that passed is not a signup lead.
+
+  **The owner's decision on the rest (2026-11-24):** a yes from an existing venue lands on a **one-click confirm**, not an auto-created gig — *"a gig with an artist attached is an obligation to pay, and the pitch email carries no pay figure"* — and a venue not yet on GigsFill goes through **full signup including payment setup**: *"we can't allow a booked gig with the venue not fully signed up with payment setup, etc...so, yes slower but we need to be thorough."* Both are the next pass; this one was *"fix the broken button first."*
+
+  **The three showcase actions are numbered, and the numbering is NOT the order in the request.** Asked for as *"1) Email A Venue, 2) We Got A Venue, 3) Email My List"*; shipped as **1. Email My List → 2. Email A Venue → 3. We Got A Venue**, because **Email My List is the ask, not the announcement** — it is what produces the headcount, and the headcount is the entire pitch, so putting it third tells an artist to walk into a room before they have anything to walk in with. And **We Got A Venue already emails the list**, so the request's steps 2 and 3 are the same send. The two pages had the buttons in *different* orders (`artist-showcases.html` led with Email My List, `artist-external-gigs.js` led with Email A Venue), which is why neither read as a sequence; they match now. Flagged to the owner rather than buried.
+
+  17 mutants on the gates and the copy. `showcase-reply.html` is `www-data`-owned.
+
+- **2026-11-24c (the invite says what the venue actually does, in both halves of it):**
+
+  > *"venue books artist option is selected, the Invite Artist popup we have text filled in as a starting point, but it's wrong, uses auto-book"*
+
+  **The note was the smaller half.** It is a quoted paragraph near the *end* of the invite email; the numbered list above it is the pitch, and it made the same claim twice in the venue's own voice — *"book the ones you can play automatically"* and *"**Book without waiting on a reply** — As a preferred artist you can book their open gigs directly."* Fixing only the note would have left the email telling a hand-booking room's acts, in bold, the one thing they cannot do there.
+
+  **Item 5 was wrong on a different axis and worse,** because it is a promise about money: *"**Paid the day after the show** — The payment goes out automatically the day after you play."* **Both** real venues are on a free trial, where GigsFill processes nothing and the venue pays the act directly — so every invitation sent made a payment promise nothing would keep. Its replacement is the sentence `billing_mode.disclosure` already gives artists everywhere else, so nobody is told two different things about who pays them.
+
+  **The dialog is MULTI-VENUE** — every venue the account controls, ticked, one note covering all of them — and the founder's own account spans both processes, so its **default state is mixed**. Both axes therefore resolve per venue through the services that own the rules (`booking_mode.venue_books`, `billing_mode.current_mode`, never a bare `= 'venue_books'`: a row saved `'Venue_Books'` is hand-booking to `normalize()` and not to `=`), and a send spanning both answers claims **neither** — the only thing true of the whole send. That is also the fallback when the modes cannot be read at all, including a caller that forgets to pass `db`: an email to someone else's artists should promise nothing when we are unsure.
+
+  Three notes now (`INVITE_DEFAULT_NOTE_ARTIST_BOOKS` / `_VENUE_BOOKS` / `_MIXED`), re-derived on every tick through `_updateInviteVenueCount` — the one funnel the row checkboxes, Select all and Select none all pass through — and never overwriting a box the venue has written in. Each row carries a `· you curate` / `· artists book` tag, without which the rewrite looks arbitrary. `/api/my/venues` reports `venue_books` per venue.
+
+  10/10 mutants, including two that leave all three notes in the file so a source grep still sees them.
 
 - **2026-11-24b (a hidden venue can see its own page, and emails nobody):**
 

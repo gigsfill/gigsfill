@@ -4832,6 +4832,142 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 </table>'''
     },
 
+    "showcase_pitch_reply_yes": {
+        'subject': '{{venue_name}} said yes to {{date}}',
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">{{venue_name}} said yes</h1>
+<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}}, {{venue_name}} answered your showcase pitch and wants the night. Nothing is booked yet &mdash; agree the details with them and get the date onto a calendar.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #ecfdf5; border-radius: 6px; margin-bottom: 24px;">
+<tbody>
+<tr>
+<td style="padding: 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%">
+<tbody>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 80px;">Venue</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{venue_name}}</td>
+</tr>
+{{#date}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Date</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{date}}</td>
+</tr>{{/date}}
+{{#slot_times}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Time</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{slot_times}}</td>
+</tr>{{/slot_times}}
+{{#artist_type}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Type</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{artist_type}}</td>
+</tr>{{/artist_type}}
+{{#band_formats}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
+</tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+{{#note}}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 24px 0;"><tr><td style="background:#f9fafb;border-left:3px solid #8b5cf6;border-radius:4px;padding:14px 16px;font-size:14px;line-height:1.65;color:#374151;"><strong style="color:#1a1a2e;">What they said:</strong><br>{{note}}</td></tr></table>{{/note}}
+<p style="margin: 0 0 16px 0; font-size: 14px; line-height: 1.65; color: #4b5563;">Reach them at <a href="mailto:{{venue_email}}" style="color:#8b5cf6;">{{venue_email}}</a>. Once the date is confirmed, use <strong>We Got A Venue</strong> on the showcase to tell the {{yes_count}} people who said they would come.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 0 0 8px 0;"><tbody><tr><td style="background-color:#8b5cf6;border-radius:6px;" align="center"><a href="{{showcases_url}}" target="_blank" style="display:block;padding:13px 28px;color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;white-space:nowrap;">Open my showcases</a></td></tr></tbody></table>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f9fafb; border-top: 1px solid #eee; border-radius: 0 0 8px 8px;">
+<p style="margin: 0; font-size: 12px; line-height: 1.6; color: #9ca3af; text-align: center;">GigsFill &mdash; where venues post open nights and artists book them.</p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>'''
+    },
+    "showcase_pitch_reply_no": {
+        'subject': '{{venue_name}} passed on {{date}}',
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">{{venue_name}} passed on this one</h1>
+<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}}, {{venue_name}} answered your pitch and cannot take this date.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f9fafb; border-radius: 6px; margin-bottom: 24px;">
+<tbody>
+<tr>
+<td style="padding: 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%">
+<tbody>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 80px;">Venue</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{venue_name}}</td>
+</tr>
+{{#date}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Date</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{date}}</td>
+</tr>{{/date}}
+{{#slot_times}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Time</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{slot_times}}</td>
+</tr>{{/slot_times}}
+{{#artist_type}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Type</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{artist_type}}</td>
+</tr>{{/artist_type}}
+{{#band_formats}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
+</tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+{{#note}}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 24px 0;"><tr><td style="background:#f9fafb;border-left:3px solid #8b5cf6;border-radius:4px;padding:14px 16px;font-size:14px;line-height:1.65;color:#374151;"><strong style="color:#1a1a2e;">What they said:</strong><br>{{note}}</td></tr></table>{{/note}}
+<p style="margin: 0 0 16px 0; font-size: 14px; line-height: 1.65; color: #4b5563;">Your headcount has not gone anywhere &mdash; {{yes_count}} people still said they would come, and the same showcase can be pitched to another room. If it is worth asking them about a different date, they are at <a href="mailto:{{venue_email}}" style="color:#8b5cf6;">{{venue_email}}</a>.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 0 0 8px 0;"><tbody><tr><td style="background-color:#8b5cf6;border-radius:6px;" align="center"><a href="{{showcases_url}}" target="_blank" style="display:block;padding:13px 28px;color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;white-space:nowrap;">Email another venue</a></td></tr></tbody></table>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f9fafb; border-top: 1px solid #eee; border-radius: 0 0 8px 8px;">
+<p style="margin: 0; font-size: 12px; line-height: 1.6; color: #9ca3af; text-align: center;">GigsFill &mdash; where venues post open nights and artists book them.</p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>'''
+    },
 }
 
 def run_migration():

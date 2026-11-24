@@ -26,6 +26,7 @@ WHAT STOPS IT BEING A SPAM CANNON
     an address the artist did not enter by hand.
 """
 import logging
+import secrets as _secrets
 import re
 from datetime import timedelta
 
@@ -241,7 +242,41 @@ def _signature(artist_name, contact):
     return "<br>".join(lines)
 
 
-def render_pitch(artist_name, showcase, tally, message, rsvp_url,
+def reply_buttons(reply_url):
+    """YES / NO, in an email-client-safe table.
+
+    One <td> per button, with a fixed-width spacer cell between them, for
+    the reason `showcase_rsvp_links.answer_buttons` gives: Outlook eats
+    the whitespace between inline-blocks and the buttons end up touching.
+
+    Both are plain links to a PAGE. Neither records anything, because a
+    link scanner that prefetches a GET would otherwise answer on the
+    venue's behalf -- and a decline has a note box to fill in anyway.
+    """
+    sep = "&" if "?" in str(reply_url or "") else "?"
+    cells = []
+    for i, (answer, label, color) in enumerate(
+            (("yes", "YES &mdash; Let&rsquo;s Book It", "#059669"),
+             ("no", "No, Sorry, Not This Time", "#6b7280"))):
+        if i:
+            cells.append('<td style="width:8px;font-size:0;line-height:0;">&nbsp;</td>')
+        cells.append(
+            f'<td style="background:{color};border-radius:6px;" align="center">'
+            f'<a href="{_esc(reply_url)}{sep}r={answer}" target="_blank" '
+            f'style="display:block;padding:13px 16px;color:#ffffff;'
+            f'text-decoration:none;font-size:14px;font-weight:600;'
+            f"font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;"
+            f'white-space:nowrap;">{label}</a></td>')
+    return (
+        '<table role="presentation" cellspacing="0" cellpadding="0" border="0" '
+        'style="margin:0 0 10px 0;"><tbody><tr>' + "".join(cells) +
+        '</tr></tbody></table>'
+        '<p style="margin:0 0 4px 0;font-size:13px;line-height:1.6;color:#6b7280;">'
+        'Either answer goes straight back to the band. Nothing is booked until '
+        'you have agreed the details.</p>')
+
+
+def render_pitch(artist_name, showcase, tally, message, reply_url,
                  contact_name="", artist_url=None, contact=None):
     when = _pretty_date(showcase.get("target_date")) or \
         (showcase.get("window_text") or "")
@@ -277,7 +312,7 @@ def render_pitch(artist_name, showcase, tally, message, rsvp_url,
 {headcount_line(tally)}
 <span style="display:block;margin-top:6px;font-size:13px;color:#6b21a8;">These are replies, not ticket sales &mdash; people telling us they intend to come.</span>
 </td></tr></tbody></table>
-<a href="{_esc(rsvp_url)}" target="_blank" style="display:inline-block;background:#8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;text-decoration:none;font-size:15px;font-weight:600;">See who's coming &rarr;</a>
+{reply_buttons(reply_url)}
 <p style="margin:22px 0 0 0;font-size:14px;line-height:1.7;color:#4b5563;">
 Thanks,<br>{_signature(artist_name, contact)}</p>
 </td></tr>
@@ -323,9 +358,13 @@ def send_pitch(db, artist_id, showcase_id, venue_email, message,
     subject = (str(subject or "").strip() or
                f"{artist_name} — available {showcase['target_date'] or 'soon'}"
                )[:160]
-    from backend.routes.showcases import share_url as _share
+    # Minted before the body renders, because the YES / NO buttons carry
+    # it. Stored with the row below, so a pitch that failed to send has no
+    # answerable token -- which is right: nobody received it.
+    reply_token = _secrets.token_urlsafe(32)
+    reply_url = f"{base_url}/app/showcase-reply.html?t={reply_token}"
     html = render_pitch(artist_name, dict(showcase), tally, message,
-                        _share(db, artist_id, showcase["slug"], base_url),
+                        reply_url,
                         contact_name=contact_name,
                         contact=artist_contact(db, artist_id))
 
@@ -358,12 +397,15 @@ def send_pitch(db, artist_id, showcase_id, venue_email, message,
         text("""INSERT INTO showcase_venue_pitches
                    (artist_id, showcase_id, venue_name, venue_email,
                     contact_name, subject, body, yes_count, maybe_count,
-                    sent, failure_reason)
-                VALUES (:a, :s, :vn, :ve, :cn, :subj, :body, :y, :m, :ok, :why)"""),
+                    sent, failure_reason, reply_token)
+                VALUES (:a, :s, :vn, :ve, :cn, :subj, :body, :y, :m, :ok, :why,
+                        :tok)"""),
         {"a": artist_id, "s": showcase_id, "vn": (venue_name or "")[:160] or None,
          "ve": venue_email, "cn": (contact_name or "")[:120] or None,
          "subj": subject, "body": str(message)[:4000], "y": yes, "m": maybe,
-         "ok": 1 if ok else 0, "why": reason})
+         "ok": 1 if ok else 0, "why": reason,
+         # Only a pitch that actually went out can be answered.
+         "tok": reply_token if ok else None})
     db.commit()
 
     if not ok:
@@ -371,7 +413,68 @@ def send_pitch(db, artist_id, showcase_id, venue_email, message,
     logger.info("[VenuePitch] artist %s pitched %s for showcase %s (%d yes)",
                 artist_id, venue_email, showcase_id, yes)
     return {"sent": True, "venue_email": venue_email, "subject": subject,
-            "yes_count": yes, "maybe_count": maybe}
+            "yes_count": yes, "maybe_count": maybe,
+            "reply_token": reply_token}
+
+
+# ──────────────────────────────────────────────────────────────────────
+# Telling the artist what the room said
+# ──────────────────────────────────────────────────────────────────────
+
+def _artist_user(db, artist_id):
+    return db.execute(text("""
+        SELECT u.id, u.email FROM artists a JOIN users u ON u.id = a.user_id
+         WHERE a.id = :a"""), {"a": artist_id}).mappings().first()
+
+
+def reply_vars(db, pitch, reply, note=""):
+    """What both reply templates say. One builder, so they cannot drift."""
+    showcase = db.execute(
+        text("SELECT * FROM artist_showcases WHERE id = :i"),
+        {"i": pitch["showcase_id"]}).mappings().first()
+    sc = dict(showcase) if showcase else {}
+    artist_name = db.execute(
+        text("SELECT name FROM artists WHERE id = :a"),
+        {"a": pitch["artist_id"]}).scalar() or "there"
+    # The label the artist typed in the dialog where they know who they
+    # pitched; the raw address is the fallback, never nothing.
+    who = (pitch.get("venue_name") or "").strip() or pitch["venue_email"]
+    # The act's own answers, because a showcase has no gig to read them
+    # off -- see `gig_pay.artist_lineup_vars`. Merged LAST so a key it
+    # could not answer stays absent and its row does not render.
+    from backend.services import gig_pay as _gp
+    out = {
+        "artist_name": artist_name,
+        "venue_name": who,
+        "venue_email": pitch["venue_email"],
+        "contact_name": (pitch.get("contact_name") or "").strip(),
+        "date": _pretty_date(sc.get("target_date")) or (sc.get("window_text") or ""),
+        "slot_times": time_range(sc),
+        "town": ", ".join(x for x in (sc.get("city"), sc.get("state")) if x),
+        "yes_count": str(pitch.get("yes_count") or 0),
+        # Empty string, not None: `{{#note}}` has to evaluate falsy and
+        # leave nothing behind when the venue wrote nothing.
+        "note": str(note or "").strip(),
+        "showcases_url": "https://gigsfill.com/app/artist-showcases.html",
+    }
+    out.update(_gp.artist_lineup_vars(db, pitch["artist_id"]))
+    return out
+
+
+def notify_artist_of_reply(db, pitch, reply, note=""):
+    """Mail the artist the answer. Returns True if it went."""
+    user = _artist_user(db, pitch["artist_id"])
+    if not user or not user["email"]:
+        logger.warning("[VenuePitch] pitch %s answered but the artist has no "
+                       "email on file", pitch.get("id"))
+        return False
+    key = "showcase_pitch_reply_yes" if reply == "yes" else "showcase_pitch_reply_no"
+    from backend.email_service import EmailService
+    ok = EmailService(db).send_notification_email(
+        user["email"], user["id"], key, reply_vars(db, pitch, reply, note))
+    logger.info("[VenuePitch] pitch %s answered %s; artist mailed=%s",
+                pitch.get("id"), reply, bool(ok))
+    return bool(ok)
 
 
 # ──────────────────────────────────────────────────────────────────────

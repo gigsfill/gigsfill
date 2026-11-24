@@ -1216,6 +1216,45 @@ def _repertoire_for_email(_q, gig_id, gig_d, slot_d, artist_id):
         return ""
 
 
+def artist_lineup_vars(db, artist_id):
+    """Type, Lineup and Repertoire from the ACT, not from a gig.
+
+    `email_lineup_vars` is the one to use whenever there is a gig: what a
+    booking locked in beats what the act generally is. Three keys, not
+    two, because a `{{#band_formats}}` row obliges a `{{#repertoire}}`
+    one -- the three are one description of an act. This is for the
+    emails where there is no gig to read -- a showcase is demand gathered
+    BEFORE a venue, so `artist_showcases` has no artist_type or
+    band_formats and no `gigs` row exists to carry them.
+
+    Same contract as its sibling: never raises, never returns partial
+    junk, and omits a key it has no answer for so the template's
+    `{{#artist_type}}` row simply does not render.
+    """
+    try:
+        _q = _reader(db)
+        # `repertoire` is SELECTed as well as read: a column a query never
+        # fetched returns None from `.get()`, and None reads as "not
+        # answered" -- which is the trap `tests/test_repertoire.py` exists
+        # for, and which hit `email_lineup_vars` for real.
+        row = _q("SELECT artist_type, band_formats, repertoire "
+                 "FROM artists WHERE id = ?",
+                 (int(artist_id),),
+                 ("artist_type", "band_formats", "repertoire"))
+        if not row:
+            return {}
+        out = {}
+        for k in ("artist_type", "band_formats", "repertoire"):
+            v = (row.get(k) or "").strip() if hasattr(row, "get") else ""
+            if v:
+                out[k] = v
+        return out
+    except Exception as err:                        # pragma: no cover
+        logger.warning("artist_lineup_vars fell back for artist %s: %s",
+                       artist_id, err)
+        return {}
+
+
 def email_lineup_vars(db, gig_id, artist_id=None, slot_id=None):
     """`{"artist_type": ..., "band_formats": ...}` for any gig email.
 
