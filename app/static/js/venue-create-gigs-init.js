@@ -663,6 +663,14 @@ function _paintHiddenBanner(isLive) {
   const b = document.getElementById('venueHiddenBanner');
   if (!b) return;
   b.hidden = !!isLive;
+  /* Stamp the go-live link's href whenever the banner is painted. The
+     banner is revealed from three places and the element exists before
+     any of them, but `window.venueId` may not have been set when the
+     first stamp ran -- re-stamping here is free and cannot be the one
+     path that forgot. */
+  if (typeof window._stampVenueGoLiveLink === 'function') {
+    window._stampVenueGoLiveLink();
+  }
   /* The banner is `position: fixed`, so it takes no space in flow and
    * the three fixed bars below it would sit on top of it. The class
    * turns on the CSS that shifts them; the measured height is how far.
@@ -784,16 +792,37 @@ async function saveVenueIsLive() {
 }
 window.saveVenueIsLive = saveVenueIsLive;
 
-/* The banner's own link just takes the venue to the switch. */
-document.addEventListener('click', function (e) {
-  const t = e.target;
-  if (!t || t.id !== 'venueGoLiveLink') return;
-  if (typeof switchTab === 'function') switchTab('emailcenter');
-  const el = document.getElementById('venue_is_live');
-  if (el && el.scrollIntoView) {
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+/* The banner's link is a real <a> now, so there is no click handler --
+   only its href to stamp with this venue (2026-11-24).
+
+   It used to call the global `switchTab`, which the contract guard
+   overrides and REFUSES while the Contract Settings contact is
+   incomplete; that left a hidden venue with contracts on unable to reach
+   the switch that makes it live. A navigation is not a tab switch, so the
+   link cannot be held by that guard.
+
+   Without `venue_id` the destination bounces to the profile, so the stamp
+   is not cosmetic. */
+(function _stampGoLiveLink() {
+  function stamp() {
+    const a = document.getElementById('venueGoLiveLink');
+    if (!a) return;
+    const vid = window.venueId
+      || new URLSearchParams(window.location.search).get('venue_id');
+    if (!vid) return;
+    a.href = '/app/venue-create-gigs.html?venue_id='
+      + encodeURIComponent(vid) + '&tab=emailcenter';
   }
-});
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', stamp);
+  } else {
+    stamp();
+  }
+  /* The banner is revealed from three places (page load, the Settings
+     load, the toggle's own save), and a stamp that ran before the reveal
+     is a stamp on an element that was not there yet. */
+  window._stampVenueGoLiveLink = stamp;
+})();
 
 /* What is still outstanding if this venue stops hand-booking.
  *

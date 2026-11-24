@@ -450,11 +450,38 @@
           GigsFill doesn&rsquo;t change who you book &mdash; it stops you doing it by text/email and no more need for your crazy spreadsheet.
         </p>
         <p style="margin:0 0 12px;font-size:0.95rem;line-height:1.65;color:var(--text);">
-          Put those acts on your <strong>Preferred list</strong>. Post the nights you need covered.
-          <strong>They book themselves</strong> &mdash; and the contract and the payment take care of themselves too.
+          Put those acts on your <strong>Preferred list</strong>, post the nights you need covered,
+          and fill them whichever way you already work:
         </p>
+        <!-- 2026-11-24, the owner: *"we need to mention the new venue
+             path, they curate their own calendar. so let's tweak this,
+             Option A is artists book themselves, Option B is artists give
+             their availability, venue selects who plays which gigs."*
+
+             The two are `booking_mode` -- `artist_books` and
+             `venue_books` -- and B shipped as phases 0-3 on 2026-11-20
+             while this page still described only A. The wording follows
+             the switch's own copy in Settings ("I book my own line-up --
+             artists tell me when they're available instead of booking"),
+             so a venue reading the homepage and then finding the toggle
+             meets the same sentence twice. -->
+        <div style="margin:0 0 14px;padding:12px 14px;background:rgba(139,92,246,0.07);border-left:3px solid #8b5cf6;border-radius:0 8px 8px 0;">
+          <p style="margin:0 0 9px;font-size:0.93rem;line-height:1.6;color:var(--text);">
+            <strong>They book themselves.</strong> You post the night, your
+            preferred acts take the dates that suit them, and the contract
+            and the payment take care of themselves.
+          </p>
+          <p style="margin:0;font-size:0.93rem;line-height:1.6;color:var(--text);">
+            <strong>Or you curate the calendar.</strong> Artists mark their
+            availability for the nights they are free; you see who is available
+            for each date and <strong>you choose who plays</strong>. Nobody is
+            contacted or booked until you decide.
+          </p>
+        </div>
         <p style="margin:0 0 16px;font-size:0.95rem;line-height:1.65;color:var(--text-gray);">
-          You decide who is on the list, how often each act can play, and what they are paid.
+          Either way you decide who is on the list, how often each act can play,
+          and what they are paid &mdash; and you can switch between the two
+          whenever you like.
           <strong style="color:var(--text);">Nobody else gets near your calendar unless you open the night up.</strong>
         </p>
         <div style="text-align:center;">
@@ -722,7 +749,12 @@
     </div>
     <ul>
       <li><strong>Post gigs in seconds.</strong> Single-slot, multi-slot, or recurring weekly — all from one calendar view.</li>
-      <li><strong>Auto-blast open gigs.</strong> Notify every qualified artist within a radius you choose — fill open nights fast.</li>
+      <!-- 2026-11-24: both booking paths, and the blast qualified.
+           `venue_books` SUPPRESSES the blast -- that is the point of the
+           mode, and Settings hides the blast block there -- so this row
+           promised something Option B deliberately does not do. -->
+      <li><strong>You curate, or they book themselves.</strong> Artists take your open nights directly &mdash; or switch that off and they send you their availability instead, and you choose who plays each date. Switch between the two whenever you like.</li>
+      <li><strong>Auto-blast open gigs.</strong> Notify every qualified artist within a radius you choose &mdash; fill open nights fast. <em>(When you are letting artists book directly; a venue that curates its own line-up is never blasted about.)</em></li>
       <li><strong>Preferred Artists list.</strong> Curate the bands you love; create frequency limits, priority notifications, decide who gets first dibs.</li>
       <li><strong>Beautiful flyers, built in.</strong> Drag-and-drop flyer editor with templates — every gig gets a sharable poster.</li>
       <li><strong>Status-coded calendar.</strong> Open, booked, pending contract, cancelled — color-coded for easy viewing.</li>
@@ -744,6 +776,22 @@
         <span class="gf-pricing-min" data-role="venue-min"></span>
       </div>
       <div class="gf-pricing-note" data-role="venue-note">Added to your gig fee and charged after gig completes. No signup or subscription fees and never any hidden costs.</div>
+      <!-- 2026-11-24, the owner: *"Pricing, we need to tweak since there
+           are two options now...use admin setup to put actual numbers
+           here."*
+
+           A venue either lets GigsFill process the money (the rate
+           above) or pays the artist directly and is billed for the
+           booking. Only the first had a price anywhere a prospect could
+           see. EVERY number here is written by `_renderPricing` from
+           /api/pricing, which reads the admin settings -- nothing is
+           typed into this markup, because a price in two places is a
+           price that will disagree with the invoice. Hidden until the
+           API says the option is switched on. -->
+      <div class="gf-pricing-alt" data-role="venue-selfpay" style="display:none;margin-top:12px;padding-top:12px;border-top:1px solid rgba(255,255,255,0.1);">
+        <div class="gf-pricing-headline" data-role="venue-selfpay-headline" style="font-size:0.9rem;"></div>
+        <div class="gf-pricing-note" data-role="venue-selfpay-note"></div>
+      </div>
     </div>
     <div class="gf-feature-modal-footer">
       <a class="btn primary" href="/app/signup-new.html?role=venue">Create Venue Account</a>
@@ -907,6 +955,12 @@
     if (hi > 0) parts.push(`${_money(hi)} cap`);
     return parts.length ? `(${parts.join(', ')})` : '';
   }
+  function _ordinal(n) {
+    const v = Number(n) || 1;
+    const s = ['th', 'st', 'nd', 'rd'];
+    const k = v % 100;
+    return v + (s[(k - 20) % 10] || s[k] || s[0]);
+  }
   async function _renderPricing(which) {
     const p = await _loadPricing();
     if (!p) return;  // silent — the "Loading…" placeholder stays but the modal is still usable
@@ -925,6 +979,32 @@
 
     const fee = pick('fee'), min = pick('min'), head = pick('headline'), note = pick('note');
     if (fee) fee.textContent = _fmtPct(pct);
+
+    /* The second way a venue can pay (2026-11-24). Venue side only: an
+       artist is never billed for a booking either way, so there is no
+       second option to describe on their panel.
+
+       `self_pay_summary` is the server's own sentence for this price --
+       the same string the admin screen shows -- so the panel cannot
+       quote a figure the invoice will not match. */
+    if (side === 'venue') {
+      const alt = pick('selfpay');
+      const altHead = pick('selfpay-headline');
+      const altNote = pick('selfpay-note');
+      const show = !!p.self_pay_enabled && !!p.self_pay_summary;
+      if (alt) alt.style.display = show ? '' : 'none';
+      if (show && altHead) {
+        altHead.textContent = 'Or pay your artists directly \u2014 '
+          + p.self_pay_summary;
+      }
+      if (show && altNote) {
+        const day = Number(p.self_pay_billing_day) || 1;
+        altNote.textContent = 'You handle the money with the artist however '
+          + 'you already do, and GigsFill bills you for the bookings once a '
+          + 'month (on the ' + _ordinal(day) + '). Artists are told which '
+          + 'way a night pays before they accept it.';
+      }
+    }
     // No sentence about where the schedule steps down. It said "on the
     // first $1,000" from `rate_step_dollars`, and the owner read that as
     // simply wrong against the bands they had set (2026-11-11): one

@@ -888,6 +888,7 @@ def get_gig_modal_data(
     # ── Who answered, for the venue's own eyes ────────────────────────────
     availability_roster = []
     availability_awaiting = []
+    availability_offers = []
     if viewer_type == "venue" and _venue_books_mode:
         try:
             from backend.services import venue_lineup as _vl_roster
@@ -907,6 +908,15 @@ def get_gig_modal_data(
         except Exception as _ae:
             logger.warning("availability_awaiting failed for gig %s: %s",
                            gig_id, _ae)
+        # 2026-11-24: and the offers already out. Third try for the third
+        # feed, same reasoning -- these three answer three different
+        # questions and one failing must not take the others with it.
+        try:
+            from backend.services import venue_lineup as _vl_off
+            availability_offers = _vl_off.offers_for_gig(db, gig_id)
+        except Exception as _oe:
+            logger.warning("availability_offers failed for gig %s: %s",
+                           gig_id, _oe)
 
     from backend.services import gig_pay as _gp_slots
     for _sd, _slot in zip(slot_data, slots):
@@ -1236,6 +1246,11 @@ def get_gig_modal_data(
         # know it had been passed over before the venue had finished
         # choosing.
         "availability_roster": availability_roster,
+        # 2026-11-24: what is already out. A finalized pick leaves the
+        # roster by design (`source='hold'`), so without this the night's
+        # panel could not say that an offer was outstanding -- and its
+        # empty state said the opposite.
+        "availability_offers": availability_offers,
         "availability_awaiting": availability_awaiting,
         "hold_info":          hold_info,
         "can_message":        _can_message,

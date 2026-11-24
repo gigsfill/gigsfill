@@ -413,11 +413,6 @@ async function loadVenue() {
 
   const fields = [
     { id: "venue_name", field: "venue_name" },
-    // The contract's "Contact:" name (2026-11-24). Must be in BOTH this
-    // list and `normalFields` below -- one populates the form, the other
-    // binds the autosave, and a field in only one either never loads or
-    // never saves.
-    { id: "booking_contact", field: "booking_contact" },
     { id: "description", field: "description" },
     { id: "address_line_1", field: "address_line_1" },
     { id: "address_line_2", field: "address_line_2" },
@@ -710,7 +705,6 @@ async function loadVenue() {
 async function bindAllFields(venueId) {
   const normalFields = [
     "venue_name",
-    "booking_contact",
     "description",
     "address_line_1",
     "address_line_2",

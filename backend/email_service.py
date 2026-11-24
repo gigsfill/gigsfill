@@ -8,6 +8,7 @@ from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from typing import Dict, Optional
 import re
+from backend.email_html_safe import HTML_SAFE_KEYS as _HTML_SAFE_KEYS_SHARED
 logger = logging.getLogger("gigsfill.email_service")
 
 # Notification types whose default (when no explicit row exists in
@@ -557,49 +558,10 @@ class EmailService:
     # `html.escape()` before substitution, closing the class of
     # XSS-shape / layout-breakage bugs that previously let venue or
     # artist self-set text inject raw HTML into every email.
-    _HTML_SAFE_KEYS = frozenset({
-        # Pre-built HTML the dispatch layer assembles (links, formatted lists).
-        "body",  # Email Center body — pre-sanitized by venue_emails.py
-        "approve_url", "deny_url", "reset_url", "verify_url", "accept_url",
-        "decline_url", "manage_url", "calendar_url", "profile_url",
-        "stripe_url", "support_url",
-        "waitlist_message", "blast_message", "slot_times_html",
-        "open_slots_html", "booked_slots_html", "artist_list_html", "gig_summary_html",
-        "venue_logo_html", "artist_logo_html",
-        # Audit fix (May 2026 part 7): contract-sign dispatch uses `slots_html`
-        # (vs the older `slot_times_html`); without this on the allowlist
-        # render_template HTML-escapes it and recipients see literal markup.
-        "slots_html",
-        # Audit fix (May 2026 part 8): email_dispatch builds `venue_address_link`
-        # as <a href="...">address</a>. ~8 templates use it. Without this on
-        # the allowlist render_template escaped the markup and recipients saw
-        # literal `&lt;a href=...&gt;789 Main St&lt;/a&gt;` text instead of a clickable link.
-        "venue_address_link",
-        # Audit fix (May 2026 part 9d): affiliate "recommend" email builds
-        # personal_note as a pre-wrapped <p style="..."> block AND the
-        # recipient_greeting as a leading ", Name" fragment. Both are
-        # composed in affiliate.py with the inner user-controlled text
-        # already passed through html.escape() — so the outer wrapper must
-        # NOT be re-escaped at template-render time, or recipients see
-        # literal `<p style=...>` markup in their inbox.
-        "personal_note", "recipient_greeting",
-        # 2026-07-26: entity-invitation multi-invite injects a pre-built
-        # <div> callout with the inviter's optional personal note. Inner
-        # user text is html.escape()'d + newlines→<br> in the builder
-        # (entity_users.py:_send_invitation_email), so the outer wrapper
-        # is safe. Without this on the allowlist the whole div showed as
-        # literal `<div style=...>` in the recipient's inbox.
-        "personal_message_block",
-        # Audit fix (May 2026 part 10h): far-away-booking notice blocks built
-        # in email_dispatch.send_booking_emails as pre-styled HTML tables.
-        "far_notice_artist", "far_notice_venue",
-        # 2026-11-18: the whole bill of a multi-act night, and one review
-        # button per act. Built in services/gig_artists.py with every
-        # artist name html.escape()'d inside the wrapper, so only the
-        # wrapper must escape re-escaping. Without these the venue sees
-        # literal `<table style=...>` where the lineup should be.
-        "artists_block", "review_buttons",
-    })
+    # The allowlist itself lives in `backend/email_html_safe.py`, shared
+    # by all four template renderers. Three hand-copied sets drifted
+    # three times; see that module for the incidents.
+    _HTML_SAFE_KEYS = _HTML_SAFE_KEYS_SHARED
 
     def render_template(self, template: str, variables: Dict[str, str]) -> str:
         """Replace {{variable}} placeholders with actual values.

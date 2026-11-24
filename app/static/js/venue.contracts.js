@@ -54,17 +54,32 @@
     const typeSelect = document.getElementById('contractType');
     if (typeSelect) typeSelect.addEventListener('change', onTypeChange);
 
+    const ccBtn = document.getElementById('ccSave');
+    if (ccBtn) ccBtn.addEventListener('click', saveContractContact);
+
+    /* Answering the complaint clears it, per field. Waiting for the next
+       blocked navigation to re-evaluate reads as "still wrong". */
+    ['ccFirst', 'ccLast', 'ccEmail', 'ccPhone'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener('input', () => {
+        if (String(el.value || '').trim()) el.style.border = '';
+        reconcileContractState();
+      });
+    });
+
     const reqToggle = document.getElementById('contractRequireForBooking');
     if (reqToggle) reqToggle.addEventListener('change', async () => {
-      stopEnforcement();
       if (reqToggle.checked) {
         toggleContractOptions(true);
         const typeSelect = document.getElementById('contractType');
-        if (!typeSelect || !typeSelect.value) {
-          // No contract selected — enforce
-          startEnforcement();
-        } else if (currentContract) {
-          saveContract();
+        /* No start/stop here: the state is derived at the end of this
+           handler, from what is on screen once it has finished. A branch
+           that decides enforcement AND then changes the thing
+           enforcement depends on is how the cancel path came to lock the
+           page. */
+        if (typeSelect && typeSelect.value && currentContract) {
+          await saveContract();
         }
       } else {
         // Unchecked — delete existing contract and hide options
@@ -87,6 +102,9 @@
           statusEl.style.color = 'var(--text-gray)';
         }
       }
+      /* Both arms of this handler end here, and the page's state is read
+         off the DOM rather than asserted by whichever arm ran. */
+      reconcileContractState();
     });
 
     const saveBtn = document.getElementById('contractSaveBtn');
@@ -125,7 +143,16 @@
     const warn = document.createElement('div');
     warn.id = 'contractRequireWarning';
     warn.style.cssText = 'color:#ef4444; font-size:0.85rem; font-weight:600; margin-bottom:8px; padding:8px 12px; background:rgba(239,68,68,0.1); border:1px solid rgba(239,68,68,0.3); border-radius:8px;';
-    warn.textContent = '\u26a0 You must choose a contract option below to continue.';
+    /* Two reasons to be held here now, and the banner has to say WHICH:
+       "choose a contract option" in front of four red-bordered name
+       fields is a message that does not match the page. */
+    const _missing = (typeof missingContactFields === 'function')
+      ? missingContactFields() : [];
+    const _typeSel = document.getElementById('contractType');
+    warn.textContent = (!_typeSel || !_typeSel.value)
+      ? '\u26a0 You must choose a contract option below to continue.'
+      : '\u26a0 Contracts need a contact: fill in ' + _missing.join(', ')
+        + ' below to continue.';
     reqRow.parentNode.insertBefore(warn, reqRow);
   }
 
@@ -134,12 +161,118 @@
     if (warn) warn.remove();
     const typeSelect = document.getElementById('contractType');
     if (typeSelect) typeSelect.style.border = '';
+    /* The red borders go with the banner. Leaving them behind marks
+       fields as wrong after the complaint they belong to is gone. */
+    ['ccFirst', 'ccLast', 'ccEmail', 'ccPhone'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.style.border = '';
+    });
+  }
+
+  /* The four contact fields a contract prints, blank-checked.
+   *
+   * 2026-11-24, the owner: *"make these 4 fields required if contracts
+   * are chosen. this way, we can't have a mistake and we revert to user
+   * name and they didn't want that used, etc...don't let the page go
+   * anywhere unless these 4 fields are filled out."*
+   *
+   * The server still falls a blank back to the account holder -- a
+   * contract has to name a reachable human, and a signed agreement with
+   * "Contact:" empty is worse than one naming the account. This makes
+   * that fallback UNREACHABLE for a venue using contracts, rather than
+   * removing it: the safety net stays, nobody lands on it by accident.
+   */
+  /* Declared ABOVE `missingContactFields`, which reads it: a `let` in the
+     temporal dead zone throws rather than reading as false. */
+  let _ccLoaded = false;
+
+  const CC_FIELDS = [
+    ['ccFirst', 'First Name'],
+    ['ccLast', 'Last Name'],
+    ['ccEmail', 'Email'],
+    ['ccPhone', 'Phone'],
+  ];
+
+  function missingContactFields() {
+    /* Only while the block is on screen. Contracts off means no contact
+       to demand, and demanding one from a hidden block is a page that
+       cannot be left for a reason nobody can see. */
+    const block = document.getElementById('contractContactBlock');
+    if (!block || block.style.display === 'none') return [];
+    /* ...and NOT until the values have arrived.
+     *
+     * 2026-11-24, minutes after this shipped: *"i refreshed, now i can't
+     * navigate anywhere."* `loadContractContact` is async. On a refresh
+     * the block is revealed and the fields are still empty while the
+     * fetch is in flight, so every field read as missing and the tab
+     * guard locked the page before the prefill could land -- a venue
+     * held hostage by four boxes that were about to fill themselves in.
+     *
+     * The guard is a safeguard against a venue LEAVING blanks, never
+     * against the page still loading. */
+    if (!_ccLoaded) return [];
+    return CC_FIELDS.filter(([id]) => {
+      const el = document.getElementById(id);
+      return !el || !String(el.value || '').trim();
+    }).map(([, label]) => label);
   }
 
   function isContractEnforcementNeeded() {
     const reqToggle = document.getElementById('contractRequireForBooking');
     const typeSelect = document.getElementById('contractType');
-    return reqToggle && reqToggle.checked && (!typeSelect || !typeSelect.value);
+    if (!reqToggle || !reqToggle.checked) return false;
+    // No contract type chosen -- the original rule.
+    if (!typeSelect || !typeSelect.value) return true;
+    // ...or a contract is chosen and its contact is incomplete.
+    return missingContactFields().length > 0;
+  }
+
+  /* Mark the empty ones and say which, so "you cannot leave" is
+     actionable rather than mysterious. */
+  function flagMissingContactFields() {
+    const missing = missingContactFields();
+    CC_FIELDS.forEach(([id, label]) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.style.border = missing.indexOf(label) >= 0
+        ? '2px solid #ef4444' : '';
+    });
+    const msg = document.getElementById('ccMsg');
+    if (msg && missing.length) {
+      msg.style.color = '#fca5a5';
+      msg.textContent = 'Contracts need ' + missing.join(', ')
+        + ' before you can leave this tab.';
+    }
+    const first = missing.length
+      ? document.getElementById(
+          (CC_FIELDS.find(([, l]) => l === missing[0]) || [])[0])
+      : null;
+    if (first) first.focus();
+    return missing;
+  }
+
+  /* Re-decide the page's state from what is actually on screen.
+   *
+   * 2026-11-24, the owner: *"if i clicked pdf contract, then closed the
+   * file dialog without selecting anything, things went weird...just
+   * make sure all the flow is correct with whatever user clicks."*
+   *
+   * The cancel path reverted the type to "" and deleted the contract but
+   * left the Require box CHECKED, so enforcement was true and the page
+   * locked -- with a banner asking for a contract option the venue had
+   * just backed out of. Every other half-step had the same shape: each
+   * branch set some of the state and decided enforcement for itself.
+   *
+   * So enforcement is DERIVED, once, from the DOM -- never set by the
+   * branch that happened to run. Call this after anything that changes
+   * the checkbox, the type or the contact fields.
+   */
+  function reconcileContractState() {
+    if (isContractEnforcementNeeded()) {
+      startEnforcement();
+    } else {
+      stopEnforcement();
+    }
   }
 
   function startEnforcement() {
@@ -161,6 +294,128 @@
   function toggleContractOptions(show) {
     const container = document.getElementById('contractOptionsContainer');
     if (container) container.style.display = show ? '' : 'none';
+    /* And everything a chosen TYPE reveals, or those linger after the
+       checkbox goes off: the type row hides and its PDF upload row, its
+       builder and its auto-text panel stay on screen underneath, which
+       reads as a contract still being configured. `showTypeSection('')`
+       is the one function that already knows that whole list. */
+    if (!show && typeof showTypeSection === 'function') showTypeSection('');
+    /* The contact block rides the same switch (2026-11-24). Hooked HERE
+       rather than at the six places that call this, because a reveal
+       wired per call site is a reveal one of them forgets -- the owner
+       asked for these fields "right below" the Require toggle, so they
+       appear exactly when contract options do. */
+    const cc = document.getElementById('contractContactBlock');
+    if (cc) {
+      cc.style.display = show ? '' : 'none';
+      if (show) loadContractContact();
+    }
+  }
+
+  // ============================================
+  // THE CONTACT A CONTRACT PRINTS
+  // ============================================
+  //
+  // 2026-11-24, the owner: *"Pre fill them with the master users' name,
+  // email, phone. These are editable and should save if changed so they
+  // always use this. Now, the User, like Brittney can feel sure their
+  // name is never used. and the one place it could be used, they would
+  // see it and be able to change it."*
+  //
+  // A contract is the only artist-facing surface that prints anything
+  // from a venue user's account. The endpoint returns the EFFECTIVE
+  // values -- what the signed document would actually say -- plus which
+  // of them are still the account's, so the warning below is about the
+  // real state rather than about emptiness.
+  async function loadContractContact(force) {
+    if (_ccLoaded && !force) return;
+    const vid = venueId || window.venueId
+      || new URLSearchParams(window.location.search).get('venue_id');
+    if (!vid) return;
+    try {
+      const r = await window.apiGetSafe(
+        '/api/venues/' + encodeURIComponent(vid) + '/contract-contact');
+      const set = (id, v) => {
+        const el = document.getElementById(id);
+        if (el) el.value = v || '';
+      };
+      set('ccFirst', r.first);
+      set('ccLast', r.last);
+      set('ccEmail', r.email);
+      set('ccPhone', r.phone);
+      const warn = document.getElementById('ccFromAccount');
+      if (warn) {
+        /* Two different things this line may need to say.
+         *
+         * The owner's wording when the prefill came from the account.
+         * CONDITIONAL, because once a venue has saved all four, "your
+         * account ... are what contracts show right now" is no longer
+         * true and a notice that contradicts the screen is worse than
+         * none.
+         *
+         * And when a box is EMPTY after the prefill, the account has no
+         * such value to fall back on -- which is the only way the
+         * required-fields lock can hold a venue who has not cleared
+         * anything themselves. Saying which field, and why it is blank,
+         * is the difference between a form to fill in and a page that
+         * will not let you leave for no visible reason. */
+        const fa = r.from_account || {};
+        const empties = [
+          ['first', 'first name'], ['last', 'last name'],
+          ['email', 'email'], ['phone', 'phone'],
+        ].filter(([k]) => !String(r[k] || '').trim()).map(([, l]) => l);
+
+        if (empties.length) {
+          warn.textContent = 'Your account has no ' + empties.join(' or ')
+            + ' on file, so there is nothing to prefill. Add '
+            + (empties.length === 1 ? 'it' : 'them')
+            + ' here \u2014 contracts need a contact.';
+        } else if (fa.first || fa.last || fa.email || fa.phone) {
+          warn.textContent = 'Your account name, email, phone are what '
+            + 'contracts show right now. Change them here if you want to '
+            + 'use different contact information.';
+        } else {
+          warn.textContent = '';
+        }
+      }
+      _ccLoaded = true;
+    } catch (e) {
+      /* Quiet: the fields still carry whatever the page had, and the
+         contract falls back to the account either way. */
+    }
+  }
+
+  async function saveContractContact() {
+    const vid = venueId || window.venueId
+      || new URLSearchParams(window.location.search).get('venue_id');
+    const btn = document.getElementById('ccSave');
+    const msg = document.getElementById('ccMsg');
+    const val = (id) => (document.getElementById(id) || {}).value || '';
+    const say = (t, bad) => {
+      if (msg) {
+        msg.textContent = t;
+        msg.style.color = bad ? '#fca5a5' : '#6ee7b7';
+      }
+    };
+    if (!vid) return say('No venue.', true);
+    if (btn) btn.disabled = true;
+    say('Saving\u2026');
+    try {
+      await window.apiPutSafe('/api/venues/' + encodeURIComponent(vid), {
+        contract_contact_first: val('ccFirst'),
+        contract_contact_last: val('ccLast'),
+        contract_contact_email: val('ccEmail'),
+        contract_contact_phone: val('ccPhone'),
+      });
+      /* Re-read rather than trust the echo: the server falls each blank
+         value back to the account, and the venue needs to see that --
+         clearing a field does not make a contract print nothing. */
+      await loadContractContact(true);
+      say('Saved. Contracts will use this.');
+    } catch (e) {
+      say((e && e.message) || 'Could not save.', true);
+    }
+    if (btn) btn.disabled = false;
   }
 
   // ============================================
@@ -174,6 +429,7 @@
     const realSwitchTab = window.switchTab;
     window.switchTab = function(tabName, button) {
       if (isContractEnforcementNeeded()) {
+        flagMissingContactFields();
         scrollToContractWarning();
         return; // block the switch
       }
@@ -184,6 +440,7 @@
     const realSwitchLegalSubtab = window.switchLegalSubtab;
     window.switchLegalSubtab = function(name, btn) {
       if (isContractEnforcementNeeded()) {
+        flagMissingContactFields();
         scrollToContractWarning();
         return; // block the switch
       }
@@ -248,7 +505,25 @@
     if (currentContract) {
       if (typeSelect) typeSelect.value = currentContract.contract_type;
       if (reqToggle) reqToggle.checked = !!currentContract.require_for_booking;
-      // Show options container if contract exists (checkbox is checked)
+      /* Follow the CHECKBOX, not merely "a contract exists" (2026-11-24).
+       *
+       * The comment this replaces assumed the two were the same thing.
+       * They are not: a venue can hold a contract with
+       * `require_for_booking = 0`, and that venue got an UNCHECKED box
+       * above a VISIBLE type dropdown -- which is exactly what the owner
+       * saw. *"contract type pulldown shouldn't be visible unless the
+       * checkbox is clicked for Require artist to sign...it is
+       * showing."*
+       *
+       * Ticking the box brings it back, so nothing is unreachable. */
+      /* Shown whenever there IS a contract to look at, which is the
+         original behavior -- the owner, on the stricter version: *"that's
+         fine if it's visible."* Hiding the type of a contract a venue
+         already holds would make its configuration unreachable without
+         ticking a box, which is a worse surprise than a visible
+         dropdown. The checkbox-off path still hides it, via the
+         container id that function had always looked for and never
+         found. */
       toggleContractOptions(true);
       
       // Per-gig PDF checkbox
@@ -389,17 +664,12 @@
     const typeSelect = document.getElementById('contractType');
     const type = typeSelect ? typeSelect.value : '';
 
-    // Clear enforcement warning when a type is chosen
-    if (type) {
-      stopEnforcement();
-    }
-
     if (!type) {
       if (currentContract) await deleteContract(true);
       showTypeSection('');
-      // If checkbox is still checked, re-enforce
-      const reqToggle = document.getElementById('contractRequireForBooking');
-      if (reqToggle && reqToggle.checked) startEnforcement();
+      /* Derived, not assumed: with the box still ticked this correctly
+         asks for a type again, and with it unticked it clears. */
+      reconcileContractState();
       return;
     }
 
@@ -427,42 +697,37 @@
       await loadAutoText();
     }
 
-    // For pdf_upload with no existing PDF, immediately open file browser
-    if (type === 'pdf_upload') {
-      const hasPdf = currentContract && currentContract.pdf_file_path;
-      if (!hasPdf) {
-        const pdfInput = document.getElementById('contractPdfInput');
-        if (pdfInput) {
-          pdfInput.value = '';
-          let fileSelected = false;
+    /* Whatever branch ran above, the page's state is decided here and
+       only here. */
+    reconcileContractState();
 
-          // Listen for file selection FIRST
-          function onFileChosen() {
-            fileSelected = true;
-            pdfInput.removeEventListener('change', onFileChosen);
-          }
-          pdfInput.addEventListener('change', onFileChosen);
-
-          // Small delay to let DOM settle, then trigger file dialog
-          setTimeout(() => {
-            pdfInput.click();
-            // Detect cancel: when window regains focus and no file was selected
-            function onFocusBack() {
-              window.removeEventListener('focus', onFocusBack);
-              setTimeout(() => {
-                if (!fileSelected && (!pdfInput.files || !pdfInput.files.length)) {
-                  // User cancelled — revert to "None"
-                  pdfInput.removeEventListener('change', onFileChosen);
-                  const typeSelect = document.getElementById('contractType');
-                  if (typeSelect) typeSelect.value = '';
-                  if (currentContract) deleteContract(true);
-                  showTypeSection('');
-                }
-              }, 500);
-            }
-            window.addEventListener('focus', onFocusBack);
-          }, 200);
-        }
+    /* pdf_upload: open the file browser as a convenience, and do NOT
+       undo anything if the venue cancels it.
+     *
+     * 2026-11-24, the owner: *"if i choose upload pdf contract option,
+     * file browser dialog opens, if i just cancel that, and not select a
+     * pdf contract on my hard drive, when i close the dialog, the page
+     * goes back to the start with Require artist to sign...unchecked. it
+     * should stay on the page and user should click the 'upload Contract
+     * PDF' text to open the file browser dialog again."*
+     *
+     * What used to be here tried to DETECT the cancel -- a `fileSelected`
+     * flag, a 200ms timer to open the dialog, a window `focus` listener,
+     * and a 500ms timer inside that -- and on cancel it blanked the type,
+     * deleted the contract and reset the section. Three timers deciding
+     * that somebody had changed their mind, when they had only closed a
+     * dialog.
+     *
+     * None of it is needed. `showTypeSection('pdf_upload')` has already
+     * put the "UPLOAD CONTRACT PDF" text on screen, so cancelling leaves
+     * the venue exactly where they were with an obvious way to try
+     * again. A pdf_upload contract with no file yet is a real state the
+     * venue can come back to, not a mistake to roll back. */
+    if (type === 'pdf_upload' && !(currentContract && currentContract.pdf_file_path)) {
+      const pdfInput = document.getElementById('contractPdfInput');
+      if (pdfInput) {
+        pdfInput.value = '';
+        setTimeout(() => pdfInput.click(), 200);
       }
     }
   }

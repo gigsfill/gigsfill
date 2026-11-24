@@ -1994,6 +1994,229 @@ function _R() {
   return window.gfLineupRow;
 }
 
+/* What this night already has OUT, above the list of who answered.
+ *
+ * 2026-11-24, the owner, straight after pressing Send Offers for This
+ * Night: *"the upper part of the Edit Gig modal only shows 'Available for
+ * this date / No act has marked itself available for this date yet'... the
+ * user should now be told they have an offer out to Test Artist New, they
+ * have 1 week or whatever was selected to respond, maybe a countdown, how
+ * many days left, etc... There should be a revoke offer, etc... AND, the
+ * availability list should still be shown so user can always see who is in
+ * line for this gig"*.
+ *
+ * He was reading a screen that was true of its own query and false about
+ * the night. `finalize` moves the picked row to `source='hold'` and
+ * `roster_for_gig` selects `source='availability'` -- rightly, a finalized
+ * act is past answering -- so the one act on that night left the only
+ * panel the night has, and the empty state then said nobody had answered.
+ *
+ * It renders ABOVE the roster and the roster still renders under it: an
+ * offer is the thing the venue is waiting on, and who else is in line is
+ * what it needs if the answer is no. And it renders in the EMPTY-roster
+ * branch too, which is the case that produced the report.
+ */
+function _offersBlock(data) {
+  const offers = data.availability_offers || [];
+  if (!offers.length) return '';
+  const T = _R().TEXT;
+  const R = _R();
+  const gigId = parseInt(data.id, 10) || 0;
+  const venueId = parseInt(data.venue_id, 10) || 0;
+
+  const out = offers.filter(o => o.state === 'out');
+  const done = offers.filter(o => o.state !== 'out');
+
+  const _slotBit = (o) => o.slot_number
+    ? R.slotSentence({ slot_number: o.slot_number, start_time: o.slot_start })
+    : '';
+
+  let h = `<div id="gmOffersBlock" style="border:1px solid rgba(245,158,11,0.4);background:rgba(245,158,11,0.07);border-radius:8px;padding:10px 12px;margin:0 0 12px 0;">
+    <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+      <div style="font-size:0.78rem;font-weight:700;color:#fcd34d;" title="${_esc(T.offerOutTitle)}">
+        ${_esc(T.offerOutHeading)}${out.length > 1 ? ` · ${out.length}` : ''}
+      </div>
+      <div style="font-size:0.72rem;color:var(--text-muted,#64748b);">
+        accepting is what books them
+      </div>
+    </div>`;
+
+  for (const o of out) {
+    const aid = parseInt(o.artist_id, 10) || 0;
+    /* The clock comes from the server (`hours_left`, computed in UTC
+       there), never from the browser: a venue reading this in another
+       timezone must see the same number of days left. */
+    const left = R.fmtRemaining(o.hours_left);
+    const urgent = R.offerUrgent(o.hours_left);
+    const slot = _slotBit(o);
+    h += `<div class="_gm-offer-row" data-artist-id="${aid}"
+        style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:6px 0;border-top:1px solid rgba(255,255,255,0.06);">
+      <div style="flex:1;min-width:150px;">
+        <div style="font-size:0.8rem;font-weight:700;color:var(--text-primary);">${_esc(o.artist_name)}</div>
+        <div style="font-size:0.7rem;color:var(--text-muted,#64748b);">
+          ${slot ? _esc(slot) + ' · ' : ''}<span style="color:${urgent ? '#f87171' : 'inherit'};font-weight:${urgent ? '700' : '400'};">${_esc(left)}</span>${o.reminder_sent ? ' · ' + _esc(T.offerReminderNote) : ''}
+        </div>
+      </div>
+      <button class="_gig-btn _gig-btn-sm _gig-btn-ghost"
+        title="${_esc(T.revokeTitle)}"
+        onclick="window._gmRevokeOffer(${venueId},${gigId},${aid},${jsAttr(o.artist_name || '')})">${_esc(T.revokeLabel)}</button>
+    </div>`;
+  }
+
+  /* Answers, kept on the panel rather than disappearing. A decline is the
+     fact that decides what the venue does next, and the hold panel that
+     used to be the only place showing it does not render for a line-up
+     offer any more. */
+  for (const o of done) {
+    const label = o.state === 'accepted' ? T.offerAcceptedLabel
+      : o.state === 'declined' ? T.offerDeclinedLabel
+      : T.offerExpiredLabel;
+    const color = o.state === 'accepted' ? '#22c55e' : '#f87171';
+    const slot = _slotBit(o);
+    const aid = parseInt(o.artist_id, 10) || 0;
+    /* An answered offer is otherwise a dead end: `pick` refuses a row
+       that is no longer an availability and `invite_to_slot` cannot see
+       one at all, so the night could never be offered to that act again.
+       Not offered on an ACCEPTED one -- they are on the line-up. */
+    const again = (o.state === 'declined' || o.state === 'expired')
+      ? `<button class="_gig-btn _gig-btn-sm _gig-btn-ghost"
+            title="${_esc(T.reopenTitle)}"
+            onclick="window._gmReopenOffer(${venueId},${gigId},${aid},${jsAttr(o.artist_name || '')})">${_esc(T.reopenLabel)}</button>`
+      : '';
+    h += `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:5px 0;border-top:1px solid rgba(255,255,255,0.06);opacity:0.85;">
+      <div style="flex:1;min-width:150px;font-size:0.78rem;color:var(--text-primary);">
+        ${_esc(o.artist_name)}${slot ? `<span style="color:var(--text-muted,#64748b);font-weight:400;"> · ${_esc(slot)}</span>` : ''}
+      </div>
+      <div style="font-size:0.72rem;font-weight:700;color:${color};">${_esc(label)}</div>
+      ${again}
+    </div>`;
+  }
+  h += '</div>';
+  return h;
+}
+
+/* Taking an offer back, with the one confirmation it needs.
+ *
+ * Declared at module scope for the reason the two dead invite buttons
+ * taught (2026-11-23): an inline `onclick` fires against `window`, and a
+ * `window.x = ...` nested inside a render function exists only after that
+ * function has run.
+ */
+window._gmRevokeOffer = function (venueId, gigId, artistId, name) {
+  const T = _R().TEXT;
+  const act = name || 'that act';
+  /* `showConfirm` is the site's own modal and takes CALLBACKS -- there is
+     no `gfModal.confirm` on this platform, and an `await` on one would
+     have withdrawn a real offer on the first click with no confirmation
+     at all. Same shape as `_gmInvite`, the `window.confirm` fallback
+     included, because the alternative to a missing helper is no
+     confirmation on something the act is emailed about. */
+  if (typeof window.showConfirm === 'function') {
+    window.showConfirm(
+      T.revokeConfirmTitle,
+      'Take back the offer to ' + act + '? ' + T.revokeConfirmNote,
+      () => _gmRevokeNow(venueId, gigId, artistId, act), null,
+      { tone: 'warning', confirmLabel: T.revokeLabel,
+        cancelLabel: 'Leave It Out' });
+    return;
+  }
+  if (window.confirm('Take back the offer to ' + act + '?')) {
+    _gmRevokeNow(venueId, gigId, artistId, act);
+  }
+};
+
+/* Put an answered offer back on the board. No confirmation: it sends
+   nothing, tells the act nothing, and the venue can simply not send
+   again -- a dialog in front of a reversible, silent step is noise. */
+window._gmReopenOffer = async function (venueId, gigId, artistId, name) {
+  const act = name || 'that act';
+  const say = (msg, color) => {
+    const s = document.getElementById('gigRosterStatus');
+    if (s) { s.textContent = msg; s.style.color = color || ''; }
+  };
+  say('Putting ' + act + ' back on this date\u2026');
+  try {
+    const res = await fetch('/api/venues/' + (parseInt(venueId, 10) || 0)
+                            + '/lineup/reopen-offer', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ gig_id: parseInt(gigId, 10) || 0,
+                             artist_id: parseInt(artistId, 10) || 0 })
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.detail || ('HTTP ' + res.status));
+    /* Mount first, message after -- the re-render replaces
+       `#gigRosterStatus`, so a message written before it is wiped by it
+       (the same order `_gmRosterPost` had to learn). */
+    if (_rosterMount && _rosterMount.el
+        && document.body.contains(_rosterMount.el)) {
+      await window._gmMountVenueRoster(_rosterMount.el, _rosterMount.gigId,
+                                       _rosterMount.venueId, true);
+      try {
+        if (typeof window.invalidateGigs === 'function') window.invalidateGigs();
+        if (typeof window.renderCalendar === 'function') window.renderCalendar();
+      } catch (_e) { /* saved already; a repaint is not worth an error */ }
+      say(body.message || (act + ' is back on this date.'), '#22c55e');
+      return;
+    }
+    if (typeof window._gmReopen === 'function') { window._gmReopen(); return; }
+    say(body.message || (act + ' is back on this date.'), '#22c55e');
+  } catch (e) {
+    say((e && e.message) || 'Could not do that.', '#ef4444');
+  }
+};
+
+async function _gmRevokeNow(venueId, gigId, artistId, act) {
+  const say = (msg, color) => {
+    const s = document.getElementById('gigRosterStatus');
+    if (s) { s.textContent = msg; s.style.color = color || ''; }
+  };
+  say('Withdrawing the offer to ' + act + '…');
+  try {
+    const res = await fetch('/api/venues/' + (parseInt(venueId, 10) || 0)
+                            + '/lineup/revoke-offer', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ gig_id: parseInt(gigId, 10) || 0,
+                             artist_id: parseInt(artistId, 10) || 0 })
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.detail || ('HTTP ' + res.status));
+    /* A fresh read, not a local edit: the act goes back into the roster
+       as a pick, the slot reopens and the night may stop being held --
+       three things this panel shows and would otherwise have to guess
+       at. And the mount FIRST, exactly as `_gmRosterPost` does: the
+       venue calendar's edit form has no `_gmReopen`, so a handler that
+       only tried that one would leave the panel showing a withdrawn
+       offer with the countdown still running -- the work lands, nothing
+       changes, and the venue presses again.
+ 
+       Repaint order: mount, then `say`, because the re-render replaces
+       `#gigRosterStatus` and a message written before it is wiped by
+       it. `say` resolves the element at call time. */
+    if (_rosterMount && _rosterMount.el
+        && document.body.contains(_rosterMount.el)) {
+      await window._gmMountVenueRoster(_rosterMount.el, _rosterMount.gigId,
+                                       _rosterMount.venueId, true);
+      try {
+        if (typeof window.invalidateGigs === 'function') window.invalidateGigs();
+        if (typeof window.renderCalendar === 'function') window.renderCalendar();
+      } catch (_e) { /* the revoke is saved; a repaint is not worth an error */ }
+      say(body.message || ('Offer to ' + act + ' withdrawn.'), '#22c55e');
+      return;
+    }
+    if (typeof window._gmReopen === 'function') { window._gmReopen(); return; }
+    if (typeof window._abgRefreshCalendar === 'function') {
+      try { await window._abgRefreshCalendar(); } catch (e) {}
+    }
+    say(body.message || ('Offer to ' + act + ' withdrawn.'), '#22c55e');
+  } catch (e) {
+    say((e && e.message) || 'Could not withdraw that offer.', '#ef4444');
+  }
+}
+
 function _availabilityRoster(data, vType) {
   if (vType !== 'venue' || !data.venue_books) return '';
   const roster = data.availability_roster || [];
@@ -2012,7 +2235,19 @@ function _availabilityRoster(data, vType) {
    * availability" are different facts and the venue acts differently on
    * them -- a draft collects nothing because artists cannot see it. */
   if (!roster.length) {
-    const why = data.is_draft
+    /* 2026-11-24: an offer that is OUT makes both of these sentences
+       false. "Nobody has marked itself available" is what the venue read
+       one minute after offering the night to the act that had -- the act
+       leaves the roster when the offer goes, which is why it has to be
+       said here rather than only in the offers block above. */
+    const _outCount = (data.availability_offers || [])
+      .filter(o => o.state === 'out').length;
+    const why = _outCount
+      ? `${_outCount === 1 ? 'The act' : 'The acts'} you offered this night to
+         ${_outCount === 1 ? 'is' : 'are'} above, with the time left to answer.
+         Nobody else has marked themselves available for this date — anyone who
+         does will appear here.`
+      : data.is_draft
       ? `This date is still a draft, so no act can see it yet. Publish it and
          availability will start landing here.`
       : `No act has marked itself available for this date yet. They appear
@@ -2022,6 +2257,7 @@ function _availabilityRoster(data, vType) {
        which the venue wants to know who it can ask -- sending them away
        with a sentence and no list is the opposite of the point. */
     return `<div id="gmRosterPanel" style="border-top:1px solid rgba(255,255,255,0.1);margin-top:12px;padding-top:12px;">
+      ${_offersBlock(data)}
       <div style="font-size:0.78rem;font-weight:700;color:var(--text-primary);margin-bottom:6px;">
         Available for this date
       </div>
@@ -2041,6 +2277,7 @@ function _availabilityRoster(data, vType) {
   const shown = Math.min(_rosterShown, roster.length);
   const rest = roster.length - shown;
   let h = `<div id="gmRosterPanel" style="border-top:1px solid rgba(255,255,255,0.1);margin-top:12px;padding-top:12px;">
+    ${_offersBlock(data)}
     <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
       <div style="font-size:0.78rem;font-weight:700;color:var(--text-primary);">
         Available for this date
@@ -3895,6 +4132,12 @@ window._gmMountVenueRoster = async function (el, gigId, venueId, venueBooks) {
       id: data.gig_id, venue_id: data.venue_id, venue_books: true,
       is_draft: data.is_draft, availability_roster: data.roster || [],
       availability_awaiting: data.awaiting || [],
+      /* The third feed (2026-11-24). Without it this mount -- the ONLY
+         one an `open` gig reaches, since the venue calendar opens its own
+         edit form rather than the shared modal -- would render the panel
+         with no offers block at all, which is precisely the screen the
+         owner reported. */
+      availability_offers: data.offers || [],
     }, 'venue');
   } catch (e) {
     el.innerHTML = '';

@@ -969,8 +969,34 @@ def process_hold_offers(db):
                 str(_r["offer_sent_at"]).replace("T"," ").split(".")[0],
                 "%Y-%m-%d %H:%M:%S"
             )
-            _win_h = int(_r["hold_offer_window_hours"] or 24)
-            if _now - _sent >= _td(hours=_win_h / 2):
+            # Halfway through THIS offer's own window, not the gig's
+            # stored one (2026-11-24). `venue_lineup.finalize` takes a
+            # per-send window -- the owner asked for it: *"24 hours is too
+            # fast. the user might be ok with 2 weeks!"* -- and writes it
+            # into `offer_expires_at` WITHOUT touching
+            # `gigs.hold_offer_window_hours`, deliberately, since the
+            # choice is per send. So a 7-day offer on a gig still carrying
+            # the 24-hour default was getting its "halfway" nudge at hour
+            # 12 of 168, and then never again: `reminder_sent_at` is set,
+            # so the real midpoint passes in silence.
+            #
+            # The row's own two timestamps are the only truthful source
+            # for an offer's midpoint. The gig's column stays as the
+            # fallback for a row with no expiry at all, which the schema
+            # permits.
+            _exp = None
+            try:
+                _exp = _dt.strptime(
+                    str(_r["offer_expires_at"]).replace("T", " ").split(".")[0],
+                    "%Y-%m-%d %H:%M:%S")
+            except Exception:
+                _exp = None
+            if _exp and _exp > _sent:
+                _half = _sent + (_exp - _sent) / 2
+            else:
+                _win_h = int(_r["hold_offer_window_hours"] or 24)
+                _half = _sent + _td(hours=_win_h / 2)
+            if _now >= _half:
                 reminders.append(_r)
         except Exception:
             pass
@@ -1220,6 +1246,42 @@ def _mark_exhausted_and_notify(db, gig_id: int):
     )
     db.commit()
     logger.info(f"[HOLD] gig={gig_id} waitlist exhausted")
+    # A LINE-UP offer does not get this email (2026-11-24).
+    #
+    # `hold_exhausted_venue` says "every artist on your hold list has
+    # either declined or let the offer expire" and offers "Open it up to
+    # all artists, or cancel the slots" -- written for a staged hold list
+    # the platform works through. At a venue that books its own line-up
+    # there IS no list: `venue_lineup.finalize` sent ONE act ONE slot, the
+    # venue has already had the accurate notice naming them
+    # (`_notify_venue_decline`, with `reason='expired'` on a lapse), and
+    # "open it up to all artists" is the single thing that mode exists to
+    # prevent -- the same defect as `hold-mgmt.js`'s Release Hold button,
+    # which now stands down for the same reason and on the same test.
+    #
+    # The STATUS still flips: `finalize` lifts `'exhausted'` back to
+    # `'active'` when the venue sends again, and that path is tested.
+    _from_lineup = False
+    try:
+        _hl = db.execute(
+            text("""SELECT COUNT(*) AS n,
+                           SUM(CASE WHEN finalized_at IS NOT NULL
+                                    THEN 1 ELSE 0 END) AS fin
+                      FROM gig_waitlist
+                     WHERE gig_id = :gid AND source = 'hold'"""),
+            {"gid": gig_id}
+        ).mappings().first() or {}
+        _n = int(_hl.get("n") or 0)
+        _from_lineup = bool(_n and _n == int(_hl.get("fin") or 0))
+    except Exception as e:
+        # Falls open: an unreadable count means the old behavior, which is
+        # an email that reads oddly rather than a venue told nothing.
+        logger.warning(f"[HOLD] exhausted source check failed gig={gig_id}: {e}")
+    if _from_lineup:
+        logger.info(f"[HOLD] gig={gig_id} exhausted from a line-up offer — "
+                    f"no 'ran out of artists' email (the venue already has "
+                    f"the per-act notice)")
+        return
     # Fire the venue email + Activity Center notification
     try:
         _notify_venue_exhausted(db, gig_id=gig_id)
@@ -1932,7 +1994,7 @@ def _dispatch_template(db, to_email: str, template_key: str, vars: dict):
 # rendered live in every venue's inbox on accept/decline. Keys ending
 # in `_html` (e.g. `body_html`, `cta_html`) skip escaping — that's the
 # opt-out for a value the caller has already sanitized / composed.
-_HTML_SAFE_UNESCAPED_SUFFIXES = ("_html", "_url", "_href")
+# The suffix rule is the shared one, imported below with the key set.
 
 # Keys that are COMPOSED HTML but whose names predate that suffix rule.
 #
@@ -1963,8 +2025,22 @@ _HTML_SAFE_UNESCAPED_SUFFIXES = ("_html", "_url", "_href")
 # before it reaches here. Anything added to this set has to do the same:
 # membership means "this string is already safe", not "escaping is
 # optional".
-_HTML_SAFE_UNESCAPED_KEYS = frozenset({"slots_table_rows",
-                                       "dates_table_rows"})
+#
+# 2026-11-24: `venue_address_link` was the third. It has been on the
+# `email_service` and `scheduler.py` lists since May 2026 and was never on
+# this one, so every hold offer and availability nudge mailed the artist a
+# literal `<a href="https://www.google.com/maps/...">11119 Johnson
+# Drive</a>` in its Address row. Which is the whole argument for not
+# keeping a fourth private copy: this set now EXTENDS the shared one in
+# `backend/email_html_safe.py`, so a key the other renderers already trust
+# cannot go missing here again.
+from backend.email_html_safe import (
+    HTML_SAFE_KEYS as _SHARED_HTML_SAFE_KEYS,
+    HTML_SAFE_SUFFIXES as _HTML_SAFE_UNESCAPED_SUFFIXES_SHARED,
+)
+
+_HTML_SAFE_UNESCAPED_KEYS = _SHARED_HTML_SAFE_KEYS
+_HTML_SAFE_UNESCAPED_SUFFIXES = _HTML_SAFE_UNESCAPED_SUFFIXES_SHARED
 
 def _escape_html(s: str) -> str:
     return (str(s)

@@ -22,6 +22,31 @@ from backend.rate_limiter import limiter
 router = APIRouter()
 
 
+def _self_pay_block(db, fee_settings):
+    """What the public panel says about paying the artist directly.
+
+    Both halves come from the code that owns them:
+    `self_pay_billing.read_settings` for whether it is offered and when
+    it is billed, `platform_fees.self_pay_summary` for the one sentence
+    that states the price. Neither is restated here -- a second copy of a
+    price on a public page is how the page and the invoice drift apart.
+    """
+    from backend.services import platform_fees as _pf
+    try:
+        from backend.services import self_pay_billing as _spb
+        cfg = _spb.read_settings(db)
+    except Exception:
+        # A failed read must not blank the whole pricing panel.
+        cfg = {"enabled": False, "billing_day": 1}
+    return {
+        "self_pay_enabled": bool(cfg.get("enabled")),
+        "self_pay_fee_type": (fee_settings.get("self_pay_fee_type")
+                              or "flat").strip().lower(),
+        "self_pay_summary": _pf.self_pay_summary(fee_settings),
+        "self_pay_billing_day": cfg.get("billing_day", 1),
+    }
+
+
 @router.get("/api/pricing")
 @limiter.limit("120/minute")
 def get_public_pricing(request: Request, venue_id: int | None = None, db=Depends(get_db)):
@@ -137,4 +162,25 @@ def get_public_pricing(request: Request, venue_id: int | None = None, db=Depends
         "artist_rate_percent":    _rates["artist_rate_percent"],
         "rate_steps_down":        _rates["steps_down"],
         "rate_step_dollars":      _rates["step_dollars"],
+        # ── the second way a venue can pay (2026-11-24) ──────────────
+        #
+        # The owner: *"Pricing, we need to tweak since there are two
+        # options now...use admin setup to put actual numbers here."*
+        #
+        # A venue either lets GigsFill process the money -- the per-gig
+        # rate above -- or pays the artist directly and is billed for the
+        # booking. The public panel described only the first, so the
+        # second had no price anywhere a prospect could see it.
+        #
+        # Read from the SAME functions the admin screen and the billing
+        # sweep read, never restated: `self_pay_summary` is the one
+        # sentence that describes this price, and a second copy of it on
+        # the homepage is how the two come to disagree.
+        # `settings` here is FILTERED to `platform_fees.SETTING_KEYS`, and
+        # the enabled flag and the billing day are not in it -- reading
+        # them from this dict returned False and 1 for a venue the sweep
+        # considers enabled on day 1. `self_pay_billing.read_settings` is
+        # the function the SWEEP itself uses, so the panel and the biller
+        # cannot disagree about whether this option is even offered.
+        **_self_pay_block(db, settings),
     }

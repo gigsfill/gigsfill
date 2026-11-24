@@ -1595,6 +1595,463 @@ def finalize(db, venue_id, gig_ids=None, artist_ids=None,
     }
 
 
+# ── an offer that is out ──────────────────────────────────────────────────
+#
+# 2026-11-24, the owner, having just pressed Send Offers for This Night:
+#
+#   *"the upper part of the Edit Gig modal only shows 'Available for this
+#   date / No act has marked itself available for this date yet'... so, not
+#   sure how this should work but this is wrong now. the user should now be
+#   told they have an offer out to Test Artist New, they have 1 week or
+#   whatever was selected to respond, maybe a countdown, how many days
+#   left, etc... There should be a revoke offer, etc... AND, the
+#   availability list should still be shown so user can always see who is
+#   in line for this gig"*
+#
+# He was reading a true screen that said a false thing. `finalize` flips
+# the picked row to `source = 'hold'` and stamps `finalized_at`, and
+# `roster_for_gig` selects `source = 'availability' AND finalized_at IS
+# NULL` -- correctly, because a finalized act has gone past answering. So
+# the one act on that night vanished from the only panel that night has,
+# and the panel's empty state then said nobody had answered. The venue
+# pressed the button and the screen forgot the act.
+#
+# The same gap ran through the calendar: `has_active_waitlist` excludes
+# `source = 'hold'` rows by design (Jun 2026), so the bubble stayed green
+# and said OPEN while an offer was outstanding on it.
+#
+# So the offers are their own feed, read by the night's panel and the
+# bubble, and `revoke_offer` is the way back out -- which `unpick` has
+# been pointing at since Phase 3 ("Cancel the offer from the gig's hold
+# panel instead, so they are told") without such a door existing for a
+# lineup offer.
+
+def offers_for_gig(db, gig_id):
+    """Every offer this night has out, and how each one ended.
+
+    Outstanding first, then answered -- which is the order the venue reads
+    them in: what am I waiting on, then what did I hear.
+
+    `state` is derived here rather than stored, from the same three flags
+    every other hold surface reads:
+
+      * `out`       -- sent, unanswered, not yet expired. `hours_left` is
+                       how long the act still has.
+      * `accepted`  -- the act holds a committed slot on this gig now.
+                       Checked against `gig_slots` rather than inferred
+                       from the waitlist row, because acceptance is
+                       recorded on the SLOT (`respond_to_hold_offer`) and
+                       the row keeps its sent flags either way.
+      * `declined`  -- the act said no.
+      * `expired`   -- the window closed with no answer.
+
+    The clock: `offer_expires_at` is written by `finalize` from
+    `datetime.utcnow()`, so it is UTC and is compared against UTC here.
+    That is the one clock in this file that is NOT the venue's -- an
+    offer's deadline is a duration from when it was sent, not a date in
+    the venue's calendar (CLAUDE.md's three clocks: the gig's DATE is
+    venue-local and nothing here touches it).
+    """
+    rows = db.execute(
+        text("""
+            SELECT w.id AS waitlist_id, w.artist_id, w.picked_slot_id,
+                   w.offer_sent_at, w.offer_expires_at, w.offer_declined,
+                   w.reminder_sent_at, w.finalized_at,
+                   a.name AS artist_name, a.artist_type, a.band_formats,
+                   a.repertoire, a.styles, a.tribute_to, a.city, a.state,
+                   s.slot_number AS slot_number,
+                   s.start_time  AS slot_start,
+                   s.end_time    AS slot_end,
+                   EXISTS (SELECT 1 FROM gig_slots gs
+                            WHERE gs.gig_id = w.gig_id
+                              AND gs.artist_id = w.artist_id
+                              AND gs.status IN {COMMITTED}) AS accepted
+              FROM gig_waitlist w
+              JOIN artists a ON a.id = w.artist_id
+              LEFT JOIN gig_slots s ON s.id = w.picked_slot_id
+             WHERE w.gig_id = :gid
+               AND w.source = 'hold'
+               AND w.offer_sent = 1
+               AND a.deleted_at IS NULL
+             ORDER BY w.offer_sent_at DESC, w.id DESC
+        """.replace("{COMMITTED}", COMMITTED_SLOT_STATUSES)),
+        {"gid": gig_id}
+    ).mappings().all()
+
+    now = _dt.utcnow()
+    out = []
+    for r in rows:
+        exp = _parse_utc(r["offer_expires_at"])
+        accepted = bool(r["accepted"])
+        declined = bool(r["offer_declined"])
+        expired = bool(exp and not accepted and not declined and now > exp)
+        state = ("accepted" if accepted else "declined" if declined
+                 else "expired" if expired else "out")
+        hours_left = None
+        if state == "out" and exp:
+            hours_left = round((exp - now).total_seconds() / 3600.0, 2)
+        out.append({
+            "waitlist_id": r["waitlist_id"],
+            "artist_id": int(r["artist_id"]),
+            "artist_name": r["artist_name"] or "Artist",
+            "artist_type": r["artist_type"] or "",
+            "band_formats": r["band_formats"] or "",
+            "repertoire": r["repertoire"] or "",
+            "styles": r["styles"] or "",
+            "tribute_to": r["tribute_to"] or "",
+            "city": r["city"] or "",
+            "state_name": r["state"] or "",
+            "slot_id": int(r["picked_slot_id"]) if r["picked_slot_id"] else None,
+            "slot_number": r["slot_number"],
+            "slot_start": r["slot_start"] or "",
+            "slot_end": r["slot_end"] or "",
+            "sent_at": r["offer_sent_at"],
+            "expires_at": r["offer_expires_at"],
+            "reminder_sent": bool(r["reminder_sent_at"]),
+            # A lineup offer carries `finalized_at`; a hold started at gig
+            # creation does not. The panel says "offer out" either way --
+            # the venue is owed the fact whichever door sent it -- but the
+            # legacy hold panel keys off this to stay out of the way.
+            "from_lineup": bool(r["finalized_at"]),
+            "state": state,
+            "hours_left": hours_left,
+        })
+    # Outstanding first; `ORDER BY` already has the rest newest-first.
+    out.sort(key=lambda o: 0 if o["state"] == "out" else 1)
+    return out
+
+
+def _parse_utc(val):
+    """A stored UTC timestamp as a naive datetime, or None.
+
+    Both engines and both writers end up here: `finalize` writes
+    `"%Y-%m-%d %H:%M:%S"`, `CURRENT_TIMESTAMP` writes the same, and a
+    driver may hand back a real `datetime`. A value this cannot read is
+    None rather than an exception -- an unreadable deadline must not cost
+    the venue the whole panel.
+    """
+    if not val:
+        return None
+    if isinstance(val, _dt):
+        return val
+    s = str(val).replace("T", " ").split(".")[0]
+    try:
+        return _dt.strptime(s, "%Y-%m-%d %H:%M:%S")
+    except Exception:
+        try:
+            return _dt.strptime(s[:10], "%Y-%m-%d")
+        except Exception:
+            return None
+
+
+def revoke_offer(db, venue_id, gig_id, artist_id):
+    """Take back an offer that is still out, and tell the act.
+
+    The act goes back to being available and still PICKED: `picked_at` and
+    `picked_slot_id` survive, so the venue that revoked by mistake, or
+    revoked to change the window, can press Send again without rebuilding
+    its choice. `unpick` is the way to drop the act entirely.
+
+    Refused once answered. An accepted offer is a booking and is cancelled
+    through the booking's own door, which handles the money and the
+    contract; a declined or expired one has nothing left to take back.
+
+    The artist is TOLD, by email and in-app. That is the whole difference
+    between this and the hold panel's Skip Current Artist, which marks the
+    row declined and says nothing -- defensible for a rotation that
+    immediately offers the next act, and not defensible here, where the
+    act is holding a date for a venue that has gone quiet.
+
+    Caller commits. The notification is sent after that commit, so a
+    transport failure cannot roll the revoke back -- see the ordering note
+    in `send_availability_nudge`, which has the same shape for the same
+    reason.
+    """
+    row = db.execute(
+        text("""SELECT w.id, w.artist_id, w.offer_declined, w.offer_expires_at,
+                       w.picked_slot_id, w.finalized_at,
+                       a.name AS artist_name, a.deleted_at AS artist_deleted,
+                       g.venue_id, g.date, g.status AS gig_status,
+                       v.venue_name
+                  FROM gig_waitlist w
+                  JOIN gigs g ON g.id = w.gig_id
+                  JOIN venues v ON v.id = g.venue_id
+                  LEFT JOIN artists a ON a.id = w.artist_id
+                 WHERE w.gig_id = :gid AND w.artist_id = :aid
+                   AND w.source = 'hold' AND w.offer_sent = 1
+                 ORDER BY w.id DESC LIMIT 1"""),
+        {"gid": gig_id, "aid": artist_id}
+    ).mappings().first()
+    if not row:
+        raise LineupError(404, "There is no offer out to that act for this date.")
+    if int(row["venue_id"]) != int(venue_id):
+        raise LineupError(403, "That gig belongs to another venue.")
+
+    accepted = db.execute(
+        text(f"""SELECT 1 FROM gig_slots
+                  WHERE gig_id = :gid AND artist_id = :aid
+                    AND status IN {COMMITTED_SLOT_STATUSES}"""),
+        {"gid": gig_id, "aid": artist_id}
+    ).first()
+    if accepted:
+        raise LineupError(
+            409, f"{row['artist_name'] or 'That act'} has already accepted "
+                 f"this date. Cancel the booking instead, so the contract "
+                 f"and any payment are cancelled with it.")
+    if row["offer_declined"]:
+        raise LineupError(409, "That act already declined this offer.")
+    exp = _parse_utc(row["offer_expires_at"])
+    if exp and _dt.utcnow() > exp:
+        raise LineupError(
+            409, "That offer has already expired, so there is nothing to "
+                 "take back.")
+
+    # A BUNDLED offer is not this door's to take back (2026-11-24).
+    # `start_series_hold` sends one email covering every date in a
+    # recurring series, and every one of those rows carries the SAME
+    # `offer_token` -- that is how `respond_to_series_hold_offer` finds
+    # the set. Nulling one row's token would leave the act holding an
+    # email that still works and silently no longer covers the night it
+    # names. Those gigs keep the hold panel (they have no `finalized_at`,
+    # so `from_lineup` is false), which is where a series is managed.
+    shared = db.execute(
+        text("""SELECT COUNT(DISTINCT gig_id) FROM gig_waitlist
+                 WHERE offer_token = (SELECT offer_token FROM gig_waitlist
+                                       WHERE id = :id)
+                   AND offer_token IS NOT NULL"""),
+        {"id": row["id"]}
+    ).scalar()
+    if (shared or 0) > 1:
+        raise LineupError(
+            409, "That offer covers several dates in a recurring series, so "
+                 "it has to be handled from the gig's hold panel \u2014 "
+                 "taking back one night on its own would leave them holding "
+                 "an email that no longer matches.")
+
+    # Back to an availability, keeping the pick. Every offer flag is
+    # cleared, the token included: a revoked offer's Accept link must stop
+    # working, and `respond_to_hold_offer` finds the row by token alone.
+    db.execute(
+        text("""UPDATE gig_waitlist
+                SET source = 'availability',
+                    finalized_at = NULL,
+                    offer_sent = 0,
+                    offer_sent_at = NULL,
+                    offer_expires_at = NULL,
+                    offer_token = NULL,
+                    offer_declined = 0,
+                    reminder_sent_at = NULL,
+                    notified = 0,
+                    notified_at = NULL
+                WHERE id = :id"""),
+        {"id": row["id"]}
+    )
+    # `hold_status = 'active'` is what keeps the platform from broadcasting
+    # a night whose line-up is being decided (six queries read it). With no
+    # offer left out there is nothing to protect, and leaving it set keeps
+    # the gig out of its own blasts for nothing -- so it is cleared, but
+    # only when this was the LAST live offer on the night. A multi-slot gig
+    # can have two offers out and revoking one must not unlock the other.
+    others = db.execute(
+        text("""SELECT COUNT(*) FROM gig_waitlist
+                 WHERE gig_id = :gid AND source = 'hold' AND offer_sent = 1
+                   AND (offer_declined = 0 OR offer_declined IS NULL)
+                   AND id != :id"""),
+        {"gid": gig_id, "id": row["id"]}
+    ).scalar()
+    if not (others or 0):
+        db.execute(
+            text("""UPDATE gigs SET hold_status = NULL
+                     WHERE id = :gid AND hold_status = 'active'"""),
+            {"gid": gig_id})
+
+    logger.info("[LINEUP] venue=%s revoked offer to artist=%s on gig=%s",
+                venue_id, artist_id, gig_id)
+    return {"ok": True, "gig_id": int(gig_id), "artist_id": int(artist_id),
+            "artist_name": row["artist_name"] or "Artist",
+            "slot_id": int(row["picked_slot_id"]) if row["picked_slot_id"] else None,
+            "date": str(row["date"] or ""),
+            "venue_name": row["venue_name"] or "",
+            "still_picked": bool(row["picked_slot_id"])}
+
+
+def reopen_offer(db, venue_id, gig_id, artist_id):
+    """Put an answered-or-lapsed offer back on the board so it can be sent
+    again. Tells the act nothing, because nothing has happened to them.
+
+    2026-11-24, found reviewing this framework rather than reported. After
+    a decline or an expiry the row stays `source='hold'` with its flags
+    set, and that is a dead end for the VENUE: `pick` refuses a row that
+    is not an availability, and `invite_to_slot` is scoped through
+    `awaiting_reply`, which excludes anyone holding a row on the gig. So
+    the night could never be offered to that act again, by any door.
+
+    For a decline that is defensible -- the venue's next move is somebody
+    else. For an EXPIRY it is not: an offer nobody answered is most often
+    an email nobody saw, and "send it again with a longer window" is the
+    obvious move and was impossible. (The ARTIST could always re-open it
+    from their side by marking themselves available again; the venue had
+    no equivalent.)
+
+    What it does NOT do is send. The row returns to AVAILABLE and the
+    venue presses Send Offers as usual, so the new offer gets a fresh
+    window, a fresh token and the whole `finalize` path -- rather than a
+    second sender that would drift from it.
+
+    The pick is NOT carried over, for the same reason the artist-side
+    re-join drops it: the act declined or ignored that slot, and re-arming
+    Finalize to send the identical offer is not what "offer again" means.
+    The venue picks again, on the board this puts the act back on.
+
+    Caller commits.
+    """
+    row = db.execute(
+        text("""SELECT w.id, w.offer_declined, w.offer_expires_at,
+                       w.picked_slot_id, a.name AS artist_name,
+                       g.venue_id, g.status AS gig_status, g.date
+                  FROM gig_waitlist w
+                  JOIN gigs g ON g.id = w.gig_id
+                  LEFT JOIN artists a ON a.id = w.artist_id
+                 WHERE w.gig_id = :gid AND w.artist_id = :aid
+                   AND w.source = 'hold' AND w.offer_sent = 1
+                 ORDER BY w.id DESC LIMIT 1"""),
+        {"gid": gig_id, "aid": artist_id}
+    ).mappings().first()
+    if not row:
+        raise LineupError(404, "There is no past offer to that act for this date.")
+    if int(row["venue_id"]) != int(venue_id):
+        raise LineupError(403, "That gig belongs to another venue.")
+    if (row["gig_status"] or "") == "cancelled":
+        raise LineupError(409, "That gig has been cancelled.")
+    if str(row["date"] or "") < venue_today(db, venue_id).isoformat():
+        raise LineupError(409, "That date has already passed.")
+
+    accepted = db.execute(
+        text(f"""SELECT 1 FROM gig_slots
+                  WHERE gig_id = :gid AND artist_id = :aid
+                    AND status IN {COMMITTED_SLOT_STATUSES}"""),
+        {"gid": gig_id, "aid": artist_id}
+    ).first()
+    if accepted:
+        raise LineupError(
+            409, f"{row['artist_name'] or 'That act'} already accepted this "
+                 f"date -- they are on the line-up.")
+
+    exp = _parse_utc(row["offer_expires_at"])
+    still_out = (not row["offer_declined"]
+                 and (exp is None or _dt.utcnow() <= exp))
+    if still_out:
+        raise LineupError(
+            409, "That offer is still open. Revoke it first if you want to "
+                 "send a different one.")
+
+    db.execute(
+        text("""UPDATE gig_waitlist
+                SET source = 'availability',
+                    finalized_at = NULL,
+                    offer_sent = 0,
+                    offer_sent_at = NULL,
+                    offer_expires_at = NULL,
+                    offer_token = NULL,
+                    offer_declined = 0,
+                    reminder_sent_at = NULL,
+                    notified = 0,
+                    notified_at = NULL,
+                    picked_at = NULL,
+                    picked_slot_id = NULL
+                WHERE id = :id"""),
+        {"id": row["id"]}
+    )
+    # Same last-offer rule as `revoke_offer`: `hold_status='active'` is
+    # protecting a night with an offer on it, and this night may no longer
+    # have one.
+    others = db.execute(
+        text("""SELECT COUNT(*) FROM gig_waitlist
+                 WHERE gig_id = :gid AND source = 'hold' AND offer_sent = 1
+                   AND (offer_declined = 0 OR offer_declined IS NULL)
+                   AND id != :id"""),
+        {"gid": gig_id, "id": row["id"]}
+    ).scalar()
+    if not (others or 0):
+        db.execute(
+            text("""UPDATE gigs SET hold_status = NULL
+                     WHERE id = :gid AND hold_status IN ('active', 'exhausted')"""),
+            {"gid": gig_id})
+
+    logger.info("[LINEUP] venue=%s re-opened artist=%s on gig=%s "
+                "(available again, nothing sent)", venue_id, artist_id, gig_id)
+    return {"ok": True, "gig_id": int(gig_id), "artist_id": int(artist_id),
+            "artist_name": row["artist_name"] or "Artist",
+            "sent": False}
+
+
+def notify_offer_revoked(db, gig_id, artist_id):
+    """Tell the act their offer was taken back. Email + in-app.
+
+    Separate from `revoke_offer` and called after its commit: the state
+    change is what must not be lost, and `_dispatch_template` swallows its
+    own transport failures (the platform's standing choice), so a failure
+    here leaves a revoked offer and a logged send error rather than a
+    half-revoked row.
+    """
+    act = db.execute(
+        text("""SELECT a.id, a.name, g.date, g.venue_id, v.venue_name
+                  FROM artists a, gigs g JOIN venues v ON v.id = g.venue_id
+                 WHERE a.id = :aid AND g.id = :gid"""),
+        {"aid": artist_id, "gid": gig_id}
+    ).mappings().first()
+    if not act:
+        return {"emailed": 0}
+    try:
+        from backend.services.email_dispatch import format_email_date
+        date_display = format_email_date(act["date"])
+    except Exception:
+        date_display = str(act["date"])
+
+    variables = {
+        "artist_name": act["name"] or "there",
+        "venue_name": act["venue_name"] or "the venue",
+        "date": date_display,
+        "artist_id": int(artist_id),
+        "gig_id": int(gig_id),
+    }
+    # The four axes on every gig email (CLAUDE.md). No `artist_id` passed:
+    # the night is no longer this act's, so what is described is what the
+    # NIGHT accepts -- the same reading `_nudge_vars` gives.
+    try:
+        from backend.services import gig_pay as _gp
+        variables.update(_gp.email_lineup_vars(db, gig_id))
+    except Exception as e:
+        logger.warning("revoke vars: lineup lookup failed gig=%s: %s",
+                       gig_id, e)
+
+    emails = _nudge_recipients(db, artist_id)
+    from backend.services.gig_hold import _dispatch_template
+    for to in emails:
+        _dispatch_template(db, to_email=to,
+                           template_key="venue_offer_revoked",
+                           vars=variables)
+
+    try:
+        from backend.services.notification_service import create_notification
+        from backend.utils import get_all_entity_users
+        venue = act["venue_name"] or "A venue"
+        title = f"{venue} took back the offer for {date_display}"
+        body = (f"{venue} has withdrawn the offer for {date_display}. The "
+                f"date is no longer held for you. You are still on their "
+                f"list as available for it, so they may come back to you.")
+        for u in (get_all_entity_users(db, "artist", artist_id) or []):
+            create_notification(db, u["user_id"], "offer_revoked",
+                                title, body, gig_id=int(gig_id),
+                                venue_id=int(act["venue_id"]),
+                                artist_id=int(artist_id))
+        db.commit()
+    except Exception as e:
+        logger.warning("revoke notification failed artist=%s gig=%s: %s",
+                       artist_id, gig_id, e)
+    return {"emailed": len(emails)}
+
+
 # ── asking the roster about several nights at once ──────────────────────
 #
 # 2026-11-22, the owner, looking at a night nobody had been asked about:

@@ -56,9 +56,27 @@ VENUE_JOIN = re.compile(
 #
 # Verified individually on 2026-11-24. Only ONE reached an artist.
 KNOWN = [
-    # ── the one that reached an artist, now behind venues.booking_contact
+    # ── the one that reaches an artist, now behind the four
+    #    contract_contact_* fields
     ("backend/routes/contracts.py", "owner_name",
-     "the contract's Contact: line -- reads venues.booking_contact first"),
+     "the contract's Contact: line -- the venue's own Contract Settings "
+     "values win, and this is only the fallback"),
+    # ── the gate, which only asks WHETHER a value exists
+    ("backend/routes/contracts.py", "u.first_name) AS first_name",
+     "_require_contract_contact: COALESCEs the account value to decide if "
+     "a contract would print a blank Contact: line. Nothing is returned"),
+    ("backend/routes/contracts.py", "u.last_name) AS last_name",
+     "same gate, same row"),
+    # Not reads at all -- the gate's column/label pairs, which the scan
+    # cannot tell from SQL and which carry no value.
+    ("backend/routes/contracts.py", '("first_name", "First Name")',
+     "a label map in the gate, not a read"),
+    ("backend/routes/contracts.py", '("last_name", "Last Name")',
+     "a label map in the gate, not a read"),
+    # ── the prefill screen, shown to the VENUE's own people
+    ("backend/routes/contracts.py", "u.first_name, u.last_name, u.email, u.phone",
+     "GET /contract-contact: check_venue_access-gated, and it exists so a "
+     "venue SEES what its contracts would print and can change it"),
 
     # ── selected and never returned
     ("backend/main.py", "owner_name",
@@ -126,91 +144,143 @@ def test_no_new_place_reads_a_venue_persons_name():
 
 # ── the contract, which is the one that reaches an artist ────────────────
 
-def _venue(db, booking_contact=None):
+def _venue(db, bare_account=False, **cc):
+    """A venue whose ACCOUNT holder has a distinctive real name.
+
+    `bare_account=True` gives the account NO name or phone, which is the
+    only state the server gate still refuses: the contract would print a
+    blank Contact: line because neither the venue nor the account has a
+    value to fall back on.
+    """
     import uuid
-    db.execute(text("""INSERT INTO users (first_name, last_name, email, password_hash)
-                       VALUES ('Brittney', 'Realname', :e, 'x')"""),
-               {"e": "b-%s@x.example" % uuid.uuid4().hex[:6]})
+    if bare_account:
+        db.execute(text("""INSERT INTO users (first_name, last_name, email,
+                                              phone, password_hash)
+                           VALUES ('', '', :e, '', 'x')"""),
+                   {"e": "bare-%s@x.example" % uuid.uuid4().hex[:6]})
+    else:
+        db.execute(text("""INSERT INTO users (first_name, last_name, email, phone,
+                                              password_hash)
+                           VALUES ('Brittney', 'Realname', :e, '555-0101', 'x')"""),
+                   {"e": "b-%s@x.example" % uuid.uuid4().hex[:6]})
     uid = db.execute(text("SELECT id FROM users ORDER BY id DESC LIMIT 1")).scalar()
     db.execute(text("""INSERT INTO venues (user_id, venue_name, city, state,
-                                           booking_contact)
-                       VALUES (:u, 'Wolfe Canyon Taphouse', 'Shawnee', 'KS', :bc)"""),
-               {"u": uid, "bc": booking_contact})
+                           contract_contact_first, contract_contact_last,
+                           contract_contact_email, contract_contact_phone)
+                       VALUES (:u, 'Wolfe Canyon Taphouse', 'Shawnee', 'KS',
+                               :f, :l, :e, :p)"""),
+               {"u": uid, "f": cc.get("first"), "l": cc.get("last"),
+                "e": cc.get("email"), "p": cc.get("phone")})
     vid = db.execute(text("SELECT id FROM venues ORDER BY id DESC LIMIT 1")).scalar()
     db.commit()
     return vid, uid
 
 
-def _contact_line(db, vid, uid):
-    """The "Contact:" name a venue's own contract preview prints.
+class _U:
+    def __init__(self, i):
+        self.id = i
+        self.is_admin = "false"
 
-    This goes through the REAL endpoint. The first version of these tests
-    reimplemented the resolution here, and a mutation pass caught that:
-    making whitespace a valid contact in production left the test green,
-    because the test was checking its own copy. `preview_auto_contract`
-    needs no gig, so it is the one real builder reachable from a unit
-    test -- and it shares the resolution with the artist-facing contract,
-    which `test_the_contract_builder_reads_the_field_not_the_account`
-    pins.
+
+def _printed(db, vid, uid):
+    """What the contract's PARTIES block would actually say.
+
+    Through the REAL `preview_auto_contract`, which shares its resolution
+    with the artist-facing builder and needs no gig. An earlier version of
+    these tests reimplemented the rule here and a mutation pass caught it:
+    making whitespace valid in production left the test green, because the
+    test was checking its own copy.
     """
     from backend.routes import contracts as c
-
-    class _U:
-        def __init__(self, i):
-            self.id = i
-            self.is_admin = "false"
-
-    out = c.preview_auto_contract(venue_id=vid, user=_U(uid), db=db)
-    html = out["contract_text"]
-    m = re.search(r"Contact:\s*([^<\n]*)", html)
-    assert m, html[:400]
-    return m.group(1).strip()
+    html = c.preview_auto_contract(venue_id=vid, user=_U(uid), db=db)["contract_text"]
+    out = {}
+    for key, label in (("name", "Contact:"), ("email", "Email:"),
+                       ("phone", "Phone:")):
+        m = re.search(re.escape(label) + r"\s*([^<\n]*)", html)
+        out[key] = m.group(1).strip() if m else None
+    return out
 
 
-def test_a_booking_contact_replaces_the_account_name(db):
-    """The whole point: she names a contact and her account stays hers."""
-    vid, uid = _venue(db, booking_contact="Booking")
-    assert _contact_line(db, vid, uid) == "Booking"
+# ── the contract is the only artist-facing surface, so it owns the four ──
+
+def test_by_default_a_contract_still_shows_the_account(db):
+    """Unchanged behavior for every venue that has never opened the tab:
+    a contract has to name a reachable human, and silently blanking it
+    would be worse than showing the account holder."""
+    vid, uid = _venue(db)
+    got = _printed(db, vid, uid)
+    assert got["name"] == "Brittney Realname", got
+    assert got["phone"] == "555-0101", got
 
 
-def test_with_no_booking_contact_it_falls_back(db):
-    """Every venue that exists today has NULL here and must keep showing
-    exactly what it shows now."""
-    vid, uid = _venue(db, booking_contact=None)
-    assert _contact_line(db, vid, uid) == "Brittney Realname"
+def test_a_saved_contact_replaces_all_of_it(db):
+    """2026-11-24, the owner: *"if contracts use the master user's name,
+    then this field we just created is meaningless."* The point of the
+    four-field version: name, email AND phone move together."""
+    vid, uid = _venue(db, first="Venue", last="Booking",
+                      email="booking@wolfecanyon.com", phone="555-9999")
+    got = _printed(db, vid, uid)
+    assert got["name"] == "Venue Booking", got
+    assert got["email"] == "booking@wolfecanyon.com", got
+    assert got["phone"] == "555-9999", got
+    assert "Realname" not in str(got), got
+    assert "Brittney" not in str(got), got
+
+
+def test_each_value_falls_back_on_its_own(db):
+    """A venue that sets only the name must not lose its email: the four
+    are independent, so one saved field cannot blank the others."""
+    vid, uid = _venue(db, first="Venue", last="Booking")
+    got = _printed(db, vid, uid)
+    assert got["name"] == "Venue Booking", got
+    assert got["phone"] == "555-0101", ("the account phone was dropped", got)
+
+
+def test_a_first_name_alone_is_enough(db):
+    """Somebody who wants only "Booking" on the line should get exactly
+    that, not "Booking " with a dangling space."""
+    vid, uid = _venue(db, first="Booking")
+    assert _printed(db, vid, uid)["name"] == "Booking"
 
 
 def test_whitespace_is_not_a_contact(db):
     """A field somebody cleared is whitespace, and "Contact:    " on a
-    signed agreement is worse than the account name.
-
-    This one is why `_contact_line` goes through the real endpoint: a
-    mutation that made whitespace valid survived the version of this test
-    that checked a reimplementation of the rule.
-    """
-    vid, uid = _venue(db, booking_contact="   ")
-    assert _contact_line(db, vid, uid) == "Brittney Realname"
+    signed agreement is worse than the account name."""
+    vid, uid = _venue(db, first="   ", last="  ", email=" ", phone="  ")
+    got = _printed(db, vid, uid)
+    assert got["name"] == "Brittney Realname", got
+    assert got["phone"] == "555-0101", got
 
 
-def test_her_real_name_can_be_the_contact_too(db):
-    """The field is about CHOICE, not concealment. She can put anything."""
-    vid, uid = _venue(db, booking_contact="Brittney")
-    assert _contact_line(db, vid, uid) == "Brittney"
+def test_the_endpoint_says_which_values_are_still_the_accounts(db):
+    """The whole point of the screen: a venue manager who has never
+    touched this sees her own name sitting there and knows to change it."""
+    from backend.routes import contracts as c
+    vid, uid = _venue(db)
+    r = c.get_contract_contact(venue_id=vid, user=_U(uid), db=db)
+    assert r["first"] == "Brittney" and r["last"] == "Realname"
+    assert r["from_account"] == {"first": True, "last": True,
+                                 "email": True, "phone": True}, r
+
+    vid2, uid2 = _venue(db, first="Venue", last="Booking")
+    r2 = c.get_contract_contact(venue_id=vid2, user=_U(uid2), db=db)
+    assert r2["from_account"]["first"] is False
+    assert r2["from_account"]["phone"] is True, (
+        "phone is still the account's and the screen must say so")
 
 
-def test_the_contract_builder_reads_the_field_not_the_account(db):
-    """Source-level, because the resolution above is a copy of it: if the
-    builder stops consulting `booking_contact`, the copy still passes."""
+def test_the_builder_and_the_preview_resolve_identically(db):
+    """A preview that names somebody the signed document will not is its
+    own bug -- it is the screen a venue checks before deciding."""
     src = io.open(os.path.join(ROOT_DIR, "backend", "routes", "contracts.py"),
                   encoding="utf-8").read()
-    # Both the real contract and the venue's own preview of it.
-    assert src.count('booking_contact') >= 2, (
-        "the contract builder and its preview must both read "
-        "venues.booking_contact, or the preview lies about what the "
-        "artist will see")
-    i = src.index('venue_owner_name  = ')
-    stanza = src[i:i + 300]
-    assert "booking_contact" in stanza, stanza[:200]
+    # Both sites must read all four, or one of them lies.
+    assert src.count("contract_contact_first") >= 2, src.count("contract_contact_first")
+    assert src.count("contract_contact_email") >= 2
+    assert src.count("contract_contact_phone") >= 2
+    # ...and nothing reads the superseded single field any more.
+    assert "booking_contact" not in src, (
+        "the superseded single-name field is back in the contract builder")
 
 
 # ── and the surfaces that were already private ──────────────────────────
@@ -220,17 +290,277 @@ def test_a_message_shows_the_venue_not_the_person(db):
     dropping the venue_name term would start showing a person."""
     src = io.open(os.path.join(ROOT_DIR, "backend", "routes", "messages.py"),
                   encoding="utf-8").read()
-    assert "COALESCE(v.venue_name, a.name, m.sender_name) AS sender_name" in src, (
-        "the message sender name no longer resolves to the venue's name")
+    assert "COALESCE(v.venue_name, a.name, m.sender_name) AS sender_name" in src
 
 
-def test_the_venue_editor_offers_the_field(db):
+def test_the_fields_live_under_the_require_toggle():
+    """*"If they click 'Require artist to sign contract...' option in
+    Contract Settings tab, right below this, add these fields."*"""
+    page = io.open(os.path.join(ROOT_DIR, "app", "venue-create-gigs.html"),
+                   encoding="utf-8").read()
+    i = page.index('id="contractRequireForBooking"')
+    j = page.index('id="contractContactBlock"')
+    assert j > i, "the contact block is not below the Require toggle"
+    assert j - i < 2500, (
+        "the contact block drifted far from the toggle it belongs under")
+    for fid in ("ccFirst", "ccLast", "ccEmail", "ccPhone", "ccSave"):
+        assert 'id="%s"' % fid in page, fid
+
+
+def test_the_block_is_revealed_by_the_one_funnel():
+    """Wired in `toggleContractOptions`, not at its six call sites: a
+    reveal wired per call site is a reveal one of them forgets."""
+    js = io.open(os.path.join(ROOT_DIR, "app", "static", "js",
+                              "venue.contracts.js"), encoding="utf-8").read()
+    i = js.index("function toggleContractOptions(")
+    # To the end of the function, not a fixed window: the body grew when
+    # it learned to clear the type-specific sections, and a 900-char
+    # window stopped reaching the lines this is about.
+    stanza = js[i:js.index("\n  }", i)]
+    assert "contractContactBlock" in stanza, stanza[:500]
+    assert "loadContractContact" in stanza, stanza[:500]
+    assert "saveContractContact" in js
+    # And it re-reads after saving, because the server falls blanks back
+    # to the account and the venue has to see that.
+    k = js.index("async function saveContractContact(")
+    assert "loadContractContact(true)" in js[k:k + 1600]
+
+
+def test_the_profile_no_longer_offers_a_second_place(db):
+    """The single-field version is superseded; two places to set one thing
+    is how they drift apart."""
     page = io.open(os.path.join(ROOT_DIR, "app", "venue-edit.html"),
                    encoding="utf-8").read()
-    assert 'id="booking_contact"' in page
+    assert "booking_contact" not in page
     js = io.open(os.path.join(ROOT_DIR, "app", "static", "js", "venue.edit.js"),
                  encoding="utf-8").read()
-    # BOTH lists: one populates the form, the other binds the autosave.
-    assert '{ id: "booking_contact", field: "booking_contact" }' in js, (
-        "the field never loads from the venue")
-    assert '"booking_contact",' in js, "the field never saves"
+    assert "booking_contact" not in js
+
+
+# ── the four are REQUIRED once contracts are chosen ─────────────────────
+#
+# 2026-11-24, the owner: *"make these 4 fields required if contracts are
+# chosen. this way, we can't have a mistake and we revert to user name
+# and they didn't want that used, etc...don't let the page go anywhere
+# unless these 4 fields are filled out."*
+#
+# The fallback to the account holder stays -- a signed agreement with
+# "Contact:" blank is worse than one naming the account -- so the rule
+# makes it UNREACHABLE rather than removing the safety net.
+
+def test_the_prefill_is_enough_to_choose_a_contract_type(db):
+    """Reported minutes after the gate shipped: *"i click require
+    contracts, brings up contact...then i choose a contract type, and
+    contact area goes away and the require artist checkbox is
+    unchecked."*
+
+    Choosing a type POSTs a contract. The gate refused it because the four
+    fields were only PREFILLED in the browser and never saved, and the
+    refusal left no contract -- so the UI re-rendered as "none". The
+    prefill IS the contact; the gate asks what the contract would print.
+    """
+    from backend.routes import contracts as c
+    vid, uid = _venue(db)          # nothing saved; the account has all four
+    out = c.create_venue_contract(
+        venue_id=vid,
+        data={"contract_type": "auto_generated", "require_for_booking": True},
+        user=_U(uid), db=db)
+    assert out["ok"] is True, out
+
+
+def test_a_contract_is_refused_when_nothing_would_print(db):
+    """What the gate is actually for: neither the venue nor the account
+    has a value, so the contract's Contact: line would be blank."""
+    from backend.routes import contracts as c
+    from fastapi import HTTPException as HE
+    vid, uid = _venue(db, bare_account=True)
+    with pytest.raises(HE) as e:
+        c.create_venue_contract(venue_id=vid,
+                                data={"contract_type": "auto_generated",
+                                      "require_for_booking": True},
+                                user=_U(uid), db=db)
+    assert e.value.status_code == 400
+    # The bare account has an email (a login needs one) and nothing else,
+    # so those three are what it cannot print.
+    for label in ("First Name", "Last Name", "Phone"):
+        assert label in e.value.detail, e.value.detail
+    assert "Email" not in e.value.detail, (
+        "it demanded an email the account already has: %s" % e.value.detail)
+
+
+def test_it_names_only_the_fields_still_missing(db):
+    """A complaint listing fields the venue already filled in is a
+    complaint they cannot act on."""
+    from backend.routes import contracts as c
+    from fastapi import HTTPException as HE
+    vid, uid = _venue(db, bare_account=True, first="Venue", last="Booking")
+    with pytest.raises(HE) as e:
+        c.create_venue_contract(venue_id=vid,
+                                data={"contract_type": "auto_generated",
+                                      "require_for_booking": True},
+                                user=_U(uid), db=db)
+    # First/Last were saved on the venue, Email comes from the account,
+    # so Phone is the only one with nothing behind it.
+    assert "Phone" in e.value.detail, e.value.detail
+    for already in ("First Name", "Last Name", "Email"):
+        assert already not in e.value.detail, (already, e.value.detail)
+
+
+def test_with_all_four_saved_the_contract_is_allowed(db):
+    """The positive control: the gate must not refuse a venue that did
+    what it asked."""
+    from backend.routes import contracts as c
+    vid, uid = _venue(db, first="Venue", last="Booking",
+                      email="booking@wolfecanyon.com", phone="555-9999")
+    out = c.create_venue_contract(
+        venue_id=vid,
+        data={"contract_type": "auto_generated", "require_for_booking": True},
+        user=_U(uid), db=db)
+    assert out["ok"] is True, out
+
+
+def test_whitespace_does_not_satisfy_the_requirement(db):
+    """Otherwise a space in each box buys a contract whose Contact: line
+    falls straight back to the account holder -- the exact mistake the
+    requirement exists to prevent."""
+    from backend.routes import contracts as c
+    from fastapi import HTTPException as HE
+    vid, uid = _venue(db, bare_account=True,
+                      first=" ", last=" ", email=" ", phone=" ")
+    with pytest.raises(HE) as e:
+        c.create_venue_contract(venue_id=vid,
+                                data={"contract_type": "auto_generated",
+                                      "require_for_booking": True},
+                                user=_U(uid), db=db)
+    assert e.value.status_code == 400
+
+
+def test_turning_the_requirement_on_is_gated_too(db):
+    """The UI blocks the tab, but a tab guard is a convenience and not a
+    constraint: the endpoint is reachable without it."""
+    from backend.routes import contracts as c
+    from fastapi import HTTPException as HE
+    vid, uid = _venue(db, first="Venue", last="Booking",
+                      email="b@x.com", phone="555-1")
+    made = c.create_venue_contract(
+        venue_id=vid,
+        data={"contract_type": "auto_generated", "require_for_booking": False},
+        user=_U(uid), db=db)
+    # Now blank BOTH the venue's values and the account's, so there is
+    # genuinely nothing to print, and try to switch the requirement on.
+    db.execute(text("""UPDATE venues SET contract_contact_email = '',
+                              contract_contact_phone = '' WHERE id = :v"""),
+               {"v": vid})
+    db.execute(text("""UPDATE users SET email = '', phone = ''
+                        WHERE id = :u"""), {"u": uid})
+    db.commit()
+    with pytest.raises(HE) as e:
+        c.update_venue_contract(venue_id=vid, contract_id=made["contract_id"],
+                                data={"require_for_booking": True},
+                                user=_U(uid), db=db)
+    assert e.value.status_code == 400
+    assert "Email" in e.value.detail and "Phone" in e.value.detail
+
+
+def test_editing_a_contract_body_is_not_refused(db):
+    """Only switching the requirement ON is gated. Refusing an edit to the
+    BODY of a contract that already requires signing would hold a venue
+    hostage over a field it filled in months ago."""
+    from backend.routes import contracts as c
+    vid, uid = _venue(db, first="Venue", last="Booking",
+                      email="b@x.com", phone="555-1")
+    made = c.create_venue_contract(
+        venue_id=vid,
+        data={"contract_type": "auto_generated", "require_for_booking": True},
+        user=_U(uid), db=db)
+    db.execute(text("UPDATE venues SET contract_contact_phone = '' "
+                    "WHERE id = :v"), {"v": vid})
+    db.commit()
+    out = c.update_venue_contract(
+        venue_id=vid, contract_id=made["contract_id"],
+        data={"contract_body": "New text."}, user=_U(uid), db=db)
+    assert out.get("ok") is True, out
+
+
+def test_the_browser_blocks_the_tab_on_a_missing_field():
+    """The guards consult ONE predicate, `isContractEnforcementNeeded`, so
+    extending that covers the main tabs and the legal sub-tabs together.
+    Pinned because wiring a second check per guard is how one of them
+    comes to disagree."""
+    js = io.open(os.path.join(ROOT_DIR, "app", "static", "js",
+                              "venue.contracts.js"), encoding="utf-8").read()
+    i = js.index("function isContractEnforcementNeeded()")
+    stanza = js[i:i + 700]
+    assert "missingContactFields()" in stanza, stanza[:400]
+    # both guards flag the empty fields, not just block
+    assert js.count("flagMissingContactFields()") >= 2, (
+        "a guard blocks without saying which field is missing")
+    # and the demand only applies while the block is on screen
+    k = js.index("function missingContactFields()")
+    assert "display === 'none'" in js[k:k + 600], (
+        "a hidden block would hold the page for a reason nobody can see")
+
+
+# ── the SIGNED document, not just the preview ───────────────────────────
+#
+# 2026-11-24, from a mutation pass: making `generate_auto_contract` ignore
+# `contract_contact_first`, and then making it print the account email
+# whatever the venue had saved, left every test above green. They all go
+# through `preview_auto_contract`, which resolves the four values with its
+# own lines -- so the two builders were pinned *against each other* only
+# by a source-text count, and the one that reaches the artist had no test
+# of its own. The thing the owner was promised is about the signed
+# document: *"i want to tell her she can use her real name, nobody will
+# ever be able to find it or see it on the site."*
+
+def _signed(db, vid, uid):
+    """The PARTIES block of the contract an artist actually receives."""
+    from backend.routes import contracts as c
+    db.execute(text("""INSERT INTO users (id, first_name, last_name, email,
+                                          phone, password_hash)
+                       VALUES (7701, 'Art', 'Ist', 'artist7701@x.example',
+                               '555-7701', 'x')"""))
+    db.execute(text("""INSERT INTO artists (id, user_id, name, city, state,
+                                            artist_type)
+                       VALUES (7701, 7701, 'Test Artist New', 'Shawnee', 'KS',
+                               'Live Band')"""))
+    db.execute(text("""INSERT INTO gigs (id, venue_id, date, start_time,
+                                         end_time, pay, status, artist_type)
+                       VALUES (7701, :v, '2099-07-04', '20:00', '23:00', 300,
+                               'open', 'Live Band')"""), {"v": vid})
+    db.commit()
+    html = c.generate_auto_contract(db, gig_id=7701, venue_id=vid,
+                                    artist_id=7701)
+    out = {}
+    for key, label in (("name", "Contact:"), ("email", "Email:"),
+                       ("phone", "Phone:")):
+        m = re.search(re.escape(label) + r"\s*([^<\n]*)", html)
+        out[key] = m.group(1).strip() if m else None
+    return out
+
+
+def test_the_signed_contract_prints_the_name_the_venue_chose(db):
+    vid, uid = _venue(db, first="Venue", last="Booking",
+                      email="booking@wolfecanyon.com", phone="555-9999")
+    got = _signed(db, vid, uid)
+    assert got["name"] == "Venue Booking", got
+    assert got["email"] == "booking@wolfecanyon.com", got
+    assert got["phone"] == "555-9999", got
+    assert "Brittney" not in str(got) and "Realname" not in str(got), got
+
+
+def test_the_signed_contract_falls_back_to_the_account_like_the_preview(db):
+    """The two builders must agree in BOTH directions -- a venue that has
+    never opened the tab still gets a reachable human on the line."""
+    vid, uid = _venue(db)
+    got = _signed(db, vid, uid)
+    assert got["name"] == "Brittney Realname", got
+    assert got["phone"] == "555-0101", got
+
+
+def test_the_signed_contract_and_the_preview_say_the_same_thing(db):
+    """Not a source count: both builders run, and their PARTIES blocks are
+    compared value by value."""
+    vid, uid = _venue(db, first="Venue", last="Booking",
+                      email="booking@wolfecanyon.com")
+    assert _signed(db, vid, uid) == _printed(db, vid, uid)

@@ -980,9 +980,23 @@ def update_venue(venue_id: int, data: dict, request: Request,
         # an empty string CLEARS it, which falls the contract back to the
         # account holder's name -- so "" has to reach the column rather
         # than being coalesced away.
+        # Superseded by the four below; nothing reads it any more.
         "booking_contact": (data.get("booking_contact")
                             if data.get("booking_contact") is not None
                             else None),
+        # The contact a contract prints (2026-11-24). NULL leaves a value
+        # alone, like every field here; "" CLEARS it, which falls that one
+        # back to the account value -- so "" has to reach the column
+        # rather than being coalesced away.
+        # Named for their columns, not shortened: `test_venue_creation_
+        # captures_everything` reads the editable field list OUT of this
+        # statement's bind names, so `:cc_first` invented a venue field
+        # called `cc_first` and the guard asked why it could not be set at
+        # signup.
+        "contract_contact_first": data.get("contract_contact_first"),
+        "contract_contact_last":  data.get("contract_contact_last"),
+        "contract_contact_email": data.get("contract_contact_email"),
+        "contract_contact_phone": data.get("contract_contact_phone"),
         "description": data.get("description"),
         "address_line_1": data.get("address_line_1"),
         "address_line_2": data.get("address_line_2"),
@@ -1114,6 +1128,10 @@ def update_venue(venue_id: int, data: dict, request: Request,
             hero_logo_y = COALESCE(:hero_logo_y, hero_logo_y),
             venue_name = COALESCE(:venue_name, venue_name),
             booking_contact = COALESCE(:booking_contact, booking_contact),
+            contract_contact_first = COALESCE(:contract_contact_first, contract_contact_first),
+            contract_contact_last  = COALESCE(:contract_contact_last,  contract_contact_last),
+            contract_contact_email = COALESCE(:contract_contact_email, contract_contact_email),
+            contract_contact_phone = COALESCE(:contract_contact_phone, contract_contact_phone),
             description = COALESCE(:description, description),
             address_line_1 = COALESCE(:address_line_1, address_line_1),
             address_line_2 = COALESCE(:address_line_2, address_line_2),

@@ -362,10 +362,29 @@ def generate_auto_contract(db, gig_id: int, venue_id: int, artist_id: int, slot_
     #
     # `.strip() or` not `or`: a field somebody cleared is whitespace, and
     # "Contact:   " on a signed agreement is worse than the account name.
-    venue_owner_name  = _ce((venue.get("booking_contact") or "").strip()
-                            or venue.get("owner_name") or "")
-    venue_owner_email = _ce(venue.get("owner_email") or "")
-    venue_owner_phone = _ce(venue.get("owner_phone") or "")
+    # ALL FOUR contact values the contract prints, from the venue's own
+    # Contract Settings (2026-11-24).
+    #
+    # The owner, on the single-name version that preceded this: *"if
+    # contracts use the master user's name, then this field we just
+    # created is meaningless."* He was right -- replacing the NAME and
+    # leaving the account holder's email and phone beside it looks
+    # complete and is not. The four are set together, in the tab where
+    # they are used, prefilled from the account so a venue SEES what
+    # would go out.
+    #
+    # Each falls back to the account value, so a venue that has never
+    # opened that tab prints exactly what it printed before this shipped.
+    # `.strip() or` throughout: a cleared field is whitespace, and
+    # "Contact:   " on a signed agreement is worse than any name.
+    _cc_first = (venue.get("contract_contact_first") or "").strip()
+    _cc_last  = (venue.get("contract_contact_last") or "").strip()
+    _cc_name  = " ".join(x for x in (_cc_first, _cc_last) if x)
+    venue_owner_name  = _ce(_cc_name or venue.get("owner_name") or "")
+    venue_owner_email = _ce((venue.get("contract_contact_email") or "").strip()
+                            or venue.get("owner_email") or "")
+    venue_owner_phone = _ce((venue.get("contract_contact_phone") or "").strip()
+                            or venue.get("owner_phone") or "")
     artist_owner_name  = _ce(artist.get("owner_name")  or "")
     artist_owner_email = _ce(artist.get("owner_email") or "")
     artist_owner_phone = _ce(artist.get("owner_phone") or "")
@@ -727,6 +746,52 @@ def list_venue_contracts(venue_id: int, user=Depends(get_current_user), db=Depen
     return [dict(r) for r in rows]
 
 
+@router.get("/api/venues/{venue_id}/contract-contact")
+def get_contract_contact(venue_id: int, user=Depends(get_current_user),
+                         db=Depends(get_db)):
+    """The contact a contract would print, and where each value came from.
+
+    2026-11-24, the owner: *"Pre fill them with the master users' name,
+    email, phone. These are editable and should save if changed so they
+    always use this. Now, the User, like Brittney can feel sure their name
+    is never used. and the one place it could be used, they would see it
+    and be able to change it."*
+
+    So this returns the EFFECTIVE values -- what the signed document will
+    actually say -- not just what is stored. `from_account` tells the UI
+    which of them are still the account holder's, which is the whole
+    point of the screen: a venue manager who has never touched this sees
+    her own name sitting there and can change it.
+    """
+    from backend.utils import check_venue_access
+    check_venue_access(db, venue_id, user.id)
+
+    row = db.execute(text("""
+        SELECT v.contract_contact_first, v.contract_contact_last,
+               v.contract_contact_email, v.contract_contact_phone,
+               u.first_name, u.last_name, u.email, u.phone
+          FROM venues v
+          LEFT JOIN users u ON u.id = v.user_id
+         WHERE v.id = :v AND v.deleted_at IS NULL"""),
+        {"v": venue_id}).mappings().first()
+    if not row:
+        raise HTTPException(404, "Venue not found")
+
+    def pick(stored, account):
+        v = (row[stored] or "").strip()
+        return (v, False) if v else ((row[account] or "").strip(), True)
+
+    first, f_acct = pick("contract_contact_first", "first_name")
+    last,  l_acct = pick("contract_contact_last",  "last_name")
+    email, e_acct = pick("contract_contact_email", "email")
+    phone, p_acct = pick("contract_contact_phone", "phone")
+    return {
+        "first": first, "last": last, "email": email, "phone": phone,
+        "from_account": {"first": f_acct, "last": l_acct,
+                         "email": e_acct, "phone": p_acct},
+    }
+
+
 @router.get("/api/venues/{venue_id}/contracts/active")
 def get_active_contract(venue_id: int, db=Depends(get_db)):
     """Get the active contract template for a venue (public — used by artist booking flow)"""
@@ -749,6 +814,65 @@ def get_active_contract(venue_id: int, db=Depends(get_db)):
     return result
 
 
+def _require_contract_contact(db, venue_id):
+    """Refuse a contract until the venue has said whose name goes on it.
+
+    2026-11-24, the owner: *"make these 4 fields required if contracts are
+    chosen. this way, we can't have a mistake and we revert to user name
+    and they didn't want that used."*
+
+    The browser blocks the tab, which is where a venue actually meets
+    this. This is the same rule on the server, because a tab guard is a
+    convenience and not a constraint -- the endpoint is reachable without
+    it, and the whole point of the rule is that nobody lands on the
+    account-name fallback by accident.
+
+    The fallback itself stays: a signed agreement with "Contact:" blank
+    is worse than one naming the account holder. This makes it
+    unreachable rather than removing the safety net.
+    """
+    # EFFECTIVE values, not just the stored ones.
+    #
+    # Reported minutes after this shipped: *"i click require contracts,
+    # brings up contact...then i choose a contract type, and contact area
+    # goes away and the require artist checkbox is unchecked."* Choosing a
+    # type POSTs a contract, this gate refused it because the four fields
+    # were only PREFILLED in the browser and never saved, and the refusal
+    # left no contract -- so the UI re-rendered as "none" and unchecked
+    # the box.
+    #
+    # The prefill is the point of the design: a venue that leaves it alone
+    # has a perfectly good contact, it is simply not stored yet. So the
+    # gate asks what the contract would actually PRINT. What it still
+    # catches is the real hazard -- a contract whose Contact: line would
+    # be blank because neither the venue nor the account has a value.
+    row = db.execute(text("""
+        SELECT COALESCE(NULLIF(TRIM(v.contract_contact_first), ''),
+                        u.first_name) AS first_name,
+               COALESCE(NULLIF(TRIM(v.contract_contact_last), ''),
+                        u.last_name) AS last_name,
+               COALESCE(NULLIF(TRIM(v.contract_contact_email), ''),
+                        u.email) AS email,
+               COALESCE(NULLIF(TRIM(v.contract_contact_phone), ''),
+                        u.phone) AS phone
+          FROM venues v
+          LEFT JOIN users u ON u.id = v.user_id
+         WHERE v.id = :v"""), {"v": venue_id}).mappings().first()
+    if not row:
+        raise HTTPException(404, "Venue not found")
+    missing = [label for key, label in (
+        ("first_name", "First Name"),
+        ("last_name", "Last Name"),
+        ("email", "Email"),
+        ("phone", "Phone"),
+    ) if not (row[key] or "").strip()]
+    if missing:
+        raise HTTPException(
+            400, "Contracts need a contact first. Fill in "
+                 + ", ".join(missing) + " under Contract Settings "
+                 "\u2014 your account has no value to fall back on.")
+
+
 @router.post("/api/venues/{venue_id}/contracts")
 def create_venue_contract(venue_id: int, data: dict, user=Depends(get_current_user), db=Depends(get_db)):
     """Create a new contract template"""
@@ -757,6 +881,8 @@ def create_venue_contract(venue_id: int, data: dict, user=Depends(get_current_us
     contract_type = data.get("contract_type", "").strip()
     if contract_type not in ("pdf_upload", "custom_builder", "auto_generated"):
         raise HTTPException(400, "Invalid contract type")
+
+    _require_contract_contact(db, venue_id)
     
     name = data.get("name", "Standard Contract").strip() or "Standard Contract"
     require_for_booking = 1 if data.get("require_for_booking") else 0
@@ -807,6 +933,13 @@ def create_venue_contract(venue_id: int, data: dict, user=Depends(get_current_us
 def update_venue_contract(venue_id: int, contract_id: int, data: dict, user=Depends(get_current_user), db=Depends(get_db)):
     """Update an existing contract template"""
     check_venue_access(db, venue_id, user.id)
+
+    # Same rule as create: turning the requirement ON must not be a way
+    # round the contact (2026-11-24). Only when it is being switched on --
+    # editing the BODY of a contract that already requires signing should
+    # not be refused for a field the venue filled in long ago.
+    if data.get("require_for_booking"):
+        _require_contract_contact(db, venue_id)
     
     # Verify contract belongs to venue
     existing = db.execute(
@@ -2379,10 +2512,18 @@ def preview_auto_contract(venue_id: int, user=Depends(get_current_user), db=Depe
     # that names somebody the signed document will not is its own bug --
     # this is the screen a venue checks BEFORE deciding whether its real
     # name goes out.
-    owner_name = ((venue.get("booking_contact") or "").strip()
-                  or (owner["name"] if owner else ""))
-    owner_email = owner["email"] if owner else ""
-    owner_phone = owner["phone"] if owner else ""
+    # Same resolution as the real contract builder, all four of them. A
+    # preview that names somebody the signed document will not is its own
+    # bug -- this is the screen a venue checks before deciding what goes
+    # out.
+    _p_first = (venue.get("contract_contact_first") or "").strip()
+    _p_last  = (venue.get("contract_contact_last") or "").strip()
+    _p_name  = " ".join(x for x in (_p_first, _p_last) if x)
+    owner_name = _p_name or (owner["name"] if owner else "")
+    owner_email = ((venue.get("contract_contact_email") or "").strip()
+                   or (owner["email"] if owner else ""))
+    owner_phone = ((venue.get("contract_contact_phone") or "").strip()
+                   or (owner["phone"] if owner else ""))
     
     # Build the FULL contract with {{placeholders}} for artist/gig data
     sections = []

@@ -376,6 +376,39 @@
       + 'are told and the slot is offered to nobody automatically. This '
       + 'cannot be un-sent.',
     sendOffersHeading: 'Send this night\u2019s offers to:',
+    /* 2026-11-24. The venue pressed Send Offers and the panel went back
+       to "No act has marked itself available for this date yet", because
+       a finalized pick leaves the roster by design. These are the words
+       for the state that was missing. */
+    offerOutHeading: 'Offer out',
+    offerOutTitle: 'This act has been emailed an offer for the slot named '
+      + 'here. Accepting books them. Nobody else can take the slot while '
+      + 'the offer is open.',
+    revokeLabel: 'Revoke Offer',
+    revokeTitle: 'Take the offer back before they answer. They are '
+      + 'emailed to say so, the slot is freed, and they stay on your '
+      + 'list as available for this date \u2014 so you can send again '
+      + 'with a different slot or a longer window.',
+    revokeConfirmTitle: 'Take this offer back?',
+    revokeConfirmNote: 'They are emailed to say the offer has been '
+      + 'withdrawn, and the date stops being held for them. They stay on '
+      + 'your list as available for it, and still picked, so you can send '
+      + 'again. An offer they have already accepted cannot be revoked '
+      + '\u2014 cancel the booking instead.',
+    /* 2026-11-24: after a decline or an expiry the row is a dead end --
+       `pick` refuses it and `invite_to_slot` cannot see it -- so the one
+       thing a venue naturally does after an offer nobody answered (send
+       it again, probably with a longer window) was impossible. This puts
+       the act back on the board; the send is still Send Offers. */
+    reopenLabel: 'Offer Again',
+    reopenTitle: 'Put this act back on the date as available, so you can '
+      + 'pick a slot and send a new offer with its own window. Nothing is '
+      + 'sent to them by this \u2014 there is nothing to tell them, since '
+      + 'the old offer is already over.',
+    offerDeclinedLabel: 'Declined',
+    offerExpiredLabel: 'No answer in time',
+    offerAcceptedLabel: 'Accepted \u2014 booked',
+    offerReminderNote: 'reminder sent',
     /* 2026-11-23, the owner: *"can we make the timeframe user
        adjustable? 24 hours is too fast. the user might be ok with 2
        weeks! if we have it on this offer popup, default to 7 days, but
@@ -578,6 +611,43 @@
       + (asked ? ' you have not heard from' : ' you could ask');
   }
 
+  /* How long an outstanding offer has left, in the venue's words.
+   *
+   * 2026-11-24, the owner: *"they have 1 week or whatever was selected to
+   * respond, maybe a countdown, how many days left, etc"*.
+   *
+   * One formatter, here, because two surfaces print it -- the night's own
+   * availability panel and (later) the Line-up tab -- and a second copy
+   * is how two screens come to describe one deadline differently. Hours
+   * come from the server, computed against UTC there, so the browser's
+   * clock never enters into it: a venue in a different timezone from the
+   * droplet reads the same number of days left.
+   *
+   * `null` hours means an offer with no expiry at all, which the schema
+   * permits; it reads as open-ended rather than as "expiring now",
+   * because 0 and unknown are different facts and only one of them is
+   * urgent.
+   */
+  function fmtRemaining(hours) {
+    if (hours == null) return 'no deadline set';
+    const mins = Math.round(Number(hours) * 60);
+    if (!isFinite(mins) || mins <= 0) return 'expiring now';
+    if (mins < 60) return mins + ' min left';
+    if (hours < 48) return Math.round(hours) + 'h left';
+    let days = Math.floor(hours / 24);
+    let rem = Math.round(hours - days * 24);
+    /* 167.66 hours floors to 6 days with a remainder that ROUNDS to 24,
+       and "6d 24h left" is not a thing anybody says. Carry it. */
+    if (rem >= 24) { days += 1; rem = 0; }
+    return days + 'd' + (rem ? ' ' + rem + 'h' : '') + ' left';
+  }
+
+  /* An offer inside its last 24 hours is the one the venue may want to
+     act on, so the panel can mark it without restating the threshold. */
+  function offerUrgent(hours) {
+    return hours != null && isFinite(Number(hours)) && Number(hours) <= 24;
+  }
+
   function ordinalTitle(n) {
     return 'Answers are listed oldest first. This act was number ' + n
       + ' to say it can play this date.';
@@ -607,6 +677,8 @@
     isNewToList: isNewToList,
     chaseToggleLabel: chaseToggleLabel,
     ordinalTitle: ordinalTitle,
+    fmtRemaining: fmtRemaining,
+    offerUrgent: offerUrgent,
     offerWindowText: offerWindowText,
     offerWindowOptions: offerWindowOptions,
     daysUntil: daysUntil,

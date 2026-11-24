@@ -1105,3 +1105,58 @@ def test_hold_accept_is_deliberately_not_gated():
     not get fixed into a regression."""
     fn = _py_fn("backend/routes/gigs.py", "hold_accept_slot")
     assert "block_booking_if_venue_hidden" not in fn
+
+
+def test_the_go_live_link_is_a_real_link_not_a_tab_switch():
+    """2026-11-24, the owner: *"make the 'Make my venue live' an actual
+    link that takes the user to the settings page if clicked."*
+
+    It was a `<button>` calling the global `switchTab`, and that had just
+    become blockable: `venue.contracts.js` overrides `window.switchTab`
+    and refuses it while the Contract Settings contact is incomplete. So a
+    hidden venue with contracts switched on could not reach the switch
+    that makes it live. A navigation is not a tab switch, so a real
+    `<a href>` cannot be held by that guard.
+    """
+    import io
+    import os
+    import re
+
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    page = io.open(os.path.join(root, "app", "venue-create-gigs.html"),
+                   encoding="utf-8").read()
+    i = page.index('id="venueGoLiveLink"')
+    tag_start = page.rindex("<", 0, i)
+    tag = page[tag_start:page.index(">", i) + 1]
+    assert tag.startswith("<a "), (
+        "the go-live control is not an anchor: %s" % tag[:120])
+    assert "href=" in tag, tag[:160]
+
+    # `?tab=`, not `#hash`: there is no hash handling anywhere on this page.
+    m = re.search(r'href="([^"]+)"', tag)
+    assert "tab=emailcenter" in m.group(1), m.group(1)
+    assert "#" not in m.group(1), (
+        "a hash fragment is inert here; the convention is ?tab=")
+
+    js = io.open(os.path.join(root, "app", "static", "js",
+                              "venue-create-gigs-init.js"), encoding="utf-8").read()
+    # The href must be stamped with the venue, or the destination bounces.
+    assert "_stampVenueGoLiveLink" in js
+    assert "tab=emailcenter" in js
+    # ...and no click handler should be calling switchTab for it any more.
+    assert "t.id !== 'venueGoLiveLink'" not in js, (
+        "the old click handler is back; it routes through the guarded "
+        "switchTab and can be refused")
+
+
+def test_the_go_live_link_is_stamped_on_every_reveal():
+    """The banner is revealed from three places. A stamp wired to only one
+    of them is a link that bounces from the other two."""
+    import io
+    import os
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    js = io.open(os.path.join(root, "app", "static", "js",
+                              "venue-create-gigs-init.js"), encoding="utf-8").read()
+    i = js.index("function _paintHiddenBanner(")
+    stanza = js[i:i + 900]
+    assert "_stampVenueGoLiveLink" in stanza, stanza[:400]

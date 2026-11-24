@@ -882,6 +882,16 @@ def _venue_for_email(db, email):
     # saying "that inbox is ours". Nothing else writes it, a cold pitch
     # nobody has claimed finds nothing here, and the claim itself is still
     # `check_venue_access`-gated.
+    #
+    # The `claimed_venue_id IS NOT NULL` line below states the intent and
+    # is NOT load-bearing: the `JOIN venues v ON v.id = p.claimed_venue_id`
+    # above it already drops a NULL claim, so deleting it is an EQUIVALENT
+    # mutant (it survives the suite because there is no observable
+    # difference, not because the tests are thin -- 2026-11-24, same note
+    # as the `hold_status` guard in `venue_lineup.finalize`). It stays
+    # because an unclaimed cold pitch resolving to someone else's venue is
+    # the failure here, and a LEFT JOIN added later would make it
+    # load-bearing again.
     row = db.execute(text("""
         SELECT v.id, v.venue_name
           FROM showcase_venue_pitches p

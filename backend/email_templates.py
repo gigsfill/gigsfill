@@ -1034,6 +1034,73 @@ TEMPLATES = {
 </table>'''
     },
 
+    # 2026-11-24: the venue took an offer back before the act answered.
+    # `venue_lineup.revoke_offer` is the only sender. It exists because the
+    # hold panel's Skip Current Artist marks the row declined and tells the
+    # act nothing -- defensible in a rotation that immediately offers the
+    # next artist, and not defensible for a hand-booked night, where the act
+    # is holding a date for a venue that has gone quiet.
+    #
+    # The act stays PICKED on the venue's board, so this says they may hear
+    # again rather than implying the night is gone. It must not read as a
+    # rejection: nothing has been decided, and the commonest reason to
+    # revoke is to re-send with a different window or slot.
+    "venue_offer_revoked": {
+        "subject": "{{venue_name}} took back the offer for {{date}}",
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">The offer for {{date}} has been withdrawn</h1>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}} &mdash; <strong>{{venue_name}}</strong> has taken back the offer it sent you for this date. You do not need to do anything, and the date is no longer held for you.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin: 0 0 20px 0;">
+<tbody>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 110px;">Venue</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 600;">{{venue_name}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Date</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 600;">{{date}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Type</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827;">{{artist_type}}</td>
+</tr>
+{{#band_formats}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827;">{{band_formats}}</td>
+</tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827;">{{repertoire}}</td>
+</tr>{{/repertoire}}
+</tbody>
+</table>
+<p style="margin: 0 0 20px 0; font-size: 14px; line-height: 1.6; color: #6b7280;">This is not a no. {{venue_name}} books its own line-up and is still working this night out &mdash; you are still on its list as available for {{date}}, so you may well hear about it again. Venues also do this to re-send an offer with a different set time or a longer window to reply.</p>
+<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">See This Date</a>
+<p style="margin: 20px 0 0 0; font-size: 13px; color: #9ca3af;">If you are no longer free that night, open the date and take your availability back &mdash; that keeps their board honest.</p></td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>'''
+    },
+
     # 2026-11-23: the night an act said yes to moved. See
     # `venue_lineup.notify_availability_of_edit` for why this is a notice
     # and not a withdrawal -- the act is asked again, and Finalize still

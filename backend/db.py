@@ -1035,6 +1035,35 @@ def setup_database():
     # exactly what every existing venue does today.
     _add_columns(cursor, "venues", ["booking_contact TEXT"])
 
+    # 2026-11-24, superseding the single field above. The owner:
+    #
+    #   *"if contracts use the master user's name, then this field we just
+    #   created is meaningless. maybe instead of all this, if Contracts is
+    #   the only place we see users' names, let's add a First Name, Last
+    #   Name, Email, Phone in the Contracts section if the user chooses to
+    #   use them... Pre fill them with the master users' name, email,
+    #   phone. These are editable and should save if changed so they
+    #   always use this. Now, the User, like Brittney can feel sure their
+    #   name is never used. and the one place it could be used, they would
+    #   see it and be able to change it."*
+    #
+    # He is right and `booking_contact` was half a fix: it replaced the
+    # NAME on a contract and left the account holder's email and phone
+    # printed beside it, which looks complete and is not. All four values
+    # live together now, in the Contract Settings tab where they are
+    # used, PREFILLED from the account so the venue sees exactly what
+    # would go out and can change any of it.
+    #
+    # `booking_contact` is left in place -- SQLite column drops are
+    # awkward and `_add_columns` is additive by design -- but nothing
+    # reads it any more.
+    _add_columns(cursor, "venues", [
+        "contract_contact_first TEXT",
+        "contract_contact_last TEXT",
+        "contract_contact_email TEXT",
+        "contract_contact_phone TEXT",
+    ])
+
     # 2026-08-10: two one-shot data migrations for require_same_day_approval
     # used to live here, ~1,000 lines above the CREATE TABLE for
     # `platform_settings` they both read their "already done" marker from.

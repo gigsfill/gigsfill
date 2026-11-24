@@ -218,6 +218,21 @@ NOT_AT_CREATION = {
                         "(COALESCE with _DEFAULT_NOTES)",
     "booking_mode": "defaults to artist_books; switching it is a decision "
                     "a venue makes once it is running",
+    # 2026-11-24. These four are the contact a CONTRACT prints, and they
+    # live in Contract Settings beside the thing that uses them. There is
+    # nothing to ask at signup: until a venue chooses to use contracts the
+    # fields have no effect, and each one falls back to the account
+    # holder's own value, so a blank is the correct and complete state.
+    # Asking a venue for a contract contact before it has a contract is
+    # the kind of signup question that loses signups.
+    "contract_contact_first": "the contact a contract prints; set in "
+                              "Contract Settings, falls back to the "
+                              "account holder until then",
+    "contract_contact_last": "same",
+    "contract_contact_email": "same",
+    "contract_contact_phone": "same",
+    "booking_contact": "superseded by the four contract_contact_* fields; "
+                       "nothing reads it",
 }
 
 #: Names the modal sends under a different key than the column.

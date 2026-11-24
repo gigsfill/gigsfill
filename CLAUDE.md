@@ -121,6 +121,35 @@ path.
 
 **Every email to a user is a template, and must be reachable in the admin UI.** The owner's rule (2026-11-19): *"all communications to users should be in email templates so I can always see what is going out to all the users of gigsfill."* Two different ways an email breaks it, and this repo had both. (1) **Not a template at all** — the five payment-trouble emails were f-strings in `payout_scheduler.py`. Every user-facing sender there now goes through `_render_template(conn, key, variables, fallback_subject, fallback_body)`, which keeps its inline body only as the fresh-database / blanked-row fallback; `_send_admin_alert` is the one exception, because it mails the operator. `tests/test_a_suspension_that_actually_suspends.py` section 12 fails if a sender in that module never consults a template, and pins the sender list. (2) **A template nothing can select** — the `<option>` list in `app/admin.html` is hand-written and had drifted to 45 of 74. `admin-templates.js:_syncSelectorWithApi` now folds everything `GET /api/email-templates` returns into the dropdown, so adding a key to `email_templates.py` is enough. Adding a template still means adding a `TEMPLATE_VARS` hint whose variables **match what the body declares** — a hint naming a variable the sender does not supply tells admin to use something that mails as literal `{{text}}`.
 
+**Four renderers substitute `{{var}}`, and the allowlist of composed-HTML
+keys lives in `backend/email_html_safe.py` — once.** `email_service`,
+`backend/scheduler.py` and `gig_hold._render` escape by default (a value
+like an artist's name reaches a real inbox); `payout_scheduler._render_vars`
+does not escape at all. The three escaping ones each used to carry a
+hand-copied set under a "keep this in sync" comment and drifted three
+times, always the same way: a composed key reached a template through the
+one renderer whose copy had never heard of it, and the recipient got
+`&lt;a href=...&gt;`. `slots_table_rows`, then `dates_table_rows`, then
+**`venue_address_link`** — on two lists since May 2026, never on
+`gig_hold`'s, so every hold offer mailed the artist a literal Google Maps
+anchor. `gig_hold`'s set now EXTENDS the shared one; a private `frozenset`
+of key names in a renderer fails `tests/test_email_html_safe_keys.py`.
+Membership means "this string is already safe", not "escaping is optional".
+
+**A venue-facing surface that reads `source='availability'` is blind to a
+sent offer.** `venue_lineup.finalize` flips the picked `gig_waitlist` row
+to `source='hold'` and stamps `finalized_at`, and `roster_for_gig`,
+`get_venue_availability` and the per-slot `picked_artist_name` subquery all
+filter on `'availability'` while `has_active_waitlist` excludes `'hold'`.
+So the act left four screens at the instant its offer went out and each one
+fell back to an empty state reading *nobody has answered* — the worst shape
+of this failure, an accurate query stating the opposite of the truth. The
+fourth state has its own feed: `venue_lineup.offers_for_gig`, with
+`revoke_offer` as the way back out and `notify_offer_revoked` telling the
+act. Acceptance is read off `gig_slots`, never inferred from the waitlist
+row. `hold-mgmt.js` stands down when `hold-status` reports `from_lineup`,
+because its Release Hold button opens the night to every artist in radius.
+
 **A template body carries its own branded shell; a fallback does not.** Every template in `email_templates.py` opens with the full `<table role="presentation">` (logo, white card, footer), and `EmailService` attaches it with no wrapper. `payout_scheduler._send_html_email` adds a dark-header shell, so until 2026-11-19 the five templates it rendered went out with **two** headers and two cards. `_carries_its_own_shell()` is the branch; the fragments it must keep wrapping are the `<p>`-shaped fallbacks. A detail row's label has to be in `tools/normalize_template_rows.py` `ORDER` or in `UNRANKED` in `tests/test_email_template_editor.py`, and any template mentioning `{{date}}`/`{{pay}}` must carry the `{{artist_type}}` / `{{band_formats}}` rows — supply them with `gig_pay.email_lineup_vars(conn, gig_id, artist_id=...)`, per artist when the lineup is per booking.
 
 **Four axes describe an act, and each list is defined exactly once.** `artist_type` (Live Band / DJ / Comedian / Trivia Host / Open Mic MC / Karaoke MC, single-select, `gig_pay.ARTIST_TYPES`), `band_formats` = Lineup (Solo/Duo/Trio/Full Band), **`repertoire`** (Covers / Originals / Tribute, 2026-11-19) and `styles` = genre. All four are comma-separated multi-select except `artist_type`, all four exist on `artists`, `gigs` AND `gig_slots`, and the last three are Live-Band-only. Display order everywhere is Lineup → **Repertoire** → Styles; the editors put Repertoire above Styles.

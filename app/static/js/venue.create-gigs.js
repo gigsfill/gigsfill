@@ -3537,16 +3537,26 @@ document.addEventListener("DOMContentLoaded", async () => {
   function slotPickState(g, slot, st) {
     st = st || {};
     const isDraft = !!Number((g || {}).is_draft);
-    const picked = !isDraft
+    const _live = !isDraft
       && (g || {}).status !== 'cancelled'
-      && !st.booked && !st.started && !st.parentPending && !st.pendingApproval
-      && !!(slot || {}).picked_artist_name;
+      && !st.booked && !st.started && !st.parentPending && !st.pendingApproval;
+    /* An offer that is OUT on this slot (2026-11-24). It outranks the
+       pick, and is the same row one step further on: `finalize` moves the
+       picked row to `source='hold'`, so `picked_artist_name` goes NULL at
+       the moment the offer is sent and the slot fell back to OPEN, green
+       -- the owner: *"the gig bubble also shows Green and OPEN and should
+       show artist offered and something to differentiate from the rest"*.
+       Below booked for the same reason the pick is: a booking has a
+       contract behind it. */
+    const offered = _live && !!(slot || {}).offered_artist_name;
+    const picked = _live && !offered && !!(slot || {}).picked_artist_name;
     const label = isDraft
       ? 'DRAFT'
       : ((slot || {}).artist_name
+         || (offered ? slot.offered_artist_name : '')
          || (picked ? slot.picked_artist_name : '')
          || 'OPEN');
-    return { picked: picked, label: label };
+    return { picked: picked, offered: offered, label: label };
   }
 
   /* Should the AM/PM / overnight correction be offered, and what for?
@@ -3879,7 +3889,8 @@ async function renderCalendar() {
                 pendingApproval: slotPendingApproval,
               });
               const _slotPicked = _pickState.picked;
-              const slotCls = g.status === 'cancelled' ? 'cancelled' : _slotIsDraft ? 'draft' : slotPendingApproval ? 'pending-venue-approval' : parentPending ? 'pending-contract-venue' : (slotStarted ? 'started' : slotBooked ? 'booked' : (_slotPicked ? 'picked' : (_slotHasWaitlist ? 'waitlist-pending' : (!isPast && window.getBlinkStyle && window.getBlinkStyle(g) ? 'blast-open' : 'open'))));
+              const _slotOffered = _pickState.offered;
+              const slotCls = g.status === 'cancelled' ? 'cancelled' : _slotIsDraft ? 'draft' : slotPendingApproval ? 'pending-venue-approval' : parentPending ? 'pending-contract-venue' : (slotStarted ? 'started' : slotBooked ? 'booked' : (_slotOffered ? 'offer-out' : (_slotPicked ? 'picked' : (_slotHasWaitlist ? 'waitlist-pending' : (!isPast && window.getBlinkStyle && window.getBlinkStyle(g) ? 'blast-open' : 'open')))));
               slotDiv.className = `gig ${slotCls}`;
               if (slotCls === 'draft') slotDiv.title = '\u270F\uFE0F DRAFT — not published. Artists cannot see this gig and cannot book it. Use Publish when the calendar is ready.';
               // Set base hover titles for non-blast states
@@ -3907,6 +3918,19 @@ async function renderCalendar() {
                 slotDiv.onmouseleave = function() { this.style.animation='gig-force-pulse 1.8s ease-in-out infinite'; };
               } else if (slotCls === 'cancelled') {
                 slotDiv.title = '🚫 This gig was cancelled — click to view details';
+              } else if (_slotOffered) {
+                /* CYAN, and the reason is the owner's word
+                   "differentiate": violet is already `picked`, and an
+                   offer that is OUT is a different fact from a pick --
+                   the act has been told, the clock is running, and the
+                   venue can no longer change its mind silently. Not red
+                   either: nothing is wrong and nothing is owed by the
+                   venue. No pulse, because it is not an action item. */
+                slotDiv.title = '\u2709\uFE0F Offer out to ' + slot.offered_artist_name
+                  + ' \u2014 waiting on their answer. Accepting books them '
+                  + 'into this slot, and nobody else can take it meanwhile. '
+                  + 'Click to see the time left, or to take it back.';
+                slotDiv.style.cssText = 'background: linear-gradient(135deg, #06b6d4, #0e7490) !important; color: #fff !important; cursor: pointer; padding: 2px 6px; border-radius: 6px; margin-bottom: 2px; font-size: 0.82rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;';
               } else if (_slotHasWaitlist) {
                 slotDiv.title = '🔴 Waitlist active — contacting artists sequentially. Click to view.';
                 slotDiv.style.cssText = 'background: linear-gradient(135deg, #ef4444, #dc2626) !important; animation: gig-blast-pulse-venue 1.2s ease-in-out infinite !important; color: #fff !important; cursor: pointer; padding: 2px 6px; border-radius: 6px; margin-bottom: 2px; font-size: 0.82rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;';
@@ -3939,9 +3963,13 @@ async function renderCalendar() {
               /* A pencil for a pick: the act's own type icon would read
                  as "this act is playing here", which is the one thing not
                  yet true. */
+              /* An envelope for an offer that is out, as the pencil
+                 marks a pick: the act's own type icon would read as
+                 "this act is playing here", which is the one thing not
+                 yet true of either. */
               slotDiv.textContent = _slotIsDraft
                 ? `${slotTime} · ${slotArtist}`
-                : `${_slotPicked ? '\u270F\uFE0F' : slotIcon} ${slotTime} · ${slotArtist}`;
+                : `${_slotOffered ? '\u2709\uFE0F' : _slotPicked ? '\u270F\uFE0F' : slotIcon} ${slotTime} · ${slotArtist}`;
               slotDiv.onclick = (e) => {
                 e.stopPropagation();
                 if (slotPendingApproval) {
@@ -3986,14 +4014,32 @@ async function renderCalendar() {
               || (g.status === "open" && (g.slots || []).some(s => s.status === 'pending_contract' || s.status === 'awaiting_venue_contract'));
             const isPendingApproval = g.status === "pending_venue_approval";
             const _hasWaitlist = !isStarted && !isPendingContract && !isPendingApproval && g.status === 'open' && !!g.has_active_waitlist && !isPast && !isGigEndPassed(g);
+            /* An offer that is OUT (2026-11-24, the owner: *"the gig
+               bubble also shows Green and OPEN and should show artist
+               offered and something to differentiate from the rest"*).
+               `has_active_waitlist` deliberately excludes `source='hold'`
+               rows, so a night the venue had just offered to an act read
+               as plain Open -- the one state where the venue is waiting on
+               somebody and the calendar said nobody. Ranked BELOW booked
+               and contract states, which are further along, and ABOVE
+               open/blast, which it replaces. */
+            const _offersOut = !isStarted && !isPendingContract && !isPendingApproval
+              && g.status === 'open' && (parseInt(g.offers_out_count, 10) || 0) > 0
+              && !isPast && !isGigEndPassed(g);
             // See the slot branch above for why draft sits here.
             const _isDraft = !!Number(g.is_draft);
-            const gigCls = g.status === 'cancelled' ? 'cancelled' : _isDraft ? 'draft' : isStarted ? 'started' : isPendingApproval ? 'pending-venue-approval' : isPendingContract ? 'pending-contract-venue' : (g.status === "booked") ? "booked" : (_hasWaitlist ? 'waitlist-pending' : (!isPast && window.getBlinkStyle && window.getBlinkStyle(g) ? "blast-open" : "open"));
+            const gigCls = g.status === 'cancelled' ? 'cancelled' : _isDraft ? 'draft' : isStarted ? 'started' : isPendingApproval ? 'pending-venue-approval' : isPendingContract ? 'pending-contract-venue' : (g.status === "booked") ? "booked" : (_hasWaitlist ? 'waitlist-pending' : (_offersOut ? 'offer-out' : (!isPast && window.getBlinkStyle && window.getBlinkStyle(g) ? "blast-open" : "open")));
             div.className = `gig ${gigCls}`;
             div.setAttribute("data-gig-status", g.status || "");
             div.setAttribute("data-contract-status", g.contract_status || "");
             const start = formatTime12Hour(g.start_time);
-            const artist = g.artist_name || 'OPEN';
+            /* The label says it, not just the color -- the same reason
+               the draft branch below gives: a venue scanning a month
+               reads text faster than it decodes a palette, and the whole
+               failure here was not noticing. */
+            const artist = _offersOut
+              ? ('OFFERED' + (g.offer_artist_name ? ' \u00b7 ' + g.offer_artist_name : ''))
+              : (g.artist_name || 'OPEN');
             // The label says it too, not just the color: a venue scanning
             // a month of dates reads text faster than it decodes a palette,
             // and the whole failure mode here is not noticing.
@@ -4019,6 +4065,14 @@ async function renderCalendar() {
               div.style.cssText = 'background: linear-gradient(135deg, #ef4444, #dc2626) !important; animation: gig-pulse-venue 1.8s ease-in-out infinite; cursor: pointer; color: white; padding: 2px 6px; border-radius: 6px; margin-bottom: 2px; font-size: 0.82rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;';
               div.onmouseenter = function() { this.style.animation = 'none'; this.style.opacity = '1'; };
               div.onmouseleave = function() { this.style.animation = 'gig-pulse-venue 1.8s ease-in-out infinite'; };
+            } else if (_offersOut) {
+              /* Cyan -- see the slot branch above: violet is `picked`
+                 and an offer out has to read differently from it. */
+              const _who = g.offer_artist_name || 'An artist';
+              div.title = '\u2709\uFE0F Offer out to ' + _who
+                + ' \u2014 waiting on their answer. Accepting books them. '
+                + 'Click to see the time left, or to take it back.';
+              div.style.cssText = 'background: linear-gradient(135deg, #06b6d4, #0e7490) !important; color: #fff !important; cursor: pointer; padding: 2px 6px; border-radius: 6px; margin-bottom: 2px; font-size: 0.82rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;';
             } else if (_hasWaitlist) {
               div.title = '🔴 Waitlist active — contacting artists sequentially. Click to view.';
               div.style.cssText = 'background: linear-gradient(135deg, #ef4444, #dc2626) !important; animation: gig-blast-pulse-venue 1.2s ease-in-out infinite !important; color: #fff !important; cursor: pointer; padding: 2px 6px; border-radius: 6px; margin-bottom: 2px; font-size: 0.82rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;';
@@ -4114,12 +4168,19 @@ async function renderCalendar() {
       const isBooked = g.status === 'booked';
       const isBlast = !isBooked && !isPendingContract && !isPendingApproval && window.getBlinkStyle && window.getBlinkStyle(g);
       const hasWaitlist = !!g.has_active_waitlist && !isBooked && !isPendingContract && !isPendingApproval;
+      /* The day list is the same calendar read in a different shape, so
+         it gets the same state (2026-11-24). It had the same hole: a
+         night with an offer out rendered green, labelled OPEN. */
+      const offersOut = (parseInt(g.offers_out_count, 10) || 0) > 0
+        && !isBooked && !isPendingContract && !isPendingApproval;
 
       let gigBg, gigBorder, gigTextColor;
       if (isBooked) {
         gigBg = 'linear-gradient(135deg,#ef4444,#b91c1c)'; gigBorder = '#b91c1c'; gigTextColor = '#ffffff';
       } else if (isPendingContract || isPendingApproval) {
         gigBg = 'linear-gradient(135deg,#3b82f6,#2563eb)'; gigBorder = '#2563eb'; gigTextColor = '#000000';
+      } else if (offersOut) {
+        gigBg = 'linear-gradient(135deg,#06b6d4,#0e7490)'; gigBorder = '#0e7490'; gigTextColor = '#ffffff';
       } else if (hasWaitlist || isBlast) {
         gigBg = 'linear-gradient(135deg,#f59e0b,#d97706)'; gigBorder = '#d97706'; gigTextColor = '#000000';
       } else {
@@ -4159,7 +4220,24 @@ async function renderCalendar() {
           : '';
         artistDisplay = _names + _openBadge;
       } else if (_isMulti && _bookedSlots.length === 0 && _openCount > 0) {
-        artistDisplay = `<span style="opacity:0.75;">OPEN · ${_openCount} slots</span>`;
+        /* 2026-11-24: this branch caught a multi-slot night before the
+           offer branch below could, and said "OPEN · 2 slots" about a
+           night whose slot 2 had an offer out. Every gig in this database
+           is multi-slot, so this was the sentence the venue actually
+           read. The offered slots are named; the rest are still open and
+           the count says so. */
+        const _offeredSlots = _slots.filter(sl => sl.offered_artist_name);
+        if (_offeredSlots.length) {
+          const _names = _offeredSlots
+            .map(sl => esc(sl.offered_artist_name)).join(', ');
+          const _stillOpen = _openCount - _offeredSlots.length;
+          artistDisplay = `<span style="opacity:0.95;">Offered · ${_names}</span>`
+            + (_stillOpen > 0
+               ? `<span style="opacity:0.7;font-weight:500;margin-left:6px;">· ${_stillOpen} open</span>`
+               : '');
+        } else {
+          artistDisplay = `<span style="opacity:0.75;">OPEN · ${_openCount} slots</span>`;
+        }
       } else if (isBooked || isPendingContract || isPendingApproval) {
         // Single-slot booked path
         const bookedSlot = _bookedSlots[0];
@@ -4172,6 +4250,8 @@ async function renderCalendar() {
         } else {
           artistDisplay = `<span style="opacity:0.75;">Booked</span>`;
         }
+      } else if (offersOut) {
+        artistDisplay = `<span style="opacity:0.95;">Offered${g.offer_artist_name ? ' \u00b7 ' + esc(g.offer_artist_name) : ''}</span>`;
       } else if (hasWaitlist) {
         artistDisplay = `<span style="opacity:0.85;">Waitlist Active</span>`;
       } else {

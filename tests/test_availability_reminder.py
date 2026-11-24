@@ -107,9 +107,14 @@ def test_html_bearing_variables_are_allow_listed():
 
     The convention is an _html suffix on anything carrying markup, so the
     name itself says the escaping is being skipped deliberately."""
-    sched = (ROOT / "backend" / "scheduler.py").read_text()
-    safe = sched[sched.index("_SCHED_HTML_SAFE_KEYS = frozenset({"):]
-    safe = safe[:safe.index("})")]
+    # 2026-11-24: the allowlist moved. Three renderers each kept a
+    # hand-copied set under a "keep this in sync" comment and drifted
+    # three times (`venue_address_link` mailed as literal markup for six
+    # months), so there is now ONE set in `backend/email_html_safe.py`
+    # that each of them references. Reading it from there is also the
+    # stronger check -- this test used to pass if the key was on the
+    # scheduler's copy alone, which is exactly how the drift hid.
+    safe = (ROOT / "backend" / "email_html_safe.py").read_text()
     svc = SVC.read_text()
 
     block = svc[svc.index("variables = {"):svc.index("subject = render_template")]

@@ -161,6 +161,18 @@ def get_gig_roster(venue_id: int, gig_id: int, user=Depends(get_current_user),
                        "gig=%s: %s", venue_id, gig_id, _ae)
         awaiting = []
 
+    # 2026-11-24: and what is already OUT. `finalize` moves a picked row to
+    # `source='hold'`, which is exactly what `roster_for_gig` filters out --
+    # so the act the venue had just sent an offer to vanished from this
+    # panel and the empty state told it nobody had answered. Its own try for
+    # the same reason as `awaiting`: the roster is what the venue came for.
+    try:
+        offers = vl.offers_for_gig(db, gig_id)
+    except Exception as _oe:
+        logger.warning("get_gig_roster: offers_for_gig failed venue=%s "
+                       "gig=%s: %s", venue_id, gig_id, _oe)
+        offers = []
+
     return {
         "gig_id": gig_id,
         "venue_id": venue_id,
@@ -171,6 +183,8 @@ def get_gig_roster(venue_id: int, gig_id: int, user=Depends(get_current_user),
         "roster": roster,
         "awaiting": awaiting,
         "awaiting_count": len(awaiting),
+        "offers": offers,
+        "offers_out": sum(1 for o in offers if o["state"] == "out"),
     }
 
 
@@ -238,6 +252,76 @@ def post_unpick(venue_id: int, data: dict, user=Depends(get_current_user),
         db.rollback()
         raise _unwrap(e)
     db.commit()
+    return out
+
+
+@router.post("/api/venues/{venue_id}/lineup/revoke-offer")
+def post_revoke_offer(venue_id: int, data: dict, user=Depends(get_current_user),
+                      db=Depends(get_db)):
+    """Take back an offer that is still out, and tell the act.
+
+    2026-11-24, the owner: *"There should be a revoke offer, etc..."* --
+    said about a night whose only act had just been sent one.
+
+    The notification is sent AFTER the commit, deliberately: the state
+    change is what must not be lost, and `_dispatch_template` swallows its
+    own transport failures. Same ordering as `post_nudge`'s sibling in the
+    service, for the same reason.
+    """
+    check_venue_access(db, venue_id, user.id)
+    try:
+        gig_id = int(data.get("gig_id"))
+        artist_id = int(data.get("artist_id"))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "gig_id and artist_id are required.")
+    try:
+        out = vl.revoke_offer(db, venue_id, gig_id, artist_id)
+    except vl.LineupError as e:
+        db.rollback()
+        raise _unwrap(e)
+    db.commit()
+    try:
+        told = vl.notify_offer_revoked(db, gig_id, artist_id)
+        out["emailed"] = told.get("emailed", 0)
+    except Exception as e:
+        logger.warning("revoke-offer: notify failed venue=%s gig=%s "
+                       "artist=%s: %s", venue_id, gig_id, artist_id, e)
+        out["emailed"] = 0
+    out["message"] = (
+        f"Offer to {out['artist_name']} withdrawn"
+        + (f" and {out['artist_name']} told." if out.get("emailed")
+           else ". They have no email on file, so nothing could be sent.")
+    )
+    return out
+
+
+@router.post("/api/venues/{venue_id}/lineup/reopen-offer")
+def post_reopen_offer(venue_id: int, data: dict, user=Depends(get_current_user),
+                      db=Depends(get_db)):
+    """Put a declined or lapsed offer back on the board. Sends nothing.
+
+    No suspension gate, deliberately, for the same reason `unpick` has
+    none: this creates no obligation -- it returns a row to AVAILABLE and
+    the act is told nothing. The gate belongs on `finalize`, which is
+    what actually commits the venue to paying, and which this makes
+    reachable again rather than replacing.
+    """
+    check_venue_access(db, venue_id, user.id)
+    try:
+        gig_id = int(data.get("gig_id"))
+        artist_id = int(data.get("artist_id"))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "gig_id and artist_id are required.")
+    try:
+        out = vl.reopen_offer(db, venue_id, gig_id, artist_id)
+    except vl.LineupError as e:
+        db.rollback()
+        raise _unwrap(e)
+    db.commit()
+    out["message"] = (
+        f"{out['artist_name']} is back on this date as available. Pick a "
+        f"slot and send the offer again when you are ready — nothing "
+        f"has been sent to them.")
     return out
 
 

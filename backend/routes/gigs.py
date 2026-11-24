@@ -2422,6 +2422,48 @@ def list_venue_gigs(venue_id: int, user=Depends(get_current_user), db=Depends(ge
                         EXISTS (SELECT 1 FROM gig_waitlist wl WHERE wl.gig_id = g.id AND wl.offer_sent = 1 AND (wl.offer_declined = 0 OR wl.offer_declined IS NULL) AND (wl.offer_expires_at IS NULL OR wl.offer_expires_at > datetime('now')) AND (wl.source IS NULL OR wl.source = 'cancellation'))
                         OR EXISTS (SELECT 1 FROM waitlist_offered wo WHERE wo.gig_id = g.id AND wo.offer_expires_at > datetime('now'))
                     ) THEN 1 ELSE 0 END as has_active_waitlist,
+                    -- 2026-11-24: an offer that is OUT on this night.
+                    -- `has_active_waitlist` just above deliberately excludes
+                    -- `source='hold'` rows, so after Send Offers the bubble
+                    -- had nothing to read and stayed green, labelled OPEN,
+                    -- on a night the venue had just offered to an act. The
+                    -- owner, reading one: *"the gig bubble also shows Green
+                    -- and OPEN and should show artist offered and something
+                    -- to differentiate from the rest"*.
+                    --
+                    -- `datetime('now')` is right here and is not the
+                    -- three-clocks trap: `offer_expires_at` is written from
+                    -- `datetime.utcnow()`, so both sides are UTC. The gig's
+                    -- DATE is the venue-local value and this does not read
+                    -- it. An offer the act has already accepted is excluded
+                    -- -- the slot is booked and the bubble says so itself.
+                    (SELECT COUNT(*) FROM gig_waitlist wo
+                      WHERE wo.gig_id = g.id AND wo.source = 'hold'
+                        AND wo.offer_sent = 1
+                        AND (wo.offer_declined = 0 OR wo.offer_declined IS NULL)
+                        AND (wo.offer_expires_at IS NULL
+                             OR wo.offer_expires_at > datetime('now'))
+                        AND NOT EXISTS (SELECT 1 FROM gig_slots gso
+                                         WHERE gso.gig_id = g.id
+                                           AND gso.artist_id = wo.artist_id
+                                           AND gso.status IN ('booked','pending_contract','awaiting_venue_contract','pending_venue_approval'))
+                    ) as offers_out_count,
+                    (SELECT a4.name FROM gig_waitlist wo2
+                      JOIN artists a4 ON a4.id = wo2.artist_id
+                      WHERE wo2.gig_id = g.id AND wo2.source = 'hold'
+                        AND wo2.offer_sent = 1
+                        AND (wo2.offer_declined = 0 OR wo2.offer_declined IS NULL)
+                        AND (wo2.offer_expires_at IS NULL
+                             OR wo2.offer_expires_at > datetime('now'))
+                      ORDER BY wo2.offer_expires_at ASC LIMIT 1
+                    ) as offer_artist_name,
+                    (SELECT MIN(wo3.offer_expires_at) FROM gig_waitlist wo3
+                      WHERE wo3.gig_id = g.id AND wo3.source = 'hold'
+                        AND wo3.offer_sent = 1
+                        AND (wo3.offer_declined = 0 OR wo3.offer_declined IS NULL)
+                        AND (wo3.offer_expires_at IS NULL
+                             OR wo3.offer_expires_at > datetime('now'))
+                    ) as offer_expires_at,
                     (SELECT el.notification_key FROM gig_email_log el
                      WHERE el.gig_id = g.id
                      AND el.notification_key IN ('open_gig_4w','open_gig_2w','open_gig_1w','open_gig_36h','cancelled_blast','radius_blast','new_gig_blast')
@@ -2501,7 +2543,61 @@ def list_venue_gigs(venue_id: int, user=Depends(get_current_user), db=Depends(ge
                                AND pw.finalized_at IS NULL
                                AND pa.deleted_at IS NULL
                              ORDER BY pw.picked_at DESC LIMIT 1
-                           ) as picked_artist_id
+                           ) as picked_artist_id,
+                           -- 2026-11-24: and the slot whose offer is OUT.
+                           -- The mirror image of the pick above: same row,
+                           -- after `finalize` flipped it to `source='hold'`
+                           -- and stamped `finalized_at`. So the moment the
+                           -- venue pressed Send Offers the pick vanished
+                           -- from the bubble and the slot went back to
+                           -- reading OPEN, green -- the owner: *"the gig
+                           -- bubble also shows Green and OPEN and should
+                           -- show artist offered and something to
+                           -- differentiate from the rest"*.
+                           --
+                           -- Per SLOT, because that is what an offer is
+                           -- about: `finalize` sends one act one slot, and
+                           -- a multi-slot night can have one offered and
+                           -- one still open. Every gig in this database is
+                           -- multi-slot, so this is the branch the venue
+                           -- actually sees (the note on the DRAFT label in
+                           -- `venue.create-gigs.js` learned that the hard
+                           -- way).
+                           --
+                           -- `offer_expires_at > datetime('now')`: both
+                           -- sides UTC, since `finalize` writes it from
+                           -- `datetime.utcnow()`. Not the venue's clock,
+                           -- and not meant to be -- an offer's deadline is
+                           -- a duration, not a date on the calendar.
+                           (SELECT oa.name FROM gig_waitlist ow
+                              JOIN artists oa ON oa.id = ow.artist_id
+                             WHERE ow.picked_slot_id = gs.id
+                               AND ow.source = 'hold'
+                               AND ow.offer_sent = 1
+                               AND (ow.offer_declined = 0 OR ow.offer_declined IS NULL)
+                               AND (ow.offer_expires_at IS NULL
+                                    OR ow.offer_expires_at > datetime('now'))
+                               AND oa.deleted_at IS NULL
+                             ORDER BY ow.offer_sent_at DESC LIMIT 1
+                           ) as offered_artist_name,
+                           (SELECT ow.artist_id FROM gig_waitlist ow
+                             WHERE ow.picked_slot_id = gs.id
+                               AND ow.source = 'hold'
+                               AND ow.offer_sent = 1
+                               AND (ow.offer_declined = 0 OR ow.offer_declined IS NULL)
+                               AND (ow.offer_expires_at IS NULL
+                                    OR ow.offer_expires_at > datetime('now'))
+                             ORDER BY ow.offer_sent_at DESC LIMIT 1
+                           ) as offered_artist_id,
+                           (SELECT ow.offer_expires_at FROM gig_waitlist ow
+                             WHERE ow.picked_slot_id = gs.id
+                               AND ow.source = 'hold'
+                               AND ow.offer_sent = 1
+                               AND (ow.offer_declined = 0 OR ow.offer_declined IS NULL)
+                               AND (ow.offer_expires_at IS NULL
+                                    OR ow.offer_expires_at > datetime('now'))
+                             ORDER BY ow.offer_sent_at DESC LIMIT 1
+                           ) as offer_expires_at
                     FROM gig_slots gs
                     LEFT JOIN artists a ON gs.artist_id = a.id
                     WHERE gs.gig_id IN :gids
@@ -11530,8 +11626,31 @@ def get_hold_status(gig_id: int, user=Depends(get_current_user), db=Depends(get_
             "state": _state,
         })
 
+    # 2026-11-24: whose hold is this? A row `venue_lineup.finalize` sent
+    # carries `finalized_at`; one `create_hold_waitlist` staged at gig
+    # creation does not. The two want different panels, and this panel's
+    # whole vocabulary belongs to the second: "Waitlist", "Skip Current
+    # Artist", and a Release Hold button that opens the night to ALL
+    # artists -- which at a venue that books its own line-up is the one
+    # thing it asked not to have. So the flag travels and `hold-mgmt.js`
+    # stands down for a line-up offer, which the night's own availability
+    # panel now shows, with a Revoke that tells the act.
+    _lineup_rows = db.execute(
+        text("""SELECT COUNT(*) AS n,
+                       SUM(CASE WHEN finalized_at IS NOT NULL THEN 1 ELSE 0 END) AS fin
+                  FROM gig_waitlist
+                 WHERE gig_id = :gid AND source = 'hold'"""),
+        {"gid": gig_id}
+    ).mappings().first() or {}
+    _n = int(_lineup_rows.get("n") or 0)
+    _fin = int(_lineup_rows.get("fin") or 0)
+
     return {
         "is_held": True,
+        # True only when EVERY hold row came from Finalize. A gig that has
+        # both -- a staged hold list plus a later line-up offer -- keeps
+        # this panel, because the rotation it describes is still real.
+        "from_lineup": bool(_n and _n == _fin),
         "hold_status": gig["hold_status"],
         "offer_window_hours": gig["hold_offer_window_hours"] or 24,
         "current_offer": current_offer,

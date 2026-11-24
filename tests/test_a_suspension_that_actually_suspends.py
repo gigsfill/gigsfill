@@ -2311,6 +2311,16 @@ LINEUP_UNGATED = {
     # open while suspended. Gating it would refuse the warning and let
     # the flip go through unexplained, which is the worse of the two.
     "get_mode_flip_impact",
+    # Taking an offer back, and putting a lapsed one back on the board
+    # (2026-11-24). Both REMOVE an obligation rather than create one, so
+    # they belong with cancelling, which CLAUDE.md keeps open on purpose:
+    # a suspended venue must always be able to undo what it owes, and a
+    # venue that cannot withdraw an offer it can no longer honor leaves
+    # an act holding a date for nothing. `reopen_offer` sends nothing
+    # either -- it returns a row to AVAILABLE, and the send is still
+    # `post_finalize`, which is gated.
+    "post_revoke_offer",
+    "post_reopen_offer",
 }
 
 

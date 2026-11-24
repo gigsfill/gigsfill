@@ -634,6 +634,90 @@
       + '</div>';
   }
 
+  /* The offers this night already has out, and the way back out of one.
+   *
+   * 2026-11-24, the owner, on the gig modal: *"the user should now be
+   * told they have an offer out to Test Artist New, they have 1 week or
+   * whatever was selected to respond, maybe a countdown, how many days
+   * left, etc... There should be a revoke offer"*. This tab had the same
+   * hole for the same reason -- `source='availability'` -- so it gets the
+   * same block rather than a second idea of what an outstanding offer
+   * looks like.
+   *
+   * Answered offers are shown too: a decline is the fact that decides
+   * what the venue does next, and the hold panel that used to be the only
+   * place showing one does not render for a line-up offer any more.
+   */
+  function _offersBlock(gig) {
+    var offers = gig.offers || [];
+    if (!offers.length) return '';
+    var T = R().TEXT;
+    var h = '<div style="margin-top:9px;padding:8px 10px;'
+      + 'border:1px solid rgba(6,182,212,0.4);'
+      + 'background:rgba(6,182,212,0.06);border-radius:7px;">'
+      + '<div style="font-size:0.74rem;font-weight:700;color:#22d3ee;" '
+      + 'title="' + _esc(T.offerOutTitle) + '">'
+      + _esc(T.offerOutHeading) + '</div>';
+    offers.forEach(function (o) {
+      var slot = o.slot_number
+        ? R().slotSentence({ slot_number: o.slot_number,
+                             start_time: o.slot_start })
+        : '';
+      if (o.state === 'out') {
+        var urgent = R().offerUrgent(o.hours_left);
+        h += '<div style="display:flex;gap:10px;align-items:center;'
+          + 'flex-wrap:wrap;padding:5px 0;border-top:1px solid '
+          + 'rgba(255,255,255,0.06);">'
+          + '<div style="flex:1;min-width:140px;">'
+          + '<div style="font-size:0.78rem;font-weight:700;">'
+          + _esc(o.artist_name) + '</div>'
+          + '<div style="font-size:0.7rem;color:var(--text-gray,#94a3b8);">'
+          + (slot ? _esc(slot) + ' \u00b7 ' : '')
+          + '<span style="' + (urgent ? 'color:#f87171;font-weight:700;' : '')
+          + '">' + _esc(R().fmtRemaining(o.hours_left)) + '</span>'
+          + (o.reminder_sent ? ' \u00b7 ' + _esc(T.offerReminderNote) : '')
+          + '</div></div>'
+          + '<button type="button" class="lineup-revoke" '
+          + 'data-gig="' + gig.gig_id + '" '
+          + 'data-artist="' + (parseInt(o.artist_id, 10) || 0) + '" '
+          + 'data-name="' + _esc(o.artist_name) + '" '
+          + 'title="' + _esc(T.revokeTitle) + '" '
+          + 'style="flex-shrink:0;' + BTN + 'font-weight:600;'
+          + 'background:transparent;border:1px solid var(--border,#334155);'
+          + 'border-radius:7px;color:var(--text-gray,#94a3b8);cursor:pointer;">'
+          + _esc(T.revokeLabel) + '</button></div>';
+        return;
+      }
+      var label = o.state === 'accepted' ? T.offerAcceptedLabel
+        : o.state === 'declined' ? T.offerDeclinedLabel
+        : T.offerExpiredLabel;
+      var color = o.state === 'accepted' ? '#4ade80' : '#f87171';
+      /* The way out of a dead end: after a decline or an expiry neither
+         `pick` nor `invite_to_slot` can reach that act for that night. */
+      var again = (o.state === 'declined' || o.state === 'expired')
+        ? '<button type="button" class="lineup-reopen" '
+          + 'data-gig="' + gig.gig_id + '" '
+          + 'data-artist="' + (parseInt(o.artist_id, 10) || 0) + '" '
+          + 'data-name="' + _esc(o.artist_name) + '" '
+          + 'title="' + _esc(T.reopenTitle) + '" '
+          + 'style="flex-shrink:0;' + BTN + 'font-weight:600;'
+          + 'background:transparent;border:1px solid var(--border,#334155);'
+          + 'border-radius:7px;color:var(--text-gray,#94a3b8);cursor:pointer;">'
+          + _esc(T.reopenLabel) + '</button>'
+        : '';
+      h += '<div style="display:flex;gap:10px;align-items:center;'
+        + 'flex-wrap:wrap;padding:4px 0;border-top:1px solid '
+        + 'rgba(255,255,255,0.06);opacity:0.85;">'
+        + '<div style="flex:1;min-width:140px;font-size:0.76rem;">'
+        + _esc(o.artist_name)
+        + (slot ? '<span style="color:var(--text-gray,#94a3b8);"> \u00b7 '
+                  + _esc(slot) + '</span>' : '')
+        + '</div><div style="font-size:0.72rem;font-weight:700;color:'
+        + color + ';">' + _esc(label) + '</div>' + again + '</div>';
+    });
+    return h + '</div>';
+  }
+
   function _chaseBlock(gig) {
     var list = gig.awaiting || [];
     var answered = (gig.available || []).length;
@@ -735,13 +819,32 @@
     var shown = Math.min(state.shown[gig.gig_id] || FIRST, all.length);
     var rest = all.length - shown;
 
+    /* Offers already out on this night (2026-11-24). The feed above
+       filters `source='availability'`, so `finalize` moving a picked row
+       to `source='hold'` took the act off this board -- a night with an
+       offer out read as a night nobody had answered, on the one screen
+       the venue plans a season from. The owner saw it in the gig modal
+       first; this is the same hole in the across-the-calendar view. */
+    var offersOut = (gig.offers || []).filter(function (o) {
+      return o.state === 'out';
+    });
+    var offerChips = offersOut.map(function (o) {
+      return '<span style="display:inline-block;margin:2px 4px 0 0;'
+        + 'padding:1px 8px;border-radius:10px;font-size:0.7rem;'
+        + 'font-weight:700;background:rgba(6,182,212,0.14);'
+        + 'border:1px solid rgba(6,182,212,0.45);color:#22d3ee;" title="'
+        + _esc(R().TEXT.offerOutTitle) + '">\u2709 ' + _esc(o.artist_name)
+        + ' \u00b7 ' + _esc(R().fmtRemaining(o.hours_left)) + '</span>';
+    }).join('');
+
     /* The night's own accent. Green once something is picked, so a venue
        scanning a month sees which nights it has decided WITHOUT opening
        any of them -- the whole point of collapsing. Amber for a draft,
        because that is the one pick Finalize will refuse. */
     var edge = gig.is_draft ? 'var(--warning,#fbbf24)'
              : (pickedActs.length ? 'rgba(34,197,94,0.8)'
-                                  : 'var(--border,#334155)');
+                : (offersOut.length ? 'rgba(6,182,212,0.8)'
+                                    : 'var(--border,#334155)'));
 
     /* Picked names in the HEADER, not only inside the body. Hiding the
        list must not hide the decision: without this a venue would have to
@@ -765,6 +868,10 @@
                               : 'Nobody available yet \u00b7 '
                                 + 'nobody on your list to ask'))
       + (pickedActs.length ? ' &middot; ' + pickedActs.length + ' picked' : '')
+      + (offersOut.length
+          ? ' &middot; ' + offersOut.length + ' offer'
+            + (offersOut.length === 1 ? '' : 's') + ' out'
+          : '')
       + ' &middot; ' + (gig.open_slots || 0) + ' open '
       + ((gig.open_slots === 1) ? 'slot' : 'slots');
 
@@ -804,7 +911,9 @@
       + '</div>'
       + '<div style="font-size:0.75rem;color:var(--text-gray);">'
       + counts + '</div>'
-      + (chips ? '<div style="margin-top:3px;">' + chips + '</div>' : '')
+      + (chips || offerChips
+          ? '<div style="margin-top:3px;">' + offerChips + chips + '</div>'
+          : '')
       + '</div></div>'
       + '<span style="flex-shrink:0;font-size:0.72rem;'
       + 'color:var(--text-gray,#94a3b8);white-space:nowrap;">'
@@ -850,6 +959,7 @@
          both are about ONE night, and the modal has had both since
          2026-11-22. A status line of its own per card, because a message
          about Friday must not appear under Saturday. */
+      body += _offersBlock(gig);
       body += _chaseBlock(gig);
       body += _sendNightBar(gig, pickedActs);
       body += '<div class="lineup-gig-status" data-gig="' + gig.gig_id + '" '
@@ -1091,6 +1201,72 @@
       return;
     }
     if (window.confirm('Offer this slot to ' + who + '?')) send();
+  }
+
+  /* Take an offer back, and tell the act. Same gesture as the gig
+   * modal's `_gmRevokeOffer`, same service call, same confirmation -- two
+   * surfaces, one decision.
+   *
+   * Followed by `load()`, like `onOffer`: the act goes back onto the
+   * night as an available pick, the slot reopens and the gig may stop
+   * being held, so every other row's options change with it.
+   */
+  function onRevoke(btn) {
+    var gigId = parseInt(btn.dataset.gig, 10) || 0;
+    var artistId = parseInt(btn.dataset.artist, 10) || 0;
+    var who = (btn.dataset.name || '').trim() || 'that act';
+    var T = R().TEXT;
+    var go = async function () {
+      _shutDialog();
+      btn.disabled = true;
+      btn.textContent = 'Withdrawing\u2026';
+      _cardSay(gigId, 'Withdrawing the offer to ' + who + '\u2026');
+      try {
+        var out = await window.apiPostSafe(
+          '/api/venues/' + state.venueId + '/lineup/revoke-offer',
+          {gig_id: gigId, artist_id: artistId});
+        await load();
+        _cardSay(gigId, (out && out.message)
+                 || ('Offer to ' + who + ' withdrawn.'),
+                 'var(--success,#34d399)');
+      } catch (e) {
+        btn.disabled = false;
+        btn.textContent = T.revokeLabel;
+        _cardSay(gigId, _msg(e), 'var(--danger,#f87171)');
+      }
+    };
+    if (typeof window.showConfirm === 'function') {
+      window.showConfirm(T.revokeConfirmTitle,
+                         'Take back the offer to ' + who + '? '
+                         + T.revokeConfirmNote,
+                         go, null,
+                         {tone: 'warning', confirmLabel: T.revokeLabel,
+                          cancelLabel: 'Leave It Out'});
+      return;
+    }
+    if (window.confirm('Take back the offer to ' + who + '?')) go();
+  }
+
+  /* Put an answered offer back on the board. No confirmation: nothing is
+     sent, the act is told nothing, and not sending again undoes it. */
+  async function onReopen(btn) {
+    var gigId = parseInt(btn.dataset.gig, 10) || 0;
+    var artistId = parseInt(btn.dataset.artist, 10) || 0;
+    var who = (btn.dataset.name || '').trim() || 'that act';
+    btn.disabled = true;
+    _cardSay(gigId, 'Putting ' + who + ' back on this date\u2026');
+    try {
+      var out = await window.apiPostSafe(
+        '/api/venues/' + state.venueId + '/lineup/reopen-offer',
+        {gig_id: gigId, artist_id: artistId});
+      await load();
+      _cardSay(gigId, (out && out.message)
+               || (who + ' is back on this date as available.'),
+               'var(--success,#34d399)');
+    } catch (e) {
+      btn.disabled = false;
+      _cardSay(gigId, _msg(e), 'var(--danger,#f87171)');
+    }
   }
 
   /* Send one night's picks. `Finalize Calendar` with `gig_ids` narrowed to
@@ -1565,6 +1741,18 @@
     if (offer && !offer.disabled) {
       ev.preventDefault();
       onOffer(offer);
+      return;
+    }
+    var reopen = t.closest('.lineup-reopen');
+    if (reopen && !reopen.disabled) {
+      ev.preventDefault();
+      onReopen(reopen);
+      return;
+    }
+    var revoke = t.closest('.lineup-revoke');
+    if (revoke && !revoke.disabled) {
+      ev.preventDefault();
+      onRevoke(revoke);
       return;
     }
     var sendNight = t.closest('.lineup-send-night');

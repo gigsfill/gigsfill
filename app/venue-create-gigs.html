@@ -572,6 +572,37 @@
       animation: none !important;
     }
 
+    /* An offer that is OUT — cyan (2026-11-24).
+ 
+       The owner, looking at a night he had just offered to an act: *"the
+       gig bubble also shows Green and OPEN and should show artist offered
+       and something to differentiate from the rest"*.
+ 
+       Cyan rather than the violet of `.picked`, and the word
+       "differentiate" is the reason: a pick and a sent offer are
+       different facts. A pick is the venue's private note; an offer has
+       been emailed, has a clock on it, and cannot be changed without
+       telling the act. Not red, because nothing is wrong and nothing is
+       owed by the venue -- it is waiting on an artist. No animation, for
+       the same reason `.picked` has none.
+ 
+       The renderer also sets this gradient inline, which is not
+       belt-and-braces for show: these bubbles are drawn by
+       `venue.create-gigs.js`, whose styles live in THIS page's <style>
+       (the gig-modal.js lesson -- shared JS needs shared CSS), so the
+       inline copy is what keeps the state visible if the bubble is ever
+       drawn anywhere else. */
+    .calendar .gig.offer-out {
+      background: linear-gradient(
+        135deg,
+        #06b6d4,
+        #0e7490
+      ) !important;
+      box-shadow: 0 4px 12px rgba(6, 182, 212, 0.35) !important;
+      color: #ffffff !important;
+      animation: none !important;
+    }
+
     /* BOOKED gigs — dusk red */
     .calendar .gig.booked {
       background: linear-gradient(
@@ -807,6 +838,7 @@
     .calendar .gig.pending-contract-venue,
     .calendar .gig.pending-venue-approval { --gig-edge:#fca5a5 }
     .calendar .gig.picked                 { --gig-edge:#c4b5fd }
+    .calendar .gig.offer-out              { --gig-edge:#67e8f9 }
     .calendar .gig.waitlist-pending       { --gig-edge:#ef4444 }
     .calendar .gig.blast-open             { --gig-edge:#fcd34d }
     .calendar .gig.started                { --gig-edge:#6b7280 }
@@ -2766,10 +2798,23 @@
     Take your time: build your page, add your gigs and get the calendar
     the way you want it. Nothing you do here reaches an artist while this
     is off. When you are ready, turn on
-    <button type="button" id="venueGoLiveLink"
-            style="background:none; border:none; padding:0; font:inherit;
-                   color:var(--cyan); text-decoration:underline;
-                   cursor:pointer;">Make my venue live</button>
+<!-- A REAL link (2026-11-24): *"make the 'Make my venue live' an
+         actual link that takes the user to the settings page if
+         clicked."*
+
+         It was a <button> that called the global `switchTab`, and that
+         had just become blockable: the contract guard overrides
+         `window.switchTab` and refuses it while the Contract Settings
+         contact is incomplete. So a hidden venue with contracts switched
+         on could not reach the switch that makes it live -- a trap this
+         link now sidesteps, because a page navigation is not a tab
+         switch.
+
+         `?tab=` not `#hash`: the convention on this page, and there is no
+         hash handling anywhere. The href is stamped with the venue_id by
+         venue-create-gigs-init.js -- without one the page bounces. -->
+    <a id="venueGoLiveLink" href="/app/venue-create-gigs.html?tab=emailcenter"
+       style="color:var(--cyan); text-decoration:underline;">Make my venue live</a>
     in Settings and you are on the site.
   </div>
   </div>
@@ -3316,7 +3361,7 @@
       <div class="setting-row" style="padding: 10px 14px; margin-bottom: 6px;">
         <div style="display: flex; align-items: flex-start; gap: 10px; flex: 1;">
           <label class="toggle-switch" style="flex-shrink: 0; margin-top: 2px;"><input type="checkbox" id="venue_books_own_lineup" onchange="saveVenueBookingMode()"><span class="toggle-slider"></span></label>
-          <span style="flex: 1; min-width: 0; color: var(--text-gray); font-size: 0.8rem; line-height: 1.4;">I book my own line-up &mdash; artists tell me when they&rsquo;re available instead of booking <em style="color: var(--cyan);">(When ON: artists cannot book your gigs. They mark themselves available for the dates they can play, you see who is available for each night, and you choose who plays. Nobody is emailed or booked until you decide. The approval setting below does not apply, because there are no artist-initiated bookings to approve. When OFF: artists book your open slots directly, which is the normal GigsFill behavior.)</em></span>
+          <span style="flex: 1; min-width: 0; color: var(--text-gray); font-size: 0.8rem; line-height: 1.4;">I book my own line-up &mdash; artists tell me when they&rsquo;re available instead of booking <em style="color: var(--cyan);">(When ON: artists cannot book your gigs. They mark themselves available for the dates they can play, you see who is available for each night, and you choose who plays. Nobody is contacted or booked until you decide. The approval setting below does not apply, because there are no artist-initiated bookings to approve. When OFF: artists book your open slots directly, which is the normal GigsFill behavior.)</em></span>
         </div>
       </div>
 
@@ -3954,10 +3999,72 @@
       </label>
     </div>
 
-    <div style="margin-bottom: 16px;">
+    <!-- ── THE CONTACT A CONTRACT PRINTS (2026-11-24) ────────────────────
+         The owner: *"if contracts use the master user's name, then this
+         field we just created is meaningless. maybe instead of all this,
+         if Contracts is the only place we see users' names, let's add a
+         First Name, Last Name, Email, Phone in the Contracts section if
+         the user chooses to use them. If they click 'Require artist to
+         sign contract...' option in Contract Settings tab, right below
+         this, add these fields. Pre fill them with the master users'
+         name, email, phone. These are editable and should save if changed
+         so they always use this. Now, the User, like Brittney can feel
+         sure their name is never used. and the one place it could be used,
+         they would see it and be able to change it."*
+
+         A contract is the ONLY artist-facing surface in the product that
+         prints anything from a venue user's account -- audited, 2026-11-24
+         -- so all four values it prints belong here, where they are used,
+         prefilled from the account so a venue SEES what would go out.
+         Each falls back to the account value, so a venue that never
+         opens this prints what it printed before. -->
+    <div id="contractContactBlock" style="display:none; margin:0 0 20px; padding:14px 16px; background:rgba(139,92,246,0.07); border-left:3px solid #8b5cf6; border-radius:0 8px 8px 0;">
+      <div style="font-size:0.84rem; font-weight:700; color:#c4b5fd; margin-bottom:4px;">Contact shown on your contracts</div>
+      <p style="font-size:0.78rem; color:var(--text-gray); line-height:1.55; margin:0 0 12px;">
+        This is the only place on GigsFill where an artist sees anything
+        from your account. Everywhere else &mdash; messages, your public
+        page, the calendar, booking requests &mdash; they see
+        <strong>your venue&rsquo;s name</strong>. Change any of these and
+        contracts use what you put here instead.
+      </p>
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:12px;">
+        <div>
+          <label for="ccFirst" style="display:block; font-size:0.72rem; font-weight:700; letter-spacing:0.05em; text-transform:uppercase; color:var(--text-gray); margin-bottom:4px;">First Name</label>
+          <input type="text" id="ccFirst" maxlength="80" style="width:100%; box-sizing:border-box;">
+        </div>
+        <div>
+          <label for="ccLast" style="display:block; font-size:0.72rem; font-weight:700; letter-spacing:0.05em; text-transform:uppercase; color:var(--text-gray); margin-bottom:4px;">Last Name</label>
+          <input type="text" id="ccLast" maxlength="80" style="width:100%; box-sizing:border-box;">
+        </div>
+        <div>
+          <label for="ccEmail" style="display:block; font-size:0.72rem; font-weight:700; letter-spacing:0.05em; text-transform:uppercase; color:var(--text-gray); margin-bottom:4px;">Email</label>
+          <input type="email" id="ccEmail" maxlength="160" style="width:100%; box-sizing:border-box;">
+        </div>
+        <div>
+          <label for="ccPhone" style="display:block; font-size:0.72rem; font-weight:700; letter-spacing:0.05em; text-transform:uppercase; color:var(--text-gray); margin-bottom:4px;">Phone</label>
+          <input type="text" id="ccPhone" maxlength="40" style="width:100%; box-sizing:border-box;">
+        </div>
+      </div>
+      <div id="ccFromAccount" style="font-size:0.74rem; color:#fbbf24; line-height:1.5; margin-top:10px;"></div>
+      <div style="display:flex; align-items:center; gap:10px; margin-top:12px;">
+        <button type="button" id="ccSave" style="background:rgba(139,92,246,0.2); border:1px solid rgba(139,92,246,0.55); color:#ddd6fe; border-radius:7px; padding:7px 15px; font:inherit; font-size:0.8rem; font-weight:600; cursor:pointer;">Save Contact</button>
+        <span id="ccMsg" style="font-size:0.78rem; color:var(--text-gray);"></span>
+      </div>
+    </div>
+
+    <!-- 2026-11-24: *"contract type pulldown shouldn't be visible unless
+         the checkbox is clicked for Require artist to sign...it is
+         showing."*
+
+         It always was. `toggleContractOptions()` has shown and hidden
+         `#contractOptionsContainer` since it was written, and NO SUCH
+         ELEMENT EXISTS in this page -- `getElementById` returned null and
+         the function did nothing at all. The id is on the Contract Type
+         row now, which is the thing it was meant to cover. -->
+    <div id="contractOptionsContainer" style="margin-bottom: 16px; display:none;">
       <label style="font-size:0.85rem; color:var(--text-gray); display:block; margin-bottom:8px;">Contract Type</label>
       <select id="contractType" style="width:auto; min-width:200px;">
-        <option value="">None — No contract</option>
+        <option value="">Select a Contract Type</option>
         <option value="pdf_upload">Upload existing PDF</option>
         <option value="custom_builder">Contract Builder (digital)</option>
         <option value="auto_generated">Auto-Generated From Venue Profile</option>
@@ -4792,11 +4899,11 @@
 <script src="/app/static/js/review-modal.js?v=3"></script>
 <script src="/app/static/js/artist-reviews.js?v=2"></script>
 <script src="/app/static/js/gig-lineup-text.js?v=4"></script>
-<script src="/app/static/js/gf-lineup-row.js?v=10"></script>
-<script src="/app/static/js/gig-modal.js?v=90"></script>
+<script src="/app/static/js/gf-lineup-row.js?v=11"></script>
+<script src="/app/static/js/gig-modal.js?v=91"></script>
 <script src="/app/static/js/venue-gig-details-modal.js?v=7"></script>
 <script src="/app/static/js/gf-modals.js?v=15"></script>
-<script src="/app/static/js/hold-mgmt.js?v=13"></script>
+<script src="/app/static/js/hold-mgmt.js?v=14"></script>
 <script src="/app/static/js/gig-spec-overrides.js?v=9"></script>
 <!-- Per-lineup pay in the gig editor (2026-11-15). Prefills a slot's pay
      from the venue's rate card when the act type or lineup changes, and
@@ -4807,10 +4914,10 @@
      artist page deliberately does not load it. -->
 <script src="/app/static/js/venue-relineup.js?v=2"></script>
 <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-<script src="/app/static/js/venue.create-gigs.js?v=318"></script>
-<script src="/app/static/js/venue-lineup.js?v=14"></script>
+<script src="/app/static/js/venue.create-gigs.js?v=319"></script>
+<script src="/app/static/js/venue-lineup.js?v=15"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
-<script src="/app/static/js/venue.contracts.js?v=4" defer></script>
+<script src="/app/static/js/venue.contracts.js?v=10" defer></script>
 <script src="/app/static/js/flyer-editor.js?v=43" defer></script>
 <script src="/app/static/js/gig-reminder.js?v=22" defer></script>
 
@@ -4828,7 +4935,7 @@
 </footer>
 
 <script src="/app/static/js/vanity-url-editor.js?v=4"></script>
-<script src="/app/static/js/venue-create-gigs-init.js?v=34"></script>
+<script src="/app/static/js/venue-create-gigs-init.js?v=35"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=6"></script>
 <script src="/app/static/js/maintenance-banner.js"></script>
 <script src="/app/static/js/gig-hover-card.js?v=27"></script>

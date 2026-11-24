@@ -354,10 +354,34 @@ def join_waitlist(gig_id: int, artist_id: int, user=Depends(get_current_user), d
             # it up. Without the source flip, modal-data showed
             # "Join Waitlist" forever after a successful join because
             # its wl_row query filtered out the hold row.
+            # 2026-11-24: `finalized_at` was NOT cleared here, and that
+            # was the whole flip undone. `roster_for_gig` selects
+            # `source='availability' AND finalized_at IS NULL`, so an act
+            # who declined (or whose offer ran out) and then marked itself
+            # available again came back as a row no venue surface would
+            # show: not in the roster (stamped), not in `offers_for_gig`
+            # (no longer `'hold'`), not in `awaiting_reply` (it has a
+            # row). Invisible on every screen, with the act believing it
+            # had put its hand up. Found reviewing the offer feeds, not
+            # reported -- which is this failure's whole character.
+            #
+            # The pick goes with it. A pick is the venue's choice of an
+            # act for a slot, and the act has since declined it or let it
+            # lapse; carrying it over would re-arm Finalize to send the
+            # same offer to somebody whose answer was no. The venue
+            # chooses again, which is what the row reappearing on the
+            # roster is for. `offer_token` is cleared so the old Accept
+            # link cannot book a night nobody is holding.
             db.execute(
                 text("""UPDATE gig_waitlist
                         SET offer_declined = 0, offer_sent = 0,
                             offer_expires_at = NULL,
+                            offer_sent_at = NULL,
+                            offer_token = NULL,
+                            reminder_sent_at = NULL,
+                            finalized_at = NULL,
+                            picked_at = NULL,
+                            picked_slot_id = NULL,
                             source = :src
                         WHERE gig_id = :gid AND artist_id = :aid"""),
                 {"gid": gig_id, "aid": artist_id,
@@ -2256,6 +2280,14 @@ def get_venue_availability(venue_id: int, days: int = 400,
                 # gig and this loop sees one row per (gig, act), so doing it
                 # here would run it N times for the same night.
                 "awaiting": [],
+                # 2026-11-24: and who already has an offer out. Same gap
+                # as the gig modal's, in the venue's across-the-calendar
+                # view: the join above filters `source='availability'`, so
+                # `finalize` moving a picked row to `source='hold'` took
+                # the act off this board too. A night with an offer out
+                # read as a night nobody had answered -- on the one screen
+                # the venue plans a season from. Filled per gig below.
+                "offers": [],
             }
             out.append(index[gid])
         # A night nobody has answered arrives as ONE row with every `w.*`
@@ -2326,6 +2358,14 @@ def get_venue_availability(venue_id: int, days: int = 400,
             logger.warning("[AVAIL] awaiting_reply failed venue=%s gig=%s: %s",
                            venue_id, _g["gig_id"], _ae)
             _g["awaiting"] = []
+        # Its own try for the same reason: three feeds answer three
+        # different questions and one failing must not blank the board.
+        try:
+            _g["offers"] = _vl.offers_for_gig(db, _g["gig_id"])
+        except Exception as _oe:
+            logger.warning("[AVAIL] offers_for_gig failed venue=%s gig=%s: %s",
+                           venue_id, _g["gig_id"], _oe)
+            _g["offers"] = []
 
     return {
         "venue_id": venue_id,

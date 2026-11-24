@@ -14,6 +14,7 @@ from html.parser import HTMLParser
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PAGE = ROOT / "app/venue-create-gigs.html"
+INIT_CONTRACTS = ROOT / "app/static/js/venue.contracts.js"
 INIT = ROOT / "app/static/js/venue-create-gigs-init.js"
 
 PREF_TOGGLES = ("venue_books_own_lineup",
@@ -252,3 +253,93 @@ def test_the_scripts_are_cache_busted():
         f"ReferenceError in any browser holding that copy")
     assert "saveVenueBookingMode" in INIT.read_text(), (
         "the handler the page calls does not exist in the file it loads")
+
+
+def test_cancelling_the_pdf_dialog_undoes_nothing():
+    """2026-11-24, the owner: *"if i choose upload pdf contract option,
+    file browser dialog opens, if i just cancel that... the page goes
+    back to the start with Require artist to sign...unchecked. it should
+    stay on the page and user should click the 'upload Contract PDF' text
+    to open the file browser dialog again."*
+
+    What was there tried to DETECT the cancel: a `fileSelected` flag, a
+    200ms timer to open the dialog, a window `focus` listener, and a
+    500ms timer inside that -- and on cancel it blanked the type, deleted
+    the contract and reset the section. Three timers deciding somebody had
+    changed their mind when they had only closed a dialog.
+
+    A pdf_upload contract with no file yet is a real state a venue can
+    come back to, not a mistake to roll back.
+    """
+    js = INIT_CONTRACTS.read_text()
+    # None of the cancel-detection machinery survives.
+    for gone in ("onFocusBack", "window.addEventListener('focus'",
+                 "if (!fileSelected"):
+        assert gone not in js, (
+            "the cancel-detection machinery is back: %r" % gone)
+    # The dialog still opens as a convenience on first choosing the type.
+    # Anchored on THIS block's own condition: a bare "type ===
+    # 'pdf_upload'" matches `renderContractState` first, several hundred
+    # lines earlier, and the stanza read from there is a different
+    # function entirely.
+    i = js.index("if (type === 'pdf_upload' && !(currentContract")
+    stanza = js[i:i + 400]
+    assert "pdfInput.click()" in stanza, stanza[:300]
+    # ...and nothing in that stanza deletes or blanks anything.
+    for destructive in ("deleteContract", "typeSelect.value = ''",
+                        "reqToggle.checked = false"):
+        assert destructive not in stanza, (
+            "cancelling would still undo the venue's choice: %r" % destructive)
+
+
+def test_the_upload_text_is_the_way_back_in():
+    """The owner's own suggestion, and what makes undoing nothing safe:
+    after a cancel the venue must have an obvious second try."""
+    page = PAGE.read_text()
+    i = page.index('id="contractPdfUploadRow"')
+    row = page[i:page.index("</div>", page.index("UPLOAD CONTRACT PDF", i))]
+    assert "contractPdfInput').click()" in row, row[:300]
+    assert "UPLOAD CONTRACT PDF" in row
+
+
+def test_enforcement_is_derived_in_one_place():
+    """Five branches used to set enforcement themselves, and some changed
+    the thing enforcement depends on AFTER deciding -- which is how the
+    cancel path came to lock the page. One function reads the DOM; every
+    branch calls it."""
+    import re
+    js = INIT_CONTRACTS.read_text()
+    lines = js.split("\n")
+    rogue = []
+    for i, l in enumerate(lines, 1):
+        if not re.search(r"\b(startEnforcement|stopEnforcement)\(\)", l):
+            continue
+        if "function " in l:
+            continue
+        ctx = next((re.search(r"(?:async )?function (\w+)", lines[j]).group(1)
+                    for j in range(i - 1, -1, -1)
+                    if re.search(r"(?:async )?function (\w+)", lines[j])), "?")
+        if ctx != "reconcileContractState":
+            rogue.append("%s:%s" % (ctx, i))
+    assert not rogue, (
+        "these decide enforcement outside the one rule: %s" % rogue)
+    assert js.count("reconcileContractState()") >= 5, (
+        "the branches are not routed through it")
+
+def test_the_state_machine_answers_correctly_in_a_browser():
+    """Drives `tests/js/contract_settings_state_machine.js`.
+
+    `test_enforcement_is_derived_in_one_place` above pins the STRUCTURE:
+    no branch may decide enforcement outside `reconcileContractState`.
+    What it cannot say is what the rule answers, and a mutation pass on
+    2026-11-24 proved the difference -- deleting the `if (!_ccLoaded)
+    return [];` line, which is the live "i refreshed, now i can't
+    navigate anywhere" bug exactly, left the whole suite green. The JS
+    half runs the predicates against a real DOM.
+    """
+    import subprocess
+    res = subprocess.run(
+        ["node", "tests/js/contract_settings_state_machine.js"],
+        cwd=ROOT, capture_output=True, text=True, timeout=120)
+    assert "ALL PASS" in res.stdout, res.stdout + res.stderr
+    assert res.returncode == 0, res.stdout + res.stderr

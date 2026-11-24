@@ -49,6 +49,21 @@
       return;  // silent — the rest of the modal is usable
     }
     if (!data || !data.is_held) return;
+    /* An offer sent from the Line-up tab / the night's own panel is NOT
+       this panel's business (2026-11-24). `venue_lineup.finalize` reuses
+       the hold machinery -- same table, same token, same expiry -- so
+       `hold_status` goes 'active' and this panel used to appear, speaking
+       a vocabulary that belongs to the other feature: "Waitlist", "Skip
+       Current Artist", and a "Release Hold (Open to All)" button that
+       would throw the night open to every artist in radius, which is the
+       one thing a venue booking its own line-up has asked not to happen.
+       It also offered no way to take an offer back that TELLS the act.
+ 
+       The night's availability panel now shows those offers, with the
+       time left and a Revoke that emails them. `from_lineup` is true only
+       when EVERY hold row on the gig came from Finalize, so a gig
+       carrying a real staged hold list keeps this panel. */
+    if (data.from_lineup) return;
 
     // Prefer .modal-section (venue-create-gigs.html's edit form
     // container — the modal there has no #modalBody element, only

@@ -262,39 +262,17 @@ def get_template(cursor, template_key):
     return None
 
 
-"""HTML-safe allowlist mirroring backend/email_service.py:_HTML_SAFE_KEYS.
-
-The scheduler's blast loop builds emails that include user-controlled fields
-like artist_name, venue_name, gig_title, cancellation_reason. Without
-html.escape() a venue named `<a href="http://phish.example/">click</a> Bar`
-would render as a live phishing link in every nearby artist's blast email.
-Pre-built HTML the dispatch path assembles (slots_html, venue_address_link,
-far_notice_*, …) must NOT be re-escaped or recipients see literal markup.
-Keep this set in sync with email_service.py._HTML_SAFE_KEYS.
+"""The blast loop's emails interpolate user-controlled fields -- artist_name,
+venue_name, gig_title, cancellation_reason. Without html.escape() a venue
+named `<a href="http://phish.example/">click</a> Bar` would render as a live
+phishing link in every nearby artist's blast email. Pre-built HTML the
+dispatch path assembles (slots_html, venue_address_link, far_notice_*, ...)
+must NOT be re-escaped or recipients see literal markup.
 """
-_SCHED_HTML_SAFE_KEYS = frozenset({
-    "body",
-    "approve_url", "deny_url", "reset_url", "verify_url", "accept_url",
-    "decline_url", "manage_url", "calendar_url", "profile_url",
-    "stripe_url", "support_url",
-    "waitlist_message", "blast_message", "slot_times_html",
-    "open_slots_html", "artist_list_html", "gig_summary_html",
-    "venue_logo_html", "artist_logo_html",
-    "slots_html",
-    # 2026-10-07: the availability reminder's date list. Without this the
-    # <ul> arrived HTML-escaped and the email showed raw tags where the dates
-    # should be. Built entirely from our own formatted dates — no user input
-    # reaches it — which is the bar for being on this list.
-    "marked_days_html",
-    "all_clear_url", "prefs_url",
-    "venue_address_link",
-    "personal_note", "recipient_greeting",
-    "far_notice_artist", "far_notice_venue",
-    # The itemised rows on a self-pay invoice. Built by
-    # services/self_pay_billing.py, which escapes every value
-    # inside it; only the table markup is ours.
-    "line_items",
-})
+# The allowlist itself lives in `backend/email_html_safe.py`, shared by all
+# four renderers. This module kept its own copy with a "keep in sync"
+# comment, and the copies drifted three times -- see that module.
+from backend.email_html_safe import HTML_SAFE_KEYS as _SCHED_HTML_SAFE_KEYS
 
 
 def render_template(template_str, variables):
