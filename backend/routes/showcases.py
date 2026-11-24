@@ -661,6 +661,7 @@ def get_contacts(q: str = None, limit: int = CONTACTS_PAGE, offset: int = 0,
 @router.post("/api/artist/contacts")
 @limiter.limit("20/hour")
 def add_contacts(request: Request, payload: dict = Body(...),
+                 artist_id: int = None,
                  user=Depends(get_current_user), db=Depends(get_db)):
     """Paste in a list. See services/artist_contacts.py for what it accepts.
 
@@ -670,7 +671,17 @@ def add_contacts(request: Request, payload: dict = Body(...),
     per-day caps, a permanent unsubscribe, and an admin alert when a
     blast is unusually large.
     """
-    artist_id = _artist_for_user(db, user)
+    # Scoped to the artist the CALLER names (2026-11-24). Without it this
+    # guessed, and on a three-artist account the guess is the lowest id --
+    # so addresses pasted into one act's blast dialog were filed under a
+    # different act's list. The server answered "2 added", the dialog
+    # re-read the list the SEND uses (which is scoped to the showcase's
+    # own artist) and found nothing, and the send went to nobody. A write
+    # that lands somewhere else and reports success is the worst shape
+    # this bug can take, which is why this one is a body/query parameter
+    # and not left to the fallback.
+    artist_id = _artist_for_user(db, user, artist_id
+                                or payload.get("artist_id"))
     # The "these are my own contacts" tick was removed 2026-11-10: it was
     # friction for an honest artist and no obstacle whatever to a
     # dishonest one, who would simply tick it. The real control is on the
@@ -683,9 +694,14 @@ def add_contacts(request: Request, payload: dict = Body(...),
 
 
 @router.delete("/api/artist/contacts/{contact_id}")
-def remove_contact(contact_id: int, user=Depends(get_current_user),
+def remove_contact(contact_id: int, artist_id: int = None,
+                   user=Depends(get_current_user),
                    db=Depends(get_db)):
-    artist_id = _artist_for_user(db, user)
+    # Same reason as add_contacts. `delete_contact` is artist-scoped, so a
+    # wrong guess here deleted nothing rather than somebody else's row --
+    # it just made the x button do nothing at all on every artist but the
+    # account's first.
+    artist_id = _artist_for_user(db, user, artist_id)
     contacts.delete_contact(db, artist_id, contact_id)
     return {"success": True, "total": contacts.count_contacts(db, artist_id)}
 
@@ -1046,6 +1062,11 @@ def blast_preview(showcase_id: int, user=Depends(get_current_user),
     people = contacts.mailable_contacts(db, artist_id)
     blocked = artist_blast.check_allowed(db, artist_id, len(people))
     return {
+        # Whose list this is. `_owned_showcase` resolved it from the
+        # showcase row itself, which is the only authority that cannot be
+        # wrong here, so the dialog scopes its own writes to this rather
+        # than letting /api/artist/contacts guess a different artist.
+        "artist_id": artist_id,
         "recipients": len(people),
         "total_contacts": contacts.count_contacts(db, artist_id),
         "sent_today": artist_blast.sent_today(db, artist_id),

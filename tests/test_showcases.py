@@ -3421,3 +3421,292 @@ def test_an_empty_list_opens_the_door_in_the_browser():
         assert needed in res.stdout, (
             "the suite no longer covers %r:\n%s" % (needed, res.stdout))
     assert "ALL PASS" in res.stdout, res.stdout
+
+
+# ── each act has its own list, and the caller says which ─────────────────
+#
+# 2026-11-24, the owner: *"looking at Test Artist New, click Show
+# Showcases, takes me to showcases page. but im seeing Fridays Past
+# showcases."*
+#
+# Not a date bug. `Fridays Past` is a DIFFERENT ACT on the same account.
+# `/api/showcases` takes an `artist_id` and nothing passed one, so
+# `_artist_for_user` fell back to its documented guess -- the account's
+# lowest artist id -- and the page showed that act's showcases, that act's
+# email list, and header links back to that act's calendar. Three artist
+# profiles on user 1, so the guess was wrong two times in three. The
+# server had been logging it all along:
+#
+#   WARNING [Showcase] user 1 has 3 artist profiles and the request named
+#           none; acting as artist 1. Pass artist_id.
+#
+# The worse half was `add_contacts`, which did not even ACCEPT an
+# artist_id. So an address pasted into the blast dialog of a showcase
+# owned by the second act was filed under the FIRST act's list, the server
+# answered "1 added", and the re-read -- scoped to the showcase's own
+# artist -- found nothing. A write that lands somewhere else and reports
+# success is the worst shape this can take.
+#
+# The tests below are mostly about the SECOND artist, because the first
+# one passes either way: every assertion here would have held with the
+# bug in place had it been written against `t["first"]`.
+
+def test_a_pasted_address_lands_on_the_act_the_caller_names(
+        db, two_artists_one_user):
+    from backend.routes import showcases as sc
+    from backend.services import artist_contacts as ac
+    t = two_artists_one_user
+    sc.add_contacts(request=None, payload={"contacts": "fan@example.com"},
+                    artist_id=t["second"], user=t["user"], db=db)
+    assert [c["email"] for c in ac.mailable_contacts(db, t["second"])] \
+        == ["fan@example.com"]
+    assert ac.mailable_contacts(db, t["first"]) == [], (
+        "it was filed under the account's first act instead")
+
+
+def test_the_artist_may_also_ride_in_the_body(db, two_artists_one_user):
+    """The dialog posts JSON, so the id arrives in the body rather than the
+    query string. Both are accepted; neither falls back to the guess."""
+    from backend.routes import showcases as sc
+    from backend.services import artist_contacts as ac
+    t = two_artists_one_user
+    sc.add_contacts(request=None,
+                    payload={"contacts": "fan@example.com",
+                             "artist_id": t["second"]},
+                    user=t["user"], db=db)
+    assert [c["email"] for c in ac.mailable_contacts(db, t["second"])] \
+        == ["fan@example.com"]
+    assert ac.mailable_contacts(db, t["first"]) == []
+
+
+def test_the_blast_preview_names_the_showcases_own_act(db,
+                                                       two_artists_one_user):
+    """Where the dialog gets the answer from.
+
+    `_owned_showcase` resolves the artist from the showcase row, which is
+    the only authority that cannot be wrong, so the dialog scopes its own
+    writes to this rather than letting /api/artist/contacts guess."""
+    from backend.routes import showcases as sc
+    t = two_artists_one_user
+    gid = calgig(db, t["second"], date="2027-04-04")
+    row = sc.create_showcase(
+        payload={"city": "Ventura", "state": "CA", "target_date": "2027-04-04",
+                 "external_gig_id": gid}, user=t["user"], db=db)
+    pre = sc.blast_preview(showcase_id=row["id"], user=t["user"], db=db)
+    assert pre["artist_id"] == t["second"], (
+        "the preview named artist %s for a showcase owned by %s"
+        % (pre["artist_id"], t["second"]))
+
+
+def test_a_pasted_address_reaches_the_send_on_the_second_act(
+        db, two_artists_one_user):
+    """The whole claim, end to end, and the one that was false.
+
+    Paste into the dialog of a showcase owned by the SECOND act, then ask
+    the same question the dialog asks next -- "who would this send go
+    to?". The pasted address has to be in that answer. Before this fix the
+    paste succeeded, reported "1 added", and this list came back empty:
+    every collaborator worked and the composition did not.
+    """
+    from backend.routes import showcases as sc
+    t = two_artists_one_user
+    gid = calgig(db, t["second"], date="2027-05-05")
+    row = sc.create_showcase(
+        payload={"city": "Ventura", "state": "CA", "target_date": "2027-05-05",
+                 "external_gig_id": gid}, user=t["user"], db=db)
+    pre = sc.blast_preview(showcase_id=row["id"], user=t["user"], db=db)
+    assert pre["recipients"] == 0
+
+    # Exactly what showcase-actions.js:wireAdd posts, artist and all.
+    sc.add_contacts(request=None,
+                    payload={"contacts": "fan@example.com"},
+                    artist_id=pre["artist_id"], user=t["user"], db=db)
+
+    again = sc.blast_preview(showcase_id=row["id"], user=t["user"], db=db)
+    assert again["recipients"] == 1, (
+        "the paste reported success and the send would have gone to nobody")
+    assert [c["email"] for c in again["contacts"]] == ["fan@example.com"]
+    assert again["blocked"] is None
+
+
+def test_the_x_button_removes_from_the_act_it_was_shown_for(
+        db, two_artists_one_user):
+    """`delete_contact` is artist-scoped, so the wrong guess here deleted
+    nothing rather than someone else's row -- it just made the x button do
+    nothing at all on every act but the account's first."""
+    from backend.routes import showcases as sc
+    from backend.services import artist_contacts as ac
+    t = two_artists_one_user
+    sc.add_contacts(request=None, payload={"contacts": "fan@example.com"},
+                    artist_id=t["second"], user=t["user"], db=db)
+    cid = ac.mailable_contacts(db, t["second"])[0]["id"]
+    sc.remove_contact(contact_id=cid, artist_id=t["second"],
+                      user=t["user"], db=db)
+    assert ac.mailable_contacts(db, t["second"]) == []
+
+
+def test_the_list_itself_can_be_read_per_act(db, two_artists_one_user):
+    """`get_contacts` already took the parameter; nothing passed it. Pinned
+    so the page's own query string stays meaningful."""
+    from backend.routes import showcases as sc
+    t = two_artists_one_user
+    sc.add_contacts(request=None, payload={"contacts": "a@example.com"},
+                    artist_id=t["first"], user=t["user"], db=db)
+    sc.add_contacts(request=None,
+                    payload={"contacts": "b@example.com, c@example.com"},
+                    artist_id=t["second"], user=t["user"], db=db)
+    first = sc.get_contacts(artist_id=t["first"], user=t["user"], db=db)
+    second = sc.get_contacts(artist_id=t["second"], user=t["user"], db=db)
+    assert first["total"] == 1 and second["total"] == 2
+    assert sorted(c["email"] for c in second["contacts"]) \
+        == ["b@example.com", "c@example.com"]
+
+
+def test_one_act_on_the_account_still_needs_no_id(db, artists):
+    """The positive control, and the reason the fallback is a guess rather
+    than an error: one act is the overwhelming case, and every page that
+    sends no id must keep working."""
+    from backend.routes import showcases as sc
+    from backend.services import artist_contacts as ac
+    a = artists[0]
+    sc.add_contacts(request=None, payload={"contacts": "fan@example.com"},
+                    user=a["user"], db=db)
+    assert [c["email"] for c in ac.mailable_contacts(db, a["artist_id"])] \
+        == ["fan@example.com"]
+
+
+def test_another_accounts_artist_is_still_refused(db, two_artists_one_user,
+                                                  artists):
+    """The parameter is not a way in. `check_artist_access` runs on it, so
+    a hand-typed id belonging to somebody else is a 403 -- which is also
+    why the page may pass the id straight from its own URL."""
+    from backend.routes import showcases as sc
+    t = two_artists_one_user
+    with pytest.raises(HTTPException) as e:
+        sc.add_contacts(request=None, payload={"contacts": "x@example.com"},
+                        artist_id=artists[0]["artist_id"],
+                        user=t["user"], db=db)
+    assert e.value.status_code in (403, 404), e.value.status_code
+
+
+def test_nothing_sends_anyone_to_the_showcases_page_without_an_act():
+    """The scan that catches the NEXT one -- in HTML **and** in JS.
+
+    The first version of this scan read `<a>` tags in `app/*.html` only,
+    and the owner hit the two it could not see within the hour:
+
+      * `artist-external-gigs.js` built the calendar popup's "My List &
+        Showcases" button with `onclick="window.location.href=..."`. That
+        module already passed `?artist_id=` to `/api/showcases` eleven
+        lines earlier -- it knew to scope the API call and not the link to
+        the page that makes the same call.
+      * `showcase-actions.js` built the empty-list notice's pointer to
+        `#contactsPanel` as an `<a>` inside a JS string. Written the same
+        day, in the fix for the dialog that would not open.
+
+    So this scans every page and every script for the page's own path and
+    demands the act, wherever the reference is spelled. A scan narrower
+    than the thing it guards is not a guard -- it is a second place to be
+    wrong.
+    """
+    import glob
+    import io
+    import re
+
+    stamped = ("artistShowcasesHdrBtn", "artistShowcasesBtn")
+    files = (sorted(glob.glob(os.path.join(ROOT_DIR, "app", "*.html")))
+             + sorted(glob.glob(os.path.join(ROOT_DIR, "app", "static", "js",
+                                             "*.js"))))
+    def expression(lines, i):
+        """The whole concatenated expression around line i.
+
+        A single line is the wrong unit: this file's JS builds URLs across
+        several lines joined by a trailing `+`, so the path can sit on one
+        line and its `?artist_id=` on the next. The first version of this
+        scan was line-based and reported both of the sites it had just been
+        widened to cover. Grow while the join continues, in both
+        directions.
+        """
+        lo = hi = i
+        while lo > 0 and lines[lo - 1].rstrip().endswith(("+", "(", ",")):
+            lo -= 1
+        while hi < len(lines) - 1 and lines[hi].rstrip().endswith(("+", "(", ",")):
+            hi += 1
+        return "\n".join(lines[lo:hi + 1])
+
+    offenders = []
+    for path in files:
+        name = os.path.basename(path)
+        lines = io.open(path, encoding="utf-8").read().splitlines()
+        for n, line in enumerate(lines, 1):
+            if "artist-showcases.html" not in line:
+                continue
+            # Prose: a comment describing the page, not a way to it.
+            bare = line.strip()
+            if bare.startswith(("*", "//", "/*", "<!--", "#")):
+                continue
+            # The act, named anywhere in this expression, or stamped onto
+            # this element by an init. Both forms are driven for real in
+            # tests/js/the_page_knows_which_act.js.
+            expr = expression(lines, n - 1)
+            if "artist_id" in expr:
+                continue
+            if any(k in expr for k in stamped):
+                continue
+            offenders.append("%s:%s  %s" % (name, n, bare[:110]))
+    assert not offenders, (
+        "these send somebody to the Showcases page without saying which "
+        "act, so the page has to guess:\n  " + "\n  ".join(offenders))
+
+
+def test_each_stamping_init_actually_stamps_it():
+    """And the ids above are stamped, not merely spelled.
+
+    An id that no init writes to is the same silence as a bare href. The
+    browser half -- the href really changing -- is driven for
+    venue-discovery in `tests/js/the_page_knows_which_act.js`; the other
+    two inits are too entangled with the calendar to eval in jsdom, so
+    this pins that the write exists in each.
+    """
+    import io
+    for init in ("artist-book-gigs-init.js", "artist-edit-init.js",
+                 "venue-discovery-init.js"):
+        src = io.open(os.path.join(ROOT_DIR, "app", "static", "js",
+                                   init), encoding="utf-8").read()
+        assert "artistShowcasesHdrBtn" in src, init
+        assert "artist-showcases.html?artist_id=" in src, init
+
+
+def test_the_showcases_page_sends_the_act_on_every_call():
+    """Drives the real inline script in jsdom.
+
+    Four requests, and all four had to learn the act: the showcase list,
+    the contact list, the paste box and the x button. Three of them
+    reading the right act and one reading the account's first is the
+    shape that made "2 added" and an empty list look like two unrelated
+    glitches.
+    """
+    if not shutil.which("node"):
+        pytest.skip("node not available")
+    script = os.path.join(ROOT_DIR, "tests", "js",
+                          "the_page_knows_which_act.js")
+    res = subprocess.run(["node", script], capture_output=True, text=True,
+                         timeout=120, cwd=ROOT_DIR)
+    assert res.returncode == 0, res.stdout + res.stderr
+    for needed in ("the showcase list asks for act 38",
+                   "the contact list asks for act 38",
+                   "a pasted address is filed under act 38",
+                   "the x button names act 38",
+                   "it names the act the URL asked for",
+                   "and not the account's first act",
+                   "each linking to that act's own page",
+                   "the act on screen is not among them",
+                   "it fell back to the first act and fetched again",
+                   "the showcase list was fetched once",
+                   "and no whose-row is claimed",
+                   "naming the act the SHOWCASE belongs to",
+                   "and it names act 38",
+                   "it is left bare rather than stamped with a guess"):
+        assert needed in res.stdout, (
+            "the suite no longer covers %r:\n%s" % (needed, res.stdout))
+    assert "ALL PASS" in res.stdout, res.stdout

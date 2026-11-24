@@ -868,7 +868,11 @@
     wirePicker();
   }
 
-  function wireAdd(showcaseId) {
+  /* `artistId` comes from blast-preview, which resolved it from the
+     showcase row. Passing it is what keeps a pasted address on the list
+     the SEND reads: /api/artist/contacts would otherwise guess, and on a
+     multi-artist account the guess is the account's first act. */
+  function wireAdd(showcaseId, artistId) {
     var open = $("gfsc-add-open");
     if (open) open.addEventListener("click", function () {
       var body = $("gfsc-add-body");
@@ -894,8 +898,9 @@
       save.disabled = true;
       say("Saving\u2026", "");
       try {
-        var out = await window.apiPostSafe("/api/artist/contacts",
-                                          { contacts: blob });
+        var body = { contacts: blob };
+        if (artistId) body.artist_id = artistId;
+        var out = await window.apiPostSafe("/api/artist/contacts", body);
         var bits = [];
         if (out.added) bits.push(out.added + " added");
         if (out.updated) bits.push(out.updated + " updated");
@@ -974,7 +979,10 @@
           "this send goes to them.") +
       (onShowcasesPage()
         ? ""
-        : ' <a href="/app/artist-showcases.html#contactsPanel" ' +
+        : ' <a href="/app/artist-showcases.html' +
+          (pre && pre.artist_id ? "?artist_id=" + encodeURIComponent(pre.artist_id)
+                                : "") +
+          '#contactsPanel" ' +
           'target="_blank" rel="noopener">My Email List</a> on your ' +
           "Showcases page is where the whole list lives: search it, add " +
           "to it, take people off it.") +
@@ -1077,7 +1085,7 @@
     );
 
     wirePicker();
-    wireAdd(showcaseId);
+    wireAdd(showcaseId, pre.artist_id);
 
     var edit = $("gfsc-subjedit");
     if (edit) edit.addEventListener("click", function () {

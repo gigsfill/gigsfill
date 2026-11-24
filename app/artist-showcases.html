@@ -20,7 +20,7 @@
      gig modal on the calendar. Both degrade to plain text if absent. -->
 <script src="/app/static/js/us-states.js"></script>
 <script src="/app/static/js/city-autocomplete.js"></script>
-<script src="/app/static/js/showcase-actions.js?v=10"></script>
+<script src="/app/static/js/showcase-actions.js?v=12"></script>
 <!-- Branded tooltips. Every other app page loads this; without it the
      title= attributes on this page drew the browser's own white box. -->
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
@@ -217,6 +217,18 @@
 
 <main class="container sh-wrap">
   <h1 style="font-size:1.4rem;color:#f3f4f6;margin:0 0 8px;">Showcases</h1>
+  <!-- WHOSE showcases, said out loud (2026-11-24).
+       This page took no ?artist_id= and resolved the artist from /api/me
+       by taking the first one, so on an account with three acts it showed
+       the first act's showcases, the first act's email list and header
+       links back to the first act's calendar -- while the artist who
+       clicked through was looking at a different act. The guess is
+       deterministic and logged server-side, and it was still invisible
+       here, which is the whole reason it survived. Naming the act is what
+       makes a wrong answer answerable; the switcher is what makes it
+       fixable without editing the address bar. -->
+  <div id="whoseRow" style="margin:0 0 10px;font-size:0.85rem;color:#94a3b8;
+       display:none;align-items:center;gap:8px;flex-wrap:wrap;"></div>
   <p class="sh-lead">
     Ask your own people whether they'd come to a show, then take the number to a
     venue. A room is far more likely to give you a Friday when you can say
@@ -276,6 +288,31 @@
 
   var state = { showcases: [], contacts: [], mailable: 0 };
 
+  /* The act this page is for.
+   *
+   * `?artist_id=` is authoritative, the same convention gf-logo-link.js
+   * and the three sibling artist pages already use. It is validated as a
+   * positive integer before it goes anywhere near a URL -- and the server
+   * still runs `check_artist_access` on it, so a hand-typed id belonging
+   * to somebody else is a 403, not a leak.
+   *
+   * Null until /api/me answers, for a visitor who arrived without one.
+   * Every request below carries it, because the endpoints that take no
+   * artist GUESS one, and the guess is the account's lowest artist id. */
+  var ART = (function () {
+    var raw = (new URLSearchParams(window.location.search)
+                 .get("artist_id") || "").trim();
+    return /^[0-9]{1,9}$/.test(raw) && +raw > 0 ? +raw : null;
+  })();
+
+  /* `?artist_id=N`, or "" while we still do not know which act. Never a
+     bare "?artist_id=" -- that reads as the explicit answer "no artist"
+     and FastAPI would hand the route a None it treats as "guess". */
+  function aq(first) {
+    if (!ART) return "";
+    return (first ? "?" : "&") + "artist_id=" + encodeURIComponent(ART);
+  }
+
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
@@ -299,7 +336,7 @@
   // ── showcases ───────────────────────────────────────────────────
   async function load() {
     try {
-      var d = await window.apiGetSafe("/api/showcases");
+      var d = await window.apiGetSafe("/api/showcases" + aq(true));
       state.showcases = d.showcases || [];
       state.mailable = d.mailable_count || 0;
       render();
@@ -459,14 +496,77 @@
   // the visitor out to the login screen, which is how this button
   // stranded people. Resolved from /api/me, exactly as gf-logo-link.js
   // does it on the other app pages.
+  /* Which act, and say it.
+   *
+   * `?artist_id=` wins. Without one this takes the account's first act --
+   * the same answer the server's own fallback gives, so the two cannot
+   * disagree about which list is on screen -- but it NAMES the act and,
+   * on an account with more than one, offers the switch. The silent
+   * version of this guess is what put a different act's showcases,
+   * contacts and calendar link in front of the owner (2026-11-24). */
+  function renderWhose(artists, id) {
+    var row = $("whoseRow");
+    if (!row || !artists.length) return;
+    var mine = artists.filter(function (a) { return +a.id === +id; })[0];
+    var name = function (a) {
+      return a && (a.name || a.artist_name) ? (a.name || a.artist_name)
+                                            : ("Artist " + (a && a.id));
+    };
+    var others = artists.filter(function (a) { return +a.id !== +id; });
+    row.style.display = "flex";
+    /* LINKS, not a dropdown. Every other cross-act control in this header
+       is a stamped <a>, the destination is then visible in the DOM rather
+       than locked inside a change handler, and it is one click instead of
+       two. Three acts is the realistic maximum on an account. */
+    row.innerHTML = "<span>Showcases and email list for <strong " +
+      'style="color:#e9d5ff;">' + esc(mine ? name(mine) : "this act") +
+      "</strong></span>" +
+      (others.length
+        ? '<span style="color:#64748b;">switch to</span>' +
+          others.map(function (a) {
+            return '<a href="/app/artist-showcases.html?artist_id=' +
+              encodeURIComponent(a.id) + '" class="whose-alt" ' +
+              'style="color:#f0abfc;text-decoration:none;' +
+              'border:1px dashed rgba(168,85,247,0.45);border-radius:6px;' +
+              'padding:2px 8px;" title="Each act has its own showcases and ' +
+              'its own email list.">' + esc(name(a)) + "</a>";
+          }).join("")
+        : "");
+  }
+
+  var _started = false;
+  function startLoads() {
+    if (_started) return;
+    _started = true;
+    load();
+    loadContacts();
+  }
+
   (async function wireHeader() {
     try {
       var r = await fetch("/api/me", { credentials: "include" });
-      if (!r.ok) return;                       // keep the profile fallbacks
+      if (!r.ok) return startLoads();          // keep the profile fallbacks
       var me = await r.json();
       var artists = Array.isArray(me.artists) ? me.artists : [];
-      if (!artists.length) return;
-      var id = artists[0].id;
+      if (!artists.length) return startLoads();
+      /* An id in the URL that is not on this account is not honored --
+         the server would 403 it anyway, and silently swapping it for the
+         first act is how this bug behaved in the first place.
+
+         The loads may ALREADY have fired on that id, because a stamped
+         link is the normal case and waiting on /api/me to paint it would
+         cost a round trip on every visit. So the bad id is corrected
+         here and the loads are re-armed: one wasted 403 on a hand-typed
+         id, against no delay on every honest one. */
+      var known = artists.some(function (a) { return +a.id === +ART; });
+      if (ART && !known) {
+        ART = null;
+        _started = false;
+      }
+      if (!ART) ART = +artists[0].id;
+      var id = ART;
+      renderWhose(artists, id);
+      startLoads();
       var set = function (el, href) {
         el = document.getElementById(el);
         if (el) el.href = href;
@@ -513,7 +613,7 @@
   async function loadContacts() {
     try {
       var qs = "?limit=" + cPage.limit + "&offset=" + cPage.offset +
-               (cPage.q ? "&q=" + encodeURIComponent(cPage.q) : "");
+               (cPage.q ? "&q=" + encodeURIComponent(cPage.q) : "") + aq(false);
       var d = await window.apiGetSafe("/api/artist/contacts" + qs);
       state.contacts = d.contacts || [];
       state.mailable = d.mailable || 0;
@@ -609,9 +709,9 @@
     var btn = this, msg = $("importMsg");
     btn.disabled = true;
     try {
-      var out = await window.apiPostSafe("/api/artist/contacts", {
-        contacts: $("pasteBox").value,
-      });
+      var body = { contacts: $("pasteBox").value };
+      if (ART) body.artist_id = ART;
+      var out = await window.apiPostSafe("/api/artist/contacts", body);
       var bits = [out.added + " added"];
       if (out.updated) bits.push(out.updated + " updated");
       if (out.skipped && out.skipped.length) bits.push(out.skipped.length + " skipped");
@@ -626,13 +726,16 @@
   });
 
   window.shDropContact = async function (id) {
-    try { await window.apiDeleteSafe("/api/artist/contacts/" + id); }
+    try { await window.apiDeleteSafe("/api/artist/contacts/" + id + aq(true)); }
     catch (e) { window.showErrorModal("Could Not Remove", e.message); }
     loadContacts();
   };
 
-  load();
-  loadContacts();
+  /* When the URL named the act there is nothing to wait for, so the list
+     paints without blocking on /api/me. When it did not, wireHeader has
+     to answer first -- loading on the guess and then again on the answer
+     would show one act's list and replace it with another's. */
+  if (ART) startLoads();
 })();
 </script>
 <!-- Signed-in page: app-activity.js keys the trail off the filename,

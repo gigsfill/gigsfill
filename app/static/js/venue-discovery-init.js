@@ -18,6 +18,17 @@ document.addEventListener('DOMContentLoaded',function(){
   var edit = document.getElementById('artistEditBtn');
   if (edit) edit.href = '/app/artist-edit.html?artist_id=' + encodeURIComponent(artistId);
 
+  /* Showcases. Each act has its OWN showcases and its own email list, so
+     this link has to say which one -- unstamped, the destination guessed,
+     and on a multi-act account the guess was the account's first act
+     (2026-11-24). Both ids, because the calendar carries a second copy of
+     this link down beside the month grid. */
+  ["artistShowcasesHdrBtn", "artistShowcasesBtn"].forEach(function (k) {
+    var el = document.getElementById(k);
+    if (el) el.href = "/app/artist-showcases.html?artist_id=" +
+                      encodeURIComponent(artistId);
+  });
+
   // Vanity URL if the act has one, same helper the other pages use.
   if (typeof window.applyVanityToLinks === 'function') {
     window.applyVanityToLinks('artist', artistId, ['#artistProfileBtn']);

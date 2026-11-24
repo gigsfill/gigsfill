@@ -446,7 +446,8 @@
         '<button class="btn ghost sc-act" ' +
           'title="Every showcase you have going, and the list of people you ' +
           'email about them \u2014 paste in more, see who has unsubscribed." ' +
-          'onclick="window.location.href=&quot;/app/artist-showcases.html&quot;">' +
+          'onclick="window.location.href=&quot;/app/artist-showcases.html' +
+          '?artist_id=' + _artistId + '&quot;">' +
           'My List &amp; Showcases</button>' +
       '</div>';
     box.style.display = '';
