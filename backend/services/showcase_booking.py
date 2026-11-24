@@ -135,10 +135,15 @@ def readiness(db, venue_id):
 def proposal(db, venue_id, token, user_id=None):
     """What the confirm screen shows: the night as the act proposed it.
 
-    Times come from the showcase, because that is what the act asked for
-    and what the venue said yes to. Pay does not: the pitch email carries
-    no figure, so the venue types it here. The act's own type, line-up and
-    repertoire ride along so the venue knows what it just agreed to.
+    Times and pay come from **what the venue already agreed** on the
+    reply page, when they agreed anything (2026-11-24). Before that
+    screen collected terms, pay was always blank here and the times were
+    the act's ask; both are still the fallback, because a pitch answered
+    before this existed has no agreed figures and must not be refused.
+
+    The act's own type, line-up and repertoire ride along so the venue
+    knows what it just agreed to -- with the line-up they actually PICKED
+    taking precedence over the act's full list.
     """
     from backend.services import gig_pay as _gp
 
@@ -161,8 +166,18 @@ def proposal(db, venue_id, token, user_id=None):
         "showcase_id": pitch["showcase_id"],
         "date": (sc.get("target_date") or "")[:10],
         "window_text": sc.get("window_text") or "",
-        "start_time": sc.get("start_time") or "",
-        "end_time": sc.get("end_time") or "",
+        # The agreed time wins over the asked-for time. `or` is right
+        # here and not COALESCE-on-blank: `agree_terms` stores NULL when
+        # the venue cleared the field, which means "as asked".
+        "start_time": (pitch["agreed_start_time"]
+                       or sc.get("start_time") or ""),
+        "end_time": (pitch["agreed_end_time"] or sc.get("end_time") or ""),
+        # What the venue typed on the reply page, so the Confirm screen
+        # does not ask the same question twice. NULL stays NULL -- pay has
+        # three states and a blank is not a zero.
+        "agreed_pay": pitch["agreed_pay"],
+        "agreed_at": str(pitch["agreed_at"] or "") or None,
+        "agreed_band_formats": pitch["agreed_band_formats"] or "",
         "town": ", ".join(x for x in (sc.get("city"), sc.get("state")) if x),
         "yes_count": pitch["yes_count"] or 0,
         "reply": pitch["reply"] or None,
@@ -170,10 +185,26 @@ def proposal(db, venue_id, token, user_id=None):
         # Already dealt with? Then the screen says so rather than offering
         # to create a second night for the same pitch.
         "gig_id": sc.get("gig_id") or None,
-        "lineup": _gp.artist_lineup_vars(db, act["id"]),
+        "lineup": _lineup_for(db, act["id"], pitch["agreed_band_formats"]),
         "ready": ready,
         "all_ready": all(r["done"] for r in ready),
     }
+
+
+def _lineup_for(db, artist_id, agreed_band_formats):
+    """The act's own answers, narrowed to the line-up the venue picked.
+
+    `artist_lineup_vars` returns everything the act offers -- Solo, Duo,
+    Full Band. Once a venue has chosen one, showing all three on the
+    Confirm screen (and writing all three onto the slot) would offer the
+    act a night it did not agree to and would make the slot match any
+    line-up in the blast's overlap filter.
+    """
+    from backend.services import gig_pay as _gp
+    out = dict(_gp.artist_lineup_vars(db, artist_id))
+    if agreed_band_formats:
+        out["band_formats"] = agreed_band_formats
+    return out
 
 
 def _approve_on_roster(db, venue_id, artist_id):
@@ -253,6 +284,14 @@ def confirm(db, venue_id, token, user, pay=None, start_time=None,
     # here would quietly create an unpaid gig and offer it to the act as
     # one. An explicit 0 is allowed -- a benefit night is real -- it just
     # has to be typed.
+    # What the venue already agreed on the reply page stands in for a pay
+    # they do not retype (2026-11-24). They answered this question once;
+    # asking again, and refusing the screen until they answer it twice, is
+    # the "just adds steps" the owner objected to. An explicit value still
+    # wins, because the Confirm screen is where it can be changed.
+    if (pay is None or str(pay).strip() == "") \
+            and pitch["agreed_at"] and pitch["agreed_pay"] is not None:
+        pay = pitch["agreed_pay"]
     if pay is None or str(pay).strip() == "":
         raise ConfirmRefused(
             400, "Say what the night pays before the act is offered it. "
@@ -273,7 +312,12 @@ def confirm(db, venue_id, token, user, pay=None, start_time=None,
     en = end_time or sc.get("end_time") or "22:00"
 
     artist_id = int(pitch["artist_id"])
-    lineup = _gp.artist_lineup_vars(db, artist_id)
+    # Narrowed to the line-up the venue PICKED on the reply page, so the
+    # slot carries what was agreed rather than everything the act offers.
+    # Writing all three would offer the act a night it did not agree to,
+    # and would make the slot match any line-up in the blast's overlap
+    # filter (`_cb_slot_matches`).
+    lineup = _lineup_for(db, artist_id, pitch["agreed_band_formats"])
 
     # Can this act be offered the slot this is about to create? Asked
     # with the canonical matcher, against the slot as it will be, BEFORE

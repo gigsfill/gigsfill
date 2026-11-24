@@ -3157,7 +3157,16 @@ def test_the_pitch_confirm_dialog_gates_on_readiness_and_pay():
                    "the token is validated before use",
                    "an injected query is refused",
                    "it is only appended to a venue dashboard",
-                   "an artist dashboard is left alone"):
+                   "an artist dashboard is left alone",
+                   # the sign-in path (2026-11-24)
+                   "no venue_id: it asks what venues this account has",
+                   "and opens the night on the only one",
+                   "two venues: it never guesses which",
+                   "no venue at all: it says so rather than failing silently",
+                   # the terms carried over from the reply page
+                   "the pay is filled in",
+                   "an agreed 0 comes up as 0, not blank",
+                   "with nothing agreed it is still empty"):
         assert needed in res.stdout, (
             "the suite no longer covers %r:\n%s" % (needed, res.stdout))
     assert "ALL PASS" in res.stdout, res.stdout
@@ -4096,3 +4105,481 @@ def test_the_endpoint_passes_the_ticks_through(db, artists, monkeypatch):
                  "emails": ["m@example.com"]},
         user=a["user"], db=db)
     assert got == ["m@example.com"], got
+
+
+# ── the venue fills in the night on its way to saying yes ────────────────
+#
+# 2026-11-24, the owner: *"venue clicks yes, taken to confirmation page,
+# but i thought we were going to have this let venue input terms, pay,
+# etc? seems like that this just adds steps?"* -- and then, choosing the
+# shape: *"have the full gig creation fields here so the venue user fills
+# in pay, can edit the times if they want, choose the lineup they want
+# (present the lineups the artist has only), make this complete so when
+# Yes is clicked, the gig is actually created on the site. only question
+# is how to handle the venue still needs to officially sign up. so the gig
+# is in a pending state until this is all done."*
+#
+# The pending gig is the artist's own `artist_external_gigs` row -- the
+# table that exists for a gig not booked through GigsFill -- because a
+# `gigs` row needs a venue with an owner and the venue saying yes has no
+# account yet. The agreed terms live on the pitch and prefill the real
+# Confirm screen once that account exists.
+
+def _pitched(db, artist, venue_email="booker@themint.com", **sc_kw):
+    """A showcase, a calendar row for it, and a pitch awaiting an answer."""
+    from backend.routes import showcases as sc
+    from backend.services import venue_pitch as vp
+    gid = calgig(db, artist["artist_id"], date="2027-06-06")
+    row = sc.create_showcase(
+        payload=dict({"city": "Ventura", "state": "CA",
+                      "target_date": "2027-06-06", "start_time": "20:00",
+                      "end_time": "23:00", "external_gig_id": gid}, **sc_kw),
+        user=artist["user"], db=db)
+    out = vp.send_pitch(db, artist["artist_id"], row["id"],
+                        venue_email=venue_email, venue_name="The Mint",
+                        message="Can you take this?", sender=lambda *a: True)
+    # send_pitch returns the token, not the row id.
+    pitch = db.execute(
+        text("SELECT * FROM showcase_venue_pitches WHERE reply_token = :t"),
+        {"t": out["reply_token"]}).mappings().first()
+    return {"showcase": row, "gig_id": gid, "pitch": dict(pitch),
+            "token": pitch["reply_token"]}
+
+
+def test_the_agreed_terms_are_stored_on_the_pitch(db, artists):
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    db.execute(text("UPDATE artists SET band_formats = 'Solo,Duo' WHERE id = :i"),
+               {"i": a["artist_id"]})
+    db.commit()
+    p = _pitched(db, a)
+    vp.agree_terms(db, p["pitch"], pay=350, start_time="21:00",
+                   end_time="23:30", band_formats="Duo")
+    got = db.execute(
+        text("SELECT * FROM showcase_venue_pitches WHERE id = :i"),
+        {"i": p["pitch"]["id"]}).mappings().first()
+    assert float(got["agreed_pay"]) == 350.0
+    assert got["agreed_start_time"] == "21:00"
+    assert got["agreed_end_time"] == "23:30"
+    assert got["agreed_band_formats"] == "Duo"
+    assert got["agreed_at"]
+
+
+def test_a_blank_pay_is_refused_not_defaulted(db, artists):
+    """0 is a charity night and NULL is "nobody has said". Defaulting a
+    blank would offer the act an unpaid gig it never agreed to."""
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    p = _pitched(db, a)
+    with pytest.raises(vp.TermsRefused, match="what the night pays"):
+        vp.agree_terms(db, p["pitch"], pay="")
+
+
+def test_zero_pay_is_a_real_answer(db, artists):
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    p = _pitched(db, a)
+    vp.agree_terms(db, p["pitch"], pay=0)
+    assert float(db.execute(
+        text("SELECT agreed_pay FROM showcase_venue_pitches WHERE id = :i"),
+        {"i": p["pitch"]["id"]}).scalar()) == 0.0
+
+
+def test_a_negative_pay_and_a_bad_time_are_refused(db, artists):
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    p = _pitched(db, a)
+    with pytest.raises(vp.TermsRefused, match="negative"):
+        vp.agree_terms(db, p["pitch"], pay=-10)
+    with pytest.raises(vp.TermsRefused, match="HH:MM"):
+        vp.agree_terms(db, p["pitch"], pay=100, start_time="half eight")
+    with pytest.raises(vp.TermsRefused, match="not a number"):
+        vp.agree_terms(db, p["pitch"], pay="three hundred")
+
+
+def test_a_lineup_the_act_does_not_offer_is_refused(db, artists):
+    """The <select> is built from the artist's own line-ups, and a select
+    is a claim the client makes. Agreeing a Full Band for a solo act would
+    invent a booking neither of them made."""
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    db.execute(text("UPDATE artists SET band_formats = 'Solo' WHERE id = :i"),
+               {"i": a["artist_id"]})
+    db.commit()
+    p = _pitched(db, a)
+    with pytest.raises(vp.TermsRefused, match="not a line-up this act offers"):
+        vp.agree_terms(db, p["pitch"], pay=300, band_formats="Full Band")
+
+
+def test_the_pending_gig_lands_on_the_artists_calendar(db, artists):
+    """The owner's "pending state": the artist's TBD row stops saying TBD
+    the moment the venue says yes, with the agreed times on it."""
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    p = _pitched(db, a)
+    terms = vp.agree_terms(db, p["pitch"], pay=350, start_time="21:00",
+                           end_time="23:30")
+    vp.write_pending_gig(db, p["pitch"], terms)
+    row = db.execute(
+        text("""SELECT venue_name, start_time, end_time
+                  FROM artist_external_gigs WHERE id = :g"""),
+        {"g": p["gig_id"]}).mappings().first()
+    assert row["venue_name"] == "The Mint"
+    assert row["start_time"] == "21:00"
+    assert row["end_time"] == "23:30"
+
+
+def test_a_blank_time_does_not_wipe_the_one_already_there(db, artists):
+    """Overwriting a time with a blank is how a gig loses its clock.
+
+    The calendar row has to START with times or this proves nothing:
+    `calgig` creates one without them, and the first version of this test
+    passed against a NULL that was never written. A COALESCE has nothing
+    to protect when the column was already empty.
+    """
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    p = _pitched(db, a)
+    db.execute(text("""UPDATE artist_external_gigs
+                          SET start_time = '20:00', end_time = '23:00'
+                        WHERE id = :g"""), {"g": p["gig_id"]})
+    db.commit()
+    terms = vp.agree_terms(db, p["pitch"], pay=350)   # no times given
+    vp.write_pending_gig(db, p["pitch"], terms)
+    row = db.execute(
+        text("SELECT start_time, end_time FROM artist_external_gigs WHERE id = :g"),
+        {"g": p["gig_id"]}).mappings().first()
+    assert row["start_time"] == "20:00", "the asked-for time was wiped"
+    assert row["end_time"] == "23:00"
+
+
+def test_a_refused_figure_does_not_tell_the_artist_yes(db, artists,
+                                                       monkeypatch):
+    """The owner chose "collect terms first, then send the yes", so the
+    ORDER is the behavior: a refusal has to leave the venue on their own
+    form, not having already told the artist yes with nothing attached."""
+    from backend.routes import showcases as sc
+    a = artists[0]
+    p = _pitched(db, a)
+    told = []
+    monkeypatch.setattr(
+        "backend.services.venue_pitch.notify_artist_of_reply",
+        lambda *args, **kw: told.append(args) or True)
+
+    with pytest.raises(HTTPException) as e:
+        sc.public_pitch_reply(
+            token=p["token"], request=None,
+            payload={"reply": "yes", "pay": ""}, db=db)
+    assert e.value.status_code == 400
+    assert "what the night pays" in str(e.value.detail)
+    assert told == [], "the artist was told yes on a refused form"
+    assert db.execute(
+        text("SELECT reply FROM showcase_venue_pitches WHERE id = :i"),
+        {"i": p["pitch"]["id"]}).scalar() is None, "the yes was recorded anyway"
+
+
+def test_the_endpoint_stores_the_terms_and_records_the_yes(db, artists,
+                                                           monkeypatch):
+    from backend.routes import showcases as sc
+    a = artists[0]
+    db.execute(text("UPDATE artists SET band_formats = 'Solo,Trio' WHERE id = :i"),
+               {"i": a["artist_id"]})
+    db.commit()
+    p = _pitched(db, a)
+    monkeypatch.setattr(
+        "backend.services.venue_pitch.notify_artist_of_reply",
+        lambda *args, **kw: True)
+
+    view = sc.public_pitch_reply(
+        token=p["token"], request=None,
+        payload={"reply": "yes", "pay": "275", "start_time": "21:30",
+                 "end_time": "00:30", "band_formats": "Trio"}, db=db)
+    got = db.execute(
+        text("SELECT * FROM showcase_venue_pitches WHERE id = :i"),
+        {"i": p["pitch"]["id"]}).mappings().first()
+    assert got["reply"] == "yes"
+    assert float(got["agreed_pay"]) == 275.0
+    assert got["agreed_band_formats"] == "Trio"
+    # ...and the pending gig is on the artist's calendar, with those times
+    cal = db.execute(
+        text("SELECT venue_name, start_time FROM artist_external_gigs "
+             "WHERE id = :g"), {"g": p["gig_id"]}).mappings().first()
+    assert cal["venue_name"] == "The Mint"
+    assert cal["start_time"] == "21:30"
+    # ...and the reply page shows the terms back on a second visit
+    assert view["agreed"]["pay"] == 275.0
+    assert view["agreed"]["band_formats"] == "Trio"
+
+
+def test_a_no_carries_no_terms_and_wipes_none(db, artists, monkeypatch):
+    from backend.routes import showcases as sc
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    p = _pitched(db, a)
+    vp.agree_terms(db, p["pitch"], pay=300)
+    monkeypatch.setattr(
+        "backend.services.venue_pitch.notify_artist_of_reply",
+        lambda *args, **kw: True)
+    sc.public_pitch_reply(token=p["token"], request=None,
+                          payload={"reply": "no", "note": "Not this one."},
+                          db=db)
+    got = db.execute(
+        text("SELECT reply, agreed_pay FROM showcase_venue_pitches "
+             "WHERE id = :i"), {"i": p["pitch"]["id"]}).mappings().first()
+    assert got["reply"] == "no"
+    assert float(got["agreed_pay"]) == 300.0, "changing the answer wiped the terms"
+
+
+def test_the_reply_page_offers_only_the_acts_own_lineups(db, artists):
+    from backend.routes import showcases as sc
+    a = artists[0]
+    db.execute(text("""UPDATE artists SET band_formats = 'Solo,Duo',
+                              artist_type = 'Live Band' WHERE id = :i"""),
+               {"i": a["artist_id"]})
+    db.commit()
+    p = _pitched(db, a)
+    view = sc.public_pitch_reply_view(token=p["token"], request=None, db=db)
+    assert view["lineups"] == ["Solo", "Duo"], view["lineups"]
+    assert view["artist_type"] == "Live Band"
+    # The raw times, so the venue can edit them -- not just the label.
+    assert view["start_time"] == "20:00"
+    assert view["end_time"] == "23:00"
+    assert view["agreed"] is None
+
+
+def test_the_artists_email_carries_the_figure_and_whose_move_it_is(
+        db, artists):
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    p = _pitched(db, a)
+    vp.agree_terms(db, p["pitch"], pay=275, start_time="21:30",
+                   end_time="23:30")
+    pitch = dict(db.execute(
+        text("SELECT * FROM showcase_venue_pitches WHERE id = :i"),
+        {"i": p["pitch"]["id"]}).mappings().first())
+    v = vp.reply_vars(db, pitch, "yes")
+    assert v["pay"] == "$275"
+    assert "9:30 PM" in v["slot_times"], v["slot_times"]
+    # No GigsFill venue at booker@themint.com, so the artist is told the
+    # venue is signing up -- not handed an address to go and chase.
+    assert v["venue_needs_signup"] == "yes"
+    assert v["venue_on_gigsfill"] == ""
+
+
+def test_zero_pay_reads_as_unpaid_not_as_a_blank(db, artists):
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    p = _pitched(db, a)
+    vp.agree_terms(db, p["pitch"], pay=0)
+    pitch = dict(db.execute(
+        text("SELECT * FROM showcase_venue_pitches WHERE id = :i"),
+        {"i": p["pitch"]["id"]}).mappings().first())
+    v = vp.reply_vars(db, pitch, "yes")
+    assert v["pay"] == "$0 (unpaid)", v["pay"]
+
+
+def test_a_venue_already_on_gigsfill_gets_the_other_sentence(db, artists):
+    """Both branches, because a missing one mails nothing where a sentence
+    should be: `{{#venue_on_gigsfill}}` and `{{#venue_needs_signup}}` are
+    two positive sections -- EmailService has no `{{^var}}` pass."""
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    email = "owner-%s@themint.com" % uuid.uuid4().hex[:8]
+    db.execute(text("INSERT INTO users (first_name, email, password) "
+                    "VALUES ('Mint', :e, 'x')"), {"e": email})
+    uid = db.execute(text("SELECT id FROM users ORDER BY id DESC LIMIT 1")).scalar()
+    db.execute(text("INSERT INTO venues (user_id, venue_name, city, state) "
+                    "VALUES (:u, 'The Mint', 'Ventura', 'CA')"), {"u": uid})
+    db.commit()
+    p = _pitched(db, a, venue_email=email)
+    pitch = dict(db.execute(
+        text("SELECT * FROM showcase_venue_pitches WHERE id = :i"),
+        {"i": p["pitch"]["id"]}).mappings().first())
+    v = vp.reply_vars(db, pitch, "yes")
+    assert v["venue_on_gigsfill"] == "yes"
+    assert v["venue_needs_signup"] == ""
+
+
+def test_no_template_uses_an_inverted_section():
+    """EmailService's renderer has a `{{#var}}` pass and no `{{^var}}`
+    pass, so an inverted section mails as literal `{{^...}}` text. This is
+    the guard, because the mistake is invisible until a user reads it."""
+    import io as _io
+    src = _io.open(os.path.join(ROOT_DIR, "backend", "email_templates.py"),
+                   encoding="utf-8").read()
+    assert "{{^" not in src, "an inverted section will mail as literal text"
+
+
+def test_the_confirm_screen_is_prefilled_from_what_was_agreed(db, artists):
+    """The owner: *"seems like that this just adds steps?"* -- so the
+    venue's own Confirm screen must not ask again what they already typed
+    on the reply page."""
+    from backend.services import showcase_booking as sb
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    vid, email, _u = _ready_venue(db)
+    db.execute(text("""UPDATE artists SET artist_type = 'Live Band',
+                              band_formats = 'Solo,Duo' WHERE id = :i"""),
+               {"i": a["artist_id"]})
+    db.commit()
+    _row, p = _said_yes(db, a, vid, email)
+    vp.agree_terms(db, p, pay=275, start_time="21:30", end_time="23:30",
+                   band_formats="Duo")
+
+    prop = sb.proposal(db, vid, p["reply_token"])
+    assert float(prop["agreed_pay"]) == 275.0
+    assert prop["agreed_at"]
+    assert prop["start_time"] == "21:30", "the agreed time lost to the asked-for one"
+    assert prop["end_time"] == "23:30"
+    # The line-up they PICKED, not everything the act offers -- writing
+    # all of them would offer a night the act never agreed to, and would
+    # make the slot match any line-up in the blast's overlap filter.
+    assert prop["lineup"]["band_formats"] == "Duo", prop["lineup"]
+
+
+def test_a_pitch_answered_before_terms_existed_still_opens(db, artists):
+    """The positive control for the fallback: no agreed terms means the
+    act's asked-for times and no figure, exactly as before."""
+    from backend.services import showcase_booking as sb
+    a = artists[0]
+    vid, email, _u = _ready_venue(db)
+    db.execute(text("UPDATE artists SET artist_type = 'Live Band' WHERE id = :i"),
+               {"i": a["artist_id"]})
+    db.commit()
+    _row, p = _said_yes(db, a, vid, email)
+    prop = sb.proposal(db, vid, p["reply_token"])
+    assert prop["agreed_pay"] is None
+    assert prop["agreed_at"] is None
+    assert prop["start_time"] == "19:00"
+
+
+def test_confirm_uses_the_agreed_pay_when_none_is_retyped(db, artists,
+                                                          monkeypatch):
+    """They answered the pay question once. Refusing the screen until they
+    answer it twice is the "adds steps" the owner objected to."""
+    from backend.services import showcase_booking as sb
+    from backend.services import venue_lineup as vl
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    vid, email, vuser = _ready_venue(db)
+    db.execute(text("""UPDATE artists SET artist_type = 'Live Band',
+                              band_formats = 'Solo,Duo' WHERE id = :i"""),
+               {"i": a["artist_id"]})
+    db.commit()
+    _row, p = _said_yes(db, a, vid, email)
+    vp.agree_terms(db, p, pay=275, band_formats="Duo")
+
+    monkeypatch.setattr(vl, "invite_to_slot", lambda *x, **k: True)
+    out = sb.confirm(db, vid, p["reply_token"], vuser, pay=None)
+    assert out["ok"] is True
+
+    slot = db.execute(
+        text("""SELECT pay, band_formats FROM gig_slots
+                 WHERE gig_id = :g ORDER BY id LIMIT 1"""),
+        {"g": out["gig_id"]}).mappings().first()
+    assert float(slot["pay"]) == 275.0, "the agreed figure was not used"
+    assert slot["band_formats"] == "Duo", (
+        "the slot carries a line-up the venue did not pick: %r"
+        % slot["band_formats"])
+
+
+def test_confirm_still_refuses_a_blank_pay_with_nothing_agreed(db, artists):
+    """The fallback must not become a hole: a pitch with no agreed terms
+    still has to be given a figure."""
+    from backend.services import showcase_booking as sb
+    a = artists[0]
+    vid, email, vuser = _ready_venue(db)
+    _row, p = _said_yes(db, a, vid, email)
+    with pytest.raises(sb.ConfirmRefused) as e:
+        sb.confirm(db, vid, p["reply_token"], vuser, pay=None)
+    assert "what the night pays" in str(e.value.message)
+
+
+def test_the_yes_screen_is_the_gig_form_in_the_browser():
+    """Drives the real showcase-reply.html in jsdom.
+
+    The server half is validation. What only exists here is the thing the
+    owner objected to -- a screen that asked nothing and existed to be
+    clicked through -- and the line-up picker being built from this act's
+    own answers, which is what stops a venue agreeing a Full Band for a
+    solo act.
+    """
+    if not shutil.which("node"):
+        pytest.skip("node not available")
+    script = os.path.join(ROOT_DIR, "tests", "js",
+                          "the_yes_screen_is_the_gig_form.js")
+    res = subprocess.run(["node", script], capture_output=True, text=True,
+                         timeout=120, cwd=ROOT_DIR)
+    assert res.returncode == 0, res.stdout + res.stderr
+    for needed in ("there is a pay field",
+                   "and the times, editable",
+                   "prefilled with what the act asked for",
+                   "only Solo and Duo are offered",
+                   "Full Band is not on the list",
+                   "an act with no line-ups gets no picker",
+                   "nothing was sent",
+                   "0 is a real answer, not a blank",
+                   "the line-up",
+                   "the reason is shown in the form",
+                   "and the line-up is selected",
+                   "with no pay key at all",
+                   "the done screen offers a sign-in",
+                   "and it carries the token through login",
+                   "and does not also offer a sign-in"):
+        assert needed in res.stdout, (
+            "the suite no longer covers %r:\n%s" % (needed, res.stdout))
+    assert "ALL PASS" in res.stdout, res.stdout
+
+
+def test_the_pitch_email_no_longer_promises_a_reply_reaches_the_artist():
+    """2026-11-24, the owner: *"email received, at bottom says reply to
+    this email to reach artist directly. not true, it sends email back to
+    booking@gigsfill.com, not the artist, so remove this line
+    completely."*
+
+    `Reply-To` *is* set to the artist account's address, so the line was
+    not strictly false -- but it routes the conversation off GigsFill,
+    which is the opposite of *"the more we keep this on the site the
+    better"*. The buttons are the route.
+    """
+    import io as _io
+    src = _io.open(os.path.join(ROOT_DIR, "backend", "services",
+                                "venue_pitch.py"), encoding="utf-8").read()
+    assert "Reply to this email to reach" not in src
+    assert "hears straight away" in src
+
+
+def test_the_artist_is_mailed_the_figure_through_the_real_endpoint(
+        db, artists, monkeypatch):
+    """The seam, not the builder.
+
+    A mutant that mailed from the PRE-TERMS pitch row survived the first
+    version of these tests: `reply_vars` was tested directly with a
+    re-read row, and the endpoint test mocked `notify_artist_of_reply`
+    away entirely. So nothing covered the one line that re-reads the
+    pitch -- and without it the artist gets the "venue said yes" email
+    with no pay figure in it, on the only path where a figure exists.
+
+    This drives the endpoint with the real builder and the real template
+    underneath, replacing only the transport.
+    """
+    from backend.email_service import EmailService
+    from backend.routes import showcases as sc
+    a = artists[0]
+    p = _pitched(db, a)
+
+    sent = []
+    monkeypatch.setattr(
+        EmailService, "send_notification_email",
+        lambda self, *args, **kw: sent.append({"args": args, "kw": kw}) or True)
+
+    sc.public_pitch_reply(
+        token=p["token"], request=None,
+        payload={"reply": "yes", "pay": "275", "start_time": "21:30",
+                 "end_time": "23:30"}, db=db)
+
+    assert sent, "the artist was not mailed at all"
+    blob = repr(sent[0])
+    assert "275" in blob, (
+        "the email carries no pay figure -- mailed from the pre-terms "
+        "pitch row:\n%s" % blob[:800])

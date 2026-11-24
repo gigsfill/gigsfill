@@ -69,6 +69,28 @@
       font-size:0.9rem; line-height:1.55; resize:vertical;
     }
     .pr-label { display:block; color:#cbd5e1; font-size:0.85rem; font-weight:600; margin:0 0 7px; }
+    /* The gig form on the YES screen (2026-11-24). The venue fills in
+       what the night pays, may change the times, and picks a line-up
+       from the ones this act actually offers. */
+    .pr-form { margin:4px 0 18px; }
+    .pr-f { margin:0 0 13px; }
+    .pr-f input, .pr-f select {
+      width:100%; box-sizing:border-box; padding:11px 12px; border-radius:9px;
+      background:#0f1219; color:#f3f4f6; font:inherit; font-size:0.95rem;
+      border:1px solid rgba(255,255,255,0.16);
+    }
+    .pr-f input:focus, .pr-f select:focus { outline:2px solid #10b981; outline-offset:1px; }
+    .pr-two { display:flex; gap:10px; }
+    .pr-two > div { flex:1 1 0; min-width:0; }
+    .pr-pay { position:relative; }
+    .pr-pay span {
+      position:absolute; left:12px; top:50%; transform:translateY(-50%);
+      color:#9ca3af; font-size:0.95rem; pointer-events:none;
+    }
+    .pr-pay input { padding-left:26px; }
+    .pr-sub { color:#9ca3af; font-size:0.76rem; margin:5px 0 0; line-height:1.5; }
+    .pr-signin { margin:14px 0 0; text-align:center; font-size:0.85rem; color:#9ca3af; }
+    .pr-signin a { color:#6ee7b7; }
     .pr-hint { color:#94a3b8; font-size:0.8rem; line-height:1.55; margin:0 0 16px; }
     .pr-switch { margin-top:18px; text-align:center; }
     .pr-switch button {
@@ -146,20 +168,104 @@
 
   function who() { return esc(data.artist_name || "The band"); }
 
-  /* ── the yes screen ─────────────────────────────────────────────── */
+  /* ── the yes screen: the gig form ────────────────── */
+  /*
+   * 2026-11-24, the owner: *"i thought we were going to have this let
+   * venue input terms, pay, etc? seems like that this just adds steps?"*
+   * then: *"have the full gig creation fields here so the venue user
+   * fills in pay, can edit the times if they want, choose the lineup they
+   * want (present the lineups the artist has only), make this complete so
+   * when Yes is clicked, the gig is actually created on the site."*
+   *
+   * So this is the gig form, not a second confirm click. It earns the
+   * click: the artist's notification carries the figure, and the venue's
+   * own Confirm screen is prefilled from it rather than asking the same
+   * questions again on the far side of signup.
+   */
+
+  /* The line-ups THIS act offers, and nothing else. Agreeing a venue to a
+     Full Band for a solo act invents a booking neither of them made. The
+     server re-checks the same list, because a <select> is a claim the
+     client makes. */
+  function lineupField() {
+    var opts = (data.lineups || []).map(function (x) { return String(x).trim(); })
+                                   .filter(Boolean);
+    if (!opts.length) return "";
+    var pre = (data.agreed && data.agreed.band_formats) || "";
+    return '<div class="pr-f"><label class="pr-label" for="prLineup">'
+      + "Which line-up do you want?</label>"
+      + '<select id="prLineup">'
+      + (opts.length > 1 ? '<option value="">No preference</option>' : "")
+      + opts.map(function (x) {
+          return '<option value="' + esc(x) + '"'
+            + (x === pre ? " selected" : "") + ">" + esc(x) + "</option>";
+        }).join("")
+      + "</select>"
+      + '<p class="pr-sub">' + who() + " offers " + esc(opts.join(", "))
+      + ".</p></div>";
+  }
+
+  function gigForm() {
+    var ag = data.agreed || {};
+    var pay = (ag.pay === 0 || ag.pay) ? String(ag.pay) : "";
+    var st = ag.start_time || data.start_time || "";
+    var et = ag.end_time || data.end_time || "";
+    return '<div class="pr-form">'
+      + '<div class="pr-f"><label class="pr-label" for="prPay">'
+      + "What does the night pay?</label>"
+      + '<div class="pr-pay"><span>$</span>'
+      + '<input id="prPay" type="number" min="0" step="1" inputmode="decimal"'
+      + ' placeholder="350" value="' + esc(pay) + '"></div>'
+      + '<p class="pr-sub">The figure ' + who() + " has to accept. "
+      + "Enter 0 if the night is unpaid.</p></div>"
+      + '<div class="pr-two">'
+      +   '<div class="pr-f"><label class="pr-label" for="prStart">Start</label>'
+      +   '<input id="prStart" type="time" value="' + esc(st) + '"></div>'
+      +   '<div class="pr-f"><label class="pr-label" for="prEnd">Finish</label>'
+      +   '<input id="prEnd" type="time" value="' + esc(et) + '"></div>'
+      + "</div>"
+      + lineupField()
+      + "</div>";
+  }
+
+  /* The complaint, in place, with everything still typed in. */
+  function say(msg) {
+    var el = document.getElementById("prErr");
+    if (el) {
+      el.innerHTML = '<p class="pr-err" style="margin:0 0 10px;">'
+        + esc(msg) + "</p>";
+    }
+    var btn = document.getElementById("prGo");
+    if (btn) { btn.disabled = false; btn.textContent = "Confirm \u2014 tell them yes"; }
+    return false;
+  }
+
   function renderYes() {
     card.innerHTML = '<div class="pr-eyebrow">Replying to ' + who() + "</div>"
       + "<h1>Yes &mdash; let's book " + who() + "</h1>"
-      + '<p class="pr-lede">Confirm and ' + who() + " hears straight away. "
-      + "Nothing is booked by this on its own: you and the band still agree the "
-      + "times and what the night pays.</p>"
+      + '<p class="pr-lede">Fill these in and ' + who() + " hears straight away, "
+      + "with the terms. The night goes onto their calendar now, and becomes a "
+      + "GigsFill booking once your venue is set up and they accept the slot.</p>"
       + facts() + headcount()
+      + gigForm()
+      + '<div id="prErr"></div>'
       + '<button class="pr-btn pr-btn-yes" id="prGo">Confirm &mdash; tell them yes</button>'
       + '<div class="pr-switch"><button id="prFlip">Actually, not this time</button></div>';
-    document.getElementById("prGo").onclick = function () { send("yes", ""); };
+    document.getElementById("prGo").onclick = function () {
+      var pay = (document.getElementById("prPay") || {}).value;
+      if (String(pay == null ? "" : pay).trim() === "") {
+        return say("Say what the night pays. Enter 0 if it is unpaid.");
+      }
+      var sel = document.getElementById("prLineup");
+      send("yes", "", {
+        pay: pay,
+        start_time: (document.getElementById("prStart") || {}).value || "",
+        end_time: (document.getElementById("prEnd") || {}).value || "",
+        band_formats: sel ? sel.value : ""
+      });
+    };
     document.getElementById("prFlip").onclick = function () { intent = "no"; renderNo(); };
   }
-
   /* ── the no screen ──────────────────────────────────────────────── */
   function renderNo() {
     card.innerHTML = '<div class="pr-eyebrow">Replying to ' + who() + "</div>"
@@ -205,14 +311,37 @@
         + '<ul class="pr-steps">'
         + "<li>Agree the times and the pay with the band directly.</li>"
         + (next && next.kind === "venue"
-            ? "<li>Post the date on your GigsFill calendar and put them on it.</li>"
-            : "<li>Set your venue up on GigsFill &mdash; it is free, and it is where the "
-              + "date, the details and the paperwork live instead of in a text thread.</li>")
+            ? "<li>Open the date on your calendar &mdash; what you just filled in is "
+              + "already on it &mdash; and offer them the slot.</li>"
+            : "<li>Set your venue up on GigsFill. It is free, it takes a couple of "
+              + "minutes, and the pay and times you just entered are waiting on the "
+              + "other side &mdash; you will not type them again.</li>")
+        + "<li>They accept, and the night is a real booking.</li>"
         + "<li>They tell the people who said they would come.</li>"
         + "</ul>";
       if (next && next.url) {
         html += '<a class="pr-btn pr-btn-yes" style="text-decoration:none;text-align:center;"'
           + ' href="' + esc(next.url) + '">' + esc(next.label) + "</a>";
+      }
+      /* The venue we could not match (2026-11-24).
+       *
+       * The owner: *"what happens if user is already signed up on
+       * gigsfill? does it take them to login page, then automatically to
+       * the gig in question modal?"*
+       *
+       * `next.kind === "venue"` only when the address the artist pitched
+       * is the one on their GigsFill account. A venue whose account uses
+       * a DIFFERENT address was sent to signup, where a duplicate email
+       * is deliberately refused without confirming it exists -- so they
+       * hit a dead end with no way back to this night. This is that way
+       * back: sign in, and the redirect carries the pitch token through
+       * login to the night itself.
+       */
+      if (!next || next.kind !== "venue") {
+        var back = "/app/venue-create-gigs.html?pitch=" + encodeURIComponent(token);
+        html += '<p class="pr-signin">Already have a GigsFill venue? '
+          + '<a href="/app/index.html?redirect=' + encodeURIComponent(back)
+          + '">Sign in and we\'ll take you to this night</a>.</p>';
       }
     } else {
       html += "<h1>Thanks for answering</h1>"
@@ -231,13 +360,25 @@
     };
   }
 
-  function send(reply, note) {
+  function send(reply, note, terms) {
     var btn = document.getElementById("prGo");
     if (btn) { btn.disabled = true; btn.textContent = "Sending…"; }
+    /* The terms ride with the answer, and the server validates them
+       BEFORE recording it -- the owner chose "collect terms first, then
+       send the yes", so a refused figure must leave the venue on their
+       own form rather than having already told the artist yes with
+       nothing attached. */
+    var body = { reply: reply, note: note };
+    if (terms) {
+      body.pay = terms.pay;
+      body.start_time = terms.start_time;
+      body.end_time = terms.end_time;
+      body.band_formats = terms.band_formats;
+    }
     fetch("/api/public/showcase-pitch/" + encodeURIComponent(token), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ reply: reply, note: note })
+      body: JSON.stringify(body)
     }).then(function (r) {
       return r.json().then(function (b) {
         if (!r.ok) throw new Error((b && b.detail) || "That didn't send.");
@@ -251,9 +392,14 @@
         btn.disabled = false;
         btn.textContent = reply === "yes" ? "Confirm — tell them yes" : "Send my reply";
       }
+      var msg = (e && e.message) || "That didn't send. Try again in a moment.";
+      /* Into the form's own error slot when there is one, so a refused
+         pay figure appears beside the button with everything still
+         typed in, rather than appended under the whole card. */
+      if (document.getElementById("prErr")) { say(msg); return; }
       var p = document.createElement("p");
       p.className = "pr-err";
-      p.textContent = (e && e.message) || "That didn't send. Try again in a moment.";
+      p.textContent = msg;
       card.appendChild(p);
     });
   }

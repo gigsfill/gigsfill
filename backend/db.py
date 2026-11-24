@@ -3238,6 +3238,33 @@ def setup_database():
     ])
     c2.execute("CREATE INDEX IF NOT EXISTS idx_venue_pitch_reply_token "
                "ON showcase_venue_pitches(reply_token)")
+    # 2026-11-24: the terms the venue agreed to on the way to saying yes.
+    #
+    # The owner: *"have the full gig creation fields here so the venue
+    # user fills in pay, can edit the times if they want, choose the
+    # lineup they want... make this complete so when Yes is clicked, the
+    # gig is actually created on the site... so the gig is in a pending
+    # state until this is all done."*
+    #
+    # They live HERE rather than on a `gigs` row because a gig needs a
+    # venue with an owner, and the venue saying yes has no account yet.
+    # The pending gig is the artist's own `artist_external_gigs` row --
+    # the table that exists for a gig not booked through GigsFill -- and
+    # these columns are the agreement that turns it into a real gig the
+    # moment the venue's account exists: `venue-create-gigs-init.js`
+    # prefills its Confirm screen from them instead of asking twice.
+    #
+    # `agreed_pay` is REAL and NULLABLE on purpose: NULL is "not
+    # answered", 0 is a charity night, a figure is a figure. See
+    # `pay_has_three_states` -- `float(x or 0)` collapses the first two.
+    _add_columns(c2, "showcase_venue_pitches", [
+        "agreed_pay REAL",
+        "agreed_start_time TEXT",     # venue-local naive, like gigs.start_time
+        "agreed_end_time TEXT",
+        "agreed_band_formats TEXT",   # from the ARTIST's own lineups only
+        "agreed_artist_type TEXT",
+        "agreed_at DATETIME",
+    ])
 
     # SUPPORT TICKETS
     c2.execute("""

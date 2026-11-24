@@ -79,6 +79,14 @@ async function open(opts) {
 
   w.apiGetSafe = async (url) => {
     seen.gets.push(url);
+    /* Arriving from the reply page's sign-in there is no ?venue_id=, so
+       the block resolves it from the account's own venues. A bare array
+       is what /api/my/venues returns. */
+    if (url.indexOf('/api/my/venues') !== -1) {
+      if (opts.myVenuesFails) throw new Error('nope');
+      return opts.myVenues === undefined
+        ? [{ id: 7, venue_name: 'The Room' }] : opts.myVenues;
+    }
     if (opts.getFails) throw new Error('That link has expired.');
     return opts.proposal || proposal();
   };
@@ -112,14 +120,81 @@ const confirmBtn = (btns) => btns.find((b) => /Confirm|Finish setup/.test(b.text
     check('no ?pitch, no request', seen.gets.length === 0);
   }
   {
+    /* 2026-11-24: this used to assert that ?pitch= with no venue_id did
+       NOTHING. It is now the sign-in path -- the owner asked *"what
+       happens if user is already signed up on gigsfill?"*, and a venue
+       whose account uses a different address from the one the artist
+       pitched arrives here with the token and no venue. */
     const { seen } = await open({ search: '?pitch=TOK' });
-    check('no venue_id, no request', seen.gets.length === 0);
+    check('no venue_id: it asks what venues this account has',
+          seen.gets.some((u) => u.indexOf('/api/my/venues') !== -1),
+          JSON.stringify(seen.gets));
+    check('and opens the night on the only one',
+          seen.gets.some((u) => u.indexOf('/api/venues/7/showcase-pitch/') === 0),
+          JSON.stringify(seen.gets));
+  }
+  {
+    /* Several venues is ambiguous, and guessing which one a night belongs
+       to is how the Showcases page served the wrong act's data all day
+       (`_artist_for_user`). So it asks. */
+    const { seen } = await open({ search: '?pitch=TOK',
+      myVenues: [{ id: 7, venue_name: 'The Room' },
+                 { id: 9, venue_name: 'The Mint' }] });
+    check('two venues: it never guesses which',
+          !seen.gets.some((u) => u.indexOf('/showcase-pitch/') !== -1),
+          JSON.stringify(seen.gets));
+    check('it asks instead',
+          seen.modals.some((m) => /Which venue/.test(m.title)),
+          JSON.stringify(seen.modals.map((m) => m.title)));
+    check('offering each one with the token',
+          seen.modals.some((m) => /venue_id=7&pitch=TOK/.test(m.html)
+                               && /venue_id=9&pitch=TOK/.test(m.html)),
+          JSON.stringify(seen.modals.map((m) => (m.html || '').slice(0, 160))));
+  }
+  {
+    const { seen } = await open({ search: '?pitch=TOK', myVenues: [] });
+    check('no venue at all: it says so rather than failing silently',
+          seen.errors.some((e) => /No venue on this account/.test(e[0])),
+          JSON.stringify(seen.errors));
+    check('and asks the server for nothing',
+          !seen.gets.some((u) => u.indexOf('/showcase-pitch/') !== -1),
+          JSON.stringify(seen.gets));
   }
   {
     const { seen } = await open();
     check('with both, it asks the server once', seen.gets.length === 1, seen.gets.join());
     check('for this venue and token',
           /\/api\/venues\/7\/showcase-pitch\/TOK$/.test(seen.gets[0]), seen.gets[0]);
+  }
+
+  console.log('\n-- the terms the venue already agreed are prefilled --');
+  {
+    /* They typed these on the reply page when they said yes. Asking again
+       is the "just adds steps" the owner objected to. */
+    const { w } = await open({ proposal: proposal({
+      agreed_pay: 275, agreed_at: '2026-11-24 12:00:00',
+      agreed_band_formats: 'Duo', start_time: '21:30', end_time: '23:30' }) });
+    check('the pay is filled in', $(w, 'pitchPay').value === '275',
+          $(w, 'pitchPay').value);
+    check('and the screen says where it came from',
+          /figure you entered when you said yes/.test(w.document.body.innerHTML),
+          w.document.body.innerHTML.slice(0, 300));
+  }
+  {
+    /* An agreed 0 is a charity night, and `||` would turn it into a blank
+       -- which reads as "nobody has said", a different answer entirely.
+       See `pay_has_three_states`. */
+    const { w } = await open({ proposal: proposal({
+      agreed_pay: 0, agreed_at: '2026-11-24 12:00:00' }) });
+    check('an agreed 0 comes up as 0, not blank',
+          $(w, 'pitchPay').value === '0', JSON.stringify($(w, 'pitchPay').value));
+  }
+  {
+    const { w } = await open();   // nothing agreed
+    check('with nothing agreed it is still empty',
+          $(w, 'pitchPay').value === '', JSON.stringify($(w, 'pitchPay').value));
+    check('and says the act has not seen a figure',
+          /has not seen a figure yet/.test(w.document.body.innerHTML));
   }
 
   console.log('\n-- the night, as the act asked for it --');

@@ -869,8 +869,10 @@ def _pitch_reply_view(db, row):
 
     sc = db.execute(text("SELECT * FROM artist_showcases WHERE id = :i"),
                     {"i": row["showcase_id"]}).mappings().first()
-    artist = db.execute(text("SELECT name FROM artists WHERE id = :a"),
-                        {"a": row["artist_id"]}).mappings().first()
+    artist = db.execute(
+        text("""SELECT name, artist_type, band_formats FROM artists
+                 WHERE id = :a"""),
+        {"a": row["artist_id"]}).mappings().first()
     sc = dict(sc) if sc else {}
     venue = _venue_for_email(db, row["venue_email"])
     return {
@@ -891,6 +893,33 @@ def _pitch_reply_view(db, row):
         "already": row["reply"] or None,
         "already_note": row["reply_note"] or "",
         "venue": venue,
+        # ── the gig form on the YES screen (2026-11-24) ──────────────
+        #
+        # The owner: *"have the full gig creation fields here so the
+        # venue user fills in pay, can edit the times if they want,
+        # choose the lineup they want (present the lineups the artist has
+        # only), make this complete so when Yes is clicked, the gig is
+        # actually created on the site."*
+        #
+        # The RAW times, not just the pretty label, because the venue is
+        # allowed to change them -- and the artist's OWN type and
+        # lineups, because offering a venue "Full Band" for a solo act
+        # invents a booking neither of them agreed to.
+        "date": sc.get("target_date") or "",
+        "start_time": sc.get("start_time") or "",
+        "end_time": sc.get("end_time") or "",
+        "artist_type": (artist["artist_type"] if artist else "") or "",
+        "lineups": [x for x in
+                    str((artist["band_formats"] if artist else "") or "")
+                    .split(",") if x.strip()],
+        # What was already agreed, so a second visit shows it back rather
+        # than asking the venue to type their own terms again.
+        "agreed": ({
+            "pay": row["agreed_pay"],
+            "start_time": row["agreed_start_time"] or "",
+            "end_time": row["agreed_end_time"] or "",
+            "band_formats": row["agreed_band_formats"] or "",
+        } if row["agreed_at"] else None),
     }
 
 
@@ -919,6 +948,27 @@ def public_pitch_reply(token: str, request: Request, payload: dict = Body(...),
         raise HTTPException(400, "Answer yes or no")
     note = str(payload.get("note") or "").strip()[:2000]
 
+    # ── the gig form, on a YES ───────────────────────────────────────
+    #
+    # The owner chose "collect terms first, then send the yes", so the
+    # terms are validated BEFORE the answer is recorded: a refusal has to
+    # leave the venue on their own form with what they typed, not having
+    # already told the artist yes with no terms attached.
+    #
+    # Only when the form was shown, which is only to a venue answering
+    # yes for the first time. Changing an answer, or a NO, carries no
+    # terms and must not wipe any already agreed.
+    terms = None
+    if reply == "yes" and "pay" in payload:
+        try:
+            terms = venue_pitch.agree_terms(
+                db, dict(row), pay=payload.get("pay"),
+                start_time=payload.get("start_time"),
+                end_time=payload.get("end_time"),
+                band_formats=payload.get("band_formats"))
+        except venue_pitch.TermsRefused as e:
+            raise HTTPException(400, str(e))
+
     # Whether this says anything the artist does not already know. A
     # booker who taps YES, loses the page and taps it again from the email
     # has told them nothing new, and the rate limit would allow twenty of
@@ -934,11 +984,26 @@ def public_pitch_reply(token: str, request: Request, payload: dict = Body(...),
                {"r": reply, "n": note, "t": row["reply_token"]})
     db.commit()
 
+    # The agreed night lands on the artist's own calendar before the mail
+    # goes, so the email and the calendar cannot disagree about it. A
+    # failure here must not lose the answer already committed above.
+    if terms:
+        try:
+            venue_pitch.write_pending_gig(db, dict(row), terms)
+        except Exception as err:
+            logger.warning("[VenuePitch] terms agreed but the artist's "
+                           "calendar row was not updated (pitch %s): %s",
+                           row["id"], err)
+
     # The artist hears within seconds, which is the point. A failure here
     # must not lose the answer that is already committed above.
     if is_news:
         try:
-            venue_pitch.notify_artist_of_reply(db, dict(row), reply, note)
+            # RE-READ: `row` was loaded before the terms were stored, so
+            # mailing from it would send an email with no pay figure on
+            # the one path where a figure was just agreed.
+            venue_pitch.notify_artist_of_reply(
+                db, dict(_pitch_by_token(db, token)), reply, note)
         except Exception as err:
             logger.warning("[VenuePitch] reply recorded but artist not mailed "
                            "(pitch %s): %s", row["id"], err)

@@ -318,7 +318,7 @@ Thanks,<br>{_signature(artist_name, contact)}</p>
 </td></tr>
 <tr><td style="padding:18px 36px 22px 36px;background:#f8f9fa;border-top:1px solid #eee;">
 <p style="margin:0 0 6px 0;color:#6b7280;font-size:12px;line-height:1.6;text-align:center;">
-Reply to this email to reach {_esc(artist_name)} directly.</p>
+Use the buttons above and {_esc(artist_name)} hears straight away.</p>
 <p style="margin:0;color:#9ca3af;font-size:11px;text-align:center;">
 Sent through <a href="https://gigsfill.com" style="color:#9ca3af;text-decoration:none;">GigsFill</a>, where venues post open nights and artists book them.
 No account needed to reply.</p>
@@ -427,6 +427,140 @@ def _artist_user(db, artist_id):
          WHERE a.id = :a"""), {"a": artist_id}).mappings().first()
 
 
+# ──────────────────────────────────────────────────────────────────────
+# The terms a venue agrees to on its way to saying yes
+# ──────────────────────────────────────────────────────────────────────
+
+class TermsRefused(Exception):
+    """A gig form answered in a way that cannot become a gig."""
+
+
+def _clean_time(v):
+    """"20:00" or "" -- never a half-parsed string that reaches a gig row.
+
+    `gigs.start_time` and `end_time` are venue-local naive strings
+    (CLAUDE.md, "Three clocks"), so this validates the SHAPE and nothing
+    about timezones, which is correct: the venue types their own clock.
+    """
+    t = str(v or "").strip()
+    if not t:
+        return ""
+    import re as _re
+    m = _re.match(r"^([01]?\d|2[0-3]):([0-5]\d)$", t)
+    if not m:
+        raise TermsRefused("Give the times as HH:MM, like 20:00.")
+    return "%02d:%s" % (int(m.group(1)), m.group(2))
+
+
+def agree_terms(db, pitch, pay=None, start_time=None, end_time=None,
+                band_formats=None):
+    """What the venue filled in on the YES screen, validated and stored.
+
+    2026-11-24, the owner: *"have the full gig creation fields here so the
+    venue user fills in pay, can edit the times if they want, choose the
+    lineup they want (present the lineups the artist has only), make this
+    complete so when Yes is clicked, the gig is actually created on the
+    site."*
+
+    **Pay is required and 0 is a real answer.** NULL means nobody has
+    said, 0 means a charity night, a figure is a figure -- so a blank is
+    refused rather than defaulted, which would offer the act an unpaid
+    gig it never agreed to. (`pay_has_three_states`.)
+
+    **The lineup is checked against the ARTIST's own.** A venue cannot
+    agree to a Full Band for a solo act: the dropdown is built from
+    `artists.band_formats` and this re-checks it, because the dropdown is
+    a claim the client makes.
+    """
+    from backend.services import gig_pay as _gp
+
+    if pay is None or str(pay).strip() == "":
+        raise TermsRefused("Say what the night pays. Enter 0 if it is unpaid.")
+    try:
+        pay = float(pay)
+    except (TypeError, ValueError):
+        raise TermsRefused("That pay figure is not a number.")
+    if pay < 0:
+        raise TermsRefused("Pay cannot be negative.")
+
+    start_time = _clean_time(start_time)
+    end_time = _clean_time(end_time)
+
+    artist = db.execute(
+        text("SELECT artist_type, band_formats FROM artists WHERE id = :a"),
+        {"a": pitch["artist_id"]}).mappings().first() or {}
+    theirs = [x.strip() for x in
+              str(artist.get("band_formats") or "").split(",") if x.strip()]
+    want = [x.strip() for x in str(band_formats or "").split(",") if x.strip()]
+    for w in want:
+        if w not in theirs:
+            raise TermsRefused(
+                "%s is not a line-up this act offers." % w)
+    # Nothing picked is allowed: the act may not have said, and an empty
+    # line-up on a slot means "no preference" everywhere else in the app.
+    if not want and len(theirs) == 1:
+        want = theirs
+
+    db.execute(
+        text("""UPDATE showcase_venue_pitches
+                   SET agreed_pay = :p,
+                       agreed_start_time = NULLIF(:st, ''),
+                       agreed_end_time = NULLIF(:et, ''),
+                       agreed_band_formats = NULLIF(:bf, ''),
+                       agreed_artist_type = NULLIF(:at, ''),
+                       agreed_at = CURRENT_TIMESTAMP
+                 WHERE id = :i"""),
+        {"p": pay, "st": start_time, "et": end_time,
+         "bf": ",".join(want), "at": (artist.get("artist_type") or ""),
+         "i": pitch["id"]})
+    db.commit()
+    return {"pay": pay, "start_time": start_time, "end_time": end_time,
+            "band_formats": ",".join(want),
+            "artist_type": artist.get("artist_type") or ""}
+
+
+def write_pending_gig(db, pitch, terms):
+    """The agreed night, onto the artist's own calendar, straight away.
+
+    This is the "pending state" the owner asked for, and it lives in
+    `artist_external_gigs` -- the table that exists for a gig not booked
+    through GigsFill -- because a `gigs` row needs a venue with an owner
+    and the venue that just said yes has no account yet. Inventing an
+    unclaimed `venues` row instead would hand `check_venue_access`, the
+    thirteen suspension gates, the directory and the payout guard an
+    entity state they all assume cannot exist.
+
+    So: the artist's TBD calendar row stops saying TBD and carries the
+    venue, the agreed times and the line-up, from the moment the venue
+    says yes. When their account exists, the `?pitch=` Confirm screen
+    turns it into a real gig with these same terms prefilled.
+
+    Times are written only when the venue gave them, via COALESCE on
+    NULLIF -- overwriting an agreed time with a blank is how a gig loses
+    its clock.
+    """
+    sc = db.execute(
+        text("SELECT external_gig_id FROM artist_showcases WHERE id = :i"),
+        {"i": pitch["showcase_id"]}).mappings().first()
+    gid = (sc or {}).get("external_gig_id")
+    if not gid:
+        return None
+    db.execute(
+        text("""UPDATE artist_external_gigs
+                   SET venue_name = :v,
+                       start_time = COALESCE(NULLIF(:st, ''), start_time),
+                       end_time   = COALESCE(NULLIF(:et, ''), end_time),
+                       artist_type = COALESCE(NULLIF(:at, ''), artist_type),
+                       updated_at = CURRENT_TIMESTAMP
+                 WHERE id = :g AND artist_id = :a"""),
+        {"v": pitch["venue_name"] or "", "st": terms.get("start_time") or "",
+         "et": terms.get("end_time") or "",
+         "at": terms.get("artist_type") or "",
+         "g": gid, "a": pitch["artist_id"]})
+    db.commit()
+    return gid
+
+
 def reply_vars(db, pitch, reply, note=""):
     """What both reply templates say. One builder, so they cannot drift."""
     showcase = db.execute(
@@ -458,7 +592,88 @@ def reply_vars(db, pitch, reply, note=""):
         "showcases_url": "https://gigsfill.com/app/artist-showcases.html",
     }
     out.update(_gp.artist_lineup_vars(db, pitch["artist_id"]))
+
+    # ── what the venue agreed, and what happens next ─────────────────
+    #
+    # 2026-11-24, the owner: *"email artist receives sating venue agreed
+    # to the night. need to tell the artist what is happening, that the
+    # venue now needs to setup account and fill in gig details etc. now,
+    # artist is in limbo and will probably email the venue directly. the
+    # more we keep this on the site the better."*
+    #
+    # So the mail says the FIGURE, and says whose move it is. `{{#pay}}`
+    # guards the block, and 0 has to render -- a charity night is an
+    # answer, not a blank -- so the string is built here rather than left
+    # to a template truthiness test on the number.
+    if pitch.get("agreed_at"):
+        p = pitch.get("agreed_pay")
+        out["pay"] = ("$%s" % ("%.2f" % float(p)).rstrip("0").rstrip(".")
+                      if p not in (None, "") else "")
+        if float(p or 0) == 0 and p is not None:
+            out["pay"] = "$0 (unpaid)"
+        st, et = (pitch.get("agreed_start_time") or ""), \
+                 (pitch.get("agreed_end_time") or "")
+        if st:
+            out["slot_times"] = _fmt_range(st, et)
+        if pitch.get("agreed_band_formats"):
+            out["band_formats"] = pitch["agreed_band_formats"]
+
+    # Whose move it is. A venue that already has a GigsFill account is one
+    # click from posting the night; one that does not has an account to
+    # make first, and the artist needs to know WHICH -- otherwise "nothing
+    # is booked yet" reads as "go and chase them", which is the off-site
+    # email this exists to prevent.
+    #
+    # TWO positive flags, not one and its inverse: `EmailService` has a
+    # `{{#var}}` pass and no `{{^var}}` pass, so an inverted section mails
+    # as literal `{{^...}}` text. Set from one condition here so they
+    # cannot both be on.
+    _on = _venue_exists_for(db, pitch["venue_email"])
+    out["venue_on_gigsfill"] = "yes" if _on else ""
+    out["venue_needs_signup"] = "" if _on else "yes"
     return out
+
+
+def _fmt_range(start, end):
+    a, b = _t12(start), _t12(end)
+    return (a + " \u2013 " + b) if (a and b) else (a or b or "")
+
+
+def _t12(t):
+    t = str(t or "").strip()
+    if not t or ":" not in t:
+        return ""
+    try:
+        h, m = int(t.split(":")[0]), t.split(":")[1][:2]
+    except (ValueError, IndexError):
+        return ""
+    ap = "AM" if h < 12 else "PM"
+    h12 = h % 12 or 12
+    return "%d:%s %s" % (h12, m, ap) if m != "00" else "%d %s" % (h12, ap)
+
+
+def _venue_exists_for(db, email):
+    """Whether this address already reaches a GigsFill venue.
+
+    The same question `routes/showcases._venue_for_email` asks, kept to a
+    boolean here so this module does not import a route. It is only ever
+    used to choose which sentence the artist reads.
+    """
+    from backend.services import artist_contacts as _ac
+    e = _ac.normalise_email(email)
+    if not e:
+        return False
+    return bool(db.execute(
+        text("""SELECT 1 FROM venues v
+                 JOIN users u ON u.id = v.user_id
+                WHERE v.deleted_at IS NULL AND LOWER(u.email) = :e
+                UNION
+               SELECT 1 FROM venues v
+                 JOIN entity_users eu ON eu.entity_id = v.id
+                                     AND eu.entity_type = 'venue'
+                 JOIN users u2 ON u2.id = eu.user_id
+                WHERE v.deleted_at IS NULL AND LOWER(u2.email) = :e
+                LIMIT 1"""), {"e": e}).first())
 
 
 def notify_artist_of_reply(db, pitch, reply, note=""):

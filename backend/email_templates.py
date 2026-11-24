@@ -4846,7 +4846,7 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 <tr>
 <td style="padding: 32px 40px;">
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">{{venue_name}} said yes</h1>
-<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}}, {{venue_name}} answered your showcase pitch and wants the night. Nothing is booked yet &mdash; agree the details with them and get the date onto a calendar.</p>
+<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}}, {{venue_name}} answered your showcase pitch and wants the night. It is already on your calendar with the details below, so nothing is lost &mdash; but it is not a GigsFill booking yet, and the next move is theirs, not yours.</p>
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #ecfdf5; border-radius: 6px; margin-bottom: 24px;">
 <tbody>
 <tr>
@@ -4884,7 +4884,7 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 </tbody>
 </table>
 {{#note}}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 24px 0;"><tr><td style="background:#f9fafb;border-left:3px solid #8b5cf6;border-radius:4px;padding:14px 16px;font-size:14px;line-height:1.65;color:#374151;"><strong style="color:#1a1a2e;">What they said:</strong><br>{{note}}</td></tr></table>{{/note}}
-<p style="margin: 0 0 16px 0; font-size: 14px; line-height: 1.65; color: #4b5563;">Reach them at <a href="mailto:{{venue_email}}" style="color:#8b5cf6;">{{venue_email}}</a>. Once the date is confirmed, use <strong>We Got A Venue</strong> on the showcase to tell the {{yes_count}} people who said they would come.</p>
+<p style="margin: 0 0 16px 0; font-size: 14px; line-height: 1.65; color: #4b5563;"><strong>What happens now:</strong>{{#venue_on_gigsfill}} they already have a GigsFill venue, so they are one step from posting this night and offering you the slot &mdash; you will get that offer to accept.{{/venue_on_gigsfill}}{{#venue_needs_signup}} they are setting their venue up on GigsFill now. Once that is done they post this night and offer you the slot, and you accept it here.{{/venue_needs_signup}} Either way the offer comes to you &mdash; you do not need to chase them. If you want to say something in the meantime, do it from the showcase so it stays with the gig: {{venue_email}}. Once the night is really on, use <strong>We Got A Venue</strong> to tell the {{yes_count}} people who said they would come.</p>
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 0 0 8px 0;"><tbody><tr><td style="background-color:#8b5cf6;border-radius:6px;" align="center"><a href="{{showcases_url}}" target="_blank" style="display:block;padding:13px 28px;color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;white-space:nowrap;">Open my showcases</a></td></tr></tbody></table>
 </td>
 </tr>

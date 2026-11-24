@@ -1268,8 +1268,8 @@ window._checkAndMarkArtistReviewed = async function(btn, artistId) {
   "use strict";
   const params = new URLSearchParams(window.location.search);
   const token = (params.get("pitch") || "").trim();
-  const venueId = params.get("venue_id");
-  if (!token || !venueId) return;
+  let venueId = params.get("venue_id");
+  if (!token) return;
 
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1348,14 +1348,23 @@ window._checkAndMarkArtistReviewed = async function(btn, artistId) {
       + "What the night pays</label>"
       + '<input id="pitchPay" type="number" min="0" step="1" inputmode="numeric"'
       + ' placeholder="350"'
+      /* Prefilled from the reply page, where the venue already typed it
+         (2026-11-24). `agreed_pay` may legitimately be 0 -- a charity
+         night is an answer -- so this tests for null, never truthiness. */
+      + ' value="' + esc(p.agreed_pay == null ? "" : p.agreed_pay) + '"'
       + ' style="width:100%;box-sizing:border-box;padding:10px 12px;'
       + 'border-radius:8px;background:rgba(255,255,255,0.05);color:#f3f4f6;'
       + 'border:1px solid rgba(255,255,255,0.15);font:inherit;font-size:0.95rem;"'
       + (ready ? "" : " disabled") + "></div>"
       + '<div style="font-size:0.78rem;color:#94a3b8;line-height:1.5;'
-      + 'margin:0 0 4px;">The act has not seen a figure yet &mdash; the pitch '
-      + "email did not carry one. This is what they accept or decline. "
-      + "Enter 0 if it is unpaid.</div>"
+      + 'margin:0 0 4px;">'
+      + (p.agreed_at
+          ? "This is the figure you entered when you said yes, and what "
+            + "the act accepts or declines. Change it here if you need to."
+          : "The act has not seen a figure yet &mdash; the pitch email did "
+            + "not carry one. This is what they accept or decline. "
+            + "Enter 0 if it is unpaid.")
+      + "</div>"
       + '<div id="pitchErr" style="color:#fca5a5;font-size:0.82rem;'
       + 'min-height:18px;margin-top:5px;"></div>';
 
@@ -1403,7 +1412,60 @@ window._checkAndMarkArtistReviewed = async function(btn, artistId) {
 
   /* After the page's own setup, so this dialog is not fighting the
      calendar's first paint or the onboarding checklist. */
-  function go() {
+  /* Which venue, when the address bar did not say.
+   *
+   * 2026-11-24, the owner: *"what happens if user is already signed up on
+   * gigsfill? does it take them to login page, then automatically to the
+   * gig in question modal?"*
+   *
+   * A venue whose GigsFill account uses a different address from the one
+   * the artist pitched is not matched by `_venue_for_email`, so the reply
+   * page offers them a sign-in that lands here with `?pitch=` and no
+   * `venue_id`. One venue on the account is unambiguous; several is not,
+   * so that asks instead of guessing -- guessing which venue a night
+   * belongs to is how the Showcases page served the wrong act's data all
+   * day (see `_artist_for_user`).
+   */
+  async function resolveVenue() {
+    if (venueId) return true;
+    let mine = [];
+    try {
+      const r = await window.apiGetSafe("/api/my/venues");
+      mine = (r && r.venues) || (Array.isArray(r) ? r : []) || [];
+    } catch (e) { mine = []; }
+    if (mine.length === 1) {
+      venueId = mine[0].id;
+      return true;
+    }
+    dropParam();
+    if (!mine.length) {
+      if (window.showErrorModal) {
+        window.showErrorModal("No venue on this account",
+          "You are signed in, but there is no venue here yet. Set one up and "
+          + "the night you said yes to will be waiting.");
+      }
+      return false;
+    }
+    window.showStyledModal(
+      "Which venue is this night for?",
+      '<p style="margin:0 0 12px;font-size:0.9rem;line-height:1.6;">'
+      + "You said yes to an act's pitch. Open the venue it belongs to and "
+      + "the night is there to confirm.</p>"
+      + mine.map(function (v) {
+          return '<a href="/app/venue-create-gigs.html?venue_id='
+            + encodeURIComponent(v.id) + "&pitch=" + encodeURIComponent(token)
+            + '" style="display:block;padding:11px 13px;margin-bottom:8px;'
+            + 'border-radius:9px;background:rgba(139,92,246,0.12);'
+            + 'border:1px solid rgba(139,92,246,0.4);color:#ddd6fe;'
+            + 'text-decoration:none;font-weight:600;">'
+            + esc(v.venue_name || v.name || ("Venue " + v.id)) + "</a>";
+        }).join(""),
+      [{ text: "Cancel", style: "ghost" }], { size: "sm", tone: "" });
+    return false;
+  }
+
+  async function go() {
+    if (!(await resolveVenue())) return;
     window.apiGetSafe(
       "/api/venues/" + encodeURIComponent(venueId)
       + "/showcase-pitch/" + encodeURIComponent(token))
