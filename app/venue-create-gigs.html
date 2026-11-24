@@ -1004,6 +1004,36 @@
     border-radius: 0;
   }
 
+  /* The line between the availability panel and the gig's own fields
+     (2026-11-23, the owner: *"add an obvious separator line just above
+     the DATE field, so we can easily see the available section and the
+     gig details below it"*).
+
+     A rule with its name sitting on it, rather than a bare `<hr>`: the
+     same section is used when CREATING a gig, where nothing is above it,
+     and an unlabelled line there reads as a stray mark. `flex` + a
+     growing rule means the line fills whatever the label leaves, at any
+     width. */
+  .modal-clean .modal-divider {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 4px 0 14px 0;
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-gray, #94a3b8);
+    white-space: nowrap;
+  }
+  .modal-clean .modal-divider::after {
+    content: "";
+    flex: 1 1 auto;
+    height: 1px;
+    min-width: 0;
+    background: rgba(255, 255, 255, 0.22);
+  }
+
   /* One row = label + field */
 
   /* Labels */
@@ -4322,6 +4352,11 @@
     </div>
     <section class="modal-section">
 
+      <!-- Everything above this line is about WHO; everything below is
+           about the night itself. `#venue-gig-roster` mounts
+           `beforebegin` of this section, so this is the seam. -->
+      <div class="modal-divider" id="gigDetailsDivider">Gig Details</div>
+
       <div class="modal-row">
         <label>Date</label>
         <div class="modal-control">
@@ -4726,7 +4761,7 @@
 <script src="/app/static/js/artist-reviews.js?v=2"></script>
 <script src="/app/static/js/gig-lineup-text.js?v=4"></script>
 <script src="/app/static/js/gf-lineup-row.js?v=9"></script>
-<script src="/app/static/js/gig-modal.js?v=88"></script>
+<script src="/app/static/js/gig-modal.js?v=89"></script>
 <script src="/app/static/js/venue-gig-details-modal.js?v=7"></script>
 <script src="/app/static/js/gf-modals.js?v=15"></script>
 <script src="/app/static/js/hold-mgmt.js?v=13"></script>
@@ -4741,7 +4776,7 @@
 <script src="/app/static/js/venue-relineup.js?v=2"></script>
 <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
 <script src="/app/static/js/venue.create-gigs.js?v=317"></script>
-<script src="/app/static/js/venue-lineup.js?v=12"></script>
+<script src="/app/static/js/venue-lineup.js?v=13"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/venue.contracts.js?v=4" defer></script>
 <script src="/app/static/js/flyer-editor.js?v=43" defer></script>

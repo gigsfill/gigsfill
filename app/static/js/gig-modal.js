@@ -2214,13 +2214,21 @@ function _availabilityRoster(data, vType) {
  * owner asked for the two surfaces to function the same and this was the
  * one gesture only one of them had. */
 window._gmSendNight = async function (venueId, gigId, names, dateText, btn) {
+  /* Resolved per call, never captured: a repaint replaces the panel, so
+     a held node is detached and writing to it says nothing to anybody
+     (the bug the ask handler shipped with on 11-23k). */
+  const say = (msg, bad) => {
+    const st = document.getElementById('gigRosterStatus');
+    if (st) {
+      st.textContent = msg;
+      st.style.color = bad ? '#ef4444' : 'var(--text-muted,#64748b)';
+    } else if (bad && window.showErrorModal) {
+      window.showErrorModal(msg);
+    }
+  };
   const who = String(names || '').trim();
   if (!who) {
-    const st0 = document.getElementById('gigRosterStatus');
-    if (st0) {
-      st0.textContent = 'Nothing is picked for this date yet.';
-      st0.style.color = '#ef4444';
-    }
+    say('Nothing is picked for this date yet.', true);
     return;
   }
   /* The shared dialog, not a sentence built here.
@@ -2235,8 +2243,29 @@ window._gmSendNight = async function (venueId, gigId, names, dateText, btn) {
   const data = (_rosterData
                 && parseInt(_rosterData.id, 10) === parseInt(gigId, 10))
     ? _rosterData : null;
-  if (!data) return;
-  const answer = await _sendOffersDialog(data);
+  /* A silent `return` here was this thread's own failure shape: the
+     button looks fine and nothing happens. It can only be reached if
+     the panel's data is for a different night than the button, which
+     means the panel is stale -- so say so and name the fix. */
+  if (!data) {
+    say('This panel is out of date \u2014 close the gig and open it '
+        + 'again before sending.', true);
+    return;
+  }
+  /* The dialog is awaited, and this handler runs from an inline
+     `onclick`, so a throw in here rejects a promise nobody is holding:
+     no send, no error, nothing. `_wirePublishOneGig` grew the same belt
+     after a mutation run found exactly that. Refusing is the right half
+     to fail on -- sending is irreversible and the venue confirmed
+     nothing. */
+  let answer;
+  try {
+    answer = await _sendOffersDialog(data);
+  } catch (e) {
+    say('Could not open the confirmation, so nothing was sent. '
+        + 'Try again.', true);
+    return;
+  }
   if (!answer) return;                        /* cancelled */
   if (!answer.artist_ids.length) return;      /* every box un-ticked */
 

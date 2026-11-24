@@ -1169,6 +1169,14 @@
         if (!answer) return;                       /* cancelled */
         if (!answer.artist_ids.length) return;     /* all un-ticked */
         send(answer);
+      }).catch(function () {
+        /* Without this a throw in the dialog rejects a promise nobody
+           holds: no send, no message, a button that looks fine and does
+           nothing -- the failure shape this whole round of work exists
+           to end. Refusing is the right half to fail on, because
+           sending is irreversible and the venue confirmed nothing. */
+        _cardSay(gigId, 'Could not open the confirmation, so nothing was '
+                 + 'sent. Try again.', 'var(--danger,#f87171)');
       });
       return;
     }
